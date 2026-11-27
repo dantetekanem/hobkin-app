@@ -1,5 +1,5 @@
-/** A file the viewer shows (_specs/027-links-and-files): text, or an image it draws. */
-export type FileContent = TextFile | ImageFile
+/** A file the viewer shows (_specs/027-links-and-files): text, an image, or a PDF. */
+export type FileContent = TextFile | ImageFile | PdfFile
 
 interface ShownFile {
   /** The file's real path, links followed. */
@@ -23,4 +23,10 @@ export interface ImageFile extends ShownFile {
   type: ImageType
   /** The file's bytes as a base64 `data:` URL, for an `<img>` only: an SVG drawn that way runs no script. */
   url: string
+}
+
+export interface PdfFile extends ShownFile {
+  kind: 'pdf'
+  /** The original file bytes as base64, without a data URL prefix. */
+  data: string
 }

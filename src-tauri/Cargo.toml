@@ -44,6 +44,10 @@ panic = "unwind"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+base64 = "0.23"
+png = "0.18"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGAffineTransform", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
 # The Mac's own notification permission (037-notifications): asked and read through UNUserNotificationCenter.
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSBundle", "NSError"] }

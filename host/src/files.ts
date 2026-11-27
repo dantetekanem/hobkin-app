@@ -7,12 +7,12 @@ import { Unavailable } from './commands.ts'
 import { imageTypeOf } from './image-type.ts'
 
 /**
- * Reading a file the user clicked, for the viewer (_specs/027-links-and-files). A small text file or an image, and
+ * Reading a file the user clicked, for the viewer (_specs/027-links-and-files). A small text file, an image or a PDF, and
  * only a regular file: a folder, a device, a pipe or a link to one is refused. A symlink is followed and the answer
  * names the file it led to.
  */
 
-/** The most a text file may weigh to be shown. */
+/** The most a text file or PDF may weigh to be shown. */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024
 
 /**
@@ -60,7 +60,7 @@ async function resolve(path: string, home: string): Promise<{ real: string; size
 const megabytes = (bytes: number) => `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`
 
 /**
- * A file for the viewer: an image (known by its bytes) as a data URL, or the text of a small text file. Refuses,
+ * A file for the viewer: an image as a data URL, a PDF as base64 (both known by their bytes), or a small text file. Refuses,
  * with a plain reason, anything else.
  */
 export async function readForViewer(path: string, { home = homedir(), maxBytes = MAX_FILE_BYTES, maxImageBytes = MAX_IMAGE_BYTES }: FileOptions = {}): Promise<FileContent> {
@@ -68,14 +68,17 @@ export async function readForViewer(path: string, { home = homedir(), maxBytes =
   // O_NONBLOCK keeps a pipe swapped in after the check from hanging the host; the second look settles it is still a file.
   const handle = await open(real, constants.O_RDONLY | constants.O_NONBLOCK)
   let type: ImageType | null
+  let pdf: boolean
   let bytes: Buffer
   try {
     const info = await handle.stat()
     if (!info.isFile()) throw new Unavailable(`${path} is not a regular file (a folder or a device cannot be shown).`)
 
-    // The first bytes say whether it is an image, and an image has its own, larger limit.
-    type = imageTypeOf(await readUpTo(handle, SNIFF_BYTES))
-    const what = type ? 'image' : 'file'
+    // The first bytes identify PDFs and images; only images use the larger limit.
+    const sniff = await readUpTo(handle, SNIFF_BYTES)
+    pdf = sniff.subarray(0, 5).equals(Buffer.from('%PDF-'))
+    type = pdf ? null : imageTypeOf(sniff)
+    const what = pdf ? 'PDF' : type ? 'image' : 'file'
     const limit = type ? maxImageBytes : maxBytes
     if (info.size > limit) {
       const size = info.size.toLocaleString('en-US')
@@ -89,6 +92,7 @@ export async function readForViewer(path: string, { home = homedir(), maxBytes =
   }
 
   const shown = { path: real, name: basename(real), bytes: bytes.length }
+  if (pdf) return { kind: 'pdf', ...shown, data: bytes.toString('base64') }
   if (type) {
     return {
       kind: 'image',

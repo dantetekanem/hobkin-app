@@ -1467,10 +1467,14 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 name = "hobkin"
 version = "0.2.3"
 dependencies = [
+ "base64 0.23.1",
  "block2",
  "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
  "objc2-user-notifications",
+ "png",
  "serde",
  "serde_json",
  "tauri",

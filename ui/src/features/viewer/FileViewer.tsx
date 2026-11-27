@@ -133,6 +133,7 @@ function Body({ state }: { state: FileState }) {
   const { file } = state
   // Images go to Picture.
   if (file.kind === 'image') return null
+  if (file.kind === 'pdf') return <p className="py-8 text-center text-sm">PDFs are not previewed here. Use Open in default app.</p>
   if (file.markdown) return <article className="text-[15px] leading-[1.65]"><Markdown text={file.text} /></article>
   if (file.text === '') return <p className="py-8 text-center text-[14px] text-muted-foreground">The file is empty.</p>
   return <Code text={file.text} path={file.path} />

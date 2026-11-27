@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, openablePath, readForViewer } from '../src/files.ts'
 import { imageTypeOf } from '../src/image-type.ts'
-import { openableUrl, openInSystem } from '../src/open.ts'
+import { openableUrl, openFileInSystem, openInSystem } from '../src/open.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 test('only http, https, mailto and slack addresses are openable', () => {
@@ -25,6 +25,15 @@ test('the real opener runs open with the address as one argument and no shell', 
   assert.deepEqual(ran, [{ file: 'open', args: ['https://example.com/a%20b;rm%20-rf'], shell: undefined }])
   assert.throws(() => openInSystem('file:///etc/hosts', run, 'darwin'))
   assert.equal(ran.length, 1, 'a refused address ran nothing')
+})
+
+test('a PDF opens in a new Chrome window even when Chrome is running', async () => {
+  const calls: unknown[] = []
+  const run = ((cmd: string, args: string[], done: () => void) => { calls.push([cmd, args]); done() }) as never
+  await openFileInSystem('/tmp/One # Two.PDF', true, run, 'darwin')
+  assert.deepEqual(calls, [['open', ['-n', '-b', 'com.google.Chrome', '--args', '--new-window', 'file:///tmp/One%20%23%20Two.PDF']]])
+  await assert.rejects(openFileInSystem('/tmp/not-a-pdf.html', true, run, 'darwin'), /PDF/)
+  assert.equal(calls.length, 1)
 })
 
 test('system.open opens only what the opener is handed, and refuses other addresses', { timeout: 30000 }, async (t) => {
@@ -70,11 +79,15 @@ function fixtures(t: Parameters<typeof temporaryDirectory>[0]) {
   writeFileSync(join(root, 'shot.dat'), PNG)
   writeFileSync(join(root, 'icon.svg'), SVG)
   writeFileSync(join(root, 'fake.png'), 'not really a picture\n')
+  writeFileSync(join(root, 'document.dat'), PDF)
+  writeFileSync(join(root, 'fake.pdf'), 'not really a PDF\n')
+  symlinkSync(join(root, 'document.dat'), join(root, 'document-link.pdf'))
   return { root, home }
 }
 
 /** A real 1 by 1 PNG. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n%'), Buffer.from([0x80, 0x81, 0x82, 0x83]), Buffer.from('\n%%EOF\n')])
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>alert(1)</script><rect width="4" height="4"/></svg>\n'
 
 /** Bytes from text and byte lists, in order. */
@@ -133,6 +146,23 @@ test('file.read answers an image with its own bytes as a data URL, whatever its 
     { kind: 'text', path: join(root, 'fake.png'), name: 'fake.png', text: 'not really a picture\n', bytes: 21, markdown: false },
     'a name that says image does not make one',
   )
+})
+
+test('file.read knows PDFs by their bytes and resolves their real path', async (t) => {
+  const { root, home } = fixtures(t)
+  assert.deepEqual(await readForViewer(join(root, 'document-link.pdf'), { home }), {
+    kind: 'pdf', path: join(root, 'document.dat'), name: 'document.dat', bytes: PDF.length, data: PDF.toString('base64'),
+  })
+  assert.equal((await readForViewer(join(root, 'fake.pdf'), { home })).kind, 'text')
+})
+
+test('file.read caps PDFs at 2 MiB, independently of the image allowance', async (t) => {
+  const { root, home } = fixtures(t)
+  const path = join(root, 'big.pdf')
+  writeFileSync(path, Buffer.concat([PDF, Buffer.alloc(MAX_FILE_BYTES - PDF.length)]))
+  assert.equal((await readForViewer(path, { home })).bytes, MAX_FILE_BYTES)
+  writeFileSync(path, Buffer.concat([PDF, Buffer.alloc(MAX_FILE_BYTES + 1 - PDF.length)]))
+  await assert.rejects(readForViewer(path, { home }), /PDF is too large.*2 MB/i)
 })
 
 test('file.read refuses an image over 20 MB, and still refuses other binary files', async (t) => {
@@ -212,6 +242,8 @@ test('file.read and file.open run over the socket; only file.open reaches the op
   assert.equal(read.text, 'plain notes\n')
   const image = await client.run<{ kind: string; type: string; url: string }>('file.read', { path: join(root, 'shot.dat') })
   assert.deepEqual(image, { kind: 'image', path: join(root, 'shot.dat'), name: 'shot.dat', bytes: PNG.length, type: 'image/png', url: `data:image/png;base64,${PNG.toString('base64')}` })
+  const pdf = await client.run('file.read', { path: join(root, 'document.dat') })
+  assert.deepEqual(pdf, { kind: 'pdf', path: join(root, 'document.dat'), name: 'document.dat', bytes: PDF.length, data: PDF.toString('base64') })
   const refused = await client.command('file.read', { path: join(root, 'binary.bin') })
   assert.equal(refused.ok, false)
   assert.equal(!refused.ok && refused.error.code, 'unavailable')
