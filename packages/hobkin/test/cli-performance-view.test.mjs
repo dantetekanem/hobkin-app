@@ -8,6 +8,7 @@ mock.method(globalThis, 'fetch', forbidden);
 syncBuiltinESMExports();
 const sdk = 'data:text/javascript,' + encodeURIComponent(`
   export const defineTool = tool => tool;
+  export const stripFrontmatter = text => text;
   const no = () => { throw Error('SDK/resources forbidden'); };
   export { no as createAgentSession, no as DefaultResourceLoader, no as SessionManager,
     no as ModelRuntime, no as SettingsManager, no as getAgentDir,
