@@ -870,9 +870,11 @@ export class Hobkins {
    */
   forMain() {
     const waiting = Object.values(this.mail).filter(mail => mail.to === 'main').sort((a, b) => a.n - b.n);
+    // The folder its sender works in goes with each, so the main agent never takes one project's hobkin for another's.
+    const folderOf = from => (from.kind === 'hobkin' && this.records[from.id]?.cwd ? { cwd: this.records[from.id].cwd } : {});
     const taken = [];
     for (const mail of waiting) {
-      const next = { id: mail.id, from: senderId(mail.from), title: senderTitle(mail.from), text: mail.text, at: mail.at, count: mail.count };
+      const next = { id: mail.id, from: senderId(mail.from), title: senderTitle(mail.from), ...folderOf(mail.from), text: mail.text, at: mail.at, count: mail.count };
       if (taken.length && Buffer.byteLength(messagesBrief([...taken, next])) > MAX_MESSAGE_BYTES) break;
       taken.push(next);
     }

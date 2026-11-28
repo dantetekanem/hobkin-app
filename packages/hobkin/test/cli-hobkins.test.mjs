@@ -720,7 +720,7 @@ test("a durable hobkin's message reaches the main hobkin once, right after a bus
   assert.deepEqual([sent.sent, sent.to, sent.title], [true, 'main', 'the main hobkin']);
   await app.tickWakes();
   await mainDone(app);
-  assert.deepEqual(wakesIn(app).map(texts), [[{ from: id, title: 'Docs', text: 'The user says they love you.' }]]);
+  assert.deepEqual(wakesIn(app).map(texts), [[{ from: id, title: 'Docs', cwd: h.folder, text: 'The user says they love you.' }]]);
   await app.tickWakes();
   await mainDone(app);
   assert.equal(wakesIn(app).length, 1, 'delivered once');
@@ -745,7 +745,7 @@ test("a durable hobkin's message reaches the main hobkin once, right after a bus
   app = await h.openApp({ runHarness: fakeTurns().runHarness });
   await app.tickWakes();
   await mainDone(app);
-  assert.deepEqual(texts(wakesIn(app).at(-1)), [{ from: id, title: 'Docs', text: 'Third note.' }]);
+  assert.deepEqual(texts(wakesIn(app).at(-1)), [{ from: id, title: 'Docs', cwd: h.folder, text: 'Third note.' }]);
   assert.equal(wakesIn(app).length, 3);
   assert.deepEqual((await app.runtime.state()).hobkinMail, {});
 });
@@ -905,6 +905,29 @@ test('a message to nobody, to an ended hobkin, to itself or past three waiting i
 
 const asTurn = call => ({ HOBKIN_TURN: tokenOf(call) });
 const TOO_MANY = /already led to three messages between hobkins/;
+
+test('durable hobkins on two projects that tell the main hobkin at once reach it each with the folder it works in', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const shop = mkdtempSync(join(tmpdir(), 'hobkin-shop-'));
+  t.after(() => rmSync(shop, { recursive: true, force: true }));
+  await app.hobkins.start({ text: 'Walk the shop before its deploy.', cwd: shop, engine: FAST, title: 'Shop walkthrough' });
+  const walking = await turns.nth(0);
+  await app.hobkins.start({ text: 'Build the pre-deploy check skill.', cwd: h.folder, engine: FAST, title: 'Pre-deploy check skill' });
+  const building = await turns.nth(1);
+
+  await tell(app, h.root, asTurn(walking), ['main', 'Signed in and reached the home page.']);
+  await tell(app, h.root, asTurn(building), ['main', 'Waiting for this checkout to go back to main.']);
+  await app.tickWakes();
+  await mainDone(app);
+
+  assert.deepEqual(wakesIn(app).at(-1).messages.map(({ title, cwd, text }) => [title, cwd, text]), [
+    ['Shop walkthrough', shop, 'Signed in and reached the home page.'],
+    ['Pre-deploy check skill', h.folder, 'Waiting for this checkout to go back to main.'],
+  ]);
+});
 
 test('one word from the user allows three messages between hobkins in all, however they fan out, and a restart keeps the count', async t => {
   const h = fixture(t);

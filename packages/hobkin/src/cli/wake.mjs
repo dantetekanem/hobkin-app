@@ -30,8 +30,8 @@ export const handOffBrief = jobs => brief({ handOff: jobs });
  */
 export const jobsBrief = jobs => brief({ jobs: jobs.map(({ title, cwd, routineId, said }) => ({ title, ...(cwd ? { cwd } : {}), routineId, said })) });
 
-/** Messages durable hobkins sent the agent with `hobkin tell`: who sent each, by the id to answer with, and its words. */
-export const messagesBrief = messages => brief({ messages: messages.map(({ from, title, text, at }) => ({ from, title, text, at })) });
+/** Messages durable hobkins sent the agent with `hobkin tell`: who sent each, by the id to answer with, the folder it works in, and its words. */
+export const messagesBrief = messages => brief({ messages: messages.map(({ from, title, cwd, text, at }) => ({ from, title, ...(cwd ? { cwd } : {}), text, at })) });
 
 const isScheduledRun = message => message?.role === 'custom' && message.customType === 'scheduled-task' && Boolean(message.details?.result);
 
