@@ -751,6 +751,10 @@ export function declineStopped(root, slug, id, now = Date.now()) {
   if (!item) return;
   recordNo(root, project, item, now);
   overriddenOn(root, project, now);
+  // Work filed for its branch while the run was ending, as a description of what it recorded, goes with the no, as a drop does.
+  for (const other of readItems(root, slug)) {
+    if (other.ships === id && runnableStates.includes(other.state)) updateItem(root, slug, other.id, { state: 'dropped' }, now);
+  }
 }
 
 // Items nothing works on any more, so a branch only they name is free to go.
