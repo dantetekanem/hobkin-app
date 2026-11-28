@@ -1,6 +1,6 @@
 ---
 name: pre-deploy-check
-description: Design a reusable local release check for a project's deploy unit, or replay affected journeys against an exact deploy candidate. Use before deployment when proposing or carrying out an optional scoped check; the check does not ship anything.
+description: Design a reusable local release check for a project's deploy unit, or replay affected journeys against an exact deploy candidate. Use for an optional walkthrough of a reviewed risky change or a pre-deploy candidate. Neither offer ships anything.
 ---
 
 # Check a deploy candidate locally
@@ -9,7 +9,9 @@ description: Design a reusable local release check for a project's deploy unit, 
 
 ## Decide what earns a place
 
-Identify the deploy unit from the release config, the candidate SHA from the proposal and the last verified live SHA for that unit. Compare those revisions, not the current branch to itself. If HEAD differs or local edits affect the result, don't reset the checkout or report proof for the proposed SHA. If the baseline is unknown, say so; narrow the scope from reviewed changes or ask which boundary to cover.
+For an early risk offer, start from the review reason, reviewed head and change base. Compare the branch with that base; it isn't a live baseline. Select journeys that would expose the suspected regression. No pending deploy is needed.
+
+For a deploy offer, identify the deploy unit from the release config, the candidate SHA from the proposal and the last verified live SHA for that unit. Compare those revisions, not the current branch to itself. If HEAD differs or local edits affect the result, don't reset the checkout or report proof for the proposed SHA. If the baseline is unknown, say so; narrow the scope from reviewed changes or ask which boundary to cover.
 
 Trace each changed entry point, schema, package or worker to the user journey that consumes it. Shared changes can affect more than one unit; an adjacent directory alone is not a reason to test another app. Check the saved path map against imports, workspace manifests and release config. Investigate unmapped paths before excluding anything. If a recipe drifted, revise only the affected steps and show the new scope before running them.
 

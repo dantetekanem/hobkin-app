@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { carryOutAnswer } from '../src/cli/answer.mjs';
+import { openDecisions } from '../src/cli/decisions.mjs';
 import { initialize } from '../src/cli/config.mjs';
-import { syncWork } from '../src/cli/work/controls.mjs';
+import { fixRisk, syncWork } from '../src/cli/work/controls.mjs';
 import { readReviewGrades } from '../src/cli/work/grades.mjs';
 import { readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, prFile, readItems, updateItem, writeMode } from '../src/cli/work/store.mjs';
@@ -54,6 +56,71 @@ const tipOf = (h, name) => git(h.checkout, 'rev-parse', name);
 const read = (h, { id }) => readItems(h.root, 'api').find(item => item.id === id);
 const safetyOf = (h, { id }) => readyItems(h.root).find(({ item }) => item === id).safety;
 const survey = h => surveyUnmerged(h.root, { now: NOW, gh: async () => '[]', reviews: h.reviews });
+
+test('a risky review offers the scoped check once, before any deploy, without starting it', async t => {
+  const h = workspace(t);
+  mkdirSync(join(h.checkout, 'docs/pre-deploy'), { recursive: true });
+  commit(h.checkout, 'docs/pre-deploy/api.json', JSON.stringify({ setup: 'Local fixtures', journeys: [
+    { unit: 'api', name: 'Sign in', paths: ['login.txt'], minutes: 3, steps: ['Sign in and reload.'] },
+    { unit: 'site', name: 'Articles', paths: ['articles'], minutes: 8, steps: ['Read an article.'] },
+  ] }));
+  const login = finished(h, 'login');
+  const safe = finished(h, 'safe');
+  const head = tipOf(h, login.branch);
+  reviewed(h, 'risk', { revision: head }, 'risky', 'D');
+  reviewed(h, 'safe', { revision: tipOf(h, safe.branch) });
+
+  await survey(h);
+  const [offer] = openDecisions(h.root);
+  assert.equal(offer.answerTo.kind, 'risk-check');
+  assert.equal(offer.answerTo.check.commit, head);
+  assert.match(offer.question, /Include: api: Sign in/);
+  assert.match(offer.question, /Exclude: site: Articles/);
+  await survey(h);
+  assert.deepEqual(openDecisions(h.root).map(row => row.id), [offer.id]);
+  assert.equal(read(h, login).state, 'branch');
+  assert.equal(read(h, login).deploy, undefined);
+  assert.deepEqual(offer.choices.map(choice => choice.value), ['later', 'replay-check']);
+  await carryOutAnswer(h.root, offer.id, { value: 'later', deliverMain: () => assert.fail('declining dispatched a job') });
+  await survey(h);
+  assert.deepEqual(openDecisions(h.root), []);
+
+  onBranch(h, login.branch, 'login.txt', 'changed again');
+  await survey(h);
+  assert.deepEqual(openDecisions(h.root), [], 'the old grade cannot trigger on new code');
+  const next = tipOf(h, login.branch);
+  reviewed(h, 'risk2', { revision: next }, 'risky', 'D');
+  await survey(h);
+  const [again] = openDecisions(h.root);
+  const dispatched = [];
+  await carryOutAnswer(h.root, again.id, { value: 'replay-check', deliverMain: (_decision, words) => dispatched.push(words) });
+  assert.equal(dispatched.length, 1);
+  assert.ok(dispatched[0].includes(next));
+  assert.match(dispatched[0], /no deployment/);
+  await survey(h);
+  assert.deepEqual(openDecisions(h.root), []);
+  assert.equal(read(h, login).deploy, undefined);
+});
+
+test('native Change Review findings offer a first design for their head without queuing another job', async t => {
+  const h = workspace(t);
+  const item = finished(h, 'rounding');
+  const head = tipOf(h, item.branch);
+  await fixRisk(h.root, 'api', item.id, { head, findings: 'The receipt total changes on reload.' }, NOW);
+  const before = read(h, item);
+
+  await survey(h);
+  const [offer] = openDecisions(h.root);
+  assert.equal(offer.answerTo.check.mode, 'design');
+  assert.match(offer.question, /receipt total changes on reload/);
+  assert.deepEqual(read(h, item), before);
+
+  onBranch(h, item.branch, 'rounding.txt', 'new code');
+  const result = await carryOutAnswer(h.root, offer.id, { value: 'design-check', deliverMain: () => assert.fail('moved branch') });
+  assert.match(result.message, /No check started/);
+  await survey(h);
+  assert.deepEqual(openDecisions(h.root), []);
+});
 
 // Which commit a grade belongs to.
 

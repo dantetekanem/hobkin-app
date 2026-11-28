@@ -924,7 +924,8 @@ export async function fixRisk(root, reference, id, { head, findings } = {}, now 
   if (!head || tip !== head) throw Error(`"${item.title}" moved since the review of ${head?.slice(0, 7) || 'its commit'}, so a newer review speaks for it.`);
 
   const note = `${RISK_NOTE} at ${head.slice(0, 7)}. ${RISK_ASK}\n\n${String(findings ?? '').trim()}`;
-  updateItem(root, project.slug, item.id, { workNote: note }, now);
+  const reviewedRisk = { head, reason: String(findings ?? '').trim().slice(0, LONGEST_REMAINS) };
+  updateItem(root, project.slug, item.id, { workNote: note, reviewedRisk }, now);
   retryItem(root, project.slug, item.id, now);
   return reply(`An agent goes back to "${item.title}" on ${nameOf(project)} next, to make it safe to deploy.`);
 }
@@ -939,6 +940,10 @@ export function riskStays(root, reference, id, { head, rounds, why, findings } =
   const named = `"${item.title}" on ${nameOf(project)}`;
   const after = why === 'unchanged' ? 'its agent went back to it and left it as it was.' : `after ${rounds} round${rounds === 1 ? '' : 's'} of fixes.`;
   const remains = String(findings ?? '').trim();
+  const reason = remains.slice(0, LONGEST_REMAINS);
+  if (head && (item.reviewedRisk?.head !== head || item.reviewedRisk.reason !== reason)) {
+    updateItem(root, project.slug, id, { reviewedRisk: { head, reason } }, now);
+  }
   const remainsShown = remains.length > LONGEST_REMAINS ? `${remains.slice(0, LONGEST_REMAINS - 1).trimEnd()}…` : remains;
   const detail = [
     `hobkin's review still finds ${named} risky to deploy at ${String(head ?? '').slice(0, 7)}, ${after}`,

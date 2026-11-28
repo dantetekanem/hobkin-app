@@ -11,6 +11,7 @@ import { atomicJson } from '../config.mjs';
 import { retireClosedIssues } from './closed-issues.mjs';
 import { readReviewGrades, reviewsFolder } from './grades.mjs';
 import { areaOf, isTestPath } from './patterns.mjs';
+import { offerRiskChecks } from './risk-check.mjs';
 import { readOnce } from './one-read.mjs';
 import { modelsAt, sameCodeAs, specsAt } from './proofs.mjs';
 import { BRANCH_PREFIX, changesOnlyDocs, defaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
@@ -772,6 +773,7 @@ async function surveyHeld(root, { now = Date.now(), gh = defaultGh, reviews = re
   const adopted = [];
   const retired = [];
   const closedIssues = [];
+  const freshSurveys = [];
   // A goal has no branches, and git would read the repository around its folder.
   const surveyed = chosenProjects(root).filter(project => !isGoal(project));
   for (const { slug, path } of surveyed.filter(project => !only || project.slug === only)) {
@@ -790,6 +792,7 @@ async function surveyHeld(root, { now = Date.now(), gh = defaultGh, reviews = re
       settled.push(...settleItems(root, slug, found, now));
       filed.push(...fileShipWork(root, slug, found, now));
       adopted.push(...adoptStrayBranches(root, slug, found, now));
+      freshSurveys.push({ slug, repo: path ?? clone, survey: found.survey });
     } catch {
       // A repository that cannot be read today keeps what it said last time, and closes nothing.
       if (previous[slug]) projects[slug] = previous[slug];
@@ -798,5 +801,6 @@ async function surveyHeld(root, { now = Date.now(), gh = defaultGh, reviews = re
   }
   const survey = only ? intoLatest(root, surveyed, projects) : { at: new Date(now).toISOString(), projects };
   atomicJson(surveyPath(root), survey);
+  for (const entry of freshSurveys) await offerRiskChecks(root, entry.slug, entry.repo, entry.survey, now);
   return { ...survey, settled, filed, adopted, retired, closedIssues };
 }

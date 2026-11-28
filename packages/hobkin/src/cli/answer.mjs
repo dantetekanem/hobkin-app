@@ -9,6 +9,9 @@ import { answerDeploy } from './work/deploys.mjs';
 import { answerPair } from './work/pairs.mjs';
 import { answerPickUp } from './work/pick-up.mjs';
 import { findItem, findProject } from './work/names.mjs';
+import { answerRiskCheck } from './work/risk-check.mjs';
+import { paths } from './work/store.mjs';
+import { readUnmerged } from './work/unmerged.mjs';
 import { answerSubscriptionPause } from './work/subscription.mjs';
 
 const USAGE = 'Say `hobkin decisions` to list what is open, or `hobkin decisions answer <id> <value>`, with `--typed "<their words>"` in place of the value for an answer in their own words.';
@@ -25,6 +28,12 @@ function carryOutChoice(root, { answerTo }, value, now) {
   if (answerTo?.kind === 'merge') return answerOffer(root, answerTo, value, now);
   if (answerTo?.kind === 'pair') return answerPair(root, value, answerTo.rows, now);
   if (answerTo?.kind === 'deploy') return answerDeploy(root, value, answerTo, now);
+  if (answerTo?.kind === 'risk-check') {
+    const { slug } = answerTo;
+    const project = findProject(root, slug);
+    const open = project.state === 'chosen' ? readUnmerged(root).projects[slug]?.open ?? [] : [];
+    return answerRiskCheck(root, project.path ?? paths(root, slug).clone, open, answerTo, value);
+  }
   if (answerTo?.kind === 'pickup') return answerPickUp(root, value, answerTo.keys);
   if (answerTo?.kind === 'subscription') return answerSubscriptionPause(root, value, answerTo.until, now);
   if (answerTo?.kind === 'autonomy') return answerPromotion(root, answerTo.taskClass, value, now);
@@ -54,7 +63,7 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
   const { question, answerTo, at, from } = decision;
   const kind = answerTo?.kind;
   // The desktop path must not acknowledge a choice that has no route. Typed words can still go to Chat.
-  const hasHandler = ['work', 'routine', 'outside', 'reminder', 'merge', 'pair', 'deploy', 'pickup', 'subscription', 'chat', 'routines', 'land', 'read'].includes(kind)
+  const hasHandler = ['work', 'routine', 'outside', 'reminder', 'merge', 'pair', 'deploy', 'risk-check', 'pickup', 'subscription', 'chat', 'routines', 'land', 'read'].includes(kind)
     || (kind === 'action' && (answerTo.id || ['done', 'drop', 'hobkin'].includes(value)));
   if (deliverMain && !words && !hasHandler) return { ok: false, unavailable: 'handler' };
   if (deliverMain && kind === 'work') {
@@ -83,7 +92,7 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
   if (deliverMain) {
     if (came?.unavailable) return { ok: false, unavailable: 'target' };
     if (came?.ok === false) return came;
-    if (came?.handOffText && kind === 'deploy') await deliverMain(decision, came.handOffText, true);
+    if (came?.handOffText && ['deploy', 'risk-check'].includes(kind)) await deliverMain(decision, came.handOffText, true);
     else if (asked && kind === 'routines') await deliverMain(decision, asked, true);
     else if (kind === 'chat' || (words && !['work', 'routine', 'outside'].includes(kind))) await deliverMain(decision, words ?? choice.label);
   }
