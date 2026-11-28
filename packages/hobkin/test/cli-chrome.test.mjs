@@ -107,8 +107,11 @@ for (const availability of ['installed', 'absent', 'broken']) {
   test(`the main chat opens and accepts its ordinary prompt with Chrome ${availability}`, async t => {
     const root = folder(t);
     const config = initialize(root, { cwd: root });
-    // Never execute the SDK's installed or inline extension loaders in this fixture.
+    // Never execute the SDK's installed or inline extension loaders in this fixture. Pi's own built-in ones read as loaded.
     t.mock.method(DefaultResourceLoader.prototype, 'reload', async () => {});
+    t.mock.method(DefaultResourceLoader.prototype, 'getExtensions', () => ({
+      extensions: ['builtin:codemode', 'builtin:tool-search'].map(path => ({ path })), errors: [],
+    }));
     const prompts = [];
     const commands = t.mock.fn(() => {
       if (availability === 'broken') throw Error('Command listing is unavailable.');
@@ -117,12 +120,13 @@ for (const availability of ['installed', 'absent', 'broken']) {
     let bound = false;
     const session = await openPiSession({ root, config }, {
       agentDir: join(root, 'agent'),
-      createSession: async ({ sessionManager, thinkingLevel }) => ({ session: {
+      createSession: async ({ sessionManager, thinkingLevel, tools }) => ({ session: {
         sessionId: sessionManager.getSessionId(),
         sessionFile: sessionManager.getSessionFile(),
         thinkingLevel,
         model: { provider: 'fixture', id: 'local' },
         extensionRunner: { getRegisteredCommands: commands },
+        getActiveToolNames: () => tools,
         async bindExtensions() { bound = true; },
         async prompt(text) { prompts.push(text); return 'Useful reply.'; },
         dispose() {},
