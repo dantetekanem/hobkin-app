@@ -70,7 +70,7 @@ test('empty inheritance isolates discovery but retains Hobkin prompts, hooks and
   assert.deepEqual(loader.additionalPromptTemplatePaths, []);
   assert.equal(loader.systemPromptOverride('inherited SYSTEM.md'), undefined);
   assert.deepEqual(loader.agentsFilesOverride({ agentsFiles: [{ path: '/inherited', content: 'no' }] }), { agentsFiles: [] });
-  assert.equal(loader.appendSystemPrompt.length, 5);
+  assert.equal(loader.appendSystemPrompt.length, 6, 'prompt, taste, learning-context, v2-runtime, memory and canvas');
   const hooks = {};
   loader.extensionFactories.at(-1)({ on: (name, fn) => { hooks[name] = fn; } });
   const prompt = hooks.before_agent_start({ systemPrompt: 'base' }).systemPrompt;
@@ -159,8 +159,18 @@ for (const [scriptedMain, active] of [[false], [true], [true, []], [true, ['clie
   const { openConversation } = await import('../src/cli/pi-session.mjs');
   const result = await openConversation({ root: h.root, config: h.config, file: join(h.root, 'sessions', 'main.jsonl') }, h.dependencies);
   const handlers = {}, tools = [], calls = [];
+  // Pi runs every handler of an event in the order they came, each seeing the prompt the one before it set and its options.
+  const emit = async (name, event, ctx) => {
+    let systemPrompt = event.systemPrompt;
+    const systemPromptOptions = { skills: [], sections: {} };
+    for (const handler of handlers[name] ?? []) {
+      const answer = await handler({ ...event, systemPrompt, systemPromptOptions }, ctx);
+      if (answer?.systemPrompt !== undefined) systemPrompt = answer.systemPrompt;
+    }
+    return { systemPrompt };
+  };
   h.loader().extensionFactories.at(-1)({ registerTool: tool => tools.push(tool), on: (name, handler) => {
-    assert.equal(handlers[name], undefined); handlers[name] = handler;
+    (handlers[name] ??= []).push(handler);
   }, getActiveTools: () => h.options().tools });
   assert.equal(h.loader().extensionFactories.length, 3);
   assert.ok(h.loader().additionalExtensionPaths.includes(extensionPath));
@@ -171,21 +181,21 @@ for (const [scriptedMain, active] of [[false], [true], [true, []], [true, ['clie
     const { op } = JSON.parse(request); calls.push(op);
     return JSON.stringify({ ok: true, result: op === 'persona' ? 'Normal' : op === 'directions' ? 'directions' : [] });
   } } };
-  if (!scriptedMain) handlers.session_start({}, ctx);
+  if (!scriptedMain) await emit('session_start', {}, ctx);
   if (active) {
     h.session.getActiveToolNames = () => active;
     await assert.rejects(result.session.bindExtensions({ mode: 'rpc' }), /missing|re-enabled/); return;
   }
   await result.session.bindExtensions({ mode: 'rpc' });
   if (scriptedMain) assert.deepEqual(h.session.getActiveToolNames(), ['client']);
-  assert.match((await handlers.before_agent_start({ systemPrompt: 'base' }, ctx)).systemPrompt, /base/);
+  assert.match((await emit('before_agent_start', { systemPrompt: 'base' }, ctx)).systemPrompt, /base/);
   assert.deepEqual(calls, scriptedMain ? [] : ['persona', 'directions', 'memory', 'memories', 'decided']);
   if (scriptedMain) {
     assert.deepEqual(tools, []); assert.equal(h.options().modelRuntime, undefined);
     assert.equal(result.services.settingsManager, h.options().settingsManager);
     assert.equal(h.loader().settingsManager, h.options().settingsManager);
     assert.deepEqual(h.options().settingsManager.isolated, { compaction: { enabled: false }, retry: { enabled: false } });
-    assert.match(handlers.before_agent_start({ systemPrompt: 'base' }).systemPrompt, /Current memory/);
+    assert.match((await emit('before_agent_start', { systemPrompt: 'base' })).systemPrompt, /Current memory/);
     await result.services.resourceLoader.reload(); result.services.assertMainInvariants();
     for (const names of [[], ['client', 'bash']]) {
       h.session.getActiveToolNames = () => names;
