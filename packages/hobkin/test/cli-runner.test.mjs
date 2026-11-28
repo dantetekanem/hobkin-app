@@ -1102,7 +1102,8 @@ test('context file and total envelope limits fail closed without provider use', 
   assert.match((await runner.snapshot()).errors[0].message, /limit|large/);
 
   await writeFile(join(fixtureData.root, 'large'), 'x'.repeat(32768));
-  await fixtureData.save({ ...fixtureData.schedule, context: ['large', 'large'] });
+  // Each file is within its limit, and nine of them are past the 256 KiB a prompt may hold (`prompt-bounds.mjs`).
+  await fixtureData.save({ ...fixtureData.schedule, context: Array(9).fill('large') });
   await runner.tick();
   assert.equal(calls, 0);
   assert.match((await runner.snapshot()).errors[0].message, /envelope/);
