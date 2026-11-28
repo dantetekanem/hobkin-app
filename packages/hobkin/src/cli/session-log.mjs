@@ -19,11 +19,13 @@ function append(folder, event) {
 }
 
 /**
- * The title has to outlive the command that started the session, and the job that runs it only knows the name. So does the task class its
+ * The title has to outlive the command that started the session, and the job that runs it only knows the name. So do the folder it
+ * works in, which everything the main agent hears of it names, so two projects' sessions never pass for one, and the task class its
  * brief named, which its end counts in (`autonomy.mjs`).
  */
-export const recordSessionStart = (root, { name, title, report, wake, taskClass }, now = Date.now()) => append(folderOf(root), {
-  name, title, report, ...(wake ? { wake } : {}), ...(taskClass ? { taskClass } : {}), startedAt: new Date(now).toISOString(),
+export const recordSessionStart = (root, { name, title, report, cwd, wake, taskClass }, now = Date.now()) => append(folderOf(root), {
+  name, title, report, ...(cwd ? { cwd } : {}), ...(wake ? { wake } : {}), ...(taskClass ? { taskClass } : {}),
+  startedAt: new Date(now).toISOString(),
 });
 
 /** Written when a session's job ends (`session-jobs.mjs`). A session's report sits beside this log. */
@@ -152,10 +154,11 @@ export function sessionReports(root, deleted) {
     .map(({ session, body }) => reportOf(session, body));
 }
 
-const toldToMainAgent = ({ name, title, said, report, reportRef, endedAt, userStop }) => ({
+const toldToMainAgent = ({ name, title, cwd, said, report, reportRef, endedAt, userStop }) => ({
   ...(reportRef ? { reportRef } : {}),
   name,
   title: title ?? name,
+  ...(cwd ? { cwd } : {}),
   endedAt,
   said: userStop
     ? `The user stopped run ${userStop.runId} (${title ?? name}). ${userStop.reason} Do not retry or restart this stopped work unless the user explicitly asks. Partial results are retained.`

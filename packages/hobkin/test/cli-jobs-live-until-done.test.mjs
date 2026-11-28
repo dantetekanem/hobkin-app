@@ -482,7 +482,7 @@ test("a living job's reply reaches the main agent once, and the answer reaches t
 
   const woken = wakesOf(app);
   assert.equal(woken.length, 1, 'told once');
-  assert.deepEqual(JSON.parse(woken[0].split('\n')[1]), { jobs: [{ title: 'Fix totals', routineId, said: ASKED }] });
+  assert.deepEqual(JSON.parse(woken[0].split('\n')[1]), { jobs: [{ title: 'Fix totals', cwd: h.root, routineId, said: ASKED }] });
 
   await app.runner.messageCheck({ scheduleId: routineId, message: 'Put it on fix-totals.' });
   assert.deepEqual(job.heard, ['Put it on fix-totals.']);
@@ -492,6 +492,37 @@ test("a living job's reply reaches the main agent once, and the answer reaches t
   await app.tickWakes();
   await app.runtime.mainWork;
   assert.equal(wakesOf(app).length, 1, 'a turn that ends with no words tells nobody');
+});
+
+/** A project folder of its own, outside the home, as two projects are. */
+function project(t, name) {
+  const folder = mkdtempSync(join(tmpdir(), `${name}-`));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
+
+test("two projects' jobs that end a turn at once reach the main agent each with the folder it works in", async t => {
+  const h = home(t);
+  const calls = [];
+  const app = await h.open({ runHarness: sessionCalls(calls) });
+  const shop = project(t, 'shop');
+  const client = project(t, 'hobkin-app');
+  await startSession({ root: h.root, title: 'Walk the shop before its deploy', brief: 'Walk it.', cwd: shop, approved: true, tier: 'high' });
+  await startSession({ root: h.root, title: 'Build the pre-deploy check skill', brief: 'Build it.', cwd: client, approved: true, tier: 'high' });
+  void app.tickSessions();
+  await until(() => calls.length === 2);
+  const jobIn = folder => calls.find(call => call.request.cwd === folder);
+
+  jobIn(client).options.onIdle('Waiting for this checkout to go back to main.');
+  jobIn(shop).options.onIdle('Signed in. May I seed a second store?');
+  await app.tickWakes();
+  await app.runtime.mainWork;
+
+  const [woken] = wakesOf(app);
+  assert.deepEqual(JSON.parse(woken.split('\n')[1]).jobs.map(({ title, cwd, said }) => [title, cwd, said]), [
+    ['Build the pre-deploy check skill', client, 'Waiting for this checkout to go back to main.'],
+    ['Walk the shop before its deploy', shop, 'Signed in. May I seed a second store?'],
+  ]);
 });
 
 test('a session job lives past its turn, hears the user and its schedules there, and ends with the report hobkin_done gave', { timeout: 20000 }, async t => {

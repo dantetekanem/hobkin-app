@@ -340,10 +340,14 @@ export class HobkinRunner {
     return Math.max(tracked.length, runningCheckCount(state) - idleRunning);
   }
 
-  /** A living job's turn ended without `hobkin_done`, saying `said`: it sits idle until a turn starts on it again. */
-  jobIdle({ id, title, scheduleId }, said) {
+  /**
+   * A living job's turn ended without `hobkin_done`, saying `said`: it sits idle until a turn starts on it again. The folder it works
+   * in goes with what it said, so the main agent never takes one project's job for another's.
+   */
+  jobIdle({ id, title, scheduleId, cwd }, said) {
     this.idle.set(id, {
       title,
+      ...(cwd ? { cwd } : {}),
       routineId: scheduleId,
       since: new Date(this.now()).toISOString(),
       said: String(said ?? '').trim().slice(0, LONGEST_SAID),
