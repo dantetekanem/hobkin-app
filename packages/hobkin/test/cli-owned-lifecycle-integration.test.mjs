@@ -192,6 +192,7 @@ test('closed background bridge refuses helpers while preserving parent completio
 test('owned harness forwards only trusted policy while retaining closed admission and cleanup', { timeout: 1000 }, async () => {
   const app = Object.create(HobkinApplication.prototype), calls = [], active = {};
   const policy = () => true, scope = { cancel: async () => ({ confirmed: true }) };
+  app.config = {};
   app.runtime = { directory: fixtureHome, active: new Map([['root', active]]),
     state: async () => ({ runs: { root: { id: 'root', harnessId: 'harness', status: 'running' } } }),
     ownedLifecycle: { register: options => { calls.push(options); return scope; } },
