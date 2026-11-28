@@ -13,7 +13,7 @@ syncBuiltinESMExports();
 // Replace SDK and transport BEFORE importing the dependency graph; no resource loader can initialize.
 const hooks = registerHooks({ resolve(specifier, context, next) {
   let source;
-  if (specifier === '@earendil-works/pi-coding-agent') source = 'export const defineTool = value => value;';
+  if (specifier === '@earendil-works/pi-coding-agent') source = 'export const defineTool = value => value; export const stripFrontmatter = text => text;';
   else if (specifier === '@earendil-works/pi-ai') source = 'export const clampThinkingLevel = () => { throw Error("Model API forbidden"); }; export const getSupportedThinkingLevels = clampThinkingLevel;';
   else if (specifier.endsWith('/rpc-process.mjs')) source = 'export const startRpcProcess = options => globalThis[Symbol.for("persona-rpc-transport")](options);';
   else if (specifier.startsWith('@earendil-works/')) throw Error(`Forbidden dependency: ${specifier}`);

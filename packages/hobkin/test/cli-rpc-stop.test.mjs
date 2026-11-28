@@ -14,6 +14,7 @@ syncBuiltinESMExports();
 const sdkStub = `data:text/javascript,${encodeURIComponent(`
   const refuse = () => { throw Error('Real SDK execution forbidden'); };
   export const defineTool = refuse, createAgentSession = refuse, ModelRuntime = { create: refuse };
+  export const stripFrontmatter = text => text;
   export class DefaultResourceLoader { reload() { refuse(); } }
 `)}`;
 const sdkGuard = registerHooks({ resolve(specifier, context, next) {

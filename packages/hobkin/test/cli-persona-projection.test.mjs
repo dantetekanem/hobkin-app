@@ -18,7 +18,7 @@ globalThis.fetch = blocked;
 syncBuiltinESMExports();
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === '@earendil-works/pi-coding-agent') return { shortCircuit: true,
-    url: 'data:text/javascript,export const defineTool = value => value;' };
+    url: 'data:text/javascript,export const defineTool = value => value; export const stripFrontmatter = text => text;' };
   if (specifier.includes('pi-coding-agent/')) throw Error('Unexpected SDK subpath');
   return next(specifier, context);
 } });
