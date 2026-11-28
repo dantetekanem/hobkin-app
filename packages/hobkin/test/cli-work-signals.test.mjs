@@ -34,7 +34,7 @@ function project(root, slug = 'api', level = 'important', { studied = true } = {
   mkdirSync(paths(root, slug).directory, { recursive: true });
   if (studied) writeFileSync(paths(root, slug).project, '# What it is\n');
   const at = new Date(now).toISOString();
-  writeState(root, slug, { lastLookAt: at, lastLensAt: at, lastIdeasAt: at });
+  writeState(root, slug, { lastLookAt: at, lastLensAt: at, lastIdeasAt: at, lastMachinesAt: at });
 }
 
 const looksOf = (root, options = {}) => planWork(root, { now, ...options }).entries.filter(entry => entry.focus === 'signals');
