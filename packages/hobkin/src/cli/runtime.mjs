@@ -1240,10 +1240,11 @@ export class HobkinRuntime {
             disposition = result;
             preflight = result !== false;
             turn.preflight = preflight && disposition !== 'handled';
-            if (signal.aborted) {
+            // A stop under way aborts only once it has recorded who stopped the turn, so it counts here already.
+            if (signal.aborted || this.active.get(id)?.cancelling) {
               // Throwing here bypasses Pi's settlement cleanup after it has started the run.
               void session.abort().catch(() => {});
-              accepted.reject(signal.reason);
+              accepted.reject(signal.aborted ? signal.reason : new DOMException('The turn was stopped before submission.', 'AbortError'));
             } else if (preflight) {
               accepted.resolve({ id });
             } else {
