@@ -233,11 +233,14 @@ test('a pull request’s review is told as its units, in the order the story wal
   assert.equal(assessment?.summary.level, 'high', 'the change review comes with the review')
   assert.equal(status.assessment?.state, 'ready')
   const nodeOf = (title: string) => review.nodes.find((node) => node.title === title && node.kind !== 'context')!
+  const caller = review.nodes.find((node) => node.kind === 'context' && node.title === 'CartsController#show')!
   assert.deepEqual(
     review.story.map(({ kind, title, text, unit, level, focus }) => ({ kind, title, text, unit, level, focus })),
     [
       { kind: 'outcome', title: 'Round the cart total', text: 'Rounds the total before anyone sees it, and adds a count of items.', unit: undefined, level: undefined, focus: [] },
       { kind: 'walk', title: 'Cart#count is new', text: 'A count of items, read by nothing yet.', unit: 'u2', level: 'safe', focus: [nodeOf('count').id] },
+      // The scanned way in to the total walks just before its change.
+      { kind: 'walk', title: 'CartsController#show', text: 'CartsController#show → Cart#total', unit: undefined, level: undefined, focus: [caller.id] },
       { kind: 'walk', title: 'Cart#total now rounds every total', text: 'The total is rounded before anyone sees it.', unit: 'u1', level: 'high', focus: [nodeOf('total').id] },
     ],
   )
