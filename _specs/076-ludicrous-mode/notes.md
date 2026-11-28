@@ -50,7 +50,8 @@ The computer: a Mac17,8 with 18 cores (6 performance), 64 GB of memory and 1,068
 
 ## Not proven yet
 
-- A1 in the live window, A14's benchmarks with 100 agents, and A19's reading of real trails. Each needs the host to start again with this branch, and S10's real run needs the user's go-ahead.
+- A1 in the live window, A14's benchmarks with 100 agents, and A19's reading of real trails. Each needs a real run, and an agent may not start one: the user starts S10's run.
+- S10's first run, on 2026-11-27, at the 30 tier on a throwaway project, was stopped at the user's word after 25 minutes, all of it planning: drafts and critiques done, the plan step under way. 11 Pi agents, at most 5 at once, 2,261,772 tokens. It never reached building.
 
 ## S1's question, answered
 
