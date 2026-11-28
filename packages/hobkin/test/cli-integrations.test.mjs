@@ -195,6 +195,7 @@ test("a run's call of an offered tool crosses its own pipe to the host, named as
 function owning(integrations, admission) {
   const handed = [];
   const app = Object.assign(Object.create(HobkinApplication.prototype), {
+    config: {},
     integrations,
     runtime: {
       directory: '/nowhere',
