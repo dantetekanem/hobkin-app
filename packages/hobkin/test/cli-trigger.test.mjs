@@ -61,7 +61,6 @@ async function fixture(t, runHarness) {
         ...options,
         modelRuntime: models,
         model,
-        tools: ['run_routine', 'message_check'],
         settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
       }),
     }),
