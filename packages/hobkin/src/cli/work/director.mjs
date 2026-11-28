@@ -397,7 +397,7 @@ export class WorkDirector {
   async guardFolders() {
     for (const run of this.running()) {
       const { folder } = run;
-      if (!folder?.branch || run.moved) continue;
+      if (!folder?.branch || run.moved || run.leaving) continue;
       const branch = await headBranch(folder.repo);
       if (!branch || branch === folder.branch) continue;
       run.moved = true;
@@ -1127,6 +1127,8 @@ export class WorkDirector {
         ended = handed ? this.handedOutcome(entry) : await runIn(place, signal);
         return this.noteUsageLimit(ended, sessionFile);
       } finally {
+        // Handing the folder back takes it off the run's branch, which is no move of the user's (`guardFolders`).
+        entry.leaving = true;
         // A folder that went away during the run must not hide how the run ended. One an agent may still work in is left as it is.
         if (!handed || ended?.status === 'completed') await this.leave(slug, item, place).catch(() => {});
       }
