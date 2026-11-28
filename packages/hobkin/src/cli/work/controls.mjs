@@ -723,6 +723,17 @@ function pushbackOn(root, { slug }, { branch, pushbacks = [] }, now) {
   return { pushbacks: [...pushbacks, { at: new Date(now).toISOString(), area: unit?.area ?? null }] };
 }
 
+/**
+ * Work filed for an item's branch, as a description of what its run left, has nothing left to describe once the item is done, or once
+ * its run was stopped as not approved. It leaves the queue, as a drop does, and teaches nothing. A no from a card keeps it, so deleting
+ * the branch still names it in what it takes.
+ */
+function dropWorkFor(root, slug, id, now = Date.now()) {
+  for (const other of readItems(root, slug)) {
+    if (other.ships === id && runnableStates.includes(other.state)) updateItem(root, slug, other.id, { state: 'dropped' }, now);
+  }
+}
+
 function recordNo(root, project, item, now) {
   updateItem(root, project.slug, item.id, { state: 'declined', ...pushbackOn(root, project, item, now) }, now);
 }
@@ -751,10 +762,8 @@ export function declineStopped(root, slug, id, now = Date.now()) {
   if (!item) return;
   recordNo(root, project, item, now);
   overriddenOn(root, project, now);
-  // Work filed for its branch while the run was ending, as a description of what it recorded, goes with the no, as a drop does.
-  for (const other of readItems(root, slug)) {
-    if (other.ships === id && runnableStates.includes(other.state)) updateItem(root, slug, other.id, { state: 'dropped' }, now);
-  }
+  // Work filed for its branch while the run was ending, as a description of what it recorded, goes with the no.
+  dropWorkFor(root, slug, id, now);
 }
 
 // Items nothing works on any more, so a branch only they name is free to go.
@@ -1072,6 +1081,7 @@ export function markDone(root, reference, id) {
   const item = findItem(root, project, id);
   assertNotRunning(root, project, item);
   updateItem(root, project.slug, item.id, { state: 'done', left: null, closedByUser: true });
+  dropWorkFor(root, project.slug, item.id);
   return cardReply(project, item, 'marked it done', named => `${named} is done. It leaves the queue, and any branch or PR stays as it is.`);
 }
 
