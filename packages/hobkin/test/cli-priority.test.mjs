@@ -64,8 +64,14 @@ test('a caller that waits on its child, as the main chat does, starts it at norm
   await once(plain.stdout, 'data');
   const { handle } = await rpcChild(t, { utility: false });
   assert.equal(priorityOf(handle.pid), priorityOf(plain.pid));
+  const reference = plainChild(t, TASKPOLICY, ['-c', 'utility', process.execPath, '-e', ECHO]);
+  await once(reference.stdout, 'data');
   const { handle: lowered } = await rpcChild(t);
-  assert.ok(priorityOf(lowered.pid) < priorityOf(handle.pid), 'a background child still runs below it');
+  assert.equal(priorityOf(lowered.pid), priorityOf(reference.pid), 'a background child runs at utility, as taskpolicy gives it');
+  // That is below a normal child, unless this process is held at utility already, as hobkin starts its agents: then nothing runs below it.
+  if (priorityOf(reference.pid) < priorityOf(plain.pid)) {
+    assert.ok(priorityOf(lowered.pid) < priorityOf(handle.pid), 'a background child still runs below it');
+  }
 });
 
 test('a command that is missing or cannot run fails as it always did, naming the program, not through taskpolicy', async t => {
