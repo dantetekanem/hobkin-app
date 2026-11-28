@@ -102,6 +102,6 @@ export function studied(h, name, level = 'important') {
   mkdirSync(paths(h.root, name).directory, { recursive: true });
   writeFileSync(paths(h.root, name).project, '# What it is\n');
   const now = new Date(h.clock).toISOString();
-  writeState(h.root, name, { lastLookAt: now, lastLensAt: now, lastIdeasAt: now, lastSignalsAt: now });
+  writeState(h.root, name, { lastLookAt: now, lastLensAt: now, lastIdeasAt: now, lastSignalsAt: now, lastMachinesAt: now });
   return checkout;
 }
