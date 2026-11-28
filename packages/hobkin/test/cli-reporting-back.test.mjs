@@ -686,7 +686,7 @@ function workingOn(t, root) {
   const now = new Date().toISOString();
   mkdirSync(paths(root, 'api').directory, { recursive: true });
   writeFileSync(paths(root, 'api').project, '# What it is\n');
-  writeState(root, 'api', { lastLookAt: now, lastLensAt: now, lastIdeasAt: now, lastSignalsAt: now });
+  writeState(root, 'api', { lastLookAt: now, lastLensAt: now, lastIdeasAt: now, lastSignalsAt: now, lastMachinesAt: now });
   atomicJson(join(root, 'work', 'unmerged.json'), { at: now, projects: {} });
   writeMode(root, { enabled: true, startGapMs: 0, lastDiscoveryAt: now });
   return fileItem(root, 'api', { key: 'fix login', kind: 'fix', title: 'Fix login', brief: 'The first change.' });
@@ -729,16 +729,17 @@ test('an agent stopped from the screen says how in Chat, and the main agent hear
     await runsEnded(app);
 
     assert.equal(readItems(h.root, 'api')[0].state, 'declined');
-    assert.deepEqual(systemLines(await app.refresh()).map(({ content }) => content), [
-      'Stopped "Fix login" on api for now; it waits at the end of the queue.',
-      'Stopped "Fix login" on api: not approved, so it will not run again.',
-    ]);
+    // A stop is told once it is confirmed, as any run's is (`recordUserStop`): Chat names what stopped and how, and the
+    // main agent hears not to start it again.
+    const lines = systemLines(await app.refresh()).map(({ content }) => content);
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /\(api: Fix login\)\. Stopped for now\./);
+    assert.match(lines[1], /\(api: Fix login\)\. Not approved\./);
     const sent = t.mock.method(app.runtime, 'send');
     await app.send('i stopped it');
-    assert.deepEqual(noteOf(sent.mock.calls[0].arguments[0]).userDid.map(({ did, title }) => [did, title]), [
-      ['stopped it for now', 'Fix login'],
-      ['stopped it: not approved', 'Fix login'],
-    ]);
+    const heard = noteOf(sent.mock.calls[0].arguments[0]).userDid;
+    assert.deepEqual(heard.map(({ title }) => title), ['api: Fix login', 'api: Fix login']);
+    for (const { did } of heard) assert.match(did, /Do not retry or restart this stopped work unless the user explicitly asks/);
   } finally {
     await app.close();
   }

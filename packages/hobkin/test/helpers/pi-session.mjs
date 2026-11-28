@@ -77,6 +77,8 @@ export function fakePi(root, controls = new Map()) {
         },
         async bindExtensions() {},
         getActiveToolNames() { return [...tools]; },
+        // What Pi had queued and not read, which a stop takes back. This fake queues nothing.
+        async clearQueue() { return { steering: [], followUp: [] }; },
         dispose() { control.disposed = true; },
       };
       controls.set(id, control);
