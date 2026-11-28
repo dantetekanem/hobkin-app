@@ -410,14 +410,20 @@ async function twoStepsAtOnce(t, claims, { wrote = {}, others = {} } = {}) {
   const first = fileItem(h.root, 'novel', step);
   const second = fileItem(h.root, 'novel', { ...step, key: 'draft:four', title: 'Draft chapter four' });
   const project = readProject(h.root, 'novel');
+  // A step's settle commits what it claimed and only then settles its item, however long git takes.
+  const settled = { [first.id]: Promise.withResolvers(), [second.id]: Promise.withResolvers() };
+  const settleItem = h.director.settleItem.bind(h.director);
+  h.director.settleItem = (slug, id, ...rest) => {
+    const result = settleItem(slug, id, ...rest);
+    settled[id]?.resolve();
+    return result;
+  };
   h.director.startGoalDo(project, readItems(h.root, 'novel').find(({ id }) => id === first.id), project.level, {});
   h.director.startGoalDo(project, readItems(h.root, 'novel').find(({ id }) => id === second.id), project.level, {});
   while (Object.keys(gates).length < 2) await new Promise(resolve => setTimeout(resolve, 10));
   const settle = async mine => {
     gates[mine].resolve();
-    while (h.director.running().some(run => run.item === (mine === 'one' ? first.id : second.id))) await new Promise(resolve => setTimeout(resolve, 10));
-    // Its settle runs the commit just after the run leaves the list.
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await settled[mine === 'one' ? first.id : second.id].promise;
   };
   t.after(() => Object.values(gates).forEach(gate => gate.resolve()));
   const item = id => readItems(h.root, 'novel').find(entry => entry.id === id);
