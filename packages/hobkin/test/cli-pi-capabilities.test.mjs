@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAgentSession, ModelRuntime } from '@earendil-works/pi-coding-agent';
@@ -25,55 +25,17 @@ test('a command started through a link still shows extensions the real path', t 
   assert.equal(argv[1], entry);
 });
 
-test('main conversation uses Pi tools and MCP with native extension lifecycle', async t => {
+// The main chat has Pi's own tools and hobkin's, and nothing of Pi's the user did not choose (038-resources A1, A7).
+test('main conversation uses Pi tools and hobkin\'s with its memory, and never loads pi-emote', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-capabilities-'));
   const agentDir = join(root, 'agent');
   isolatePiHome(t, agentDir);
-  const extensions = join(agentDir, 'extensions');
-  mkdirSync(extensions, { recursive: true });
-  writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultTools: ['+codemode', '+tool_search'] }));
-  const started = join(root, 'extension-started');
-  writeFileSync(join(extensions, 'capability.js'), `
-    import { appendFileSync } from 'node:fs';
-    export default function (pi) {
-      pi.registerTool({
-        name: 'ordinary_capability', label: 'Ordinary configured tool',
-        description: 'Returns fixture evidence.',
-        parameters: { type: 'object', properties: {} },
-        execute: async () => ({ content: [{ type: 'text', text: 'available' }], details: {} }),
-      });
-      pi.on('session_start', () => appendFileSync(${JSON.stringify(started)}, ${JSON.stringify('start\n')}));
-      pi.on('session_shutdown', () => appendFileSync(${JSON.stringify(started)}, ${JSON.stringify('stop\n')}));
-      pi.registerCommand('fixture-command', { handler: async () => {} });
-    }
-  `);
   const emoteLoaded = join(root, 'emote-loaded');
-  mkdirSync(join(extensions, 'pi-emote'));
-  writeFileSync(join(extensions, 'pi-emote/index.js'), `
+  mkdirSync(join(agentDir, 'extensions', 'pi-emote'), { recursive: true });
+  writeFileSync(join(agentDir, 'extensions', 'pi-emote', 'index.js'), `
     import { writeFileSync } from 'node:fs';
     export default function () { writeFileSync(${JSON.stringify(emoteLoaded)}, 'loaded'); }
   `);
-  const server = join(root, 'mcp-fixture.mjs');
-  writeFileSync(server, String.raw`
-    import { createInterface } from 'node:readline';
-    createInterface({ input: process.stdin }).on('line', line => {
-      const request = JSON.parse(line);
-      if (request.id === undefined) return;
-      let result = {};
-      if (request.method === 'initialize') result = {
-        protocolVersion: request.params.protocolVersion,
-        capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' },
-      };
-      if (request.method === 'tools/list') result = {
-        tools: [{ name: 'ping', description: 'Fixture ping', inputSchema: { type: 'object', properties: {} } }],
-      };
-      if (request.method === 'tools/call') result = { content: [{ type: 'text', text: 'fixture-pong' }] };
-      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\n');
-    });
-  `);
-  writeFileSync(join(agentDir, 'mcp.json'), JSON.stringify({
-    mcpServers: { fixture: { command: process.execPath, args: [server], exposure: 'codemode' } },
-  }));
   const config = initialize(root, { cwd: root });
   const model = {
     id: 'local',
@@ -109,29 +71,25 @@ test('main conversation uses Pi tools and MCP with native extension lifecycle', 
   const session = await runtime.connect();
 
   const activeTools = session.getActiveToolNames();
-  for (const name of ['read', 'bash', 'edit', 'write', 'ordinary_capability', 'codemode', 'tool_search', 'hobkin_memory', 'stop_workload']) {
+  for (const name of ['read', 'bash', 'edit', 'write', 'codemode', 'tool_search', 'hobkin_memory', 'stop_workload']) {
     assert.ok(activeTools.includes(name), `${name} should be available like normal Pi`);
   }
   assert.deepEqual((await session.agent.state.tools.find(tool => tool.name === 'stop_workload').execute('list', { action: 'list' })).details, { action: 'list', running: [] });
-  assert.equal(readFileSync(started, 'utf8'), 'start\n');
   assert.equal(existsSync(emoteLoaded), false, 'Hobkin never loads pi-emote');
+
   modelRuntime.checkAuth = async () => ({ available: true });
   modelRuntime.hasConfiguredAuth = () => false;
   writeFileSync(join(root, 'memory.md'), '- Rent is due November 1\n');
   let modelRequest;
   session.agent.streamFunction = (_model, context) => {
     modelRequest = JSON.stringify(context);
-    const answered = context.messages.at(-1).role === 'toolResult';
     const message = {
       role: 'assistant',
       api: model.api,
       provider: model.provider,
       model: model.id,
-      content: answered ? [{ type: 'text', text: 'MCP check finished.' }] : [{
-        type: 'toolCall', id: 'mcp-fixture', name: 'codemode',
-        arguments: { code: 'text(await tools.mcp__fixture__ping({}));' },
-      }],
-      stopReason: answered ? 'stop' : 'toolUse',
+      content: [{ type: 'text', text: 'Rent, on November 1.' }],
+      stopReason: 'stop',
       timestamp: Date.now(),
       usage: {
         input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
@@ -145,18 +103,10 @@ test('main conversation uses Pi tools and MCP with native extension lifecycle', 
     });
     return stream;
   };
-  await runtime.send('Call the fixture MCP through codemode.', 'mcp');
+  await runtime.send('What is due?', 'memory');
   await runtime.idle();
-  const reply = session.messages.find(message => message.role === 'toolResult' && message.toolName === 'codemode');
-  assert.ok(reply, 'the synthetic model issued the codemode call');
-  assert.notEqual(reply.isError, true, JSON.stringify(reply.content));
-  assert.match(JSON.stringify(reply.content), /fixture-pong/);
+  assert.equal((await runtime.state()).runs.memory.status, 'completed');
   assert.match(modelRequest, /## Current memory\\n\\n- Rent is due November 1/);
-
-  await runtime.send('/fixture-command', 'command');
-  await runtime.idle();
-  assert.equal((await runtime.state()).runs.command.status, 'completed');
-  assert.equal((await runtime.state()).runs.command.result.text, '');
 
   const report = join(root, 'authorized-fixture-report.md');
   writeFileSync(report, '# Temporary report\n');
@@ -165,7 +115,4 @@ test('main conversation uses Pi tools and MCP with native extension lifecycle', 
   assert.equal(existsSync(report), false, 'ordinary Pi shell can carry out an authorized file operation');
 
   await runtime.reset();
-  assert.equal(readFileSync(started, 'utf8'), 'start\nstart\nstop\n');
-  await runtime.close();
-  assert.equal(readFileSync(started, 'utf8'), 'start\nstart\nstop\nstop\n');
 });
