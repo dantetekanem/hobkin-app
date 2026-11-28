@@ -33,6 +33,28 @@ test('what the main agent hears of each session names the folder it works in, so
   }
 });
 
+test('a session the user stopped is told as over, with a report written before the stop and the brief to start it again from', async t => {
+  const { root, folders, sessions } = await sessionsIn(t, { 'Build the pre-deploy check skill': 'hobkin-app' });
+  const session = sessions['Build the pre-deploy check skill'];
+  const lastWords = 'I still own the work. A schedule looks every two minutes for this checkout to go back to main.';
+  endSessionJob(root, session, {
+    id: `session:${session.name}`,
+    status: 'interrupted',
+    userStop: { source: 'user', reason: 'Stopped from the agent view.' },
+    result: { status: 'interrupted', text: lastWords },
+  });
+
+  const [told] = sessionsToWake(root);
+  assert.equal(told.stopRunId, `session:${session.name}`);
+  assert.equal(told.cwd, folders['Build the pre-deploy check skill']);
+  assert.match(told.said, /^The user stopped run session:\S+ \(Build the pre-deploy check skill\)\. Stopped from the agent view\./);
+  assert.match(told.said, /written before the stop/, 'what its report says about owning or waiting no longer holds');
+  assert.match(told.said, /Do not retry or restart this stopped work unless the user explicitly asks/);
+  assert.equal(readFileSync(told.report, 'utf8'), lastWords, 'its partial results are kept');
+  assert.equal(told.brief, session.brief, 'the job to start again when the user asks');
+  assert.equal(sessionsToTell(root)[0].brief, session.brief);
+});
+
 test('a missing worker handoff preserves its failed run report, including partial output', t => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-handoff-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

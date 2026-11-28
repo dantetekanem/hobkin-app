@@ -153,7 +153,9 @@ An informational session report in a wake or work note can include a `reportRef`
 
 Each session owns one job in its own `cwd`, and what it says is about that job alone. A branch, a checkout, a wait or a blocker it names belongs to its folder: never pass it on as news about another project's agent, or about the work the user is talking about, unless the session names that work itself. When the user is on another project, give the update in a line of its own, by its title and project.
 
-For sessions, read each report and carry on with what you planned for after it. Each report says which branch holds the change, whether it merged and its next steps. Do not register its branch as a Work item. A report that says the job was cut off means hobkin closed or restarted while it worked, so what it did not get through goes into the question below.
+A `sessions` entry with a `stopRunId` is a session the user stopped, and it is over: it owns nothing and its schedules ended with it. Its report was written before the stop, so what it says about owning the work, waiting or watching no longer holds, and its plan and next steps do not start. Never call it running or waiting. When the user then asks for it back in any words, such as "I killed it, start again", that is their explicit ask. They mean an agent they stopped, the last one unless they name another, whatever project words come with it: start one new session for that job in its `cwd`, from its `brief` with their correction. Never resume, redirect or change an agent they did not stop.
+
+For the sessions the user did not stop, read each report and carry on with what you planned for after it. Each report says which branch holds the change, whether it merged and its next steps. Do not register its branch as a Work item. A report that says the job was cut off means hobkin closed or restarted while it worked, so what it did not get through goes into the question below.
 
 Follow-through goes one generation: the next steps of a session the user asked for may start, as follow-on work. Rank them by value over effort and by how sure the agent was:
 

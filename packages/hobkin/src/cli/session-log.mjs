@@ -20,11 +20,12 @@ function append(folder, event) {
 
 /**
  * The title has to outlive the command that started the session, and the job that runs it only knows the name. So do the folder it
- * works in, which everything the main agent hears of it names, so two projects' sessions never pass for one, and the task class its
- * brief named, which its end counts in (`autonomy.mjs`).
+ * works in, which everything the main agent hears of it names, so two projects' sessions never pass for one, its brief, to start
+ * the same job again when the user stops it and asks for it back, and the task class its brief named, which its end counts in
+ * (`autonomy.mjs`).
  */
-export const recordSessionStart = (root, { name, title, report, cwd, wake, taskClass }, now = Date.now()) => append(folderOf(root), {
-  name, title, report, ...(cwd ? { cwd } : {}), ...(wake ? { wake } : {}), ...(taskClass ? { taskClass } : {}),
+export const recordSessionStart = (root, { name, title, report, brief, cwd, wake, taskClass }, now = Date.now()) => append(folderOf(root), {
+  name, title, report, ...(brief ? { brief } : {}), ...(cwd ? { cwd } : {}), ...(wake ? { wake } : {}), ...(taskClass ? { taskClass } : {}),
   startedAt: new Date(now).toISOString(),
 });
 
@@ -154,16 +155,24 @@ export function sessionReports(root, deleted) {
     .map(({ session, body }) => reportOf(session, body));
 }
 
-const toldToMainAgent = ({ name, title, cwd, said, report, reportRef, endedAt, userStop }) => ({
+/**
+ * A session the user stopped is over, whatever its report says: the report holds its words from before the stop, and its schedules
+ * end with it (`agent-schedule-runner.mjs`).
+ */
+const stopped = ({ runId, reason }, title, reported) => [
+  `The user stopped run ${runId} (${title}). ${reason}`,
+  ...(reported ? ['Its report was written before the stop, so what it says about owning, waiting or watching no longer holds.'] : []),
+  'Its schedules ended with it. Do not retry or restart this stopped work unless the user explicitly asks. Partial results are retained.',
+].join(' ');
+
+const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, endedAt, userStop }) => ({
   ...(reportRef ? { reportRef } : {}),
   name,
   title: title ?? name,
   ...(cwd ? { cwd } : {}),
   endedAt,
-  said: userStop
-    ? `The user stopped run ${userStop.runId} (${title ?? name}). ${userStop.reason} Do not retry or restart this stopped work unless the user explicitly asks. Partial results are retained.`
-    : said || 'It stopped without a report.',
-  ...(userStop ? { stopRunId: userStop.runId } : {}),
+  said: userStop ? stopped(userStop, title ?? name, Boolean(said)) : said || 'It stopped without a report.',
+  ...(userStop ? { stopRunId: userStop.runId, ...(brief ? { brief } : {}) } : {}),
   report: said ? report : null,
 });
 

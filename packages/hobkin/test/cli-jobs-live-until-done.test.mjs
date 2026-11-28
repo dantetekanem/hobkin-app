@@ -525,6 +525,37 @@ test("two projects' jobs that end a turn at once reach the main agent each with 
   ]);
 });
 
+test('a job the user stops while it waits on its own watch is over: the watch ends, and the main agent hears where it was and that its report came first', async t => {
+  const h = home(t);
+  const calls = [];
+  const lastWords = 'I still own the work. A schedule looks every two minutes for this checkout to go back to main.';
+  const app = await h.open({ runHarness: sessionCalls(calls, lastWords) });
+  const client = project(t, 'hobkin-app');
+  const started = await startSession({ root: h.root, title: 'Build the pre-deploy check skill', brief: 'Build it.', cwd: client, wake: true, approved: true, tier: 'high' });
+  const id = `session:${started.name}`;
+  const ended = app.tickSessions();
+  await until(() => calls.length === 1);
+  const watch = app.agentSchedules.make({ kind: 'run', id }, client, { in: '2m', every: '2m', note: 'Look whether the checkout is back on main.' });
+  calls[0].options.onIdle(lastWords);
+  await app.tickWakes();
+  await app.runtime.mainWork;
+
+  assert.equal(await app.kill(id), true);
+  await ended;
+  await app.tickAgentSchedules();
+  await app.tickWakes();
+  await app.runtime.mainWork;
+
+  assert.equal(app.agentSchedules.list({ kind: 'run', id }).find(schedule => schedule.id === watch.id).state, 'cancelled', 'its watch ended with it');
+  const [waited, stopped] = wakesOf(app).map(text => JSON.parse(text.split('\n')[1]));
+  assert.equal(waited.jobs[0].said, lastWords, 'the main agent first heard it wait');
+  const [told] = stopped.sessions;
+  assert.deepEqual([told.title, told.cwd, told.stopRunId, told.brief], ['Build the pre-deploy check skill', client, id, join(h.root, 'runtime', 'handoffs', `${started.name}.md`)]);
+  assert.match(told.said, /^The user stopped run session:\S+ \(Build the pre-deploy check skill\)\..*written before the stop/);
+  assert.equal(readFileSync(told.report, 'utf8'), lastWords, 'its partial results are kept');
+  assert.equal(wakesOf(app).length, 2, 'then that it stopped, and its wait is never told again');
+});
+
 test('a session job lives past its turn, hears the user and its schedules there, and ends with the report hobkin_done gave', { timeout: 20000 }, async t => {
   isolatedPi(t);
   const clock = { now: Date.now() };
