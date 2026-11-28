@@ -58,7 +58,9 @@ test('the decisions log is folded once per version, and another process\'s answe
   }
   assert.ok(h.reads('decisions.jsonl') - before <= 1, 'an unchanged log is not read again');
   const [first] = openDecisions(h.root);
-  assert.throws(() => { first.question = 'changed'; }, TypeError);
+  // Each read hands out its own copy, so changing one changes no later read; what it shares with the folded log stays frozen.
+  first.question = 'changed';
+  assert.equal(openDecisions(h.root)[0].question, 'Merge it?');
   assert.throws(() => first.choices.push({ value: 'maybe', label: 'Maybe' }), TypeError);
 
   // As `hobkin decide` in another process answers it.

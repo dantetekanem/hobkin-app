@@ -112,12 +112,13 @@ test('runtime uses the adopted Pi identity and captures its historical cost as b
   const runtime = await HobkinRuntime.open(h.root, h.config, {
     createMain: options => openPiSession(options, {
       agentDir: join(h.root, 'pi-agent'),
-      createSession: async ({ sessionManager }) => ({
+      createSession: async ({ sessionManager, tools }) => ({
         session: {
           sessionId: sessionManager.getSessionId(),
           sessionFile: sessionManager.getSessionFile(),
           thinkingLevel: 'medium',
           messages: [],
+          getActiveToolNames: () => tools,
           getSessionStats() { return { sessionId: this.sessionId, cost: 17.25 }; },
           subscribe() { return () => {}; },
           abort: async () => {},

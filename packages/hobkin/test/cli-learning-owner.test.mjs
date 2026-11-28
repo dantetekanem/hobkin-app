@@ -498,7 +498,7 @@ test('an old asked line in the log means nothing, and the lines around it still 
   const actions = readActions(h.root);
 
   assert.deepEqual([...actions.rejected], ['run-1', 'run-2']);
-  assert.deepEqual(Object.keys(actions).toSorted(), ['answers', 'clears', 'posted', 'rejected']);
+  assert.deepEqual(Object.keys(actions).toSorted(), ['answers', 'clears', 'covered', 'posted', 'rejected']);
 });
 
 test('the view is for a person: state, each lesson with its evidence, proposals and how to remove them', t => {
