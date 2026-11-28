@@ -1754,10 +1754,19 @@ export class HobkinApplication {
       return;
     }
     const root = this.runtime.directory;
-    const sessions = sessionsToWake(root);
+    // Admitting the turn is not telling the sessions. One that ended on its own without completing, as when its provider
+    // failed, leaves them due, and they wait five minutes so a failing provider is not asked on every tick. A turn the
+    // user or hobkin stopped told them as far as it got, and a send that was turned away is tried on the next tick.
+    const sessions = this.now() >= (this.sessionsWakeAfter ?? 0) ? sessionsToWake(root) : [];
     if (sessions.length) {
       this.waking = true;
-      return this.runtime.send(sessionsBrief(sessions)).then(() => {
+      return this.runtime.send(sessionsBrief(sessions)).then(async ({ id }) => {
+        await this.runtime.mainWork;
+        const turn = (await this.runtime.state()).runs[id];
+        if (turn?.status !== 'completed' && !turn?.userStop && !turn?.mainStop) {
+          this.sessionsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS;
+          return;
+        }
         markWoken(root, sessions);
         markHeard(root, sessions);
         markCardActionsHeard(root, sessions.filter(session => session.stopRunId)
