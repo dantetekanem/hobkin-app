@@ -1074,7 +1074,7 @@ test('a run records its fresh and cached tokens apart, and only fresh ones count
     writeFileSync(request.sessionFile, [
       { type: 'session', id: 'one' },
       { type: 'message', message: { role: 'assistant', usage: { input: 700, output: 300, cacheRead: 9000 } } },
-    ].map(entry => JSON.stringify(entry)).join('\n'));
+    ].map(entry => `${JSON.stringify(entry)}\n`).join(''));
   };
   writeMode(h.root, { enabled: true, folder: '/repos' });
 
@@ -1122,7 +1122,7 @@ test('a background Pi run records its session tokens and harness cost', async t 
     writeFileSync(request.sessionFile, [
       { type: 'session', id: 'work-session' },
       { type: 'message', message: { role: 'assistant', usage: { input: 100, output: 50 } } },
-    ].map(entry => JSON.stringify(entry)).join('\n'));
+    ].map(entry => `${JSON.stringify(entry)}\n`).join(''));
   };
   h.result = { status: 'completed', text: 'Useful: Done.', cost };
 
