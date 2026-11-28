@@ -34,7 +34,7 @@ function bothWorkersBusy(t) {
     mkdirSync(paths(root, slug).directory, { recursive: true });
     writeFileSync(paths(root, slug).project, '# What it is\n');
     const at = new Date(now).toISOString();
-    writeState(root, slug, { lastLensAt: at, lastIdeasAt: at, lastSignalsAt: at });
+    writeState(root, slug, { lastLensAt: at, lastIdeasAt: at, lastSignalsAt: at, lastMachinesAt: at });
     keys[slug] = `item:${slug}:${fileItem(root, slug, item(`fix ${slug}`), now).id}`;
   }
   const running = [{ slug: 'one', lane: 'do' }, { slug: 'two', lane: 'do' }];
@@ -89,13 +89,13 @@ test('a pause, the budget and every stop still hold a row started now, and the g
   assert.equal(rowOf(daySpent, keys.site).waiting, 'over today\'s budget');
   writeMode(root, { dailyTokens: 100000000 });
 
-  assert.equal(plan({ lastStartAt: now - 60000 }).next?.key, keys.site, 'the gap between starts does not hold it');
+  assert.equal(plan({ lastStartAt: now - 10000 }).next?.key, keys.site, 'the gap between starts does not hold it');
 });
 
 test('the gap between starts still holds every other start, a pick among them, and lets only a row started now through', t => {
   const { root, keys, plan } = bothWorkersBusy(t);
   // One worker is free, so only the gap stands in the way.
-  const withAFreeWorker = { running: [{ slug: 'one', lane: 'do' }], lastStartAt: now - 60000 };
+  const withAFreeWorker = { running: [{ slug: 'one', lane: 'do' }], lastStartAt: now - 10000 };
 
   pickNext(root, keys.api);
   assert.equal(plan(withAFreeWorker).next, null, 'a pick waits out the gap');
@@ -198,7 +198,7 @@ test('the client\'s Start now is hobkin\'s own work action, and it starts the ro
     chooseProject(root, repository(repositories, slug), level);
     mkdirSync(paths(root, slug).directory, { recursive: true });
     writeFileSync(paths(root, slug).project, '# What it is\n');
-    writeState(root, slug, { lastLookAt: at, lastLensAt: at, lastIdeasAt: at, lastSignalsAt: at });
+    writeState(root, slug, { lastLookAt: at, lastLensAt: at, lastIdeasAt: at, lastSignalsAt: at, lastMachinesAt: at });
     keys.push(`item:${slug}:${fileItem(root, slug, item(`Fix ${slug}`)).id}`);
   }
   atomicJson(join(root, 'work', 'unmerged.json'), { at, projects: {} });

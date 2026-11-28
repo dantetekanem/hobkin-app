@@ -34,7 +34,7 @@ function project(root, slug) {
   chooseProject(root, `/repos/${slug}`, 'important', now);
   mkdirSync(paths(root, slug).directory, { recursive: true });
   writeFileSync(paths(root, slug).project, '# What it is\n');
-  writeState(root, slug, { lastLensAt: new Date(now).toISOString(), lastIdeasAt: new Date(now).toISOString() });
+  writeState(root, slug, { lastLensAt: new Date(now).toISOString(), lastIdeasAt: new Date(now).toISOString(), lastMachinesAt: new Date(now).toISOString() });
   recordTokens(root, { slug, lane: 'do', tokens: 1 }, now - HOUR);
 }
 

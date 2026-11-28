@@ -707,7 +707,7 @@ function looking(t, { signals = true } = {}) {
   const at = iso(NOW);
   writeMode(h.root, { enabled: true });
   writeJson(join(h.root, 'work', 'subscription.json'), { secondary: { usedPercent: 10, windowMinutes: 10080, resetAt: NOW + 3 * DAY } });
-  writeJson(paths(h.root, 'api').state, { lastLookAt: at, lastLensAt: at, lastIdeasAt: at, lastSignalsAt: at });
+  writeJson(paths(h.root, 'api').state, { lastLookAt: at, lastLensAt: at, lastIdeasAt: at, lastSignalsAt: at, lastMachinesAt: at });
   writeFileSync(paths(h.root, 'api').project, '# What it is\n');
   if (signals) watchable(h);
   return h;
