@@ -959,7 +959,7 @@ test('a max run records Pi session tokens and cached tokens across replies', asy
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = ({ sessionFile }) => {
     const line = () => JSON.stringify({ type: 'message', message: { role: 'assistant', usage: { input: 10, cacheWrite: 200, output: 30, cacheRead: 4000 } } });
-    writeFileSync(sessionFile, [line(), line()].join('\n'));
+    writeFileSync(sessionFile, `${line()}\n${line()}\n`);
   };
 
   await h.tick();
