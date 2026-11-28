@@ -69,12 +69,22 @@ test(`application forwards its trusted metrics root through routine, session and
   t.after(() => app.close());
   const request = { id: 'fixture', metricsRoot: '/untrusted-request', sessionFile: '/untrusted/session.jsonl' };
   const options = { metricsRoot: '/untrusted-option', onEvent() {}, onReady() {}, spawnProcess() {} };
+  const { onReady: _ready, ...passedAsGiven } = options;
+  // Each harness is also handed its owned scope, none for a run that was not admitted, and the hook that binds its child.
+  // Its inbox hook is one of its own, which reaches whichever attempt is running (`code-tool-crash.mjs`).
+  const handed = ({ ready = false } = {}) => {
+    const { request: given, options: { onControl, ownedScope, onReady, ...rest } } = calls.at(-1);
+    assert.equal(typeof onControl, 'function');
+    assert.equal(ownedScope, undefined);
+    assert.equal(typeof onReady, ready ? 'function' : 'undefined');
+    return { request: given, options: rest };
+  };
   for (const run of [app.runner.runHarness, app.delivery.delivery.runHarness, app.delivery.reflection.runHarness, app.director.runHarness]) {
     const forwarded = launcher ? { ...request, launcher } : request;
     assert.deepEqual(await run(request, options), forwarded);
-    assert.deepEqual(calls.at(-1), { request: forwarded, options: { ...options, metricsRoot: app.runtime.directory } });
+    assert.deepEqual(handed({ ready: true }), { request: forwarded, options: { ...passedAsGiven, metricsRoot: app.runtime.directory } });
     await run(request);
-    assert.deepEqual(calls.at(-1), { request: forwarded, options: { metricsRoot: app.runtime.directory } });
+    assert.deepEqual(handed(), { request: forwarded, options: { metricsRoot: app.runtime.directory } });
   }
   assert.equal(options.metricsRoot, '/untrusted-option');
 });
@@ -842,7 +852,8 @@ test('application reset refreshes the connected view after preserving the previo
   app.onChange = view => views.push(view);
   const reset = await app.reset();
   const tools = toolSets.at(-1);
-  assert.deepEqual(tools.map(tool => tool.name), ['ask_question', 'run_routine', 'message_check', 'hobkin_memory', 'model_settings']);
+  assert.deepEqual(tools.map(tool => tool.name), ['ask_question', 'run_routine', 'message_check', 'hobkin_memory', 'stop_workload', 'hobkin_action_items',
+    'owned_agent', 'hobkin_schedule', 'hobkin_schedules', 'hobkin_recall', 'hobkin_remember', 'model_settings']);
   const activeBinding = (await tools.find(tool => tool.name === 'model_settings').execute('binding', {
     action: 'inspect', scope: 'main',
   })).details.activeMainBinding;
