@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["053-run-waits", "056-agent-schedules"],
-  "updated": "2026-11-26"
+  "updated": "2026-11-27"
 }
 ---
 # A job lives until its agent says it is done
@@ -69,6 +69,7 @@ The user, 2026-11-24: "review how hobkins work when asked, they keep creating wo
 - A5. `session-job.md` keeps the job in its folder (until 2026-11-27 also "with no worktree", which it no longer says), asks before touching changes not its own, merges its own branch locally when the ask names the change and its tests pass, never pushes, files no Work items, and ends with `hobkin_done`.
 - A6. After a restart, a job that was cut off ends its session with a report saying so and wakes the chat.
 - A7. A card choice that could not be sent is sent on the next try.
+- A8. Everything the chat hears of a job or a durable hobkin, a turn it ended, its end or its message, names the folder it works in (`cwd`). A job the user stopped is told as over, with its brief, its report as written before the stop and its schedules as ended.
 
 ## Steps
 
@@ -78,3 +79,4 @@ The user, 2026-11-24: "review how hobkins work when asked, they keep creating wo
 - [x] S4 (A6, A7). Runtime: hobkin 3564e0e, d8ca6f6.
 - [x] S5 (A1, A2). The window: a living idle job reads as idle, not working, and Stop ends it. The host passes `runs` whole, so `idle` and `idleSince` only needed their types on `RunSummary`. The dock says "idle since 10:51 PM · its last words" with its face at rest and counts it apart ("1 working · 1 idle"), Home's chip leaves it out and its card says Idle, and the agent page says "Idle since 10:51 PM · waiting for a message" where Thinking was. Stop is unchanged: the run stays among hobkin's active runs while it lives, so hobkin lists its stop control (read in hobkin's `runtime.mjs` and `harnesses.mjs`, not run). `ui/test/run-idle.test.ts` 5 of 5. Not seen in the window.
 - [x] S6 (A1, A4). A job started through a configured launcher lives until it is done too: it gets `hobkin_done` beside the launcher's own extensions and reads `session-job.md`, so a turn that asks no longer ends it. Runtime: 63229b86, de63741c. `test/cli-jobs-live-until-done.test.mjs` 17 of 17. Agents a job or the main chat spawns with pi-extended-teams that wait on an answer stay alive until the reply too (pi-extended-teams 36ec637, b903cc6).
+- [x] S7 (A8). Runtime: 0f891ab07 (the folder on a session's end and on a job's idle reply), 6f88f6845 (a stopped session told as over, with its brief), 8335c07cc (the folder on a durable hobkin's message). `v2-runtime.md` in the same commits, and da1452108: main reads a short name for work in flight as that work, and building something used before a deploy deploys nothing. `cli-session-log` 4 of 4, `cli-jobs-live-until-done` 19 of 19 and `cli-hobkins` 41 of 41 on an export of main. Main's prompt was read through, not tried on a model.
