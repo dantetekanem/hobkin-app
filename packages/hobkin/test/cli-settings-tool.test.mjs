@@ -112,7 +112,6 @@ test('SDK model settings tool persists exact scopes, updates the active session,
     modelRuntime,
     model: options.model ?? oldModel,
     agentDir,
-    tools,
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
   });
   const open = () => openPiSession({

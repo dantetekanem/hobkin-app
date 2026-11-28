@@ -59,7 +59,6 @@ async function fixture(t, { history = false, application = false } = {}) {
         agentDir: join(root, 'agent'),
         modelRuntime,
         model,
-        tools: [],
         settingsManager: SettingsManager.inMemory({
           compaction: { enabled: history, reserveTokens: 2000, keepRecentTokens: 100 },
           retry: { enabled: false },
