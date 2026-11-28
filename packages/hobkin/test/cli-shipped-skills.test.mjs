@@ -9,7 +9,7 @@ import shippedSkills, { SHIPPED_SKILLS, TLA_SKILL, skillsExtension, withShippedS
 
 const skillFile = name => fileURLToPath(new URL(`../src/skills/${name}/SKILL.md`, import.meta.url));
 
-test('Pi loads the TLA+, copywriting and stop-slop skills hobkin ships, with nothing to warn about', t => {
+test('Pi discovers each packaged skill by default without diagnostics', t => {
   const agentDir = mkdtempSync(join(tmpdir(), 'hobkin-shipped-skills-'));
   t.after(() => rmSync(agentDir, { recursive: true, force: true }));
 
@@ -19,6 +19,7 @@ test('Pi loads the TLA+, copywriting and stop-slop skills hobkin ships, with not
     { name: 'tla-plus', filePath: TLA_SKILL },
     { name: 'copywriting', filePath: skillFile('copywriting') },
     { name: 'stop-slop', filePath: skillFile('stop-slop') },
+    { name: 'pre-deploy-check', filePath: skillFile('pre-deploy-check') },
   ]);
   assert.deepEqual(diagnostics, []);
 });

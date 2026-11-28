@@ -2,6 +2,7 @@ import { postClientNotice } from '../client-notices.mjs';
 import { answerDecision, fileDecision, latestAnswer, openDecisions } from '../decisions.mjs';
 import { findProject, nameOf } from './names.mjs';
 import { paths, readItems, readProjects, updateItem } from './store.mjs';
+import { checkBrief, checkChoice, preDeployCheck } from './pre-deploy-check.mjs';
 import { defaultBranch } from './tree.mjs';
 import { landingTip, SHIP_KIND } from './unmerged.mjs';
 import { readinessOf } from './yolo.mjs';
@@ -68,21 +69,31 @@ function groupLines(items) {
   return more > 0 ? [...lines, `And ${changes(more)} more.`] : lines;
 }
 
-function deployAsk(project, items, { path }) {
+async function candidate(root, project) {
+  const repo = project.path ?? paths(root, project.slug).clone;
+  return { repo, commit: await landingTip(repo, await defaultBranch(repo)) };
+}
+
+const lastLive = items => items.map(item => item.deploy).filter(deploy => deploy?.state === 'live')
+  .toSorted((a, b) => b.at.localeCompare(a.at))[0]?.commit ?? null;
+const choseCheck = value => value === 'design-check' || value === 'replay-check';
+
+function deployAsk(project, items, { path }, check) {
   const name = plain(nameOf(project));
   return {
     key: deployKey(project.slug),
     from: 'Work mode',
     question: [
       `${name} has ${changes(items.length)} merged since its last deploy, newest first.`,
+      ...(check ? [`Optional local check at ${check.commit.slice(0, SHORT_SHA)}: ${check.summary}`] : []),
       ...groupLines(items),
       `Deploy now hands the deploy to the main agent: ${path} It checks it live, watches the monitoring for ${AFTER_DEPLOY_MINUTES} minutes, and then closes their issues. Not now keeps them open.`,
     ].join('\n'),
     tldr: `Deploy now? ${changes(items.length)} merged on ${name}`,
-    choices: [{ value: 'later', label: 'Not now' }, { value: 'deploy', label: 'Deploy now' }],
+    choices: [{ value: 'later', label: 'Not now' }, ...(check ? [checkChoice(check.mode)] : []), { value: 'deploy', label: 'Deploy now' }],
     recommended: 'deploy',
     why: 'Merged work is done once it is live and watched.',
-    answerTo: { kind: KEY, slug: project.slug, items: items.map(({ id }) => id) },
+    answerTo: { kind: KEY, slug: project.slug, check, items: items.map(({ id }) => id) },
   };
 }
 
@@ -90,7 +101,9 @@ const sameList = (first = [], second = []) => first.length === second.length && 
 
 // The user already answered for every change merged since: a later answer than theirs comes only with a merge they have not seen.
 const answeredFor = (root, slug, fresh) => {
-  const answered = latestAnswer(root, deployKey(slug))?.answerTo?.items ?? [];
+  const decision = latestAnswer(root, deployKey(slug));
+  if (choseCheck(decision?.answer)) return false; // A check did not answer the deploy question.
+  const answered = decision?.answerTo?.items ?? [];
   return fresh.every(({ id }) => answered.includes(id));
 };
 
@@ -99,25 +112,28 @@ const answeredFor = (root, slug, fresh) => {
  * filed again. A question with nothing new to deploy, or on a project that no longer deploys, is retired. After "Not now" it comes back only
  * with a merge the user has not been asked about. It writes only when the list changes, so a pass that finds nothing new writes nothing.
  */
-export function askToDeploy(root, now = Date.now()) {
+export async function askToDeploy(root, now = Date.now()) {
   const open = new Map(openDecisions(root).filter(({ answerTo }) => answerTo?.kind === KEY).map(decision => [decision.answerTo.slug, decision]));
   for (const project of readProjects(root)) {
     const asked = open.get(project.slug);
-    const items = newestFirst(readItems(root, project.slug).filter(item => item.state === 'merged' && TO_DEPLOY.includes(item.deploy?.state)));
+    const all = readItems(root, project.slug);
+    const items = newestFirst(all.filter(item => item.state === 'merged' && TO_DEPLOY.includes(item.deploy?.state)));
     const fresh = items.filter(({ deploy }) => deploy.state === 'waiting');
-    const known = asked ? sameList(asked.answerTo.items, items.map(({ id }) => id)) : answeredFor(root, project.slug, fresh);
+    const known = asked ? 'check' in asked.answerTo && sameList(asked.answerTo.items, items.map(({ id }) => id)) : answeredFor(root, project.slug, fresh);
     if (fresh.length && known) continue;
 
     const path = fresh.length ? deployPathOf(root, project.slug) : null;
-    if (path) fileDecision(root, deployAsk(project, items, path), now);
-    else if (asked) answerDecision(root, asked.id, 'later', now);
+    if (path) {
+      const { repo, commit } = await candidate(root, project);
+      const check = await preDeployCheck(repo, project.slug, commit, lastLive(all));
+      fileDecision(root, deployAsk(project, items, path, check), now);
+    } else if (asked) answerDecision(root, asked.id, 'later', now);
   }
 }
 
 /** Marks the changes a yes covers as deploying at the default branch's tip, and answers that commit. */
 async function markDeploying(root, project, going, { handedAt, now }) {
-  const repo = project.path ?? paths(root, project.slug).clone;
-  const commit = await landingTip(repo, await defaultBranch(repo));
+  const { commit } = await candidate(root, project);
   if (!commit) throw Error(`${nameOf(project)} has no default branch to deploy, so nothing was handed on.`);
   for (const item of going) updateItem(root, project.slug, item.id, { deploy: { state: 'deploying', by: 'yes', commit, at: timeAt(now), handedAt } }, now);
   return commit;
@@ -133,9 +149,18 @@ function assertDeploys(root, project) {
  * The user's answer to "Deploy now?". A yes marks exactly the changes it listed that still wait, at the default branch's tip, and the next pass
  * after merges hands that deploy to the main agent. Not now leaves them waiting, with their issues open.
  */
-export async function answerDeploy(root, value, { slug, items: listedIds = [] }, now = Date.now()) {
+export async function answerDeploy(root, value, { slug, items: listedIds = [], check }, now = Date.now()) {
   const project = findProject(root, slug);
   const name = nameOf(project);
+  if (choseCheck(value)) {
+    const { commit } = await candidate(root, project);
+    const all = readItems(root, slug);
+    if (!check || checkChoice(check.mode).value !== value || commit !== check.commit || lastLive(all) !== check.baseline
+        || !all.some(item => listedIds.includes(item.id) && TO_DEPLOY.includes(item.deploy?.state))) {
+      return { ok: true, message: 'Candidate or baseline changed. No check started. The next deploy proposal uses the current revision.' };
+    }
+    return { ok: true, handOffText: checkBrief(name, check), message: 'Only the local check goes to Chat. Deployment remains a separate decision.' };
+  }
   if (value !== 'deploy') {
     return { ok: true, message: `The changes on ${name} stay merged and waiting for a deploy, and their issues stay open. hobkin asks again once more merges land.` };
   }

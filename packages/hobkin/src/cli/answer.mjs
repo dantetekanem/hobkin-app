@@ -83,13 +83,15 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
   if (deliverMain) {
     if (came?.unavailable) return { ok: false, unavailable: 'target' };
     if (came?.ok === false) return came;
-    if (asked && kind === 'routines') await deliverMain(decision, asked, true);
+    if (came?.handOffText && kind === 'deploy') await deliverMain(decision, came.handOffText, true);
+    else if (asked && kind === 'routines') await deliverMain(decision, asked, true);
     else if (kind === 'chat' || (words && !['work', 'routine', 'outside'].includes(kind))) await deliverMain(decision, words ?? choice.label);
   }
   answerDecision(root, id, words ? 'typed' : value, now, { typed: words });
   recordEvent(root, 'decision_answered', { id, source: answerTo?.kind, ms: now - Date.parse(at) });
   // An answer that changes a routine or a template goes to the main agent, which makes the change and says what it did.
   if (asked && answerTo?.kind === 'routines') return { ok: true, handOff: decision, handOffText: asked, message: 'The main agent takes it in Chat, and says what it changed.' };
+  if (came?.handOffText && !deliverMain) return { ...came, handOff: decision };
   return came ?? { ok: true, message: words ? 'Answered in their own words.' : `Answered: ${choice.label}.` };
 }
 

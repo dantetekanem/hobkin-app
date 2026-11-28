@@ -13,6 +13,7 @@ export const SHIPPED_SKILLS = Object.freeze([
   TLA_SKILL,
   shippedSkill('copywriting'),
   shippedSkill('stop-slop'),
+  shippedSkill('pre-deploy-check'),
 ]);
 
 export const skillsExtension = fileURLToPath(import.meta.url);

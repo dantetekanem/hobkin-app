@@ -111,7 +111,7 @@ test('a merge on a project that deploys keeps its issue open and asks Deploy now
   assert.deepEqual(asked, [], 'no issue closes at merge on a project that deploys');
   assert.deepEqual(read(h, login).deploy.state, 'waiting');
   assert.ok(lines(h).includes('Merged "Fix login" on api. acme/api#12 closes once the deploy that carries it is verified live.'), lines(h).join('\n'));
-  assert.deepEqual([first.tldr, first.choices.map(({ value }) => value), first.recommended], ['Deploy now? 1 change merged on api', ['later', 'deploy'], 'deploy']);
+  assert.deepEqual([first.tldr, first.choices.map(({ value }) => value), first.recommended], ['Deploy now? 1 change merged on api', ['later', 'design-check', 'deploy'], 'deploy']);
 
   await mergeItem(h.root, 'api', exports.id, { now: NOW + MINUTE });
   await mergeItem(h.root, 'api', logout.id, { now: NOW + 2 * MINUTE });
@@ -122,14 +122,87 @@ test('a merge on a project that deploys keeps its issue open and asks Deploy now
   assert.equal(asks.length, 1, 'one question a project');
   assert.equal(asks[0].id, first.id, 'the same question, brought up to date');
   assert.equal(asks[0].tldr, 'Deploy now? 3 changes merged on api');
-  assert.deepEqual(asks[0].answerTo, { kind: 'deploy', slug: 'api', items: [logout.id, exports.id, login.id] });
-  assert.equal(asks[0].question, [
-    'api has 3 changes merged since its last deploy, newest first.',
+  assert.equal(asks[0].answerTo.check.commit, tip(h));
+  assert.deepEqual(asks[0].answerTo.items, [logout.id, exports.id, login.id]);
+  assert.ok(asks[0].question.includes([
     'Fixes: "Fix logout" (acme/api#13), "Fix login" (acme/api#12).',
     'Features: "Add exports".',
     `Deploy now hands the deploy to the main agent: ${PATH} It checks it live, watches the monitoring for 30 minutes, and then closes their issues. Not now keeps them open.`,
-  ].join('\n'));
+  ].join('\n')));
   assert.deepEqual(asked, []);
+});
+
+test('design hands off a local check only; a later candidate scopes replay to shared consumers', async t => {
+  const h = workspace(t);
+  deploysBy(h, { ready: true, how: PATH });
+  const gh = fakeGh().gh;
+  const merge = async (title, now) => {
+    const work = finished(h, title);
+    await mergeItem(h.root, 'api', work.id, { now });
+    await afterMerges(h.root, { now, gh });
+    return work;
+  };
+  const login = await merge('Fix login', NOW);
+  const [design] = deployAsks(h);
+  const messages = [];
+  const choose = (decision, value) => carryOutAnswer(h.root, decision.id, { value, deliverMain: (_d, words) => messages.push(words) });
+  await choose(design, 'design-check');
+  assert.match(messages[0], /pre-deploy-check/);
+  assert.ok(messages[0].includes(tip(h)));
+  assert.equal(read(h, login).deploy.state, 'waiting');
+
+  // Only a separate deploy decision can put this revision on the project's live record.
+  await afterMerges(h.root, { gh });
+  const [stillWaiting] = deployAsks(h);
+  await choose(stillWaiting, 'deploy');
+  await deployed(h, tip(h), reading());
+
+  mkdirSync(join(h.checkout, 'docs/pre-deploy'), { recursive: true });
+  const plan = [
+    { unit: 'store', name: 'Checkout', paths: ['apps/store', 'lib/cart'], minutes: 5, steps: ['Pay locally; reload the receipt.'] },
+    { unit: 'support', name: 'Tickets', paths: ['apps/support'], minutes: 9, steps: ['Open a ticket.'] },
+  ];
+  writeFileSync(join(h.checkout, 'docs/pre-deploy/api.json'), JSON.stringify({ setup: 'Use disposable local carts.', journeys: plan }));
+  mkdirSync(join(h.checkout, 'lib/cart'), { recursive: true });
+  writeFileSync(join(h.checkout, 'lib/cart/tax'), 'new rule');
+  git(h.checkout, 'add', '.');
+  git(h.checkout, 'commit', '-qm', 'Design check and update shared cart');
+  const cart = await merge('Cart rounding', NOW + MINUTE);
+  const [replay] = deployAsks(h);
+  assert.match(replay.question, /Include: store: Checkout/);
+  assert.match(replay.question, /Exclude: support: Tickets/);
+  assert.match(replay.question, /5 min/);
+  await choose(replay, 'replay-check');
+  assert.ok(messages[1].includes(tip(h)));
+  assert.match(messages[1], /replay/i);
+  assert.equal(read(h, cart).deploy.state, 'waiting');
+  assert.equal(messages.length, 2);
+});
+
+test('a stale selection starts nothing; a saved recipe without a live baseline needs scope confirmation', async t => {
+  const h = workspace(t);
+  deploysBy(h, { ready: true, how: PATH });
+  const login = finished(h, 'Sign in');
+  await mergeItem(h.root, 'api', login.id, { now: NOW });
+  const pass = () => afterMerges(h.root, { gh: fakeGh().gh });
+  await pass();
+  const [before] = deployAsks(h);
+  mkdirSync(join(h.checkout, 'docs/pre-deploy'), { recursive: true });
+  writeFileSync(join(h.checkout, 'docs/pre-deploy/api.json'), JSON.stringify({ setup: 'Use a disposable local account.', journeys: [
+    { unit: 'api', name: 'Login', paths: ['login'], minutes: 2, steps: ['Sign in and reload.'] },
+  ] }));
+  git(h.checkout, 'add', '.');
+  git(h.checkout, 'commit', '-qm', 'Add check to candidate');
+  const stale = await carryOutAnswer(h.root, before.id, { value: 'design-check', deliverMain: () => assert.fail('stale handoff') });
+  assert.match(stale.message, /No check started/);
+  await pass();
+  const [current] = deployAsks(h);
+  assert.match(current.question, /Live baseline unknown/);
+  assert.ok(current.choices.some(choice => choice.value === 'replay-check'));
+  await carryOutAnswer(h.root, current.id, { value: 'later', deliverMain: () => assert.fail('declined handoff') });
+  await pass();
+  assert.deepEqual(deployAsks(h), []);
+  assert.equal(read(h, login).deploy.state, 'waiting');
 });
 
 test('a project that does not deploy, or whose deploy path is not known, closes its issues at merge and asks nothing', async t => {
