@@ -38,8 +38,7 @@ Read, as JSON, with nothing running:
   projects [--state state]             chosen, proposed, skipped or dropped
   running, queue                       agents at work; the plan and its waits
   items [project] [--state state]      state, grade, branch, PR, what is left
-  ready                                what can land at its commit, and why not
-  pr <project> <item>                  a local PR
+  ready, pr <project> <item>           what can land, and why not; a local PR
   review [project item]                the last week; or ask to review that item
   search <text>                        by name, path, title, summary or error
   attention, offers                    what is left for the user; what can land
@@ -50,35 +49,29 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   pause, resume [project]              agents finish, none start; resume ends it
   trigger <project> [look|study|item]  run it next, inside limits (was run)
   cancel <project|run id|item> [--decline]  stop it; --decline: not approved
-  sync [project]                       find what merged or closed, file rebases; a project: only there
-  add project <path|name> [level] [--goal]  take a project (was choose); --goal: a folder that is no repository, the words on stdin
+  sync [project]                       find what merged or closed; file rebases
+  add project <path|name> [level] [--goal]  take it (was choose); --goal: no git
   add item <project> <title> [--brief text]  add work by hand
-  skip <project> [look|study|item]     skip a proposal or a row (was later)
-  back <project> <look|study|item>     put a skipped row back
+  skip, back <project> [look|study|item]  skip a proposal or row; put it back
   retry, ask <project> <item> [note]    tries reset; ask runs your note first
   done, merge, decline <project> <item>  close; merge locally; or say no
-  publish <project> <item> [commit]    approved: push it at that commit, open its PR
-  deploy <project>                     the user's ask: the deploy job for what merged since the last deploy
+  publish <project> <item> [commit]    approved: push that commit, open its PR
+  deploy <project>                     the user's ask: deploy what merged since
   trust <pattern> <on|off>             the user's switch for a pattern's offers
   trouble <project> <item> [severe] [why]  a merge went wrong: files the fix
   drop <project> [item]                stop work on it; branches and PRs stay
-  grade <project> <item> <P0..P3|auto> set an item's grade; auto clears it
-  max <project> <item>                 make one item max: ahead of critical
-  level <project> <low..max>           casual (low), important, critical, max
-  priority <project> <P0..P3>          how often it runs, and its queue place
+  grade, max <project> <item> [P0..P3|auto]  its grade; max: ahead of critical
+  level, priority <project> <value>    low..max: its worth; P0..P3: how often
   prs <project> <off|draft|published>  local PR, draft PR or published PR
   auto, reviews, ship [on|off]         pick alone; review; ship before new work
-  agents <1-${MAX_AGENTS}>                       how many agents work at once
-  tokens <number>, allow [number|no]   the daily limit; or a yes for today
-  reset                                forget what it found; it must be off
-Used by agents inside a run:
-  item, signals, watch <project>       JSON on stdin: an item, or a branch you made as finished work; what a look found
-  propose, progress                    JSON on stdin: a project; a look's place
-  tree <project>                       a worktree for a look that needs tests
-  yolo <project> [item]                JSON on stdin: its readiness; or, with an item, monitoring after its deploy
-  deployed <project> <commit>          JSON on stdin: the live check and monitoring after a Deploy now? deploy
-  machines <project>                   JSON on stdin: each state machine a look found, with its files
-  guide <project> [study]              JSON on stdin: a run of its run guide; with nothing piped, the guide
+  agents <1-100>, tokens <number>      agents at once; the daily token limit
+  allow [number|no], reset             a yes for today; forget all, while off
+Used by agents inside a run, with JSON on stdin:
+  item, signals, watch <project>       an item or finished branch; a look's find
+  propose, progress, tree <project>    a project; a look's place; a test tree
+  yolo <project> [item]                its readiness; with an item, after deploy
+  deployed <project> <commit>          the live check after a Deploy now? deploy
+  machines, guide <project> [study]    a look's state machines; a run guide
 `;
 // What the tab and an agent asking need, and a long plan would otherwise fill the status.
 const MAX_PLAN_SENT = 50;
