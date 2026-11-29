@@ -11,19 +11,19 @@ Init == /\ kind = [o \in Owners |-> "blank"]
 \* code: packages/hobkin/src/cli/canvas.mjs:112
 \* words: A validated drawing replaces the owner's content and increments its revision.
 Draw(o) == /\ revision[o] < 2
-           /\ kind' = [kind EXCEPT ![o] = "drawing"]
-           /\ opened' = [opened EXCEPT ![o] = TRUE]
-           /\ revision' = [revision EXCEPT ![o] = @ + 1]
+           /\ kind' = [p \in Owners |-> IF p = o THEN "drawing" ELSE kind[p]]
+           /\ opened' = [p \in Owners |-> IF p = o THEN TRUE ELSE opened[p]]
+           /\ revision' = [p \in Owners |-> IF p = o THEN revision[p] + 1 ELSE revision[p]]
 \* code: packages/hobkin/src/cli/canvas.mjs:98
 \* words: A validated address replaces the owner's displayed content.
 Show(o) == /\ revision[o] < 2
-           /\ kind' = [kind EXCEPT ![o] = "page"]
-           /\ opened' = [opened EXCEPT ![o] = TRUE]
-           /\ revision' = [revision EXCEPT ![o] = @ + 1]
+           /\ kind' = [p \in Owners |-> IF p = o THEN "page" ELSE kind[p]]
+           /\ opened' = [p \in Owners |-> IF p = o THEN TRUE ELSE opened[p]]
+           /\ revision' = [p \in Owners |-> IF p = o THEN revision[p] + 1 ELSE revision[p]]
 \* code: packages/hobkin/src/cli/canvas.mjs:131
 \* words: Closing preserves the content and revision.
 Close(o) == /\ opened[o]
-            /\ opened' = [opened EXCEPT ![o] = FALSE]
+            /\ opened' = [p \in Owners |-> IF p = o THEN FALSE ELSE opened[p]]
             /\ UNCHANGED <<kind, revision>>
 \* code: packages/hobkin/src/cli/canvas.mjs:112
 \* words: Rejected input does not change canvas state.
