@@ -77,6 +77,7 @@ These read saved state. They start nothing and call no model:
 | `hobkin pending` | What is waiting on the user, across every routine and work mode, as JSON: the `total`, and one row per group with a `count`, a `label` and a short `fact`. |
 | `hobkin history` | History imported from the older Pi extension as JSON. Not recent runs. |
 | `hobkin skill` | This file. |
+| `hobkin widgets` | Home's widgets as JSON, in the order Home draws them, each command widget with how it last ran. `hobkin widgets guide` says how to build one, with recipes. |
 | `hobkin work status` | Work mode in short, as JSON: on or off, any pause and why, tokens, limits and what is next. `forecast` says about how many jobs it would start in the next 8 hours if on, by priority, and what holds the number down. |
 | `hobkin work projects`, `items [project]` | Each project with its level, state and counts, or each item with its `grade`, `state`, `branch`, `attempts`, `lastError`, `summary`, `proof` and `left`. `--state` narrows them. |
 | `hobkin work running`, `queue`, `attention` | Each agent, the plan in order, and what is waiting on the user. |
@@ -104,6 +105,7 @@ These change things. Use them only when the user asked, except the three in Hand
 | `hobkin work add item <project> <title>`, `trigger`, `pause`, `cancel`, `priority`, `prs`, `grade`, `sync`, ... | Each prints `ok` and a `message`. See `hobkin work help`. |
 | `hobkin work trouble <project> <item> [severe] [why]` | Records that a merge went wrong and files an urgent fix. Nothing is rolled back. |
 | `hobkin reports delete ID...` | Deletes reports everywhere. Run receipts stay, so nothing replays. |
+| `hobkin widgets add`, `change <id>`, `move <id>`, `remove <id>`, `refresh <id>`, `reset` | Changes the widgets on Home, the user's first screen. Run `hobkin widgets guide` first, and try a widget with `hobkin widgets try` before adding it. |
 | `hobkin reports catch-up` | Asks the running hobkin for one catch-up report over the unread reports no catch-up covered yet, on its fast model, and prints a `message`. When there are none, it says so and asks for nothing. |
 | `hobkin init` | Creates a workspace. |
 

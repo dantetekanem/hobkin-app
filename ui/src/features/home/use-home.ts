@@ -32,8 +32,6 @@ export const homeHostFields = (state: HostState) => ({
   reportAttention: state.snapshot.reportAttention,
   reminderOccurrences: state.snapshot.reminderOccurrences,
   wins: state.snapshot.wins,
-  homeLayout: state.snapshot.homeLayout,
-  homeCustom: state.snapshot.homeCustom,
   homeThoughts: state.snapshot.homeThoughts,
 })
 

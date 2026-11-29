@@ -24,16 +24,12 @@ export function gatherHomeInput(now: number, host: HostState, reports: Reports, 
   const live = host.home !== null && reports.ready && !reports.sample
   if (!live) return {
     now, live: false, reports: [], read: new Set(), attention: null, waiting: [], question: null,
-    work: null, contributions: [], routines: [], agents: [], wins: null, integrations: null, dismissed, layout: null, custom: null, thoughts: null,
+    work: null, contributions: [], routines: [], agents: [], wins: null, integrations: null, dismissed, thoughts: null,
   }
   return {
     now,
     live,
     dismissed,
-    // Where a future hourly hobkin job would feed its own widget ordering. Absent today, so the client orders itself.
-    layout: (host.snapshot as { homeLayout?: unknown }).homeLayout ?? null,
-    // The custom widgets hobkin authored and keeps. Empty until hobkin's tool writes them into the snapshot.
-    custom: (host.snapshot as { homeCustom?: unknown }).homeCustom ?? null,
     // Proactive thoughts hobkin surfaces in the tip strip. Empty until hobkin's tool writes them into the snapshot.
     thoughts: (host.snapshot as { homeThoughts?: unknown }).homeThoughts ?? null,
     reports: newestFirst(reports.inbox.reports),

@@ -11,7 +11,6 @@ import { readyCount, yoloSays } from '../settings/yolo.ts'
 import { brokenModels, specFile } from '../proofs/proof-match.ts'
 import type { CardFact, ConnectionTile, HomeCardFields, DayMark, HomeAction, HomeInput, HomeModel, HomeRow, HomeTarget, HomeTone, HomeYolo, NeedKind, NeedRow, StackCard } from './types.ts'
 import { stripItems, thoughtsOf, TIPS } from './tips.ts'
-import { customWidgetsOf, layoutOf, orderWidgets } from './widgets.ts'
 
 type ScreenName = Extract<HomeTarget, { to: 'screen' }>['screen']
 
@@ -822,14 +821,12 @@ export type HomeParts =
   | { idle: HomeModel }
   | {
       idle: null
-      rest: Omit<HomeModel, 'widgets' | 'header' | 'stack' | 'running'>
+      rest: Omit<HomeModel, 'header' | 'stack' | 'running'>
       header: Omit<HomeModel['header'], 'chips'>
       chips: { first: Chips; rest: Chips }
       stack: StackParts
       work: HomeInput['work']
       dismissed: ReadonlySet<string>
-      layout: ReturnType<typeof layoutOf>
-      custom: ReturnType<typeof customWidgetsOf>
     }
 
 export const homeModel = (input: HomeInput): HomeModel => withAgents(homeParts(input), input.agents)
@@ -840,7 +837,6 @@ export function homeParts(input: HomeInput): HomeParts {
   const start = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()
   const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime()
   if (!input.live) return { idle: {
-    widgets: [],
     strip: [],
     header: { title: 'Home is not available yet', line: null, chips: [], mood: 'idle' },
     stack: [],
@@ -879,8 +875,6 @@ export function homeParts(input: HomeInput): HomeParts {
     stack: stackParts(input, needs),
     work: input.work,
     dismissed: input.dismissed,
-    layout: layoutOf(input.layout),
-    custom: customWidgetsOf(input.custom),
     rest: {
       // Tips and hobkin's thoughts for the top strip: dismissed ones drop out here; the strip rotates a window over the rest.
       strip: stripItems(TIPS, thoughtsOf(input.thoughts), input.dismissed),
@@ -900,7 +894,7 @@ export function withAgents(parts: HomeParts, agents: HomeInput['agents']): HomeM
   if (parts.idle) return parts.idle
   const { rest, header, dismissed } = parts
   const kept = (id: string) => !dismissed.has(id)
-  const base: Omit<HomeModel, 'widgets'> = {
+  return {
     strip: rest.strip,
     header: { title: header.title, line: header.line, chips: chipsOf(parts.chips, agents), mood: header.mood },
     stack: stackOf(parts.stack, agents).filter(card => kept(card.id)),
@@ -913,8 +907,4 @@ export function withAgents(parts: HomeParts, agents: HomeInput['agents']): HomeM
     week: rest.week,
     yolo: rest.yolo,
   }
-  // Custom widgets ride the same manifest, ordering, animation and dismissal as the built-ins; a dismissed one leaves
-  // by its `custom:<id>`, which never collides with a built-in's bare-kind id.
-  const widgets = orderWidgets(base, parts.layout, parts.custom)
-  return { ...base, widgets: widgets.filter(widget => kept(widget.id)) }
 }

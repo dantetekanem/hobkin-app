@@ -10,6 +10,7 @@ import type { Nudge } from './nudge.ts'
 import type { PendingQuestion } from './question.ts'
 import type { ProofsState } from './proofs.ts'
 import type { LudicrousState } from './ludicrous.ts'
+import type { WidgetsState } from './widgets.ts'
 import type { SignInState } from './signin.ts'
 import type { WireSnapshot } from './snapshot.ts'
 import type { ShownMessage } from './timings.ts'
@@ -107,6 +108,8 @@ export interface StateMessage {
   proofs?: ProofsState
   /** Ludicrous mode's run and the machine tiers, whole, at most once a second, and with every reset. Left out by a host from before it. */
   ludicrous?: LudicrousState
+  /** Home's board and its command widgets' last runs (078-home-widgets), whole, whenever it changed and with every reset. Left out by a host from before it. */
+  widgets?: WidgetsState
 }
 
 export interface TurnMessage {

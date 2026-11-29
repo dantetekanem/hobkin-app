@@ -1,0 +1,121 @@
+# Building Home's widgets
+
+Home is the first screen of the user's window. It draws the widgets on its board in order, left to right and then down, each at its size. Change it only when the user asks.
+
+## The commands
+
+- `hobkin widgets` prints the board as JSON: every widget, and for each command widget how it last ran (`last`: when, how long, its error, and what it shows).
+- `hobkin widgets try` runs the widget on standard input once and prints what Home would show, or why it failed. It changes nothing. `hobkin widgets try <id>` does the same for a widget on the board.
+- `hobkin widgets add` adds the widget on standard input, at the end. `--first`, `--before <id>` or `--after <id>` puts it elsewhere.
+- `hobkin widgets change <id>` changes the fields on standard input, such as `{"size": "half"}`. A field set to `null` goes back to its default.
+- `hobkin widgets move <id> --first | --last | --before <id> | --after <id>` moves one.
+- `hobkin widgets remove <id>` takes one off Home. Removing one of hobkin's own sections hides it; adding it back shows it again.
+- `hobkin widgets refresh <id>` runs a command widget now and keeps what it printed, so Home shows it at once.
+- `hobkin widgets reset` puts Home back to hobkin's own sections.
+
+Send the JSON with a quoted heredoc, so the shell leaves it alone:
+
+```sh
+hobkin widgets add --after stage <<'JSON'
+{"id": "clock", "kind": "clock", "size": "third"}
+JSON
+```
+
+A widget that is not right is refused with what is wrong, and the board stays as it was. Home follows the board as it changes, within a few seconds.
+
+## A widget
+
+Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `kind` and a `size`: `full`, `half` or `third` of Home's width. Two halves or three thirds fill a row. A narrow window draws every widget full width.
+
+- hobkin's own sections: `stage` (hobkin, the card that matters most and the agents at work), `today`, `needs`, `yolo`, `problems`, `week` and `projects`. Each takes only `size`, and its id is its kind, such as `{"id": "week", "kind": "week", "size": "third"}`.
+- `clock`: the time and date. `zone` is a time zone such as `"America/Edmonton"`; without it, this Mac's. `title` names it, such as the city; without it, the zone's city. It ticks in the window, so it needs no command. Third by default.
+- `computer`: this Mac's CPU, memory, disk and battery, read every few seconds while Home is on screen. `title` is "This Mac" by default. Third by default.
+- `command`: what a shell command prints. `title` (needed), `run` (the command), `every` (how often it runs: `"30s"`, `"15m"`, `"2h"`, `"1d"`; from 30 seconds to a day, 15 minutes by default) and `cwd` (the folder it runs in; hobkin's home by default). Half by default.
+
+## What a command prints
+
+A command runs with `bash -lc`, in hobkin's home, with `HOBKIN_HOME` set, while hobkin is open: when it is added or changed, then every `every`, and when the user presses Refresh. It has 30 seconds and 256 KiB of output. When it fails, Home shows its last line of errors, and what it showed last stays under it.
+
+Print one of these, as one JSON object:
+
+- `{"view": "stat", "value": "12°", "label": "Fog", "detail": "Feels like 10°"}`: one value, big. A bare number or string, such as `42`, is a stat too.
+- `{"view": "facts", "rows": [{"label": "Sunrise", "value": "7:48"}]}`: labels and values, up to 12.
+- `{"view": "list", "rows": [{"title": "Fix the login", "detail": "storefront", "aside": "2h", "url": "https://…"}]}`: rows, up to 10. A row with a `url` opens it in the browser.
+- `{"view": "meters", "rows": [{"label": "Disk", "value": 412, "max": 994, "note": "412 of 994 GB"}]}`: bars of a whole, up to 8. `max` is 100 by default.
+- `{"view": "bars", "rows": [{"label": "Mon", "value": 3}]}`: a small chart, up to 24 bars.
+- `{"view": "text", "text": "…"}`: words. Anything that is not JSON shows as text too.
+
+Any view may have a `note`, a line under it, such as where the numbers come from. A stat, and each row of facts, a list or meters, may have a `tone`: `ok`, `warn`, `bad`, `info`, `accent` or `quiet`. A list, facts, meters or bars may say `more`, the rows it left out, and Home says "+N more". Longer lists are cut and long words clipped.
+
+Turn JSON into one of these with `jq`, which macOS has in `/usr/bin`, or with `python3`. Keep a command longer than a line in a script, `widgets/scripts/<id>.sh` in hobkin's home, and run it with `"run": "bash widgets/scripts/<id>.sh"`. Remove the script when you remove its widget.
+
+## hobkin's own records
+
+Every `hobkin` command reads the home the widget runs in. These print JSON:
+
+| Command | What it prints |
+| --- | --- |
+| `hobkin pending` | What waits on the user: `total`, and `groups` with each `label` and `count` |
+| `hobkin reports` | Every report: `id`, `title`, `at`, `short`, `outcome`, and `read` (`unread`, `read` or `caught-up`). It takes a few seconds, so run it every few minutes at most. |
+| `hobkin wins --days 7` | Work merged and decisions made each day: `today`, `streak`, and `days` with `day`, `merged`, `decided` and `good` |
+| `hobkin work status` | Work mode: `on`, `paused`, `running`, `queued`, `tokens` (`today`, `thisHour`) and `next` |
+| `hobkin work running`, `hobkin work queue`, `hobkin work attention` | The agents at work, the queue, and what is left for the user |
+| `hobkin telemetry --days 7` | What happened in hobkin, counted |
+| `hobkin routines` | The routines and when each runs next, as text |
+
+The home's files are there too: `routines/`, `reports/`, `work/`, `decisions.jsonl` and the rest. Read them; never write them from a widget.
+
+## Recipes
+
+A clock for another city, beside the stage:
+
+```json
+{"id": "clock-lisbon", "kind": "clock", "zone": "Europe/Lisbon", "title": "Lisbon"}
+```
+
+This Mac:
+
+```json
+{"id": "mac", "kind": "computer"}
+```
+
+The weather, from Open-Meteo, which needs no key. Find the place first with `curl -s 'https://geocoding-api.open-meteo.com/v1/search?name=Lisbon&count=1'`, then put its latitude and longitude in `widgets/scripts/weather.sh`:
+
+```sh
+curl -sf --max-time 10 'https://api.open-meteo.com/v1/forecast?latitude=38.72&longitude=-9.14&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto' |
+  jq -c '.current as $c | {view: "stat", value: "\($c.temperature_2m | round)°",
+    label: ($c.weather_code | if . == 0 then "Clear" elif . == 1 then "Mostly clear" elif . == 2 then "Partly cloudy" elif . == 3 then "Overcast" elif . <= 48 then "Fog" elif . <= 57 then "Drizzle" elif . <= 67 then "Rain" elif . <= 77 then "Snow" elif . <= 82 then "Showers" elif . <= 86 then "Snow showers" else "Thunderstorm" end),
+    detail: "Feels like \($c.apparent_temperature | round)° · \(.daily.temperature_2m_min[0] | round)° to \(.daily.temperature_2m_max[0] | round)°",
+    note: "Open-Meteo"}'
+```
+
+```json
+{"id": "weather", "kind": "command", "title": "Lisbon", "size": "third", "every": "15m", "run": "bash widgets/scripts/weather.sh"}
+```
+
+Unread reports, as one number:
+
+```json
+{"id": "unread", "kind": "command", "title": "Unread reports", "size": "third", "every": "5m", "run": "hobkin reports | jq '[.[] | select(.read == \"unread\")] | length'"}
+```
+
+What waits on the user:
+
+```json
+{"id": "waiting", "kind": "command", "title": "Waiting on you", "every": "5m", "run": "hobkin pending | jq -c '{view: \"facts\", rows: [.groups[] | {label: .label, value: .count}]}'"}
+```
+
+Work merged each day this week:
+
+```json
+{"id": "merged", "kind": "command", "title": "Merged this week", "every": "1h", "run": "hobkin wins --days 7 | jq -c '{view: \"bars\", rows: [.days[] | {label: (.day | strptime(\"%Y-%m-%d\") | mktime | strftime(\"%a\")), value: .merged}]}'"}
+```
+
+## Good widgets
+
+- Show what the user asked for, and nothing else. One widget, one subject.
+- Try it until it shows what they want, then add it. After adding, `hobkin widgets` shows how it ran in the app.
+- Run it as often as its numbers change, and no more: the weather every 15 minutes, a count every few minutes, a day's summary every hour.
+- A web request has `--max-time` and `-f`, so a slow or failed site fails the widget instead of hanging it.
+- Never put a key, a token or a password in the board or a script. Read one from the keychain, such as `security find-generic-password -s <name> -w`, after the user put it there.
+- A widget only reads. A command that changes anything, such as one that sends, deletes or pays, never goes in a widget.

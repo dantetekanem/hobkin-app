@@ -9,6 +9,7 @@ import type { ModelsState } from '#shared/protocol/models.ts'
 import type { Nudge } from '#shared/protocol/nudge.ts'
 import type { ProofsState } from '#shared/protocol/proofs.ts'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
+import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import type { PendingQuestion } from '#shared/protocol/question.ts'
 import type { SignInState } from '#shared/protocol/signin.ts'
 import type { ChatMessage, WireSnapshot } from '#shared/protocol/snapshot.ts'
@@ -54,6 +55,8 @@ export interface HostState {
   proofs?: ProofsState | null
   /** Ludicrous mode's run and the machine tiers (076). Null until the host says, and always from a host from before it. */
   ludicrous?: LudicrousState | null
+  /** Home's board and its command widgets' last runs (078-home-widgets). Null until the host says, and always from a host from before it. */
+  widgets?: WidgetsState | null
   /** hobkin's snapshot, by top-level key. */
   snapshot: WireSnapshot
   /** The stored conversation. */
@@ -88,6 +91,7 @@ export const initialHostState: HostState = {
   themes: null,
   proofs: null,
   ludicrous: null,
+  widgets: null,
   snapshot: {},
   messages: [],
   live: null,
@@ -161,6 +165,8 @@ function applyState(state: HostState, message: StateMessage): HostState {
     proofs: message.proofs ?? (message.reset ? null : (state.proofs ?? null)),
     // Ludicrous comes whole, at most once a second, and with every reset from a host that runs it.
     ludicrous: message.ludicrous ?? (message.reset ? null : (state.ludicrous ?? null)),
+    // Home's board comes whole whenever it changed and with every reset from a host that keeps one.
+    widgets: message.widgets ?? (message.reset ? null : (state.widgets ?? null)),
     live: settleLive(message.reset ? null : state.live, messages, snapshot.busy),
     epoch: message.reset ? state.epoch + 1 : state.epoch,
   }

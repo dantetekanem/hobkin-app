@@ -49,48 +49,13 @@ export function Go({ action, className }: { action: HomeAction; className?: stri
   )
 }
 
-/**
- * A dashboard card. A built-in passes `target` for its "See all" link; a custom widget passes `onDismiss` instead, so
- * its header carries a "×" to wave it off. One of the two is always present.
- */
-export function Widget({ title, icon, target, count, aside, link = 'See all', onDismiss, children }: {
-  title: string
-  icon: ReactNode
-  target?: HomeTarget
-  count?: number
-  aside?: string | null
-  link?: string
-  onDismiss?: () => void
-  children: ReactNode
-}) {
+/** One of Home's cards: its title, what it says on the right, and what it holds. Every widget on the board is one. */
+export function Section({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex h-full min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface p-5">
-      <header className="flex min-w-0 items-center gap-2.5">
-        <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-surface-2 text-muted-foreground [&_svg]:size-3.5">{icon}</span>
-        <h2 className="min-w-0 truncate font-heading text-[15px] font-semibold tracking-tight">{title}</h2>
-        {count ? <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">{count}</span> : null}
-        {aside ? <span className="min-w-0 truncate text-xs text-muted-foreground tabular-nums">{aside}</span> : null}
-        {target ? (
-          <button
-            type="button"
-            aria-label={`${link}: ${title}`}
-            onClick={() => openTarget(target)}
-            className="group ml-auto flex shrink-0 items-center gap-0.5 rounded-md text-xs text-muted-foreground hover:text-foreground"
-          >
-            {link}
-            <ChevronRight aria-hidden="true" className="size-3.5" />
-          </button>
-        ) : null}
-        {onDismiss ? (
-          <button
-            type="button"
-            aria-label={`Dismiss: ${title}`}
-            onClick={() => onDismiss()}
-            className={cn('grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-surface-2 hover:text-foreground', target ? '' : 'ml-auto')}
-          >
-            <X aria-hidden="true" className="size-3.5" />
-          </button>
-        ) : null}
+    <section aria-label={title} className={cn('flex h-full min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-5 py-[18px]', className)}>
+      <header className="flex min-w-0 items-center justify-between gap-3">
+        <h2 className="shrink-0 text-base font-semibold">{title}</h2>
+        {aside}
       </header>
       {children}
     </section>

@@ -55,8 +55,6 @@ const input = (rest: Partial<HomeInput> = {}): HomeInput => ({
   wins: null,
   integrations: null,
   dismissed: new Set(),
-  layout: null,
-  custom: null,
   thoughts: null,
   ...rest,
 })
@@ -197,7 +195,6 @@ test('due host reminders lead older work decisions, real actions and activity wi
   assert.deepEqual(model.stack[0]?.choices, ['Done', 'Remind me tomorrow'])
   assert.equal(model.running.rows[0]?.id, 'agent:busy')
   assert.equal(model.week.wins?.merged, 20)
-  assert.ok(model.widgets.findIndex(widget => widget.kind === 'needs') < model.widgets.findIndex(widget => widget.kind === 'week'))
 })
 
 test('critical findings stay ahead of personal reminders, but blocked routine noise does not', () => {
@@ -642,30 +639,20 @@ test('a dismissed id leaves the stack, the needs row and the header count togeth
   assert.equal(quieted.stack.some(card => card.id === 'problem:boom'), false)
 })
 
-test('widgets are ordered most relevant first and the hero is empty when nothing needs you', () => {
-  // Urgent: a waiting decision and a fresh problem lead the widget order.
+test('the hero is empty when nothing needs you', () => {
   const busy = homeModel(input({ waiting: [action('decide')], reports: [report('boom')] }))
-  assert.equal(busy.widgets[0]?.kind, 'needs')
-  assert.ok(busy.widgets.findIndex(w => w.kind === 'needs') < busy.widgets.findIndex(w => w.kind === 'week'))
   assert.ok(busy.stack.length > 0)
 
-  // Nothing needs the user: the stack is empty, so the screen shows no hero, and widgets still render.
+  // Nothing needs the user: the stack is empty, so the screen shows no hero.
   const calm = homeModel(input())
   assert.equal(calm.header.title, 'Nothing needs you')
   assert.deepEqual(calm.stack, [])
-  assert.ok(calm.widgets.length > 0)
-
-  // An external layout reorganizes the widgets and can hide a kind.
-  const laid = homeModel(input({ waiting: [action('decide')], layout: { order: ['week'], hidden: ['needs'] } }))
-  assert.equal(laid.widgets[0]?.kind, 'week')
-  assert.equal(laid.widgets.some(w => w.kind === 'needs'), false)
 })
 
 test('the top strip carries the base tips plus hobkin thoughts, and dismissing one drops it for good', () => {
   const plain = homeModel(input())
   assert.ok(plain.strip.length >= 5, 'the five base tips are always there to rotate through')
   assert.ok(plain.strip.every(item => item.kind === 'tip'), 'no thoughts until hobkin sends any')
-  assert.equal(plain.widgets.some(w => w.kind === ('tips' as never)), false, 'tips are not a grid widget any more')
 
   // A hobkin thought arrives in the snapshot and leads the strip, keyed so it reads as hobkin, not a canned tip.
   const withThought = homeModel(input({ thoughts: [{ id: 't1', text: 'Your deps PR has been green for a day — merge it?' }] }))
@@ -681,22 +668,6 @@ test('the top strip carries the base tips plus hobkin thoughts, and dismissing o
 
   // A malformed thought is dropped at the boundary.
   assert.equal(homeModel(input({ thoughts: [{ id: 'bad' }, 'nope'] })).strip.some(item => item.kind === 'thought'), false)
-})
-
-test('a custom widget hobkin authored rides the manifest and can be dismissed like the rest', () => {
-  const london = { id: 'london', title: 'London', body: { kind: 'keyvalue', rows: [{ k: 'Time', v: '20:14' }] } }
-  const withCustom = input({ custom: [london] })
-  const model = homeModel(withCustom)
-  const widget = model.widgets.find(w => w.id === 'custom:london')
-  assert.ok(widget, 'the custom widget is in the manifest')
-  assert.equal(widget.kind, 'custom')
-  assert.equal(widget.custom?.title, 'London')
-
-  // Its "×" dismisses it by its namespaced id, and it leaves the manifest.
-  const dismissed = homeModel({ ...withCustom, dismissed: new Set(['custom:london']) })
-  assert.equal(dismissed.widgets.some(w => w.id === 'custom:london'), false)
-  // A malformed spec is dropped at the boundary rather than rendered.
-  assert.equal(homeModel(input({ custom: [{ id: 'x', title: 'X' }] })).widgets.some(w => w.kind === 'custom'), false)
 })
 
 test('connections show gh and each Pi server, and a server waiting for sign-in needs the user', () => {

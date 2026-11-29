@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react'
-import { CalendarClock, Check, CircleCheck, Folder, GitMerge, GitPullRequest, LayoutGrid, Lightbulb, MessageCircleQuestion, Plug, Rocket, Signpost, X } from 'lucide-react'
+import { CalendarClock, Check, CircleCheck, Folder, GitMerge, GitPullRequest, Lightbulb, MessageCircleQuestion, Plug, Rocket, Signpost, X } from 'lucide-react'
 import { Hob } from '@/avatar/Hob.tsx'
 import { cn } from '@/lib/utils.ts'
 import { useStill } from '@/features/reports/still.ts'
-import { clockTime, timeOf, waited } from '../reports/time.ts'
+import { clockTime } from '../reports/time.ts'
 import { dismiss } from './dismissals.ts'
 import { openTarget } from './navigate.ts'
-import { Empty, More, Row, Rows, ToneDot, Widget } from './parts.tsx'
-import type { CustomWidget, DayMark, HomeModel, HomeTarget, HomeYolo, NeedKind, NeedRow } from './types.ts'
+import { Empty, More, Row, Rows, Section, ToneDot } from './parts.tsx'
+import type { DayMark, HomeModel, HomeTarget, HomeYolo, NeedKind, NeedRow } from './types.ts'
 
 const WAITING = 'Waiting for hobkin.'
 
@@ -19,18 +19,6 @@ function HeaderLink({ target, children }: { target: HomeTarget; children: ReactN
     <button type="button" onClick={() => openTarget(target)} className="min-w-0 shrink truncate rounded-md text-[13px] text-muted-foreground hover:text-foreground">
       {children}
     </button>
-  )
-}
-
-function Section({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className={cn('flex h-full min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-5 py-[18px]', className)}>
-      <header className="flex min-w-0 items-center justify-between gap-3">
-        <h2 className="shrink-0 text-base font-semibold">{title}</h2>
-        {aside}
-      </header>
-      {children}
-    </section>
   )
 }
 
@@ -299,34 +287,5 @@ export function Projects({ projects, connections, unavailable }: { projects: Hom
         <Empty icon={<Folder />}>{unavailable ? WAITING : 'No chosen projects yet.'}</Empty>
       )}
     </Section>
-  )
-}
-
-/** A widget hobkin authored: it carries its own values, so the client only lays them out and offers a "×" to dismiss it. */
-export function Custom({ spec, now }: { spec: CustomWidget; now: number }) {
-  const at = spec.updatedAt ? timeOf(spec.updatedAt) : null
-  const aside = at !== null ? `updated ${waited(at, now)} ago` : null
-  return (
-    <Widget title={spec.title} icon={<LayoutGrid />} aside={aside} onDismiss={() => dismiss(`custom:${spec.id}`)}>
-      {spec.body.kind === 'stat' ? (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="font-heading text-[28px] leading-none font-light tabular-nums">{spec.body.value}</span>
-          {spec.body.label ? <span className="text-xs text-muted-foreground">{spec.body.label}</span> : null}
-        </div>
-      ) : null}
-      {spec.body.kind === 'keyvalue' ? (
-        <dl className="flex flex-col gap-1.5">
-          {spec.body.rows.map((row, index) => (
-            <div key={`${row.k}:${index}`} className="flex min-w-0 items-baseline justify-between gap-3 text-sm">
-              <dt className="min-w-0 truncate text-muted-foreground">{row.k}</dt>
-              <dd className="shrink-0 font-medium tabular-nums">{row.v}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {spec.body.kind === 'text' ? (
-        <p className="break-words text-sm leading-relaxed text-muted-foreground">{spec.body.text}</p>
-      ) : null}
-    </Widget>
   )
 }

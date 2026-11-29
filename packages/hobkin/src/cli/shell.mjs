@@ -3,7 +3,8 @@ import { isAbsolute } from 'node:path';
 
 /**
  * Only the compatibility adapter may supply an already-authorized legacy command, and hobkin a command an agent
- * scheduled for itself (`agent-schedule-runner.mjs`). `env` is the environment it starts with, hobkin's own when none.
+ * scheduled for itself (`agent-schedule-runner.mjs`) or a Home widget's command (`widgets.mjs`). `env` is the
+ * environment it starts with, hobkin's own when none.
  */
 export async function executeShell({ command, cwd, signal, env }, { spawnProcess = spawn, maxOutputBytes = 1048576 } = {}) {
   if (typeof command !== 'string' || !command.trim() || Buffer.byteLength(command) > 65536 || !isAbsolute(cwd ?? '')

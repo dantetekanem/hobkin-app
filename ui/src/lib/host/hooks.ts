@@ -5,6 +5,7 @@ import { sampleAgents, sampleModels, sampleProjects, sampleSessions, sampleStatu
 import type { ModelsState } from '#shared/protocol/models.ts'
 import type { ProofsState } from '#shared/protocol/proofs.ts'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
+import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import type { PendingQuestion } from '#shared/protocol/question.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { hostStore, watchJob } from './client.ts'
@@ -168,4 +169,9 @@ export function useProofs(): ProofsState | null {
 /** Ludicrous mode's one run and the machine tiers this computer fits (076-ludicrous-mode). Null without a host and from a host from before it. */
 export function useLudicrous(): LudicrousState | null {
   return useHost((state) => state.ludicrous ?? null)
+}
+
+/** Home's board and its command widgets' last runs (078-home-widgets). Null without a host and from a host from before it. */
+export function useWidgets(): WidgetsState | null {
+  return useHost((state) => state.widgets ?? null)
 }

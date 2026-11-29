@@ -106,6 +106,10 @@ Tell hobkin what to watch and when, such as a morning brief, your review queue o
 
 When hobkin has a question for you, nothing else stops to wait for your answer. The question waits in Action Items until you get to it. If something needs you while the hobkin window is in the background, your Mac notifies you once.
 
+### Home, the way you want it
+
+Home is made of widgets: hobkin's own, such as what needs you and how your week went, and any you ask hobkin for. Ask for a clock in another city, your Mac's CPU, memory and disk, the weather, or a number from hobkin's own records, and hobkin builds the widget, tries it and puts it on Home. Each widget keeps itself fresh, and Refresh updates it now. When one stops working, it says why and offers to ask hobkin to fix it.
+
 ### A canvas to show you things
 
 The right side of the window is a canvas, for when a picture explains something better. It holds pages hobkin draws, a whiteboard, a real browser for web pages, and previews of the files and images you click in a report or a chat.

@@ -18,6 +18,8 @@ import type { KeyHelp, ModelsState, ModelsUpdate } from '../protocol/models.ts'
 import { NUDGE_SCREENS } from '../protocol/nudge.ts'
 import { INTEGRATION_ID, type IntegrationManifest } from '../integration/manifest.ts'
 import type { SystemMetrics, UsageFacts } from '../protocol/system.ts'
+import { ID as WIDGET_ID } from 'hobkin/src/cli/widget-shapes.mjs'
+import type { WidgetValue } from '../protocol/widgets.ts'
 import type { UpdateAgent, VersionStatus } from '../protocol/version.ts'
 import type { SlashCommand, SlashOutcome } from '../protocol/slash.ts'
 import type { ListedAgent, ShellFields } from '../protocol/snapshot.ts'
@@ -277,6 +279,11 @@ export const COMMANDS = {
   'usage.facts': {
     description: "Read when hobkin was first set up and how many conversations it has had, from hobkin's own files. It only reads.",
     runs: 'host', args: nothing,
+  },
+  'widgets.refresh': {
+    description: "Run one of Home's command widgets now, by its id, and keep what it printed, so Home shows it (078-home-widgets). It runs the command the board holds for that widget.",
+    runs: 'host',
+    args: Type.Object({ id: Type.String({ pattern: WIDGET_ID.source }) }, { additionalProperties: false }),
   },
   'conversation.send': {
     description:
@@ -1756,6 +1763,7 @@ export interface CommandResults {
   'version.update': UpdateAgent
   'system.metrics': SystemMetrics
   'usage.facts': UsageFacts
+  'widgets.refresh': WidgetValue
   'backup.list': BackupState
   'backup.config': BackupState
   'backup.now': BackupState

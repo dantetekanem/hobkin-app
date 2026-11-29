@@ -79,6 +79,8 @@ import { appearanceSession } from './appearance-session.ts'
 import * as canvasStore from 'hobkin/src/cli/canvas.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { Canvases, canvasHandlers } from './canvases.ts'
+import * as widgetStore from 'hobkin/src/cli/widgets.mjs'
+import { HomeWidgets, widgetHandlers } from './home-widgets.ts'
 import { Nudges } from './nudge.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
@@ -432,6 +434,16 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     port: () => server?.port ?? 0,
     onChange: publish,
   })
+  // Home's widgets: the board hobkin keeps under the home, where `hobkin widgets` writes it too, with each command
+  // widget run on its schedule and on Refresh (078-home-widgets).
+  const homeWidgets = new HomeWidgets({
+    store: widgetStore,
+    root: () => {
+      if (!owner.app) throw new Unavailable(whyNotLive(owner.state))
+      return owner.app.runtime.directory
+    },
+    onChange: publish,
+  })
   // The window moves and the composer draft hobkin drives for the user (013-hobkin-access). The window carries each out.
   const nudge = new Nudges({ onChange: publish })
   // hobkin's application while it is open. Declared before the reviews, which read through it as they are made.
@@ -503,6 +515,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     slices: loadedIntegrations.slices(),
     proofs: proofs.state,
     ludicrous: ludicrous.state,
+    widgets: homeWidgets.state,
     canvas: canvases.main,
     canvases: canvases.others(),
     nudge: nudge.state,
@@ -837,6 +850,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return done
     },
     ...canvasHandlers(canvases),
+    ...widgetHandlers(homeWidgets),
     // Driving the window for the user: the host records the move or draft and tells the window, which carries it out.
     'view.open': ({ screen }) => {
       nudge.open(screen)
@@ -1044,6 +1058,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   canvases.watch()
   const canvasRead = setInterval(() => canvases.poll(), 2000)
   canvasRead.unref()
+  homeWidgets.start()
   // A durable hobkin named by its first message is given a title a little after that message, and again once it has answered.
   const hobkinTitles = setInterval(titleHobkinsNow, 5000)
   hobkinTitles.unref()
@@ -1095,6 +1110,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         reviews.close()
         clearInterval(canvasRead)
         canvases.stop()
+        homeWidgets.stop()
         clearInterval(hobkinTitles)
         titles.close()
         for (const socket of server.sockets()) socket.close(CLOSE.hostClosing, 'The host is closing')

@@ -1,0 +1,216 @@
+import { commandKey, everyMs, OWN_BOARD, type BoardWidget, type CommandWidget } from 'hobkin/src/cli/widget-shapes.mjs'
+import type { Board, KeptWidgetRun, WidgetRun } from 'hobkin/src/cli/widgets.mjs'
+import type { WidgetsState, WidgetValue } from '#shared/protocol/widgets.ts'
+import type { HostHandlers } from './commands.ts'
+
+/** The parts of hobkin's widgets module the host calls. The runtime's module fits; a test may wrap its runs. */
+export interface WidgetsStore {
+  readBoard(root: string): Board
+  readValues(root: string): Record<string, KeptWidgetRun>
+  valueStamps(root: string): Record<string, string>
+  runWidget(root: string, widget: CommandWidget, options?: { now?: () => number }): Promise<WidgetRun>
+  keepResult(root: string, run: WidgetRun): KeptWidgetRun
+}
+
+export interface HomeWidgetsOptions {
+  store: WidgetsStore
+  /** hobkin's home folder. Throws with the reason while hobkin is not open. */
+  root: () => string
+  /** What the window would be told changed. */
+  onChange: () => void
+  now?: () => number
+  /** How often the board and the results are read again and the widgets that are due started. */
+  tickMs?: number
+}
+
+/** At most this many commands run at once on their schedules. Refresh, the user's own press, waits for none. */
+const MOST_AT_ONCE = 3
+/** A run that failed is tried again this soon at the latest, so a widget that failed once on a slow network comes back. */
+const RETRY_MOST_MS = 5 * 60_000
+const TICK_MS = 2000
+
+const ownBoard = (): BoardWidget[] => OWN_BOARD.map((widget) => ({ ...widget }))
+const commandOf = (widget: BoardWidget): CommandWidget | null => (widget.kind === 'command' ? widget : null)
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** A kept result as the window gets it, without the key of its command. */
+const wire = ({ id, at, ms, error, body, bodyAt }: KeptWidgetRun): WidgetValue => ({ id, at, ms, error, body, bodyAt })
+
+/** Whether two sets of the results' file stamps say the same. */
+function sameStamps(held: Record<string, string>, now: Record<string, string>): boolean {
+  const ids = Object.keys(now)
+  return ids.length === Object.keys(held).length && ids.every((id) => held[id] === now[id])
+}
+
+/**
+ * Home's board as the window draws it (078-home-widgets). hobkin's files are the truth, and `hobkin widgets` writes
+ * them from other processes, so this reads them again on its tick and tells the window when what Home shows changed.
+ * On the same tick it starts each command widget that is due: one that never ran for its command, and one whose
+ * `every` has passed since its last run, or five minutes after one that failed.
+ */
+export class HomeWidgets {
+  private readonly options: HomeWidgetsOptions
+  private readonly now: () => number
+  private board: Board | null = null
+  /** Each widget's last result as read from the home, and the stamps of their files when they were read. */
+  private kept: Record<string, KeptWidgetRun> = {}
+  private stamps: Record<string, string> = {}
+  private readonly running = new Map<string, Promise<KeptWidgetRun>>()
+  private home: string | null = null
+  private published: WidgetsState
+  private publishedJson: string
+  private timer: NodeJS.Timeout | null = null
+
+  constructor(options: HomeWidgetsOptions) {
+    this.options = options
+    this.now = options.now ?? Date.now
+    this.published = this.compute()
+    this.publishedJson = JSON.stringify(this.published)
+  }
+
+  get state(): WidgetsState {
+    return this.published
+  }
+
+  start(): void {
+    if (this.timer) return
+    this.tick()
+    this.timer = setInterval(() => this.tick(), this.options.tickMs ?? TICK_MS)
+    this.timer.unref()
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+  }
+
+  /** Resolves once the commands running now have ended. */
+  async idle(): Promise<void> {
+    await Promise.allSettled([...this.running.values()])
+  }
+
+  /** Reads the home again and starts what is due. Never throws: while hobkin is not open there is nothing to read. */
+  tick(): void {
+    let root: string
+    try {
+      root = this.options.root()
+    } catch {
+      return
+    }
+    if (root !== this.home) {
+      this.home = root
+      this.kept = {}
+      this.stamps = {}
+    }
+    this.read(root)
+
+    const now = this.now()
+    for (const widget of this.board?.widgets ?? []) {
+      if (this.running.size >= MOST_AT_ONCE) break
+      const command = commandOf(widget)
+      if (command && this.due(command, now)) void this.run(root, command)
+    }
+    this.publish()
+  }
+
+  /** Runs a command widget now, the user's Refresh, or answers with its run already going. */
+  async refresh(id: string): Promise<WidgetValue> {
+    const root = this.options.root()
+    this.read(root)
+    const widget = this.board?.widgets.find((other) => other.id === id)
+    if (!widget) throw Error(`There is no widget "${id}" on Home.`)
+    const command = commandOf(widget)
+    if (!command) throw Error(`A ${widget.kind} widget keeps itself fresh. Only a command widget runs.`)
+    return wire(await (this.running.get(id) ?? this.run(root, command)))
+  }
+
+  private read(root: string): void {
+    this.board = this.options.store.readBoard(root)
+    const stamps = this.options.store.valueStamps(root)
+    if (sameStamps(this.stamps, stamps)) return
+    this.kept = this.options.store.readValues(root)
+    this.stamps = stamps
+  }
+
+  /** A command widget's last result, when it is for the command the widget has now. */
+  private lastOf(widget: CommandWidget): KeptWidgetRun | null {
+    const last = this.kept[widget.id]
+    return last && last.key === commandKey(widget.run, widget.cwd) ? last : null
+  }
+
+  private due(widget: CommandWidget, now: number): boolean {
+    if (this.running.has(widget.id)) return false
+    const last = this.lastOf(widget)
+    if (!last) return true
+    const every = everyMs(widget.every)
+    const wait = last.error ? Math.min(every, RETRY_MOST_MS) : every
+    const since = now - Date.parse(last.at)
+    // A clock set back leaves a last run in the future: it is due, rather than waiting for the clock to catch up.
+    return !(since >= 0 && since < wait)
+  }
+
+  /** One run of a widget, kept for it. A command that could not start, or a result that could not be written, shows why. */
+  private async runOnce(root: string, widget: CommandWidget): Promise<KeptWidgetRun> {
+    const { store } = this.options
+    const at = new Date(this.now()).toISOString()
+    const result = await store.runWidget(root, widget, { now: this.now }).catch((error: unknown): WidgetRun => ({
+      id: widget.id,
+      key: commandKey(widget.run, widget.cwd),
+      at,
+      ms: 0,
+      body: null,
+      error: words(error),
+    }))
+    try {
+      return store.keepResult(root, result)
+    } catch (error) {
+      // The result is shown though it could not be written; the next run writes again.
+      return {
+        ...result,
+        error: result.error ?? `Its result could not be kept: ${words(error)}`,
+        bodyAt: result.error ? null : result.at,
+      }
+    }
+  }
+
+  private run(root: string, widget: CommandWidget): Promise<KeptWidgetRun> {
+    const job = this.runOnce(root, widget).then((kept) => {
+      if (this.home === root) this.kept = { ...this.kept, [widget.id]: kept }
+      return kept
+    })
+    const settled = job.finally(() => {
+      this.running.delete(widget.id)
+      this.publish()
+    })
+    this.running.set(widget.id, settled)
+    this.publish()
+    return settled
+  }
+
+  private compute(): WidgetsState {
+    const board = this.board
+    if (!board) return { widgets: ownBoard(), values: {}, running: [], problem: null }
+    const values: Record<string, WidgetValue> = {}
+    for (const widget of board.widgets) {
+      const command = commandOf(widget)
+      const last = command && this.lastOf(command)
+      if (last) values[widget.id] = wire(last)
+    }
+    const running = board.widgets.filter((widget) => this.running.has(widget.id)).map((widget) => widget.id)
+    return { widgets: board.widgets, values, running, problem: board.problem }
+  }
+
+  private publish(): void {
+    const next = this.compute()
+    const json = JSON.stringify(next)
+    if (json === this.publishedJson) return
+    this.published = next
+    this.publishedJson = json
+    this.options.onChange()
+  }
+}
+
+export function widgetHandlers(widgets: HomeWidgets): Pick<HostHandlers, 'widgets.refresh'> {
+  return {
+    'widgets.refresh': ({ id }) => widgets.refresh(id),
+  }
+}

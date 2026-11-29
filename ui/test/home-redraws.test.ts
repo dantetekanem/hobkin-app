@@ -15,10 +15,10 @@ Object.defineProperty(globalThis, 'window', { configurable: true, value: {
 const sections: Record<string, number> = {}
 const section = (name: string) => counted(sections, name)
 readViews({
-  'motion/react': { motion: stillMotion, AnimatePresence: passing },
+  'motion/react': { motion: stillMotion, AnimatePresence: passing, useReducedMotionConfig: () => null },
   'app/Reveal.tsx': { Rise: passing, Hero: passing },
   'features/home/Stage.tsx': { Stage: section('Stage'), StatusChips: section('StatusChips') },
-  'features/home/Sections.tsx': Object.fromEntries(['Today', 'Needs', 'Yolo', 'Problems', 'Week', 'Projects', 'Custom'].map((name) => [name, section(name)])),
+  'features/home/Sections.tsx': Object.fromEntries(['Today', 'Needs', 'Yolo', 'Problems', 'Week', 'Projects'].map((name) => [name, section(name)])),
 })
 mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
 const { HostConnection } = await import('../src/lib/host/connection.ts')
@@ -32,6 +32,7 @@ const { gatherHomeInput } = await import('../src/features/home/input.ts')
 const { homeModel } = await import('../src/features/home/model.ts')
 const { HOME_WORK, useHomeModel } = await import('../src/features/home/use-home.ts')
 const { HomeView } = await import('../src/features/home/HomeView.tsx')
+const { boardOf } = await import('../src/features/home/board.ts')
 after(() => {
   mock.restoreAll()
   mock.timers.reset()
@@ -72,7 +73,7 @@ test("today's token counts in work mode build none of Home's model, and a part H
 })
 
 test('an agent that starts a tool draws the stage that shows it, and none of the sections that do not', async () => {
-  const Home = () => createElement(HomeView, { model: useHomeModel() })
+  const Home = () => createElement(HomeView, { model: useHomeModel(), board: boardOf(null) })
   const mounted = await mountView(() => createElement(Home))
   assert.ok(sections.Stage && sections.Needs && sections.Projects, 'every section drew as Home mounted')
   for (const name of Object.keys(sections)) delete sections[name]

@@ -1,12 +1,17 @@
 import { motion, type Variants } from 'motion/react'
-import { memo } from 'react'
+import { memo, useRef, type ReactNode } from 'react'
+import type { BoardWidget } from 'hobkin/src/cli/widget-shapes.mjs'
+import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
-import { stagger, staggerDelay } from '@/lib/motion.ts'
+import { stagger, staggerDelay, tween } from '@/lib/motion.ts'
+import { cn } from '@/lib/utils.ts'
+import { ASK_FOR_WIDGET, askAboutBoard, SPAN } from './board.ts'
 import { dismiss } from './dismissals.ts'
-import { Custom, Needs, Problems, Projects, Today, Week, Yolo } from './Sections.tsx'
+import { Needs, Problems, Projects, Today, Week, Yolo } from './Sections.tsx'
 import { Stage, StatusChips } from './Stage.tsx'
 import type { HomeModel } from './types.ts'
+import { AskButton, Clock, Command, Computer } from './Widgets.tsx'
 
 /** Home's pieces land one after another once the screen has arrived, the stage first. */
 const pieces: Variants = {
@@ -26,41 +31,73 @@ const YoloSection = memo(Yolo)
 const ProblemsSection = memo(Problems)
 const WeekSection = memo(Week)
 const ProjectsSection = memo(Projects)
-const CustomSection = memo(Custom)
+const ClockSection = memo(Clock)
+const ComputerSection = memo(Computer)
+const CommandSection = memo(Command)
+
+/** One widget, drawn by its kind: one of hobkin's own sections from the model, or a widget of the user's. */
+function WidgetView({ widget, model, board, unavailable }: { widget: BoardWidget; model: HomeModel; board: WidgetsState; unavailable: boolean }) {
+  switch (widget.kind) {
+    case 'stage':
+      // The chips ride in the stage's piece, under it and never over it.
+      return (
+        <div className="flex flex-col gap-3">
+          <StageSection model={model} unavailable={unavailable} onDismiss={dismiss} />
+          <ChipsSection header={model.header} />
+        </div>
+      )
+    case 'today': return <TodaySection upcoming={model.upcoming} unavailable={unavailable} />
+    case 'needs': return <NeedsSection needs={model.needs} unavailable={unavailable} />
+    case 'yolo': return <YoloSection yolo={model.yolo} />
+    case 'problems': return <ProblemsSection problems={model.problems} unavailable={unavailable} />
+    case 'week': return <WeekSection week={model.week} unavailable={unavailable} />
+    case 'projects': return <ProjectsSection projects={model.projects} connections={model.connections} unavailable={unavailable} />
+    case 'clock': return <ClockSection widget={widget} />
+    case 'computer': return <ComputerSection widget={widget} />
+    case 'command': return <CommandSection widget={widget} value={board.values[widget.id]} running={board.running.includes(widget.id)} />
+  }
+}
 
 /**
- * Home, drawn from its model: the stage with hobkin, the card that matters most and the agents at work, the status
- * chips under it, today's runs, then what needs the user, YOLO mode, problems, the week and the projects. The layout is
- * fixed, so everything keeps its place as the numbers change; hobkin's own widgets follow the projects.
+ * A widget's place on the board. One that was there when Home arrived rides its entrance; one added later, by hobkin
+ * while Home is open, fades in on its own, as a piece that waited for an entrance already over would stay hidden.
  */
-export function HomeView({ model }: { model: HomeModel }) {
+function Piece({ arrived, className, children }: { arrived: boolean; className: string; children: ReactNode }) {
+  if (arrived) return <Rise className={className}>{children}</Rise>
+  return <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: tween.enter }} className={className}>{children}</motion.div>
+}
+
+/**
+ * Home, drawn from its model and its board: the widgets in the board's order, each at its size, hobkin's own sections
+ * among them. hobkin changes the board on the user's word, so the end of Home says how to ask for a widget.
+ */
+export function HomeView({ model, board }: { model: HomeModel; board: WidgetsState }) {
   // An available model always supplies seven days, including when there are no runs.
   const unavailable = model.week.days.length === 0
-  const custom = model.widgets.flatMap(widget => (widget.kind === 'custom' && widget.custom ? [widget.custom] : []))
+  const arrived = useRef<ReadonlySet<string> | null>(null)
+  arrived.current ??= new Set(board.widgets.map((widget) => widget.id))
   return (
     <div className={`${SCREEN_SCROLLER} pb-14`}>
       <motion.div variants={pieces} className={`${SCREEN_COLUMN} @container flex flex-col gap-5`}>
-        {/* The chips ride in the stage's piece: a piece that turns up after the screen arrived would stay hidden. */}
-        <Rise className="flex flex-col gap-3">
-          <StageSection model={model} unavailable={unavailable} onDismiss={dismiss} />
-          <ChipsSection header={model.header} />
-        </Rise>
-        <Rise>
-          <TodaySection upcoming={model.upcoming} unavailable={unavailable} />
-        </Rise>
-        <div className="grid grid-cols-2 gap-4 @max-[760px]:grid-cols-1">
-          <Rise className={CELL}><NeedsSection needs={model.needs} unavailable={unavailable} /></Rise>
-          <Rise className={CELL}><YoloSection yolo={model.yolo} /></Rise>
-          <Rise className={CELL}><ProblemsSection problems={model.problems} unavailable={unavailable} /></Rise>
-          <Rise className={CELL}><WeekSection week={model.week} unavailable={unavailable} /></Rise>
-          <Rise className={`${CELL} col-span-full`}>
-            <ProjectsSection projects={model.projects} connections={model.connections} unavailable={unavailable} />
-          </Rise>
-          {/* hobkin writes these at any time, so they show as they come rather than wait for the screen's entrance. */}
-          {custom.map(spec => (
-            <div key={spec.id} className={CELL}><CustomSection spec={spec} now={model.upcoming.day.now} /></div>
+        {board.problem ? (
+          <div role="status" className="flex min-w-0 items-center justify-between gap-3 rounded-[14px] border border-warn/40 bg-warn/10 px-4 py-2.5">
+            <p className="min-w-0 text-[13px] text-warn-fg">{board.problem}</p>
+            <AskButton text={askAboutBoard(board.problem)} />
+          </div>
+        ) : null}
+        <div className="grid grid-cols-6 gap-4">
+          {board.widgets.map((widget) => (
+            <Piece key={widget.id} arrived={arrived.current!.has(widget.id)} className={cn(CELL, SPAN[widget.size])}>
+              <WidgetView widget={widget} model={model} board={board} unavailable={unavailable} />
+            </Piece>
           ))}
         </div>
+        {unavailable ? null : (
+          <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[13px] text-muted-foreground">
+            <span>Home is made of widgets. Ask hobkin for one: a clock, this Mac, the weather, or anything hobkin keeps.</span>
+            <AskButton text={ASK_FOR_WIDGET}>Ask for a widget</AskButton>
+          </footer>
+        )}
       </motion.div>
     </div>
   )

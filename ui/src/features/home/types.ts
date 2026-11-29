@@ -47,13 +47,6 @@ export interface HomeInput {
   integrations: IntegrationsState | null
   /** Card and row ids the user has dismissed ("seen it / not now"). They are dropped everywhere they would show. */
   dismissed: ReadonlySet<string>
-  /**
-   * An optional ordering an hourly hobkin job can emit to reorganize the widgets (`snapshot.homeLayout`). Null, the
-   * shipping default, lets the client order itself deterministically by urgency. Untrusted shape: `layoutOf` validates it.
-   */
-  layout: unknown
-  /** Custom widgets hobkin authored and keeps (`snapshot.homeCustom`). Untrusted shape: `customWidgetsOf` validates it. */
-  custom: unknown
   /** Proactive thoughts hobkin surfaces in the tip strip (`snapshot.homeThoughts`). Untrusted shape: `thoughtsOf` validates it. */
   thoughts: unknown
 }
@@ -173,9 +166,6 @@ export interface ConnectionTile {
   target: HomeTarget
 }
 
-/** The widgets Home draws around the smart stack, each a self-contained card the screen renders by kind. An integration's counts live inside Connections, so it is not a widget of its own. */
-export type WidgetKind = 'needs' | 'running' | 'upcoming' | 'problems' | 'projects' | 'connections' | 'week'
-
 /** A short, friendly hint that teaches the app. Several rotate through the strip at the top; the user can dismiss any. */
 export interface Tip {
   id: string
@@ -200,53 +190,6 @@ export interface Thought {
 export type StripItem =
   | { kind: 'tip'; id: string; text: string; kbd?: string }
   | { kind: 'thought'; id: string; text: string }
-
-/**
- * One widget's place in the dashboard: an ordered, data-driven slot the screen renders generically. The client sets
- * `weight` deterministically from how much the widget needs the user right now, so the dashboard reorganizes itself as
- * state changes. An hourly hobkin job could instead emit a `HomeLayout` to drive the order; the screen just renders it.
- */
-export interface HomeWidget {
-  /** Stable React key and manifest id: the kind itself for a built-in, `custom:<id>` for a hobkin-authored one. */
-  id: string
-  /** 'custom' is a widget hobkin authored and keeps; the rest are the client's own. */
-  kind: WidgetKind | 'custom'
-  /** Higher floats up. Carried for debugging and so a driver can reason about the client's own ranking. */
-  weight: number
-  /** The spec to render, present only when `kind` is 'custom'. */
-  custom?: CustomWidget
-}
-
-/**
- * A widget hobkin authors and keeps up to date. hobkin fetches the values (a city's weather and time, a figure to
- * watch) and writes them into the spec; the client only renders them, through the same manifest, ordering, animation
- * and dismissal as the built-in widgets, and never fetches anything itself. The shape is untrusted, as it arrives in
- * the host snapshot; `customWidgetsOf` validates it at the boundary and drops anything malformed.
- */
-export interface CustomWidget {
-  /** Stable and hobkin-assigned, so the widget keeps its place and its dismissal across refreshes. */
-  id: string
-  title: string
-  /** Explicit urgency; without one the widget sits in the ambient band, among the day's cards. */
-  weight?: number
-  body: CustomBody
-  /** When hobkin last wrote the values, ISO 8601. Shown as "updated 3 min ago". */
-  updatedAt?: string
-}
-
-/** How a custom widget draws its values: one figure, a short list of facts, or a line of prose. */
-export type CustomBody =
-  | { kind: 'stat'; value: string; label?: string }
-  | { kind: 'keyvalue'; rows: { k: string; v: string }[] }
-  | { kind: 'text'; text: string }
-
-/** What an hourly hobkin job (or any external driver) emits to reorganize the widgets. Validated by `layoutOf`. */
-export interface HomeLayout {
-  /** Widget kinds in the order they should appear. Kinds left out keep the client's own order after these. */
-  order: WidgetKind[]
-  /** Kinds to hide entirely, whatever their content. */
-  hidden: WidgetKind[]
-}
 
 /** One project in YOLO mode: ready, or the first thing it still needs. */
 export interface YoloRow {
@@ -294,8 +237,6 @@ export type HomeContributed = Omit<HomeContribution, 'tile'> & { tile?: Connecti
 export type HomeCardFields = Omit<StackCard, 'kind' | 'mood' | 'next' | 'facts' | 'choices' | 'pick' | 'why' | 'secondary'> & Partial<Pick<StackCard, 'next' | 'facts' | 'choices' | 'pick' | 'why' | 'secondary'>>
 
 export interface HomeModel {
-  /** The widgets to draw, most relevant first. The screen maps over this and renders each by its kind. */
-  widgets: HomeWidget[]
   /** The live strip items (tips and hobkin thoughts), dismissed ones removed. The top strip rotates through them. */
   strip: StripItem[]
   header: {

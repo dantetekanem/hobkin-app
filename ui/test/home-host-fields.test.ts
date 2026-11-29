@@ -67,8 +67,6 @@ const full: HostState = {
     reportAttention: { lastLookAt: '2026-01-01T00:00:00Z' },
     reminderOccurrences: { home: '/fake/home', entries: [] },
     wins: { today: { merged: 1, decided: 2 }, streak: 3 },
-    homeLayout: { order: ['stack'] },
-    homeCustom: [{ id: 'custom' }],
     homeThoughts: [{ id: 'thought' }],
     // What it does not.
     busy: true,

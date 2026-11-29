@@ -68,7 +68,7 @@ test('the agents that sit idle are counted apart from the ones at work', () => {
 
 test("Home's chip counts only the agents at work, and an idle job's card says it is idle", () => {
   const home = (agents: HomeInput['agents']): HomeInput => ({
-    now: Date.now(), live: true, reports: [], read: new Set(), attention: null, waiting: [], question: null, work: null, routines: [], wins: null, integrations: null, dismissed: new Set(), layout: null, custom: null, thoughts: null,
+    now: Date.now(), live: true, reports: [], read: new Set(), attention: null, waiting: [], question: null, work: null, routines: [], wins: null, integrations: null, dismissed: new Set(), thoughts: null,
     contributions: [],
     agents,
   })
