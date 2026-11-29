@@ -1,5 +1,5 @@
 ---- MODULE WorkMacNewest ----
-EXTENDS Naturals
+EXTENDS Naturals, TLAPS
 \* models: ui/src/features/agent-activity/newest.ts
 VARIABLES total, drawn
 vars == <<total, drawn>>
@@ -25,8 +25,8 @@ THEOREM InitialSafety == Init => Safe
 BY DEF Init, Safe, Shown, Earlier
 THEOREM StepSafety == Safe /\ Next => Safe'
 <1>1. ASSUME Safe, More PROVE Safe'
-  BY DEF Safe, More, Shown, Earlier
+  BY SMT DEF Safe, More, Shown, Earlier
 <1>2. ASSUME Safe, Append PROVE Safe'
-  BY DEF Safe, Append, Shown, Earlier
+  BY SMT DEF Safe, Append, Shown, Earlier
 <1> QED BY <1>1, <1>2 DEF Next
 ====
