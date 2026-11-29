@@ -47,7 +47,7 @@ test("with no board Home is hobkin's own sections at their sizes", () => {
 
   const mine: WidgetsState = { ...boardOf(null), widgets: [{ id: 'week', kind: 'week', size: 'third' }, { id: 'stage', kind: 'stage', size: 'full' }] }
   assert.deepEqual(placed(draw(mine)), [['week', 'third'], ['stage', 'full']], 'a board of the user\'s own, in its order and sizes')
-  assert.deepEqual(Object.keys(SPAN), ['full', 'half', 'third'])
+  assert.deepEqual(Object.keys(SPAN), ['full', 'half', 'third', 'sixth'])
 })
 
 test('a clock tells the time in its zone', () => {
@@ -59,6 +59,15 @@ test('a clock tells the time in its zone', () => {
   const markup = draw({ ...boardOf(null), widgets: [{ id: 'clock', kind: 'clock', size: 'third', zone: 'Asia/Tokyo', title: 'Tokyo' }] })
   assert.match(markup, /aria-label="Tokyo"/)
   assert.match(markup, /@min-\[1000px\]:col-span-2/)
+})
+
+test('the weather illustration follows the latest Open-Meteo reading', () => {
+  const drawReading = (label: string, note = 'Open-Meteo') => renderToStaticMarkup(createElement(Body, { body: { view: 'stat', value: '9°', label, note } }))
+  for (const [label, sky] of [['Overcast', 'cloud'], ['Rain', 'rain'], ['Snow', 'snow'], ['Clear night', 'moon'], ['Thunderstorm', 'storm']] as const) {
+    assert.match(drawReading(label), new RegExp(`data-sky="${sky}"`))
+  }
+  assert.doesNotMatch(drawReading('Unknown'), /data-sky=/)
+  assert.doesNotMatch(drawReading('Clear', 'Build queue'), /data-sky=/)
 })
 
 const GB = 1024 ** 3

@@ -80,8 +80,8 @@ test('change, move, remove and reset change the board', async () => {
   const root = temp();
   await widgets(root, ['add'], { id: 'weather', kind: 'command', title: 'Weather', run: 'echo 12', every: '1h' });
 
-  const changed = await widgets(root, ['change', 'weather'], { size: 'third', title: 'Lisbon', every: null });
-  assert.deepEqual(changed.changed, { id: 'weather', kind: 'command', size: 'third', title: 'Lisbon', run: 'echo 12', every: '15m' }, 'a null field goes back to its default');
+  const changed = await widgets(root, ['change', 'weather'], { size: 'sixth', title: 'Lisbon', every: null });
+  assert.deepEqual(changed.changed, { id: 'weather', kind: 'command', size: 'sixth', title: 'Lisbon', run: 'echo 12', every: '15m' }, 'a null field goes back to its default');
   assert.equal((await widgets(root, ['change', 'week'], { size: 'third' })).changed.size, 'third');
   await assert.rejects(widgets(root, ['change', 'week'], { title: 'Mine' }), /only id, kind and size/);
   await assert.rejects(widgets(root, ['change', 'weather'], { id: 'other' }), /keeps its id/);

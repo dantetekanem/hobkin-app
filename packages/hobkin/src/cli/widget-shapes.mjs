@@ -4,7 +4,7 @@
 /** hobkin's own sections, each at most once, under its own name. They draw what hobkin keeps, live. */
 export const OWN_KINDS = ['stage', 'today', 'needs', 'yolo', 'problems', 'week', 'projects'];
 export const KINDS = [...OWN_KINDS, 'clock', 'computer', 'command'];
-export const SIZES = ['full', 'half', 'third'];
+export const SIZES = ['full', 'half', 'third', 'sixth'];
 export const VIEWS = ['stat', 'facts', 'list', 'meters', 'bars', 'text'];
 export const TONES = ['ok', 'warn', 'bad', 'info', 'accent', 'quiet'];
 

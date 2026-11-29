@@ -24,6 +24,43 @@
     0 0 40px color-mix(in oklab, var(--hb-mark) 25%, transparent);
 }
 
+/* A quiet horizon in the corner of the pocket-sized clock, in the active theme's ink. */
+.home-pocket-clock {
+  background-image: radial-gradient(circle at 100% 100%,
+    color-mix(in oklab, var(--hb-sun) 16%, transparent) 0 29px, transparent 30px 39px,
+    color-mix(in oklab, var(--hb-sun) 14%, transparent) 40px 41px, transparent 42px 53px,
+    color-mix(in oklab, var(--hb-sun) 9%, transparent) 54px 55px, transparent 56px);
+}
+
+.home-second-hand { transform-origin: 12px 12px; }
+.home-seconds { display: block; height: 1em; overflow: hidden; color: var(--hb-sun-fg); }
+.home-seconds-reel { display: grid; transform: translateY(-50%); animation: home-roll-second 200ms var(--ease-out); }
+@keyframes home-roll-second { from { transform: translateY(0); } to { transform: translateY(-50%); } }
+@keyframes home-cloud-drift { from { transform: translateX(-2px); } to { transform: translateX(2px); } }
+@keyframes home-weather-fall {
+  from { transform: translate(1px, -2px); opacity: 0.3; }
+  45% { opacity: 1; }
+  to { transform: translate(-1px, 4px); opacity: 0.15; }
+}
+@keyframes home-sun-turn { to { transform: rotate(360deg); } }
+
+.sky-drift { animation: home-cloud-drift 4s ease-in-out infinite alternate; }
+.sky-rays { animation: home-sun-turn 45s linear infinite; }
+.sky-fall { animation: home-weather-fall 1.4s linear infinite; }
+:root[data-motion="still"] :is(.home-seconds-reel, .sky-drift, .sky-rays, .sky-fall) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.home-seconds-reel, .sky-drift, .sky-rays, .sky-fall) { animation: none; }
+}
+
+.home-day-ruler::before {
+  content: '';
+  position: absolute;
+  inset: 35px 0 auto;
+  height: 4px;
+  background: linear-gradient(to right, var(--hb-border) 1px, transparent 1px) 0 0 / calc(100% / 24) 100% repeat-x;
+  pointer-events: none;
+}
+
 .home-twinkle { animation: home-twinkle 3s ease-in-out infinite; opacity: 0.6; }
 .home-walk-a { animation: home-walk 16s ease-in-out infinite alternate; }
 .home-walk-b { animation: home-walk 21s ease-in-out infinite alternate-reverse; }
