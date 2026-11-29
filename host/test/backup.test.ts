@@ -492,9 +492,15 @@ test('the zip takes names as they are, empty folders, and links as links, and a 
   mkdirSync(join(source, 'notes/empty'))
   symlinkSync('../config.json', join(source, 'notes/to-file'))
   symlinkSync('../sessions', join(source, 'notes/to-folder'))
+  const locale = process.env.LC_ALL
+  process.env.LC_ALL = 'C'
+  t.after(() => {
+    if (locale === undefined) delete process.env.LC_ALL
+    else process.env.LC_ALL = locale
+  })
   const entry = await backupNow(source, directory, AT)
+  assert.deepEqual(entry.skipped, [])
   const inside = execFileSync('unzip', ['-Z1', join(directory, entry.name)], { encoding: 'utf8' }).split('\n').filter(Boolean)
-  for (const name of odd) assert.ok(inside.includes(`home/notes/${name}`), name)
   for (const name of ['home/notes/empty/', 'home/notes/to-file', 'home/notes/to-folder']) assert.ok(inside.includes(name), name)
   assert.equal(inside.includes('home/notes/to-folder/one.jsonl'), false, 'a link to a folder is not followed')
   rmSync(join(source, 'notes'), { recursive: true })

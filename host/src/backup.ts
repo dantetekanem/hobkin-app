@@ -139,6 +139,7 @@ const OWN_IN_PROJECT: Names = [
   // work/store.mjs, `paths`
   'project.md',
   'directions.md',
+  'goals.jsonl',
   'items.jsonl',
   'launches.jsonl',
   'signals.json',
@@ -273,7 +274,8 @@ export interface Archiver {
 
 const listArchive = (archive: string) =>
   new Promise<string[]>((done, fail) =>
-    execFile('unzip', ['-Z1', archive], { maxBuffer: 256 * 1024 * 1024 }, (error, out) => (error ? fail(error) : done(String(out).split('\n').filter(Boolean)))),
+    // Info-ZIP masks non-ASCII names with question marks when listing under the C locale.
+    execFile('unzip', ['-Z1', archive], { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (error, out) => (error ? fail(error) : done(String(out).split('\n').filter(Boolean)))),
   )
 
 const run = (file: string, args: string[], cwd: string | undefined, accepted: readonly number[], input?: string, tool = file) =>
