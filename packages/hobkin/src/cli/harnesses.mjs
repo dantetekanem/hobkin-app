@@ -558,11 +558,24 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // A code Work item may recover once, in this session, if its first report came without any tool execution.
   let executedTool = false;
   let retriedUnstartedWork = false;
-  // The agent began in this turn, and what extensions told the user meanwhile: a turn that an extension's command
-  // answered ends with those words when the command starts no agent (080-autoresearch).
+  // The agent began in this turn, and what extensions told the user since its latest run began, or before any: their
+  // notices and the last widget one set in words. A turn an extension's command answered ends with those words when the
+  // command starts no agent, and so does one whose extension stopped its own run (080-autoresearch).
   const agentBegan = Promise.withResolvers();
   let agentStarted = false;
   const notices = [];
+  let widget = null, stoppedItself = false;
+  // pi-autoresearch stops its own run at its limit and when it pauses (`ctx.abort()`, 080-autoresearch). Nobody asked
+  // hobkin to stop it, so the turn is not cut off: it ends with what the extension said, or follows the run the
+  // extension starts next, as `/autoresearch finalize` starts its skill once the loop has stopped.
+  const stoppedOnItsOwn = () => {
+    const at = turns;
+    setTimeout(() => {
+      if (at !== turns || !takesMessages) return;
+      stoppedItself = true;
+      settled.resolve();
+    }, commandGraceMs);
+  };
   // A run that can wait (053-run-waits): what the turn asked with `hobkin_wait`, the tools its last reply called, and
   // whether it was told once that Pi's own waits cannot wake it here. Only a run given the tool is told to use it.
   let waitAsked, calledLast = new Set(), toldPiWait = false;
@@ -689,6 +702,13 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const words = clean(record.message).slice(0, MOST_NOTICE_CHARS).trim();
       if (words) notices.push(words);
     }
+    if (record.type === 'extension_ui_request' && record.method === 'setWidget') {
+      widget = Array.isArray(record.widgetLines) ? clean(record.widgetLines.join('\n')).slice(0, MOST_NOTICE_CHARS).trim() || null : null;
+    }
+    if (record.type === 'agent_start') {
+      notices.length = 0;
+      widget = null;
+    }
     if (record.type === 'agent_start' && !agentStarted) {
       agentStarted = true;
       agentBegan.resolve(true);
@@ -714,9 +734,13 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       clearTimeout(recheck);
     }
     if (record.type === 'agent_settled') {
-      // A stop the user's interrupting message made ends only the turn: the message starts the next one.
+      // A stop the user's interrupting message made ends only the turn: the message starts the next one. A durable
+      // turn's extension may stop its own run, which nobody here asked for.
       if (record.aborted === true) {
-        if (!interrupting) child.fail(Object.assign(Error('Pi agent run was aborted.'), { interrupted: true }));
+        if (interrupting) {
+          // The interrupting message starts the next run.
+        } else if (durable && !request.signal?.aborted) stoppedOnItsOwn();
+        else child.fail(Object.assign(Error('Pi agent run was aborted.'), { interrupted: true }));
       } else if (!agents.size) void finishUnlessOut();
     }
     // What the run's first model request was made of, from the usage extension. Only hashes and sizes are kept.
@@ -793,9 +817,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     });
     if (commandOnly) settled.resolve();
     await settled.promise;
-    // A job its agent said is done reports what it said then, and a turn its command answered what the command said.
+    // A job its agent said is done reports what it said then, a turn its command answered what the command said, and
+    // one whose extension stopped its run what the extension said.
+    const said = clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n'));
     result.text = done ?? (commandOnly ? commandReply(notices, request.prompt)
-      : clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')));
+      : stoppedItself ? notices.join('\n\n') || widget || said || 'An extension stopped the run.' : said);
     // A turn that asked to wait and then ended as a turn ends leaves the run waiting, whatever its last words.
     const asked = waitAsked !== undefined && assistant?.stopReason === 'stop';
     // A run that can wait and keeps a live schedule waits for it to wake it, as one that asked to wait does. A living
@@ -804,8 +830,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // A schedule with no end keeps it waiting with no time to start again: only a wake, or the schedule's end, starts it.
     const waiting = asked || typeof scheduledUntil === 'number';
     // A run that waits, or whose agent said it is done, chose its end, so its last reply need not be its report. So did
-    // a command that started no agent.
-    const chosenEnd = waiting || done !== undefined || commandOnly;
+    // a command that started no agent, and an extension that stopped its own run.
+    const chosenEnd = waiting || done !== undefined || commandOnly || stoppedItself;
     if (!chosenEnd && assistant?.stopReason === 'toolUse') throw Error(stoppedMidStep([...calledLast]));
     if (!chosenEnd && (assistant?.stopReason !== 'stop' || !result.text.trim())) {
       // Only retain the known quota sentence, never the provider payload or paid fallback advice.

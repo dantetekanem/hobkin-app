@@ -779,6 +779,63 @@ test('a durable turn that begins with an extension command follows the agent the
   assert.equal(result.text, 'Baseline: 40ms.');
 });
 
+// pi-autoresearch stops its own run at its limit and on pause (`ctx.abort()`), and says so in its widget or a notice.
+const PAUSED = { type: 'extension_ui_request', id: 'w', method: 'setWidget', widgetKey: 'autoresearch', widgetLines: ['🔬 autoresearch paused — /autoresearch resume to continue'] };
+const toolTurn = { role: 'assistant', provider: 'test', model: 'model', timestamp: 1, stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'c', name: 'run_experiment', arguments: {} }] };
+
+test('a durable turn whose extension stops its own run ends completed with what the extension said, and its process is kept', { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable', prompt: '/autoresearch optimize the sort' };
+  t.after(() => closeKept(input.sessionFile));
+  let child;
+  const program = rpc(`
+    send({ type: 'extension_ui_request', id: 'n', method: 'notify', message: 'Autoresearch mode ON', notifyType: 'info' });
+    send({ type: 'agent_start' });
+    send({ type: 'message_end', message: ${JSON.stringify(toolTurn)} });
+    send(${JSON.stringify(PAUSED)});
+    send({ type: 'agent_settled', aborted: true });
+  `);
+  const result = await runHarness(input, { commandGraceMs: 100, spawnProcess: (...args) => (child = fake(program)(...args)) });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, '🔬 autoresearch paused — /autoresearch resume to continue', 'what it said while that run went, not before it');
+  assert.equal(child.exitCode === null && child.signalCode === null, true, 'the process waits for the next turn');
+
+  // What it told the user in that run comes first.
+  const told = { ...request(t), purpose: 'durable' };
+  t.after(() => closeKept(told.sessionFile));
+  const paused = await runHarness(told, { commandGraceMs: 100, spawnProcess: fake(rpc(`
+    send({ type: 'agent_start' });
+    send({ type: 'extension_ui_request', id: 'n', method: 'notify', message: "Autoresearch paused — resume with '/autoresearch resume'", notifyType: 'info' });
+    send({ type: 'agent_settled', aborted: true });
+  `)) });
+  assert.deepEqual([paused.status, paused.text], ['completed', "Autoresearch paused — resume with '/autoresearch resume'"]);
+});
+
+test('a durable turn follows the run an extension starts after stopping its own, as /autoresearch finalize does', { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable' };
+  t.after(() => closeKept(input.sessionFile));
+  const finished = { role: 'assistant', provider: 'test', model: 'model', timestamp: 2, stopReason: 'stop', content: [{ type: 'text', text: 'Two branches are ready for review.' }] };
+  const result = await runHarness(input, { commandGraceMs: 500, spawnProcess: fake(rpc(`
+    send({ type: 'agent_start' });
+    send({ type: 'message_end', message: ${JSON.stringify(toolTurn)} });
+    send({ type: 'agent_settled', aborted: true });
+    setTimeout(() => {
+      send({ type: 'agent_start' });
+      send({ type: 'message_end', message: ${JSON.stringify(finished)} });
+      send({ type: 'agent_settled' });
+    }, 50);
+  `)) });
+  assert.deepEqual([result.status, result.text], ['completed', 'Two branches are ready for review.']);
+});
+
+test("the user's stop still interrupts a durable turn", { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable' };
+  t.after(() => closeKept(input.sessionFile));
+  const controller = new AbortController();
+  const result = await runHarness({ ...input, signal: controller.signal }, { commandGraceMs: 100, spawnProcess: fake(rpc(`send({ type: 'agent_start' });`)),
+    onEvent: event => { if (event.type === 'agent_start') controller.abort(); } });
+  assert.equal(result.status, 'interrupted');
+});
+
 test('a durable turn whose command starts nothing ends with what the command said, and its process is kept', { timeout: 5000 }, async t => {
   const input = { ...request(t), purpose: 'durable', prompt: '/autoresearch export' };
   t.after(() => closeKept(input.sessionFile));
