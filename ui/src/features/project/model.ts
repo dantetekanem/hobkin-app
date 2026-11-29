@@ -1,5 +1,5 @@
 import type { DecidedChange, WorkMetrics } from '#shared/protocol/metrics.ts'
-import type { FinishedChange, Grade, ModelFact, PrMode, ProjectState, WorkProject, WorkState, YoloProject, YoloState } from '#shared/protocol/work.ts'
+import type { FinishedChange, Grade, ModelFact, PrMode, ProjectState, WorkGoal, WorkProject, WorkState, YoloProject, YoloState } from '#shared/protocol/work.ts'
 import type { AssessmentStatus } from '#shared/review/assessment.ts'
 import { shownAsRow, type ReviewList } from '#shared/review/status.ts'
 import { SERIES_COLOR, type DaySeries } from '../numbers/chart-kit.ts'
@@ -21,6 +21,7 @@ import type { GuideRead } from './run-guide.ts'
 
 /** Where each section sits on the page, so the flow's numbers can bring it into view. */
 export const SECTION_ID = {
+  goals: 'project-goals',
   waiting: 'project-waiting',
   atWork: 'project-at-work',
   queue: 'project-queue',
@@ -199,6 +200,8 @@ export interface TakenPage {
   heading: Heading
   tiles: TilesView
   flow: Flow
+  /** The goals the user wrote for it, oldest first (080-project-goals). */
+  goals: readonly WorkGoal[]
   waiting: Section<WaitingRow>
   atWork: Section<AgentRow>
   queue: QueueSection
@@ -464,6 +467,7 @@ export function projectPage(input: ProjectInput): ProjectPage {
       waiting: waiting.length,
       merged: mergedInPeriod,
     },
+    goals: project.goals ?? [],
     waiting: { rows: waiting, empty: 'Nothing waits for you here.' },
     atWork: { rows: atWork, empty: 'No agent is working here now.' },
     queue,

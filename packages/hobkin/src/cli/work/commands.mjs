@@ -8,6 +8,7 @@ import {
 } from './controls.mjs';
 import { deployNow, recordDeployed } from './deploys.mjs';
 import { lookAheadEachMinute } from './forecast.mjs';
+import { goalRows, openGoal } from './goals.mjs';
 import { offersView } from './land-offer.mjs';
 import { assertLaunch, recordWatch } from './launches.mjs';
 import { readMachines, recordMachines, toolsFound } from './machines.mjs';
@@ -218,6 +219,12 @@ export function workStatus(root, outlook = {}, { shared = null, plan: planner = 
   return oneRead(() => statusOf(root, outlook, mode => planner(root, { mode, ...outlook })));
 }
 
+/** A project's goals for its status, when it has any (080-project-goals). */
+function goalsOf(root, slug, items) {
+  const goals = goalRows(root, slug, items);
+  return goals.length ? { goals } : {};
+}
+
 function statusOf(root, outlook, planFor) {
   const mode = readMode(root);
   const plan = planFor(mode);
@@ -237,6 +244,7 @@ function statusOf(root, outlook, planFor) {
       issues: issueMode(project),
       ...itemCounts(items),
       ...(isGoal(project) ? { done: items.filter(item => item.state === 'done').length } : {}),
+      ...goalsOf(root, project.slug, items),
       unmerged: unmerged.perProject[project.slug] ?? 0,
       nextLookAt: project.state === 'chosen' ? nextLookAt(root, project) : null,
       lookError,
@@ -433,6 +441,8 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
       if (isGoal(readProject(root, args[0])) && (item.branch !== undefined || item.pr !== undefined || ['branch', 'pr'].includes(item.state))) throw Error(GOAL_HAS_NO_BRANCHES);
       // A branch an agent already made, with no item yet, is registered as finished work. Its `issue` only finds hobkin's own item for that issue.
       if (!item.id && item.branch !== undefined) return adoptBranch(root, args[0], { ...item, ...(issue === undefined ? {} : { issue }), stack });
+      // A task names a goal its project has and did not remove (080-project-goals).
+      if (item.goal !== undefined) openGoal(root, args[0], item.goal);
       if (!item.id) return fileItem(root, args[0], item);
       assertState(item.state, agentStates);
       if (item.launch) assertLaunch(item.launch);

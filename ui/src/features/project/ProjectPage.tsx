@@ -7,13 +7,14 @@ import { isGoal } from '@/features/work/projects.ts'
 import { useWorkView } from '@/features/work/store.ts'
 import { projectPage, type ProjectPage as Page } from './model.ts'
 import { withSampleDecided, withSampleModels } from './sample.ts'
+import { GoalsBlock } from './Goals.tsx'
 import { RunGuideBlock } from './RunGuide.tsx'
 import { AtWorkBlock, MergedBlock, ModelsBlock, NotTaken, ProjectFlow, ProjectHeading, ProjectTiles, QueueBlock, ReadinessBlock, Unknown, WaitingBlock } from './sections.tsx'
 import { useKeptPage, useProjectReviews, useRunGuide, type GuideControl } from './use-project.ts'
 
 /**
- * One project's page (_specs/053-work-control-room, "A page for each project"), top to bottom: what waits for the user
- * here, what it is doing, and how it has been going. Everything on it is what the window already knows: Work's state,
+ * One project's page (_specs/053-work-control-room, "A page for each project"), top to bottom: the goals the user set
+ * for it (080-project-goals), what waits for the user here, what it is doing, and how it has been going. Everything on it is what the window already knows: Work's state,
  * YOLO mode, the numbers (read once through the shared hook), the AI reviews, its run guide for a code project, and its
  * agents, which the two parts that show them read alone. Without a host, the samples.
  */
@@ -54,6 +55,7 @@ export function ProjectView({ slug, page, live, guide = NO_PRESS }: { slug: stri
               <ProjectTiles tiles={page.tiles} />
               <ProjectFlow flow={page.flow} slug={slug} />
             </div>
+            <GoalsBlock slug={slug} goals={page.goals} live={live} />
             <WaitingBlock section={page.waiting} />
             <AtWorkBlock slug={slug} empty={page.atWork.empty} />
             <QueueBlock section={page.queue} />

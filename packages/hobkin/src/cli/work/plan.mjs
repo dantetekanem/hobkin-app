@@ -6,6 +6,7 @@ import { toolsHere } from './machines.mjs';
 import { oneRead } from './one-read.mjs';
 import { belowWanted, canWatch, readSignals, signalsDue } from './signals.mjs';
 // `reads.mjs` imports this file too. Neither calls the other while loading, so the cycle is safe.
+import { heldGoals } from './goals.mjs';
 import { readyItems } from './reads.mjs';
 import { shipFirst } from './ship.mjs';
 import { BRANCH_PREFIX } from './tree.mjs';
@@ -356,11 +357,14 @@ function projectEntries(context, project) {
   const { slug, paused } = project;
   const state = readState(root, slug);
   const studied = existsSync(paths(root, slug).project);
+  // A paused goal's tasks wait in the queue, and a removed goal's never start again (080-project-goals).
+  const goals = heldGoals(root, slug);
   const items = readItems(root, slug)
     .filter(item => runnableStates.includes(item.state) && doableKinds.includes(item.kind))
     .filter(item => !(item.explicitMergeHead && queuedReviewOnly(item)
       && readUnmerged(root).projects[slug]?.open.some(unit => unit.branch === item.branch && unit.sha === item.explicitMergeHead)))
     .filter(item => !running.some(run => run.slug === slug && run.item === item.id))
+    .filter(item => goals.get(item.goal) !== 'removed')
     .map(item => itemEntry(project, item));
   const triggered = kind => context.mode.queueNext.includes(`${kind}:${slug}`);
   const look = lookEntry(context, project, state, studied, items);
@@ -371,7 +375,11 @@ function projectEntries(context, project) {
   const entries = [...items, ...[look, watch, signals, guide].filter(Boolean)];
   // A study that keeps failing must never hold a project's items, so they wait for its first try and no longer.
   const unstudied = !studied && !state.lastLookAt;
-  return entries.map(entry => ({ ...entry, paused, unstudied: unstudied && entry.kind === 'item' }));
+  return entries.map(entry => ({
+    ...entry,
+    paused: paused || goals.get(entry.item?.goal) === 'paused',
+    unstudied: unstudied && entry.kind === 'item',
+  }));
 }
 
 export function discoveryEntry({ root, mode, now, running }) {

@@ -34,6 +34,8 @@ export const doableKinds = ['attention', 'pr-fix', 'security', 'fix', 'update', 
 const itemKinds = [...doableKinds, 'yours'];
 // The most agents work mode will ever run, whatever is asked for. The default, DEFAULT_AGENTS, sits well below it.
 export const MAX_AGENTS = 100;
+/** A project's goal by its id (080-project-goals). */
+export const GOAL_ID = /^[0-9a-f]{6}$/;
 
 const closedForGood = ['declined', 'dropped'];
 const MAX_NAME_LENGTH = 60;
@@ -69,6 +71,8 @@ const joinPaths = (root, slug) => {
     project: join(directory, 'project.md'),
     directions: join(directory, 'directions.md'),
     items: join(directory, 'items.jsonl'),
+    // The goals the user wrote for the project (080-project-goals), whose tasks are some of its items.
+    goals: join(directory, 'goals.jsonl'),
     launches: join(directory, 'launches.jsonl'),
     signals: join(directory, 'signals.json'),
     state: join(directory, 'state.json'),
@@ -142,7 +146,7 @@ const parsedLogs = new Map();
 const parseLog = file => [...readVersioned(parsedLogs, file, () => parseEvents(file))];
 
 // The owner and a run's CLI call can write at once, so these files only ever grow; the last event for an ID wins.
-function appendEvent(file, event) {
+export function appendEvent(file, event) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   appendFileSync(file, `${JSON.stringify(event)}\n`, { mode: 0o600 });
   forgetRead(`records:${file}`);
@@ -162,7 +166,7 @@ const workRecords = new Map();
 const MAX_CACHED_WORK_BYTES = 8 * 1024 * 1024;
 
 // One look at work mode reads each history once, and the same records serve every part of it (`one-read.mjs`).
-function readWorkRecords(file, key) {
+export function readWorkRecords(file, key) {
   return readOnce(`records:${file}`, () => readFolded(file, key));
 }
 
@@ -679,11 +683,12 @@ function assertSize({ impact, effort }) {
 const isSpecPath = spec => typeof spec === 'string' && /^_specs\/tla\/[\w./-]+\.tla$/.test(spec) && !spec.split('/').includes('..');
 
 function assertItem(item) {
-  const { key, kind, title, brief, spec } = item;
+  const { key, kind, title, brief, spec, goal } = item;
   if (!key) throw Error('An item needs a stable key.');
   if (!itemKinds.includes(kind)) throw Error(`kind must be one of: ${itemKinds.join(', ')}`);
   if (!title || !brief) throw Error('An item needs a title and a brief.');
   if (spec !== undefined && !isSpecPath(spec)) throw Error('spec is the model\'s path in the project, under _specs/tla/ and ending in .tla.');
+  if (goal !== undefined && !GOAL_ID.test(goal)) throw Error('goal is the id of one of the project\'s goals: six letters and digits.');
   assertSize(item);
 }
 
@@ -742,7 +747,7 @@ export const readItems = (root, slug) => readWorkRecords(paths(root, slug).items
 
 /** `issue` is the GitHub issue the item came from, which only hobkin's own issue actions name. */
 export function fileItem(root, slug, item, now = Date.now()) {
-  const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec } = item;
+  const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec, goal } = item;
   assertItem(item);
 
   const known = readItems(root, slug).find(existing => existing.key === key);
@@ -750,7 +755,7 @@ export function fileItem(root, slug, item, now = Date.now()) {
 
   const id = known?.id ?? createHash('sha256').update(key).digest('hex').slice(0, 6);
   const filed = { id, key, kind, title, brief, urgent, state: 'open', attempts: 0, at: new Date(now).toISOString() };
-  const sized = { ...filed, ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}) };
+  const sized = { ...filed, ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}), ...(goal ? { goal } : {}) };
   appendEvent(paths(root, slug).items, reopen ? { ...sized, reopen } : sized);
   return readItems(root, slug).find(existing => existing.id === id);
 }

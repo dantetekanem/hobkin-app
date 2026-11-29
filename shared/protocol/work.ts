@@ -205,6 +205,27 @@ export interface WorkProject {
   repo?: string | null
   /** Its TLA+ models on the default branch, when it has any. A hobkin older than them does not send it. */
   models?: ModelFact[]
+  /** The goals the user wrote for it, oldest first, when it has any (080-project-goals). A hobkin older than them sends none. */
+  goals?: WorkGoal[]
+}
+
+/** Where one of a project's goals stands: planning with the user, building its tasks, done, or paused by the user. */
+export const GOAL_PHASES = ['planning', 'building', 'done', 'paused'] as const
+export type GoalPhase = (typeof GOAL_PHASES)[number]
+
+/** One of a project's goals, as hobkin's status lists it (080-project-goals). */
+export interface WorkGoal {
+  id: string
+  /** The user's words. */
+  words: string
+  state: 'active' | 'paused'
+  phase: GoalPhase
+  /** The durable hobkin that plans it with the user. */
+  hobkin: string | null
+  /** Its tasks that count toward it, how many of them are finished, and how many run now. */
+  tasks: { total: number; finished: number; working: number }
+  /** When the user added it, as an ISO time. */
+  at: string
 }
 
 /**

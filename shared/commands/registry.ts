@@ -1192,6 +1192,19 @@ export const COMMANDS = {
     rule: ({ kind, wants }) => (kind === 'goal' && !(typeof wants === 'string' && wants.trim()) ? 'a goal needs "wants", the words it works toward' : null),
     hobkin: true,
   },
+  // A project's goals from its page (080-project-goals). hobkin's own agent does not run them.
+  'work.goal.add': {
+    description:
+      "Add a goal to a project work mode has taken, in the user's words, and start the durable hobkin that plans it with them in the project's folder. It answers with a plan and its questions, and files the goal's tasks as Work items once the user agrees. Answers with the goal's id and the hobkin's.",
+    runs: 'host',
+    args: Type.Object({ slug: projectSlug, words: words(4000) }, { additionalProperties: false }),
+  },
+  'work.goal.change': {
+    description:
+      "Pause, resume or remove one of a project's goals: `paused` keeps its tasks in the queue and starts none, `active` lets them start again, and `removed` takes it off the page and drops its tasks that wait. A removed goal stays removed.",
+    runs: 'host',
+    args: Type.Object({ slug: projectSlug, goal: Type.String({ pattern: '^[0-9a-f]{6}$' }), state: oneOf(['active', 'paused', 'removed']) }, { additionalProperties: false }),
+  },
   'work.guide.read': {
     description:
       "Read a code project's run guide, which hobkin keeps in its own home and never in the project: the steps to run it end to end so the user can try a change, the project files it was written from, when it was written, its last run and how far that got, and whether a guide look waits or runs. A goal has none, and the answer says why.",
@@ -1889,6 +1902,8 @@ export interface CommandResults {
   'work.project': { ok: true }
   'work.project.look': FolderLook
   'work.project.new': NewProjectDone
+  'work.goal.add': { goal: string; hobkin: string }
+  'work.goal.change': { message: string }
   'work.guide.read': RunGuide
   'work.guide.write': RunGuideAsked
   /** The folder picked, or null when the chooser was closed. */

@@ -92,6 +92,7 @@ import { ghBuild } from './setup/gh.ts'
 import { programSetup, type ProgramInstallers } from './setup/programs.ts'
 import type { ProgramSignIns } from './setup/sign-in.ts'
 import { workHandlers } from './work.ts'
+import { goalHandlers } from './work-goals.ts'
 import { workQueueHandlers } from './work-queue.ts'
 import { guideHandlers } from './work-guide.ts'
 import { localTestOf } from './local-test.ts'
@@ -870,6 +871,12 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
     // The Work screen's actions, each one of hobkin's own work actions. An integration hears how each ended (`afterCommand`).
     ...workHandlers({ app: hobkin, root: () => hobkin().runtime.directory }),
+    // A project's goals from its page: Plan it starts the hobkin that plans one with the user, on the high tier (080-project-goals).
+    ...goalHandlers({
+      root: () => hobkin().runtime.directory,
+      start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'high' } }),
+      refresh: () => hobkin().refresh(),
+    }),
     ...workQueueHandlers({ app: hobkin, root: () => hobkin().runtime.directory }),
     // Work in numbers: hobkin's fold of its own records, with the AI reviews the host keeps, kept for a minute (053).
     ...metricsHandlers({ data: () => hobkin().runtime.directory, root, reviews }),

@@ -6,6 +6,7 @@ import * as hobkinStore from 'hobkin/src/cli/work/store.mjs'
 import { setYolo } from 'hobkin/src/cli/work/yolo.mjs'
 import * as hobkinYolo from 'hobkin/src/cli/work/yolo.mjs'
 import {
+  GOAL_PHASES,
   GRADES,
   HOLDING_KINDS,
   ISSUE_PICKUPS,
@@ -17,6 +18,7 @@ import {
   type FinishedChange,
   type StackPlace,
   type FinishedGroup,
+  type GoalPhase,
   type Grade,
   type IssuePickup,
   type ModelFact,
@@ -28,6 +30,7 @@ import {
   type Workload,
   type WorkHolding,
   type WorkHours,
+  type WorkGoal,
   type WorkOutlook,
   type WorkProject,
   type WorkState,
@@ -153,6 +156,8 @@ interface ProjectStatus {
   lookError?: string | null
   /** Its TLA+ models on the default branch and hobkin's latest run of each. */
   models?: ModelFact[]
+  /** The goals the user wrote for it (080-project-goals), read without trust below. */
+  goals?: unknown
 }
 
 /** hobkin's `workStatus`, as the snapshot's `work` holds it. */
@@ -558,6 +563,28 @@ export const queueRowOf = (row: PlanRow): QueueRow => ({
 
 const PROJECT_STATES: readonly ProjectState[] = ['chosen', 'proposed', 'skipped', 'dropped']
 
+/** How many of a goal's tasks, which may be none. */
+const isTaskCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0
+
+/** One goal of hobkin's status, or null for a record that is not one. */
+function goalOf(value: unknown): WorkGoal | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { id, words, state, phase, hobkin, tasks, at } = value as Record<string, unknown>
+  if (typeof id !== 'string' || !/^[0-9a-f]{6}$/.test(id) || typeof words !== 'string' || typeof at !== 'string') return null
+  if ((state !== 'active' && state !== 'paused') || !GOAL_PHASES.includes(phase as GoalPhase)) return null
+  if (hobkin !== null && typeof hobkin !== 'string') return null
+
+  const { total, finished, working } = (typeof tasks === 'object' && tasks !== null ? tasks : {}) as Record<string, unknown>
+  if (!isTaskCount(total) || !isTaskCount(finished) || !isTaskCount(working)) return null
+  return { id, words, state, phase: phase as GoalPhase, hobkin, tasks: { total, finished, working }, at }
+}
+
+/** A project's goals, when it has any that read as goals. */
+function goalsOf(value: unknown): { goals?: WorkGoal[] } {
+  const goals = Array.isArray(value) ? value.map(goalOf).filter((goal) => goal !== null) : []
+  return goals.length ? { goals } : {}
+}
+
 const projectOf = (project: ProjectStatus): WorkProject => ({
   slug: project.slug,
   name: project.name ?? project.slug,
@@ -577,6 +604,7 @@ const projectOf = (project: ProjectStatus): WorkProject => ({
   nextLookAt: project.nextLookAt ?? null,
   lookError: project.lookError ?? null,
   ...(project.models ? { models: project.models } : {}),
+  ...goalsOf(project.goals),
 })
 
 /**
