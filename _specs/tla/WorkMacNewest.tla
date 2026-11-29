@@ -20,9 +20,13 @@ Append == /\ total < 43 /\ total' = total + 1 /\ UNCHANGED drawn
 Next == More \/ Append
 Spec == Init /\ [][Next]_vars
 \* words: The held suffix and preceding count partition the transcript.
-Safe == /\ drawn <= total /\ Shown = drawn /\ Earlier + Shown = total
+Safe == /\ drawn \in Nat /\ total \in Nat /\ drawn <= total /\ Shown = drawn /\ Earlier + Shown = total
 THEOREM InitialSafety == Init => Safe
 BY DEF Init, Safe, Shown, Earlier
 THEOREM StepSafety == Safe /\ Next => Safe'
-BY DEF Safe, Next, More, Append, Shown, Earlier
+<1>1. ASSUME Safe, More PROVE Safe'
+  BY DEF Safe, More, Shown, Earlier
+<1>2. ASSUME Safe, Append PROVE Safe'
+  BY DEF Safe, Append, Shown, Earlier
+<1> QED BY <1>1, <1>2 DEF Next
 ====
