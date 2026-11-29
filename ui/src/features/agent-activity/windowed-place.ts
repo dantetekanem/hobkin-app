@@ -99,11 +99,16 @@ export function textHeight(text: string, width: number): number {
 /** The switch that draws agent transcripts windowed: only the rows on screen and a few around them. */
 export const WINDOWED_STEPS = 'hobkin:windowed-steps'
 
-/** Whether the switch is on in `storage` (the window's localStorage): on unless it says 'off', and on when it cannot be read. */
+/**
+ * Whether the switch is on in `storage` (the window's localStorage): 'on', as `hobkin:kept-pages` is. Off when it cannot
+ * be read. Off by default since 2026-11-28: in the Mac window, a scroll through a windowed transcript drew the whole right
+ * side at the window's left edge for single frames (WebKit 21624, macOS 26.5). A transcript drawn whole changes nothing
+ * on the page while it scrolls.
+ */
 export function windowedSteps(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {
   try {
-    return storage?.getItem(WINDOWED_STEPS) !== 'off'
+    return storage?.getItem(WINDOWED_STEPS) === 'on'
   } catch {
-    return true
+    return false
   }
 }

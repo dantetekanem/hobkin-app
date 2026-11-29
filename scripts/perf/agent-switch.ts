@@ -20,7 +20,7 @@
  *
  *   NODE_ENV=production node scripts/perf/agent-switch.ts [--hobkins 2] [--turns 300] [--runs 2] [--calls 2400] [--rounds 5] [--open] [--feeds read|held] [--windowed] [--profile] [--trace]
  *
- * `--windowed` keeps the switch `hobkin:windowed-steps` on (the window's default), so the transcript draws only the rows
+ * `--windowed` sets the switch `hobkin:windowed-steps` on (the window's default is off), so the transcript draws only the rows
  * in view and a view's height around them (`windowed-list.tsx`); without it the switch is set off and every row is drawn. A windowed list draws nothing in a view of no height,
  * so with it every element of the page reads as laid out at made-up sizes: each row 80 px tall, the transcript's box
  * 600 px tall and 800 px wide. Nothing else is laid out, and no scroll moves.
