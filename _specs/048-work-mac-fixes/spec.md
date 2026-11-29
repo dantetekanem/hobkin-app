@@ -43,6 +43,12 @@ The fixes the user made on their work Mac, which stayed uncommitted there, are r
 - A3. hobkin ef6d989 (the canvas skill) and client dcf4d4b (the client tool and the canvas commands); check: ask a durable hobkin for a plan without asking for a drawing; its canvas stays closed.
 - A4. `pnpm typecheck`; each commit's focused tests.
 
+### Partial formal evidence
+
+- A1, entry 44: [`WorkMacNewest.tla`](../tla/WorkMacNewest.tla) and [`WorkMacNewest.cfg`](../tla/WorkMacNewest.cfg) model held-row counts near the forty-row boundary. `More` and `Append` preserve `Safe` (`InitialSafety`, `StepSafety`). Assumes a growing held list and no saved-page fetch or conversation switch. UI rendering, diff work and responsiveness require empirical evidence (A2). Shared rendering boundary: [021-agent-rendering](../021-agent-rendering/spec.md); joint proof remains outstanding.
+- A3: [040-canvas-board](../040-canvas-board/spec.md) shares canvas ownership. The canvas prompt requests consent, but `runCanvasCommand` checks ownership rather than explicit drawing intent. A prompt test is not evidence that an unsolicited drawing is impossible.
+- A4 and the other entry checks remain separate implementation evidence.
+
 ## Steps
 
 - [x] S1 (A3). The canvas only when asked: hobkin ef6d989, client dcf4d4b.
