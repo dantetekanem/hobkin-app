@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
-import type { ModelChoice } from '#shared/tiers/tiers.ts'
+import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
 import { focusInput, requestCanvasFocus } from '@/app/focus.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
@@ -31,10 +31,11 @@ import {
   folderOffers,
   shownChoice,
   startArgs,
+  type AutoresearchOffer,
   type EngineChoice,
   type EngineOffer,
 } from './rules.ts'
-import { openingFocus, startTakesKeyboard, tierOnTab } from './sheet-keyboard.ts'
+import { choiceOnTab, openingFocus, startTakesKeyboard } from './sheet-keyboard.ts'
 import { useNewHobkin, type SheetPrompt } from './store.ts'
 
 /** A hue for the durable hobkin the explanation shows. Any other than hobkin's own yellow. */
@@ -243,13 +244,17 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const cwd = chosenFolder(folders, wantedFolder)
   const [busy, setBusy] = useState(false)
 
+  // What Autoresearch is to optimize, when the sheet carries no prompt to be its goal (080-autoresearch).
+  const [goal, setGoal] = useState('')
   const choice = shownChoice(wanted, offers, claudeStart(last.claude, claude?.settings))
   const engine = engineOf(choice, models, offers)
-  const args = startArgs({ cwd, choice, engine, text: prompt?.text })
+  const autoresearch = choice.kind === 'autoresearch'
+  const args = startArgs({ cwd, choice, engine, text: prompt?.text, ...(autoresearch && !prompt ? { goal } : {}) })
   const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
   const chooseAgain = wanted !== null && wanted.kind !== choice.kind
   const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && args !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
+  const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
   const folder = useRef<HTMLButtonElement | null>(null)
   // Start is disabled until the model settings are read, so the sheet opened with the keyboard on itself
@@ -277,7 +282,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     !connected ? 'hobkin is not connected, so nothing can start.' :
     loaded !== source ? 'Reading model settings…' :
     claudeMissing ? 'Claude Code is not installed.' :
-    chooseAgain ? 'The last engine is unavailable. Choose what to run on.' : null
+    chooseAgain ? 'The last engine is unavailable. Choose what to run on.' :
+    autoresearch && !args ? 'Write what Autoresearch should optimize.' : null
   )
 
   return (
@@ -292,10 +298,10 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return
         if (event.target === first.current || event.target === form.current) {
-          const tier = tierOnTab(event, choice.kind === 'tier' ? choice.tier : null)
-          if (tier) {
+          const next = choiceOnTab(event, choice)
+          if (next) {
             event.preventDefault()
-            setChosen({ kind: 'tier', tier })
+            setChosen(next)
             return
           }
           if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -353,9 +359,15 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} onChoose={setChosen} /> : null}
             {choice.kind === 'claude' ? <ClaudeOptions key="claude" choice={choice} onChoose={setChosen} /> : null}
+            {choice.kind === 'autoresearch' && autoresearchOffer ? (
+              <AutoresearchOptions key="autoresearch" offer={autoresearchOffer} choice={choice} onChoose={setChosen} goal={prompt ? null : goal} onGoal={setGoal} form={form} />
+            ) : null}
           </AnimatePresence>
           {engine?.kind === 'claude' && (
             <p className="mt-1 text-[13px] text-muted-foreground">Claude Code uses your subscription and can read files, edit them, and run commands without asking.</p>
+          )}
+          {autoresearch && (
+            <p className="mt-1 text-[13px] text-muted-foreground">It loops on its own until you pause it: it edits, commits and reverts in this folder, and runs its benchmark and checks.</p>
           )}
         </Field>
       </div>
@@ -376,7 +388,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           type="submit"
           disabled={!canStart}
         >
-          {busy ? 'Starting' : engine?.kind === 'claude' ? 'Start with Claude Code' : 'Start'}
+          {busy ? 'Starting' : engine?.kind === 'claude' ? 'Start with Claude Code' : autoresearch ? 'Start autoresearch' : 'Start'}
         </Button>
       </footer>
     </form>
@@ -405,7 +417,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** What a choice is called inside the group, so the selected row can be found again. */
+/** What a choice is called inside the group, so the selected row can be found again. Autoresearch is one row, whatever its tier. */
 const keyOf = (choice: EngineChoice | EngineOffer) => (choice.kind === 'tier' ? `tier:${choice.tier}` : choice.kind)
 
 /** Which way an arrow key moves along a radio group: one on, one back, or not at all. */
@@ -429,10 +441,11 @@ function moveIn(event: KeyboardEvent<HTMLElement>, count: number, at: number, ch
 
 const CLAUDE_LINE = 'Spends the Claude subscription, and never asks before it acts.'
 
-/** The line under an offer's name: a tier's model and thinking, what Claude Code costs, or what Custom reaches. */
+/** The line under an offer's name: a tier's model and thinking, what Claude Code costs, what Custom reaches, or what Autoresearch does. */
 function offerDetail(offer: EngineOffer): string {
   if (offer.kind === 'tier') return offer.effort ? `${offer.model} · ${offer.effort}` : offer.model
   if (offer.kind === 'claude') return CLAUDE_LINE
+  if (offer.kind === 'autoresearch') return 'pi-autoresearch on a tier: try an idea, measure it, keep what helps, revert what does not'
   return 'Any model Pi can reach, with its own thinking'
 }
 
@@ -448,6 +461,8 @@ function EngineGroup({ offers, choice, onChoose }: { offers: readonly EngineOffe
     if (offer.kind === 'tier') onChoose({ kind: 'tier', tier: offer.tier })
     // Claude Code keeps the model and effort already chosen, or starts on what the last Claude hobkin used.
     else if (offer.kind === 'claude') onChoose(choice.kind === 'claude' ? choice : { kind: 'claude' })
+    // Autoresearch keeps its tier, or starts on the tier already chosen, else Mid.
+    else if (offer.kind === 'autoresearch') onChoose(choice.kind === 'autoresearch' ? choice : { kind: 'autoresearch', tier: choice.kind === 'tier' ? choice.tier : 'mid' })
     // Custom keeps the model and thinking already chosen, or starts on Pi's first model.
     else if (choice.kind === 'pi') onChoose(choice)
     else onChoose({ kind: 'pi', model: offer.models[0]?.id ?? null, effort: null })
@@ -511,6 +526,75 @@ function ClaudeOptions({ choice, onChoose }: { choice: Extract<EngineChoice, { k
           </SelectContent>
         </Select>
       ))}
+    </motion.div>
+  )
+}
+
+/**
+ * Autoresearch: its tier, each with the Pi model and thinking it runs on, and its goal. With a prompt carried from the
+ * editor, that prompt is the goal and there is no field (`goal` null). The goal takes the keyboard when it appears, unless
+ * the user has moved it inside the form.
+ */
+function AutoresearchOptions({ offer, choice, onChoose, goal, onGoal, form }: {
+  offer: AutoresearchOffer
+  choice: Extract<EngineChoice, { kind: 'autoresearch' }>
+  onChoose: (choice: EngineChoice) => void
+  goal: string | null
+  onGoal: (goal: string) => void
+  form: RefObject<HTMLFormElement | null>
+}) {
+  const still = useStill()
+  const field = useRef<HTMLInputElement | null>(null)
+  const at = Math.max(0, TIER_IDS.indexOf(choice.tier))
+  useEffect(() => {
+    if (startTakesKeyboard(document.activeElement, form.current)) field.current?.focus()
+  }, [form])
+
+  return (
+    <motion.div
+      className="mt-2 flex flex-col gap-3"
+      initial={holdStill({ opacity: 0, transform: 'translateY(-6px)' }, still)}
+      animate={holdStill({ opacity: 1, transform: 'translateY(0px)', transition: tween.enter }, still)}
+      exit={holdStill({ opacity: 0, transform: 'translateY(-4px)', transition: tween.exit }, still)}
+    >
+      <div
+        role="radiogroup"
+        aria-label="Autoresearch tier"
+        className="grid grid-cols-2 gap-1 sm:grid-cols-4"
+        onKeyDown={(event) => moveIn(event, offer.tiers.length, at, (index) => onChoose({ kind: 'autoresearch', tier: offer.tiers[index]!.tier }))}
+      >
+        {offer.tiers.map(({ tier, label, model, effort }) => {
+          const selected = tier === choice.tier
+          return (
+            <button
+              key={tier}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onChoose({ kind: 'autoresearch', tier })}
+              className={cn(
+                'flex min-w-0 flex-col rounded-2xl px-3 py-1.5 text-left transition-colors duration-[160ms] ease-[ease]',
+                selected ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+              )}
+            >
+              <span className="text-[12.5px] font-semibold">{label}</span>
+              <span className={cn('truncate text-[11px]', selected ? 'text-primary-foreground/80' : 'text-muted-foreground')}>{effort ? `${model} · ${effort}` : model}</span>
+            </button>
+          )
+        })}
+      </div>
+      {goal === null ? null : (
+        <input
+          ref={field}
+          aria-label="What to optimize"
+          value={goal}
+          maxLength={2000}
+          onChange={(event) => onGoal(event.target.value)}
+          placeholder="What to optimize, such as unit test runtime, monitor correctness"
+          className={cn('h-9 w-full border-input outline-none placeholder:text-muted-foreground focus-visible:border-ring', FIELD_SELECT)}
+        />
+      )}
     </motion.div>
   )
 }

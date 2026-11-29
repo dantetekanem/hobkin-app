@@ -327,11 +327,13 @@ export class Hobkins {
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine);
     const kept = modeOf(mode, runsOn);
+    // An Autoresearch hobkin is named after its goal, the words after `/autoresearch`.
+    const naming = asked && kept === 'autoresearch' ? asked.replace(/^\/autoresearch(?=\s|$)/, '').trim() || asked : asked;
     const fields = {
       cwd: folder(cwd),
       engine: runsOn,
       ...(kept ? { mode: kept } : {}),
-      title: given || (asked ? madeTitle(asked) : UNNAMED),
+      title: given || (naming ? madeTitle(naming) : UNNAMED),
       titleBy: given ? 'user' : asked ? 'message' : 'none',
     };
     this.starting();

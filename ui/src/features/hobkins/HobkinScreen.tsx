@@ -40,7 +40,7 @@ import { StopAsk, useStopResult } from '@/features/work/StopAsk.tsx'
 import { useAgentImages } from '@/features/work/agent-images.ts'
 import { useAgentDraft } from '@/features/work/use-agent-draft.ts'
 import { useAgentImageInput } from '@/features/work/use-agent-image-input.ts'
-import { doingOf, folderName, hasHost, hueOf } from '@/lib/host/frame.ts'
+import { doingOf, hasHost, hueOf } from '@/lib/host/frame.ts'
 import { changeLine } from '@/features/chat/change-line.ts'
 import { sendChange } from '@/features/chat/send-change.ts'
 import { hostStore, runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
@@ -70,7 +70,7 @@ import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/c
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
-import { engineLabel, stateLabel } from './rules.ts'
+import { hobkinLine } from './rules.ts'
 import { useNewHobkin } from './store.ts'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
 import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
@@ -395,7 +395,7 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
     }
     return { max: HOBKIN_TITLE_MAX, send }
   }, [id])
-  const line = hobkin ? `${folderName(hobkin.cwd)} · ${engineLabel(hobkin.engine, models)} · ${stateLabel(hobkin.state)}` : null
+  const line = hobkin ? hobkinLine(hobkin, models) : null
   return (
     <PageHeader
       agentId={hobkinAgentId(id)}

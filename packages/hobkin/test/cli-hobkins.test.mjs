@@ -682,11 +682,12 @@ test('an Autoresearch hobkin keeps its mode through a restart and lists it, and 
 
   // Its first message is the command as the user would type it in Pi, and goes to Pi as typed (080-autoresearch).
   const text = '/autoresearch optimize the sort, monitor correctness';
-  const { id } = await app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'tier', tier: 'high' }, title: 'optimize the sort', mode: 'autoresearch' });
+  const { id } = await app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'tier', tier: 'high' }, mode: 'autoresearch' });
   const call = await turns.nth(0);
   assert.deepEqual([call.request.prompt, call.request.harness, call.request.purpose], [text, 'pi', 'durable']);
   const listed = (await app.refresh()).hobkins.find(hobkin => hobkin.id === id);
-  assert.deepEqual([listed.mode, listed.title, listed.engine], ['autoresearch', 'optimize the sort', { kind: 'tier', tier: 'high' }]);
+  // It is named after its goal, not the command.
+  assert.deepEqual([listed.mode, listed.title, listed.engine], ['autoresearch', 'optimize the sort, monitor correctness', { kind: 'tier', tier: 'high' }]);
   answer(call, 'Paused after 12 runs.');
   await waitingNow(app, id);
 

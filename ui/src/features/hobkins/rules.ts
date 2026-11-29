@@ -1,8 +1,9 @@
 import type { CommandArgs } from '#shared/commands/registry.ts'
 import { CLAUDE_MODELS, type ClaudeCodeSettings, type ClaudeModel } from '#shared/protocol/claude-code.ts'
-import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort, type HobkinEngine } from '#shared/protocol/hobkins.ts'
+import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort, type HobkinEngine, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { ClaudeTier, ClaudeTiers } from '#shared/tiers/claude-code.ts'
+import { folderName } from '../../lib/host/frame.ts'
 import { effectiveTier, type TiersView } from '../tiers/host-tiers.ts'
 
 /**
@@ -33,7 +34,17 @@ export interface CustomOffer {
   models: readonly ModelChoice[]
 }
 
-export type EngineOffer = TierOffer | ClaudeOffer | CustomOffer
+/**
+ * pi-autoresearch's loop (_specs/080-autoresearch), on one of the four tiers. pi-autoresearch is a Pi extension, so each
+ * tier is offered with its own Pi model, even one the user sends to Claude Code.
+ */
+export interface AutoresearchOffer {
+  kind: 'autoresearch'
+  label: string
+  tiers: readonly { tier: TierId; label: string; model: string; effort: Effort | null }[]
+}
+
+export type EngineOffer = TierOffer | ClaudeOffer | CustomOffer | AutoresearchOffer
 
 /** Claude Code's model and effort. `default` passes none, so Claude Code uses its own. */
 export interface ClaudeChoice {
@@ -49,6 +60,7 @@ export type EngineChoice =
   | { kind: 'tier'; tier: TierId }
   | ({ kind: 'claude' } & Partial<ClaudeChoice>)
   | { kind: 'pi'; model: string | null; effort: Effort | null }
+  | { kind: 'autoresearch'; tier: TierId }
 
 /** Every model Claude Code offers, by name. */
 export const CLAUDE_MODEL_CHOICES: readonly { value: ClaudeModel; label: string }[] = CLAUDE_MODELS.map((value) => ({
@@ -88,8 +100,9 @@ interface OfferSources {
 }
 
 /**
- * What the form offers to run on: the four tiers, each with what it runs on now, Claude Code while it is installed, and
- * a model of the user's choosing while Pi can reach any.
+ * What the form offers to run on: the four tiers, each with what it runs on now, Claude Code while it is installed, a
+ * model of the user's choosing while Pi can reach any, and Autoresearch on a tier. Whether Pi loads pi-autoresearch in
+ * the folder is the host's to say when Start is pressed (`hobkin.start`).
  */
 export function engineOffers({ tiers, models, claudeInstalled, claudeTiers = {} }: OfferSources): EngineOffer[] {
   const offers: EngineOffer[] = TIER_IDS.map((tier) => ({
@@ -98,12 +111,22 @@ export function engineOffers({ tiers, models, claudeInstalled, claudeTiers = {} 
   }))
   if (claudeInstalled) offers.push({ kind: 'claude', label: 'Claude Code' })
   if (models.length) offers.push({ kind: 'pi', label: 'Custom', models })
+  offers.push({
+    kind: 'autoresearch',
+    label: 'Autoresearch',
+    tiers: TIER_IDS.map((tier) => {
+      const { model, effort } = effectiveTier(tiers, tier, {}, models)
+      return { tier, label: TIER_INFO[tier].label, model, effort }
+    }),
+  })
   return offers
 }
 
 /** What `hobkin.start` takes for the choice, or null when it cannot run: Custom with no model, or one Pi does not reach now. */
 export function engineOf(choice: EngineChoice | null, models: readonly ModelChoice[], offers: readonly EngineOffer[] = []): HobkinEngine | null {
   if (!choice) return null
+  // The tier on Pi, whatever it sends hobkin's agents to.
+  if (choice.kind === 'autoresearch') return { kind: 'tier', tier: choice.tier }
   if (choice.kind === 'tier') {
     const offer = offers.find((row): row is TierOffer => row.kind === 'tier' && row.tier === choice.tier)
     if (offer?.claude) return { kind: 'claude', ...offer.claude }
@@ -175,6 +198,16 @@ export interface StartForm {
   engine: HobkinEngine | null
   /** The prompt the sheet carries from the full prompt editor, if any. */
   text?: string
+  /** What Autoresearch is to optimize: the carried prompt, or what the user wrote in the sheet. */
+  goal?: string
+}
+
+const AUTORESEARCH = '/autoresearch'
+
+/** The first message of an Autoresearch hobkin: the goal after `/autoresearch`, or the command as the user wrote it. */
+export function autoresearchCommand(goal: string): string {
+  const words = goal.trim()
+  return words === AUTORESEARCH || words.startsWith(`${AUTORESEARCH} `) ? words : `${AUTORESEARCH} ${words}`
 }
 
 /**
@@ -182,9 +215,14 @@ export interface StartForm {
  * no first message unless the sheet carries a prompt: then that prompt is its first message. Without one the hobkin waits
  * for its first message on its page, and that message names it.
  */
-export function startArgs({ cwd, engine, choice, text }: StartForm): CommandArgs<'hobkin.start'> | null {
+export function startArgs({ cwd, engine, choice, text, goal }: StartForm): CommandArgs<'hobkin.start'> | null {
   const folder = cwd.trim()
   if (!folder || !engine) return null
+  // Autoresearch starts on its goal, as `/autoresearch <goal>` starts the loop in Pi, and the runtime names it from the goal.
+  if (choice?.kind === 'autoresearch') {
+    const aim = (goal ?? text)?.trim()
+    return aim ? { cwd: folder, engine, mode: 'autoresearch', text: autoresearchCommand(aim) } : null
+  }
   const words = text?.trim()
   const selection = choice?.kind === 'tier' && engine.kind === 'claude' ? { selectedTier: choice.tier }
     : choice?.kind === 'pi' ? { selectedTier: null } : {}
@@ -209,3 +247,9 @@ export function engineLabel(engine: HobkinEngine, models: readonly ModelChoice[]
 
 /** Whether it is at work on a turn, or waiting for the next message. */
 export const stateLabel = (state: 'working' | 'waiting'): string => (state === 'working' ? 'working' : 'waiting')
+
+/** The line under a durable hobkin's name: its folder, its mode when it has one, what it runs on, and how it stands. */
+export function hobkinLine(hobkin: Pick<HobkinSummary, 'cwd' | 'engine' | 'state' | 'mode'>, models: readonly ModelChoice[] = []): string {
+  const mode = hobkin.mode === 'autoresearch' ? ['Autoresearch'] : []
+  return [folderName(hobkin.cwd), ...mode, engineLabel(hobkin.engine, models), stateLabel(hobkin.state)].join(' · ')
+}

@@ -1,4 +1,5 @@
 import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
+import type { EngineChoice } from './rules.ts'
 
 /**
  * Where the New hobkin sheet's keyboard goes (`NewHobkin.tsx`). Command+N and Enter start a hobkin, so the keyboard belongs
@@ -13,6 +14,19 @@ export function tierOnTab(press: TabPress, current: TierId | null): TierId | nul
   if (current === null) return press.shiftKey ? TIER_IDS[TIER_IDS.length - 1]! : TIER_IDS[0]
   const step = press.shiftKey ? -1 : 1
   return TIER_IDS[(TIER_IDS.indexOf(current) + step + TIER_IDS.length) % TIER_IDS.length]!
+}
+
+/**
+ * What Tab or Shift+Tab on Start chooses next: Autoresearch on the next tier, so it stays chosen, and the next plain tier
+ * for anything else. Null for any other key.
+ */
+export function choiceOnTab(press: TabPress, choice: EngineChoice): EngineChoice | null {
+  if (choice.kind === 'autoresearch') {
+    const tier = tierOnTab(press, choice.tier)
+    return tier ? { kind: 'autoresearch', tier } : null
+  }
+  const tier = tierOnTab(press, choice.kind === 'tier' ? choice.tier : null)
+  return tier ? { kind: 'tier', tier } : null
 }
 
 /** Where the keyboard goes as the sheet opens: Start when it can be pressed, the sheet itself until then. */

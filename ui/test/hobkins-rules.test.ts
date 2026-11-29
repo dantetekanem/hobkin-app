@@ -71,9 +71,9 @@ test('the form offers what can run and starts with a folder alone', () => {
       ['max', 'GPT-5', 'medium'],
     ],
   )
-  assert.deepEqual(offers.map((offer) => offer.kind), ['tier', 'tier', 'tier', 'tier', 'pi'], 'no Claude Code while it is not installed')
-  assert.deepEqual(engineOffers({ tiers, models, claudeInstalled: true }).map((offer) => offer.kind), ['tier', 'tier', 'tier', 'tier', 'claude', 'pi'])
-  assert.deepEqual(engineOffers({ tiers, models: [], claudeInstalled: true }).map((offer) => offer.kind), ['tier', 'tier', 'tier', 'tier', 'claude'], 'no Custom without a model Pi can reach')
+  assert.deepEqual(offers.map((offer) => offer.kind), ['tier', 'tier', 'tier', 'tier', 'pi', 'autoresearch'], 'no Claude Code while it is not installed')
+  assert.deepEqual(engineOffers({ tiers, models, claudeInstalled: true }).map((offer) => offer.kind), ['tier', 'tier', 'tier', 'tier', 'claude', 'pi', 'autoresearch'])
+  assert.deepEqual(engineOffers({ tiers, models: [], claudeInstalled: true }).map((offer) => offer.kind), ['tier', 'tier', 'tier', 'tier', 'claude', 'autoresearch'], 'no Custom without a model Pi can reach')
 
   // A custom model runs at one of its own thinking levels.
   assert.deepEqual(engineOf({ kind: 'pi', model: 'openai/gpt-5-mini', effort: 'high' }, models), { kind: 'pi', model: 'openai/gpt-5-mini', effort: 'medium' }, 'a level it lacks moves to its nearest')
