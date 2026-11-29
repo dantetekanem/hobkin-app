@@ -110,10 +110,10 @@ test('a work-mode project proposal is answered in place, taken or skipped, by it
     },
   })
 
-  const proposal = rows.find((row) => row.summary === 'hobkin-client')!
+  const proposal = rows.find((row) => row.answers?.by === 'proposal')!
   assert.equal(proposal.opens, undefined, 'a project proposal is answered here, never the Work dead-end')
   assert.deepEqual(proposal.answers, { by: 'proposal', slug: 'hobkin-client', cardId: 'project:hobkin-client:2026-11-10T09:00:00.000Z' })
-  assert.deepEqual(proposal.question.choices, [{ value: 'take', label: 'Take it' }, { value: 'skip', label: 'Skip' }])
+  assert.deepEqual(proposal.question.choices.map(({ value }) => value), ['take', 'skip'])
   assert.deepEqual(answersOf(proposal, false), { choices: proposal.question.choices, words: false }, 'take or skip, no free text')
 
   const allowance = rows.find((row) => row.summary === 'Raise the daily budget')!

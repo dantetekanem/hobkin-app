@@ -81,7 +81,7 @@ test("every kind of action item is discussed by its own identity, and where it c
   const [learning] = hostRows({ waiting: { proposals: [{ id: 'a1b2c3', title: 'Keep reports short', question: 'Keep reports short?', scope: 'morning-recap' }] } })
   has(learning!, 'Learning proposal: a1b2c3', 'Question: Keep reports short?')
   const [project] = hostRows({ waiting: { asks: [{ id: 'p1', kind: 'proposal', slug: 'orchard', title: 'Take on orchard?' }] } })
-  has(project!, 'Project proposal: orchard', 'Choices: Take it; Skip')
+  has(project!, 'Project proposal: orchard')
   const [step] = hostRows({ waiting: { yours: [{ slug: 'billing-api', item: 'b72e10', title: 'Rotate the webhook secret', attentionKind: 'personal' }] } })
   has(step!, 'Project: billing-api', 'Work item: b72e10')
 

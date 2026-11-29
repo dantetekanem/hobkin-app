@@ -585,8 +585,9 @@ export function attentionView(root) {
   const proposals = projects
     .filter(({ state }) => state === 'proposed')
     .toSorted(byRank)
-    .map(({ slug, summary = null, at }) => ({
+    .map(({ slug, summary = null, at, path }) => ({
       ...row('proposal', names.get(slug), `hobkin work choose ${slug} [level], or skip ${slug}`, { slug, reason: summary }),
+      path,
       offeredAt: at,
     }));
   const items = projects

@@ -58,8 +58,8 @@ const DONE = { value: 'done', label: 'Mark it done' }
 
 /** A work-mode project proposal (an `asks` entry of kind `proposal`): taken at hobkin's level or skipped, by its slug. */
 const TAKE_SKIP = [
-  { value: 'take', label: 'Take it' },
-  { value: 'skip', label: 'Skip' },
+  { value: 'take', label: 'Add to Work mode' },
+  { value: 'skip', label: 'Skip project' },
 ]
 
 /** Where a waiting row that is not answered here is handled: a report in Reports, anything about work in Work. */
@@ -93,12 +93,12 @@ export function hostRows(snapshot: WireSnapshot): WaitingRow[] {
     entries.forEach((value, index) => {
       const entry = record(value)
       if (!entry) return
-      const summary = text(entry.title) || text(entry.question) || text(entry.fact)
-      if (!summary) return
+      const title = text(entry.title) || text(entry.question) || text(entry.fact)
+      if (!title) return
       const identity = text(entry.id) || text(entry.key) || `${text(entry.slug)}:${text(entry.item)}`
       const id = `waiting:${group}:${identity === ':' ? index : identity}`
       const from = text(entry.from) || text(entry.project) || text(entry.slug) || 'hobkin'
-      const detail = text(entry.summary) || text(entry.reason) || text(entry.next)
+      const description = text(entry.summary) || text(entry.reason) || text(entry.next)
       // A learning proposal is a question hobkin answers with its learning action. The rest open where they are handled.
       const proposal = group === 'proposals' && /^[0-9a-f]{6}$/.test(text(entry.id))
       // A step Work shows no card for would open onto nothing there, so it is cleared here with hobkin's own done.
@@ -106,6 +106,14 @@ export function hostRows(snapshot: WireSnapshot): WaitingRow[] {
       const clears = group === 'yours' && Boolean(slug && item) && !inWork.has(`${slug}:${item}`)
       // A work-mode project proposal is answered here, taken or skipped, so it never opens onto Work's hidden panel.
       const projectProposal = group === 'asks' && text(entry.kind) === 'proposal' && Boolean(slug)
+      const summary = projectProposal ? `Add ${from} to Work mode?` : title
+      const parent = text(entry.path).split('/').filter(Boolean).at(-2)
+      const normalized = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, '')
+      const detail = projectProposal ? [
+        parent ? `hobkin found this repository in ${parent}.` : 'hobkin found this repository.',
+        description && ![slug, from].some((name) => normalized(name) === normalized(description)) ? description : '',
+        'Adding it lets hobkin look for and work on tasks in this repository. Skipping leaves it out of Work mode and leaves its files untouched.',
+      ].filter(Boolean).join('\n\n') : description
       rows.push({
         id,
         kind: group === 'yours' ? ATTENTION_KINDS.get(text(entry.attentionKind)) ?? 'work' : kind,
