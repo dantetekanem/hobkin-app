@@ -15,7 +15,7 @@ import type { Note } from '../notes/notes.ts'
 import '../preparing/preparing.css'
 import { reviewMemory, useSession } from '../state/context.tsx'
 import { unseenNeeds, unseenWords } from './evidence.ts'
-import { CONFIRM_MS, createVerdictChoices, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type VerdictCommands } from '../verdict.ts'
+import { CONFIRM_MS, createVerdictChoices, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, footOf, KEEPS, REMOVE_REVIEW_LINES, removeChoices, type RemoveChoice } from './foot.ts'
 
 /** The choices that send the reviewer's comments, and have nothing to send without one. */
@@ -76,7 +76,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   /** Keeps the reviewer's notes in the host first, so what the host shows is what goes. */
   saveNotes?: () => Promise<void>
   /** Hears of a verdict the host did, with its words. */
-  landed?: (verdict: Verdict, message: string) => void | Promise<void>
+  landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
   /** Sends hobkin a message about this review, or null where hobkin is not connected. A verdict the host could not do goes to it. */
   ask?: ((text: string) => Promise<boolean>) | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */

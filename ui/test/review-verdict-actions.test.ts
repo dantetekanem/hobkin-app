@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Review } from '../../shared/review/types.ts'
 import type { Verdict } from '../../shared/review/verdict.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
-import { CONFIRM_MS, createVerdictChoices, heldDown, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type VerdictCommands } from '../src/features/review/verdict.ts'
+import { CONFIRM_MS, createVerdictChoices, heldDown, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
 
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
@@ -17,7 +17,7 @@ const NEWER = 'f'.repeat(40)
 const host = (name: string, args: any) => (name === 'review.preview' ? { verdict: args.verdict, lines: [`What ${args.verdict} does.`], confirm: TOKEN[args.verdict as Verdict] } : { message: `Done: ${args.verdict}` })
 
 /** The review panel's verdict buttons over a fake host, and every call they made. */
-function panel(id: string, answer: (name: string, args: any) => unknown, wiring: { comments?: () => string[]; markSent?: (ids: readonly string[]) => void; landed?: (verdict: Verdict, message: string) => void } = {}) {
+function panel(id: string, answer: (name: string, args: any) => unknown, wiring: { comments?: () => string[]; markSent?: (ids: readonly string[]) => void; landed?: (verdict: VerdictOutcome, message: string) => void } = {}) {
   const calls: { name: string; args: unknown }[] = []
   const command = (async (name: string, args: unknown) => {
     calls.push({ name, args })
@@ -161,7 +161,7 @@ test('the comments a verdict takes are marked sent once the host has done it, so
 
 test('a verdict is confirmed in place: the first click shows what it does, a second within ten seconds does it, and after ten it goes back', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const landed: [Verdict, string][] = []
+  const landed: [VerdictOutcome, string][] = []
   const { choices, calls } = panel(CHANGE, host, { landed: (verdict, message) => void landed.push([verdict, message]) })
   const asked = (name: string) => calls.filter((call) => call.name === name).length
 

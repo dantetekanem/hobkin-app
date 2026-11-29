@@ -59,7 +59,7 @@ import { proofFrom, ProofBeside, type ProofKeys } from './proof/ProofBeside.tsx'
 import { MODE_KEYS } from './story/mode.ts'
 import { StoryLayer } from './story/StoryLayer.tsx'
 import { useCamera } from './story/useCamera.ts'
-import { afterVerdict, verdictKind, type VerdictCommands } from './verdict.ts'
+import { afterVerdict, verdictKind, type VerdictCommands, type VerdictOutcome } from './verdict.ts'
 
 /**
  * What floats over the canvas, which the focus is never framed under: the frame's two menus at the top
@@ -270,7 +270,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   const goneNow = useRef(gone)
   goneNow.current = gone
   const landed = useMemo(
-    () => async (done: Verdict, message: string) => {
+    () => async (done: VerdictOutcome, message: string) => {
       useStory.getState().landed(review.id)
       const closed = await afterVerdict(done, message, {
         kind: verdictKind(review.id),

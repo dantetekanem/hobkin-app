@@ -3,7 +3,6 @@ import { animate, motion, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeAssessment } from '#shared/review/assessment.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
-import type { Verdict } from '#shared/review/verdict.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useDragEdge } from '@/app/drag-edge.ts'
@@ -11,7 +10,7 @@ import { spring } from '@/lib/motion.ts'
 import { assessmentOf } from '@/features/work/review-follow.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 import type { Size } from '../story/camera.ts'
-import type { VerdictCommands } from '../verdict.ts'
+import type { VerdictCommands, VerdictOutcome } from '../verdict.ts'
 import { Actions } from './Actions.tsx'
 import { Evidence } from './Evidence.tsx'
 import type { AskCommand } from './ask.ts'
@@ -47,7 +46,7 @@ export interface PanelChrome {
   /** Sends to hobkin, for a live review. */
   ask: AskCommand | null
   /** Hears of a verdict the host did. The verdict is under way until what it does next has started. */
-  landed?: (verdict: Verdict, message: string) => void | Promise<void>
+  landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
 }
 
 const HEADING = 'font-heading text-[12.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase'

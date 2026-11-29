@@ -5,6 +5,8 @@ import type { Note } from '#shared/review/notes.ts'
 import type { PullOwner, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
 import { questionsToDiscuss, usersComments, type Verdict } from '#shared/review/verdict.ts'
 
+export type VerdictOutcome = Verdict | 'handed-over'
+
 type VerdictCommand = 'review.preview' | 'review.verdict' | 'review.remove'
 export type VerdictCommands = <Name extends VerdictCommand>(name: Name, args: CommandArgs<Name>) => Promise<CommandResults[Name]>
 interface State {
@@ -28,7 +30,7 @@ function refusal(error: unknown): Pick<State, 'error' | 'message'> {
  * One explicit confirmation, bound to this mounted target, the commit of the review on screen (`head`) and its saved
  * notes. Both yeses name that commit, so the host refuses them, and says why, once the review it holds is for another.
  * A row of the AI Reviews list that knows no commit names none: only a no is chosen there, which holds wherever the change is.
- * `done` hears of a verdict the host did, with the host's words, even when the panel that asked for it has gone since.
+ * `done` hears what happened: the verdict itself or a confirmed handoff, even if its panel has gone since.
  * The verdict is under way until what `done` does next has started. `failed` hears of a verdict the host could not do
  * once the user had confirmed it, with the host's reason, and hands it to hobkin: a yes the user gave is never left as
  * a dead end. It answers whether hobkin has it. A discard is never handed over (`handsOver`).
@@ -39,7 +41,7 @@ interface VerdictOptions {
   command: VerdictCommands
   saveNotes: () => Promise<void>
   current: () => boolean
-  done?: (verdict: Verdict, message: string) => void | Promise<unknown>
+  done?: (verdict: VerdictOutcome, message: string) => void | Promise<unknown>
   failed?: (verdict: Verdict, reason: string) => Promise<boolean>
 }
 
@@ -90,14 +92,23 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
     choice = null
     store.setState({ busy: true, preview: null, error: null })
     try {
-      const result = await command('review.verdict', { id, verdict, summary: '', confirm: shown.confirm, ...(head ? { head } : {}) })
-      if (active(turn)) store.setState({ message: result.message })
-      await done?.(verdict, result.message)
-    } catch (error) {
-      const said = refusal(error)
-      // The user said yes and it did not happen: hobkin gets it, with the reason, to fix what stops it. Never a discard.
-      const handed = said.error && failed && handsOver(verdict) ? await failed(verdict, said.error).catch(() => false) : false
-      if (active(turn)) store.setState(handed ? { error: null, message: `${HANDED_OVER} ${said.error}` } : said)
+      let outcome: VerdictOutcome = verdict
+      let message: string
+      try {
+        const result = await command('review.verdict', { id, verdict, summary: '', confirm: shown.confirm, ...(head ? { head } : {}) })
+        message = result.message
+      } catch (error) {
+        const said = refusal(error)
+        const handed = said.error && handsOver(verdict) && await failed?.(verdict, said.error).catch(() => false)
+        if (!handed) {
+          if (active(turn)) store.setState(said)
+          return
+        }
+        outcome = 'handed-over'
+        message = `${HANDED_OVER} ${said.error}`
+      }
+      if (active(turn)) store.setState({ message })
+      await done?.(outcome, message)
     } finally {
       if (active(turn)) store.setState({ busy: false })
     }
@@ -222,7 +233,7 @@ export function verdictKind(id: string): 'change' | 'pull' {
 interface VerdictChoicesOptions extends Omit<VerdictOptions, 'done'> {
   comments?: () => string[]
   markSent?: (ids: readonly string[]) => void
-  landed?: (verdict: Verdict, message: string) => void | Promise<unknown>
+  landed?: (verdict: VerdictOutcome, message: string) => void | Promise<unknown>
 }
 
 export function createVerdictChoices({ comments = () => [], markSent = () => {}, landed, ...options }: VerdictChoicesOptions) {
@@ -231,7 +242,7 @@ export function createVerdictChoices({ comments = () => [], markSent = () => {},
   const flow = createVerdict({
     ...options,
     done: (verdict, message) => {
-      if (carried.length > 0) markSent(carried)
+      if (verdict !== 'handed-over' && carried.length > 0) markSent(carried)
       carried = []
       return landed?.(verdict, message)
     },
@@ -280,7 +291,7 @@ export interface VerdictScreen {
  * verdict, it closes the review with a short confirmation of what the host did. A review the reviewer has left is never
  * closed. It answers whether it closed the review, which is when a story goes on to the next one.
  */
-export async function afterVerdict(verdict: Verdict, message: string, screen: VerdictScreen): Promise<boolean> {
+export async function afterVerdict(verdict: VerdictOutcome, message: string, screen: VerdictScreen): Promise<boolean> {
   const closeWith = (kind: 'tada' | 'done') => {
     screen.celebrate(kind, message)
     const closes = screen.here()
