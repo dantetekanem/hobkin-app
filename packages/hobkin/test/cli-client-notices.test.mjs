@@ -21,6 +21,26 @@ function fixture(t) {
   return { root, openApp };
 }
 
+test('a cache miss in the main feed becomes one quiet Chat notice across refreshes', async t => {
+  const app = await fixture(t).openApp();
+  try {
+    await app.send('Hello');
+    await app.runtime.idle();
+    app.runtime.mainFeed.accept({ type: 'entry_appended', entry: {
+      type: 'custom', customType: 'hobkin-cache-miss', id: 'miss-1', data: { tokens: 30_000, cost: 0.12 },
+    } });
+    for (let i = 0; i < 2; i++) {
+      const view = await app.refresh();
+      const misses = view.messages.filter(message => message.id.endsWith(':cache-miss:miss-1'));
+      assert.deepEqual(misses.map(({ role, tone, content }) => ({ role, tone, content })), [
+        { role: 'notice', tone: 'quiet', content: 'Cache miss: 30,000 tokens re-billed (~$0.12).' },
+      ]);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 const ready = {
   key: 'review-ready:change:shop:4c9e21@4c9e21aa',
   line: 'The change review of "Round the total" in shop is ready: high risk.',

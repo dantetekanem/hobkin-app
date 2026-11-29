@@ -186,9 +186,8 @@ function addedDelivery(turn: ShownTurn, note: PageNote): Delivery {
 
 /** The steps of a turn that has its answer, less the words it ended on: the answer shows them. */
 function beforeAnswer(items: readonly ExchangeItem[]): readonly ExchangeItem[] {
-  let end = items.length
-  while (end > 0 && items[end - 1]!.kind === 'says') end -= 1
-  return end === items.length ? items : items.slice(0, end)
+  const lastAction = items.findLastIndex(item => item.kind !== 'says' && item.kind !== 'notice')
+  return items.filter((item, index) => index <= lastAction || item.kind !== 'says')
 }
 
 interface RowsFrom {

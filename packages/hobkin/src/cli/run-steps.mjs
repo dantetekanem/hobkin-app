@@ -72,11 +72,13 @@ class SavedSession {
       throw Error('The saved run has an invalid branch.');
     }
     const message = streamedMessage(row);
+    const cacheMiss = row.type === 'custom' && row.customType === 'hobkin-cache-miss';
     this.entries.set(row.id, {
       id: row.id,
       parentId: row.parentId,
       message,
-      at: message ? savedAt(row) : undefined,
+      ...(cacheMiss ? { notice: { type: 'custom', customType: row.customType, id: row.id, data: row.data } } : {}),
+      at: message || cacheMiss ? savedAt(row) : undefined,
     });
     this.last = row.id;
   }
@@ -292,10 +294,11 @@ function replayed(session, since, until) {
   const replay = replayOf(session, `${since}:${until}`, branch);
 
   for (let index = replay.fed; index < branch.length; index++) {
-    const { message, at } = branch[index];
-    if (!message) continue;
+    const { message, notice, at } = branch[index];
     replay.at = at;
     if (!within(at, since, until)) continue;
+    if (notice) replay.feed.accept({ type: 'entry_appended', entry: notice });
+    if (!message) continue;
     // Pi ends a tool's run before it sends the tool's result as a message.
     if (message.role === 'toolResult') {
       replay.feed.accept({

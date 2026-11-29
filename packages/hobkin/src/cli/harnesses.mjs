@@ -25,6 +25,7 @@ import { memoryExtension } from './memory-extension.mjs';
 import { memoryKeeperExtension } from './memory-keeper-extension.mjs';
 import { MEMORY_TOOLS, memoryTools } from './memory-tools.mjs';
 import { integrationExtension } from './integration-extension.mjs';
+import { cacheNoticeExtension } from './cache-notice-extension.mjs';
 import { loadSkillExtension } from './load-skill-extension.mjs';
 import { SHIPPED_SKILLS } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
@@ -96,6 +97,7 @@ function launcherExtensions(request) {
   if (!launcherFindsExtensions(request)) return [];
 
   const hobkinsOwn = [
+    cacheNoticeExtension,
     ...(request.untilDone === true ? [doneExtension] : []),
     ...(request.schedules === true ? [scheduleExtension] : []),
   ];
@@ -199,7 +201,7 @@ export const namingExtensions = run => async (request, options) => {
   const memories = Object.hasOwn(MEMORY_EXTENSIONS, request.memories ?? '') ? MEMORY_EXTENSIONS[request.memories] : null;
   const offer = options?.integrations?.offer;
   const leaveOut = [...(schedules ? ['pi-scheduler'] : []), ...(memories ? LEFT_OUT_WITH_MEMORIES : [])];
-  const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension,
+  const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension, cacheNoticeExtension,
     ...(request.untilDone === true ? [doneExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
     ...(offer ? [integrationExtension] : [])];
   // Naming them comes before the process starts, so the turn's stages show how long it took.

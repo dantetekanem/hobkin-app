@@ -872,6 +872,12 @@ export class HobkinApplication {
     // Every line new to Chat goes through the desk (075): what can wait is held for a digest, and the rest posts now.
     const incoming = notices.splice(fresh);
     notices.push(...(this.desk?.route(incoming, { presence: this.presence?.(), busy: this.runtime.mainBusy, inChat: new Set(notices.map(({ id }) => id)) }) ?? incoming));
+    // Cache misses belong directly in this conversation, never in a digest or notification outside Chat.
+    for (const step of this.runtime.mainActivity()) {
+      if (step.kind !== 'notice') continue;
+      const id = `notice:${this.runtime.main?.sessionId}:${step.id}`;
+      if (!noticeIds.has(id)) notices.push({ id, role: 'notice', tone: 'quiet', content: step.text, at: new Date(step.at).toISOString() });
+    }
     const unsettled = this.runtime.mainBusy || this.runtime.main?.isStreaming || this.runtime.mainFault;
     const messages = foldFinishedLines([
       ...inReadOrder(visibleChatMessages(this.runtime.messages()).map((message, index, shown) => chatMessage(message, index, shown, unsettled))),

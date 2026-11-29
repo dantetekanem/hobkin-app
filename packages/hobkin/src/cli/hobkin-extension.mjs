@@ -10,6 +10,7 @@ import { createQuestionTool } from './questions.mjs';
 import { createCheckMessageTool, createScheduleTool, createSettingsTool, createStopWorkloadTool } from './hobkin-tools.mjs';
 import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-tools.mjs';
 import { createRecallTool, createRememberTool } from './memory-tools.mjs';
+import cacheNotices from './cache-notice-extension.mjs';
 import loadSkill from './load-skill-extension.mjs';
 
 /**
@@ -39,6 +40,7 @@ async function memoriesSection(ctx) {
  */
 export default function hobkin(pi) {
   guardCodeToolAbort();
+  cacheNotices(pi);
   const tools = [createQuestionTool(), createScheduleTool(), createCheckMessageTool(), createMemoryTool(), createSettingsTool(), createStopWorkloadTool(),
     createAgentScheduleTool(), createAgentSchedulesTool(), createRecallTool(), createRememberTool(), createActionItemTool()];
   for (const tool of tools) {

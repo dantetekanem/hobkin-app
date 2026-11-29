@@ -99,7 +99,8 @@ test("each finished turn's steps show between its message and its answer, less t
   const steer: SentNote = { text: 'also the README', at: 2.5, run: 'hobkin:0a1b2c3d:1', started: false }
   const turns = pageTurns(conversation, summary, [steer])
   const finished = {
-    'hobkin:0a1b2c3d:1': steps([says('message:3:0', 'Looking.', 1), bash('a', 'npm test', 2), says('message:7:0', 'Done.', 3)]),
+    'hobkin:0a1b2c3d:1': steps([says('message:3:0', 'Looking.', 1), bash('a', 'npm test', 2), says('message:7:0', 'Done.', 3),
+      { id: 'cache-miss:1', kind: 'notice', text: 'Cache miss: 25,000 tokens re-billed.', at: 3 }]),
     'hobkin:0a1b2c3d:2': steps([bash('b', 'npm run lint', 4), says('message:5:0', 'I could not finish.', 5)]),
   }
   const activity = steps([bash('c', 'npm run build', 6)])
@@ -111,7 +112,7 @@ test("each finished turn's steps show between its message and its answer, less t
   }
   assert.deepEqual(rows.map(read), [
     // What the user added while it worked stands where it was sent, and the words it ended on are its answer.
-    'said message 1', '1 says', '1 shell', 'said also the README', 'answer 1',
+    'said message 1', '1 says', '1 shell', 'said also the README', '1 notice', 'answer 1',
     // A turn with no answer keeps the last words it said.
     'said message 2', '2 shell', '2 says', 'answer 2',
     'said message 3', '3 shell', 'thinking',

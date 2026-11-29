@@ -250,6 +250,14 @@ export class JobActivity {
   reduce(event) {
     if (!event || typeof event !== 'object') return;
 
+    if (event.type === 'entry_appended' && event.entry?.type === 'custom' && event.entry.customType === 'hobkin-cache-miss') {
+      const { id, data } = event.entry;
+      const key = `cache-miss:${id}`;
+      if (typeof id !== 'string' || !Number.isSafeInteger(data?.tokens) || data.tokens <= 0 || this.byId.has(key)) return;
+      const cost = Number.isFinite(data.cost) && data.cost >= 0.01 ? ` (~$${data.cost.toFixed(2)})` : '';
+      this.add({ id: key, kind: 'notice', text: `Cache miss: ${data.tokens.toLocaleString('en-US')} tokens re-billed${cost}.` });
+      return;
+    }
     if (event.display === false) {
       if (event.type === 'message_start') {
         this.message++;

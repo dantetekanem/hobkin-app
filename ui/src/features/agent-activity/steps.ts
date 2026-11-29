@@ -85,6 +85,7 @@ export type Step =
    */
   | (Base & { kind: 'codemode'; state: CallState; calls: Step[] })
   | (Base & { kind: 'says'; text: string })
+  | (Base & { kind: 'notice'; text: string })
   | (Base & { kind: 'shell'; commands: Command[] })
   | (Base & { kind: 'change'; change: Change })
   | (Base & { kind: 'looks'; looks: Look[] })
@@ -351,7 +352,7 @@ function groupsOf(entries: readonly ActivityEntry[], options: ReadOptions): Grou
   const blocks = new Map<string, Group>()
   for (const entry of entries) {
     if (entry.kind !== 'tool') {
-      if (entry.text?.trim()) groups.push({ kind: 'says', entries: [entry] })
+      if (entry.text?.trim()) groups.push({ kind: entry.kind === 'notice' ? 'notice' : 'says', entries: [entry] })
       continue
     }
     const script = scripts.get(entry.id)
@@ -461,7 +462,8 @@ function buildStep(group: Group, carried: Carried, ended: boolean, options: Read
   const { held, keeps } = carried
   switch (group.kind) {
     case 'says':
-      return { step: { kind: 'says', key, entries, text: first.text ?? '' } }
+    case 'notice':
+      return { step: { kind: group.kind, key, entries, text: first.text ?? '' } }
     case 'report': {
       const args = argsOf(first)
       const from = firstText(args, 'name') || 'An agent'

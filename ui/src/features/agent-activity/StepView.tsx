@@ -124,6 +124,8 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
   switch (step.kind) {
     case 'codemode':
       return <CodemodeStep step={step} timeOf={timeOf} />
+    case 'notice':
+      return <p className="text-[13px] text-muted-foreground">{step.text}</p>
     case 'says':
       return <Says text={step.text} ended={ended} />
     case 'shell':

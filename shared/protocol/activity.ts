@@ -11,7 +11,7 @@ export interface CodemodeMetadata {
 export interface ActivityEntry {
   /** `message:<n>:<part>` for the agent's words, `tool:<call id>` for a tool call. */
   id: string
-  kind: 'assistant' | 'tool'
+  kind: 'assistant' | 'tool' | 'notice'
   /** What the agent wrote, for `assistant`. */
   text?: string
   /** The tool's name, for `tool`. */
