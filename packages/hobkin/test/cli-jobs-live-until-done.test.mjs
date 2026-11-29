@@ -307,6 +307,34 @@ test('hobkin_done is refused without a report and while agents are out, and the 
   assert.equal(result.text, 'Useful: The reader found it.');
 });
 
+test('hobkin_done releases only the teammate confirmed stopped in this session', { timeout: 8000 }, async t => {
+  const program = rpc(`
+    const tool = (toolName, details, isError = false) => send({ type: 'tool_execution_end', toolName, isError, result: { details } });
+    const session = 'session-pi-job';
+    tool('spawn_agent', { session, name: 'reader' });
+    tool('spawn_agent', { session, name: 'editor' });
+    tool('stop_teammate', { session, agentName: 'reader', stopped: true });
+    tool('stop_teammate', { session, agentName: 'editor', stopped: false });
+    tool('stop_teammate', { session: 'session-other', agentName: 'editor', stopped: true });
+    tool('stop_teammate', { session, agentName: 'editor', stopped: true }, true);
+    done('Too early.', early => {
+      tool('stop_teammate', { session, agentName: 'editor', stopped: true });
+      done('Useful: Both helpers stopped.', last => {
+        send({ type: 'answers', answers: [early, last] });
+        if (!last.ok) process.exit(1);
+        say('Ending.'); settled();
+      });
+    });
+  `);
+  const answers = [];
+  const result = await runHarness(living(t), {
+    spawnProcess: fake(program),
+    onEvent: event => { if (event.type === 'answers') answers.push(...event.answers); },
+  });
+  assert.deepEqual(answers.map(answer => answer.ok), [false, true]);
+  assert.equal(result.text, 'Useful: Both helpers stopped.');
+});
+
 test('a run that is not asked to live until done ends with its turn', async t => {
   const result = await runHarness(request(t), {
     spawnProcess: fake(rpc(`say('Useful: Done in one turn.'); settled();`)),

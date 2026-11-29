@@ -663,6 +663,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     if (record.type === 'tool_execution_end') {
       executedTool = true;
       for (const agent of agentsStarted(record)) agents.add(agent);
+      if (record.toolName === 'stop_teammate' && !record.isError) {
+        const stop = record.result?.details;
+        if (stop?.stopped === true && stop.session === `session-${state?.sessionId}` && typeof stop.agentName === 'string') agents.delete(stop.agentName);
+      }
       // A code mode script's own calls count too, since Pi's waits can be called from inside one.
       for (const name of [record.toolName, ...(record.result?.details?.calls ?? []).map(call => call?.name)]) {
         if (typeof name === 'string') calledLast.add(name);
