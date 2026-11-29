@@ -155,6 +155,10 @@ Every view keeps its controls still when the content changes: fixed heights, cla
 
 ## Proof
 
+Partial formal coverage: [`ProofVerdict.tla`](../tla/review/ProofVerdict.tla) and [`ProofVerdict.cfg`](../tla/review/ProofVerdict.cfg) model A11's aggregate verdict through `Receive`, `Safety`, and its initial, receive and stutter theorems. The abstraction assumes the final toolbox messages have already been parsed and collapses their obligations into empty, all proved or incomplete. Individual obligation labels can still say proved after a nonzero exit; only the aggregate verdict is gated. The executable comparison in `cli-proof-tlaps.test.mjs` checks that gate, not the external prover's soundness.
+
+Remaining: A1–A10 and A12–A24, including the joint run-record/review/landing invariants with [011](../011-work/spec.md), [032](../032-change-review/spec.md) and [049](../049-yolo-mode/spec.md), require separate models and coverage. Process termination, event rate, install integrity and live/visual behavior (A7–A10, A12, A16, A22) require empirical checks; this model cannot establish them.
+
 - A1. `hobkin/test/cli-proof.test.mjs`, against SANY and TLC output recorded in `hobkin/test/fixtures/tlc/`, so the tests need no Java.
 - A2. `hobkin/test/cli-proof.test.mjs`, with a recorded parse error.
 - A3. `hobkin/test/cli-proof.test.mjs` for the events and the outcome; `host/test/proofs.test.ts` for the slice and its rate.

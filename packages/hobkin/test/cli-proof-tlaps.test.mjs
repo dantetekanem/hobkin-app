@@ -66,6 +66,23 @@ test('a step counts as proved only when tlapm --strict exits 0', () => {
   assert.equal(proof('tlapm-proved.err', 3).proved, false, 'not when tlapm failed');
 });
 
+test('ProofVerdict Receive agrees with the aggregate result for every bounded input', () => {
+  for (const strict of [false, true]) {
+    for (const exitCode of [0, 3]) {
+      for (const obligations of ['empty', 'proved', 'incomplete']) {
+        const blocks = obligations === 'empty' ? [] : [
+          { type: 'obligation', id: '1', loc: '1:1', status: 'proved' },
+          { type: 'obligation', id: '2', loc: '2:1', status: obligations === 'proved' ? 'trivial' : 'failed' },
+        ];
+        const expected = strict && exitCode === 0 && obligations === 'proved';
+        const actual = proofFrom(blocks, { source, exitCode, strict }).proved;
+        assert.equal(actual, expected);
+        assert.throws(() => assert.equal(!actual, expected), assert.AssertionError);
+      }
+    }
+  }
+});
+
 function provedSpec(t, plan) {
   const home = temp(t, 'hobkin-tlaps-home-');
   const project = realpathSync(temp(t, 'hobkin-tlaps-project-'));
