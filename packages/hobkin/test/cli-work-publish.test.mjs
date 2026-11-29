@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
+import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { publishItem } from '../src/cli/work/controls.mjs';
-import { chooseProject, fileItem, paths, prFile, readItems, setProjectPrMode, updateItem } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, paths, prFile, readItems, setProjectPrMode, updateItem, writeOwnerView } from '../src/cli/work/store.mjs';
 import { branched, git, repository, withOrigin } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -85,6 +86,55 @@ test('a project that opens draft PRs gets a draft', async t => {
   await publishItem(h.root, 'api', h.item.id, { head: h.tip, gh, now: NOW });
 
   assert.ok(calls[1].args.includes('--draft'));
+});
+
+function fakeGhOnPath(t, h) {
+  const calls = join(h.root, 'gh-calls');
+  writeFileSync(calls, '');
+  writeFileSync(join(h.root, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+if (args[1] === 'list') console.log('[]');
+else if (args[1] === 'create') console.log('https://example.com/pull/9');
+else process.exit(1);
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${h.root}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  return () => readFileSync(calls, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+}
+
+test('a worker opens its verified head in the current project mode without marking it complete', async t => {
+  const h = workspace(t);
+  const calls = fakeGhOnPath(t, h);
+  writeFileSync(join(h.root, 'runtime.lock'), '');
+  writeOwnerView(h.root, { running: [{ slug: 'api', item: h.item.id, branch: BRANCH }] });
+  updateItem(h.root, 'api', h.item.id, { state: 'doing' }, NOW);
+  const run = head => runWorkCommand(h.root, ['run-pr', 'api', h.item.id, head]);
+
+  assert.equal((await run(h.tip)).pr, null, 'off keeps the branch local');
+  assert.deepEqual(calls(), []);
+  assert.equal(remoteTip(h), '');
+  for (const mode of ['published', 'draft']) {
+    setProjectPrMode(h.root, 'api', mode);
+    await assert.rejects(run('wrong-head'), /moved/);
+    const { pr } = await run(h.tip);
+    assert.equal(pr, 'https://example.com/pull/9');
+    assert.deepEqual(calls().at(-1), ['pr', 'create', '--repo', h.remote, '--head', BRANCH, '--base', 'main', '--title', 'Charge once', '--body', h.item.brief, ...(mode === 'draft' ? ['--draft'] : [])]);
+    assert.equal(itemOf(h).state, 'doing', 'the run must still check CI and record its outcome');
+  }
+  writeOwnerView(h.root, { running: [] });
+  await assert.rejects(run(h.tip), /running/);
+});
+
+test('an explicit CLI draft request overrides published for this PR', async t => {
+  const h = workspace(t);
+  const calls = fakeGhOnPath(t, h);
+  setProjectPrMode(h.root, 'api', 'published');
+  await runWorkCommand(h.root, ['publish', 'api', h.item.id, h.tip, 'draft']);
+  assert.ok(calls().at(-1).includes('--draft'));
+  assert.equal(itemOf(h).state, 'pr');
 });
 
 test('a branch that moved since it was approved, or a project with no origin, opens nothing and changes nothing', async t => {

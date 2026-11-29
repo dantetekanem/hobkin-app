@@ -44,6 +44,24 @@ test('opens a pull request by pushing the reviewed commit to the branch and aski
   await assert.rejects(publisher.plan('elsewhere', 'b'), /no folder/)
 })
 
+test('opens a draft when the project PR mode is draft', async () => {
+  let request = ''
+  const publisher = gitPublisher({
+    repoOf: () => '/projects/shop.invalid',
+    baseOf: async () => 'main',
+    prModeOf: () => 'draft',
+    git: async (_repo, args) => args[0] === 'remote' ? 'git@github.com:acme/shop.git\n' : '',
+    gh: async (_args, input): Promise<GhOutcome> => {
+      request = input ?? ''
+      return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/9' }) }
+    },
+  })
+
+  const plan = await publisher.plan('shop', 'hobkin/7d02c9-word')
+  await publisher.open(plan, { head: 'a'.repeat(40), title: 'Say the word', body: 'What it does.' })
+  assert.equal(JSON.parse(request).draft, true)
+})
+
 test('a project that does not push to GitHub cannot open a pull request, and says why', async () => {
   const publisher = gitPublisher({
     repoOf: () => '/projects/shop.invalid',

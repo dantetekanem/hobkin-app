@@ -809,10 +809,14 @@ test('a taken project is studied in its own tree, and changes wait until that is
 test('after the study the agent looks for work and starts on what is open, on a branch in the project\'s own folder', async t => {
   const h = fixture(t);
   const checkout = repository(h.base, 'api');
-  let branchDuringTheRun;
+  let branchDuringTheRun, publication;
+  writeFileSync(join(h.root, 'runtime.lock'), '');
   h.agent = request => {
     study(h.root)(request);
-    if (request.purpose === 'work-do') branchDuringTheRun = git(request.cwd, 'branch', '--show-current');
+    if (request.purpose === 'work-do') {
+      branchDuringTheRun = git(request.cwd, 'branch', '--show-current');
+      publication = JSON.parse(execFileSync('sh', ['-c', h.work(request).openPull], { cwd: request.cwd, encoding: 'utf8' }));
+    }
   };
   writeMode(h.root, { enabled: true, lastDiscoveryAt: new Date(h.clock).toISOString() });
   chooseProject(h.root, checkout);
@@ -826,6 +830,7 @@ test('after the study the agent looks for work and starts on what is open, on a 
   assert.ok(run, 'a do run started');
   assert.equal(run.cwd, checkout);
   assert.match(branchDuringTheRun, /^hobkin\/[0-9a-f]{6}-update-rack$/);
+  assert.deepEqual(publication, { pr: null }, 'the actual worker command leaves an off project local');
   assert.equal(git(checkout, 'branch', '--show-current'), 'main', 'the folder is back where it was');
   assert.deepEqual([h.work(run).item.key, h.work(run).landing, h.work(run).place], ['update:rack', 'off', 'folder']);
   assert.match(h.work(run).projectNotes, /An API/);

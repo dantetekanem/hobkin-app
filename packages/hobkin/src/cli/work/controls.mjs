@@ -636,6 +636,7 @@ export async function openPullRequest(root, reference, id, { open = url => run(b
 }
 
 const OPENED_PR = 'opened its PR';
+const publishesAutomatically = ({ prMode }) => prMode === 'published' || prMode === 'draft';
 
 /**
  * A PR's body: its branch's description, or else its brief. Work that came from a GitHub issue says it fixes that issue, so GitHub closes the
@@ -663,18 +664,39 @@ async function openPullFor(repo, origin, branch, gh) {
 /**
  * The user approved a finished branch, and this opens its PR: the branch goes to the project's origin at exactly the commit they approved, and its
  * host gets a PR for it, or the open one it already has is kept. The item then waits on its PR, as one a run opened does, so its card offers to merge
- * that PR. Only ever the user's word. `head` is the commit they approved, so a branch that moved since opens nothing.
+ * that PR. Automatic callers need a configured PR mode; an explicit request may publish from off. `head` pins the approved commit.
  */
-export async function publishItem(root, reference, id, { head = null, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
+export async function publishItem(root, reference, id, { head = null, draft = false, automatic = false, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
   const project = findProject(root, reference);
+  if (automatic && !publishesAutomatically(project)) return null;
   const item = findItem(root, project, id);
   const { title, branch, state } = item;
   assertNotRunning(root, project, item);
   if (state === 'pr' && item.pr) return cardReply(project, item, OPENED_PR, named => `${named} has its PR open already.`);
   if (!statesThatMerge.includes(state) || !branch) throw Error(`"${title}" is ${state}, so there is no finished branch to open a PR for.`);
+  const { url, open } = await pushAndOpen(root, project, item, head, draft || project.prMode === 'draft', gh);
+  const waiting = updateItem(root, project.slug, item.id, { state: 'pr', pr: url }, now);
+  return cardReply(project, waiting, OPENED_PR, named => (open ? `${named} already had a PR open for its branch, and now waits on it.` : `Opened a PR for ${named}.`));
+}
+
+/** A worker can offer only its own tested commit. It stays in progress while the worker checks CI. */
+export async function openRunPull(root, reference, id, head) {
+  const project = findProject(root, reference);
+  const item = findItem(root, project, id);
+  const running = ownerView(root).running.some(run => run.slug === project.slug && run.item === item.id && run.branch === item.branch);
+  if (!running || item.state !== 'doing' || !item.branch || !head) throw Error('Only a running item can open a PR for its tested commit.');
+  if (!publishesAutomatically(project)) return { pr: null };
+  const { url } = await pushAndOpen(root, project, item, head, project.prMode === 'draft', ghWithin(MERGE_PR_TIMEOUT_MS));
+  return { pr: url };
+}
+
+async function pushAndOpen(root, project, item, head, draft, gh) {
+  const { title, branch } = item;
   assertLandsFirst(root, project, item);
 
   const repo = project.path ?? paths(root, project.slug).clone;
+  const base = await defaultBranch(repo);
+  if (branch === base) throw Error('The default branch is never pushed to open a PR.');
   const tip = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
   if (!tip) throw Error(`"${title}" has no branch ${branch} here, so no PR was opened.`);
   if (head && head !== tip) throw Error(`"${title}" moved since it was approved, so no PR was opened. It needs reading again.`);
@@ -688,16 +710,12 @@ export async function publishItem(root, reference, id, { head = null, gh = ghWit
   let url = open?.url;
   if (!url) {
     const body = bodyOf(prFile(root, project.slug, item.id), item, { deploys: Boolean(deployPathOf(root, project.slug)) });
-    const draft = project.prMode === 'draft' ? ['--draft'] : [];
-    const base = await defaultBranch(repo);
-    const created = await gh(['pr', 'create', '--repo', origin, '--head', branch, '--base', base, '--title', title, ...body, ...draft], repo).catch(error => {
+    const created = await gh(['pr', 'create', '--repo', origin, '--head', branch, '--base', base, '--title', title, ...body, ...(draft ? ['--draft'] : [])], repo).catch(error => {
       throw Error(`"${title}" was pushed, and its PR did not open: ${firstLine(error.stderr || error.message)}`);
     });
     url = created.trim().split('\n').at(-1);
   }
-
-  const waiting = updateItem(root, project.slug, item.id, { state: 'pr', pr: url }, now);
-  return cardReply(project, waiting, OPENED_PR, named => (open ? `${named} already had a PR open for its branch, and now waits on it.` : `Opened a PR for ${named}.`));
+  return { url, open };
 }
 
 /**

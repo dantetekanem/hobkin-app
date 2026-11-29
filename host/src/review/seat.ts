@@ -383,7 +383,10 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       return change && { landing: change.landing, yes: change.yes, branch: change.branch, pr: change.pr, scores: change.scoring ?? null, hobkinNeeds, code: codeOf({ behind: change.behind, conflict: change.conflict, base: intoNow(slug) }) }
     },
     // Only a live host posts to GitHub or opens a pull request, and only for a verdict the user confirmed.
-    ...(seat.live && seat.gh ? { gh: seat.gh, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh }) } : {}),
+    ...(seat.live && seat.gh ? { gh: seat.gh, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh, prModeOf: (slug) => {
+      const prMode = readProject(seat.data(), slug)?.prMode
+      return prMode === 'draft' || prMode === 'published' ? prMode : 'off'
+    } }) } : {}),
     // The user's words have their grammar fixed on the quick tier before a pull request gets them. The scripted host asks no model.
     ...(seat.live ? { grammar: quickGrammar(seat) } : {}),
     // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do.

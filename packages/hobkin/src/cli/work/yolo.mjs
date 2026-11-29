@@ -34,7 +34,7 @@ const READY_BRIEF = 'With YOLO mode on, hobkin merges and deploys small changes 
   + 'way back is known and whose models there hold. Make this project ready rather than report on it: tests that can cover a change, monitoring a '
   + 'regression would show up in (error tracking that reaches an alert, slow query and N+1 detection, request and job timings with a baseline, logs '
   + 'that can be searched, alerts that reach the user), a way back with a flag mechanism where one makes sense, and a deploy path hobkin can run and '
-  + 'undo. Set up each part that is missing on a branch of its own for hobkin to open as a PR, ask the user for each step only they can take, and '
+  + 'undo. Set up each part that is missing on a branch of its own, let hobkin follow the project PR setting, ask the user for each step only they can take, and '
   + 'record every part as the YOLO readiness section of your directions says.';
 
 const goalMerges = 'A goal has nothing to merge, so YOLO mode does nothing there.';

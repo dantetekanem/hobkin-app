@@ -892,6 +892,7 @@ export class WorkDirector {
         place,
         item: { ...item, branch, prFile: description },
         landing: landing(project),
+        openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
         ...this.describeFor(project, item),
       }),
       settle: (run, entry) => this.settleItem(slug, item.id, run, entry),

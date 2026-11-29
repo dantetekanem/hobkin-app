@@ -13,7 +13,7 @@ import { runWorkCommand, workStatus } from '../src/cli/work/commands.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
 import { recordMachines } from '../src/cli/work/machines.mjs';
 import { readyItems } from '../src/cli/work/reads.mjs';
-import { chooseProject, fileItem, paths, prFile, readItems, readMode, skipProject, updateItem, writeMode, writeOwnerView, writeState } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, paths, prFile, readItems, readMode, setProjectPrMode, skipProject, updateItem, writeMode, writeOwnerView, writeState } from '../src/cli/work/store.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { openReadinessPulls } from '../src/cli/work/yolo-parts.mjs';
 import { savedReportPath } from '../src/cli/reports.mjs';
@@ -159,6 +159,7 @@ test('rpsleague\'s record: its readiness branch is offered as a PR on its own, a
     if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = before;
   });
+  setProjectPrMode(h.root, 'rpsleague', 'published');
   const origin = withOrigin(h.base, h.checkouts.rpsleague);
   // Its state machines look never finished.
   recordMachines(h.root, 'rpsleague', { machines: [] }, { tlc: false, now: NOW });
@@ -195,6 +196,7 @@ test('rpsleague\'s record: its readiness branch is offered as a PR on its own, a
 
 test('each part a readiness run set up goes in a PR hobkin opens, and each step only the user can take is one action item', async t => {
   const h = workspace(t);
+  setProjectPrMode(h.root, 'api', 'published');
   const origin = withOrigin(h.base, h.checkouts.api);
   runReadiness(h.root, 'api', NOW);
   const readiness = readinessItem(h);
@@ -246,6 +248,7 @@ test('each part a readiness run set up goes in a PR hobkin opens, and each step 
 
 test('a part whose PR cannot open from the readiness run waits on its branch and says why, and the owner\'s survey tries once more', async t => {
   const h = workspace(t);
+  setProjectPrMode(h.root, 'api', 'published');
   runReadiness(h.root, 'api', NOW);
   updateItem(h.root, 'api', readinessItem(h).id, { state: 'doing' }, NOW);
   branched(h.checkouts.api, 'hobkin/ready-tests', 'bin-test', 'restored\n');

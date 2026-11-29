@@ -30,11 +30,14 @@ export function gitPublisher({
   baseOf,
   gh,
   git = runGit,
+  prModeOf = () => 'off',
 }: {
   /** The project's repository folder, or null when hobkin knows none. */
   repoOf: (slug: string) => string | null
   /** The branch everything starts from in a repository. */
   baseOf: (repo: string) => Promise<string>
+  /** The project's PR mode, which decides whether an explicitly opened PR is a draft. */
+  prModeOf?: (slug: string) => 'off' | 'draft' | 'published'
   gh: GhCall
   git?: GitRun
 }): Publisher {
@@ -60,7 +63,7 @@ export function gitPublisher({
       await git(folder(plan.slug), ['push', 'origin', `${head}:refs/heads/${plan.branch}`]).catch((error: { stderr?: string; message?: string }) => {
         throw new Error(`The branch was not pushed: ${(error.stderr || error.message || '').trim().split('\n')[0]}`)
       })
-      const answer = await ghText(gh, ['api', '--hostname', 'github.com', '--method', 'POST', `repos/${plan.repo}/pulls`, '--input', '-'], JSON.stringify({ title, head: plan.branch, base: plan.base, body }))
+      const answer = await ghText(gh, ['api', '--hostname', 'github.com', '--method', 'POST', `repos/${plan.repo}/pulls`, '--input', '-'], JSON.stringify({ title, head: plan.branch, base: plan.base, body, ...(prModeOf(plan.slug) === 'draft' ? { draft: true } : {}) }))
       const url = (JSON.parse(answer || '{}') as { html_url?: string }).html_url
       if (!url) throw new Error('GitHub did not say where the pull request is.')
       return { url }

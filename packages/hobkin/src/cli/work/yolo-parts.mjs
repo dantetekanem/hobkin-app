@@ -225,7 +225,8 @@ export async function openReadinessPulls(root, { slug = null, gh, lastTry = true
     const runs = item => running.some(run => run.slug === project.slug && run.item === item.id);
     for (const item of readItems(root, project.slug).filter(found => toOffer(found) && !runs(found))) {
       try {
-        await publishItem(root, project.slug, item.id, { ...(gh ? { gh } : {}), now });
+        const published = await publishItem(root, project.slug, item.id, { automatic: true, ...(gh ? { gh } : {}), now });
+        if (!published) continue;
         updateItem(root, project.slug, item.id, { prTried: item.branch, prError: null }, now);
         opened.push({ slug: project.slug, id: item.id });
       } catch (error) {

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { adoptBranch } from './adopt.mjs';
 import {
-  addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeItem, newProject, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
+  addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeItem, newProject, openRunPull, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
   skipWork, startMode, stopMode, syncWork, takeProject, triggerRow, trueOutcome, trustPattern,
 } from './controls.mjs';
 import { deployNow, recordDeployed } from './deploys.mjs';
@@ -55,7 +55,8 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   skip, back <project> [look|study|item]  skip a proposal or row; put it back
   retry, ask <project> <item> [note]    tries reset; ask runs your note first
   done, merge, decline <project> <item>  close; merge locally; or say no
-  publish <project> <item> [commit]    approved: push that commit, open its PR
+  publish <project> <item> [commit] [draft]  approved: open its PR; draft only if configured or requested
+  run-pr <project> <item> <commit>     worker: open the tested commit per project setting
   deploy <project>                     the user's ask: deploy what merged since
   trust <pattern> <on|off>             the user's switch for a pattern's offers
   trouble <project> <item> [severe] [why]  a merge went wrong: files the fix
@@ -382,7 +383,13 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'retry': return retryNow(root, ...args);
     case 'done': return markDone(root, ...args);
     case 'merge': return mergeItem(root, args[0], args[1]);
-    case 'publish': return publishItem(root, args[0], args[1], { head: args[2] ?? null });
+    case 'run-pr': return openRunPull(root, args[0], args[1], args[2]);
+    case 'publish': {
+      const draft = args.at(-1) === 'draft' && args.length > 2;
+      if (draft) args.pop();
+      if (args.length > 3) throw new WrongCommand(HELP);
+      return publishItem(root, args[0], args[1], { head: args[2] ?? null, draft });
+    }
     case 'deploy': return deployNow(root, args[0]);
     case 'decline': return declineItem(root, args[0], args[1]);
     case 'ask': return askAgent(root, args[0], args[1], args.slice(2).join(' '), QUEUED);

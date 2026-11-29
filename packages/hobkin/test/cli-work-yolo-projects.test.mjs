@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
 import { runWorkCommand, workStatus } from '../src/cli/work/commands.mjs';
 import { recordMachines } from '../src/cli/work/machines.mjs';
-import { chooseProject, fileItem, readItems, readMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, readItems, readMode, setProjectPrMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { yoloPass } from '../src/cli/work/yolo-pass.mjs';
 import { openReadinessPulls } from '../src/cli/work/yolo-parts.mjs';
@@ -176,6 +176,9 @@ test('a readiness branch on a project YOLO mode is off on is not pushed or opene
     return args[1] === 'create' ? 'https://github.invalid/the-user/api/pull/9\n' : '[]';
   };
 
+  assert.deepEqual(await openReadinessPulls(h.root, { gh, now: NOW }), [], 'PR mode off does not publish readiness work');
+  assert.deepEqual(calls, []);
+  setProjectPrMode(h.root, 'api', 'published');
   setYoloProject(h.root, 'api', false, NOW);
   assert.deepEqual(await openReadinessPulls(h.root, { gh, now: NOW }), []);
   assert.deepEqual(calls, []);
