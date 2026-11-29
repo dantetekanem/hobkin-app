@@ -104,6 +104,8 @@ On the user's word of 2026-11-26: "after subscription is detected, we need to ha
 
 ## Proof
 
+Partial formal model: [`TierSnapshots.tla`](../tla/tiers/TierSnapshots.tla) and [`TierSnapshots.cfg`](../tla/tiers/TierSnapshots.cfg). A4 and A8 map to Edit, Confirm, Cancel and Launch; InitSafe and StepSafe establish type preservation, Frozen protects the first launch, CancelSafe preserves the committed binding and Fresh captures the next binding. This abstracts a valid model/effort pair as one setting, assumes serialized commits and launches, and bounds the model to one tier and two launches. It does not prove host persistence, UI confirmation, or the shared host/sign-in/onboarding boundaries. A9 and A12 require separate visual evidence. Other acceptance criteria remain outside this model.
+
 - A1. `host/test/tiers.test.ts` › "lists the lead and four tiers with fallbacks"
 - A2. `host/test/tiers.test.ts` › "offers the models Pi reports"
 - A3. `host/test/tiers.test.ts` › "clamps the thinking level to the model"
