@@ -49,6 +49,8 @@ The reviewer takes notes while walking the story, on a node, a wire, a step or a
 
 ## Proof
 
+Receipt safety (partial model): [`ReviewSentReceipts.tla`](../tla/review/ReviewSentReceipts.tla) and [`ReviewSentReceipts.cfg`](../tla/review/ReviewSentReceipts.cfg). `Post` and `Save` model the successful verdict delivery and stale same-ID save boundary in A4 and A12; `InitialReceipts`, `PreserveReceipts` and `PreviewSafety` express the receipt invariant. This assumes serialized successful posts and persistent note IDs, and excludes explicit removals, failed delivery, question batching, and draft behavior. The related work boundary is [011-work](../011-work/spec.md); its joint invariant is not yet proved. Visual markers, keyboard focus, and live chat behavior require separate UI evidence. The other active criteria and executable trace comparison remain unmodeled here.
+
 - A1. `host/test/review-notes.test.ts` › "appends notes and folds them by id"
 - A2. check: add notes to each kind of target in the sample review.
 - A3. Retired.
