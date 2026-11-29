@@ -14,7 +14,7 @@ import { agentEntry } from '@/features/work/agent-entry.ts'
 import { childrenSummary, helpersNow, HOBKIN_HUE } from '@/features/work/child-summary.ts'
 import { useMainChildren } from '@/features/work/children.ts'
 import { cn } from '@/lib/utils.ts'
-import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, ROW, rowsInView, rowTop, stepped, type DockShape } from './dock-rows.ts'
+import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, type DockShape } from './dock-rows.ts'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { requestCanvasFocus } from './focus.ts'
 import { agentControls, agentCounts, askAgent, atRest, othersCount, useAgentControl, useAgentWords, useRunningAgents, waitingRowWords, type RunningAgent } from './running-agents.ts'
@@ -58,13 +58,13 @@ export function AgentsDock() {
   const openAgent = useView((view) => view.openAgent)
   const onAgent = useView((view) => view.screen === 'agent')
   const list = useRef<HTMLDivElement | null>(null)
-  /** Whether the list goes on above and below what is in view. */
-  const [more, setMore] = useState({ above: false, below: false })
-  /** How far the list is scrolled, which says which rows it draws. */
+  /** How far the list is scrolled, which says which rows it draws and which of its edges fade. */
   const [scrollTop, setScrollTop] = useState(0)
   /** One row's height as the page draws it, which every row's place follows. */
   const [row, setRow] = useState(ROW)
   const shape: DockShape = { durable: durable.length, others: others.length, row }
+  /** Whether the list goes on above and below what is in view. */
+  const more = moreOf(shape, scrollTop)
   /** The agents now, and the ones the list has drawn before: a row of one of those that comes into view does not arrive again. */
   const present = useMemo(() => new Set(agents.map((agent) => agent.id)), [agents])
   const known = useRef<ReadonlySet<string>>(present)
@@ -75,13 +75,9 @@ export function AgentsDock() {
 
   const measure = () => {
     const element = list.current
-    if (!element) return
-    setScrollTop(element.scrollTop)
-    const above = element.scrollTop > 2
-    const below = element.scrollTop + element.clientHeight < element.scrollHeight - 2
-    setMore((current) => (current.above === above && current.below === below ? current : { above, below }))
+    if (element) setScrollTop(element.scrollTop)
   }
-  // Agents arriving or leaving change how far the list goes on.
+  // A list that agents left may be shorter than it was scrolled.
   useEffect(measure, [agents.length])
   useEffect(() => {
     known.current = present
