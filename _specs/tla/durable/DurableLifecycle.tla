@@ -33,9 +33,10 @@ Restart == /\ working > 0 /\ waiting' = waiting + working /\ working' = 0
 Next == StartEmpty \/ StartTurn \/ Say \/ Finish \/ EndWaiting \/ EndWorking \/ Restart
 \* words: Live records never exceed the admission limit.
 Safe == waiting \in Nat /\ working \in Nat /\ waiting + working <= Limit
-ASSUME Limit \in Nat
-THEOREM InitialSafety == Init => Safe
+THEOREM InitialSafety == Limit \in Nat /\ Init => Safe
 BY SMT DEF Init, Safe
 THEOREM PreserveSafety == Safe /\ Next => Safe'
-BY SMT DEF Safe, Next, StartEmpty, StartTurn, Say, Finish, EndWaiting, EndWorking, Restart
+<1>1. Safe /\ Next => waiting' \in Nat /\ working' \in Nat /\ waiting' + working' <= Limit
+    BY SMT DEF Safe, Next, StartEmpty, StartTurn, Say, Finish, EndWaiting, EndWorking, Restart
+<1> QED BY <1>1 DEF Safe
 ====
