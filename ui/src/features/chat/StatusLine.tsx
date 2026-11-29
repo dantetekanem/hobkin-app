@@ -74,12 +74,12 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
     <DiscoveryCard key={home} home={home} quiet={!busy && !bubble} />
     {/* The row's height is always there, so the input does not move when the bubble, a line or a schedule comes and goes.
         The schedules line takes width at its right end only while a schedule exists. */}
-    <div ref={room.row} className="relative col-start-2 row-start-2 mb-2 flex h-6 items-center self-end">
-      <div className="relative flex h-6 min-w-0 flex-1 items-center gap-2 pl-2" style={room.reserve}>
+    <div ref={room.row} className="relative col-start-2 row-start-3 mb-1 flex h-6 items-center">
+      <div className="relative flex h-6 min-w-0 flex-1 items-center gap-2 pl-4" style={room.reserve}>
         <SpeechBubble bubble={bubble} />
         {pulseShown ? (
           // Unseen and as wide as the bubble floating at the row's left, so the working line is cut before it goes under it.
-          <span aria-hidden="true" className="invisible max-w-[calc(100%+8px-var(--status-reserve,108px))] shrink-0 truncate border px-2.5 text-[12px]">
+          <span aria-hidden="true" className="invisible -ml-4 max-w-[calc(100%+16px-var(--status-reserve,100px))] shrink-0 truncate border px-2.5 text-[12px]">
             {bubble?.text}
           </span>
         ) : null}

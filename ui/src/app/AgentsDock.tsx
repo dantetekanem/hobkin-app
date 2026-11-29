@@ -6,6 +6,7 @@ import { usePetChoice } from '@/avatar/use-pet.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
+import { FACE_COLUMN } from '@/features/chat/face-place.ts'
 import { agentGroups } from '@/features/hobkins/list.ts'
 import { Pulse } from '@/features/pulse/Pulse.tsx'
 import { ScheduleRing } from '@/features/schedules/ScheduleRing.tsx'
@@ -20,6 +21,14 @@ import { requestCanvasFocus } from './focus.ts'
 import { agentControls, agentCounts, askAgent, atRest, othersCount, useAgentControl, useAgentWords, useRunningAgents, waitingRowWords, type RunningAgent } from './running-agents.ts'
 import { holdStill, useStill } from './still.ts'
 import { useView } from './view-store.ts'
+
+/** The face's column beside each agent's box: as wide as the one hobkin's own face has beside the input (`face-place.ts`). */
+const FACE_CELL = { width: FACE_COLUMN } as const
+/**
+ * What a box keeps from its edges, which are the input's own: its words start where the input's paperclip does, and its
+ * model ends where the input's Send does.
+ */
+const BOX_INSET = 'pr-[7px] pl-4'
 
 /**
  * The agents working right now, at the bottom of the chat, under the input.
@@ -146,18 +155,22 @@ export function AgentsDock() {
               initial={holdStill({ opacity: 0, transform: 'translateY(34px) scale(0.5)' }, still)}
               animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: agentEntry(still) }, still)}
               exit={holdStill({ opacity: 0, transform: 'translateY(0px) scale(0.7)', transition: { duration: 0.18 } }, still)}
-              className="-mx-2 flex items-center gap-2.5 px-2 py-1.5"
+              className="flex items-center"
             >
               {drawsPet ? (
-                <span className="grid w-7 shrink-0 place-items-center">
-                  <Hob mood="working" size={24} still={still} stage="var(--background)" />
+                <span className="flex shrink-0 items-center pl-px" style={FACE_CELL}>
+                  <span className="grid w-7 shrink-0 place-items-center">
+                    <Hob mood="working" size={24} still={still} stage="var(--background)" />
+                  </span>
                 </span>
               ) : null}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] leading-tight">hobkin's helpers</span>
-                <span className="block truncate text-[11px] text-muted-foreground">{childrenSummary(helpers)}</span>
+              <span className={cn('flex min-w-0 flex-1 items-center gap-2.5 py-1.5', BOX_INSET)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] leading-tight">hobkin's helpers</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{childrenSummary(helpers)}</span>
+                </span>
+                <ChildFaces spawned={helpers} hue={HOBKIN_HUE} />
               </span>
-              <ChildFaces spawned={helpers} hue={HOBKIN_HUE} />
             </motion.div>
           ) : null}
         </AnimatePresence>
@@ -173,8 +186,7 @@ export function AgentsDock() {
               data-agents-dock
               // Four rows tall, with room for the headers and the line between the groups. The fades at the edges say the
               // list goes on, instead of a row cut in half. A list that goes on nowhere has no fade to draw.
-              // A row's own padding hangs past the conversation's edges, so its face and its model stand on them.
-              className="-mx-2 overflow-x-hidden overflow-y-auto rounded-2xl outline-none [scrollbar-width:none]"
+              className="overflow-x-hidden overflow-y-auto rounded-2xl outline-none [scrollbar-width:none]"
               style={{
                 maxHeight: dockHeight(shape),
                 maskImage:
@@ -233,6 +245,7 @@ export function AgentsDock() {
                         still={still}
                         listId={id}
                         list={list}
+                        faceBeside={drawsPet}
                         openAgentCanvas={openAgentCanvas}
                       />
                     )
@@ -257,6 +270,8 @@ interface AgentRowProps {
   still: boolean
   listId: string
   list: RefObject<HTMLDivElement | null>
+  /** The face stands in the face's column, beside its box. With No Pet there is no such column, and it goes into the box. */
+  faceBeside: boolean
   openAgentCanvas: (id: string) => void
 }
 
@@ -264,11 +279,28 @@ interface AgentRowProps {
  * One agent's row. It draws again only when its own agent, or whether it is selected, changes: every row with a
  * layout prop reads the page's layout for each draw, and the list draws for every agent's latest words.
  */
-const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, listId: id, list, openAgentCanvas }: AgentRowProps) {
+const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, listId: id, list, faceBeside, openAgentCanvas }: AgentRowProps) {
   const asks = agent.asks
   // A durable hobkin between turns, or a run waiting for its time: its face holds still and its label says it waits.
   const waits = atRest(agent)
   const face = <AgentHood hue={agent.hue} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
+  const faceCell = (
+    <span className="grid w-7 shrink-0 place-items-center">
+      {/* A durable hobkin stays: its face sits in a faint ring, apart from the agents that come and go. The ring is lit
+          in the sun while it keeps a live schedule. */}
+      {agent.durable ? (
+        <ScheduleRing agentId={agent.id} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50">
+          {face}
+        </ScheduleRing>
+      ) : (
+        <span className="grid place-items-center rounded-full">{face}</span>
+      )}
+    </span>
+  )
+  // On Claude Code the crab pal stands still beside the face, drawn up close. A row on Pi keeps its layout.
+  const pal = agent.onClaudeCode ? (
+    <PalCrab className={faceBeside ? undefined : '-ml-2'} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
+  ) : null
   return (
     <motion.div
       layout={still ? false : 'position'}
@@ -300,32 +332,33 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
         requestAnimationFrame(() => list.current?.focus())
       }}
       // The question mark on the face is the only sign that an agent waits. The row itself stays as any other.
-      className={cn(
-        'absolute inset-x-0 flex cursor-default items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors duration-[160ms] ease-[ease]',
-        selected ? 'bg-surface-2' : 'hover:bg-tone-1',
-      )}
+      className="group/agent absolute inset-x-0 flex cursor-default items-center"
     >
-      <span className="grid w-7 shrink-0 place-items-center">
-        {/* A durable hobkin stays: its face sits in a faint ring, apart from the agents that come and go. The ring is lit
-            in the sun while it keeps a live schedule. */}
-        {agent.durable ? (
-          <ScheduleRing agentId={agent.id} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50">
-            {face}
-          </ScheduleRing>
-        ) : (
-          <span className="grid place-items-center rounded-full">{face}</span>
+      {/* Its face stands under hobkin's own, in the face's column, and its words in a box with the input's own edges. */}
+      {faceBeside ? (
+        <span className="flex shrink-0 items-center gap-0.5 pl-px" style={FACE_CELL}>
+          {faceCell}
+          {pal}
+        </span>
+      ) : null}
+      <span
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-2.5 rounded-[24px] py-1.5 transition-colors duration-[160ms] ease-[ease]',
+          faceBeside ? BOX_INSET : 'pr-[7px] pl-2',
+          selected ? 'bg-surface-2' : 'group-hover/agent:bg-tone-1',
         )}
+      >
+        {faceBeside ? null : faceCell}
+        {faceBeside ? null : pal}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] leading-tight">{agent.title}</span>
+          <AgentWords agent={agent} />
+        </span>
+        {/* Its helpers by the agent's own id, as its screen finds them: a durable hobkin's turn has an id of its own that holds none. */}
+        <ChildCluster runId={agent.id} hue={agent.hue} summaryId={`${id}-${agent.id}-children`} />
+        {/* The model it works on now, which opens a choice of another (AgentModelChoice.tsx). */}
+        <AgentModelPill agent={agent} />
       </span>
-      {/* On Claude Code the crab pal stands still beside the face, drawn up close. A row on Pi keeps its layout. */}
-      {agent.onClaudeCode ? <PalCrab className="-ml-2" size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} /> : null}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] leading-tight">{agent.title}</span>
-        <AgentWords agent={agent} />
-      </span>
-      {/* Its helpers by the agent's own id, as its screen finds them: a durable hobkin's turn has an id of its own that holds none. */}
-      <ChildCluster runId={agent.id} hue={agent.hue} summaryId={`${id}-${agent.id}-children`} />
-      {/* The model it works on now, which opens a choice of another (AgentModelChoice.tsx). */}
-      <AgentModelPill agent={agent} />
     </motion.div>
   )
 })
@@ -383,7 +416,7 @@ function GroupHead({ still, top, children }: { still: boolean; top: number; chil
       animate={holdStill({ opacity: 1 }, still)}
       exit={holdStill({ opacity: 0, transition: { duration: 0.18 } }, still)}
       style={{ top }}
-      className="absolute inset-x-0 flex h-6 items-center gap-2 px-2"
+      className="absolute inset-x-0 flex h-6 items-center gap-2"
     >
       {children}
     </motion.div>
@@ -401,7 +434,7 @@ const GroupLine = memo(function GroupLine({ still, top }: { still: boolean; top:
       animate={holdStill({ opacity: 1 }, still)}
       exit={holdStill({ opacity: 0, transition: { duration: 0.18 } }, still)}
       style={{ top }}
-      className="absolute inset-x-0 mx-2 my-1.5 h-px bg-border"
+      className="absolute inset-x-0 my-1.5 h-px bg-border"
     />
   )
 })

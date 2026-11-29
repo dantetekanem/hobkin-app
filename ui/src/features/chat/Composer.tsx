@@ -234,18 +234,18 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   }
 
   return (
-    <div className="shrink-0 px-4 pt-1 pb-2">
-      {/* Two columns. hobkin's face stands at the left of all three rows. Beside it, from the top: a tip, the line that
-          says what hobkin is doing, and the input. The middle row takes what the face is taller than the input by, so
-          that line sits beside the face, just above the input, and the input moves only when what waits above it needs
-          the room. */}
-      <div className="mx-auto grid max-w-[640px] grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-x-2">
+    <div className="shrink-0 px-4 pb-2">
+      {/* Two columns on four rows. A tip runs across both. Under it hobkin's face stands at the left, and beside it,
+          from the top: what waits for the turn, the line that says what hobkin is doing, and the input, which is as
+          tall as the face. That line is always just above the input, and its row is always there, so the input never
+          moves for it. */}
+      <div className="mx-auto grid max-w-[640px] grid-cols-[auto_minmax(0,1fr)]">
         <StatusLine reason={ready ? null : availability.reason} problem={problem} said={said} turnRunning={turnRunning} typing={text.length > 0 || attachments.length > 0} stopArmed={stopArmed} stopping={stopping} />
+        <QueuedRows rows={queued} className="col-start-2 row-start-2 pr-[7px] pl-4" />
         <div className="contents">
           <ChatAvatar followWithin={followWithin} typing={text.length > 0} />
-          <div className="relative col-start-2 row-start-3 min-w-0">
+          <div className="relative col-start-2 row-start-4 min-w-0">
             <SlashPanel list={list} id={listId} onReach={reachCommand} onChoose={(index) => (reachCommand(index), slashKey('Enter'))} />
-            <QueuedRows rows={queued} />
             <form
               className={cn(
                 'rounded-[24px] border bg-card py-1.5 pr-1.5 pl-1.5 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring',
@@ -284,7 +284,8 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   {...(list ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': listId, 'aria-autocomplete': 'list' as const } : {})}
                   aria-activedescendant={list && list.selected !== null ? slashRowId(listId, list.selected) : undefined}
                   className={cn(
-                    'scroll-quiet min-h-8 flex-1 resize-none self-center bg-transparent py-1 pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
+                    // Two lines at least, which makes the input as tall as hobkin's face beside it.
+                    'scroll-quiet min-h-[51px] flex-1 resize-none self-center bg-transparent py-1 pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
                     !ready && 'cursor-default',
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}

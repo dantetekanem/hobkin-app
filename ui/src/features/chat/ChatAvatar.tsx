@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { sampleStatus } from '@/app/sample.ts'
 import { useStill } from '@/app/still.ts'
 import { Hob, useHobReactions } from '@/avatar/Hob.tsx'
-import { PET_FOOT_Y } from '@/avatar/pets.ts'
+import { usePetChoice } from '@/avatar/use-pet.ts'
 import { hopCue } from '@/features/sound/cues.ts'
 import { play } from '@/features/sound/index.ts'
 import { runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
 import { canUseModel } from '@/lib/host/state.ts'
 import { turnStartedAt } from './doing.ts'
+import { FACE_OVERHANG, FACE_SIZE } from './face-place.ts'
 import { nextMoodChange, shownMood } from './mood.ts'
 import { useWakeAt } from './use-now.ts'
 
@@ -18,23 +19,11 @@ export interface ChatAvatarProps {
   typing: boolean
 }
 
-const SIZE = 104
-/** The pet's feet end at y 197.5 of a view box that ends at 228. The art's empty edge below them hangs past the row, so the feet sit on the input's bottom line. */
-const BASE_INSET = ((228 - PET_FOOT_Y) / 256) * SIZE
-/** The pet's body is 34 to 166 across, in a view box from -28 to 228. The art's empty sides hang past its column, so the body stands on the conversation's left edge and the input begins close beside it. */
-const SIDE_INSET = ((34 + 28) / 256) * SIZE
-/** The room kept between the body and the input, with the columns' own gap: enough for a waving hand. */
-const BESIDE = 6
-/** How far the art's empty edges hang past the face's place beside the input. */
-const OVERHANG = {
-  marginBottom: -BASE_INSET,
-  marginLeft: -SIDE_INSET,
-  marginRight: BESIDE - SIDE_INSET,
-} as const
-
 /** hobkin's face beside the input. Its mood is hobkin's, with the user's pokes layered over it, as in the terminal app. */
 export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   const live = useHasHost()
+  // With No Pet nothing is drawn, so the face has no column and the input starts at the conversation's edge.
+  const drawn = usePetChoice() !== 'none'
   const reaction = useHost((state) => state.snapshot.mood)
   const busy = useHost((state) => state.link === 'open' && state.snapshot.busy === true)
   const searching = useHost((state) => state.snapshot.searching === true)
@@ -78,8 +67,8 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   return (
     // Out of the keyboard's way: poking the face is play, and typing wakes it.
     // `data-hob-home` marks where hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
-    <button type="button" aria-label="hobkin" data-hob-home tabIndex={-1} className="col-start-1 row-start-1 row-span-3 cursor-default self-end rounded-full outline-offset-2" style={OVERHANG} {...handlers}>
-      <Hob mood={mood} size={SIZE} followWithin={followWithin} />
+    <button type="button" aria-label="hobkin" data-hob-home tabIndex={-1} className="col-start-1 row-start-3 row-span-2 cursor-default self-end rounded-full outline-offset-2" style={drawn ? FACE_OVERHANG : undefined} {...handlers}>
+      <Hob mood={mood} size={FACE_SIZE} followWithin={followWithin} />
     </button>
   )
 }

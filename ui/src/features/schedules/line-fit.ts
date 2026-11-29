@@ -20,13 +20,13 @@ export const COMPACT_WIDTH = 96
 export const COUNT_WIDTH = 40
 export const DOT_WIDTH = 28
 
-/** Where the bubble starts, just inside the row's left edge, and the gap between the bubble, the working line and the line. */
-const BUBBLE_START = 8
+/** Where the bubble starts, at the row's left edge over the input's own, and the gap between the bubble, the working line and the line. */
+const BUBBLE_START = 0
 const GAP = 8
 /** The bubble's least room before the line gives way to it: about "writing…". */
 const BUBBLE_LEAST = 72
 /** The room the bubble leaves at its right on a row with no schedules (`SpeechBubble.tsx`): where it starts and 100px more. */
-const PLAIN_RESERVE = 108
+const PLAIN_RESERVE = 100
 
 /** The pill around its words: its padding, the dot and the gap after it, and the arrow at its end with its gap. */
 const PADDING = 16

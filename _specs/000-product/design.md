@@ -121,7 +121,7 @@ The hood and eyes from hobkin.dev, drawn as one inline SVG. Art source: `package
 - The mood comes from hobkin (`src/cli/mood.mjs`), so the avatar matches the terminal face.
 - The eyes follow the pointer while it is over the conversation.
 - Pointer reactions match the terminal face: a click wakes a sleeping avatar, repeated pokes escalate, fast hovering makes it dizzy.
-- It sits to the left of the message input at 44px. Small hoods in other hues stand for delegated agents, as in the row of hoods on the site.
+- It stands at the left of the message input, in a 104px box whose empty margins hang past its column: its body on the conversation's left edge, its feet on the input's bottom line and its ears at the input's top, since the input is two lines tall. Small hoods in other hues stand for delegated agents, under it in the same column, each beside a box with the input's own edges (the user, 2026-11-29: "input and agents below should align in the right and left").
 
 ## Node graph language
 

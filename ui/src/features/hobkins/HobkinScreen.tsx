@@ -495,7 +495,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
   const runs = useScheduleRuns({ kind: 'hobkin', id })
   const rows = useMemo(() => {
     const said = pageRows(turns, { sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
-    const page: readonly ShownRow[] = withRuns(said, runs, rowTime)
+    const page: readonly ShownRow[] = drawnRows(withRuns(said, runs, rowTime))
     return offersOlder && job ? withEarlier(page, (row) => row.kind === 'step' && row.key.startsWith(`${job}:`), OLDER_ROW) : page
   }, [turns, sending, activity, older.steps, cwd, offersOlder, job, runs, finished])
   // A long conversation draws only its newest rows, with a row above them for the ones before (newest.ts). The step
@@ -536,9 +536,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
                 <Answer key={row.key} turn={row.turn} at={row.at} />
               ) : row.kind === 'schedule' ? (
                 <ScheduleRunsItem key={row.key} row={row} />
-              ) : (
-                <Working key={row.key} run={run} />
-              ),
+              ) : null,
             )}
           </Arrivals>
         </ShowStamps>
@@ -582,11 +580,12 @@ function rowHeight(row: ShownRow, width: number): number {
   if (row.kind === 'said') return bubbleHeight(row.text, width)
   if (row.kind === 'answer') return (row.turn.reply ? textHeight(row.turn.reply, rowTextWidth(width) * 0.92) : 0) + (whyOf(row.turn) ? 20 : 0)
   if (row.kind === 'step') return stepHeight(row.step, width)
-  if (row.kind === 'thinking') return 24
   return 36
 }
-/** The thinking row is no step: the keyboard walks past it, as it has no `data-step`. */
-const canStand = (row: ShownRow) => row.kind !== 'thinking'
+/** Every row drawn is one the keyboard can stand on. */
+const canStand = () => true
+/** The rows the conversation draws. That the hobkin thinks is said by the line over its talk box (`WorkingLine`), not by a row. */
+const drawnRows = (rows: readonly ShownRow[]): readonly ShownRow[] => rows.filter((row) => row.kind !== 'thinking')
 /** The list's own gap and padding: `gap-3 pt-2 pb-3`. */
 const SPACING = { gap: 12, top: 8, bottom: 12 }
 
@@ -612,7 +611,7 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
   const schedules = useScheduleRuns({ kind: 'hobkin', id })
   const rows = useMemo(() => {
     const said = pageRows(turns, { sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
-    return withRuns(said, schedules, rowTime) as readonly ShownRow[]
+    return drawnRows(withRuns(said, schedules, rowTime) as readonly ShownRow[])
   }, [turns, sending, activity, older.steps, cwd, schedules, finished])
   const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate: rowHeight, walkable: canStand, spacing: SPACING })
   const { scroll } = list
@@ -649,8 +648,6 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
         <Answer turn={row.turn} at={row.at} />
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
-      ) : row.kind === 'thinking' ? (
-        <Working run={run} />
       ) : null,
     [run, job, live, timeOf],
   )
@@ -758,21 +755,16 @@ function Answer({ turn, at }: { turn: ShownTurn; at: number | null }) {
 }
 
 /**
- * Between steps of the turn in flight: its working line while the host sends the run's pulse, else that it thinks. hobkin
- * keeps none of its thinking. It is now, so its place in the times' column is empty. It waits a moment before it shows,
- * so a quick step after the last one does not flash it, and it goes at once.
+ * While the hobkin's turn is in flight: its working line while the host sends the run's pulse, else that it thinks. It
+ * stands just above the talk box for the whole turn, under what waits for that turn, so it never moves the conversation
+ * as steps come and go (the user, 2026-11-29: "thinking should be always above the input, steer needs to go over that").
  */
-function Working({ run }: { run: string | null }) {
-  const arrival = useArrival()
+function WorkingLine({ run }: { run: string | null }) {
   return (
-    <li data-arrive="late" className={cn('pl-2.5 text-[13px] text-muted-foreground', arrival)}>
-      <Stamped line="note">
-        <span className="flex items-center gap-2">
-          <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-          <Pulse run={run} fallback="Thinking" className="min-w-0 truncate" />
-        </span>
-      </Stamped>
-    </li>
+    <p role="status" className="flex min-w-0 items-center gap-2 pb-1.5 pl-4 text-[13px] text-muted-foreground">
+      <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+      <Pulse run={run} fallback="Thinking" className="min-w-0 truncate" />
+    </p>
   )
 }
 
@@ -919,6 +911,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">
       {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
       <QueuedRows rows={rows} className="pl-4" />
+      {working ? <WorkingLine run={hobkin?.run ?? null} /> : null}
       <form
         ref={box}
         className={cn(
