@@ -114,6 +114,8 @@ A durable hobkin's turn or a routine run runs in its own Pi process, and the age
 
 ## Proof
 
+Partial A3 formal checkpoint: [`TeamsReportIdentity.tla`](../tla/teams/TeamsReportIdentity.tla) and [`TeamsReportIdentity.cfg`](../tla/teams/TeamsReportIdentity.cfg). `Accept` and `Ignore` abstract the stored-report identity gate; `InitSafe` and `PreserveIdentity` cover the selected report category. Assumes one row and one candidate, with the session IDs and spawn-window comparison already evaluated; earliest-record selection, name reuse, membership and lifecycle matching are not modeled. The existing session identity fixture exercises the reader, not an executable model comparison. A2, A4, A6–A11 remain outside this proof; joint invariants with 010, 021, 034 and 038 and native geometry, focus, live heartbeat and read-cost evidence remain open.
+
 - ~~A1.~~ Retired with its acceptance.
 - A2. `hobkin/test/cli-teams-agents.test.mjs` › "without teams' files, or with broken ones, the rows stand on the run's own events"
 - A3. `hobkin/test/cli-teams-agents.test.mjs` › "teams' files count only for the session the run named, and a name alone never matches"
