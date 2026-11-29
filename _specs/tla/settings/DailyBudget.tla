@@ -1,5 +1,5 @@
 ---- MODULE DailyBudget ----
-EXTENDS Integers
+EXTENDS Integers, TLAPS
 \* models: ui/src/features/settings/rules.ts
 VARIABLE budget
 
@@ -24,10 +24,10 @@ Next == Step(-1) \/ Step(1) \/ (\E n \in 0..21 : Drag(n))
 InRange == budget \in 1..20
 
 THEOREM InitialSafety == Init => InRange
-BY DEF Init, InRange
+BY SMT DEF Init, InRange
 
 THEOREM StepSafety == InRange /\ Next => InRange'
 <1>1. ASSUME NEW n \in Int PROVE Clamp(n) \in 1..20
   BY SMT DEF Clamp
-<1>2. QED BY <1>1 DEF InRange, Next, Step, Drag
+<1>2. QED BY <1>1, SMT DEF InRange, Next, Step, Drag
 ====
