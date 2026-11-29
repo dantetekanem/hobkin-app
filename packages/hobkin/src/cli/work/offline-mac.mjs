@@ -13,7 +13,10 @@ const image = 'ghcr.io/cirruslabs/macos-tahoe-base@sha256:65c3133a633fda8753cf1f
 const tartHash = '5e079375399baeee828b053bc64fac0238a801cc0b5254344b4bc0c8a0626e69';
 const start = `import os,socket,sys
 nic,unused=socket.socketpair(socket.AF_UNIX,socket.SOCK_DGRAM)
+# Keep the inert peer open across exec: Tart rejects a disconnected descriptor.
+# Neither end is attached to a host interface or routed network.
 nic.set_inheritable(True)
+unused.set_inheritable(True)
 os.execv(sys.argv[1],[sys.argv[1],'run',sys.argv[2],'--net-fd',str(nic.fileno()),'--no-graphics','--no-audio','--no-clipboard','--no-usb-accessories','--dir','inputs:'+sys.argv[3]+':ro'])`;
 
 /** Runs on the owner, never in the candidate: it controls the guest lifetime, commands, and exit-code checks. */
