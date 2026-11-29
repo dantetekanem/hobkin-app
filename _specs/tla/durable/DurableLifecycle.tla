@@ -36,7 +36,12 @@ Safe == waiting \in Nat /\ working \in Nat /\ waiting + working <= Limit
 THEOREM InitialSafety == Limit \in Nat /\ Init => Safe
 BY SMT DEF Init, Safe
 THEOREM PreserveSafety == Safe /\ Next => Safe'
-<1>1. Safe /\ Next => waiting' \in Nat /\ working' \in Nat /\ waiting' + working' <= Limit
-    BY SMT DEF Safe, Next, StartEmpty, StartTurn, Say, Finish, EndWaiting, EndWorking, Restart
-<1> QED BY <1>1 DEF Safe
+<1>1. Safe /\ StartEmpty => Safe' BY SMT DEF Safe, StartEmpty
+<1>2. Safe /\ StartTurn => Safe' BY SMT DEF Safe, StartTurn
+<1>3. Safe /\ Say => Safe' BY SMT DEF Safe, Say
+<1>4. Safe /\ Finish => Safe' BY SMT DEF Safe, Finish
+<1>5. Safe /\ EndWaiting => Safe' BY SMT DEF Safe, EndWaiting
+<1>6. Safe /\ EndWorking => Safe' BY SMT DEF Safe, EndWorking
+<1>7. Safe /\ Restart => Safe' BY SMT DEF Safe, Restart
+<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7 DEF Next
 ====
