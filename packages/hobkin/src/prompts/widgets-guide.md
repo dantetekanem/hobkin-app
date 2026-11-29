@@ -4,7 +4,7 @@ Home is the first screen of the user's window. It draws the widgets on its board
 
 ## The commands
 
-- `hobkin widgets` prints the board as JSON: every widget, and for each command widget how it last ran (`last`: when, how long, its error, and what it shows).
+- `hobkin widgets` prints the board as JSON: every widget, and for each command widget how it last ran (`last`: when, how long, its error, and what it shows). `last` is null until the widget has run: the open app runs a new one within seconds, and `hobkin widgets refresh <id>` runs it at once.
 - `hobkin widgets try` runs the widget on standard input once and prints what Home would show, or why it failed. It changes nothing. `hobkin widgets try <id>` does the same for a widget on the board.
 - `hobkin widgets add` adds the widget on standard input, at the end. `--first`, `--before <id>` or `--after <id>` puts it elsewhere.
 - `hobkin widgets change <id>` changes the fields on standard input, such as `{"size": "half"}`. A field set to `null` goes back to its default.
@@ -25,7 +25,9 @@ A widget that is not right is refused with what is wrong, and the board stays as
 
 ## A widget
 
-Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `kind` and a `size`: `full`, `half` or `third` of Home's width. Two halves or three thirds fill a row. A narrow window draws every widget full width.
+Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `kind` and a `size`: `full`, `half` or `third` of Home's width. `third` is the smallest, so "small" means `third`, and "wide" means `full`.
+
+Widgets fill rows left to right. A row holds one full widget, two halves or three thirds. One that does not fit what is left of a row starts the next, and leaves the rest of its row empty: a third before a full widget, or a half beside a third, leaves a gap. Place and size widgets so their rows fill, and when one can't, say so to the user. A narrow window draws every widget full width.
 
 - hobkin's own sections: `stage` (hobkin, the card that matters most and the agents at work), `today`, `needs`, `yolo`, `problems`, `week` and `projects`. Each takes only `size`, and its id is its kind, such as `{"id": "week", "kind": "week", "size": "third"}`.
 - `clock`: the time and date. `zone` is a time zone such as `"America/Edmonton"`; without it, this Mac's. `title` names it, such as the city; without it, the zone's city. It ticks in the window, so it needs no command. Third by default.
@@ -34,7 +36,7 @@ Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `
 
 ## What a command prints
 
-A command runs with `bash -lc`, in hobkin's home, with `HOBKIN_HOME` set, while hobkin is open: when it is added or changed, then every `every`, and when the user presses Refresh. It has 30 seconds and 256 KiB of output. When it fails, Home shows its last line of errors, and what it showed last stays under it.
+A command runs with `bash -lc`, in hobkin's home, with `HOBKIN_HOME` set, while hobkin is open: when it is added or changed, then every `every`, and when the user presses Refresh. `node` and `hobkin` in it run on the Node hobkin itself runs on. It has 30 seconds and 256 KiB of output. When it fails, Home shows its last line of errors, and what it showed last stays under it.
 
 Print one of these, as one JSON object:
 
@@ -56,7 +58,7 @@ Every `hobkin` command reads the home the widget runs in. These print JSON:
 | Command | What it prints |
 | --- | --- |
 | `hobkin pending` | What waits on the user: `total`, and `groups` with each `label` and `count` |
-| `hobkin reports` | Every report: `id`, `title`, `at`, `short`, `outcome`, and `read` (`unread`, `read` or `caught-up`). It takes a few seconds, so run it every few minutes at most. |
+| `hobkin reports` | Every report: `id`, `title`, `at`, `short`, `outcome`, and `read`: `unread`; `read`, opened; or `caught-up`, not opened but covered by a catch-up report. It takes a few seconds, so run it every few minutes at most. |
 | `hobkin wins --days 7` | Work merged and decisions made each day: `today`, `streak`, and `days` with `day`, `merged`, `decided` and `good` |
 | `hobkin work status` | Work mode: `on`, `paused`, `running`, `queued`, `tokens` (`today`, `thisHour`) and `next` |
 | `hobkin work running`, `hobkin work queue`, `hobkin work attention` | The agents at work, the queue, and what is left for the user |
@@ -67,10 +69,10 @@ The home's files are there too: `routines/`, `reports/`, `work/`, `decisions.jso
 
 ## Recipes
 
-A clock for another city, beside the stage:
+A clock for another city, under the stage, with `hobkin widgets add --after stage`:
 
 ```json
-{"id": "clock-lisbon", "kind": "clock", "zone": "Europe/Lisbon", "title": "Lisbon"}
+{"id": "clock-tokyo", "kind": "clock", "zone": "Asia/Tokyo", "title": "Tokyo"}
 ```
 
 This Mac:
@@ -79,24 +81,26 @@ This Mac:
 {"id": "mac", "kind": "computer"}
 ```
 
-The weather, from Open-Meteo, which needs no key. Find the place first with `curl -s 'https://geocoding-api.open-meteo.com/v1/search?name=Lisbon&count=1'`, then put its latitude and longitude in `widgets/scripts/weather.sh`:
+The weather now, from Open-Meteo, which needs no key. Find the place first with `curl -s 'https://geocoding-api.open-meteo.com/v1/search?name=Tokyo&count=1'`, then put its latitude and longitude in `widgets/scripts/weather.sh`:
 
 ```sh
-curl -sf --max-time 10 'https://api.open-meteo.com/v1/forecast?latitude=38.72&longitude=-9.14&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto' |
-  jq -c '.current as $c | {view: "stat", value: "\($c.temperature_2m | round)°",
-    label: ($c.weather_code | if . == 0 then "Clear" elif . == 1 then "Mostly clear" elif . == 2 then "Partly cloudy" elif . == 3 then "Overcast" elif . <= 48 then "Fog" elif . <= 57 then "Drizzle" elif . <= 67 then "Rain" elif . <= 77 then "Snow" elif . <= 82 then "Showers" elif . <= 86 then "Snow showers" else "Thunderstorm" end),
-    detail: "Feels like \($c.apparent_temperature | round)° · \(.daily.temperature_2m_min[0] | round)° to \(.daily.temperature_2m_max[0] | round)°",
-    note: "Open-Meteo"}'
+curl -sf --max-time 10 'https://api.open-meteo.com/v1/forecast?latitude=35.69&longitude=139.69&current=temperature_2m,weather_code&timezone=auto' |
+  jq -c 'def deg: round | if . == 0 then 0 else . end;
+    .current | {view: "stat", value: "\(.temperature_2m | deg)°",
+    label: (.weather_code | if . == 0 then "Clear" elif . == 1 then "Mostly clear" elif . == 2 then "Partly cloudy" elif . == 3 then "Overcast" elif . <= 48 then "Fog" elif . <= 57 then "Drizzle" elif . <= 67 then "Rain" elif . <= 77 then "Snow" elif . <= 82 then "Showers" elif . <= 86 then "Snow showers" else "Thunderstorm" end),
+    note: "°C, from Open-Meteo"}'
 ```
 
 ```json
-{"id": "weather", "kind": "command", "title": "Lisbon", "size": "third", "every": "15m", "run": "bash widgets/scripts/weather.sh"}
+{"id": "weather", "kind": "command", "title": "Tokyo", "size": "third", "every": "15m", "run": "bash widgets/scripts/weather.sh"}
 ```
 
-Unread reports, as one number:
+`deg` keeps a value just under zero from showing as `-0°`. For °F, add `&temperature_unit=fahrenheit` and say °F in the note. Add more, such as `apparent_temperature` for "feels like" or the day's `temperature_2m_min` and `temperature_2m_max` with `&daily=temperature_2m_max,temperature_2m_min`, only when the user asks for it, and name what each number is.
+
+Unread reports, as one number with its words:
 
 ```json
-{"id": "unread", "kind": "command", "title": "Unread reports", "size": "third", "every": "5m", "run": "hobkin reports | jq '[.[] | select(.read == \"unread\")] | length'"}
+{"id": "unread", "kind": "command", "title": "Unread reports", "size": "third", "every": "5m", "run": "hobkin reports | jq -c '{view: \"stat\", value: ([.[] | select(.read == \"unread\")] | length), label: \"not opened yet\"}'"}
 ```
 
 What waits on the user:
@@ -111,10 +115,16 @@ Work merged each day this week:
 {"id": "merged", "kind": "command", "title": "Merged this week", "every": "1h", "run": "hobkin wins --days 7 | jq -c '{view: \"bars\", rows: [.days[] | {label: (.day | strptime(\"%Y-%m-%d\") | mktime | strftime(\"%a\")), value: .merged}]}'"}
 ```
 
+Links that never change, as a list the user clicks. The command only prints them, so once a day is plenty:
+
+```json
+{"id": "links", "kind": "command", "title": "Links", "every": "1d", "run": "echo '{\"view\": \"list\", \"rows\": [{\"title\": \"Wikipedia\", \"url\": \"https://www.wikipedia.org\"}, {\"title\": \"Hacker News\", \"url\": \"https://news.ycombinator.com\"}]}'"}
+```
+
 ## Good widgets
 
 - Show what the user asked for, and nothing else. One widget, one subject.
-- Try it until it shows what they want, then add it. After adding, `hobkin widgets` shows how it ran in the app.
+- Try it until it shows what they want, then add it. After adding a command widget, run `hobkin widgets refresh <id>` so Home shows it at once, and `hobkin widgets` says how it ran.
 - Run it as often as its numbers change, and no more: the weather every 15 minutes, a count every few minutes, a day's summary every hour.
 - A web request has `--max-time` and `-f`, so a slow or failed site fails the widget instead of hanging it.
 - Never put a key, a token or a password in the board or a script. Read one from the keychain, such as `security find-generic-password -s <name> -w`, after the user put it there.

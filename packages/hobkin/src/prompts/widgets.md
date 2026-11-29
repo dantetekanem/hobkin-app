@@ -7,7 +7,7 @@ Change Home only when the user asks: to add, change, move, resize or remove a wi
 1. Run `hobkin widgets guide` once, for the format, the views and the recipes.
 2. Run `hobkin widgets` to see the board and how each command widget last ran.
 3. Try a new widget with `hobkin widgets try`, the widget as JSON on standard input, until it prints what the user wants to see.
-4. Add it with `hobkin widgets add`, or change one with `hobkin widgets change <id>`. `move`, `remove` and `reset` do the rest.
+4. Add it with `hobkin widgets add`, or change one with `hobkin widgets change <id>`. `move`, `remove` and `reset` do the rest. Refresh a new command widget with `hobkin widgets refresh <id>`, so Home shows it at once.
 5. Say in a line what Home shows now.
 
 Never put a key, a token or a password in a widget: the board is a plain file. A widget that needs one reads it where the user keeps it, such as the keychain.

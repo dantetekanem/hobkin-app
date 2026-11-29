@@ -187,8 +187,11 @@ function ListItem({ row }: { row: ListRow }) {
 
 const toneText = (tone?: WidgetTone) => (tone ? TEXT[tone] : '')
 
-/** The view a command's output asked for. */
+const NOTHING = <p className="text-sm text-muted-foreground">Nothing here right now.</p>
+
+/** The view a command's output asked for. One with rows and none to show says so. */
 function View({ body }: { body: WidgetBody }) {
+  if ('rows' in body && !body.rows.length) return NOTHING
   switch (body.view) {
     case 'stat':
       return (
@@ -212,7 +215,6 @@ function View({ body }: { body: WidgetBody }) {
         </dl>
       )
     case 'list':
-      if (!body.rows.length) return <p className="text-sm text-muted-foreground">Nothing here right now.</p>
       return (
         <ul className="flex flex-col gap-0.5">
           {body.rows.map((row, at) => <li key={`${row.title}:${at}`}><ListItem row={row} /></li>)}
