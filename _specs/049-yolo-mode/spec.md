@@ -133,6 +133,8 @@ Every review hobkin runs on a finished change, on any project, scores it from 1 
 
 ## Proof
 
+Bounded default score-floor model: `_specs/tla/review/YoloScores.tla` and `_specs/tla/review/YoloScores.cfg` (A2 and A15, `Review`, `FloorSafety`, `EvidenceSafety`). The model assumes the default floors and valid scores, explores the adjacent values on either side of each floor, and does not model configurable floors, the general rate or merge eligibility. The shared boundaries with 032-change-review, 043-merges-and-deploys and 063-yolo-settings-and-grades still need joint proof; visual and live deployment evidence remains separate.
+
 - A1. `hobkin/test/cli-work-classified.test.mjs` › "a review's scores are kept only when they are whole, evidenced and pinned to a commit" and › "only the item's review run records scores"
 - A2. `hobkin/test/cli-work-classified.test.mjs` › "the general rate is the average cut to one decimal, and a floor holds a change whatever its average"
 - A3. `hobkin/test/cli-work-classified.test.mjs` › "a finished row carries its scores and says when they are for an older commit"; `host/test/work-yolo.test.ts` › "a finished change's card says its kind, rate and scores"
