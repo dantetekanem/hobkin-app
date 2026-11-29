@@ -34,6 +34,15 @@ test('the pet is kept with the window settings, and settings saved before it loa
     assert.equal(useSettings.getState().movement, 'still', 'the saved settings loaded')
     assert.equal(useSettings.getState().pet, 'ears', 'a save from before the pets has none, so Ears')
 
+    // PetChoice.tla Select and Reload: each stored choice is observed unchanged.
+    for (const choice of PET_CHOICES) {
+      useSettings.getState().setPet(choice)
+      const saved = JSON.parse(values.get('hobkin-client-settings')!).state.pet
+      assert.equal(saved, choice)
+      await useSettings.persist.rehydrate()
+      assert.equal(petOr(useSettings.getState().pet), choice)
+    }
+
     useSettings.getState().setPet('antenna')
     assert.equal(useSettings.getState().pet, 'antenna')
     assert.equal(JSON.parse(values.get('hobkin-client-settings')!).state.pet, 'antenna', 'kept across reloads')
@@ -50,6 +59,12 @@ test('the pet is kept with the window settings, and settings saved before it loa
   } finally {
     Reflect.deleteProperty(globalThis, 'window')
   }
+})
+
+test('PetChoice model observations reject an incompatible No Pet drawing', () => {
+  const check = (drawing: string) => assert.equal(drawing, 'dot')
+  check(drawingOf({ choice: 'none', tint: 'red' }))
+  assert.throws(() => check('pet'), { name: 'AssertionError' })
 })
 
 test('No Pet is a fifth choice after the four, stored as none', () => {
