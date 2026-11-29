@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { WorkState } from '#shared/protocol/work.ts'
+import { hostReviews, reviewHandlers } from '../src/review/seat.ts'
 import type { ReviewLanding } from '#shared/review/status.ts'
 import { mergePlan } from '../src/review/landing.ts'
 import { Reviews, type ChangeCard } from '../src/review/reviews.ts'
@@ -146,6 +148,44 @@ test('a branch that moved since its review is merged where it is now, and the pr
   assert.deepEqual(twice.actions, [])
 })
 
+test('refresh and merge preview follow the open PR even when a failed merge pinned the old local branch', async (t) => {
+  const { repo, git, reviewed, addToBranch } = project(t)
+  const published = addToBranch('Publish a fix')
+  git('branch', '-f', BRANCH, reviewed)
+  git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  const data = temporaryDirectory(t)
+  const pr = 'https://github.com/acme/shop/pull/9'
+  const change = { slug: 'shop', item: 'f07742', project: 'shop', title: 'Round the total', branch: BRANCH, head: reviewed, pr }
+  mkdirSync(join(data, 'work/shop'), { recursive: true })
+  writeFileSync(join(data, 'work/projects.jsonl'), JSON.stringify({ slug: 'shop', path: repo }) + '\n')
+  writeFileSync(join(data, 'work/shop/items.jsonl'), JSON.stringify({ id: change.item, state: 'pr', branch: BRANCH, pr }) + '\n')
+  let remote = reviewed
+  const reviews = hostReviews({
+    root: data, live: false, data: () => data,
+    work: () => ({ finished: [{ changes: [change] }] }) as unknown as WorkState,
+    gh: async () => ({ kind: 'done', stdout: JSON.stringify({ state: 'open', head: { sha: remote } }) }),
+    app: () => ({ workAction: async () => { throw Error('A preview must not merge') } }),
+    runtime: async () => undefined,
+  })
+  t.after(() => reviews.close())
+  reviews.prepare(ID)
+  await reviews.settled(ID)
+  reviews.skipForMerge(ID, reviewed)
+  const refresh = () => reviewHandlers(reviews)['review.prepare']!({ id: ID, refresh: true })
+  await assert.rejects(async () => refresh(), new RegExp(`merge was requested at ${reviewed.slice(0, 7)}`))
+  remote = published
+  const preview = await reviews.preview(ID, 'approve-merge', '', reviewed)
+  assert.match(preview.lines[0]!, new RegExp(published.slice(0, 7)))
+  await refresh()
+  await reviews.settled(ID)
+  assert.equal(reviews.get(ID).review.change.head, published)
+  assert.equal(git('rev-parse', BRANCH), reviewed)
+  remote = reviewed
+  await reviews.lookAgain(ID, () => Date.now() + 65_000)
+  const open = reviews.get(ID)
+  assert.deepEqual([open.review.change.head, open.status.head, open.status.stale], [published, reviewed, true])
+})
+
 test('a merged change is a state: its status says where it landed, and any verdict on it answers so, with nothing done', async (t) => {
   const { reviews, actions, land } = await seat(t)
   land({ state: 'merged', sha: 'a1b2c3d4e5f6a7b8c9d0', at: '2026-11-12T21:13:00.000Z', into: 'main', message: 'Merged into main at a1b2c3d.' })
@@ -192,7 +232,6 @@ test('the host reads where a change landed from hobkin’s own records: merged w
     { id: 'a11111', title: 'Floor the total', state: 'branch', branch: 'hobkin/a11111-floor', mergeWhenFresh: { at: '2026-11-12T20:51:00.000Z' } },
     { id: 'b22222', title: 'Waits', state: 'branch', branch: 'hobkin/b22222-waits' },
   ])
-  const { hostReviews } = await import('../src/review/seat.ts')
   const reviews = hostReviews({ root: temporaryDirectory(t), live: false, data: () => data, work: () => null, app: () => ({ workAction: async () => ({}) }), runtime: async () => undefined })
   t.after(() => reviews.close())
 

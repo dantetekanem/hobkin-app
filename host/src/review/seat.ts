@@ -321,6 +321,40 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   }
   // The review at each change's commit stays whole, and one in use is left; `reviews` is made below, before any run.
   if (seat.live) keepCleaning(seat, closed, { headOf: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null), readRecently: (target) => reviews.inUse(target, READ_KEPT_MS) })
+  const localChange = changeSource({
+    find, repoOf, baseOf: defaultBranch,
+    recorded: (target) => store.latest(target)?.review.change.base ?? null,
+    ...(seat.live ? { vicinity: (repo: string, base: string, head: string) => scanVicinity({ repo, base, head }) } : {}),
+  })
+  const pull = seat.gh
+    ? pullSource({
+        gh: seat.gh,
+        // A pull request on a code host the home names is read through that host, and checked out only where it allows.
+        apiOf: hosts.apiOf,
+        canCheckOut: hosts.checksOut,
+        whoIsMe: hosts.whoIsMe,
+        ...(checkout ? { checkout } : {}),
+        // The call-graph scan runs only where reviews are real, never for the scripted host.
+        ...(assessments ? { vicinity: pullVicinity(assessments) } : {}),
+      })
+    : sampleReviewSource()
+  // A published change merges on its host. The local branch can still point at a previous version.
+  const changeHead = async (target: ReviewTarget) => {
+    const change = target.kind === 'change' ? find(target.slug, target.item) : null
+    if (!change?.pr) return localChange.head(target)
+    const linked = targetOfReviewId(change.pr)
+    if (!checkout || linked?.kind !== 'pull') throw new Unavailable(`Cannot verify the head of ${change.pr}.`)
+    const head = await pull.head(linked)
+    if (!head || !/^[0-9a-f]{40}$/.test(head)) throw new Unavailable(`No open pull request head was found at ${change.pr}.`)
+    const repo = repoOf(change.slug)
+    if (!repo) throw new Unavailable(`No repository folder for ${change.slug}.`)
+    const available = await gitIn(repo, 'cat-file', '-e', `${head}^{commit}`).then(() => true, () => false)
+    if (!available) {
+      if (!hosts.checksOut(linked)) throw new Unavailable(`Commit ${head.slice(0, 7)} is missing and checkout is disabled.`)
+      await checkout.repoFor(linked, head)
+    }
+    return head
+  }
   const reviews: Reviews = new Reviews({
     explicitMerge,
     ...(assessments ? { assessments } : {}),
@@ -344,10 +378,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     merging: async (target, { reviewed, current, pr }) => {
       const repo = repoOf(target.slug)
       if (!repo) throw new Error(`hobkin knows no folder for the project ${target.slug}.`)
-      // Where the branch is now is asked of git, as hobkin's own merge asks it. What hobkin last published of the
-      // change can be a commit behind, as right after an agent reworked it, and a yes pinned to that is refused.
-      const branch = find(target.slug, target.item)?.branch
-      const tip = branch ? await gitIn(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).then((sha) => sha.trim() || null, () => null) : null
+      const tip = await changeHead(target)
       return mergePlan({ repo, into: await intoOf(repo), reviewed, current: tip ?? current, pr })
     },
     onReady: ({ target, review, at }) => void tell?.({ id: reviewIdOf(target), kind: target.kind, title: review.change.title, project: review.change.project, head: review.change.head, at }),
@@ -359,32 +390,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         }
       : {}),
     store,
-    sources: {
-      change: changeSource({
-        find: (slug, item) => {
-          const change = find(slug, item)
-          return change && { project: change.project, title: change.title, branch: change.branch, head: change.head, ...(change.stack ? { stack: { base: change.stack.base } } : {}) }
-        },
-        repoOf,
-        baseOf: defaultBranch,
-        // A change merged already is reviewed over its own range, as its last review read it.
-        recorded: (target) => store.latest(target)?.review.change.base ?? null,
-        // The call-graph scan runs only where reviews are real, never for the scripted host.
-        ...(seat.live ? { vicinity: (repo: string, base: string, head: string) => scanVicinity({ repo, base, head }) } : {}),
-      }),
-      pull: seat.gh
-        ? pullSource({
-            gh: seat.gh,
-            // A pull request on a code host the home names is read through that host, and checked out only where it allows.
-            apiOf: hosts.apiOf,
-            canCheckOut: hosts.checksOut,
-            whoIsMe: hosts.whoIsMe,
-            ...(checkout ? { checkout } : {}),
-            // The call-graph scan runs only where reviews are real, never for the scripted host.
-            ...(assessments ? { vicinity: pullVicinity(assessments) } : {}),
-          })
-        : sampleReviewSource(),
-    },
+    sources: { change: { ...localChange, head: changeHead }, pull },
     work: seat.app,
     // A finished change's commit is on its card already. A pull request's is asked of GitHub when its review is open.
     head: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null),
@@ -701,7 +707,9 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
   return {
     // Asked for by the window or by hobkin, as against what the background prepares by itself. The code look asks for the
     // graph alone, with changeReview: false (spec 071).
-    'review.prepare': ({ id, refresh, changeReview }) => reviews.prepare(id, { refresh, changeReview, asked: true, ...(from === 'hobkin' ? { byAgent: true } : {}) }),
+    'review.prepare': ({ id, refresh, changeReview }) => refresh && from === 'window'
+      ? reviews.refresh(id, changeReview)
+      : reviews.prepare(id, { refresh, changeReview, asked: true, ...(from === 'hobkin' ? { byAgent: true } : {}) }),
     'review.list': () => reviews.list(),
     'review.codeHosts': () => ({ hosts: reviews.codeHosts() }),
     'review.people': ({ id }) => reviews.people(id),
