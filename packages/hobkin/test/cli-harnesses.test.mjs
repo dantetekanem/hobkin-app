@@ -224,6 +224,24 @@ const metricMessage = (timestamp, extra = {}) => ({ role: 'assistant', provider:
   stopReason: 'stop', content: [{ type: 'text', text: 'PRIVATE answer' }], durationMs: 12,
   usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 2, cost: { total: 0.1 } }, ...extra });
 
+for (const actsOnRetry of [true, false]) {
+  test(`a text-only Work item gets one more turn: ${actsOnRetry ? 'worker acts' : 'worker still does nothing'}`, { timeout: 3000 }, async t => {
+    const program = rpc(`
+      const retry = (globalThis.prompts = (globalThis.prompts ?? 0) + 1) > 1;
+      if (retry && ${actsOnRetry}) send({ type: 'tool_execution_end', toolName: 'bash', result: {} });
+      send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Useful: report' }] } });
+      send({ type: 'agent_settled' });
+    `);
+    let turns = 0;
+    const result = await runHarness({ ...request(t), purpose: 'work-do' }, {
+      spawnProcess: fake(program), onEvent: event => { if (event.type === 'agent_settled') turns++; },
+    });
+    assert.equal(turns, 2);
+    assert.equal(result.status, actsOnRetry ? 'completed' : 'failed');
+    if (!actsOnRetry) assert.match(result.error, /without executing a tool/);
+  });
+}
+
 test('background telemetry captures native session and deduplicates multiple responses without changing cumulative billing', { timeout: 3000 }, async t => {
   const one = metricMessage(1), two = metricMessage(2);
   const events = [
@@ -231,6 +249,7 @@ test('background telemetry captures native session and deduplicates multiple res
     { type: 'message_update', usage: one.usage, assistantMessageEvent: { type: 'text_delta', delta: 'PRIVATE delta' } },
     { type: 'message_end', message: one }, { type: 'message_end', message: structuredClone(one) },
     { type: 'turn_end', message: one }, { type: 'agent_end', messages: [one] },
+    { type: 'tool_execution_end', toolName: 'bash', result: {} },
     { type: 'message_start', message: two }, { type: 'message_end', message: two },
     { type: 'agent_settled' },
   ];

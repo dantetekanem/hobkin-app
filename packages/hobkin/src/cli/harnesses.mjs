@@ -547,6 +547,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   let takesMessages = false, joining = false;
   // While the user's message interrupts the turn under way (`interruptWith`).
   let interrupting = false;
+  // A code Work item may recover once, in this session, if its first report came without any tool execution.
+  let executedTool = false;
+  let retriedUnstartedWork = false;
   // A run that can wait (053-run-waits): what the turn asked with `hobkin_wait`, the tools its last reply called, and
   // whether it was told once that Pi's own waits cannot wake it here. Only a run given the tool is told to use it.
   let waitAsked, calledLast = new Set(), toldPiWait = false;
@@ -603,7 +606,13 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const facts = assistant?.stopReason === 'stop' ? await ownedScope?.join() : undefined;
       request.signal?.throwIfAborted();
       if (facts) { assistant = undefined; joining = false; await child.request('prompt', { message: facts }); }
-      else if (livesOn()) { idle = true; onIdle(result.text); }
+      else if (workPromptOf(request) === 'work-do' && assistant?.stopReason === 'stop' && !executedTool) {
+        if (retriedUnstartedWork) throw Error(`Work item ended twice without executing a tool. ${result.text}`);
+        retriedUnstartedWork = true;
+        assistant = undefined;
+        joining = false;
+        await child.request('prompt', { message: prompt('work-unstarted') });
+      } else if (livesOn()) { idle = true; onIdle(result.text); }
       else { takesMessages = false; settled.resolve(); }
     } catch (error) { settled.reject(error); }
     finally { joining = false; }
@@ -652,6 +661,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       calledLast = new Set(toolCallNames(assistant));
     }
     if (record.type === 'tool_execution_end') {
+      executedTool = true;
       for (const agent of agentsStarted(record)) agents.add(agent);
       // A code mode script's own calls count too, since Pi's waits can be called from inside one.
       for (const name of [record.toolName, ...(record.result?.details?.calls ?? []).map(call => call?.name)]) {
