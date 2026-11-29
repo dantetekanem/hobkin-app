@@ -250,6 +250,8 @@ Every agent hobkin starts works from hobkin's own development system, not the us
 
 ## Proof
 
+Partial formal coverage for A20: [_specs/tla/review/DevReviewAnswer.tla](../tla/review/DevReviewAnswer.tla) and [configuration](../tla/review/DevReviewAnswer.cfg). `Legacy` and `Explicit` model receipt of a ready summary; `AnswerLaw` checks its deploy answer. The bounded comparison in `ui/test/work-review-badge.test.ts` checks all nine summary shapes and detects an incompatible legacy answer. It assumes the card has already selected its current summary (the adjacent [032 review spec](../032-change-review/spec.md) and `FinishedChangeReview` model cover commit selection separately). No joint proof yet. Visual rendering, level wording and stale state remain unproved. A18 differs in the checkout: `patterns.mjs` still checks safe A rather than the specified Change Review shape. A9–A11 and A21 have no `texts.mjs` implementation at this revision. Other criteria remain open.
+
 - A1. `hobkin/test/cli-texts-runs.test.mjs` › "each kind's run has hobkin's AGENTS.md and lists its skills, and a Work do run has the coding text in full"
 - A2. `host/test/claude-code-harness.test.ts` › "a Claude run loads no setting source, keeps auto memory off, and is told hobkin's texts with the project's own beneath them"; check: in the live runs (S12), the Claude run's system prompt holds no line of the user's `~/.claude/CLAUDE.md`.
 - ~~A3. `hobkin/test/cli-owned-lifecycle.test.mjs` › "a Work helper gets its own brief and a role no wider than its parent's, one writer runs at a time, and the lead can spawn again"; `hobkin/test/cli-texts-runs.test.mjs` › "discover and look runs are offered no owned_agent"~~ Retired on 2026-11-15 with A3.

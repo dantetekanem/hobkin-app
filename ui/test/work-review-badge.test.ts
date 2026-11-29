@@ -48,6 +48,24 @@ test('a critical finding is marked, and only a review that says risky holds the 
   for (const status of notHigh) assert.equal(saysHigh(status), false, status?.state ?? 'none')
 })
 
+test('DevReviewAnswer compares each bounded summary to the card answer', () => {
+  const levels = ['safe', 'mid', 'high'] as const
+  const answers = [undefined, 'safe', 'risky'] as const
+  const expected = [ ['safe', 'safe', 'risky'], ['safe', 'safe', 'risky'], ['risky', 'safe', 'risky'] ]
+  for (const [i, level] of levels.entries()) {
+    for (const [j, deploy] of answers.entries()) {
+      const status = ready({ level, deploy })
+      const risky = expected[i][j] === 'risky'
+      assert.equal(saysHigh(status), risky)
+      assert.equal(reviewBadge(status).label, risky ? 'Risky to deploy' : 'Safe to deploy')
+    }
+  }
+})
+
+test('DevReviewAnswer rejects an incompatible legacy high result', () => {
+  assert.throws(() => assert.equal(saysHigh(ready({ level: 'high' })), false), { name: 'AssertionError' })
+})
+
 test('a review under way says how far along it is, with what it is doing as its title, and one waiting says it is queued', () => {
   const now = 'map-proof: finding how this repository runs its tests'
   assert.deepEqual(reviewBadge({ state: 'running', head: HEAD, percent: 40.4, now }), { label: 'Reviewing · 40%', tone: 'quiet', critical: false, title: now })
