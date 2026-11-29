@@ -1131,7 +1131,7 @@ test('a PR merged on the remote keeps its merge commit and what the survey knew 
   const h = workspace(t);
   branched(h.checkout, 'hobkin/7-fix', 'feature.txt', 'feature\n');
   const item = finished(h, 'hobkin/7-fix', { state: 'pr', pr: 'https://example.com/pull/7' });
-  const opened = pull(7, { additions: 12, deletions: 3, changedFiles: 2 });
+  const opened = pull(7, { additions: 12, deletions: 3, changedFiles: 2, headRefOid: tipOf(h, 'hobkin/7-fix') });
   await surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([opened]), reviews: h.reviews });
 
   const merged = { ...opened, state: 'MERGED', mergedAt: '2026-06-02T00:00:00Z', mergeCommit: { oid: 'abc123' } };
