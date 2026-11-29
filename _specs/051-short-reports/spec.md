@@ -76,6 +76,12 @@ Settings has a Short reports switch, off until the user turns it on. While it is
 - A7. `ui/test/reports-short.test.ts` › "a report's short version reaches the reader, and one without reads as before"; check: a still render of the reader with the full report collapsed and open, the control in the same place.
 - A8. `host/test/short-reports.test.ts` › "the switch is read and saved through hobkin's own functions"
 
+### Bounded formal checkpoint (A5)
+
+- Model: [`ShortReportDeletion.tla`](../tla/reports/ShortReportDeletion.tla) and [`ShortReportDeletion.cfg`](../tla/reports/ShortReportDeletion.cfg). Ask, Accept, Discard and Delete model a single eligible report. InitiallySafe and Preserved establish the shared deletion invariant with [012-reports-actions](../012-reports-actions/spec.md): once deleted, no stored short version remains, including after a late answer. This assumes successful synchronous filesystem operations in a single process, no ID reuse and an initially absent short version. Cross-process deletion and inventory filtering are not covered.
+- `packages/hobkin/test/cli-short-reports.test.mjs`: deletion while a short answer is pending preserves the model invariant; the model rejects a late answer resurrecting a deleted summary. Existing deletion test covers deletion after saving.
+- Partial coverage only: A1–A4 admission, model selection, answer validation and queue serialization need expanded models, including [017-model-tiers](../017-model-tiers/spec.md); A6 needs the settings transaction boundary with [020-settings](../020-settings/spec.md); A7–A8 need reader/wire models. Fact fidelity beyond fixed tokens, actual fast-tier output, reading time and stable native layout need empirical evidence. The runtime carries existing summaries while disabled and does not reread the switch during drain, so full A1 conformance is uncertain.
+
 ## Steps
 
 - [x] S1 (A1, A2, A3, A4, A5). Runtime: the switch, the prompt, the `short-report` purpose, making and checking the short version, the background queue, `short` in the snapshot, and the delete. Files: new `hobkin/src/cli/short-reports.mjs`, new `hobkin/src/prompts/short-report.md`, `hobkin/src/cli/harnesses.mjs`, `hobkin/src/cli/reports.mjs`, `hobkin/src/cli/application.mjs`. Built in hobkin 607d884.
