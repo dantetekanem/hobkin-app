@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.8 — 2026-11-29
+
+- Command+N can start **Autoresearch**: give it a goal and a tier, and it runs [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop in that folder, trying an idea, measuring it, keeping what helps and reverting what doesn't. Its page shows the loop's dashboard and each experiment as pi-autoresearch draws them in Pi. The setup installs pi-autoresearch 2.0.0.
+- A durable hobkin's message can be one of Pi's extension commands, such as `/autoresearch help`, and an extension that stops its own run no longer marks the turn as cut off.
+- Backups include your goals, and a backup's check keeps files with accented names.
+- Home's widget recipes fill their rows, show only what you asked for, and never print -0°.
+
 ## 0.2.7 — 2026-11-28
 
 - Ask hobkin to add a clock, Mac usage stats or the output of a command to your Home board.
