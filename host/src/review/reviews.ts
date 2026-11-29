@@ -1036,6 +1036,20 @@ export class Reviews {
     this.options.onChange?.()
   }
 
+  /** Refresh checks the actual head before applying a previous merge order or the unchanged-review prompt. */
+  async refresh(id: string, changeReview = true): Promise<ReviewStatus> {
+    const target = this.target(id)
+    if (this.closedOn(target)) throw new Unavailable(closedWords(target))
+    const head = await this.options.sources[target.kind].head(target)
+    if (!head) throw new Unavailable('The current commit could not be verified. Nothing was rebuilt.')
+    if (this.mergeOrdered(target, head)) {
+      const failed = this.status(id).mergeAsked
+      const why = failed?.state === 'failed' ? ` The merge failed: ${failed.why}` : ''
+      throw new Unavailable(`Review skipped: a merge was requested at ${head.slice(0, 7)}.${why}`)
+    }
+    return this.prepare(id, { head, refresh: true, asked: true, changeReview })
+  }
+
   /**
    * Prepares a review in the background, and answers at once with how it stands. A review already prepared for the
    * change's commit is used without a run, and one already under way is joined. A ready review stays ready, and opens,
@@ -1055,7 +1069,9 @@ export class Reviews {
       if (waits) return { ...now, turn: waits }
     }
     // Review again with nothing changed costs a whole review: the first ask says so, a second one soon after builds it.
-    if (refresh && asked && this.nothingChangedSince(target, now)) {
+    const shown = this.opened.get(id)?.review.change.head ?? now.head
+    const sameHead = head == null || (head === shown && head === now.head)
+    if (refresh && asked && sameHead && this.nothingChangedSince(target, now)) {
       const last = this.againAt.get(id)
       if (last == null || this.now() - last > AGAIN_WITHIN_MS) {
         this.againAt.set(id, this.now())
@@ -1072,6 +1088,7 @@ export class Reviews {
     // An ask for the change review joins a graph that waits or is drawn alone, and has its change review start after it.
     const waiting = this.queue.find((job) => reviewIdOf(job.target) === id)
     if (waiting) {
+      if (refresh && head) waiting.head = head
       waiting.refresh ||= refresh
       waiting.changeReview ||= changeReview
       return this.status(id)
