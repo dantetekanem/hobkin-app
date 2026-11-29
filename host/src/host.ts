@@ -336,7 +336,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // What hobkin's own agent asks of the reviews takes its turn in a repository's line and counts toward the day's
   // number, as the background does: only the window's ask is the user's (`058-review-turns-and-ratings`).
   const client = createClientTool({
-    run: (name, args) => runCommand({ ...handlers, ...reviewHandlers(reviews, 'hobkin'), ...integrationHost?.handlers() }, name, args, integrationHost?.hooks('hobkin')),
+    run: (name, args) => runCommand({ ...handlers, ...reviewHandlers(reviews, 'hobkin'), ...integrationHost?.handlers() }, name, args, integrationHost?.hooks('hobkin'), log),
   })
 
   // Load optional styling before any owner startup; canonical data comes from root admission.
@@ -1002,7 +1002,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return socket.close(CLOSE.badMessage, 'Not JSON')
     }
     if (message?.type === 'command' && typeof message.id === 'string' && typeof message.name === 'string') {
-      send(socket, { type: 'result', id: message.id, ...(await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, loadedIntegrations.hooks('window'))) })
+      send(socket, { type: 'result', id: message.id, ...(await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, loadedIntegrations.hooks('window'), log)) })
     } else if (message?.type === 'presence') {
       const back = message.focused === true && !user.focused
       Object.assign(user, { focused: message.focused === true, typing: message.typing === true })

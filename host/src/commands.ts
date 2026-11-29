@@ -28,28 +28,46 @@ const failed = (code: CommandFailure, message: string): CommandOutcome => ({ ok:
  * Runs one command by name. The arguments are checked against the command's schema first, so a handler is
  * never called with anything else, and hobkin never sees a request the registry does not describe.
  */
-export async function runCommand(handlers: HandlerSet, name: string, args: unknown, hooks?: CommandHooks): Promise<CommandOutcome> {
+export async function runCommand(handlers: HandlerSet, name: string, args: unknown, hooks?: CommandHooks, log?: (line: string) => void): Promise<CommandOutcome> {
   // A command that takes nothing may come with no arguments at all.
   const given = args ?? {}
   const check = checkArguments(name, given)
   if (!check.ok) return failed(check.code, check.message)
-  if (!hooks) return perform(handlers, name, given)
+  if (!hooks) return perform(handlers, name, given, log)
 
   const call = { name, args: given, from: hooks.from }
   const refusal = await hooks.before(call)
-  const outcome = refusal === null ? await perform(handlers, name, given) : failed('unavailable', refusal)
+  const outcome = refusal === null ? await perform(handlers, name, given, log) : failed('unavailable', refusal)
   hooks.after({ ...call, outcome })
   return outcome
 }
 
-async function perform(handlers: HandlerSet, name: string, given: unknown): Promise<CommandOutcome> {
+async function perform(handlers: HandlerSet, name: string, given: unknown, log?: (line: string) => void): Promise<CommandOutcome> {
   const handler = handlers[name] as ((args: unknown) => unknown) | undefined
   if (commandDefinition(name)?.runs !== 'host' || !handler) return failed('unavailable', `${name} does not run in the host.`)
 
+  const startedAt = log ? performance.now() : 0
+  let result: CommandOutcome
   try {
-    return { ok: true, value: await handler(given) }
+    result = { ok: true, value: await handler(given) }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return failed(error instanceof Unavailable ? 'unavailable' : 'failed', message)
+    result = failed(error instanceof Unavailable ? 'unavailable' : 'failed', message)
   }
+
+  if (log) {
+    try {
+      // No request data or error text belongs in the diagnostic record.
+      log(JSON.stringify({
+        event: 'host.command',
+        at: new Date().toISOString(),
+        command: name,
+        durationMs: performance.now() - startedAt,
+        outcome: result.ok ? 'ok' : result.error.code,
+      }))
+    } catch {
+      // Losing a diagnostic must not change the command's result.
+    }
+  }
+  return result
 }
