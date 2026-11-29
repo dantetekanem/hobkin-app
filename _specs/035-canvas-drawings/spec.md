@@ -74,6 +74,8 @@ The canvas becomes something a hobkin draws on as well as a window onto a site. 
 
 ## Proof
 
+Formal store model: [CanvasDrawings.tla](../tla/canvas/CanvasDrawings.tla) and [CanvasDrawings.cfg](../tla/canvas/CanvasDrawings.cfg). A1/A2 map to Draw, Show, Close and Reject; InitSafe, StepSafe and DrawIsolation cover display consistency and draw ownership. The model assumes serialized successful writes, validated inputs and bounded revisions. It abstracts file contents, titles and keys. Joint invariants with 030-canvas-panel, 034-durable-hobkins and 040-canvas-board remain to be modeled. A3–A7, A10 and A11 have implementation checks below but are not formally proved here; live timing and Save presentation require separate empirical evidence.
+
 - A1. `hobkin/test/cli-canvas.test.mjs` › "a drawing opens the canvas, replaces the last one and stays within its size"
 - A2. `hobkin/test/cli-canvas.test.mjs` › "a page opens, only http and https, and each hobkin has its own canvas"
 - A3. `hobkin/test/cli-canvas.test.mjs` › "read gives the drawing's path and save never replaces a file"
