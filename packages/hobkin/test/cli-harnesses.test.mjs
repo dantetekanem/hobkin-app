@@ -682,6 +682,8 @@ test('a work run keeps normal Pi permissions, tools and both sets of directions'
     ]);
     const calls = [];
     const result = await runHarness({ ...input, launcher, extensions: ['/fixture/teams.ts'] }, { spawnProcess: fake(rpc(`
+      send({ type: 'tool_execution_start', toolCallId: 'read-1', toolName: 'read', args: { path: 'README.md' } });
+      send({ type: 'tool_execution_end', toolCallId: 'read-1', toolName: 'read', result: { content: [{ type: 'text', text: 'Project directions' }] }, isError: false });
       send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Useful: Done.' }] } });
       send({ type: 'agent_settled' });
     `), calls) });
@@ -696,6 +698,8 @@ test('a work run keeps normal Pi permissions, tools and both sets of directions'
 
 test('a work run accepts the level Pi clamps to, because the top level differs by model', async t => {
   const finish = `
+    send({ type: 'tool_execution_start', toolCallId: 'read-1', toolName: 'read', args: { path: 'README.md' } });
+    send({ type: 'tool_execution_end', toolCallId: 'read-1', toolName: 'read', result: { content: [{ type: 'text', text: 'Project directions' }] }, isError: false });
     send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Useful: Done.' }], usage: { cost: { total: 0 } } } });
     send({ type: 'agent_end', messages: [] });
     send({ type: 'agent_settled' });
