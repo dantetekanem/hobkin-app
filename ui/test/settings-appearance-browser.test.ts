@@ -64,7 +64,8 @@ test('custom requests go to main hobkin through the chat and preserve drafts; ho
       const { DARK_PALETTE } = await import('/src/features/settings/rules.ts');
       document.documentElement.dataset.motion = 'still'; useSettings.getState().setMovement('still');
       const checks = []; const check = (ok, name) => { if (!ok) throw Error(name); checks.push(name) };
-      const calls = []; globalThis.__hobkinHost.connection.command = (name, args) => new Promise((resolve, reject) => calls.push({ name, args, resolve, reject }));
+      // Only what the chat sends is kept to answer. What the window reads once the link opens, such as the version, waits unanswered.
+      const calls = []; globalThis.__hobkinHost.connection.command = (name, args) => new Promise((resolve, reject) => { if (name === 'conversation.send') calls.push({ name, args, resolve, reject }) });
       useChat.getState().change({ type: 'typed', text: 'My unfinished draft' });
       const original = useChat.getState().draft;
       hostStore.setState({ link: 'open', home: '/fake/browser-theme' });

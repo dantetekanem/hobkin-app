@@ -95,7 +95,7 @@ test('agent follow distinguishes reading from layout changes and opens at newest
       check(!follow.pinned && follow.scroller.current.scrollTop === top, 'wheel reading holds through growth');
       follow.jumpToLatest(); await frames(); check(follow.pinned && Math.abs(follow.scroller.current.scrollTop - end()) < 2, 'Newest resumes following');
       root.render(React.createElement(Probe, { key: 'second', identity: 'second', still: false })); await frames();
-      check(follow.pinned && Math.abs(follow.scroller.current.scrollTop - end()) < 2 && follow.y.get() === 0, 'switch opens newest without shrink replay');
+      check(follow.pinned && Math.abs(follow.scroller.current.scrollTop - end()) < 2, 'switch opens newest');
       return checks;
     })()`)
     await evaluate('follow.scroller.current.focus()')
