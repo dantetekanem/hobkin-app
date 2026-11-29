@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { checkTimes, checkWindow, timesText, type TimesEdit, type WindowEdit } from './edit.ts'
+import { AnnualEvents } from './AnnualEvents.tsx'
 import { Elapsed } from './Lists.tsx'
 import { OutcomeChip, RoutineHood, StateChip } from './parts.tsx'
 import { Prose } from './Prose.tsx'
@@ -128,7 +129,8 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
           <div className="grid gap-3 @min-[900px]:grid-cols-2">
             <Section title="When it runs">
               <NextRuns facts={facts} now={now} zone={zone} />
-              <TimeForm key={routine.id} routine={routine} now={now} onSave={(edit) => onChangeTimes(routine.id, edit)} />
+              {routine.cadence === 'annual' ? <AnnualEvents key={routine.id} routine={routine} /> :
+                <TimeForm key={routine.id} routine={routine} now={now} onSave={(edit) => onChangeTimes(routine.id, edit)} />}
               <Fields routine={routine} now={now} />
             </Section>
 
@@ -325,6 +327,7 @@ function NextRuns({ facts, now, zone }: { facts: RoutineFacts; now: number; zone
           {own === zone ? dayWord(next.at, own, now) : zoneText(own, next.at)}, {untilText(next.at, now)}
         </span>
       </p>
+      {routine.nextRun?.occasion && <p>{routine.nextRun.occasion.label}{next.at < now && !hold ? ' · Overdue' : ''}</p>}
       {own === zone ? null : <p className="text-[12.5px] text-muted-foreground">That is {whenText(next.at, zone, now)} where you are.</p>}
       {hold ? <p className="text-[12.5px] text-warn-fg">The first run after its hold.</p> : null}
       {after.length ? <p className="text-[12.5px] text-muted-foreground">Then {after.map((occurrence) => whenText(occurrence.at, own, now)).join(' and ')}.</p> : null}

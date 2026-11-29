@@ -9,7 +9,7 @@ import type { HostHandlers } from './commands.ts'
  * in hobkin's words. Spec: 010-routines.
  */
 
-type RoutineChange = { delete: string } | { enabled: boolean } | Pick<CommandArgs<'routine.times'>, 'at' | 'window'>
+type RoutineChange = Omit<CommandArgs<'routine.events'>, 'id'> | { delete: string } | { enabled: boolean } | Pick<CommandArgs<'routine.times'>, 'at' | 'window'>
 
 /** What the host needs of hobkin's application for its routines. */
 export interface RoutinesApp {
@@ -24,7 +24,7 @@ interface RoutineRunner {
 }
 const runnerOf = (hobkin: RoutinesApp) => hobkin.runner as RoutineRunner
 
-export function routineHandlers({ app }: { app: () => RoutinesApp }): Pick<HostHandlers, 'routine.run' | 'routine.enable' | 'routine.times' | 'routine.delete'> {
+export function routineHandlers({ app }: { app: () => RoutinesApp }): Pick<HostHandlers, 'routine.run' | 'routine.enable' | 'routine.times' | 'routine.events' | 'routine.delete'> {
   const change = async (id: string, to: RoutineChange) => {
     const hobkin = app()
     await runnerOf(hobkin).change(id, to)
@@ -48,6 +48,7 @@ export function routineHandlers({ app }: { app: () => RoutinesApp }): Pick<HostH
       return { id, deleted: true }
     },
     'routine.enable': ({ id, enabled }) => change(id, { enabled }),
+    'routine.events': ({ id, ...edit }) => change(id, edit),
     'routine.times': ({ id, at, window }) => change(id, window ? { window } : { at }),
   }
 }

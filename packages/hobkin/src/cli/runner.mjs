@@ -13,6 +13,8 @@ import { checkHold, keepOnceFile, openCheck, scheduleDefinition } from './checks
 import { MOST_CONCURRENCY } from './config.mjs';
 import { hasSchedule, loadWorkflows, switchWorkflow } from './workflows.mjs';
 
+import { annualSlots } from './annual.mjs';
+
 function partsAt(formatter, time) {
   return Object.fromEntries(formatter.formatToParts(time)
     .filter(part => part.type !== 'literal')
@@ -91,11 +93,18 @@ function occurrenceAt(schedule, formatter, date, at) {
   return { id, scheduledAt: new Date(due).toISOString(), localDate };
 }
 
+function occasions(schedule, instant, runs, notBefore, years) {
+  const formatter = calendarFormatter(schedule.timezone);
+  const today = clockAt(schedule.timezone, formatter, instant);
+  return annualSlots(schedule, today, runs, notBefore, date => occurrenceAt(schedule, formatter, date, schedule.at), years);
+}
+
 /** Only the latest due time today is eligible; older missed checks are never replayed. A once file keeps its date eligible however late. */
-export function dueOccurrence(schedule, now = new Date(), { notBefore = null } = {}) {
+export function dueOccurrence(schedule, now = new Date(), { notBefore = null, runs = [] } = {}) {
   if (!schedule.enabled) return null;
   const instant = new Date(now).getTime();
   if (!Number.isFinite(instant)) throw Error('Invalid scheduler time');
+  if (schedule.cadence === 'annual') return occasions(schedule, instant, runs, notBefore, 1).find(slot => Date.parse(slot.scheduledAt) <= instant) ?? null;
   const formatter = calendarFormatter(schedule.timezone);
   const once = schedule.cadence === 'once';
   const today = once ? scheduleDate(schedule.date) : clockAt(schedule.timezone, formatter, instant);
@@ -112,6 +121,7 @@ export function dueOccurrence(schedule, now = new Date(), { notBefore = null } =
 
 export function nextOccurrence(schedule, now = new Date(), { runs = [], notBefore = null } = {}) {
   if (!schedule.enabled) return null;
+  if (schedule.cadence === 'annual') return occasions(schedule, new Date(now).getTime(), runs, notBefore, 10)[0] ?? null;
   const admitted = occurrence => runs.some(run => run.id === occurrence.id
     || (run.scheduleId === schedule.id && run.scheduledAt === occurrence.scheduledAt));
   const due = dueOccurrence(schedule, now, { notBefore });
@@ -284,13 +294,15 @@ export class HobkinRunner {
       }
       // A workflow with no schedule of its own starts only when its integration starts it (`startWorkflow`).
       if (schedule.integration && !hasSchedule(schedule)) continue;
-      const occurrence = this.compatibilityDue
+      const own = runsOfRoutine(index, schedule.id);
+      const occurrence = schedule.cadence === 'annual'
+        ? dueOccurrence(schedule, now, { runs: own, notBefore: notBeforeFor(schedule, this.config) })
+        : this.compatibilityDue
         ? this.compatibilityDue(schedule, now, { notBefore: notBeforeFor(schedule, this.config), defaultDue: dueOccurrence })
         : dueOccurrence(schedule, now, { notBefore: notBeforeFor(schedule, this.config) });
       if (!occurrence || index.runs[occurrence.id] || this.jobs.has(occurrence.id)) continue;
       // Keep completed admissions when a setting changes between one time and a list.
-      const own = runsOfRoutine(index, schedule.id);
-      if (own.some(run => run.scheduledAt === occurrence.scheduledAt)) continue;
+      if (schedule.cadence !== 'annual' && own.some(run => run.scheduledAt === occurrence.scheduledAt)) continue;
       if (own.some(run => run.status === 'running')) continue;
       const state = await wholeState();
       if (checkHold(schedule, Object.values(state.runs), now.getTime())) continue;
@@ -471,7 +483,7 @@ export class HobkinRunner {
     });
   }
 
-  async startNative(schedule, occurrence, state, signal, onAdmitted, { input } = {}) {
+  async startNative(schedule, occurrence, state, signal, onAdmitted, { input = occurrence.occasion ? { occasion: occurrence.occasion } : undefined } = {}) {
     if (schedule.harness !== 'pi') throw Error('Execution requires an explicit Pi binding.');
     const previous = Object.values(state.runs)
       .filter(run => run.scheduleId === schedule.id && run.status !== 'running')
@@ -630,7 +642,7 @@ export class HobkinRunner {
           // A recurring check's next slot still counts as upcoming work while this run finishes.
           const next = schedule.cadence === 'compatibility' ? null
             : nextOccurrence(schedule, now, { runs: related, notBefore: notBeforeFor(schedule, this.config) });
-          nextRun = { state: 'running', at: next?.scheduledAt ?? null };
+          nextRun = { state: 'running', at: next?.scheduledAt ?? null, ...(next?.occasion ? { occasion: next.occasion } : {}) };
         } else if (schedule.cadence === 'compatibility') {
           const last = related.toSorted((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))[0];
           const task = last?.result?.compatibilityTask ?? schedule.legacy.legacy;
@@ -655,15 +667,24 @@ export class HobkinRunner {
           const next = nextOccurrence(schedule, hold?.until ?? now, { runs: related, notBefore: notBeforeFor(schedule, this.config) });
           if (hold) {
             const resumesAt = next && Date.parse(next.scheduledAt) > Date.parse(hold.until) ? next.scheduledAt : hold.until;
-            nextRun = { state: 'held', at: resumesAt, reason: hold.reason, holdId: holdStart(schedule, related).id };
+            nextRun = { state: 'held', at: resumesAt, reason: hold.reason, holdId: holdStart(schedule, related).id, ...(schedule.cadence === 'annual' ? { until: hold.until, occasion: next?.occasion } : {}) };
           } else if (next) {
-            nextRun = { state: 'scheduled', at: next.scheduledAt };
+            nextRun = { state: 'scheduled', at: next.scheduledAt, ...(next.occasion ? { occasion: next.occasion } : {}) };
           } else if (schedule.cadence !== 'once') {
             nextRun = { state: 'blocked', at: null, reason: 'no_occurrence_in_forecast' };
           } else {
             nextRun = { state: 'expired', at: null };
           }
         }
+      }
+      if (schedule.cadence === 'annual' && schedule.enabled) {
+        // The detail shows the next two months. A full year of notice may put a January occasion two year numbers ahead.
+        const end = now.getTime() + 64 * 86400000;
+        const slots = occasions(schedule, now.getTime(), related, notBeforeFor(schedule, this.config), 2);
+        nextRun.calendar = slots.filter(slot => {
+          const at = Date.parse(slot.scheduledAt);
+          return at > now.getTime() && at <= end;
+        });
       }
       return { ...structuredClone(schedule), nextRun };
     });

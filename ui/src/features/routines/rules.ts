@@ -23,7 +23,7 @@ export function holdFor(data: RoutinesData, id: string, now: number): Hold | nul
   const forecast = data.routines.find((routine) => routine.id === id)?.nextRun
   if (forecast) {
     return forecast.state === 'held' && forecast.at
-      ? { until: forecast.at, reason: forecast.reason ?? 'Held by hobkin' }
+      ? { until: forecast.until ?? forecast.at, reason: forecast.reason ?? 'Held by hobkin' }
       : null
   }
   return holdOf(data.logs[id] ?? [], now, data.changedAt[id])

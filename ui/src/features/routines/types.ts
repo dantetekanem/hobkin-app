@@ -7,9 +7,9 @@ import type { RoutineTemplateRow } from '#shared/protocol/routine-templates.ts'
  */
 
 /** The folder a routine's file is in. It sets how often the routine runs. hobkin calls this `cadence`. */
-export type Recurrence = 'daily' | 'weekly' | 'monthly' | 'once'
+export type Recurrence = 'daily' | 'weekly' | 'monthly' | 'once' | 'annual'
 
-export const RECURRENCES: readonly Recurrence[] = ['daily', 'weekly', 'monthly', 'once']
+export const RECURRENCES: readonly Recurrence[] = ['daily', 'weekly', 'monthly', 'once', 'annual']
 
 /** Checks through part of a day: from `start`, every `everyMinutes`, none after `end`. */
 export interface RoutineWindow {
@@ -41,14 +41,23 @@ export interface Routine {
   /** Once routines: "YYYY-MM-DD" in the routine's timezone. */
   date?: string
 
+  events?: { id: string; label: string; date: string; daysBefore: number; scheduledSince: string }[]
+  expectedDefinition?: string
   cadence: Recurrence
   /** The host's authoritative next-run forecast, including holds and already-consumed slots. */
-  nextRun?: { state: string; at: string | null; reason?: string }
+  nextRun?: { state: string; at: string | null; reason?: string; until?: string; occasion?: { label: string }; calendar?: AnnualSlot[] }
   /** The file, as an absolute path. */
   path: string
   prompt: string
   /** The template it was made from, as `<id>@<version>`, when it names one (044-goal-first-setup). */
   template?: string
+}
+
+export interface AnnualSlot {
+  id: string
+  scheduledAt: string
+  localDate: string
+  occasion: { label: string }
 }
 
 /** A file the loader could not use. The valid routines still load. */

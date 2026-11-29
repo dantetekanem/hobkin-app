@@ -40,6 +40,33 @@ test("a routine's switch and times change its file through hobkin, and the snaps
   assert.equal((await client.command('routine.times', { id: 'recap', at: '09:00', window })).ok, false)
 })
 
+test('annual occasions save through the host, preserve distinct calendar slots and reject stale drafts', async t => {
+  const root = join(temporaryDirectory(t), 'home')
+  const dir = join(root, 'routines/annual')
+  mkdirSync(dir, { recursive: true })
+  const date = new Date(Date.now() + 4 * 86400000).toISOString().slice(5, 10)
+  const scheduledSince = new Date().toISOString()
+  const event = { id: 'one', label: 'First gift', date, daysBefore: 1 }
+  const metadata = { id: 'gifts', title: 'Gifts', enabled: true, at: '09:00', timezone: 'UTC', enabledAt: scheduledSince,
+    events: [{ ...event, scheduledSince }], harness: 'pi', effort: 'medium', cwd: root, context: [] }
+  const file = join(dir, 'gifts.md')
+  writeFileSync(file, `---\n${JSON.stringify(metadata)}\n---\nRemind me.\n`)
+  const client = await Client.connect(await hostFor(t, { root }))
+  afterTest(t, () => client.close())
+  type Row = { id: string; expectedDefinition: string; nextRun: { calendar: { id: string; scheduledAt: string; occasion: { label: string } }[] } }
+  const row = (view: View) => (view.snapshot.schedules as Row[] | undefined)?.find(item => item.id === 'gifts')
+  await client.until(view => !!row(view), 'annual routine in snapshot')
+  const edit = { id: 'gifts', expectedDefinition: row(client.view)!.expectedDefinition, at: '10:00', events: [event, { ...event, id: 'two', label: 'Second gift' }] }
+  assert.deepEqual(await client.run('routine.events', edit), { ok: true })
+  const slots = row(client.view)!.nextRun.calendar
+  assert.deepEqual(slots.map(slot => slot.occasion.label), ['First gift', 'Second gift'])
+  assert.notEqual(slots[0]!.id, slots[1]!.id)
+  assert.equal(slots[0]!.scheduledAt, slots[1]!.scheduledAt)
+  assert.equal((await client.command('routine.events', edit)).ok, false)
+  assert.deepEqual(await client.run('routine.events', { ...edit, expectedDefinition: row(client.view)!.expectedDefinition, events: [edit.events[1]] }), { ok: true })
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8').split('---')[1]!).events.map((e: { id: string }) => e.id), ['two'])
+})
+
 test('Run now starts a routine once through hobkin, even while it is off, and an unknown one is refused', async (t) => {
   const { client } = await hostWithRoutine(t)
 

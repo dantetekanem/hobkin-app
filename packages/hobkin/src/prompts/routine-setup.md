@@ -1,6 +1,6 @@
 # Routine files
 
-Put one Markdown file in `daily/`, `weekly/`, `monthly/` or `once/`. Use JSON between the opening `---` lines, then the task instructions. No registration step is needed.
+Put one Markdown file in `daily/`, `weekly/`, `monthly/`, `annual/` or `once/`. Use JSON between the opening `---` lines, then the task instructions. No registration step is needed.
 
 ```markdown
 ---
@@ -41,6 +41,12 @@ Weekly files also need `"weekday": 1` (Sunday 0 through Saturday 6), or a list o
 ## Spread them
 
 Checks that pile up compete for the same agents and all arrive at once, so `hobkin routines` prints when each one runs. Put a weekly check on the day with the fewest, and a monthly one on the date with the fewest, from 1 to 28. Keep hours apart too, by at least 15 minutes. A morning briefing or disclosure stays in the morning, staggered. A day or time you need wins over all of this.
+
+## Annual occasions
+
+For named events with different advance notices, create one file under `annual/`. Ask for the month/day and notice for each missing occasion. Use one local `at` time and the user's timezone; do not look up birthdays. The prompt tells the routine what to do for the single occasion supplied in `input.occasion`. Manual runs have no selected occasion.
+
+Set `enabledAt` to the actual creation instant. Add 1–100 rows to `events`, each shaped like `{"id":"winter-gift","label":"Winter gift","date":"12-25","daysBefore":21,"scheduledSince":"<current ISO timestamp>"}`. Weeks mean seven days. IDs are stable, even when a name changes. Prefer the routine editor for changes. When editing a file directly, stamp added or rescheduled rows with the edit instant (all rows if the time or timezone changes); leave rename/reorder cutoffs alone. On re-enable stamp enabledAt. A missed reminder catches up only through its occasion day; a new row cannot backfill a past reminder.
 
 ## One-time routines
 

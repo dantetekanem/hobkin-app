@@ -78,6 +78,7 @@ export function howOften(routine: Routine): string {
   const times = timesWords(routine)
   if (routine.cadence === 'weekly') return `${weekdaysText(routine.weekday)} ${times}`
   if (routine.cadence === 'monthly') return `The ${ordinal(routine.day ?? 1)} of every month ${times}`
+  if (routine.cadence === 'annual') return `${routine.events?.length ?? 0} annual occasions ${times}`
   if (routine.cadence === 'once') return `Once, on ${dateWords(routine.date)} ${times}`
   return `Every day ${times}`
 }
@@ -87,6 +88,7 @@ export const RECURRENCE_TITLE: Record<Recurrence, string> = {
   weekly: 'Every week',
   monthly: 'Every month',
   once: 'Once',
+  annual: 'Annual dates',
 }
 
 export const STATE_WORD: Record<RoutineState, string> = {

@@ -32,6 +32,16 @@ const at = (iso: string) => Date.parse(iso)
 const iso = (instant: number | null | undefined) => (instant == null ? null : new Date(instant).toISOString())
 const next = (item: Routine, now: string) => iso(nextRun(item, at(now))?.at)
 
+test('annual timeline keeps each projected event identity and label even when two reminders coincide', () => {
+  const scheduledAt = '2026-11-11T14:00:00Z'
+  const calendar = ['One', 'Two'].map(label => ({ id: `gifts:annual:${label}:2026`, localDate: '2026-11-11', scheduledAt, occasion: { label } }))
+  const annual = routine({ cadence: 'annual', nextRun: { state: 'scheduled', at: scheduledAt, calendar } })
+  const entries = nextSevenDays([annual], at('2026-11-09T12:00:00Z'), TORONTO).flatMap(day => day.entries)
+  assert.deepEqual(entries.map(entry => [entry.key, entry.label]), calendar.map(slot => [slot.id, slot.occasion.label]))
+  const far = '2028-02-29T14:00:00Z'
+  assert.equal(next({ ...annual, nextRun: { state: 'scheduled', at: far, calendar: [] } }, '2026-11-09'), new Date(far).toISOString())
+})
+
 test('a daily routine runs today while its time is ahead, and tomorrow once it has passed', () => {
   const daily = routine()
 

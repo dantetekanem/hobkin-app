@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep birthdays, holidays and other annual occasions in one routine. Choose how many days before each occasion to get a reminder, and edit the dates in Routines.
+
 ## 0.2.8 — 2026-11-29
 
 - Command+N can start **Autoresearch**: give it a goal and a tier, and it runs [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop in that folder, trying an idea, measuring it, keeping what helps and reverting what doesn't. Its page shows the loop's dashboard and each experiment as pi-autoresearch draws them in Pi. The setup installs pi-autoresearch 2.0.0.

@@ -63,7 +63,7 @@ Two or three routines are enough to start. For each one they pick, read its `fil
 
 Then write the files:
 
-1. Read `README.md` in the supplied routines path for the format. If it is missing, `routine-setup.md` beside this guide has the same format.
+1. For a list of custom annual dates, use one annual routine with separate advance notice per occasion; follow the Annual occasions section of the bundled `routine-setup.md` beside this guide (older home READMEs may predate it). Otherwise read `README.md` in the supplied routines path for the format. If it is missing, `routine-setup.md` beside this guide has the same format.
 2. Run `hobkin routines --home /supplied/root`, then place each check as "Spread them" says: a morning briefing stays in the morning, weekly and monthly checks go where there are fewest, and hours stay at least 15 minutes apart.
 3. Use the user's timezone as a name such as `America/Sao_Paulo`. `node -p "Intl.DateTimeFormat().resolvedOptions().timeZone"` prints it.
 4. Bind the background model from the runtime block, take the effort from the template, or from the runtime block for a routine of their own, and set `enabled` to `true` once the user has agreed to the check.
@@ -72,7 +72,7 @@ Then write the files:
 
 Say in one line where each check went and why. Offer to run one now with `run_routine` so they see a report, and run it only on their yes.
 
-Tell them plainly that checks run only while Hobkin is open. After downtime, only the latest time due that day runs.
+Tell them plainly that checks run only while Hobkin is open. After downtime, an annual reminder can still run through its occasion day. For daily, weekly and monthly checks, only the latest time due that day runs.
 
 ## From the app's setup
 

@@ -150,7 +150,7 @@ The fields are finish time, trigger (`scheduled` or `manual`), status, duration,
 
 ## Add or change a check
 
-A check is one Markdown file in `routines/daily/`, `weekly/`, `monthly/` or `once/`, with JSON between the `---` lines (JSON, not YAML), then the instructions. hobkin reloads files by itself, so no restart or registration is needed.
+A check is one Markdown file in `routines/daily/`, `weekly/`, `monthly/`, `annual/` or `once/`, with JSON between the `---` lines (JSON, not YAML), then the instructions. hobkin reloads files by itself, so no restart or registration is needed.
 
 ```markdown
 ---
@@ -183,6 +183,7 @@ Summarize what changed in the notes since the last run. Cite the evidence.
 | `effort` | `off`, `minimal`, `low`, `medium`, `high` or `xhigh`. The model must support it: a check fails before it starts rather than run at another level. |
 | `cwd` | Absolute path to a real directory, with no symlinks anywhere in it. On macOS that rules out `/tmp`. |
 | `context` | Required list of at most 20 files relative to `cwd`, 32 KiB each, no symlinks. Pass `[]` for none. |
+| `events` | Annual files only: 1–100 rows with a stable lowercase `id`, single-line `label`, `date` as MM-DD, whole `daysBefore` (0–365) and `scheduledSince` as an ISO timestamp. Use a single local `at`. Stamp `enabledAt` and each row at creation; stamp new/rescheduled rows at edit time. Ask for missing dates. The run receives the due occasion in `input.occasion`. |
 | `weekday` | Weekly files only: `0` (Sunday) to `6`, or a list such as `[1, 2, 3, 4, 5]`. |
 | `day` | Monthly files only: `1` to `31`. Months without that date are skipped. |
 | `date` | `once/` files only: `"YYYY-MM-DD"` in the file's timezone. |

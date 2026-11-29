@@ -38,7 +38,7 @@ test('initialization is model-free, private, repeatable and does not replace edi
   assert.equal(config.version, 2);
   assert.equal(config.main.cwd, '/project');
   assert.equal(statSync(join(root, 'config.json')).mode & 0o777, 0o600);
-  assert.deepEqual(readdirSync(join(root, 'routines')).sort(), ['README.md', 'daily', 'monthly', 'once', 'weekly']);
+  assert.deepEqual(readdirSync(join(root, 'routines')).sort(), ['README.md', 'annual', 'daily', 'monthly', 'once', 'weekly']);
   const saved = { ...config, background: { harness: 'claude', model: 'sonnet', effort: 'high' } };
   writeFileSync(join(root, 'config.json'), JSON.stringify(saved));
   assert.deepEqual(initialize(root, { cwd: '/different', now: '2027-01-01T00:00:00.000Z' }), saved);

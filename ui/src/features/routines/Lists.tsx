@@ -356,7 +356,7 @@ function NowLine({ running, now, zone }: { running: RoutineFacts[]; now: number;
 function entryLabel(entry: TimelineEntry, facts: RoutineFacts, now: number, zone: string): string {
   const { routine } = facts
   const own = routine.timezone
-  const parts = [`${routine.title}, ${dayWord(entry.at, zone, now)} at ${clockText(entry.at, zone)}`]
+  const parts = [`${entry.label ?? routine.title}, ${dayWord(entry.at, zone, now)} at ${clockText(entry.at, zone)}`]
   if (own !== zone) parts.push(`here, ${clockText(entry.at, own)} ${zoneText(own, entry.at)}`)
   if (entry.window) parts.push(`a window to ${entry.window.end}`)
   return `${parts.join(', ')}.`
@@ -400,7 +400,7 @@ function EntryRow({ entry, facts, now, zone, walkable, afterHold, onOpen, onLigh
         </div>
         <RoutineHood id={routine.id} state={state} size={22} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-heading text-[14.5px] leading-snug font-semibold tracking-[-0.015em]">{routine.title}</p>
+          <p className="truncate font-heading text-[14.5px] leading-snug font-semibold tracking-[-0.015em]">{entry.label ?? routine.title}</p>
           <p className="truncate text-[12.5px] text-muted-foreground">
             {description}
             {ownWindow}

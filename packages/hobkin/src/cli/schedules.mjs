@@ -5,14 +5,16 @@ import { writePrivate } from './reports.mjs';
 import { readVersioned } from './file-version.mjs';
 import { scheduleDefinition } from './checks.mjs';
 
+import { validateAnnual, stampEvents } from './annual.mjs';
+
 const OLD_FOLDER = 'schedules';
 
-export const cadences = ['daily', 'weekly', 'monthly', 'once'];
+export const cadences = ['daily', 'weekly', 'monthly', 'once', 'annual'];
 export const efforts = {
   pi: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 const legacyClaudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
-const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template']);
+const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events']);
 // The template a routine came from, by its file name and version, such as `job-openings@1`, so setup can tell which cards were written.
 const TEMPLATE_NAMED = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/;
 const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
@@ -65,11 +67,12 @@ export function scheduleTimes({ at, window }) {
 const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** When a check runs in a few words, so a list of them reads as the whole calendar. */
-export function whenItRuns({ cadence, at, window, weekday, day, date }) {
+export function whenItRuns({ cadence, at, window, weekday, day, date, events }) {
   const days = {
     weekly: [weekday].flat().map(value => dayNames[value]).join(', '),
     monthly: `day ${day}`,
     once: date,
+    annual: `${events?.length ?? 0} annual occasions`,
   }[cadence];
   const times = window ? `${window.start}-${window.end} every ${window.everyMinutes}m` : [at].flat().join(', ');
   return [days, times].filter(Boolean).join(' ');
@@ -97,6 +100,8 @@ export function parseSchedule(source, cadence, path) {
     if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(value.id ?? '')) throw Error('invalid id');
     if (!text(value.title) || value.title.length > 160 || /[\r\n]/.test(value.title)) throw Error('invalid title');
     scheduleTimes(value);
+    if (cadence === 'annual') validateAnnual(value);
+    else if (value.events !== undefined) throw Error('events are for annual routines only');
     if (!text(value.timezone)) throw Error('timezone is required');
     new Intl.DateTimeFormat('en', { timeZone: value.timezone }).format();
     if (typeof value.enabled !== 'boolean') throw Error('enabled must be true or false');
@@ -149,7 +154,9 @@ export function formatSchedule(schedule) {
 export function changeSchedule(root, id, change, now = new Date()) {
   const deleting = Object.hasOwn(change, 'delete');
   if (deleting && Object.keys(change).length !== 1) throw Error('Only deletion may be requested with a definition.');
-  if (!deleting && (!Object.keys(change).length || Object.keys(change).some(key => !changeable.includes(key)))) throw Error('Only enabled, at or window change here.');
+  const editingEvents = Object.hasOwn(change, 'events');
+  if (editingEvents && Object.keys(change).some(key => !['at', 'events', 'expectedDefinition'].includes(key))) throw Error('Invalid occasion edit.');
+  if (!deleting && !editingEvents && (!Object.keys(change).length || Object.keys(change).some(key => !changeable.includes(key)))) throw Error('Only enabled, at or window change here.');
   const schedule = loadSchedules(root).schedules.find(item => item.id === id && item.cadence !== 'compatibility');
   if (!schedule) throw Error('Unknown exact native routine ID; list candidates first.');
 
@@ -162,7 +169,14 @@ export function changeSchedule(root, id, change, now = new Date()) {
   const metadata = JSON.parse(front);
   if ('at' in change) delete metadata.window;
   if ('window' in change) delete metadata.at;
-  Object.assign(metadata, change);
+  if (editingEvents) {
+    if (schedule.cadence !== 'annual' || change.expectedDefinition !== scheduleDefinition(schedule)) throw Error('Routine changed; reopen the current occasions before saving.');
+    metadata.at = change.at ?? schedule.at;
+    metadata.events = stampEvents(schedule, change.events, metadata.at, now);
+  } else {
+    Object.assign(metadata, change);
+    if (schedule.cadence === 'annual' && 'at' in change) metadata.events = stampEvents(schedule, schedule.events, change.at, now);
+  }
   if (change.enabled === true && !schedule.enabled) metadata.enabledAt = new Date(now).toISOString();
   scheduleTimes(metadata);
   const source = `---\n${JSON.stringify(metadata, null, 2)}\n---\n${body}`;
@@ -245,7 +259,7 @@ export function loadSchedules(root) {
   return {
     schedules: valid,
     errors,
-    counts: Object.fromEntries(groups.map(cadence => [
+    counts: Object.fromEntries(groups.filter(key => key !== 'annual' || valid.some(item => item.cadence === key)).map(cadence => [
       cadence,
       valid.filter(item => item.cadence === cadence).length,
     ])),

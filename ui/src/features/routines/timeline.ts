@@ -141,6 +141,16 @@ export interface Occurrence {
   time: string
   /** Which of the day's times this is, counted from 0. */
   index: number
+  key?: string
+  label?: string
+}
+
+/** The runner projects annual slots after cutoffs and admission checks; do not invent a second calendar here. */
+function annualCalendar(routine: Routine): Occurrence[] {
+  return (routine.nextRun?.calendar ?? []).map((slot, index) => ({
+    routineId: routine.id, at: Date.parse(slot.scheduledAt), date: slot.localDate, time: String(routine.at), index,
+    key: slot.id, label: slot.occasion.label,
+  }))
 }
 
 /** The dates a walk looks at: a once routine's own date, or every day from the day `from` is in. */
@@ -168,6 +178,7 @@ function* walk(routine: Routine, from: number, lastDay: number): Generator<Occur
 
 /** Every time a routine is due on one date of its own calendar, in order. Whether it is on, or runs that day, is not asked. */
 export function occurrencesOn(routine: Routine, date: string): Occurrence[] {
+  if (routine.cadence === 'annual') return annualCalendar(routine).filter(slot => slot.date === date)
   const day = parseDate(date)
   if (!day) return []
   return timesOfDay(routine).flatMap((time, index) => {
@@ -179,6 +190,12 @@ export function occurrencesOn(routine: Routine, date: string): Occurrence[] {
 /** The next time the routine is due after `now`. Null when it is off, or when a once routine's time has passed. */
 export function nextRun(routine: Routine, now: number): Occurrence | null {
   if (!routine.enabled) return null
+  if (routine.cadence === 'annual') {
+    const at = routine.nextRun?.at
+    if (!at) return null
+    const instant = Date.parse(at)
+    return { routineId: routine.id, at: instant, date: dateText(wallTime(routine.timezone, instant)), time: String(routine.at), index: 0 }
+  }
   for (const occurrence of walk(routine, now, FORECAST_DAYS)) return occurrence
   return null
 }
@@ -186,6 +203,7 @@ export function nextRun(routine: Routine, now: number): Occurrence | null {
 /** Every time the routine is due after `from` and up to `to`, in order. Nothing for a routine that is off. */
 export function occurrencesBetween(routine: Routine, from: number, to: number): Occurrence[] {
   if (!routine.enabled || to <= from) return []
+  if (routine.cadence === 'annual') return annualCalendar(routine).filter(slot => slot.at > from && slot.at <= to)
   // Two days more than the span, so a day that is longer or shorter than 24 hours never cuts the walk short.
   const days = Math.ceil((to - from) / DAY) + 2
   const found: Occurrence[] = []
@@ -217,6 +235,7 @@ export interface TimelineEntry {
   /** The date and the time in the routine's own timezone. */
   date: string
   time: string
+  label?: string
   window?: WindowEntry
 }
 
@@ -233,8 +252,8 @@ export function entriesBetween(routine: Routine, from: number, to: number): Time
   const occurrences = occurrencesBetween(routine, from, to)
   const { window } = routine
   if (!window) {
-    return occurrences.map(({ routineId, at, date, time, index }) => ({
-      key: `${routineId}:${date}:${index}`,
+    return occurrences.map(({ routineId, at, date, time, index, key, label }) => ({
+      key: key ?? `${routineId}:${date}:${index}`, ...(label ? { label } : {}),
       routineId,
       at,
       date,

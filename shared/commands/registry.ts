@@ -1634,6 +1634,15 @@ export const COMMANDS = {
     args: Type.Object({ id: routineId, expectedDefinition: Type.String({ pattern: '^[a-f0-9]{64}$' }) }, { additionalProperties: false }),
     hobkin: true,
   },
+  'routine.events': {
+    description: 'Save the named occasions and local reminder time of an annual routine. Each row repeats on MM-DD, with its own notice in calendar days.',
+    runs: 'host',
+    args: Type.Object({
+      id: routineId, expectedDefinition: Type.String({ pattern: '^[a-f0-9]{64}$' }), at: clock,
+      events: Type.Array(Type.Object({ id: routineId, label: words(160), date: Type.String({ pattern: '^\\d\\d-\\d\\d$' }), daysBefore: Type.Integer({ minimum: 0, maximum: 365 }) }, { additionalProperties: false }), { minItems: 1, maxItems: 100 }),
+    }, { additionalProperties: false }),
+    hobkin: true,
+  },
   'routine.times': {
     description:
       "Change when a routine runs: `at` is one time or a list of times, HH:mm in the routine's timezone, and `window` a start, an end and the minutes between two checks. hobkin checks the change as it checks any routine file, writes it in the file and keeps the rest. A change ends a hold.",
@@ -1996,6 +2005,7 @@ export interface CommandResults {
   'routine.run': { run: string }
   'routine.templates': RoutineTemplatesList
   'routine.enable': { ok: true }
+  'routine.events': { ok: true }
   'routine.times': { ok: true }
   'routine.delete': { id: string; deleted: true }
   /** What hobkin said of the answer, and whether the item went to the main agent in Chat and stays open until done. */

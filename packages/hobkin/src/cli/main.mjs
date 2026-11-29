@@ -316,7 +316,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if (options.command === 'init') initialize(options.root, { legacySources: options.explicitRoot ? [] : legacySources() });
   const snapshot = readLocalView(options.root);
   const { config, schedules, counts, errors, usage } = snapshot;
-  output.write(`Hobkin · ${options.root}\nDaily ${counts.daily} · Weekly ${counts.weekly} · Monthly ${counts.monthly} · Once ${counts.once} · Migrated ${counts.compatibility ?? 0}\n`);
+  output.write(`Hobkin · ${options.root}\nDaily ${counts.daily} · Weekly ${counts.weekly} · Monthly ${counts.monthly} · Once ${counts.once} · Migrated ${counts.compatibility ?? 0}${counts.annual ? ` · Annual ${counts.annual}` : ''}\n`);
   output.write(`Main ${config.main.effort} · ${config.main.model ?? 'configured default'} · ${config.main.cwd}\n`);
   output.write(`Background ${config.background.harness} · ${config.background.effort} · ${config.background.model ?? 'configured default'}\n`);
   if (config.launcher) output.write(`Launcher ${config.launcher.command.join(' ')}${config.launcher.managedExtensions ? ' · managed extensions' : ''}\n`);

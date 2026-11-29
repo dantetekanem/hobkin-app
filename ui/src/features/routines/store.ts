@@ -1,3 +1,4 @@
+import type { CommandArgs } from '#shared/commands/registry.ts'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { hostStore, runCommand } from '../../lib/host/client.ts'
@@ -77,6 +78,7 @@ interface RoutinesState {
   /** Each answers with null once done, or with the reason it was not, in hobkin's words. */
   runNow: (id: string) => Promise<string | null>
   setEnabled: (id: string, enabled: boolean) => Promise<string | null>
+  saveEvents: (edit: CommandArgs<'routine.events'>) => Promise<string | null>
   changeTimes: (id: string, edit: TimesEdit | WindowEdit) => Promise<string | null>
   showSample: (sample: 'full' | 'empty') => void
   /** The sky measured its width. Its scenes are drawn again for it, and nothing else is worked out again. */
@@ -251,6 +253,7 @@ export const useRoutines = create<RoutinesState>()(
         set(ready(setEnabled(get().data, id, enabled)))
         return null
       },
+      saveEvents: (edit) => onHost(edit.id, { action: 'times' }, () => routinesHost.run('routine.events', edit)),
       changeTimes: async (id, edit) => {
         if (get().sample === null) return onHost(id, { action: 'times' }, () => routinesHost.run('routine.times', { id, ...edit }))
         set(ready(changeTimes(get().data, id, edit, Date.now())))

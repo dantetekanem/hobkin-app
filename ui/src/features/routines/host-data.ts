@@ -32,6 +32,9 @@ function isRoutine(row: unknown): row is Routine {
     const times = Array.isArray(row.at) ? row.at : [row.at]
     if (!times.every(isTime) || !checkTimes(times.join(',')).ok) return false
   }
+  if (row.cadence === 'annual' && (!isTime(row.at) || !Array.isArray(row.events) || !row.events.length ||
+    !row.events.every(event => isRecord(event) && typeof event.id === 'string' && typeof event.label === 'string' &&
+      typeof event.date === 'string' && Number.isInteger(event.daysBefore) && isDate(event.scheduledSince)))) return false
   if (row.cadence === 'weekly') {
     const days = Array.isArray(row.weekday) ? row.weekday : [row.weekday]
     if (!days.length || days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) return false
@@ -42,6 +45,11 @@ function isRoutine(row: unknown): row is Routine {
   if (row.nextRun !== undefined) {
     if (!isRecord(row.nextRun) || typeof row.nextRun.state !== 'string') return false
     if (!(row.nextRun.at === null || isDate(row.nextRun.at))) return false
+    const { calendar, occasion, until } = row.nextRun
+    if (until !== undefined && !isDate(until)) return false
+    if (occasion !== undefined && !(isRecord(occasion) && typeof occasion.label === 'string')) return false
+    if (calendar !== undefined && !(Array.isArray(calendar) && calendar.every(slot => isRecord(slot) && typeof slot.id === 'string' &&
+      isDate(slot.scheduledAt) && isDate(slot.localDate) && isRecord(slot.occasion) && typeof slot.occasion.label === 'string'))) return false
     if (row.nextRun.reason !== undefined && typeof row.nextRun.reason !== 'string') return false
   }
   return true
