@@ -54,6 +54,8 @@ Two pages under Settings, beside Integrations, show what Pi brings to hobkin's a
 
 ## Proof
 
+- A3 formal gate: [SkillReadGate.tla](../tla/SkillReadGate.tla), [TLC configuration](../tla/SkillReadGate.cfg). `Refresh` abstracts a successful list; `Read` abstracts `Skills.read` and `known`. `InitSafe` and `StepSafe` establish that a returned path belongs to the list. Assumes a stable source list of one skill, successful resolution, and sequential requests; it does not prove file identity, read limits, or concurrent/cache failure behavior. A2/A6–A8 share settings and integration source boundaries (020-settings and 023-integrations); joint invariants remain to be checked. A9/A10 native navigation and keyboard evidence remain separate.
+
 - A1. `host/test/skills.test.ts` › "lists every skill Pi resolves, with Pi's own name and description"
 - A2. `host/test/skills.test.ts` › "off and on go through pi config's own toggle, and Pi agrees"
 - A3. `host/test/skills.test.ts` › "reads only a skill on Pi's list, with its description and the rest of its file"
