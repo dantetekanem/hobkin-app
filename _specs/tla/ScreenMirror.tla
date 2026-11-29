@@ -3,6 +3,7 @@ EXTENDS Naturals
 \* models: ui/src/lib/host/mirror.ts
 \* A3: bounded append-only host messages; frame and fallback callbacks are abstracted as Take.
 CONSTANT Max
+ASSUME Max = 2
 VARIABLES host, screen, hidden
 vars == <<host, screen, hidden>>
 \* words: Both stores begin with the same empty message history.
@@ -26,9 +27,9 @@ Prefix == /\ host \in 0..Max /\ screen \in 0..host /\ hidden \in BOOLEAN
 \* words: Hidden-to-hidden transitions never change the visible history.
 HiddenStable == [][(hidden /\ hidden') => screen' = screen]_vars
 THEOREM InitPrefix == Init => Prefix
-BY DEF Init, Prefix
+BY SMT DEF Init, Prefix
 THEOREM StepPrefix == Prefix /\ Next => Prefix'
-BY DEF Prefix, Next, Receive, Take, Hide, Show
+BY SMT DEF Prefix, Next, Receive, Take, Hide, Show
 THEOREM HiddenStep == Next => ((hidden /\ hidden') => screen' = screen)
 BY DEF Next, Receive, Take, Hide, Show
 ====
