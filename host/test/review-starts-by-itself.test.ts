@@ -64,7 +64,7 @@ function engineThat(does: 'finishes' | 'fails' | 'runs') {
 }
 
 /** A host on `root`: its reviews of the shop's finished change, with the card naming `card` and the engine given. */
-function hostOn(t: TestContext, { root, repo, card, engine, now }: { root: string; repo: string; card: () => string; engine: AssessRun; now?: () => number }) {
+function hostOn(t: TestContext, { root, repo, card, engine, now, pullHead, notice }: { root: string; repo: string; card: () => string; engine: AssessRun; now?: () => number; pullHead?: () => string | null; notice?: () => void }) {
   const assessments = new Assessments({ root, run: engine, repoOf: () => repo })
   const reads: string[] = []
   const source = changeSource({ find: () => ({ project: 'shop', title: 'Round the total', branch: BRANCH, head: card() }), repoOf: () => repo, baseOf: async () => 'main' })
@@ -78,11 +78,12 @@ function hostOn(t: TestContext, { root, repo, card, engine, now }: { root: strin
           return source.read(target, at)
         },
       },
-      pull: { head: async () => null, read: async () => Promise.reject(new Error('no pull requests here')) },
+      pull: { head: async () => pullHead?.() ?? null, read: async () => Promise.reject(new Error('no pull requests here')) },
     },
     work: () => ({ workAction: async () => ({}) }),
-    card: () => null,
+    card: () => pullHead ? { branch: BRANCH, pr: 'https://github.com/acme/shop/pull/3', landing: 'mergePr', yes: 'Merge pull request' } : null,
     head: () => card(),
+    ...(notice ? { onReady: notice } : {}),
     assessments,
     ...(now ? { now } : {}),
   })
@@ -169,12 +170,38 @@ test('a review the user stopped is not started again by itself after a restart',
   assert.equal(second.reviews.status(ID).assessment?.error, 'Stopped before it finished, as you asked.')
 })
 
-test('a finished change whose branch moved is reviewed at the new commit by itself within a minute, while its card still names the older one', async (t) => {
+test('a branch and card moving without a tracked pull do not start a review or send a notice, but a manual ask still works', async (t) => {
+  const { repo, head, rework } = project(t)
+  const root = temporaryDirectory(t)
+  let card = head
+  let notices = 0
+  const finishing = engineThat('finishes')
+  const { reviews, assessments, reads } = hostOn(t, { root, repo, card: () => card, engine: finishing.engine, notice: () => { notices++ } })
+  reviews.watch([{ id: ID, head }])
+  await reviews.settled()
+  await assessments.settled()
+  assert.deepEqual(reads, [head])
+  const before = notices
+  card = rework('export const total = (a, b) => a + b + 1\n')
+  reviews.watch([{ id: ID, head: card }])
+  await reviews.settled()
+  await assessments.settled()
+  assert.deepEqual(reads, [head])
+  assert.equal(finishing.runs.length, 1)
+  assert.equal(notices, before)
+  reviews.prepare(ID, { asked: true })
+  await reviews.settled()
+  await assessments.settled()
+  assert.deepEqual(reads, [head, card])
+})
+
+test('a tracked open pull moving is reviewed at its exact new head, once, until it closes', async (t) => {
   const { repo, head, rework } = project(t)
   const root = temporaryDirectory(t)
   let now = 1_000_000
   const finishing = engineThat('finishes')
-  const { reviews, assessments, reads } = hostOn(t, { root, repo, card: () => head, engine: finishing.engine, now: () => now })
+  let pull: string | null = head
+  const { reviews, assessments, reads } = hostOn(t, { root, repo, card: () => head, engine: finishing.engine, now: () => now, pullHead: () => pull })
   reviews.prepare(ID)
   await reviews.settled(ID)
   await assessments.settled()
@@ -182,6 +209,8 @@ test('a finished change whose branch moved is reviewed at the new commit by itse
 
   // An agent reworks the change. hobkin's card still names the commit it last published.
   const moved = rework('export const total = (a, b) => Math.round((a + b) * 100) / 100\n')
+  pull = moved
+  const again = rework('export const total = (a, b) => Math.round(a + b + 0)\n')
   reviews.watch([{ id: ID, head }])
   await until(() => reads.length === 2)
   await reviews.settled()
@@ -192,7 +221,7 @@ test('a finished change whose branch moved is reviewed at the new commit by itse
   assert.equal(reviews.get(ID).review.change.head, moved)
 
   // The branch moves again within the minute: the background does not ask git again until the minute is up.
-  const again = rework('export const total = (a, b) => Math.round(a + b + 0)\n')
+  pull = again
   now += 30_000
   reviews.watch([{ id: ID, head }])
   await new Promise((resolve) => setTimeout(resolve, 50))
@@ -205,6 +234,13 @@ test('a finished change whose branch moved is reviewed at the new commit by itse
   await assessments.settled()
   assert.equal(reads[2], again)
   assert.equal(existsSync(join(assessmentFolder(root, TARGET, again), 'summary.json')), true)
+  pull = null
+  rework('export const total = (a, b) => a + b + 2\n')
+  now += 61_000
+  reviews.watch([{ id: ID, head }])
+  await reviews.settled()
+  await assessments.settled()
+  assert.deepEqual(reads, [head, moved, again])
 })
 
 test('a finished change whose review has not started is listed as waiting its turn, and one the user removed is not', async (t) => {

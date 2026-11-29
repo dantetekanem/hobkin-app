@@ -1027,7 +1027,7 @@ export class Reviews {
    * `changeReview: false` asks for the graph and its files alone, which ask no model, as the window's code look does
    * (spec 071): the change review starts only on an ask for it, later or while that graph waits or is drawn.
    */
-  prepare(id: string, { refresh = false, asked = false, byAgent = false, changeReview = true }: { refresh?: boolean; asked?: boolean; byAgent?: boolean; changeReview?: boolean } = {}): ReviewStatus {
+  prepare(id: string, { refresh = false, asked = false, byAgent = false, changeReview = true, head = null }: { refresh?: boolean; asked?: boolean; byAgent?: boolean; changeReview?: boolean; head?: string | null } = {}): ReviewStatus {
     const target = this.target(id)
     const now = this.status(id)
     // Merged, or closed on its host: there is nothing left to review, and its status says so.
@@ -1066,7 +1066,7 @@ export class Reviews {
     }
     const ahead = this.queue.length + this.running.size
     this.options.store.saveLanded(target, null)
-    this.queue.push({ target, head: null, refresh, changeReview })
+    this.queue.push({ target, head, refresh, changeReview })
     const at = this.now()
     const startedAt = new Date(at).toISOString()
     this.runs.set(id, { head: null, startedAt, lines: [] })
@@ -1114,7 +1114,7 @@ export class Reviews {
     const say = (text: string) => this.say(id, text)
     this.set(id, { phase: 'reading', error: null })
     say(target.kind === 'pull' ? `Asking ${target.host ?? 'GitHub'} where #${target.number} is.` : 'Looking up the commit the change is at.')
-    const head = await source.head(target)
+    const head = job.head ?? await source.head(target)
     if (!head) throw new Error(target.kind === 'change' ? 'This change has no branch to read any more.' : 'This pull request is not open any more.')
     const log = this.runs.get(id)
     if (log) log.head = head
@@ -2204,8 +2204,8 @@ export class Reviews {
    * Prepares in the background what will be reviewed: finished changes, and the pull requests the user's setting names.
    * Each version of one is looked at once: a change at a commit with no review yet is prepared, a change whose AI review
    * was cut short is started again, and a pull request that changed on GitHub since its review is looked at again. A
-   * finished change is at the commit its branch is at, asked of git at most once a minute, even while its card names an
-   * older one. No more than `limit` wait or run at a time, so the rest are looked at as those finish. A failure is not
+   * finished change follows only the open pull request its card explicitly names. No more than `limit` wait or run at a
+   * time, so the rest are looked at as those finish. A failure is not
    * tried again until the change moves.
    */
   watch(wanted: readonly Watched[], limit = 3): void {
@@ -2225,28 +2225,37 @@ export class Reviews {
     this.line = this.lineFor(wanted)
     this.grade(wanted)
     this.dropAtWork()
-    this.followBranches(wanted, limit)
+    this.followPulls(wanted, limit)
     for (const entry of wanted) {
       if (this.queue.length + this.running.size >= limit) return
       this.watchOne(entry)
     }
   }
 
-  /**
-   * Asks git where each finished change's branch is, at most once a minute for each, and looks at the change again as
-   * soon as git answers, so a branch an agent moved is reviewed at its new commit while its card names the older one.
-   */
-  private followBranches(wanted: readonly Watched[], limit: number) {
+  private readonly followedPulls = new Map<string, { pr: string; at: number; head?: string | null }>()
+
+  /** Only a change's explicitly linked open pull request can move its background review to another commit. */
+  private followPulls(wanted: readonly Watched[], limit: number) {
     const now = this.now()
     for (const entry of wanted) {
-      if (!entry.id.startsWith('change:')) continue
-      const last = this.lookedAt.get(entry.id)
-      if (last != null && now - last < LOOK_AGAIN_MS) continue
-      void this.lookAgain(entry.id, () => now)
-        .then(() => {
-          if (this.queue.length + this.running.size < limit) this.watchOne(entry)
-        })
-        .catch((error: unknown) => this.options.log?.(`Review ${entry.id}: looking up its branch failed: ${messageOf(error)}`))
+      const target = targetOfReviewId(entry.id)
+      if (target?.kind !== 'change') continue
+      const opened = this.pullOfChange(target)
+      if (!opened) {
+        this.followedPulls.delete(entry.id)
+        // Keep the status and grade current without scheduling a replacement review.
+        void this.lookAgain(entry.id, () => now)
+        continue
+      }
+      const last = this.followedPulls.get(entry.id)
+      if (last?.pr === opened.pr && now - last.at < LOOK_AGAIN_MS) continue
+      const checking = { pr: opened.pr, at: now, head: undefined as string | null | undefined }
+      this.followedPulls.set(entry.id, checking)
+      void this.options.sources.pull.head(opened.pull).then((head) => {
+        if (this.followedPulls.get(entry.id) !== checking || this.pullOfChange(target)?.pr !== opened.pr || !this.finished.has(entry.id)) return
+        checking.head = head
+        if (head && this.queue.length + this.running.size < limit) this.watchOne(entry)
+      }).catch((error: unknown) => this.options.log?.(`Review ${entry.id}: looking up its pull request failed: ${messageOf(error)}`))
     }
   }
 
@@ -2384,7 +2393,7 @@ export class Reviews {
     this.say(id, `Checking whether its review still holds at ${head.slice(0, 7)}.`)
     const build = (why: string) => {
       this.options.log?.(`Review ${id} at ${head.slice(0, 7)} is built again: ${why}`)
-      this.prepare(id)
+      this.prepare(id, { head })
     }
     void this.options.carry!(target, head)
       .then(
@@ -2493,7 +2502,10 @@ export class Reviews {
       if (!target) return
       // A finished change, or a pull request the workload names, is built by itself only in its repository's line (spec 058).
       if (!this.line.current.has(id)) return
-      const head = target.kind === 'change' ? this.headOf(id, card) : card
+      const newest = store.newest(target)
+      const followed = target.kind === 'change' ? this.followedPulls.get(id)?.head : undefined
+      if (followed === null) return
+      const head = target.kind === 'change' ? followed ?? store.latest(target)?.review.change.head ?? card : card
       const version = versionOf(head, updatedAt)
       // A build that failed here is tried again once a day has passed, in its turn, and not before.
       const failed = this.failedBuild(target, head)
@@ -2507,12 +2519,11 @@ export class Reviews {
       if (own === null) return
       this.watched.set(id, version)
       if (own) return
-      const newest = store.newest(target)
-      const newBase = this.startFor(id, head)?.stale === true
+      const newBase = target.kind === 'pull' && this.startFor(id, head)?.stale === true
       const moved = head ? !store.has(target, head) || newBase : updatedAt ? Date.parse(updatedAt) > (newest?.at ?? 0) : false
-      if (newest && moved && !newBase && head && target.kind === 'change' && this.options.carry) this.carryOrBuild(id, target, head)
+      if (newest && moved && followed && target.kind === 'change' && this.options.carry) this.carryOrBuild(id, target, followed)
       else if (!newest || moved) {
-        this.prepare(id)
+        this.prepare(id, { head: target.kind === 'change' ? followed ?? null : null })
       } else if (target.kind === 'change' && head && this.assessmentDue(target, head)) {
         // Never started at this commit, or cut short by a quit or a crash: it starts, once.
         const stored = store.read(target, head)
