@@ -10,7 +10,7 @@ vars == <<host, screen, hidden>>
 Init == host = 0 /\ screen = 0 /\ hidden = FALSE
 \* code: ui/src/lib/host/mirror.ts:69
 \* words: Receiving a message advances the host even when the page is hidden.
-Receive == /\ host \in {0, 1} /\ host' = IF host = 0 THEN 1 ELSE 2 /\ UNCHANGED <<screen, hidden>>
+Receive == /\ host \in {0, 1} /\ host' = (IF host = 0 THEN 1 ELSE 2) /\ UNCHANGED <<screen, hidden>>
 \* code: ui/src/lib/host/mirror.ts:35
 \* words: A visible pending frame or fallback takes the latest source snapshot.
 Take == /\ ~hidden /\ screen # host /\ screen' = host /\ UNCHANGED <<host, hidden>>
