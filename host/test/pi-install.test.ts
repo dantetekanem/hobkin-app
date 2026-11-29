@@ -221,12 +221,12 @@ test('the Node named is the one npm runs on, and without npm a Node found elsewh
   assert.deepEqual(carried.node, { found: false, version: null, installs: process.versions.node })
 })
 
-test('installing Pi runs exactly the pinned npm line, through the npm found, with its Node on the PATH', async () => {
+test('installing Pi runs exactly the pinned npm line, through the npm found, using the host’s pinned Node', async () => {
   const calls: Call[] = []
   await installPi({ findNpm: () => NPM, run: fakeRun({ [COMMAND]: { stdout: 'added 1 package\n' } }, calls), pinned: PIN })
   assert.deepEqual(calls.map(({ program, args, timeout }) => [program, args, timeout]), [[NPM, ['install', '-g', '--ignore-scripts', `@earendil-works/pi-coding-agent@${PIN}`], 300000]])
   // npm is a Node script, and a short PATH would leave its `env node` without a Node.
-  assert.deepEqual(calls[0]!.path.split(delimiter).slice(0, 2), [dirname(NPM), dirname(process.execPath)])
+  assert.deepEqual(calls[0]!.path.split(delimiter).slice(0, 2), [dirname(process.execPath), dirname(NPM)])
 })
 
 test('a package installs by its name, through the Pi found, and a name not in the catalog is refused', async () => {

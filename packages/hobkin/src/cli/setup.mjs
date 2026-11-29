@@ -18,7 +18,7 @@ const VERSION = /\d+\.\d+\.\d+\S*/;
 
 const { engines, peerDependencies } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const PI_VERSION = peerDependencies[PI_PACKAGE];
-const MINIMUM_NODE = engines.node.replace('>=', '');
+const REQUIRED_NODE = engines.node;
 
 const INSTALL_PI = `Run \`npm install -g --ignore-scripts ${PI_PACKAGE}@${PI_VERSION}\`.`;
 const MATCH_PI = `${INSTALL_PI} \`pi update\` moves Pi past that version, so skip it. To run a patched Pi, point \`launcher\` in config.json at it: hobkin's runtime README explains how, under "Start Pi through a launcher".`;
@@ -123,13 +123,12 @@ async function piRow(ask, launcher, sdkVersion) {
 }
 
 function nodeRow(version) {
-  const newEnough = version.localeCompare(MINIMUM_NODE, 'en', { numeric: true }) >= 0;
-  if (newEnough) return ready('Node', `${version}.`);
+  if (version === REQUIRED_NODE) return ready('Node', `${version}.`);
 
   return missing(
     'Node',
-    `${version}. Hobkin needs ${MINIMUM_NODE} or newer.`,
-    'Install a newer Node from https://nodejs.org or your version manager.',
+    `${version}. Hobkin needs exactly Node ${REQUIRED_NODE}.`,
+    'Install the pinned Node with your version manager.',
   );
 }
 

@@ -81,10 +81,10 @@ export type PiRun = (
 
 const realRun: PiRun = (file, args, options, done) => execFile(file, [...args], options, done)
 
-/** pi and npm are Node scripts. With a short PATH their `env node` finds the Node beside them, or the host's own. */
+/** Run pi and npm scripts on the host’s pinned Node, even if their directory contains another Node. */
 const environment = (file: string): NodeJS.ProcessEnv => ({
   ...process.env,
-  PATH: [dirname(file), dirname(process.execPath), process.env.PATH ?? ''].filter(Boolean).join(delimiter),
+  PATH: [dirname(process.execPath), dirname(file), process.env.PATH ?? ''].filter(Boolean).join(delimiter),
 })
 
 interface Ran {

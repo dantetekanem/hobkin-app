@@ -6,7 +6,7 @@
   "description": "Review a code change for a person: the change as reviewable units, a level per unit (safe, mid, high), and a story to read top to bottom.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "26.13.1"
   },
   "exports": {
     ".": "./src/index.ts"

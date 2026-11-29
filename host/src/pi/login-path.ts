@@ -37,7 +37,7 @@ export function markedPath(output: string): string | null {
 export function withFolders(path: string, added: readonly string[], last: string = dirname(process.execPath)): string {
   const kept: string[] = []
   for (const folder of path.split(delimiter)) if (folder && !kept.includes(folder)) kept.push(folder)
-  const tail = kept.at(-1) === last ? kept.pop() : undefined
+  const tail = kept.length > 1 && kept.at(-1) === last ? kept.pop() : undefined
   for (const folder of added) if (folder && folder !== tail && !kept.includes(folder)) kept.push(folder)
   if (tail) kept.push(tail)
   return kept.join(delimiter)

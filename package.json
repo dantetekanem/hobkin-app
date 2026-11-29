@@ -7,7 +7,14 @@
   "description": "A Mac client for hobkin: the conversation on the left, its work on the right.",
   "packageManager": "pnpm@11.12.0",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "26.13.1"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.13.1",
+      "onFail": "download"
+    }
   },
   "imports": {
     "#shared/*": "./shared/*",

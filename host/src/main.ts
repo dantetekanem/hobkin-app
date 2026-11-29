@@ -1,3 +1,4 @@
+import 'hobkin/src/cli/node-runtime.mjs'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { DEV_PORT } from './access.ts'

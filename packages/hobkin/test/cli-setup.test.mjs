@@ -10,7 +10,7 @@ import { askWith, formatSetup, ghState, gitState, setupChecks, setupGuide } from
 const { engines, peerDependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const piPackage = '@earendil-works/pi-coding-agent';
 const pinned = peerDependencies[piPackage];
-const minimumNode = engines.node.replace('>=', '');
+const requiredNode = engines.node;
 
 const modelTable = [
   'provider    model           context  max-out  thinking  images',
@@ -73,7 +73,7 @@ const proofToolsAre = ({ java = java21, jar = '/home/.hobkin/tools/tla/tla2tools
 const ownGit = { which: name => `/usr/local/bin/${name}` };
 
 async function checks(root, { tools, ...options } = {}) {
-  const rows = await setupChecks(root, { exec: fakeTools(tools).exec, nodeVersion: minimumNode, piSdkVersion: pinned, proofTools: proofToolsAre(), ...ownGit, ...options });
+  const rows = await setupChecks(root, { exec: fakeTools(tools).exec, nodeVersion: requiredNode, piSdkVersion: pinned, proofTools: proofToolsAre(), ...ownGit, ...options });
   return Object.fromEntries(rows.map(row => [row.name, row]));
 }
 
@@ -95,7 +95,7 @@ test('a ready machine reads as ok, and setup only asks tools about themselves', 
   const { exec, calls } = fakeTools();
   const rows = await setupChecks(root, {
     exec,
-    nodeVersion: minimumNode,
+    nodeVersion: requiredNode,
     piSdkVersion: pinned,
     proofTools: proofToolsAre(),
     ...ownGit,
@@ -174,21 +174,14 @@ test('Pi: a launcher starts every Pi, so it is asked and its own copy does not c
   assert.ok(gone.detail.includes('my-pi-launcher'));
 });
 
-test('Node is compared with engines by number, not by text', async t => {
+test('Node setup accepts only the runtime pinned in engines', async t => {
   const root = home(t);
-  const [major, minor] = minimumNode.split('.').map(Number);
-  const longerMinor = `${major}.${minor + 81}.0`;
-  const longerMajor = `${major + 78}.0.0`;
-
-  for (const newEnough of [minimumNode, longerMinor, longerMajor]) {
-    assert.equal((await checks(root, { nodeVersion: newEnough })).Node.state, 'ok', newEnough);
+  assert.equal((await checks(root, { nodeVersion: engines.node })).Node.state, 'ok');
+  for (const version of ['22.19.0', '99.0.0', engines.node + '-rc.1']) {
+    const row = (await checks(root, { nodeVersion: version })).Node;
+    assert.equal(row.state, 'missing', version);
+    assert.ok(row.detail.includes(version) && row.detail.includes(engines.node));
   }
-
-  const older = `${major}.${minor - 1}.9`;
-  const row = (await checks(root, { nodeVersion: older })).Node;
-  assert.equal(row.state, 'missing');
-  assert.ok(row.detail.includes(older) && row.detail.includes(minimumNode));
-  assert.ok(row.fix);
 });
 
 test('git: installed or not', async t => {
@@ -205,7 +198,7 @@ test('git: Apple\'s /usr/bin/git is never run, so a Mac without the command line
   const tools = '/Library/Developer/CommandLineTools';
   const gitOf = async answers => {
     const { exec, calls } = fakeTools(answers);
-    const rows = await setupChecks(root, { exec, nodeVersion: minimumNode, piSdkVersion: pinned, proofTools: proofToolsAre(), ...appleGit });
+    const rows = await setupChecks(root, { exec, nodeVersion: requiredNode, piSdkVersion: pinned, proofTools: proofToolsAre(), ...appleGit });
     return { row: rows.find(row => row.name === 'git'), calls };
   };
 
@@ -228,7 +221,7 @@ test('git: Apple\'s /usr/bin/git is never run, so a Mac without the command line
 
   // Elsewhere /usr/bin/git is git itself.
   const { exec, calls } = fakeTools();
-  await setupChecks(root, { exec, nodeVersion: minimumNode, piSdkVersion: pinned, proofTools: proofToolsAre(), which: () => '/usr/bin/git', platform: 'linux' });
+  await setupChecks(root, { exec, nodeVersion: requiredNode, piSdkVersion: pinned, proofTools: proofToolsAre(), which: () => '/usr/bin/git', platform: 'linux' });
   assert.ok(calls.includes('git --version'));
   assert.ok(!calls.includes('xcode-select -p'));
 });

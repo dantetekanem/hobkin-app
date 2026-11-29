@@ -19,7 +19,7 @@ Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and s
 1. Check each tool, and install only the ones that are missing, each with its official installer:
    - Apple's Command Line Tools (not the Xcode app): check with `xcode-select -p`. If missing, run
      `xcode-select --install`, tell me to press Install in the window that opens, and wait until it finishes.
-   - Node 22.19 or newer: check with `node -v`. If missing or older, install it from https://nodejs.org.
+   - Use the exact Node version in `.tool-versions`. Run `mise install` and check `mise exec -- node -v`.
    - pnpm 11: check with `pnpm -v`. If missing, run `npm install -g pnpm@11`.
    - Rust: check with `cargo -V`. If missing, install it with rustup (https://rustup.rs),
      then run `. "$HOME/.cargo/env"`.
@@ -36,7 +36,7 @@ Or do it yourself:
    | Tool | Check | Install |
    | --- | --- | --- |
    | Apple's Command Line Tools (not the Xcode app) | `xcode-select -p` | `xcode-select --install` |
-   | Node 22.19 or newer | `node -v` | https://nodejs.org, or `brew install node` |
+   | Node pinned in `.tool-versions` | `node -v` | `mise install` |
    | pnpm 11 | `pnpm -v` | `npm install -g pnpm@11` |
    | Rust | `cargo -V` | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`, then open a new terminal |
 

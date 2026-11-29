@@ -14,7 +14,7 @@ This folder is hobkin's runtime. The hobkin-client host loads it as the `hobkin`
 
 ## Run the tests
 
-The runtime is a pnpm project of its own. Use pnpm 11.12.0, the version pinned in `package.json`. `pnpm install` downloads Node 26.3.1, the development runtime set in `devEngines.runtime`, and pnpm scripts run on that Node. Your global Node and pnpm launcher stay as they are. The runtime itself runs on Node 22.19 or newer.
+The runtime is a pnpm project of its own. Use pnpm 11.12.0, the version pinned in `package.json`. Use the exact Node version in `engines.node` for the CLI, host and tests. From the checkout root, `mise install` installs the pinned tools; `mise exec -- node -v` shows the active runtime.
 
 Point `HOBKIN_HOME` at a temporary folder, so no test can reach your real `~/.hobkin`:
 
