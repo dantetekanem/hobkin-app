@@ -22,7 +22,7 @@ Toggle == /\ allOpen' = ~allOpen /\ stale' = TRUE /\ choice' = "none"
           /\ visible' = ~allOpen /\ UNCHANGED defaultOpen
 \* code: ui/src/features/agent-activity/blocks.ts:99
 \* words: A new arrival has no manual choice or earlier global toggle.
-Arrive == /\ stale' = FALSE /\ choice' = "none" /\ visible' = allOpen \/ defaultOpen
+Arrive == /\ stale' = FALSE /\ choice' = "none" /\ visible' = (allOpen \/ defaultOpen)
           /\ UNCHANGED <<allOpen,defaultOpen>>
 \* words: A block can receive settings, clicks, global toggles and arrivals.
 Next == Settings \/ Click \/ Toggle \/ Arrive
