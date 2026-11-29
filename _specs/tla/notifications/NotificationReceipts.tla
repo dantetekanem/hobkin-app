@@ -12,7 +12,7 @@ Init == known = {} /\ told = {} /\ dispatched = {}
 \* code: ui/src/features/notifications/request.ts:62
 \* words: First contact marks the currently waiting keys without dispatch.
 FirstContact ==
-    \E h \in Homes \ known, waiting \in SUBSET ({h} \X Ids):
+    \E h \in Homes \ known: \E waiting \in SUBSET ({h} \X Ids):
         /\ known' = known \cup {h}
         /\ told' = told \cup waiting
         /\ UNCHANGED dispatched
