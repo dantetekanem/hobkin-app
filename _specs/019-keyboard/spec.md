@@ -91,6 +91,10 @@ The whole app can be used without touching the mouse. The message input is home.
 
 ## Proof
 
+Formal checkpoint: [`InputOwnership.tla`](../tla/keyboard/InputOwnership.tla) and [`InputOwnership.cfg`](../tla/keyboard/InputOwnership.cfg) model the routing subset of A4 and A12 (unmodified arrows on an unobstructed menu message input). `ArrowSafety` and `InitialSafety` exclude agent entry except on empty Down; `EscapeSafety` covers only Escape at home. The model assumes no veil, overlay or board; caret movement, actual focus and visual markers require separate evidence.
+
+Full conformance is not established: A2 and A15 conflict with current Control+Tab navigation and reverse Tab in an agent composer; A5's Command+J now toggles Mind; A6's Command+P is absent from the frame map; A18's reload is refused by window dialogs. See `ui/src/app/key-map.ts` and `ui/test/keys.test.ts`. The Control+Tab canvas boundary in [040-canvas-board](../040-canvas-board/spec.md) also conflicts with A2. These discrepancies need reconciliation before a joint proof; the remaining criteria and shared boundaries are not covered by this model.
+
 - A1. check: reload the app and type. The text lands in the message input.
 - A2. `ui/test/keys.test.ts` › "tab walks the menu and wraps", "tab changes the screen from anywhere, with or without text in the message", and "tab from inside the canvas keeps the keyboard in the canvas" assert navigation and canvas-focus handoff. One-shot Lightpanda against `http://localhost:5187/` verified that Tab from the message input opened Routines, prevented the browser default, and left focus inside the new screen; `*:5188/*` and HTTPS requests were blocked.
 - A4. `ui/test/keys.test.ts` › "down enters the agents only when the message is empty"
