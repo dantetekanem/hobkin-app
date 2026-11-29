@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { buildInvocation, namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
 import { BRIDGE } from '../src/cli/bridge.mjs';
 import { scheduleExtension } from '../src/cli/schedule-extension.mjs';
+import { cacheNoticeExtension } from '../src/cli/cache-notice-extension.mjs';
 import { ownedRoleTools } from '../src/cli/owned-agent-extension.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
@@ -312,12 +313,13 @@ test("a durable hobkin started through a configured launcher schedules with its 
   assert.deepEqual(listed, [['Watch the changes', { kind: 'hobkin', id }, 'Change watcher']]);
 });
 
-test('through a launcher only a run that keeps schedules is given their tools, and the rest are left as the launcher starts them', t => {
+test('through a launcher only a run that keeps schedules is given their tools, and the rest only the cache notice', t => {
   const launcher = { command: ['fake-launcher'] };
   const session = buildInvocation(request(t, { launcher, schedules: true }));
   const other = buildInvocation(request(t, { launcher }));
   assert.equal(session.args.includes(scheduleExtension), true, 'a hobkin session run');
-  assert.equal(other.args.includes('--extension'), false);
+  // Every run beside a launcher tells Chat of Pi's cache misses (`cache-notice-extension.mjs`), and keeps the launcher's own extensions.
+  assert.deepEqual(other.args.filter((_, at) => other.args[at - 1] === '--extension'), [cacheNoticeExtension]);
   assert.equal(other.args.includes('--no-extensions'), false);
 });
 
