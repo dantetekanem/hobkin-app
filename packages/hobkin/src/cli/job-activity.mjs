@@ -100,6 +100,85 @@ const codemodeDetails = details => {
   if (fullOutputPath !== undefined) metadata.fullOutputPath = fullOutputPath;
   return metadata;
 };
+/**
+ * pi-autoresearch's facts about one of its runs, for the row the window draws as pi-autoresearch's own renderers do
+ * (080-autoresearch): `run_experiment` (2.0, which runs, decides and logs, and 1.9, which only runs) and 1.9's
+ * `log_experiment`. Only what the row shows, bounded: never the session's state, the run's notes or where its output is.
+ */
+const EXPERIMENT_TOOLS = new Set(['run_experiment', 'log_experiment']);
+const EXPERIMENT_STATUSES = new Set(['keep', 'discard', 'crash', 'checks_failed']);
+const MOST_EXPERIMENT_TAIL = 2000;
+const MOST_SECONDARY = 8;
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const seconds = value => (Number.isFinite(value) && value >= 0 ? value : undefined);
+const lastOf = text => {
+  const kept = boundedText(text, Infinity);
+  return kept ? (kept.length > MOST_EXPERIMENT_TAIL ? endOf(kept, MOST_EXPERIMENT_TAIL) : kept) : undefined;
+};
+/** The best kept primary metric of the session's segment, as pi-autoresearch finds it (`findBestMetric`). */
+function bestOf(state) {
+  const kept = state.results.filter(result => result?.segment === state.currentSegment && result.status === 'keep' && Number.isFinite(result.metric));
+  if (!kept.length || state.bestMetric === null) return undefined;
+  const metrics = kept.map(result => result.metric);
+  return state.bestDirection === 'higher' ? Math.max(...metrics) : Math.min(...metrics);
+}
+function timingOf(timing) {
+  if (!isRecord(timing)) return undefined;
+  const run = seconds(timing.runSeconds), checks = seconds(timing.checksSeconds);
+  if (run === undefined || checks === undefined) return undefined;
+  const loop = seconds(timing.loopSeconds);
+  const longest = isRecord(timing.longest) && boundedText(timing.longest.name, 80) && seconds(timing.longest.seconds) !== undefined
+    ? { name: boundedText(timing.longest.name, 80), seconds: timing.longest.seconds } : undefined;
+  return { ...(loop === undefined ? {} : { loop }), run, checks, ...(longest ? { longest } : {}) };
+}
+function experimentFacts(details) {
+  if (!isRecord(details)) return undefined;
+  const facts = {};
+  const elapsed = boundedText(details.elapsed, 40);
+  if (elapsed) facts.elapsed = elapsed;
+  const { experiment, state } = details;
+  const logged = isRecord(experiment) && EXPERIMENT_STATUSES.has(experiment.status) && isRecord(state) && Array.isArray(state.results);
+  if (logged) {
+    facts.run = state.results.length;
+    facts.status = experiment.status;
+    facts.description = boundedText(experiment.description, 500) ?? '';
+    if (Number.isFinite(experiment.metric) && experiment.metric > 0) facts.metric = experiment.metric;
+    facts.metricName = boundedText(state.metricName, 80) || 'metric';
+    facts.metricUnit = boundedText(state.metricUnit, 16) ?? '';
+    const best = bestOf(state);
+    if (best !== undefined) facts.best = best;
+    const units = new Map((Array.isArray(state.secondaryMetrics) ? state.secondaryMetrics : []).filter(isRecord).map(metric => [metric.name, metric.unit]));
+    const secondary = Object.entries(isRecord(experiment.metrics) ? experiment.metrics : {})
+      .filter(([name, value]) => boundedText(name, 80) && Number.isFinite(value)).slice(0, MOST_SECONDARY)
+      .map(([name, value]) => ({ name: boundedText(name, 80), value, unit: boundedText(units.get(name), 16) ?? '' }));
+    if (secondary.length) facts.secondary = secondary;
+    const revisits = isRecord(experiment.asi) ? experiment.asi.revisits_run : undefined;
+    if (Number.isInteger(revisits) && revisits > 0) facts.revisits = revisits;
+  } else if (boundedText(details.metricName, 80)) {
+    facts.metricName = boundedText(details.metricName, 80);
+    facts.metricUnit = boundedText(details.metricUnit, 16) ?? '';
+  }
+  const wall = seconds(details.durationSeconds) ?? seconds(details.wallClockSeconds);
+  if (wall !== undefined) facts.wall = wall;
+  const checksSeconds = seconds(details.checksDuration) ?? 0;
+  if (details.checksTimedOut === true) facts.checks = { state: 'timeout', seconds: checksSeconds };
+  else if (details.checksPass === true) facts.checks = { state: 'passed', seconds: checksSeconds };
+  else if (details.checksPass === false) facts.checks = { state: 'failed', seconds: checksSeconds };
+  const timing = timingOf(details.timing);
+  if (timing) facts.timing = timing;
+  if (typeof details.logged === 'boolean') facts.logged = details.logged;
+  if (details.incompatibleOutput === true) facts.incompatible = true;
+  // A run that was not logged in the same call, as pi-autoresearch 1.9's run_experiment returns it.
+  if (!logged) {
+    if (typeof details.crashed === 'boolean') facts.crashed = details.crashed;
+    if (typeof details.timedOut === 'boolean') facts.timedOut = details.timedOut;
+    if (Number.isInteger(details.exitCode)) facts.exitCode = details.exitCode;
+    if (Number.isFinite(details.parsedPrimary)) facts.parsed = details.parsedPrimary;
+  }
+  const tail = lastOf(facts.checks && facts.checks.state !== 'passed' ? details.checksOutput : details.tailOutput);
+  if (tail) facts.tail = tail;
+  return Object.keys(facts).length ? facts : undefined;
+}
 const TERMINAL_CHILD = new Set(['completed', 'failed', 'cancelled']);
 
 /**
@@ -244,6 +323,12 @@ export class JobActivity {
       if (metadata) entry.codemode = metadata;
       else delete entry.codemode;
     } else delete entry.codemode;
+    // Each update brings its own facts, never changed afterwards, so a copy handed out can hold them as they are.
+    if (EXPERIMENT_TOOLS.has(entry.name) && output !== undefined) {
+      const facts = experimentFacts(output?.details);
+      if (facts) entry.experiment = facts;
+      else delete entry.experiment;
+    }
     this.changed(entry);
   }
 

@@ -24,6 +24,7 @@ import { previewOf } from './preview.ts'
 import { RowStamp, Stamped } from './Stamp.tsx'
 import { atOf, foldOf, looksSummary, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
 import { useUnfold, type Unfold } from './unfold.ts'
+import { ExperimentStep } from '@/features/autoresearch/ExperimentStep.tsx'
 import { proofCheckOf } from '@/features/proofs/proof-match.ts'
 import { ProofCheckStep, useCheckRun } from '@/features/proofs/ProofCheckStep.tsx'
 import { useNear } from './use-colors.ts'
@@ -138,6 +139,8 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
       return <OtherTool id={step.key} name={step.name} summary={step.summary} state={step.state} output={step.output} failure={step.failure} />
     case 'report':
       return <AgentReport step={step} />
+    case 'experiment':
+      return <ExperimentStep step={step} />
   }
 }
 

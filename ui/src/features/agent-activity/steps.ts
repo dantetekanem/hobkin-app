@@ -1,4 +1,5 @@
-import { AGENT_REPORT, sameEntry, type ActivityEntry } from '#shared/protocol/activity.ts'
+import { AGENT_REPORT, sameEntry, type ActivityEntry, type ExperimentFacts } from '#shared/protocol/activity.ts'
+import { isExperimentTool, type ExperimentTool } from '#shared/autoresearch/rows.ts'
 import { proofCheckOf } from '../proofs/proof-match.ts'
 import { isSkillLoad } from './skills.ts'
 import { isTaskTool } from './tasks.ts'
@@ -90,6 +91,11 @@ export type Step =
   | (Base & { kind: 'change'; change: Change })
   | (Base & { kind: 'looks'; looks: Look[] })
   | (Base & { kind: 'tool'; name: string; summary: string; state: CallState; output: string; failure?: string })
+  /**
+   * One of pi-autoresearch's calls, drawn as pi-autoresearch draws it (_specs/080-autoresearch): its arguments, how it
+   * stands, the facts hobkin keeps about its result (`ActivityEntry.experiment`) and the words it gave back.
+   */
+  | (Base & { kind: 'experiment'; name: ExperimentTool; args: Record<string, unknown>; state: CallState; facts: ExperimentFacts | undefined; output: string })
   /**
    * A report one of the agent's own agents sent back (`AGENT_REPORT`): who sent it, whether it went well, its summary and
    * the report. One that came back in a group has no report in the step, only the teams session and file it is kept in.
@@ -337,6 +343,7 @@ function scriptsOf(entries: readonly ActivityEntry[]): Map<string, string> {
 
 /** The group a single call makes on its own. */
 function groupOf(entry: ActivityEntry, options: ReadOptions): Group {
+  if (isExperimentTool(entry.name)) return { kind: 'experiment', entries: [entry] }
   const kind = STEP_OF[familyOf(entry.name)]
   if (kind === 'change') return { kind, entries: [entry], path: pathOf(entry, options.cwd) }
   return { kind, entries: [entry] }
@@ -374,6 +381,11 @@ function groupsOf(entries: readonly ActivityEntry[], options: ReadOptions): Grou
     if (options.tasksOnLine && isTaskTool(entry.name) && entry.state !== 'failed') continue
     // A failed load is no skill (skills.ts), so it stays a step. A SKILL.md read leaves its group of reads.
     if (options.tasksOnLine && isSkillLoad(entry)) continue
+    // Each of pi-autoresearch's calls is a row of its own, as it draws them.
+    if (isExperimentTool(entry.name)) {
+      groups.push({ kind: 'experiment', entries: [entry] })
+      continue
+    }
 
     const kind = STEP_OF[familyOf(entry.name)]
     const path = kind === 'change' ? pathOf(entry, options.cwd) : undefined
@@ -489,6 +501,19 @@ function buildStep(group: Group, carried: Carried, ended: boolean, options: Read
         state,
         output: first.output ?? '',
         ...(failure ? { failure } : {}),
+      }
+      return { step }
+    }
+    case 'experiment': {
+      const step: Step = {
+        kind: 'experiment',
+        key,
+        entries,
+        name: isExperimentTool(first.name) ? first.name : 'run_experiment',
+        args: argsOf(first),
+        state: stateOf(first, ended),
+        facts: first.experiment,
+        output: first.output ?? '',
       }
       return { step }
     }

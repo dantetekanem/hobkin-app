@@ -8,6 +8,47 @@ export interface CodemodeMetadata {
   fullOutputPath?: string
 }
 
+/**
+ * pi-autoresearch's facts about one of its runs, as hobkin keeps them for the row the window draws as pi-autoresearch's own
+ * renderers do (_specs/080-autoresearch, `experimentFacts` in hobkin's `src/cli/job-activity.mjs`): from `run_experiment`,
+ * which in pi-autoresearch 2.0 runs, decides and logs, and in 1.9 only runs, and from 1.9's `log_experiment`. Never the
+ * session's state.
+ */
+export interface ExperimentFacts {
+  /** While it runs, how long so far, as pi-autoresearch counts it ("1m 4s"). */
+  elapsed?: string
+  /** A logged run: its number in the session, how it ended and what it tried. */
+  run?: number
+  status?: 'keep' | 'discard' | 'crash' | 'checks_failed'
+  description?: string
+  /** Its primary metric when above zero, the metric's name and unit, and the best kept one in the session's segment. */
+  metric?: number
+  metricName?: string
+  metricUnit?: string
+  best?: number
+  /** Its other metrics, with their units. */
+  secondary?: { name: string; value: number; unit: string }[]
+  /** The benchmark's wall time, in seconds. */
+  wall?: number
+  /** `.auto/checks.sh`: passed, failed or timed out, and how long it took. */
+  checks?: { state: 'passed' | 'failed' | 'timeout'; seconds: number }
+  /** The loop's timing, in seconds: the whole loop, the run, the checks, and its longest step. */
+  timing?: { loop?: number; run: number; checks: number; longest?: { name: string; seconds: number } }
+  /** The earlier run this one tries again. */
+  revisits?: number
+  /** The end of what the benchmark printed, or of a check that failed: at most 2,000 characters. */
+  tail?: string
+  /** Whether pi-autoresearch 2.0 logged it in the same call. Left out by 1.9. */
+  logged?: boolean
+  /** The benchmark printed no `METRIC <name>=` line, so nothing was logged. */
+  incompatible?: boolean
+  /** A run that was not logged in the same call (1.9): whether it crashed or timed out, its exit code and the metric it printed. */
+  crashed?: boolean
+  timedOut?: boolean
+  exitCode?: number
+  parsed?: number
+}
+
 export interface ActivityEntry {
   /** `message:<n>:<part>` for the agent's words, `tool:<call id>` for a tool call. */
   id: string
@@ -28,6 +69,8 @@ export interface ActivityEntry {
   outputLength?: number
   /** Bounded codemode operation previews, never nested result bodies. */
   codemode?: CodemodeMetadata
+  /** pi-autoresearch's facts about the run, for its `run_experiment` and `log_experiment` calls. */
+  experiment?: ExperimentFacts
   /**
    * For a call another tool made while it ran, such as each call of a codemode script: the id of that tool's entry
    * (`tool:<call id>`). Left out for a call the model made, and by a runtime from before 2026-11-25.
@@ -82,7 +125,14 @@ export type ActivitySteps = ActivityStep[]
 export function sameEntry(left: ActivityEntry, right: ActivityEntry): boolean {
   if (left === right) return true
   const keys = Object.keys(left) as (keyof ActivityEntry)[]
-  return keys.length === Object.keys(right).length && keys.every((key) => key === 'codemode' ? sameCodemode(left.codemode, right.codemode) : left[key] === right[key])
+  return keys.length === Object.keys(right).length && keys.every((key) => sameField(key, left, right))
+}
+
+/** One field of two entries says the same: codemode's calls and an experiment's facts by what they hold, the rest as they are. */
+function sameField(key: keyof ActivityEntry, left: ActivityEntry, right: ActivityEntry): boolean {
+  if (key === 'codemode') return sameCodemode(left.codemode, right.codemode)
+  if (key === 'experiment') return left.experiment === right.experiment || JSON.stringify(left.experiment) === JSON.stringify(right.experiment)
+  return left[key] === right[key]
 }
 
 function sameCodemode(left: CodemodeMetadata | undefined, right: CodemodeMetadata | undefined): boolean {
@@ -103,7 +153,7 @@ function growthOf(before: ActivityEntry, after: ActivityEntry): Growth | null {
   for (const key of keys) {
     const was = before[key]
     const now = after[key]
-    if (key === 'codemode' ? sameCodemode(before.codemode, after.codemode) : was === now) continue
+    if (sameField(key, before, after)) continue
     if (growth || (key !== 'text' && key !== 'output') || typeof was !== 'string' || typeof now !== 'string') return null
     if (now.length <= was.length || !now.startsWith(was)) return null
     growth = { field: key, add: now.slice(was.length) }
