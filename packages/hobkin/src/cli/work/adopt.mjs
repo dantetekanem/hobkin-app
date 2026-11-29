@@ -1,4 +1,5 @@
 import { findProject, nameOf } from './names.mjs';
+import { trueOutcome } from './controls.mjs';
 import { fileItem, ownerView, paths, readItems, updateItem } from './store.mjs';
 import { defaultBranch, gitOrNothing, isMerged } from './tree.mjs';
 import { stackNameOf } from './stacks.mjs';
@@ -50,7 +51,7 @@ function issueItem(root, project, items, issue) {
   return item;
 }
 
-export async function adoptBranch(root, reference, { title, branch, state = 'branch', summary, proof, kind = 'chore', issue: named, stack }, now = Date.now()) {
+export async function adoptBranch(root, reference, { title, branch, state = 'branch', summary, proof, kind = 'chore', issue: named, stack, left, acceptance }, now = Date.now()) {
   const project = findProject(root, reference);
   const issue = issueOf(named);
   if (![title, summary, proof].every(isText)) throw Error('A branch is registered with its title, summary and proof.');
@@ -69,7 +70,9 @@ export async function adoptBranch(root, reference, { title, branch, state = 'bra
   const finished = { state: 'branch', branch, summary: summary.trim(), proof: proof.trim(), attempts: 0, lastError: null, ...(stackName ? { stack: stackName } : {}) };
   const own = issue ? issueItem(root, project, items, issue) : null;
   const item = own ?? fileItem(root, project.slug, { key: `adopted:${branch}:${tip.slice(0, SHORT_SHA)}`, kind, title: title.trim(), brief: summary.trim() }, now);
-  updateItem(root, project.slug, item.id, finished, now);
+  const outcome = await trueOutcome(root, project.slug, { ...finished, id: item.id, ...(left === undefined ? {} : { left }), ...(acceptance === undefined ? {} : { acceptance }) });
+  updateItem(root, project.slug, item.id, outcome, now);
+  if (outcome.state === 'open') return { ok: true, id: item.id, message: `Registered ${branch} on ${nameOf(project)} as unfinished work: "${item.title}". ${outcome.left}` };
 
   const where = own ? `, the item for ${issue.repo}#${issue.number}` : '';
   const unlinked = issue && !own ? ` hobkin has no item for ${issue.repo}#${issue.number}, so it is not linked: the user adds the issue from the GitHub page.` : '';

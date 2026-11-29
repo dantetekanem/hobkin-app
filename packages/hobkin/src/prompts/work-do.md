@@ -92,6 +92,8 @@ A `workNote` that opens with "hobkin's review found this branch risky to deploy"
 { "id": "<id>", "state": "branch", "summary": "What changed, in a sentence.", "proof": "What failed first, then what passes now.", "left": "What remains, including any missing permission, access or decision." }
 ```
 
+Use `state: open` whenever assigned work or required proof remains, and `left: null` when a previously reported gap has been resolved. For an explicit acceptance checklist in the original brief, include `acceptance: { head: "<git rev-parse HEAD>", checks: [{ criterion: "<exact checklist text without its list marker or A-number>", status: "passed", evidence: "<command and observed result>" }] }` in every terminal report. Report every criterion, including `failed` or `pending` checks; only a fully passed checklist on the final candidate can finish. A separately actionable new finding can be included in an open report as `finding: { key: "<stable key>", message: "<specific decision or next action>" }`; do not use this for ordinary unfinished assigned work.
+
 Write `summary`, `proof` and `left` as plain sentences for a person, with normal spaces between words and numbers, as in the description: `returned 61 records (23 high, 29 moderate, 9 low)`, never `returned61 records (23high/29moderate/9low)`. The user reads them on a card.
 
 Use `"state": "pr"` with `"pr": "<url>"` when you opened a PR. Use `"state": "done"` only when the assigned outcome is complete and needed no code change, with what you found in `summary`, unless this run is a review. Missing permission or access is not completion; report it without marking the item done. A repository with no remote ends at `branch`. Never merge.

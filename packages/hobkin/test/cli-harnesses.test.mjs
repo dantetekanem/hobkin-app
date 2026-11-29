@@ -220,6 +220,20 @@ test('Pi checks effective model and thinking before submission and returns sessi
   assert.equal(calls[0].args[calls[0].args.indexOf('--thinking') + 1], 'high');
 });
 
+test('the Work owner continues a partial item in the same Pi process before admitting the final answer', { timeout: 3000 }, async t => {
+  const calls = [];
+  const input = { ...request(t), purpose: 'work-do' };
+  const program = rpc(`
+    send({ type: 'tool_execution_end', toolName: 'bash', result: {} });
+    const text = cmd.message === 'Continue the remaining check.' ? 'Whole item passed.' : 'First check passed.';
+    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }] } });
+    send({ type: 'agent_settled' });`);
+  const result = await runHarness(input, { spawnProcess: fake(program, calls),
+    continueWork: text => text === 'First check passed.' ? 'Continue the remaining check.' : null });
+  assert.equal(result.text, 'Whole item passed.');
+  assert.equal(calls.length, 1);
+});
+
 const metricMessage = (timestamp, extra = {}) => ({ role: 'assistant', provider: 'test', model: 'model', timestamp,
   stopReason: 'stop', content: [{ type: 'text', text: 'PRIVATE answer' }], durationMs: 12,
   usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 2, cost: { total: 0.1 } }, ...extra });

@@ -48,7 +48,9 @@ export function runReport(result) {
     const raw = [result.restarted?.error, result.error].filter(Boolean).join('\n\n').trim();
     return [opening, result.text?.trim(), raw && raw !== line && raw !== `${line}.` && errorDetails(raw)].filter(Boolean).join('\n\n');
   }
-  const report = result.text || result.error || 'No result text.';
+  const report = result.status === 'incomplete' && result.workCheckpoint?.quiet === false
+    ? checkpointText(result.text || result.error || 'No result text.')
+    : result.text || result.error || 'No result text.';
   const failure = result.text && result.error ? `\n\n---\n\n**Execution failure:** ${result.error}` : '';
   const restarted = result.restarted ? `\n\n---\n\n${RESTARTED}\n\n${errorDetails(result.restarted.error)}` : '';
   return `${report}${failure}${restarted}`;
@@ -60,6 +62,20 @@ const talkBackLine = /^(?:\*\*)?(critical|useful|blocked)(?:\*\*)?:(?:\*\*)?\s+(
 const nextLine = /^(?:\*\*)?next(?:\*\*)?:(?:\*\*)?\s+(.+)$/i;
 const LONGEST_NEXT = 300;
 const withoutBold = text => text.replace(/\*\*$/, '').trim();
+
+const checkpointText = text => String(text).trim().replace(/^[^\n]+/, line => {
+  const match = line.match(talkBackLine);
+  return match ? withoutBold(match[2]) : line;
+});
+
+/** Unlike a finished Work report, an exposed checkpoint tells the user what still needs action. */
+export function checkpointNotice(run) {
+  if (run.status !== 'incomplete' || run.result?.workCheckpoint?.quiet !== false) return null;
+  const lines = trimmedLines(checkpointText(runOutcomeText(run)));
+  const message = lines.next().value || 'Work is incomplete.';
+  const next = firstLineAfter(lines)?.match(nextLine)?.[1];
+  return { level: run.result.workCheckpoint.held ? 'blocked' : 'useful', message: message.slice(0, 1024), ...(next ? { next: withoutBold(next).slice(0, LONGEST_NEXT) } : {}) };
+}
 
 /** The text's lines one at a time, each trimmed, so a reader that needs the first two never cuts up a long report. */
 function* trimmedLines(text) {
@@ -107,7 +123,8 @@ export const saysNothingNew = ({ outcome, body }) => {
 };
 
 /** A run that found nothing new. Its receipt, log line and counts stay, but no report is kept or shown. */
-export const isQuietRun = run => saysNothingNew({ outcome: run.status, body: run.result?.text });
+export const isQuietRun = run => (run.status === 'incomplete' && run.result?.workCheckpoint?.quiet === true)
+  || saysNothingNew({ outcome: run.status, body: run.result?.text });
 
 // `Useful:` marks an ordinary report for hobkin and tells a reader nothing, so a report shown on screen starts at its point. The saved text keeps the word.
 const usefulWord = /^\s*useful:[ \t]+/i;

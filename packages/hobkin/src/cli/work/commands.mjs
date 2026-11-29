@@ -437,7 +437,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     }
     case 'item': {
       // Agents file work through this, and `max`, `grade`, `review` (Change Review's ratings come in through `recordGrades`, never from a run), `reviewAsked`, `reviewAskedFor`, `modelAsked`, `modelAskedFor`, `workNote`, the issue an item came from and what a merge, an offer or a deploy records are only ever hobkin's or the user's word, so none can arrive here. `stack` is read only when a branch is registered.
-      const { max, grade, review, reviewAsked, reviewAskedFor, explicitMergeHead, modelAsked, modelAskedFor, workNote, landed, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, ...item } = await readJson(input);
+      const { max, grade, review, reviewAsked, reviewAskedFor, explicitMergeHead, modelAsked, modelAskedFor, workNote, landed, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, workCheckpoint, ...item } = await readJson(input);
       if (isGoal(readProject(root, args[0])) && (item.branch !== undefined || item.pr !== undefined || ['branch', 'pr'].includes(item.state))) throw Error(GOAL_HAS_NO_BRANCHES);
       // A branch an agent already made, with no item yet, is registered as finished work. Its `issue` only finds hobkin's own item for that issue.
       if (!item.id && item.branch !== undefined) return adoptBranch(root, args[0], { ...item, ...(issue === undefined ? {} : { issue }), stack });
@@ -448,7 +448,8 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
       if (item.launch) assertLaunch(item.launch);
       if (item.files !== undefined && !(Array.isArray(item.files) && item.files.every(file => typeof file === 'string'))) throw Error('files must be a list of paths relative to the project\'s folder.');
       // A session the main agent was handed this work by has said how it went, so its card comes back now, not when the hand-off runs out.
-      const reported = item.state || item.proof ? { withMainAgent: null } : {};
+      if (item.finding != null && (typeof item.finding.key !== 'string' || !item.finding.key.trim() || typeof item.finding.message !== 'string' || !item.finding.message.trim())) throw Error('finding requires a stable key and a message.');
+      const reported = item.state || item.proof ? { withMainAgent: null, finding: item.finding ?? null } : {};
       return updateItem(root, args[0], item.id, { ...(await trueOutcome(root, args[0], item)), ...reported });
     }
     case 'tree': return treeFor(root, args[0]);

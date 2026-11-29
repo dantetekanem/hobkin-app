@@ -1487,6 +1487,91 @@ test('a do run that ends without recording an outcome goes straight back in the 
   assert.deepEqual([next.branch, next.attempts, next.lastError], [tried.branch, 1, tried.lastError]);
 });
 
+test('the live owner only prompts again for fresh progress within its budget and never past a user decision', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  const mode = readMode(h.root);
+  h.runtime.ownedLifecycle = { snapshot: () => [] };
+  const prompts = [];
+  h.agent = async (request, { continueWork }) => {
+    const check = () => continueWork('Useful: subset passed.');
+    updateItem(h.root, 'api', id, { state: 'open', proof: 'First check passed.', left: 'Exercise second path.' });
+    writeMode(h.root, { dailyTokens: 1 });
+    prompts.push(await check());
+    writeMode(h.root, { dailyTokens: mode.dailyTokens });
+    prompts.push(await check());
+    updateItem(h.root, 'api', id, { state: 'open', proof: 'First check passed.', left: 'Need account.' });
+    const { fileDecision } = await import('../src/cli/decisions.mjs');
+    fileDecision(h.root, { question: 'Provide a test account?', choices: [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }], answerTo: { kind: 'work', slug: 'api', item: id } });
+    prompts.push(await check());
+  };
+  await h.tick();
+  assert.equal(prompts[0], null);
+  assert.match(prompts[1], /original permissions/);
+  assert.equal(prompts[2], null);
+  const [result] = Object.values(h.runtime.data.runs).filter(run => run.work?.item === id).map(run => run.result);
+  assert.equal(result.status, 'incomplete');
+  assert.ok(result.workCheckpoint.held && result.workCheckpoint.quiet);
+  assert.deepEqual(readMode(h.root).queueSkipped, [`item:api:${id}`]);
+});
+
+test('an open proof checkpoint is not a finish; its original item continues through the next authorized start', async t => {
+  const h = fixture(t);
+  const offered = await offeredDrafts(h);
+  const [{ id }] = readItems(h.root, 'api');
+  const left = 'Compare the remaining shared boundary.';
+  h.agent = request => {
+    if (request.purpose !== 'work-do') return;
+    git(request.cwd, 'commit', '--allow-empty', '-qm', 'Add bounded proof');
+    updateItem(h.root, 'api', id, { state: 'open', summary: 'Bounded proof only.', proof: '13 focused tests passed.', left });
+  };
+  await h.tick();
+  const receipts = () => Object.values(h.runtime.data.runs).filter(run => run.work?.item === id);
+  assert.deepEqual(receipts().map(run => run.status), ['incomplete']);
+  assert.equal(receipts()[0].result.workCheckpoint.quiet, true);
+  assert.deepEqual(offered, []);
+  writeMode(h.root, { enabled: false, autoPick: false });
+  await h.tick();
+  assert.equal(receipts().length, 1);
+  writeMode(h.root, { enabled: true });
+  h.agent = request => {
+    if (request.purpose !== 'work-do') return;
+    assert.equal(h.work(request).item.left, left);
+    updateItem(h.root, 'api', id, { state: 'branch', left: '', proof: 'All shared boundaries passed.' });
+  };
+  await h.tick();
+  assert.deepEqual(receipts().map(run => run.status), ['incomplete', 'completed']);
+  assert.deepEqual(offered.map(({ id }) => id), [id]);
+});
+
+test('repeated partial evidence backs off, stops automatic tries, and publishes an actionable finding only once', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  h.agent = request => {
+    if (request.purpose !== 'work-do') return;
+    updateItem(h.root, 'api', id, { state: 'open', proof: 'Shared invariant still fails.', left: 'Repair boundary.', finding: { key: 'invariant', message: 'An invalid transition is accepted.' } });
+  };
+  for (let n = 0; n < 5; n++) { await h.tick(); h.clock += HOUR; }
+  const receipts = Object.values(h.runtime.data.runs).filter(run => run.work?.item === id);
+  assert.ok(receipts.length >= 2 && receipts.length <= 3);
+  assert.ok(receipts.every(run => run.status === 'incomplete'));
+  assert.equal(receipts.filter(run => !run.result.workCheckpoint.quiet && run.result.text.includes('invalid transition')).length, 1);
+  assert.match(receipts.at(-1).result.text, /no new evidence/i);
+  assert.deepEqual(readMode(h.root).queueSkipped, [`item:api:${id}`]);
+});
+
+test('a user stop after the agent records an open checkpoint does not automatically resume it', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  h.agent = () => { updateItem(h.root, 'api', id, { state: 'open', proof: 'One check.', left: 'One more.' }); };
+  h.result = { status: 'interrupted', error: 'Stopped for now.' };
+  await h.tick();
+  assert.deepEqual(readMode(h.root).queueSkipped, [`item:api:${id}`]);
+});
+
 test('a run that said nothing still leaves the next one a reason', async t => {
   const h = fixture(t);
   await readyToDo(h);

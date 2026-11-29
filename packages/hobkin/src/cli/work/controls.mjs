@@ -1,3 +1,4 @@
+import { modelFacts, readRuns, specsAt } from './proofs.mjs';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
@@ -774,15 +775,69 @@ async function pushAndOpen(root, project, item, head, draft, gh) {
   return { url, open };
 }
 
+// Explicit checklists are a durable contract. Copy their text, not the run's own list.
+function acceptanceCriteria(brief = '') {
+  const criteria = [];
+  let section = false;
+  for (const line of brief.split('\n')) {
+    if (/^\s*(?:#+\s*)?acceptance(?: criteria| checks| checklist)?:?\s*$/i.test(line.replaceAll('**', ''))) {
+      section = true;
+      continue;
+    }
+    const checkbox = line.match(/^\s*[-*]\s+\[[ xX]\]\s+(.+)$/);
+    const identified = line.replaceAll('**', '').match(/^\s*(?:[-*]\s+)?A\d+[.:)]?\s+(.+)$/);
+    const bullet = section && line.match(/^\s*(?:[-*]|\d+[.)])\s+(.+)$/);
+    if (checkbox || identified || bullet) criteria.push((checkbox || identified || bullet)[1].replace(/^(?:\*\*)?A\d+(?:\*\*)?[.:)]?\s+/, '').trim());
+    else if (line.trim()) section = false;
+  }
+  return [...new Set(criteria)];
+}
+
+async function strictProofGap(root, slug, item, repo, head) {
+  const runs = readRuns(root).filter(run => run.project === slug && run.item === item && run.head === head);
+  const names = new Set(runs.map(run => run.spec));
+  const specs = (await specsAt(repo, head)).filter(({ spec }) => names.has(spec));
+  const facts = modelFacts(runs, { slug, head, specs });
+  return facts.length && facts.length === names.size && facts.every(fact => fact.formal) ? null : 'No passing strict proof for every recorded model on this item at the candidate commit.';
+}
+
+function acceptanceGap(criteria, acceptance, head, needsHead) {
+  if (needsHead && (!head || acceptance?.head !== head)) return 'Acceptance evidence is missing or does not match the current branch head.';
+  const reports = Array.isArray(acceptance?.checks) ? acceptance.checks : [];
+  const missing = criteria.filter(criterion => {
+    const matching = reports.filter(report => report?.criterion === criterion);
+    return matching.length !== 1 || matching[0].status !== 'passed' || typeof matching[0].evidence !== 'string' || !matching[0].evidence.trim();
+  });
+  return missing.length ? `Acceptance checks still unproved: ${missing.join('; ')}` : null;
+}
+
 /**
  * `done` means no change was needed, so a branch holding commits the default branch lacks is finished work, whatever a run called it.
  * A fix's run works on a branch that belongs to the item that made it. With nothing to read here the run's word stands.
  */
 export async function trueOutcome(root, slug, change) {
-  if (change.state !== 'done') return change;
+  // A run reports progress; it never rewrites the assignment it is measured against.
+  const { brief: ignoredBrief, acceptanceGap: ignoredGap, ...outcome } = change;
+  change = outcome;
+  if (change.left != null && typeof change.left !== 'string') throw Error('left must be text or null.');
+  if (!['done', 'branch', 'pr'].includes(change.state)) return Object.hasOwn(change, 'left') ? { ...change, acceptanceGap: null } : change;
   const item = readItems(root, slug).find(({ id }) => id === change.id);
   const branch = change.branch ?? item?.branch;
   const project = readProject(root, slug);
+  const left = change.left ?? (change.left === null || item?.acceptanceGap ? null : item?.left);
+  if (typeof left === 'string' && left.trim() && !/^(?:none|nothing(?: remains)?|n\/a)[.!]?$/i.test(left.trim())) return { ...change, state: 'open', left, acceptanceGap: null };
+  const checks = acceptanceCriteria(item?.brief);
+  if (checks.length) {
+    const repo = project?.path ?? paths(root, slug).clone;
+    const needsHead = !isGoal(project) && Boolean(branch || change.state !== 'done');
+    const head = branch && needsHead ? await gitOrNothing(repo, 'rev-parse', '--verify', `refs/heads/${branch}`) : null;
+    const requiresStrictProof = checks.some(line => line.includes('hobkin proof check') && /strict TLAPS/i.test(line));
+    const gap = acceptanceGap(checks, change.acceptance, head, needsHead)
+      || (requiresStrictProof && await strictProofGap(root, slug, item.id, repo, head));
+    if (gap) return { ...change, state: 'open', left: gap, acceptanceGap: gap };
+    change = { ...change, left: null, acceptanceGap: null };
+  }
+  if (change.state !== 'done') return change;
   if (!branch || !project || item?.kind === SHIP_KIND) return change;
 
   const repo = project.path ?? paths(root, slug).clone;

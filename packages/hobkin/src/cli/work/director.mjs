@@ -18,6 +18,7 @@ import { afterMerges } from './after-merge.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
 import { discoveryMessage, hobkinCommand } from './chat.mjs';
 import { queuedIssue } from './closed-issues.mjs';
+import { admitWorkResult } from './checkpoint.mjs';
 import { retireClosedTrees, surveyAndClose } from './closing.mjs';
 import { declineStopped, toldStop } from './controls.mjs';
 import { fileOpenIssues } from './issues.mjs';
@@ -372,7 +373,12 @@ export class WorkDirector {
   }
 
   admitHelper(entry, { rootId, parentId }) {
-    if (rootId !== entry.id || !this.running().includes(entry) || this.runner.stopped
+    if (rootId !== entry.id || !this.canSpendAgain(entry, 'doing')) return false;
+    return parentId === entry.id || entry.children.some(child => child.id === parentId && child.status === 'running');
+  }
+
+  canSpendAgain(entry, requiredState) {
+    if (!this.running().includes(entry) || this.runner.stopped || this.runtime.workWaitsForChat
       || entry.stopping || entry.declined || entry.stalled || entry.moved) return false;
     const mode = readMode(this.root);
     const now = this.now();
@@ -382,11 +388,10 @@ export class WorkDirector {
     if (entry.slug) {
       const project = readProject(this.root, entry.slug);
       if (project?.state !== 'chosen' || project.paused) return false;
-      if (entry.item && readItems(this.root, entry.slug).find(item => item.id === entry.item)?.state !== 'doing') return false;
+      if (entry.item && readItems(this.root, entry.slug).find(item => item.id === entry.item)?.state !== requiredState) return false;
     }
     if (!Array.isArray(this.runtime.ownedLifecycle?.snapshot(entry.id))) return false;
     for (const run of this.running()) this.meterRun(run);
-    if (parentId !== entry.id && !entry.children.some(child => child.id === parentId && child.status === 'running')) return false;
     const fresh = entry.estimate?.fresh;
     const budget = budgetFor(this.root, mode, now, this.running());
     return Number.isFinite(fresh) && fresh >= 0 && !budget.helperHold && fitsDay(budget, fresh)
@@ -998,7 +1003,7 @@ export class WorkDirector {
   // No review starts here: Change Review rates a finished change itself, and hobkin's own scored run starts only from a card's Review button.
   async itemFinished(slug, item) {
     const { id, title, kind, state, reviewAsked, workNote, modelAsked } = item;
-    if (reviewAsked || workNote || modelAsked) updateItem(this.root, slug, id, { reviewAsked: false, workNote: null, modelAsked: null }, this.now());
+    if (reviewAsked || workNote || modelAsked || item.workCheckpoint) updateItem(this.root, slug, id, { reviewAsked: false, workNote: null, modelAsked: null, workCheckpoint: null }, this.now());
     if (!['branch', 'pr'].includes(state) || kind === 'pr-fix') return;
 
     this.onDraftDone({ slug, id, title, project: nameOf(readProject(this.root, slug)) });
@@ -1009,8 +1014,9 @@ export class WorkDirector {
     const interrupted = run?.status === 'interrupted';
     if ((interrupted && this.runner.stopped) || notTheWork(run)) return;
     const item = readItems(this.root, slug).find(entry => entry.id === id);
-    if (!item) return;
-    if (item.state !== 'doing') return this.itemFinished(slug, item);
+    if (!item || ['declined', 'merged', 'dropped'].includes(item.state)) return;
+    const checkpoint = run?.result?.workCheckpoint;
+    if (run?.status === 'completed' && !runnableStates.includes(item.state) && !checkpoint) return this.itemFinished(slug, item);
     if (moved) {
       writeState(this.root, slug, { folderNote: 'The folder left the run\'s branch, so the run stopped. Nothing was forced.' });
       this.sayAboutFolder(slug, `${this.folderOf(slug)} left the branch for "${item.title}" while it ran, so that run stopped. Nothing was forced.`);
@@ -1022,6 +1028,14 @@ export class WorkDirector {
     if (interrupted && !stalled) {
       updateItem(this.root, slug, id, { state: 'open' }, this.now());
       skipInQueue(this.root, `item:${slug}:${id}`);
+      return;
+    }
+    if (checkpoint) {
+      updateItem(this.root, slug, id, {
+        state: checkpoint.misses || checkpoint.held ? 'open' : 'doing', attempts: checkpoint.misses,
+        lastError: checkpoint.lastError, workCheckpoint: checkpoint,
+      }, this.now());
+      if (checkpoint.held) skipInQueue(this.root, `item:${slug}:${id}`);
       return;
     }
     const lastError = stalled ? QUIET_REASON : runError(run) || firstLine(run?.result?.text) || 'The run ended without recording an outcome.';
@@ -1122,6 +1136,13 @@ export class WorkDirector {
         ...(memories ? { memories: 'run' } : {}),
         signal,
       }, {
+        ...(lane === 'do' && { continueWork: async text => {
+          const { workCheckpoint } = await admitWorkResult(this.root, entry, { status: 'completed', text });
+          if (!workCheckpoint?.resume || workCheckpoint.misses || !workCheckpoint.quiet || signal.aborted
+            || !this.canSpendAgain(entry, 'open')) return null;
+          updateItem(this.root, slug, item, { state: 'doing', attempts: 0, workCheckpoint }, this.now());
+          return 'Your item is still open. Continue from its recorded proof and remaining criteria in this session, within the original permissions.';
+        } }),
         beforeSpawn: identity => !signal.aborted && this.admitHelper(entry, identity),
         onEvent: event => this.runner.onActivity(id, event),
         onReady: send => inbox.resolve(send),
@@ -1133,6 +1154,8 @@ export class WorkDirector {
       let ended;
       try {
         ended = handed ? this.handedOutcome(entry) : await runIn(place, signal);
+        if (lane === 'do' && !signal.aborted) ended = await admitWorkResult(this.root, entry, ended);
+        if (signal.aborted && ['incomplete', 'completed'].includes(ended.status)) ended = { ...ended, status: 'interrupted', text: '', error: 'Work was interrupted.' };
         return this.noteUsageLimit(ended, sessionFile);
       } finally {
         // Handing the folder back takes it off the run's branch, which is no move of the user's (`guardFolders`).

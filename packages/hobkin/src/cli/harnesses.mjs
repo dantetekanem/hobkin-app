@@ -506,7 +506,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 }
 
 /** The caller persists admission before invoking this function. It never retries a child; only its signal stops one. */
-export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
+export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
   const invocation = buildInvocation(request);
@@ -653,6 +653,14 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
         assistant = undefined;
         joining = false;
         await child.request('prompt', { message: prompt('work-unstarted') });
+      } else if (continueWork && request.purpose === 'work-do' && assistant?.stopReason === 'stop') {
+        const message = await continueWork(result.text);
+        request.signal?.throwIfAborted();
+        if (message) {
+          assistant = undefined;
+          joining = false;
+          await child.request('prompt', { message });
+        } else { takesMessages = false; settled.resolve(); }
       } else if (livesOn()) { idle = true; onIdle(result.text); }
       else { takesMessages = false; settled.resolve(); }
     } catch (error) { settled.reject(error); }

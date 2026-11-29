@@ -427,7 +427,7 @@ function maxWait({ running, budget }) {
 }
 
 /** With auto-pick off a row starts only on a pick, or when it finishes work already done. */
-const mayStart = ({ autoPick }, row) => autoPick || row.picked || finishesWork(row);
+const mayStart = ({ autoPick }, row) => autoPick || row.picked || row.item?.workCheckpoint?.resume === true || finishesWork(row);
 
 /** Only a row that can start holds another back. A skipped one stays where it is, and with auto-pick off nothing else ever starts, so waiting on anything else never ends. */
 export const canStart = (mode, row) => !row.skipped && !row.held && mayStart(mode, row);

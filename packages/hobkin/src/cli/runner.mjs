@@ -6,6 +6,7 @@ import { changeSchedule, loadSchedules, scheduleDate, scheduleTimes } from './sc
 import { runHarness as defaultRunHarness } from './harnesses.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { buildContext } from './context.mjs';
+import { isQuietRun } from './reports.mjs';
 import { readMemory } from './memory.mjs';
 import { keepsMemories, runIndex } from './memories.mjs';
 import { imagesProblem } from './paste-image.mjs';
@@ -615,7 +616,7 @@ export class HobkinRunner {
     const state = given ?? await this.runtime.state();
     const runs = Object.values(state.runs);
     const reports = runs
-      .filter(run => run.kind === 'background' && run.result?.text && (run.status !== 'no_change' || run.trigger === 'manual'))
+      .filter(run => run.kind === 'background' && run.result?.text && !isQuietRun(run) && (run.status !== 'no_change' || run.trigger === 'manual'))
       .map(run => ({
         id: run.id,
         title: run.title,

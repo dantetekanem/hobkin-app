@@ -95,7 +95,7 @@ import { safeSteps, turnFrom } from './turn-metrics.mjs';
 import { withoutSinceNote } from './prompt-parts.mjs';
 import { PastedImages } from './paste-image.mjs';
 import { forgetUnread, readUnread } from './unread.mjs';
-import { deletedReportIds, isQuietRun, readReport, referToReport, reportNoticeId, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
+import { checkpointNotice, deletedReportIds, isQuietRun, readReport, referToReport, reportNoticeId, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
 export { readLocalView } from './view.mjs';
 
 const textOf = message => (typeof message.content === 'string' ? message.content
@@ -831,7 +831,7 @@ export class HobkinApplication {
       notices.push(notice);
       noticeIds.add(notice.id);
     }
-    const scheduledReports = runs.filter(isVisibleScheduledReport)
+    const scheduledReports = runs.filter(run => isVisibleScheduledReport(run) && !isQuietRun(run))
       .sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''));
     for (const run of scheduledReports) {
       if (noticedRunIds.has(run.id)) continue;
@@ -839,12 +839,13 @@ export class HobkinApplication {
       const id = reportNoticeId(run.id);
       if (noticeIds.has(id)) continue;
       const scheduleName = String(run.title ?? run.scheduleId ?? 'your routine').slice(0, 512);
-      const triage = reportTriage(run);
+      const checkpoint = checkpointNotice(run);
+      const triage = checkpoint ?? reportTriage(run);
       if (triage?.level === 'nothing') continue;
       // A run the user started by hand answers them, so the desk posts its line at once.
       const byHand = run.trigger === 'manual' ? { asked: true } : {};
       // A busy project would push the conversation out of Chat, so what needs no answer takes a quiet line that folds into the next.
-      if (run.work?.slug && !['critical', 'blocked'].includes(triage?.level)) {
+      if (!checkpoint && run.work?.slug && !['critical', 'blocked'].includes(triage?.level)) {
         if (triage?.level === 'useful') notices.push({ ...finishedLine(id, scheduleName, triage.message, run.finishedAt), ...byHand });
         continue;
       }
@@ -864,7 +865,7 @@ export class HobkinApplication {
         tone: held ? 'blocked' : triage?.level,
         at: run.finishedAt,
         // Work stops on a work run's item until the user acts. The desk weighs it and takes it off the line.
-        ...(run.work?.slug ? { blocksWork: true } : {}),
+        ...(run.work?.slug && (!checkpoint || run.result.workCheckpoint.held) ? { blocksWork: true } : {}),
         ...byHand,
       });
       noticeIds.add(id);

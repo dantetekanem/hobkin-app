@@ -8,7 +8,7 @@ import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { fileDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { createMemoryExtension } from '../src/cli/memory.mjs';
 import { openPiSession } from '../src/cli/pi-session.mjs';
-import { readReport, saveReport } from '../src/cli/reports.mjs';
+import { readReport, reportNoticeId, saveReport } from '../src/cli/reports.mjs';
 import { startSession } from '../src/cli/session.mjs';
 import { recordSessionEnd, recordSessionStart, sessionsToTell, sessionsToWake } from '../src/cli/session-log.mjs';
 import { recordCardAction } from '../src/cli/work/card-actions.mjs';
@@ -340,6 +340,80 @@ test('a work run gets one quiet line from its Useful line, a look with nothing n
       ['api: Fix login: Fixed the login redirect on hobkin/abc.', 'quiet'],
       ['web: Keys: A secret leaked.', 'critical'],
     ]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a Work dispatch posts nothing for the partial return and one report when the same item finishes', async t => {
+  const h = fixture(t);
+  const project = chooseProject(h.root, repository(h.root, 'api'));
+  const item = fileItem(h.root, 'api', { key: 'check', kind: 'fix', title: 'Check both paths', brief: 'Check both paths.' });
+  const returns = [];
+  const app = await h.openApp({ runHarness: async request => {
+    if (request.purpose !== 'work-do') return { status: 'failed', error: 'No report rewrite in this fixture.' };
+    const { item: assigned } = JSON.parse(request.prompt).work;
+    returns.push(assigned.id);
+    const finished = returns.length === 2;
+    updateItem(h.root, 'api', assigned.id, finished
+      ? { state: 'done', proof: 'Both paths passed.', left: null }
+      : { state: 'open', proof: 'First path passed.', left: 'Check second path.' });
+    return { status: 'completed', text: finished ? 'Useful: Both paths passed.' : 'Useful: First path passed.' };
+  } });
+  try {
+    const dispatch = async () => {
+      app.director.startDo(project, readItems(h.root, 'api')[0]);
+      await app.director.closing;
+      return app.refresh();
+    };
+    const partial = await dispatch();
+    assert.deepEqual(partial.reports.filter(row => row.scheduleId === 'work.api.do'), []);
+    const complete = await dispatch();
+    assert.deepEqual(returns, [item.id, item.id]);
+    assert.deepEqual(complete.reports.filter(row => row.scheduleId === 'work.api.do').map(row => row.outcome), ['completed']);
+    const runs = Object.values((await app.runtime.state()).runs).filter(run => run.work?.item === item.id);
+    assert.deepEqual(runs.map(run => run.status), ['incomplete', 'completed']);
+    assert.equal(readReport(h.root, runs[0].id, null), null);
+    assert.equal(chat(complete).filter(line => line.id === reportNoticeId(runs[1].id)).length, 1);
+  } finally { await app.close(); }
+});
+
+test('incomplete Work checkpoints are quiet unless they require a user action', async t => {
+  const h = fixture(t);
+  const app = await h.openApp();
+  try {
+    await app.runtime.change(state => {
+      for (const id of ['quiet-checkpoint', 'action-checkpoint', 'finding-checkpoint']) {
+        const { result, finishedAt, ...run } = backgroundRun(id, { status: 'running' });
+        state.runs[id] = run;
+      }
+    });
+    await app.runtime.finish('quiet-checkpoint', { status: 'incomplete', text: 'Useful: A branch now exists.', workCheckpoint: { quiet: true } });
+    await app.runtime.finish('action-checkpoint', { status: 'incomplete', text: 'Useful: Please authorize access to the test account.', workCheckpoint: { quiet: false, held: true } });
+    await app.runtime.finish('finding-checkpoint', { status: 'incomplete', text: 'A second service accepts expired sessions.', workCheckpoint: { quiet: false, held: false } });
+
+    await app.refresh();
+    const view = await app.refresh();
+    assert.equal((await app.runner.snapshot()).reports.some(({ id }) => id === 'quiet-checkpoint'), false);
+    assert.equal(view.completedJobReports['quiet-checkpoint'], null);
+    assert.equal(readReport(h.root, 'quiet-checkpoint', null), null);
+    assert.equal(view.reports.some(({ id }) => id === 'quiet-checkpoint'), false);
+    assert.equal(chat(view).some(({ id }) => id === reportNoticeId('quiet-checkpoint')), false);
+    const findings = chat(view).filter(({ id }) => id === reportNoticeId('finding-checkpoint'));
+    assert.equal(findings.length, 1);
+    assert.ok(!findings[0].blocksWork && !findings[0].finishedLine);
+    const action = view.reports.find(({ id }) => id === 'action-checkpoint');
+    assert.equal(action.outcome, 'incomplete');
+    assert.equal(action.body, 'Please authorize access to the test account.');
+    assert.equal(readReport(h.root, action.id, null), action.body);
+    assert.equal(view.completedJobReports[action.id].body, action.body);
+    assert.deepEqual(chat(view).filter(({ id }) => id === reportNoticeId(action.id)).map(({ content, tone }) => [content, tone]), [
+      ['api: Fix login: Please authorize access to the test account.', 'blocked'],
+    ]);
+    const saved = JSON.parse(readFileSync(join(h.root, 'runtime/view.json'), 'utf8'));
+    assert.equal(saved.reports.some(({ id }) => id === 'quiet-checkpoint'), false);
+    assert.equal(saved.reports.find(({ id }) => id === action.id).outcome, 'incomplete');
+    assert.equal(saved.messages.filter(({ content }) => content.includes('authorize access')).length, 1);
   } finally {
     await app.close();
   }
