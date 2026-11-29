@@ -48,6 +48,8 @@ hobkin's character is no longer a pointed hood. The user picks one of four pets 
 
 ## Proof
 
+Bounded client choice model: `_specs/tla/avatar/PetChoice.tla` with `_specs/tla/avatar/PetChoice.cfg`. `Init`, `Select` and `Reload` and their safety theorems cover the normalized client choice in A2/A3/A9. The shared settings boundary (020-settings) assumes synchronous successful local storage writes and a single window; setup (025-onboarding) observes `Setup(choice)`, always a real pet, including when decoration is disabled. This is a joint observation invariant only, not a proof of either neighbor's full lifecycle. The model does not cover actual rendering, cross-window subscriptions, storage failures, the website, native icon, mood motion (052-ten-times-lighter), or crab routing. A1/A4–A8/A10 still need separate source, visual, runtime or empirical evidence; the render portions of A2/A3/A9 also remain unverified.
+
 - A1. check: `rg` for the hood path `100 22 Q160` in `ui/`, `src-tauri/app-icon.svg` and `~/Poetry/hobkin.dev` finds nothing.
 - A2. `ui/test/pets.test.ts` › the settings store keeps the pet and defaults to Ears; check: still renders of the Pet tile.
 - A3. `ui/test/pets.test.ts` › a saved state without a pet loads Ears; check: hobkin.dev with empty storage.
