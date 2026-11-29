@@ -557,6 +557,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       publish()
     },
     runs: () => (owner.snapshot?.runs ?? []) as RunSummary[],
+    // Claude Code's own commands for an agent on Claude Code (079-claude-code-commands). Only a live host asks the real claude.
+    ...(live ? { claude: new ClaudeCommands({ findClaude }) } : {}),
+    onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
   })
   const done = { ok: true } as const
   // Local backup of the home: automatic while this host runs, and on the user's word (never agent restore).
@@ -570,9 +573,6 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     busy: () => (owner.snapshot && busy() ? 'hobkin is answering or something is running. Restore once it is quiet.' : null),
   })
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
-    // Claude Code's own commands for an agent on Claude Code (079-claude-code-commands). Only a live host asks the real claude.
-    ...(live ? { claude: new ClaudeCommands({ findClaude }) } : {}),
-    onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
   const readPi = options.piSetup ?? (() => piSetup({ ownNode: nodeBin(root), ...(live ? { launcher: () => configLauncher(root) } : {}) }))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
