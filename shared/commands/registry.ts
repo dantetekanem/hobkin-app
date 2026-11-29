@@ -5,6 +5,7 @@ import type { IntegrationsState } from '../integrations/wire.ts'
 import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wire.ts'
 import { BUILT_IN_THEMES, paletteProblems } from '../protocol/appearance.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
+import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
@@ -897,6 +898,12 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
     hobkin: true,
+  },
+  'autoresearch.read': {
+    description:
+      "Read the pi-autoresearch session in a durable hobkin's folder, for its page's dashboard: the folder pi-autoresearch works in, whether its loop is on, paused or off, its playbook and its log. Null when the folder has no session, and for a hobkin on Claude Code.",
+    runs: 'host',
+    args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
   },
   'hobkin.list': {
     description: 'List the durable hobkins you can message, newest first, each with its id, title and whether it works or waits.',
@@ -1858,6 +1865,7 @@ export interface CommandResults {
   /** What it works on now, or from when, in words. */
   'hobkin.change': { message: string }
   'hobkin.read': HobkinConversation
+  'autoresearch.read': AutoresearchView | null
   'hobkin.list': { hobkins: HobkinReach[] }
   /** `started`: the words began its next turn, which is `run`. `queued`: they wait for the turn in flight to end, so no run yet. */
   'hobkin.tell': { started: boolean; queued: boolean; run: string | null }

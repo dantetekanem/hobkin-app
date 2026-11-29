@@ -72,7 +72,7 @@ import { agentHandlers } from './agents.ts'
 import { AgentScheduleReader, scheduleEnvironmentOf, scheduleHandlers, scheduleOperationsOf, scheduleRunsOf } from './schedules.ts'
 import { memoryHandlers, memoryOperationsAt } from './memories.ts'
 import { hobkinHandlers } from './hobkins.ts'
-import { autoresearchMissing } from './autoresearch.ts'
+import { autoresearchHandlers, autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
 import { appearanceRequest, loadHostAppearance } from './appearance-host.ts'
@@ -929,6 +929,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
       autoresearchMissing: (cwd) => autoresearchMissing(cwd),
     }),
+    // The pi-autoresearch session in a durable hobkin's folder, for its page's dashboard (080-autoresearch).
+    ...autoresearchHandlers({ app: hobkin, data: () => hobkin().runtime.directory }),
     // Action Items answered from the window, each through hobkin's own decision or learning action (012).
     ...decisionHandlers({ app: hobkin }),
     // And dismissed from it with hobkin's own dismissal.

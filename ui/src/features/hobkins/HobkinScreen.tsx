@@ -71,6 +71,9 @@ import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type T
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
 import { hobkinLine } from './rules.ts'
+import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
+import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
+import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
 import { useNewHobkin } from './store.ts'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
 import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
@@ -294,6 +297,8 @@ function Part({ id, split, prepared, sent, sending, recall }: PartProps) {
         // A hobkin with no turn yet has no conversation to read: the page waits for its first message.
         loading={state === 'live' && read === null && !problem && !fresh}
       />
+      {/* pi-autoresearch's dashboard, above the talk box as its widget is above Pi's editor (080-autoresearch). */}
+      <AutoresearchDashboard id={id} hobkin={hobkin} connected={connected} liveRun={liveRun} />
     </PartFrame>
   )
 }
@@ -852,6 +857,14 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     const text = (words ?? draft).trim()
     setSaid(null)
     useAgentImages.getState().clearProblem(agent)
+    // Pi's terminal opens pi-autoresearch's fullscreen dashboard for this, so the page opens every run of its own
+    // dashboard instead of asking Pi, which would answer that it works only in a terminal (080-autoresearch).
+    const panel = useAutoresearchPanel.getState()
+    if (isDashboardCommand(text) && panel.showing[id]) {
+      panel.open(id)
+      if (words === undefined) setDraft('')
+      return
+    }
     // A command its session offers runs there, and a bare /model opens the choice of tier or model.
     if (!images.attachments.length && slash.sendCommand(text)) return
     // A /model or /effort line changes how the hobkin works instead of being sent to it.
