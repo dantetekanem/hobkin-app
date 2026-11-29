@@ -19,6 +19,7 @@ test('Pi discovers each packaged skill by default without diagnostics', t => {
     { name: 'tla-plus', filePath: TLA_SKILL },
     { name: 'copywriting', filePath: skillFile('copywriting') },
     { name: 'stop-slop', filePath: skillFile('stop-slop') },
+    { name: 'eli5', filePath: skillFile('eli5') },
     { name: 'pre-deploy-check', filePath: skillFile('pre-deploy-check') },
   ]);
   assert.deepEqual(diagnostics, []);
@@ -33,7 +34,7 @@ test('the extension hands Pi the shipped skills when Pi looks for resources', as
   assert.deepEqual(found, { skillPaths: SHIPPED_SKILLS });
 });
 
-test('work runs that name their extensions get the skills extension, and other runs and a launcher\'s are left alone', async () => {
+test('report-writing work, routine and session runs get the skills extension when extensions are named', async () => {
   const seen = [];
   const run = withShippedSkills(async request => { seen.push(request); });
   const named = ['/chrome/index.ts'];
@@ -41,11 +42,11 @@ test('work runs that name their extensions get the skills extension, and other r
   for (const purpose of ['work-discover', 'work-look', 'work-do']) await run({ purpose, extensions: named });
   await run({ purpose: 'reflection', extensions: named });
   await run({ extensions: named });
+  await run({ untilDone: true, extensions: named });
   await run({ purpose: 'work-do' });
 
-  const [discover, look, work, reflection, routine, underLauncher] = seen;
-  for (const workRun of [discover, look, work]) assert.deepEqual(workRun.extensions, [...named, skillsExtension]);
+  const [discover, look, work, reflection, routine, session, underLauncher] = seen;
+  for (const writer of [discover, look, work, routine, session]) assert.deepEqual(writer.extensions, [...named, skillsExtension]);
   assert.deepEqual(reflection.extensions, named);
-  assert.deepEqual(routine.extensions, named);
   assert.equal(underLauncher.extensions, undefined);
 });

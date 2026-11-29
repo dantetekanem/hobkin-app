@@ -36,6 +36,8 @@ Show one when seeing it answers better than words would: a screenshot of what yo
 
 ## Your report
 
+Before writing the report, read the built-in `eli5` skill and follow it. Name the user-visible rule checked, give a concrete example, state what remains untested and whether anything shipped; keep technical evidence in a `<details>` block.
+
 Start your `hobkin_done` report with one line: `Useful: <the point>`, `Critical: <the point>` when the user must act soon, or `Blocked: <the point>` when you could do none of the job. Then say what you did, what you found, which branch holds the change and whether it merged. Write numbers, paths and links exactly, and keep it short.
 
 End with a short list of next steps, best first. For each, say what to do, where, how big it is, whether it can be undone, and how sure you are. hobkin starts what it may do alone straight from this list, so make each step stand on its own.
