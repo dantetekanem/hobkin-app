@@ -72,7 +72,7 @@ Write to hobkin the way you'd write to a colleague. A small pet sits beside the 
 
 ### A hobkin of your own
 
-Press Command+N to start a hobkin of your own, one that you direct yourself. It keeps its whole conversation and is still there after a restart. Only you can end it. You can run it on one of your four model tiers, on Claude Code, or on any model Pi can reach. Type `/` to use Pi's commands, such as switching the model in the middle of a conversation.
+Press Command+N to start a hobkin of your own, one that you direct yourself. It keeps its whole conversation and is still there after a restart. Only you can end it. You can run it on one of your four model tiers, on Claude Code, or on any model Pi can reach. Choose Autoresearch to give it a goal and run [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop on a tier: it tries an idea, measures it, keeps what helps and reverts what doesn't, and its page shows the loop's dashboard as Pi does. Type `/` to use Pi's commands, such as switching the model in the middle of a conversation.
 
 Your hobkins can start helper agents, keep their own task lists, and set timers for themselves. Ask one to watch a pull request, and it sets a timer that wakes it only when the checks fail or finish. Each timer shows near the input with the time it fires next, and you can run it now, pause it or cancel it. As in other agent tools, you can stop an agent, let it keep going, or send it a message in the middle of its turn. Ctrl+Tab moves between agents.
 

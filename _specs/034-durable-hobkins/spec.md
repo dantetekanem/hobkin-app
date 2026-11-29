@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "017-model-tiers", "019-keyboard", "021-agent-rendering", "033-claude-code-agents"],
-  "updated": "2026-11-26"
+  "updated": "2026-11-28"
 }
 ---
 # Durable hobkins: a hobkin of your own with Command+N
@@ -34,6 +34,7 @@ Command+N starts a new hobkin that the user drives themselves. It is durable: it
 - A tier (fast, mid, high, max): the model and thinking that tier has when each turn starts, read from hobkin's tiers.
 - Claude Code with nothing asked: the installed `claude`, started as `033-claude-code-agents` starts it, with the permission mode `bypassPermissions`, whatever the Claude Code tile's switch and permissions say. The user picks its model and its thinking level in the sheet, from all of Claude Code's own (`default` for either passes none, so Claude Code uses its own). They start on what the last Claude hobkin used, else on the tile's. The first turn starts a Claude session and later turns resume it. The choice is offered only while Claude Code is installed, and it says in one line that it spends the Claude subscription and never asks before it acts.
 - Custom: any model Pi can reach now, with one of that model's thinking levels.
+- Autoresearch (`080-autoresearch`): pi-autoresearch's loop, with a goal, on one of the four tiers' Pi models, even a tier that sends hobkin's agents to Claude Code. Its first message is `/autoresearch <goal>`, and its page draws the loop's dashboard.
 - The choice is made once, at the start. It shows on the page and does not change afterwards.
 
 ### What the main hobkin hears
