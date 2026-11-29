@@ -758,6 +758,47 @@ test('Pi handled prompts fail without waiting for settlement and reap the owned 
   assert.notEqual(child.signalCode ?? child.exitCode, null);
 });
 
+// What Pi sends for an extension's command, as `/autoresearch` runs (080-autoresearch): what the command told the user,
+// then the prompt answered as handled. A command that starts the agent starts it after that answer.
+const handledBy = (program, said) => program.replace("reply({ disposition: 'started' });",
+  `${said.map((message, n) => `send({ type: 'extension_ui_request', id: 'notify-${n}', method: 'notify', message: ${JSON.stringify(message)}, notifyType: 'info' });`).join(' ')} reply({ disposition: 'handled' });`);
+
+test('a durable turn that begins with an extension command follows the agent the command starts', { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable', prompt: '/autoresearch optimize the sort' };
+  t.after(() => closeKept(input.sessionFile));
+  const message = { role: 'assistant', provider: 'test', model: 'model', timestamp: 1, stopReason: 'stop', content: [{ type: 'text', text: 'Baseline: 40ms.' }] };
+  const program = handledBy(rpc(`
+    setTimeout(() => {
+      send({ type: 'agent_start' });
+      send({ type: 'message_end', message: ${JSON.stringify(message)} });
+      send({ type: 'agent_settled' });
+    }, 50);
+  `), ['Autoresearch mode ON — no .auto/prompt.md found, loading autoresearch-create skill']);
+  const result = await runHarness(input, { spawnProcess: fake(program) });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Baseline: 40ms.');
+});
+
+test('a durable turn whose command starts nothing ends with what the command said, and its process is kept', { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable', prompt: '/autoresearch export' };
+  t.after(() => closeKept(input.sessionFile));
+  let child;
+  const program = handledBy(rpc(''), ['Dashboard at http://127.0.0.1:4321 (live updates)']);
+  const began = Date.now();
+  const result = await runHarness(input, { commandGraceMs: 100, spawnProcess: (...args) => (child = fake(program)(...args)) });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Dashboard at http://127.0.0.1:4321 (live updates)');
+  assert.ok(Date.now() - began < 2000, 'it ends as soon as nothing has started');
+  assert.equal(child.exitCode === null && child.signalCode === null, true, 'the process waits for the next turn');
+
+  // A command that says nothing still ends the turn, in hobkin's words.
+  const quiet = { ...request(t), purpose: 'durable', prompt: '/autoresearch pause' };
+  t.after(() => closeKept(quiet.sessionFile));
+  const silent = await runHarness(quiet, { commandGraceMs: 100, spawnProcess: fake(handledBy(rpc(''), [])) });
+  assert.equal(silent.status, 'completed');
+  assert.equal(silent.text, 'Pi ran /autoresearch.');
+});
+
 test('Pi accepts older prompt replies without a disposition', async t => {
   const result = await runHarness(request(t), { spawnProcess: fake(rpc(`
     send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Older reply' }] } });
@@ -1226,6 +1267,8 @@ test("a tool-using run records what its first model request was made of, as hash
     status(JSON.stringify({ parts: { instructions: 'You are hobkin, PRIVATE', tools: 'x' }, sizes: { instructions: 1, tools: 1, toolCount: 1 } })),
     status(JSON.stringify(first)),
     status(JSON.stringify({ parts: { instructions: 'ffffffffffff', tools: 'eeeeeeeeeeee' }, sizes: { instructions: 1, tools: 1, toolCount: 1 } })),
+    // It uses a tool, so a Work item that ran none is not sent back to work (`work-unstarted`).
+    { type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'read', result: { content: [] } },
     { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Useful: Done.' }] } },
     { type: 'agent_settled' },
   ];

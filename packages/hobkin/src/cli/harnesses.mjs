@@ -56,6 +56,12 @@ const completionGroup = Symbol('completion group');
 // While teams' files list agents out for an idle lead, they are read again this often, so one that stops beating
 // without a report lets the run go once teams' own heartbeat staleness has passed.
 const TEAMS_CHECK_MS = 15000;
+// Pi answers an extension's command as handled once the command has run, and an agent the command starts with
+// `sendUserMessage` begins just after (080-autoresearch). A durable turn waits this long for it before it ends as the
+// command's own.
+const COMMAND_GRACE_MS = 2000;
+// What a command told the user, kept for the turn's reply: enough for `/autoresearch help`, never a whole log.
+const MOST_COMMAND_NOTICES = 8, MOST_NOTICE_CHARS = 4000;
 const dialogMethods = new Set(['select', 'confirm', 'input', 'editor']);
 // A grouped swarm suppresses member reports and answers through wakes. Its first wake lets go of it here; a group that
 // wakes once per report still holds the run through teams' files (`finishUnlessOut`) while a member is out.
@@ -127,6 +133,8 @@ const MEMORY_EXTENSIONS = { run: memoryExtension, keeper: memoryKeeperExtension 
 // A run that waits on its schedules is started again once more this long after the last of them ends, should nothing
 // have woken it by then (056-agent-schedules).
 const SCHEDULES_GRACE_MS = 5 * 60000;
+/** A turn that an extension's command answered says what the command told the user, or that Pi ran it. */
+const commandReply = (notices, prompt) => notices.join('\n\n') || `Pi ran ${prompt.trim().split(/\s/, 1)[0]}.`;
 /** The tools an assistant reply called, by name. */
 const toolCallNames = message => (Array.isArray(message?.content) ? message.content : [])
   .filter(part => part?.type === 'toolCall' && typeof part.name === 'string').map(part => part.name);
@@ -483,7 +491,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 }
 
 /** The caller persists admission before invoking this function. It never retries a child; only its signal stops one. */
-export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, now = Date.now } = {}) {
+export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
   const invocation = buildInvocation(request);
@@ -550,6 +558,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // A code Work item may recover once, in this session, if its first report came without any tool execution.
   let executedTool = false;
   let retriedUnstartedWork = false;
+  // The agent began in this turn, and what extensions told the user meanwhile: a turn that an extension's command
+  // answered ends with those words when the command starts no agent (080-autoresearch).
+  const agentBegan = Promise.withResolvers();
+  let agentStarted = false;
+  const notices = [];
   // A run that can wait (053-run-waits): what the turn asked with `hobkin_wait`, the tools its last reply called, and
   // whether it was told once that Pi's own waits cannot wake it here. Only a run given the tool is told to use it.
   let waitAsked, calledLast = new Set(), toldPiWait = false;
@@ -672,6 +685,14 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
         if (typeof name === 'string') calledLast.add(name);
       }
     }
+    if (record.type === 'extension_ui_request' && record.method === 'notify' && typeof record.message === 'string' && notices.length < MOST_COMMAND_NOTICES) {
+      const words = clean(record.message).slice(0, MOST_NOTICE_CHARS).trim();
+      if (words) notices.push(words);
+    }
+    if (record.type === 'agent_start' && !agentStarted) {
+      agentStarted = true;
+      agentBegan.resolve(true);
+    }
     // A wait belongs to the turn that asked for it.
     if (record.type === 'agent_start') waitAsked = undefined;
     if (record.type === 'agent_start' && idle) {
@@ -734,8 +755,16 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       engine: 'pi', model, effort: request.effort, marks: { ...turn?.marks, ...(reused ? {} : { spawned, ready: Date.now() }) } } });
     // Images the user attached go with the words, as Pi's image content (`imagesProblem` in `paste-image.mjs`).
     const response = await child.request('prompt', { message: request.prompt, ...(request.images?.length ? { images: request.images } : {}) });
+    // A durable turn may begin with an extension's command, typed as in Pi's own editor, such as `/autoresearch <goal>`
+    // (080-autoresearch). The command has run. When it starts the agent, the turn follows that agent as any turn; when it
+    // starts nothing, the turn is the command's, and ends with what it told the user. Any other run asked for an answer.
+    let commandOnly = false;
     if (response?.disposition === 'handled') {
-      throw Error('Pi handled the prompt without starting an assistant response.');
+      if (!durable) throw Error('Pi handled the prompt without starting an assistant response.');
+      let grace;
+      const waited = new Promise(resolve => { grace = setTimeout(resolve, commandGraceMs, false); });
+      commandOnly = !agentStarted && !(await Promise.race([agentBegan.promise, waited]));
+      clearTimeout(grace);
     }
     takesMessages = true;
     // Pi's force submit for the user's message: what waits in Pi's queue comes back, the turn under way stops, and the
@@ -762,9 +791,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const streamingBehavior = how === 'follow-up' ? 'followUp' : 'steer';
       return child.request('prompt', { message, ...(images?.length ? { images } : {}), streamingBehavior });
     });
+    if (commandOnly) settled.resolve();
     await settled.promise;
-    // A job its agent said is done reports what it said then.
-    result.text = done ?? clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n'));
+    // A job its agent said is done reports what it said then, and a turn its command answered what the command said.
+    result.text = done ?? (commandOnly ? commandReply(notices, request.prompt)
+      : clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')));
     // A turn that asked to wait and then ended as a turn ends leaves the run waiting, whatever its last words.
     const asked = waitAsked !== undefined && assistant?.stopReason === 'stop';
     // A run that can wait and keeps a live schedule waits for it to wake it, as one that asked to wait does. A living
@@ -772,8 +803,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     const scheduledUntil = !untilDone && !asked && assistant?.stopReason === 'stop' && Number.isInteger(request.waits) && request.waits < MOST_WAITS ? schedulesUntil() : null;
     // A schedule with no end keeps it waiting with no time to start again: only a wake, or the schedule's end, starts it.
     const waiting = asked || typeof scheduledUntil === 'number';
-    // A run that waits, or whose agent said it is done, chose its end, so its last reply need not be its report.
-    const chosenEnd = waiting || done !== undefined;
+    // A run that waits, or whose agent said it is done, chose its end, so its last reply need not be its report. So did
+    // a command that started no agent.
+    const chosenEnd = waiting || done !== undefined || commandOnly;
     if (!chosenEnd && assistant?.stopReason === 'toolUse') throw Error(stoppedMidStep([...calledLast]));
     if (!chosenEnd && (assistant?.stopReason !== 'stop' || !result.text.trim())) {
       // Only retain the known quota sentence, never the provider payload or paid fallback advice.
