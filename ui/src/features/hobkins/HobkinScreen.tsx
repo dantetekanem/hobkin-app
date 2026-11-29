@@ -38,6 +38,7 @@ import { focusNewestStep, upToAgents, walkSteps } from '@/features/work/agent-ke
 import { RunPart, RunTalk } from '@/features/work/RunPage.tsx'
 import { StopAsk, useStopResult } from '@/features/work/StopAsk.tsx'
 import { useAgentImages } from '@/features/work/agent-images.ts'
+import { useAgentDraft } from '@/features/work/use-agent-draft.ts'
 import { useAgentImageInput } from '@/features/work/use-agent-image-input.ts'
 import { doingOf, folderName, hasHost, hueOf } from '@/lib/host/frame.ts'
 import { changeLine } from '@/features/chat/change-line.ts'
@@ -792,7 +793,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const agent = hobkinAgentId(id)
   const images = useAgentImageInput(agent, true)
   const withAgents = useHasSubagents(agent)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useAgentDraft(agent)
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)

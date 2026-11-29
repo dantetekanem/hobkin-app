@@ -50,6 +50,7 @@ import { sayToAgent } from './say.ts'
 import { useStopResult } from './StopAsk.tsx'
 import { endTarget, waitingRows, type TalkAgent, type TalkQueue } from './talk.ts'
 import { usePageSlash } from './use-agent-slash.ts'
+import { useAgentDraft } from './use-agent-draft.ts'
 import { useAgentImageInput } from './use-agent-image-input.ts'
 import { useTalkControls } from './use-talk-controls.ts'
 
@@ -474,7 +475,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, finished }: { age
   const live = useHasHost()
   const images = useAgentImageInput(agentId, !finished)
   const withAgents = useHasSubagents(agentId)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useAgentDraft(agentId)
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)
