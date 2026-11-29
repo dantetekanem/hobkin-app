@@ -64,6 +64,10 @@ Nothing is lost between sittings or between front ends. The app reopens where th
 
 ## Proof
 
+The persisted-text portion of A11 is modeled in [`UnreadRetention.tla`](../tla/continuity/UnreadRetention.tla) with [`UnreadRetention.cfg`](../tla/continuity/UnreadRetention.cfg). `Keep`, `Open` and `Forget` correspond to `keepUnread`, `readUnread` and `forgetUnread`; `Retention` proves preservation across save and reopen and `InitialType`/`StepType` establish closure of the modeled text collection. Assumptions: readable storage, at most two distinct nonempty texts in this instance, no concurrent writer, and no failure during atomic replacement. This abstraction does not establish order, message identity, UI insertion, crash detection or automatic-send behavior. The implementation deduplicates by text and truncates to 20 entries; unbounded message retention is not established.
+
+Shared boundaries still require proof: host ownership and recovery (002-host), and chat delivery and recognition (003-chat). A1–A10 and the remainder of A11 are not covered by this model. Visual restoration, window prompts, cross-front-end behavior and power assertions require separate empirical evidence.
+
 - A1. `host/test/view-state.test.ts` › "saves and returns the view state"
 - A2. check: close the window with a scripted run active, then with none.
 - A3. `host/test/lifecycle.test.ts` › "a detached host finishes its run and a new window attaches"
