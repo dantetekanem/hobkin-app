@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.7 — 2026-11-28
+
+- Ask hobkin to add a clock, Mac usage stats or the output of a command to your Home board.
+- On a Work project, write a goal and choose **Plan it**. Once you agree on the plan, hobkin files its tasks and tracks their progress.
+- Claude Code agents can use their own slash commands. You can switch a durable hobkin's tier from the keyboard.
+- Stopping a teammate no longer leaves its job waiting for a report that will never arrive.
+- Work retries once if an item's first turn uses no tools. When it publishes a PR, it respects the project's draft or published setting.
+- Automatic native reviews run only for eligible YOLO changes. Proof-only changes can follow the existing merge rules when the proof covers the spec and tests confirm the implementation matches it.
+
 ## 0.2.6 — 2026-11-28
 
 ### Ludicrous mode
