@@ -1,6 +1,6 @@
 ---- MODULE GoalCardMarks ----
 \* models: ui/src/features/onboarding/cards.ts
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, TLAPS
 VARIABLES kept, dropped
 vars == <<kept, dropped>>
 Cards == 1..6
