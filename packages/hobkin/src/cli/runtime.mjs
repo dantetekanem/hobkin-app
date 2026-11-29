@@ -8,6 +8,7 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { compactionDue } from './compaction.mjs';
 import { allCardActions, recordCardAction } from './work/card-actions.mjs';
 import { doingAfter } from './doing.mjs';
+import { stoppedLine } from './work/names.mjs';
 import { skipInQueue } from './work/store.mjs';
 import { JobActivity, OwnedActivity } from './job-activity.mjs';
 import { closePiSession, openPiSession, withPiCancellation } from './pi-session.mjs';
@@ -94,7 +95,7 @@ function recordUserStop(root, run, actions) {
   const existing = (actions ?? allCardActions(root)).find(action => action.id === id);
   if (existing?.userStop && existing.did && existing.line) return;
   const did = `The user stopped run ${run.id} (${run.title}). ${run.userStop.reason} Do not retry or restart this stopped work unless the user explicitly asks. Partial results are retained.`;
-  recordCardAction(root, { id, at: existing?.at ?? run.finishedAt, userStop: { runId: run.id, ...run.userStop }, title: run.title, did, line: did });
+  recordCardAction(root, { id, at: existing?.at ?? run.finishedAt, userStop: { runId: run.id, ...run.userStop }, title: run.title, did, line: stoppedLine(root, run) });
 }
 
 function recordMainStop(root, run, actions) {

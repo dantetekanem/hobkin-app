@@ -1,9 +1,22 @@
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { readItems, readProjects } from './store.mjs';
+import { readItems, readProject, readProjects } from './store.mjs';
 
 export const nameOf = ({ slug, name = slug }) => name;
+
+/** What is said of an item whose run the user stopped: stopped for now, it waits at the end of the queue; with a no, it never runs again. */
+export const stoppedSentence = (named, decline) => (decline
+  ? `Stopped ${named}: not approved, so it will not run again.`
+  : `Stopped ${named} for now; it waits at the end of the queue.`);
+
+/** What Chat says of a run the user stopped: a Work item's in Work's words, by its title and project, and any other run by its title. */
+export function stoppedLine(root, { work, title, userStop }) {
+  const project = work?.slug ? readProject(root, work.slug) : null;
+  const item = project && work.item ? readItems(root, work.slug).find(entry => entry.id === work.item) : null;
+  if (item) return stoppedSentence(`"${item.title}" on ${nameOf(project)}`, userStop?.reason === 'Not approved.');
+  return `Stopped "${title}".`;
+}
 
 /** A project keeps the path it was found at, which is not always the real one. */
 function pathsOf(reference) {

@@ -11,7 +11,7 @@ import { deployPathOf } from './deploys.mjs';
 import { forecastWork } from './forecast.mjs';
 import { offeredIn } from './land-offer.mjs';
 import { userTrouble } from './launches.mjs';
-import { findItem, findProject, nameOf, projectNamed, runsNamed } from './names.mjs';
+import { findItem, findProject, nameOf, projectNamed, runsNamed, stoppedSentence } from './names.mjs';
 import { itemGrade, planWork, rowWait, withPending } from './plan.mjs';
 import { NEEDS_AN_OWNER, weighedRows } from './reads.mjs';
 import { layerUnder } from './stacks.mjs';
@@ -401,8 +401,8 @@ export function cancelRuns(root, reference, { decline = false } = {}) {
 export function toldStop(root, run, { decline = false } = {}) {
   if (!run) throw Error('It had already finished, so nothing was stopped.');
   const { project, item } = runningItem(root, run);
-  if (item && decline) return cardReply(project, item, 'stopped it: not approved', named => `Stopped ${named}: not approved, so it will not run again.`);
-  if (item) return cardReply(project, item, 'stopped it for now', named => `Stopped ${named} for now; it waits at the end of the queue.`);
+  if (item && decline) return cardReply(project, item, 'stopped it: not approved', named => stoppedSentence(named, true));
+  if (item) return cardReply(project, item, 'stopped it for now', named => stoppedSentence(named, false));
 
   const line = `Stopped "${run.title}" for now.`;
   const told = {
