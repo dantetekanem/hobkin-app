@@ -78,6 +78,8 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 
 ## Proof
 
+Partial formal model: [`GitHubReadCache.tla`](../tla/GitHubReadCache.tla), [`GitHubReadCache.cfg`](../tla/GitHubReadCache.cfg). A4 maps to Start/Join and NoSecondStart; A5 maps to Fail and Preservation. This abstracts one host instance, serialized callbacks, and no concurrent closure notifications (which can legitimately change the cache). The separate `GitHubReviewRefresh` model concerns AI review badges, not these lists. Shared host, keyboard and integration boundaries (002, 019, 023), other acceptance criteria and visual/native checks remain outside this proof.
+
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
 - A3. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
