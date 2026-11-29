@@ -40,7 +40,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     pageShown?(id: string): Promise<{ ok: true }>
     /** Absent in a runtime from before a hobkin's model could change from its message box. */
     changeEngine?(id: string, change: { model?: string; effort?: string }): Promise<{
-      engine: { kind: 'pi'; model: string; effort: string }
+      /** A hobkin on Claude Code stays on it, with one of its models and levels (079-claude-code-commands). */
+      engine: { kind: 'pi'; model: string; effort: string } | { kind: 'claude'; model?: string; effort?: string }
       turn: null | { run: string; took: true; model: string | null; effort: string | null } | { run: string; took: false; reason: string }
     }>
     read(id: string): Promise<HobkinConversation>

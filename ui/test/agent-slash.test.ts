@@ -21,7 +21,7 @@ test("an agent's list is the window's /model and /effort, then what Pi offers it
 test('enter on /model opens the choice, on /effort writes it out for its level, and on a Pi command runs it', () => {
   assert.deepEqual(agentSlashKey(open('/mod'), 'Enter'), { state: closedSlash, text: '', run: { kind: 'model' } })
   assert.deepEqual(agentSlashKey(open('/eff'), 'Enter'), { state: closedSlash, text: '/effort ' })
-  assert.deepEqual(agentSlashKey(open('/hum'), 'Enter'), { state: closedSlash, text: '', run: { kind: 'pi', name: '/skill:humanizer', args: '' } })
+  assert.deepEqual(agentSlashKey(open('/hum'), 'Enter'), { state: closedSlash, text: '', run: { kind: 'session', name: '/skill:humanizer', args: '' } })
   // The other keys are the main chat's.
   assert.deepEqual(agentSlashKey(open('/', 0), 'ArrowDown'), { state: { selected: 1, closedFor: null } })
   assert.deepEqual(agentSlashKey(open('/fix'), 'Tab'), { text: '/fix-tests ', state: closedSlash })
@@ -29,8 +29,8 @@ test('enter on /model opens the choice, on /effort writes it out for its level, 
 })
 
 test('a sent message runs a Pi command with what follows it, a bare /model opens the choice, and a change line stays one', () => {
-  assert.deepEqual(agentSlashSent('/fix-tests the parser ', COMMANDS), { kind: 'pi', name: '/fix-tests', args: 'the parser' })
-  assert.deepEqual(agentSlashSent('/review', COMMANDS), { kind: 'pi', name: '/review', args: '' })
+  assert.deepEqual(agentSlashSent('/fix-tests the parser ', COMMANDS), { kind: 'session', name: '/fix-tests', args: 'the parser' })
+  assert.deepEqual(agentSlashSent('/review', COMMANDS), { kind: 'session', name: '/review', args: '' })
   assert.deepEqual(agentSlashSent('/model', COMMANDS), { kind: 'model' })
   // These change the agent as they did before the list: /model with a model, /effort with a level, or why not.
   assert.equal(agentSlashSent('/model opus', COMMANDS), null)

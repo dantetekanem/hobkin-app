@@ -18,7 +18,7 @@ interface AgentSlashOptions {
   setText: (text: string) => void
   /** Whether the box takes messages now. A finished agent's lists nothing. */
   open: boolean
-  /** A command was chosen: the choice of tier or model to open, or one of Pi's to run. */
+  /** A command was chosen: the choice of tier or model to open, or one its session offers to run. */
   onRun: (run: AgentSlashRun) => void
 }
 
@@ -108,6 +108,8 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
     onKeyDown,
     /** What a finished message does when it is a command, or null when it is a message. */
     sent: (message: string) => agentSlashSent(message, commands),
+    /** Whose a listed command is: Pi's, or Claude Code's for an agent on Claude Code. */
+    sourceOf: (name: string) => commands.find((command) => command.name === name)?.source,
     /** A command ran: its count changed, which can change the order of the list. */
     counted: () => setRan((count) => count + 1),
   }
@@ -122,28 +124,41 @@ interface PageSlashOptions extends Omit<AgentSlashOptions, 'onRun' | 'setText'> 
   setSaid: (said: string | null) => void
   /** Pi took the command as a message, as it takes a template or a skill: the page shows it as sent. */
   onSent: (words: string, sent: { run: string; started: boolean }) => void
+  /** Claude Code answered an info command by itself, such as /usage: the page shows its words (079-claude-code-commands). */
+  onShown: (answer: CommandAnswer) => void
+}
+
+/** What Claude Code said to an info command, for the page to show until the user closes it. */
+export interface CommandAnswer {
+  /** The command as it was run, such as `/usage`. */
+  command: string
+  text: string
 }
 
 /**
  * The commands of an agent's page, whole: the list over its message box, /model opening the choice of tier or model
- * the dock's pill has (`AgentSlashOver` draws both), and Pi's commands run in the agent's own session, with what came
+ * the dock's pill has (`AgentSlashOver` draws both), and its session's commands run there, with what came
  * of each said under the box.
  */
-export function usePageSlash({ agentId, agent, text, setText, open, setProblem, setSaid, onSent }: PageSlashOptions) {
+export function usePageSlash({ agentId, agent, text, setText, open, setProblem, setSaid, onSent, onShown }: PageSlashOptions) {
   // Where /model's choice sends a change, once it was opened, and whether it is open now.
   const [target, setTarget] = useState<ChangeTarget | null>(null)
   const [choosing, setChoosing] = useState(false)
 
-  const runPi = async (name: string, args: string) => {
+  const runListed = async (name: string, args: string) => {
     if (!agent) return
     const words = args ? `${name} ${args}` : name
     setText('')
+    // Claude Code answers in a process of its own, which takes a moment, so the line under the box says it is asked.
+    if (slash.sourceOf(name) === 'claude') setSaid(`Asking Claude Code for ${name}…`)
     try {
       const done = await runCommand('slash.run', { name, ...(args ? { args } : {}), ...agent })
       if (done.sent) onSent(words, done.sent)
-      if (done.said) setSaid(done.said)
+      if (done.shown) onShown({ command: words, text: done.shown })
+      setSaid(done.said ?? null)
       slash.counted()
     } catch (error) {
+      setSaid(null)
       setProblem(error instanceof Error ? error.message : String(error))
       // Nothing ran: the words come back to the box, unless the user has written again.
       setText((now) => now || words)
@@ -153,12 +168,12 @@ export function usePageSlash({ agentId, agent, text, setText, open, setProblem, 
   const run = (asked: AgentSlashRun) => {
     setProblem(null)
     setSaid(null)
-    if (asked.kind === 'pi') {
-      void runPi(asked.name, asked.args)
+    if (asked.kind === 'session') {
+      void runListed(asked.name, asked.args)
       return
     }
 
-    // The agent as it is now: one on Claude Code, or a run that waits for its time, says why it keeps its model.
+    // The agent as it is now: a run that waits for its time, or one that has left the list, says why it keeps its model.
     const found = findAgent(agentId)
     const offer = found ? changeTarget(found) : { why: 'It has left the list, so it has no model to change.' }
     if ('why' in offer) return setProblem(offer.why)

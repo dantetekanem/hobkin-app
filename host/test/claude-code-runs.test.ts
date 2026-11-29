@@ -68,6 +68,8 @@ test("the window's runs say which are on Claude Code, by the harness id the rout
   ])
   assert.equal(marked.connection, 'connected')
   assert.equal('onClaudeCode' in snapshot.runs[0]!, false, "hobkin's own rows are left as they were")
+  // The host's own handlers ask the same of a row, such as /model on a run's page (079-claude-code-commands).
+  assert.deepEqual(snapshot.runs.map((row) => runs.has(row)), [true, false, false])
   assert.equal(runs.mark(snapshot).runs, marked.runs, 'the same runs while nothing changed, so they are not sent again')
 
   runs.routed('r1')

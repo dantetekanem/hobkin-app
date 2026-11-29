@@ -107,6 +107,32 @@ export function claudeModelOf(id: string | null): ClaudeModel | null {
   return isOneOf(CLAUDE_MODELS, model) ? model : null
 }
 
+const NOT_A_CLAUDE_MODEL = `On Claude Code, the model is one of ${CLAUDE_MODELS.join(', ')}.`
+const NOT_A_CLAUDE_LEVEL = `Claude Code thinks at ${CLAUDE_LEVELS.slice(0, -1).join(', ')} or ${CLAUDE_LEVELS.at(-1)}.`
+
+/**
+ * A change from an agent's message box for an agent on Claude Code (079-claude-code-commands): a model as Claude Code
+ * names it (`opus`) or as the model list does (`claude-code/opus`), and one of its levels. What it has not is said.
+ */
+export function claudeChange(asked: { model?: string; effort?: string }): { change: { model?: ClaudeModel; effort?: ClaudeLevel } } | { problem: string } {
+  const model = asked.model?.startsWith(PREFIX) ? asked.model.slice(PREFIX.length) : asked.model
+  if (model !== undefined && !isOneOf(CLAUDE_MODELS, model)) return { problem: NOT_A_CLAUDE_MODEL }
+  if (asked.effort !== undefined && !isOneOf(CLAUDE_LEVELS, asked.effort)) return { problem: NOT_A_CLAUDE_LEVEL }
+
+  const change = {
+    ...(model === undefined ? {} : { model }),
+    ...(asked.effort === undefined ? {} : { effort: asked.effort }),
+  }
+  return { change }
+}
+
+/** A durable hobkin's Claude Code choice in a few words: "Claude Code's opus at high". */
+export function claudeEngineWords({ model, effort }: { model?: string; effort?: string }): string {
+  const named = !model || model === 'default' ? "Claude Code's default model" : `Claude Code's ${model}`
+  const level = !effort || effort === 'default' ? 'its usual level' : effort
+  return `${named} at ${level}`
+}
+
 /** A tier on Claude Code as its card shows it: the list's Claude choice and its level. Null for a tier on its Pi model. */
 export function shownClaude(tiers: ClaudeTiers, tier: TierId): { model: string; effort: Effort; follows: null } | null {
   const own = tiers[tier]

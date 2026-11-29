@@ -1,3 +1,4 @@
+import { claudeChoices } from '#shared/tiers/claude-code.ts'
 import { EFFORTS, TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 import type { ChangeTarget } from '../features/chat/send-change.ts'
@@ -105,13 +106,23 @@ export function modelWords(model: string | null, choices: readonly ModelChoice[]
   return slash < 0 ? model : model.slice(slash + 1)
 }
 
+/** Whether an agent runs on Claude Code: a durable hobkin by its engine, or a run the host sent there. */
+export const onClaudeCode = (agent: Pick<RunningAgent, 'durable' | 'onClaudeCode'>): boolean =>
+  agent.durable ? agent.durable.engine.kind === 'claude' : agent.onClaudeCode === true
+
+const CLAUDE_CHOICES = claudeChoices()
+
+/** The models an agent can move to: Claude Code's own for one on Claude Code (079-claude-code-commands), else Pi's. */
+export function choicesFor(agent: Pick<RunningAgent, 'durable' | 'onClaudeCode'>, models: readonly ModelChoice[]): readonly ModelChoice[] {
+  return onClaudeCode(agent) ? CLAUDE_CHOICES : models
+}
+
 /**
  * Where a change for this agent goes, or why it has none: a working run by its run (`agent.change`), a durable hobkin
- * by its id (`hobkin.change`). hobkin refuses both for Claude Code, and a run that waits for its time is not working.
+ * by its id (`hobkin.change`). One on Claude Code moves among Claude Code's own models. A run that waits for its time is
+ * not working.
  */
 export function changeTarget(agent: Pick<RunningAgent, 'id' | 'durable' | 'onClaudeCode' | 'waits'>): { target: ChangeTarget } | { why: string } {
-  const onClaudeCode = agent.durable ? agent.durable.engine.kind === 'claude' : agent.onClaudeCode === true
-  if (onClaudeCode) return { why: 'On Claude Code it keeps its model.' }
   if (agent.durable) return { target: { hobkin: agent.durable.id } }
   if (agent.waits !== undefined) return { why: 'It waits for its time. Its model changes while it works.' }
   return { target: { agent: agent.id } }

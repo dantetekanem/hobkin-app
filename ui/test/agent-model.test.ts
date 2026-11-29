@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HobkinEngine } from '#shared/protocol/hobkins.ts'
 import type { ModelChoice, TierId } from '#shared/tiers/tiers.ts'
-import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, effortsOf, modelWords, tierWords, type AgentModel } from '../src/app/agent-model.ts'
+import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, choicesFor, effortsOf, modelWords, onClaudeCode, tierWords, type AgentModel } from '../src/app/agent-model.ts'
 import type { DurableMark } from '../src/features/hobkins/list.ts'
 
 const astra: ModelChoice = { id: 'openai-codex/gpt-6-astra', name: 'gpt-6-astra', provider: 'OpenAI', efforts: ['medium', 'high', 'xhigh'] }
@@ -107,13 +107,32 @@ test("a durable hobkin works on its engine's model, and on a tier its turn's or 
   assert.deepEqual(agentModelOf(hobkin(onTier), undefined, tierModel), { model: astra.id, effort: 'xhigh' })
 })
 
-test('a working run changes by its run, a durable hobkin by its id, and Claude Code or a waiting run not at all', () => {
+test('a working run changes by its run, a durable hobkin by its id, and a waiting run not at all', () => {
   assert.deepEqual(changeTarget({ id: 'r1' }), { target: { agent: 'r1' } })
   assert.deepEqual(changeTarget(hobkin({ kind: 'tier', tier: 'mid' })), { target: { hobkin: 'h1' } })
-
-  assert.ok('why' in changeTarget({ id: 'r2', onClaudeCode: true }))
-  assert.ok('why' in changeTarget(hobkin({ kind: 'claude' })))
   assert.ok('why' in changeTarget({ id: 'r3', waits: { until: '2026-11-25T07:00:00Z' } }))
+  assert.ok('why' in changeTarget({ id: 'r4', onClaudeCode: true, waits: { until: '2026-11-25T07:00:00Z' } }))
+})
+
+// 079-claude-code-commands
+test("an agent on Claude Code changes among Claude Code's models, and the others among Pi's", () => {
+  assert.deepEqual(changeTarget({ id: 'r2', onClaudeCode: true }), { target: { agent: 'r2' } })
+  assert.deepEqual(changeTarget(hobkin({ kind: 'claude' })), { target: { hobkin: 'h1' } })
+
+  assert.equal(onClaudeCode({ onClaudeCode: true }), true)
+  assert.equal(onClaudeCode(hobkin({ kind: 'claude', model: 'opus' })), true)
+  assert.equal(onClaudeCode(hobkin({ kind: 'tier', tier: 'mid' })), false)
+  assert.equal(onClaudeCode({}), false)
+
+  const listed = (agent: Parameters<typeof choicesFor>[0]) => choicesFor(agent, [astra, opus]).map(({ id }) => id)
+  assert.deepEqual(listed(hobkin({ kind: 'claude' })), ['claude-code/default', 'claude-code/opus', 'claude-code/sonnet', 'claude-code/haiku', 'claude-code/fable'])
+  assert.deepEqual(listed({}), [astra.id, opus.id])
+
+  // A choice sends Claude Code's model with its level carried over.
+  const onOpus = agentModelOf(hobkin({ kind: 'claude', model: 'opus', effort: 'high' }), undefined, tierModel)
+  const sonnet = choicesFor(hobkin({ kind: 'claude' }), [])[2]!
+  assert.deepEqual(changeFor(onOpus, sonnet), { model: 'claude-code/sonnet', effort: 'high' })
+  assert.deepEqual(effortsOf(onOpus.model, choicesFor(hobkin({ kind: 'claude' }), [])), ['low', 'medium', 'high', 'xhigh', 'max'])
 })
 
 test('a model choice sends the model with the level carried over, or the nearest one it offers', () => {

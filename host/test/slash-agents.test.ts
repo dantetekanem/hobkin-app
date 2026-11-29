@@ -92,3 +92,109 @@ test('a durable hobkin takes a template or skill while it waits, and runs an ext
   assert.deepEqual(await working.slash.run(working.app, '/review', 'now', { hobkin: HOBKIN }), { said: 'Ran /review.' })
   assert.deepEqual(working.calls, [['say', HOBKIN, { text: '/review now' }]])
 })
+
+// 079-claude-code-commands: an agent on Claude Code lists and runs Claude Code's own commands.
+const CLAUDE_HOBKIN = 'c1a2d3e4'
+const SESSION = '5d1c8e0a-7b2f-4c3d-9e4a-6f5b8a7c9d01'
+const FIRST_TURN = '6e2d9f1b-8c3a-4d4e-af5b-7a6c9b8d0e12'
+const RUN_SESSION = '7f3e0a2c-9d4b-4e5f-b06c-8b7d0c9e1f23'
+const CLAUDE_LISTED = [
+  { name: 'humanizer', description: 'Rewrite AI-sounding text\nso it reads naturally (user)', argumentHint: '', way: 'sent' },
+  { name: 'usage', description: 'Show session cost and plan usage', argumentHint: '', way: 'shown' },
+  { name: 'context', description: 'Show current context usage', argumentHint: '', way: 'shown' },
+] as const
+
+/** hobkin with a durable hobkin on Claude Code, one on Pi and a run the host sent to Claude Code, and Claude Code's commands. */
+function claudeFixture(t: TestContext, { hobkinState = 'waiting', engineSession = SESSION as string | null, offers = true } = {}) {
+  const calls: unknown[][] = []
+  const turn = hobkinState === 'working' ? `hobkin:${CLAUDE_HOBKIN}:3` : null
+  const state = {
+    hobkins: {
+      [CLAUDE_HOBKIN]: { id: CLAUDE_HOBKIN, cwd: '/work', engine: { kind: 'claude', model: 'opus', effort: 'high' }, state: hobkinState, run: turn, ...(engineSession ? { engineSession } : {}) },
+      [HOBKIN]: { id: HOBKIN, cwd: '/pi', engine: { kind: 'pi', model: 'test/model', effort: 'medium' }, state: 'waiting', run: null },
+    },
+    runs: turn ? { [turn]: { id: turn, harnessId: FIRST_TURN } } : {},
+  }
+  const runs = [...RUNS, { id: 'run-c', kind: 'background', state: 'running', title: 'On Claude', scheduleId: 'job.claude', cwd: '/repo', model: 'claude-code/sonnet', effort: 'medium', harnessId: RUN_SESSION }] as unknown as RunSummary[]
+  const app = {
+    runtime: { state: async () => structuredClone(state), runCommands: async () => [] },
+    runner: {
+      messageCheck: async (request: unknown) => {
+        calls.push(['message', request])
+        return { status: 'queued' }
+      },
+    },
+    hobkins: {
+      commands: async () => [],
+      read: async () => ({ hobkin: { state: hobkinState } }),
+      say: async (id: string, args: { text: string }) => {
+        calls.push(['say', id, args])
+        return { started: hobkinState === 'waiting', queued: false, run: `hobkin:${id}:4` }
+      },
+    },
+  }
+  const claude = {
+    list: async (cwd: string) => {
+      calls.push(['list', cwd])
+      return structuredClone(CLAUDE_LISTED) as never
+    },
+    show: async (request: { name: string }) => {
+      calls.push(['show', request])
+      return `Claude Code's answer to /${request.name}`
+    },
+  }
+  const slash = new SlashCommands({
+    root: temporaryDirectory(t),
+    clear: async () => {},
+    runs: () => runs,
+    ...(offers ? { claude } : {}),
+    onClaudeCode: (run) => run.id === 'run-c',
+  })
+  return { calls, slash, app: app as never }
+}
+
+test("a Claude Code agent's page lists Claude Code's commands for its folder", async (t) => {
+  const { calls, slash, app } = claudeFixture(t)
+  const rows = [
+    { name: '/context', description: 'Show current context usage', source: 'claude', count: 0 },
+    { name: '/humanizer', description: 'Rewrite AI-sounding text', source: 'claude', count: 0 },
+    { name: '/usage', description: 'Show session cost and plan usage', source: 'claude', count: 0 },
+  ]
+  assert.deepEqual(await slash.list(app, { hobkin: CLAUDE_HOBKIN }), rows)
+  assert.deepEqual(await slash.list(app, { run: 'run-c' }), rows)
+  assert.deepEqual(calls, [['list', '/work'], ['list', '/repo']])
+
+  // A hobkin on Pi and a run on Pi list what Pi offers them, and a host that offers none of Claude Code's lists none.
+  assert.deepEqual(await slash.list(app, { hobkin: HOBKIN }), [])
+  assert.deepEqual(await slash.list(app, { run: 'run-1' }), [])
+  const none = claudeFixture(t, { offers: false })
+  assert.deepEqual(await none.slash.list(none.app, { hobkin: CLAUDE_HOBKIN }), [])
+  assert.equal(calls.length, 2)
+})
+
+test('an info command shows Claude Code\'s answer, and a turn starts for none', async (t) => {
+  const waiting = claudeFixture(t)
+  assert.deepEqual(await waiting.slash.run(waiting.app, '/usage', '', { hobkin: CLAUDE_HOBKIN }), { shown: "Claude Code's answer to /usage" })
+  assert.deepEqual(waiting.calls.at(-1), ['show', { cwd: '/work', session: SESSION, model: 'opus', effort: 'high', name: 'usage', args: '' }])
+  assert.deepEqual(await waiting.slash.run(waiting.app, '/context', '', { run: 'run-c' }), { shown: "Claude Code's answer to /context" })
+  assert.deepEqual(waiting.calls.at(-1), ['show', { cwd: '/repo', session: RUN_SESSION, model: 'sonnet', effort: 'medium', name: 'context', args: '' }])
+  assert.ok(!waiting.calls.some(([kind]) => kind === 'say' || kind === 'message'), 'nothing reached an agent')
+  const counted = Object.fromEntries((await waiting.slash.list(waiting.app, { hobkin: CLAUDE_HOBKIN })).map(({ name, count }) => [name, count]))
+  assert.deepEqual(counted, { '/context': 1, '/humanizer': 0, '/usage': 1 })
+
+  // While its first turn works it has no saved session yet: that turn's own is the one read.
+  const working = claudeFixture(t, { hobkinState: 'working', engineSession: null })
+  await working.slash.run(working.app, '/context', '', { hobkin: CLAUDE_HOBKIN })
+  assert.deepEqual(working.calls.at(-1), ['show', { cwd: '/work', session: FIRST_TURN, model: 'opus', effort: 'high', name: 'context', args: '' }])
+})
+
+test('any other Claude Code command goes to the agent as its message', async (t) => {
+  const { calls, slash, app } = claudeFixture(t)
+  assert.deepEqual(await slash.run(app, '/humanizer', 'the notes', { hobkin: CLAUDE_HOBKIN }), { sent: { run: `hobkin:${CLAUDE_HOBKIN}:4`, started: true } })
+  assert.deepEqual(await slash.run(app, '/humanizer', '', { run: 'run-c' }), { sent: { run: 'run-c', started: false } })
+  assert.deepEqual(calls.filter(([kind]) => kind !== 'list'), [
+    ['say', CLAUDE_HOBKIN, { text: '/humanizer the notes' }],
+    ['message', { scheduleId: 'job.claude', runId: 'run-c', message: '/humanizer' }],
+  ])
+  await assert.rejects(slash.run(app, '/nope', '', { hobkin: CLAUDE_HOBKIN }), /There is no command \/nope/)
+})

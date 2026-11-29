@@ -13,6 +13,7 @@ import { agentImages, Attachments } from './attachments.ts'
 import { appStateHandlers } from './app-state.ts'
 import { createClientTool } from './client-tool.ts'
 import { claudeStatus, findClaude } from './claude-code/install.ts'
+import { ClaudeCommands } from './claude-code/commands.ts'
 import { ClaudeRuns } from './claude-code/runs.ts'
 import { ClaudeCodeSettingsFile } from './claude-code/settings.ts'
 import type { ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
@@ -569,6 +570,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     busy: () => (owner.snapshot && busy() ? 'hobkin is answering or something is running. Restore once it is quiet.' : null),
   })
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
+    // Claude Code's own commands for an agent on Claude Code (079-claude-code-commands). Only a live host asks the real claude.
+    ...(live ? { claude: new ClaudeCommands({ findClaude }) } : {}),
+    onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
   const readPi = options.piSetup ?? (() => piSetup({ ownNode: nodeBin(root), ...(live ? { launcher: () => configLauncher(root) } : {}) }))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
@@ -874,7 +878,14 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
     ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous }),
     // Its agents and routines, stopped or told something while they work, by run id (011-work).
-    ...agentHandlers({ app: hobkin, runs: () => (owner.snapshot?.runs ?? []) as RunSummary[], models: async () => (await signIn.refresh(), signIn.models ?? null), images: imagesForAgents, schedules: () => agentSchedules.read(owner.snapshot) }),
+    ...agentHandlers({
+      app: hobkin,
+      runs: () => (owner.snapshot?.runs ?? []) as RunSummary[],
+      models: async () => (await signIn.refresh(), signIn.models ?? null),
+      images: imagesForAgents,
+      schedules: () => agentSchedules.read(owner.snapshot),
+      onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
+    }),
     // An agent's schedules, cancelled, paused or run now from the window's list, through hobkin's own methods (056).
     ...newProjectHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     ...guideHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),

@@ -769,3 +769,42 @@ test('a stopped turn still records what it measured, and a log that cannot be wr
   assert.equal(done.status, 'completed')
   assert.equal(done.performance?.runId, RUN_ID)
 })
+
+// 079-claude-code-commands: /model and /effort reach a turn in flight through Claude Code's control channel.
+test("a turn in flight takes a model and a level through Claude Code's control channel", async (t) => {
+  const run = launch(t)
+  await until(() => run.child(), 'the process handle')
+  run.fake.print(init())
+  const asked = (subtype: string) => run.fake.written.filter((line) => line.type === 'control_request' && line.request?.subtype === subtype)
+  const answer = (line: Line, response: Line) => run.fake.print({ type: 'control_response', response: { request_id: line.request_id, ...response } })
+
+  const change = run.child()!.changeBinding({ model: 'opus', effort: 'high' })
+  await until(() => asked('set_model').length === 1, 'the model on stdin')
+  assert.deepEqual(asked('set_model')[0]!.request, { subtype: 'set_model', model: 'opus' })
+  answer(asked('set_model')[0]!, { subtype: 'success', response: { model: 'claude-opus-5-5' } })
+  await until(() => asked('apply_flag_settings').length === 1, 'the level on stdin')
+  assert.deepEqual(asked('apply_flag_settings')[0]!.request, { subtype: 'apply_flag_settings', settings: { effortLevel: 'high' } })
+  answer(asked('apply_flag_settings')[0]!, { subtype: 'success', response: {} })
+  assert.deepEqual(await change, { model: 'claude-code/opus', effort: 'high' })
+
+  // Claude Code's refusal is the change's failure, in its words, and what it holds stays.
+  const refused = run.child()!.changeBinding({ effort: 'max' })
+  await until(() => asked('apply_flag_settings').length === 2, 'the second level on stdin')
+  answer(asked('apply_flag_settings')[1]!, { subtype: 'error', error: 'Effort is not supported for this model' })
+  await assert.rejects(refused, /Effort is not supported for this model/)
+  const level = run.child()!.changeBinding({ model: 'sonnet' })
+  await until(() => asked('set_model').length === 2, 'the second model on stdin')
+  answer(asked('set_model')[1]!, { subtype: 'success', response: {} })
+  assert.deepEqual(await level, { model: 'claude-code/sonnet', effort: 'high' })
+
+  // Once the turn's result closes Claude's input, nothing more can reach it. One still waiting when Claude exits fails.
+  const waiting = run.child()!.changeBinding({ model: 'haiku' })
+  await until(() => asked('set_model').length === 3, 'the third model on stdin')
+  run.fake.print(result('Done.'))
+  await until(() => run.fake.inputClosed, 'the input to close')
+  await assert.rejects(run.child()!.changeBinding({ model: 'fable' }), /turn has ended/)
+  run.fake.exit(0)
+  await assert.rejects(waiting, /turn has ended/)
+  assert.equal(asked('set_model').length, 3)
+  assert.equal((await run.finished).status, 'completed')
+})

@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
 import type { CommandName } from '#shared/commands/registry.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
+import { claudeChange, claudeEngineWords } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 import { changeFrom } from './model-name.ts'
@@ -120,12 +121,13 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, models, home 
     'hobkin.change': async ({ id, model, effort }) => {
       const hobkins = durable()
       if (!hobkins.changeEngine) throw new Unavailable("This hobkin cannot change a hobkin's model yet. Restart the app to load it.")
-      // A level alone is checked against the model the hobkin runs on now, when it has one of its own.
-      const engine = effort !== undefined && model === undefined ? (await ask((all) => all.read(id))).hobkin.engine : null
-      const asked = changeFrom((await models?.()) ?? null, { model, effort }, engine?.kind === 'pi' ? engine.model : null)
+      // One on Claude Code moves among Claude Code's own (079-claude-code-commands). A level alone is checked against
+      // the model the hobkin runs on now, when it has one of its own.
+      const engine = (await ask((all) => all.read(id))).hobkin.engine
+      const asked = engine.kind === 'claude' ? claudeChange({ model, effort }) : changeFrom((await models?.()) ?? null, { model, effort }, engine.kind === 'pi' ? engine.model : null)
       if ('problem' in asked) throw new Unavailable(asked.problem)
       const { engine: saved, turn } = await ask((all) => all.changeEngine!(id, asked.change))
-      const now = `${saved.model} at ${saved.effort}`
+      const now = saved.kind === 'claude' ? claudeEngineWords(saved) : `${saved.model} at ${saved.effort}`
       if (!turn) return { message: `It will work on ${now} from its next turn.` }
       if (turn.took) return { message: `It works on ${now} from its next step, and its later turns keep it.` }
       return { message: `Its turn ended before it took the change. It will work on ${now} from its next turn.` }

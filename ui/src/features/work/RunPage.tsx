@@ -49,7 +49,8 @@ import { DeliveryMark } from './DeliveryMark.tsx'
 import { sayToAgent } from './say.ts'
 import { useStopResult } from './StopAsk.tsx'
 import { endTarget, waitingRows, type TalkAgent, type TalkQueue } from './talk.ts'
-import { usePageSlash } from './use-agent-slash.ts'
+import { usePageSlash, type CommandAnswer } from './use-agent-slash.ts'
+import { CommandAnswerCard } from './CommandAnswer.tsx'
 import { useAgentDraft } from './use-agent-draft.ts'
 import { useAgentImageInput } from './use-agent-image-input.ts'
 import { useTalkControls } from './use-talk-controls.ts'
@@ -479,6 +480,8 @@ function TalkBox({ agentId, split, name, hue, mood, answering, finished }: { age
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)
+  /** Claude Code's answer to an info command such as /usage, over the box until closed (079-claude-code-commands). */
+  const [answer, setAnswer] = useState<CommandAnswer | null>(null)
   const canSend = (draft.trim().length > 0 || images.attachments.length > 0) && images.ready && !finished
   const notes = useAgentThreads((threads) => threads.notes[agentId])
   const rows = useMemo(
@@ -507,6 +510,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, finished }: { age
     setProblem,
     setSaid,
     onSent: (words) => useAgentThreads.getState().say(agentId, words),
+    onShown: setAnswer,
   })
 
   // `queue` is how the words wait for the turn in flight. An interrupting message starts a turn of its own, so it waits for none.
@@ -553,6 +557,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, finished }: { age
 
   return (
     <div className="shrink-0 px-[10%] pt-2 pb-2">
+      {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
       <QueuedRows rows={rows} className="pl-4" />
       <form
         ref={box}

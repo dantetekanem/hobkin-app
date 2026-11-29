@@ -9,7 +9,7 @@ import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import { runCommand, useHasHost, useListHost, type HostState } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, effortsOf, modelWords, tierWords, type AgentModel } from './agent-model.ts'
+import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, choicesFor, effortsOf, modelWords, onClaudeCode, tierWords, type AgentModel } from './agent-model.ts'
 import { useAgent, type RunningAgent } from './running-agents.ts'
 
 /** The pill's one width, whatever tier or model it names, so nothing in the row moves when either changes. */
@@ -153,7 +153,7 @@ function ModelChoicePopover({ agent, target, runs, models, words, full }: ModelC
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <ModelChoiceBody title={agent.title} current={runs.current} tier={runs.tier} tiers={runs.tiers} models={models} {...choice} />
+        <ModelChoiceBody title={agent.title} current={runs.current} tier={runs.tier} tiers={onClaudeCode(agent) ? null : runs.tiers} models={choicesFor(agent, models)} {...choice} />
       </PopoverContent>
     </Popover>
   )
@@ -205,7 +205,7 @@ function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceO
         // Drawn outside the page but inside it for React: its keys are its own, so they never walk the page's steps.
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <ModelChoiceBody title={agent.title} current={runs.current} tier={runs.tier} tiers={runs.tiers} models={models} {...choice} />
+        <ModelChoiceBody title={agent.title} current={runs.current} tier={runs.tier} tiers={onClaudeCode(agent) ? null : runs.tiers} models={choicesFor(agent, models)} {...choice} />
       </PopoverContent>
     </Popover>
   )
@@ -222,8 +222,8 @@ interface ModelChoiceBodyProps {
   current: AgentModel
   /** The tier it runs on now, or null on a model of its own. */
   tier: TierId | null
-  /** What each tier runs with now. */
-  tiers: Record<TierId, AgentModel>
+  /** What each tier runs with now, or null for an agent on Claude Code, which moves among Claude Code's models only. */
+  tiers: Record<TierId, AgentModel> | null
   models: readonly ModelChoice[]
   busy: boolean
   answer: Answer | null
@@ -242,7 +242,7 @@ export function ModelChoiceBody({ title, current, tier, tiers, models, busy, ans
   const found = useMemo(() => filterModels(models, search), [models, search])
   const providers = [...new Set(found.map((model) => model.provider))]
   const efforts = effortsOf(current.model, models)
-  const status = busy ? 'Asking hobkin…' : (answer?.words ?? 'It takes a new tier, model or level from its next step.')
+  const status = busy ? 'Asking hobkin…' : (answer?.words ?? (tiers ? 'It takes a new tier, model or level from its next step.' : 'It takes a new model or level from its next step.'))
 
   return (
     <>
@@ -250,30 +250,35 @@ export function ModelChoiceBody({ title, current, tier, tiers, models, busy, ans
         <span className="eyebrow shrink-0">Runs on</span>
         <span className="min-w-0 truncate text-[11px] text-muted-foreground">{title}</span>
       </div>
-      <div role="radiogroup" aria-label="Tier" className="flex h-6 items-center gap-1 px-1">
-        {TIER_IDS.map((id) => {
-          const selected = id === tier
-          const runsWith = tiers[id]
-          return (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              // A tier whose model the window cannot name is no choice: there is nothing to send.
-              disabled={busy || !runsWith.model}
-              title={runsWith.model ? `${TIER_INFO[id].meantFor}. ${fullName(runsWith)}` : `${TIER_INFO[id].meantFor}. Its model is not reported`}
-              onClick={() => onTier(id)}
-              className={cn(
-                'h-6 flex-1 rounded-full px-2 text-[11px] font-medium transition-[background-color,color] duration-[160ms] ease-[ease] disabled:opacity-60',
-                selected ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
-              )}
-            >
-              {TIER_INFO[id].label}
-            </button>
-          )
-        })}
-      </div>
+      {tiers ? (
+        <div role="radiogroup" aria-label="Tier" className="flex h-6 items-center gap-1 px-1">
+          {TIER_IDS.map((id) => {
+            const selected = id === tier
+            const runsWith = tiers[id]
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                // A tier whose model the window cannot name is no choice: there is nothing to send.
+                disabled={busy || !runsWith.model}
+                title={runsWith.model ? `${TIER_INFO[id].meantFor}. ${fullName(runsWith)}` : `${TIER_INFO[id].meantFor}. Its model is not reported`}
+                onClick={() => onTier(id)}
+                className={cn(
+                  'h-6 flex-1 rounded-full px-2 text-[11px] font-medium transition-[background-color,color] duration-[160ms] ease-[ease] disabled:opacity-60',
+                  selected ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+                )}
+              >
+                {TIER_INFO[id].label}
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        // hobkin's tiers run on Pi, so an agent on Claude Code has none: the row keeps its height for the line instead.
+        <p className="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Claude Code's own models and levels</p>
+      )}
       <label className="flex h-8 items-center gap-2 rounded-full border border-input bg-surface px-3 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring">
         <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input

@@ -4,8 +4,11 @@ export interface SlashCommand {
   name: string
   /** One line on what it does. */
   description: string
-  /** `hobkin`: one of hobkin's own. `pi`: an extension command, prompt template or skill Pi offers for the session. */
-  source: 'hobkin' | 'pi'
+  /**
+   * `hobkin`: one of hobkin's own. `pi`: an extension command, prompt template or skill Pi offers for the session.
+   * `claude`: one of Claude Code's own, for an agent on Claude Code (079-claude-code-commands).
+   */
+  source: 'hobkin' | 'pi' | 'claude'
   /** How often the user has run it. */
   count: number
 }

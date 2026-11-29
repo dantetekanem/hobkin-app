@@ -43,6 +43,11 @@ export interface ClaudeChild {
   closed: Promise<{ code: number | null; signal: string | null }>
   force(): void
   terminate(): void
+  /**
+   * The turn in flight moves to another model, level or both from its next request (079-claude-code-commands), as
+   * hobkin's runtime asks any working run (`changeRun`). Answers with what Claude Code runs on now.
+   */
+  changeBinding(change: { model?: string; effort?: string }): Promise<{ model: string; effort: string | null }>
 }
 
 /**
@@ -116,6 +121,7 @@ const MAX_LINE_BYTES = 8 * 1024 * 1024
 const NEWLINE = 0x0a
 const MAX_STDERR = 4096
 const MAX_ERROR = 2000
+const TURN_ENDED = 'Its turn has ended.'
 // Claude Code's levels for a tier's. It has nothing below low.
 const EFFORTS = new Map([
   ['off', 'low'],
@@ -193,7 +199,7 @@ const userMessage = (text: string, sessionId: string, images: readonly ImageCont
 })
 
 /** Calls back with each line. A line past the bound is left out, and reading goes on. */
-function readLines(stream: Readable, onLine: (line: string) => void): void {
+export function readLines(stream: Readable, onLine: (line: string) => void): void {
   let parts: Buffer[] = []
   let size = 0
   let dropping = false
@@ -266,7 +272,7 @@ function runnable(program: string, cwd: string, path: string | undefined): boole
  * Claude, and what it starts, run at utility priority on macOS (hobkin's `priority.mjs`), so the window and the host keep
  * the fast cores. A claude that cannot run starts as it is, so it fails to start as before (`startFailure`).
  */
-function claudeCommand(claude: string, args: string[], { cwd = process.cwd(), path = process.env.PATH }: { cwd?: string; path?: string } = {}): { command: string; args: string[] } {
+export function claudeCommand(claude: string, args: string[], { cwd = process.cwd(), path = process.env.PATH }: { cwd?: string; path?: string } = {}): { command: string; args: string[] } {
   return runnable(claude, cwd, path) ? atUtilityPriority(claude, args) : { command: claude, args }
 }
 
@@ -369,6 +375,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   const signalAll = setup.signalGroup ?? signalGroup
   const timers: NodeJS.Timeout[] = []
   const asking = new Map<string, AbortController>()
+  // hobkin's own control requests that wait for Claude's answer, by the id each went with.
+  const answers = new Map<string, { resolve: (response: Record<string, unknown>) => void; reject: (error: Error) => void }>()
   // The messages sent to interrupt a turn that Claude has not taken yet, by the id each went with, and the wait for them.
   const interrupting = new Set<string>()
   let untaken: NodeJS.Timeout | null = null
@@ -401,6 +409,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
       takesMessages = false
       for (const timer of timers) clearTimeout(timer)
       for (const controller of asking.values()) controller.abort()
+      for (const waiting of answers.values()) waiting.reject(Error(TURN_ENDED))
+      answers.clear()
       unwatch()
       resolve({ code, signal })
     }
@@ -472,6 +482,39 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
       .finally(() => asking.delete(id))
   }
 
+  /** One of hobkin's own control requests, answered by Claude's response to it. Nothing reaches Claude once its input closed. */
+  const askClaude = (request: Record<string, unknown>) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (!inputOpen) return reject(Error(TURN_ENDED))
+      const id = `hobkin-${randomUUID()}`
+      answers.set(id, { resolve, reject })
+      write({ type: 'control_request', request_id: id, request })
+    })
+  /** Claude's answer to one of hobkin's own requests: what it holds now, or its refusal in its words. Others' are not hobkin's. */
+  const answered = (line: ClaudeRecord) => {
+    const response = isRecord(line.response) ? line.response : {}
+    const id = String(response.request_id)
+    const waiting = answers.get(id)
+    if (!waiting) return
+
+    answers.delete(id)
+    if (response.subtype === 'success') waiting.resolve(isRecord(response.response) ? response.response : {})
+    else waiting.reject(Error(clean(response.error).trim().slice(0, MAX_ERROR) || 'Claude Code refused it.'))
+  }
+  // What the turn runs on now, as Claude Code's own words: the settings' model, and the level it started with.
+  const holds: { model: string; effort: string | null } = { model: settings.model, effort: levelOf(settings.effort, request) ?? null }
+  const changeBinding: ClaudeChild['changeBinding'] = async ({ model, effort }) => {
+    if (model !== undefined) {
+      await askClaude({ subtype: 'set_model', model })
+      holds.model = model
+    }
+    if (effort !== undefined) {
+      await askClaude({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } })
+      holds.effort = effort
+    }
+    return { model: `claude-code/${holds.model}`, effort: holds.effort }
+  }
+
   /** Claude took a message, which it names by the id the message went with. */
   const taken = (id: string) => {
     if (!interrupting.delete(id) || interrupting.size) return
@@ -499,7 +542,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
     timing.observe(line)
     if (line.type === 'control_request') return control(line)
     if (line.type === 'control_cancel_request') return asking.get(String(line.request_id))?.abort()
-    if (line.type === 'control_response') return
+    if (line.type === 'control_response') return answered(line)
     if (line.type === 'user' && line.isReplay === true && typeof line.uuid === 'string') taken(line.uuid)
     const { events, lines } = stream.accept(line)
     record(lines)
@@ -543,6 +586,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
       timers.push(later(() => kill('SIGKILL'), forceGraceMs))
     },
     terminate: () => kill('SIGTERM'),
+    changeBinding,
   }
 
   try {

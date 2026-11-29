@@ -131,3 +131,37 @@ test("a page shown reaches the runtime with the id, a runtime from before answer
   assert.ok(!listed.some((command) => command.name === 'hobkin.shown'), 'hobkin.shown is not listed for hobkin')
   await assert.rejects(tool.execute('2', { action: 'run', name: 'hobkin.shown', args: { id: 'a1b2c3d4' } }), /cannot run/)
 })
+
+// 079-claude-code-commands: /model and /effort on an agent on Claude Code take Claude Code's own models and levels.
+test("a durable hobkin on Claude Code is changed among Claude Code's models and levels", async () => {
+  const id = 'a1b2c3d4'
+  const calls: unknown[][] = []
+  const saved = { kind: 'claude', model: 'sonnet', effort: 'high' }
+  const runtime = {
+    read: async () => ({ hobkin: { engine: { kind: 'claude', model: 'opus' } }, turns: [] }),
+    changeEngine: async (asked: string, change: unknown) => (calls.push([asked, change]), { engine: saved, turn: null }),
+  }
+  const handlers = hobkinHandlers({ app: () => ({ hobkins: runtime }) as never, claudeMissing: async () => null, modelProblem: () => null, models: async () => MODELS })
+
+  assert.deepEqual(await runCommand(handlers, 'hobkin.change', { id, model: 'claude-code/sonnet' }), { ok: true, value: { message: "It will work on Claude Code's sonnet at high from its next turn." } })
+  assert.deepEqual(await runCommand(handlers, 'hobkin.change', { id, model: 'sonnet', effort: 'high' }), { ok: true, value: { message: "It will work on Claude Code's sonnet at high from its next turn." } })
+  assert.deepEqual(calls, [[id, { model: 'sonnet' }], [id, { model: 'sonnet', effort: 'high' }]])
+
+  // Pi's models and the levels Claude Code has not reach nothing.
+  const refusal = async (args: Record<string, unknown>) => ((await runCommand(handlers, 'hobkin.change', { id, ...args })) as { error?: { message: string } }).error?.message
+  assert.equal(await refusal({ model: 'anthropic/claude-opus-5' }), 'On Claude Code, the model is one of default, opus, sonnet, haiku, fable.')
+  assert.equal(await refusal({ effort: 'minimal' }), 'Claude Code thinks at low, medium, high, xhigh or max.')
+  assert.equal(calls.length, 2)
+})
+
+test("a working agent on Claude Code is changed among Claude Code's models and levels", async () => {
+  const calls: unknown[][] = []
+  const runs = [...RUNS, { id: 'work:c', kind: 'work', state: 'running', title: 'C', model: 'claude-code/opus', effort: 'medium', harnessId: 'h-c' }] as unknown as RunSummary[]
+  const runtime = { changeRun: async (run: string, change: unknown) => (calls.push([run, change]), { model: 'claude-code/haiku', effort: 'medium' }) }
+  const handlers = agentHandlers({ app: () => ({ runtime }) as unknown as AgentsApp, runs: () => runs, models: async () => MODELS, onClaudeCode: (run) => run.id === 'work:c' })
+
+  assert.deepEqual(await runCommand(handlers, 'agent.change', { run: 'work:c', model: 'haiku' }), { ok: true, value: { message: 'It works on claude-code/haiku at medium from its next step.' } })
+  const refused = await runCommand(handlers, 'agent.change', { run: 'work:c', model: 'gpt-6.1-sol' })
+  assert.deepEqual(refused, { ok: false, error: { code: 'unavailable', message: 'On Claude Code, the model is one of default, opus, sonnet, haiku, fable.' } })
+  assert.deepEqual(calls, [['work:c', { model: 'haiku' }]])
+})

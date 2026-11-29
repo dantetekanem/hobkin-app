@@ -77,7 +77,8 @@ import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
 import { timeOfTurn, useDrawnSteps, useHeldJobs, useNewestFirst, useWholeJobs } from './turn-steps.ts'
 import { useConversation, useMarkSeen, usePageShown } from './use-conversation.ts'
 import { useOnClaudeCode } from './use-pal.ts'
-import { usePageSlash } from '@/features/work/use-agent-slash.ts'
+import { usePageSlash, type CommandAnswer } from '@/features/work/use-agent-slash.ts'
+import { CommandAnswerCard } from '@/features/work/CommandAnswer.tsx'
 import { AgentSlashOver } from '@/features/work/AgentSlashOver.tsx'
 import { DeliveryMark } from '@/features/work/DeliveryMark.tsx'
 
@@ -797,6 +798,8 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)
+  /** Claude Code's answer to an info command such as /usage, over the box until closed (079-claude-code-commands). */
+  const [answer, setAnswer] = useState<CommandAnswer | null>(null)
   const [busy, setBusy] = useState(false)
   // Words a send could not get to the hobkin come back ahead of what is being typed, with why: at once, or when the
   // box is back after the user moved to another agent or screen while the send was out.
@@ -820,6 +823,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     setProblem,
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
+    onShown: setAnswer,
   })
   // The keys and the button every message box shares, with this hobkin's own commands behind them.
   const talkAgent = useMemo<TalkAgent>(() => ({ kind: 'hobkin', id }), [id])
@@ -900,6 +904,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
 
   return (
     <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">
+      {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
       <QueuedRows rows={rows} className="pl-4" />
       <form
         ref={box}

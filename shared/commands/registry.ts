@@ -355,14 +355,14 @@ export const COMMANDS = {
   },
   'slash.list': {
     description:
-      "List the slash commands of the message input: hobkin's own and the ones Pi offers, with how often each was run. With `run` (a work agent's run) or `hobkin` (a durable hobkin's id), what Pi offers that agent's own session instead.",
+      "List the slash commands of the message input: hobkin's own and the ones Pi offers, with how often each was run. With `run` (a work agent's run) or `hobkin` (a durable hobkin's id), what that agent's own session offers instead: Pi's commands, or Claude Code's own for an agent on Claude Code.",
     runs: 'host',
     args: Type.Object({ run: Type.Optional(words(256)), hobkin: Type.Optional(hobkinId) }, { additionalProperties: false }),
     rule: ({ run, hobkin }) => (run !== undefined && hobkin !== undefined ? 'name a run or a hobkin, not both' : null),
   },
   'slash.run': {
     description:
-      "Run a slash command, as typing it in the message input does. `args` is what follows the command. With `run` or `hobkin`, in that agent's own session, as Pi's terminal would: an extension command runs, and a prompt template or skill becomes the agent's message.",
+      "Run a slash command, as typing it in the message input does. `args` is what follows the command. With `run` or `hobkin`, in that agent's own session, as Pi's terminal would: an extension command runs, and a prompt template or skill becomes the agent's message. For an agent on Claude Code, /usage, /context and /recap answer with Claude Code's own words and start no turn, and its other commands become the agent's message.",
     runs: 'host',
     args: Type.Object(
       { name: Type.String({ pattern: '^/\\S+$', maxLength: 128 }), args: Type.Optional(Type.String({ maxLength: 65536 })), run: Type.Optional(words(256)), hobkin: Type.Optional(hobkinId) },
@@ -871,7 +871,7 @@ export const COMMANDS = {
   },
   'hobkin.change': {
     description:
-      "Change the model or thinking level a durable hobkin works on, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches. The turn in flight takes it from its next step, and every later turn keeps it. Refused for a hobkin on Claude Code or one that ended. hobkin changes one only when the user asks it to.",
+      "Change the model or thinking level a durable hobkin works on, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; a hobkin on Claude Code takes one of Claude Code's own (default, opus, sonnet, haiku, fable, also as claude-code/opus) and its levels low to max. The turn in flight takes it from its next step, and every later turn keeps it. Refused for one that ended. hobkin changes one only when the user asks it to.",
     runs: 'host',
     args: Type.Object({ id: hobkinId, model: Type.Optional(words(200)), effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
     rule: ({ model, effort }) => (model !== undefined || effort !== undefined ? null : 'need a model or a thinking level to change'),
@@ -1484,7 +1484,7 @@ export const COMMANDS = {
   },
   'agent.change': {
     description:
-      "Change the model or thinking level of an agent that is working, by its run's id, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches. The agent takes it from its next step. Refused for a finished agent, hobkin's own conversation and an agent on Claude Code. hobkin changes one only when the user asks it to.",
+      "Change the model or thinking level of an agent that is working, by its run's id, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; an agent on Claude Code takes one of Claude Code's own models and levels. The agent takes it from its next step. Refused for a finished agent and hobkin's own conversation. hobkin changes one only when the user asks it to.",
     runs: 'host',
     args: Type.Object({ run: words(256), model: Type.Optional(words(200)), effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
     rule: ({ model, effort }) => (model !== undefined || effort !== undefined ? null : 'need a model or a thinking level to change'),

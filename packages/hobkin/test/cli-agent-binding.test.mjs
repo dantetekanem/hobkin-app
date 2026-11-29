@@ -243,12 +243,40 @@ test("a working hobkin's turn takes only what changed, and keeps the change for 
   next.end.resolve({ status: 'completed', text: 'Done.', cost: null });
 });
 
-test('a hobkin on Claude Code, an ended one, nothing asked and an unknown level save nothing', async t => {
+test('a hobkin on Claude Code saves a Claude model and level, and its turn in flight takes them', async t => {
   const h = await hobkinsFixture(t);
   const claude = await h.app.hobkins.start({ cwd: h.project, engine: { kind: 'claude' } });
-  await assert.rejects(h.app.hobkins.changeEngine(claude.id, { effort: 'high' }), /Claude Code/);
-  assert.deepEqual(await engineOf(h.app, claude.id), { kind: 'claude' });
+  assert.deepEqual(await h.app.hobkins.changeEngine(claude.id, { effort: 'high' }), { engine: { kind: 'claude', effort: 'high' }, turn: null });
+  assert.deepEqual(await h.app.hobkins.changeEngine(claude.id, { model: 'opus' }), { engine: { kind: 'claude', model: 'opus', effort: 'high' }, turn: null });
+  // Only Claude Code's own words: a Pi model or a level Claude Code has not saves nothing.
+  await assert.rejects(h.app.hobkins.changeEngine(claude.id, { model: 'anthropic/claude-opus' }), /Claude Code model is one of/);
+  await assert.rejects(h.app.hobkins.changeEngine(claude.id, { effort: 'minimal' }), /Claude Code thinking level is one of/);
+  await assert.rejects(h.app.hobkins.changeEngine(claude.id, {}), /model, a thinking level or both/);
+  assert.deepEqual(await engineOf(h.app, claude.id), { kind: 'claude', model: 'opus', effort: 'high' });
 
+  // Its next turn starts with them, and the turn in flight takes only what changed.
+  const { run } = await h.app.hobkins.say(claude.id, { text: 'Go.' });
+  const call = await until(() => h.calls[0]);
+  assert.deepEqual(call.request.claude, { model: 'opus', effort: 'high' });
+  await until(() => h.app.runtime.active.get(run)?.transport);
+  const changed = await h.app.hobkins.changeEngine(claude.id, { model: 'sonnet', effort: 'high' });
+  assert.deepEqual(changed.engine, { kind: 'claude', model: 'sonnet', effort: 'high' });
+  assert.deepEqual([changed.turn.run, changed.turn.took], [run, true]);
+  assert.deepEqual(h.asked, [{ model: 'sonnet' }], 'the level it already had was not passed');
+
+  // Claude Code's own default level is the settings', so the turn in flight is not asked to take it.
+  const unset = await h.app.hobkins.changeEngine(claude.id, { effort: 'default' });
+  assert.deepEqual(unset.engine, { kind: 'claude', model: 'sonnet', effort: 'default' });
+  assert.deepEqual(h.asked, [{ model: 'sonnet' }]);
+  call.end.resolve({ status: 'completed', text: 'Done.', cost: null });
+  await until(async () => (await h.app.hobkins.read(claude.id)).hobkin.state === 'waiting');
+  await h.app.hobkins.say(claude.id, { text: 'Again.' });
+  assert.deepEqual((await until(() => h.calls[1])).request.claude, { model: 'sonnet', effort: 'default' });
+  h.calls[1].end.resolve({ status: 'completed', text: 'Done.', cost: null });
+});
+
+test('an ended hobkin, nothing asked and an unknown level save nothing', async t => {
+  const h = await hobkinsFixture(t);
   const pi = await h.app.hobkins.start({ cwd: h.project, engine: { kind: 'pi', model: 'test/model', effort: 'medium' } });
   await assert.rejects(h.app.hobkins.changeEngine(pi.id, {}), /model, a thinking level or both/);
   await assert.rejects(h.app.hobkins.changeEngine(pi.id, { effort: 'extreme' }), /thinking level is one of/);

@@ -53,6 +53,9 @@ export class ClaudeRuns {
     return { ...snapshot, runs: marked }
   }
 
+  /** Whether the route sent this row's run to Claude Code, for the host's own handlers. */
+  readonly has = (row: Row | null | undefined): boolean => this.isRouted(row)
+
   /** A row of a run the route sent to Claude Code. */
   private readonly isRouted = (row: Row | null | undefined): boolean => typeof row?.harnessId === 'string' && this.ids.has(row.harnessId)
 }
