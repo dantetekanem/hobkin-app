@@ -4,7 +4,9 @@ import { runWorkCommand } from 'hobkin/src/cli/work/commands.mjs'
 import { createClientTool } from '../src/client-tool.ts'
 import { runCommand } from '../src/commands.ts'
 import { workFrom, workHandlers, type WorkApp } from '../src/work.ts'
-import { temporaryDirectory } from './support.ts'
+import { Client, hostFor, temporaryDirectory } from './support.ts'
+import { ownerReadiness } from 'hobkin/src/cli/work/offline-owner-view.mjs'
+import { writeHostFile } from '../src/host-file.ts'
 
 /** Stands in for hobkin's application: it only writes down what it was asked. */
 function fakeHobkin() {
@@ -126,6 +128,25 @@ test('only the window changes YOLO mode', async (t) => {
     assert.equal(!refused.ok && refused.error.code, 'invalid-arguments', JSON.stringify(args))
   }
   assert.deepEqual([(await reported()).on, (await reported()).rate], [true, 9])
+})
+
+test('CLI readback needs the live host token and reads no standalone receipt', async t => {
+  const root = temporaryDirectory(t)
+  const host = await hostFor(t, { root, origins: ['tauri://localhost'] })
+  const window = await Client.connect(host, { origin: 'tauri://localhost' })
+  try { await window.live() } finally { window.close() }
+  const result = await ownerReadiness(root, 'hobkin-app')
+  assert.equal(result?.ready, false)
+  writeHostFile(root, { pid: process.pid, port: host.port, token: 'different-test-token' })
+  assert.equal(await ownerReadiness(root, 'hobkin-app'), null)
+})
+
+test('with Work off the window verifies the installed checkout without starting a worker', async t => {
+  const root = temporaryDirectory(t)
+  const calls: string[] = []
+  const handlers = workHandlers({ root: () => root, app: () => ({ refresh: async () => {}, workAction: async () => { throw Error('must not queue') } }), offlineReady: async slug => { calls.push(slug) } })
+  assert.equal((await runCommand(handlers, 'work.yolo.ready', { slug: 'hobkin-app' })).ok, true)
+  assert.deepEqual(calls, ['hobkin-app'])
 })
 
 test("the window runs one project's readiness now through hobkin's own work action, and hobkin's tool cannot", async (t) => {

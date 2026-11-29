@@ -1320,6 +1320,11 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
   },
+  'work.yolo.read': {
+    description: 'Read one project’s readiness from the current home owner. Runs no checks and changes nothing.',
+    runs: 'host',
+    args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
+  },
   // As with the main switch, only the user's click in the window turns YOLO mode on or off on one project.
   'work.yolo.project': {
     description:
@@ -1955,6 +1960,7 @@ export interface CommandResults {
   'work.yolo': { on: boolean; rate: number }
   /** What hobkin said: the readiness work starts now, or what still holds it. */
   'work.yolo.ready': { message: string }
+  'work.yolo.read': { ready: boolean; item: string | null; needs: string[] }
   /** The project's own YOLO mode switch as it stands now. */
   'work.yolo.project': { slug: string; on: boolean }
   /** The rules in force after the change, for every project (`slug` null) or for the one named. */

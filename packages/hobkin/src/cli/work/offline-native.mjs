@@ -14,15 +14,8 @@ const profile = `(version 1)(deny default)(import "system.sb")
 (allow file-read* (subpath (param "CAS")))
 (allow file-write* (subpath (param "WORK")) (literal "/dev/null"))`;
 
-/** Rehearse the local development checkout's way back: its configured upstream default branch, never an arbitrary HEAD^. */
-export async function nativeCheckoutRollback({ projectPath, head, fallback }) {
-  if (process.platform !== 'darwin' || ![head, fallback].every(sha => /^[0-9a-f]{40}$/.test(sha)) || head === fallback) {
-    throw Error('Rollback needs distinct, bound candidate and upstream commits on macOS.');
-  }
-  const scratch = await mkdtemp('/private/tmp/hobkin-recovery-');
-  try {
-    const work = join(scratch, 'work');
-    const tools = join(scratch, 'tools');
+/** Use a private store index and immutable package content; do not run a checkout's installer as the owner. */
+export async function frozenInstaller(work, tools) {
     const node = join(tools, 'node');
     const env = { CI: '1', PATH: `${tools}:/usr/bin:/bin`, HOME: join(work, 'home'), TMPDIR: join(work, 'tmp'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
     await Promise.all([work, tools, env.HOME, env.TMPDIR, join(work, 'store/v11')].map(dir => mkdir(dir, { recursive: true })));
@@ -34,6 +27,19 @@ export async function nativeCheckoutRollback({ projectPath, head, fallback }) {
     await copyFile(join(store, 'index.db'), join(work, 'store/v11/index.db'));
     await symlink(join(store, 'files'), join(work, 'store/v11/files'));
     const sandbox = (args, cwd) => exec('/usr/bin/sandbox-exec', ['-D', `WORK=${work}`, '-D', `TOOLS=${tools}`, '-D', `CAS=${store}/files`, '-p', profile, node, ...args], { cwd, env, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
+    return { env, sandbox, install: cwd => sandbox([join(tools, 'pnpm/bin/pnpm.mjs'), 'install', '--offline', '--frozen-lockfile', '--trust-lockfile', '--no-runtime', '--ignore-scripts', '--ignore-pnpmfile', '--config.enable-global-virtual-store=false', '--config.verify-store-integrity=true', '--config.package-import-method=copy', `--store-dir=${work}/store`], cwd) };
+}
+
+/** Rehearse the local development checkout's way back: its configured upstream default branch, never an arbitrary HEAD^. */
+export async function nativeCheckoutRollback({ projectPath, head, fallback }) {
+  if (process.platform !== 'darwin' || ![head, fallback].every(sha => /^[0-9a-f]{40}$/.test(sha)) || head === fallback) {
+    throw Error('Rollback needs distinct, bound candidate and upstream commits on macOS.');
+  }
+  const scratch = await mkdtemp('/private/tmp/hobkin-recovery-');
+  try {
+    const work = join(scratch, 'work');
+    const tools = join(scratch, 'tools');
+    const { env, sandbox, install } = await frozenInstaller(work, tools);
     const git = async (...args) => (await exec('/usr/bin/git', args, { cwd: projectPath, env, timeout: 10000 })).stdout.trim();
     const checkPair = async () => {
       const branch = await git('symbolic-ref', '--short', 'HEAD');
@@ -50,7 +56,7 @@ export async function nativeCheckoutRollback({ projectPath, head, fallback }) {
       const archive = join(scratch, `${name}.tar`);
       await exec('/usr/bin/git', ['archive', '--format=tar', '-o', archive, sha], { cwd: projectPath, env });
       await exec('/usr/bin/tar', ['-xf', archive, '-C', tree], { env });
-      await sandbox([join(tools, 'pnpm/bin/pnpm.mjs'), 'install', '--offline', '--frozen-lockfile', '--trust-lockfile', '--no-runtime', '--ignore-scripts', '--ignore-pnpmfile', '--config.enable-global-virtual-store=false', '--config.verify-store-integrity=true', '--config.package-import-method=copy', `--store-dir=${work}/store`], join(tree, 'packages/hobkin'));
+      await install(join(tree, 'packages/hobkin'));
     }
     await copyFile(new URL('./offline-rollback.mjs', import.meta.url), join(tools, 'rollback.mjs'));
     await sandbox(['--input-type=module', '-e', `import { rehearseCheckoutPair } from './rollback.mjs'; const scratch = process.argv[1]; await rehearseCheckoutPair({scratch, candidate:scratch+'/candidate', prior:scratch+'/prior', env:process.env});`, work], tools);

@@ -3,7 +3,7 @@ import { approvalGroups, groupPlan, groupWords, landingWay, shownTitle, type Gro
 import { heldByItsGrade } from 'hobkin/src/cli/work/reads.mjs'
 import { byPriority, byRank, currentRequest, dailyLimit, grades, MAX_AGENTS, readMode, setAgents, setDailyTokens } from 'hobkin/src/cli/work/store.mjs'
 import * as hobkinStore from 'hobkin/src/cli/work/store.mjs'
-import { setYolo } from 'hobkin/src/cli/work/yolo.mjs'
+import { readinessOf, setYolo } from 'hobkin/src/cli/work/yolo.mjs'
 import * as hobkinYolo from 'hobkin/src/cli/work/yolo.mjs'
 import {
   GOAL_PHASES,
@@ -658,6 +658,7 @@ export interface WorkSeat {
   root: () => string
   /** hobkin's workload functions, when it has them. The ones hobkin's store exports unless a test says otherwise. */
   workload?: WorkloadRuntime
+  offlineReady?: (slug: string) => Promise<void>
   /** hobkin's setter of one project's YOLO mode switch, when it has one. hobkin's own unless a test says otherwise. */
   yolo?: YoloRuntime
 }
@@ -673,6 +674,7 @@ type WorkCommand =
   | 'work.allowance'
   | 'work.yolo'
   | 'work.yolo.ready'
+  | 'work.yolo.read'
   | 'work.yolo.project'
   | 'work.yolo.rules'
   | 'work.change'
@@ -693,7 +695,7 @@ interface Reply {
 const messageOf = (result: unknown) => String((result as Reply | null)?.message ?? '')
 
 /** The Work screen's commands. Each is one of hobkin's own work actions, and a refusal comes back in hobkin's words. */
-export function workHandlers({ app, root, workload = HOBKIN_WORKLOAD, yolo = HOBKIN_YOLO }: WorkSeat): Pick<HostHandlers, WorkCommand> {
+export function workHandlers({ app, root, offlineReady, workload = HOBKIN_WORKLOAD, yolo = HOBKIN_YOLO }: WorkSeat): Pick<HostHandlers, WorkCommand> {
   const done = { ok: true } as const
   return {
     'work.mode': async ({ on, folder }) => {
@@ -760,9 +762,15 @@ export function workHandlers({ app, root, workload = HOBKIN_WORKLOAD, yolo = HOB
     },
     // hobkin's own work action, which starts the readiness run the way Start now starts a queue row. It merges nothing.
     'work.yolo.ready': async ({ slug }) => {
+      if (offlineReady && slug === 'hobkin-app' && !readMode(root()).enabled) {
+        await offlineReady(slug)
+        await app().refresh()
+        return { message: 'Verified the default branch with Work off.' }
+      }
       const said = await app().workAction('ready', slug)
       return { message: messageOf(said) }
     },
+    'work.yolo.read': ({ slug }) => readinessOf(root(), slug),
     'work.yolo.project': async ({ slug, on }) => {
       // The user's click alone, as with the main switch, so the host calls the runtime's own setter.
       const { setYoloProject } = yolo

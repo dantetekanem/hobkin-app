@@ -1,4 +1,8 @@
 import { join } from 'node:path'
+import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
+import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
+import { nativeCheckoutRollback } from 'hobkin/src/cli/work/offline-native.mjs'
+import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
 import type { RawData, WebSocket } from 'ws'
 import { CLOSE, PROTOCOL_VERSION, type ClientMessage, type HelloMessage, type HostMessage, type OwnerState } from '#shared/protocol/messages.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
@@ -356,6 +360,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     installable: (name) => (name === 'gh' ? ghBuild() !== null : name !== 'git' || process.platform === 'darwin'),
     signIns: options.programSignIns,
   })
+  let checkingCheckout = false
   const owner = new HomeOwner({
     root,
     live,
@@ -883,7 +888,20 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return done
     },
     // The Work screen's actions, each one of hobkin's own work actions. An integration hears how each ended (`afterCommand`).
-    ...workHandlers({ app: hobkin, root: () => hobkin().runtime.directory }),
+    ...workHandlers({
+      app: hobkin, root: () => hobkin().runtime.directory,
+      offlineReady: dev && live ? offlineVerifier({
+        checkout: REPO,
+        owner: () => owner.captureExecution(),
+        check: async binding => {
+          checkingCheckout = true
+          try {
+            const rollback = await nativeCheckoutRollback(binding)
+            return { rollback, ...await verifyOfflineChecks(binding, guestChecks) }
+          } finally { checkingCheckout = false }
+        },
+      }) : undefined,
+    }),
     // A project's goals from its page: Plan it starts the hobkin that plans one with the user, on the high tier (080-project-goals).
     ...goalHandlers({
       root: () => hobkin().runtime.directory,
@@ -1071,7 +1089,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // the app keeps it, since the app then starts the next one. The window stays open and connects again.
   const busy = () => {
     const snapshot = owner.snapshot
-    if (!snapshot || snapshot.busy || user.typing) return true
+    if (checkingCheckout || !snapshot || snapshot.busy || user.typing) return true
     // Any run hobkin has going or waiting, whatever it is: an agent's work, a routine, a check.
     const runs: unknown = (snapshot as { runs?: unknown }).runs
     const going = (run: unknown) => ['running', 'queued', 'cancelling'].includes(String((run as { state?: unknown; status?: unknown })?.state ?? (run as { status?: unknown })?.status))

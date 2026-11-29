@@ -13,6 +13,7 @@ import { offersView } from './land-offer.mjs';
 import { assertLaunch, recordWatch } from './launches.mjs';
 import { readMachines, recordMachines, toolsFound } from './machines.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
+import { ownerReadiness } from './offline-owner-view.mjs';
 import { oneRead } from './one-read.mjs';
 import { fileFirstPair, setShipFirst } from './pairs.mjs';
 import { filePickUp } from './pick-up.mjs';
@@ -118,7 +119,7 @@ async function signalsCommand(root, reference, input) {
  * item, what the monitoring showed after that change was deployed. A readiness record opens each PR its branches need at once, and the run
  * hears every part back. Nothing here turns YOLO mode on or off or sets its rate: that is the user's alone, in the window.
  */
-async function yoloCommand(root, [reference, change], input) {
+async function yoloCommand(root, [reference, change], input, home) {
   // With each project's waiting changes and why each still asks, and what merged by itself, as Work status carries it.
   if (!reference) return yoloStatus(root);
   const project = findProject(root, reference);
@@ -131,7 +132,10 @@ async function yoloCommand(root, [reference, change], input) {
   }
   // `on` is the project's own switch, which only the user sets, in the window.
   const on = yoloOnProject(root, project.slug);
-  if (!report.trim()) return { ...readinessOf(root, project.slug), on };
+  if (!report.trim()) {
+    const live = project.slug === 'hobkin-app' ? await ownerReadiness(home, project.slug) : null;
+    return { ...(live ?? readinessOf(root, project.slug)), on };
+  }
 
   recordReadiness(root, project.slug, JSON.parse(report));
   await openReadinessPulls(root, { slug: project.slug, lastTry: false });
@@ -450,7 +454,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'tree': return treeFor(root, args[0]);
     case 'signals': return signalsCommand(root, args[0], input);
     case 'watch': return watchCommand(root, args[0], input);
-    case 'yolo': return yoloCommand(root, args, input);
+    case 'yolo': return yoloCommand(root, args, input, requestedRoot);
     case 'deployed': {
       const report = input && !input.isTTY ? await readText(input) : '';
       if (!report.trim()) throw Error('Pipe the live check and what the monitoring showed after the deploy, as JSON.');

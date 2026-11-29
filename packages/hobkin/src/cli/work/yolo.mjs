@@ -3,6 +3,7 @@ import { atomicJson } from '../config.mjs';
 import { triggerRow } from './controls.mjs';
 import { readMachines } from './machines.mjs';
 import { nameOf } from './names.mjs';
+import { offlineProof } from './offline-readiness.mjs';
 import { machinesLookDue } from './plan.mjs';
 import { mainFacts, readRuns, specName } from './proofs.mjs';
 import { chosenProjects, fileItem, isGoal, ownerView, paths, pickNow, putBackInQueue, readItems, readJson, readKeptJson, readMode, runnableStates, skipInQueue, updateItem, workName, writeMode } from './store.mjs';
@@ -264,10 +265,23 @@ export function readinessOf(root, slug) {
   const own = items.find(({ key }) => key === READY_KEY) ?? null;
   const parts = partsOf(root, { record, items, own, models: modelsPart(root, slug) });
   const rules = rulesOf(root, slug);
-  const { needs, holds } = needsOf(record, parts, rules);
+  const proof = offlineProof(root, slug);
+  if (proof) {
+    for (const name of ['tests', 'rollback', 'models']) {
+      if (name === 'models') {
+        const broken = mainModels(root, slug).filter(model => model.state === 'broken');
+        if (broken.length) {
+          parts.models = { state: 'todo', line: broken.map(modelOnMain.broken).join('; '), needed: true, blocks: true };
+          continue;
+        }
+      }
+      parts[name] = { state: 'done', line: proof[name], needed: true, blocks: false };
+    }
+  }
+  const { needs, holds } = needsOf(record ?? proof, parts, rules);
   // The specs that break on the default branch while the project may not merge on top of them, by name, for each change to answer.
   const broken = parts.models.blocks && rules.noModelBreaks ? mainModels(root, slug).filter(({ state }) => state === 'broken').map(({ spec }) => spec) : [];
-  return { ready: needs.length === 0, needs, holds, brokenModels: broken, parts, at: record?.at ?? null, item: own?.id ?? null };
+  return { ready: needs.length === 0, needs, holds, brokenModels: broken, parts, at: proof?.at ?? record?.at ?? null, item: own?.id ?? null };
 }
 
 /** Where a project's readiness work stands: none filed, queued, running, waiting for the user's yes, landed, or closed without landing. */
