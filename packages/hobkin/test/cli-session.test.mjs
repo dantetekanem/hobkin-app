@@ -55,19 +55,24 @@ test('a kept session asks for a durable hobkin, and says what to tell the user',
   await assert.rejects(startSession({ root, brief: 'Go.', keep: true, wake: true, cwd: root }), /--wake/);
 });
 
-test('a kept brief ends with how to carry on and still files its work, and a job keeps its own ending', async t => {
+test('Chat handoffs do not register branches in Work Mode', async t => {
   const root = dataFolder(t);
   const briefOf = name => readFileSync(join(root, 'runtime', 'handoffs', `${name}.md`), 'utf8');
 
   const job = await startSession({ root, title: 'Fix totals', brief: 'Fix the totals.', cwd: root });
   const kept = await startSession({ root, title: 'Plan the move', brief: 'Plan the move.', keep: true, cwd: root });
 
-  assert.ok(briefOf(job.name).includes(job.report));
+  const jobBrief = briefOf(job.name);
   const keptBrief = briefOf(kept.name);
+  for (const brief of [jobBrief, keptBrief]) {
+    assert.ok(brief.includes('belongs to the session and its parent, not Work Mode'));
+    assert.ok(brief.includes('unless the user explicitly chose that route'));
+    assert.equal(brief.includes('Register each finished branch'), false);
+  }
+  assert.ok(jobBrief.includes(job.report));
   assert.ok(keptBrief.startsWith('Plan the move.'));
-  assert.ok(keptBrief.includes(`hobkin work item <project> --home ${root}`), 'it files its branches and steps as work');
   assert.equal(keptBrief.includes('.report.md'), false, 'it writes no report');
-  assert.notEqual(keptBrief.slice('Plan the move.'.length), briefOf(job.name).slice('Fix the totals.'.length));
+  assert.notEqual(keptBrief.slice('Plan the move.'.length), jobBrief.slice('Fix the totals.'.length));
 });
 
 test('kept sessions count against a burst like any other', async t => {

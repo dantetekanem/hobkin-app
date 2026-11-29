@@ -9,7 +9,7 @@ import { setYoloRules } from '../src/cli/work/yolo-rules.mjs';
 import { updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { codeHost } from './helpers/code-host.mjs';
-import { allReady, finished, makeReady, NOW, workspace } from './helpers/yolo-fixture.mjs';
+import { allReady, finished, makeReady, NOW, scored, workspace } from './helpers/yolo-fixture.mjs';
 
 const report = h => yoloReports(h.root, new Set()).find(({ scheduleId }) => scheduleId === 'work.api.yolo');
 const write = (h, now = NOW) => writeYoloReports(h.root, { now });
@@ -101,6 +101,34 @@ test('an otherwise eligible own PR still needs fresh host checks and the project
   write(h, NOW + 1);
   assert.match(report(h).body, /Fix login.*Eligible subject to fresh code-host checks and the pass limit/);
   assert.equal(host.merges().length, 0);
+});
+
+test('status projects the exact surveyed head only while a native grade is the sole change hold', async t => {
+  const h = workspace(t);
+  makeReady(h);
+  const change = finished(h, 'Fix login');
+  const host = codeHost({ number: 7, branch: change.branch, head: change.head });
+  const status = () => yoloStatus(h.root, NOW).projects.find(project => project.slug === 'api').changes.find(item => item.item === change.id);
+  const survey = () => surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
+  await survey();
+  assert.equal(status().reviewHead, undefined, 'a current native grade needs no review');
+  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', kind: 'bug-fix', scores: scored({ safety: 2 }), head: change.head } }, NOW);
+  assert.equal(status().reviewHead, undefined, 'a low current grade is not replaced');
+  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', kind: 'bug-fix', scores: scored(), head: '0'.repeat(40) } }, NOW);
+  assert.equal(status().reviewHead, change.head, 'stale grades need the surveyed head');
+  updateItem(h.root, 'api', change.id, { review: null }, NOW);
+  assert.equal(status().reviewHead, change.head);
+  updateItem(h.root, 'api', change.id, { state: 'pr', pr: host.url }, NOW);
+  await survey();
+  assert.equal(status().reviewHead, undefined, 'PR merges are off');
+  setYoloRules(h.root, 'api', { mergePulls: true });
+  assert.equal(status().reviewHead, change.head);
+  updateItem(h.root, 'api', change.id, { yoloPull: { head: change.head, why: 'the code host blocked this merge' } }, NOW);
+  assert.equal(status().reviewHead, undefined, 'the last pass recorded a host hold at this head');
+  updateItem(h.root, 'api', change.id, { yoloPull: null }, NOW);
+  host.view.isDraft = true;
+  await survey();
+  assert.equal(status().reviewHead, undefined, 'draft PRs cannot merge');
 });
 
 test('a shared optional setup action appears once and independent gaps are still reported', t => {

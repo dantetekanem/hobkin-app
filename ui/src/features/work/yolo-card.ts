@@ -205,7 +205,7 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
         case 'pulls':
           return { ...rest, text: 'Pull requests do not merge by themselves yet: switched off in hobkin' }
         case 'unrated':
-          return { ...rest, text: 'Not rated yet', press: only ? { label: 'Open review', press: { do: 'review', slug: project.slug, item: only } } : null }
+          return { ...rest, text: 'Needs a rating for automatic merge', press: only ? { label: 'Open review', press: { do: 'review', slug: project.slug, item: only } } : null }
         case 'note':
           return { ...rest, text: 'A run left a note for you', press: { label: only ? 'Open on Work' : 'Open Work', press: { do: 'work', key: workKey } } }
         case 'rate': {

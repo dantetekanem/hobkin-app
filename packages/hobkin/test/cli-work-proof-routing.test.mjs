@@ -90,6 +90,16 @@ test('only complete native evidence for this proof-only diff reaches the ordinar
   }
 });
 
+test('an otherwise eligible proof can obtain its first native receipt without bypassing any merge hold', () => {
+  const asked = candidate();
+  delete asked.item.review;
+  const holds = [...holdsOf(asked)];
+  assert.ok(holds.length > 0);
+  assert.ok(holds.every(hold => hold.needsReview));
+  asked.unit.behind = 1;
+  assert.ok([...holdsOf(asked)].some(hold => !hold.needsReview));
+});
+
 test('a complete proof on a PR still obeys the PR switch and host protections', () => {
   const asked = candidate();
   Object.assign(asked.item, { state: 'pr', branch: 'hobkin/proof', pr: 'https://example.invalid/pull/1' });

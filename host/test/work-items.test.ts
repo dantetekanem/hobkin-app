@@ -136,7 +136,7 @@ test('a finished branch whose run left a note is a Left for you card: the note w
   assert.equal(workReader(() => root)({ work: status(), waiting: { branches: [], yours: [yours[1]] } })!.finished.length, 0)
 })
 
-test('Change Review prepares by itself every finished change, a Left for you card too, since its run leaving a note is no reason to go unrated', (t) => {
+test('ordinary finished cards, including a Left for you card, stay observable without triggering a review', (t) => {
   const { root, slug } = homeWithProject(t)
   const { fromIssue, byHand } = fileBoth(root, slug)
   const work = workReader(() => root)({
@@ -145,9 +145,8 @@ test('Change Review prepares by itself every finished change, a Left for you car
   })
 
   assert.deepEqual(
-    toPrepare(work).map(({ id }) => id),
-    [`change:${slug}:${byHand}`, `change:${slug}:${fromIssue}`],
-    'both cards are prepared by themselves',
+    toPrepare(work).map(({ id, reviewHead }) => [id, reviewHead]),
+    [[`change:${slug}:${byHand}`, null], [`change:${slug}:${fromIssue}`, null]],
   )
 })
 
@@ -177,7 +176,7 @@ test('a stack is sent whole: a layer hobkin did not list, such as one an agent w
   )
   assert.equal(first!.reason, 'hobkin is getting it ready to merge.')
   assert.deepEqual(first!.choices.map(({ value }) => value), ['diff', 'open'], 'it can be read, and has no yes while hobkin does not offer it')
-  assert.deepEqual(toPrepare(work).map(({ id }) => id).toSorted(), [`change:${slug}:${bottom}`, `change:${slug}:${above}`, `change:${slug}:${top}`].toSorted(), 'and it is reviewed like the rest')
+  assert.deepEqual(toPrepare(work).map(({ id }) => id).toSorted(), [`change:${slug}:${bottom}`, `change:${slug}:${above}`, `change:${slug}:${top}`].toSorted(), 'and existing review results can be read for every layer')
 
   // A layer hobkin lists itself is never made twice, and a stack with every layer listed is left as it came.
   const whole = workReader(() => root)({ work: status(), waiting: { branches: [finished(slug, bottom, { stack: place(1, null) }), ...layersAbove], yours: [] } })

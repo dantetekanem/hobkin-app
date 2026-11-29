@@ -84,8 +84,8 @@ These read saved state. They start nothing and call no model:
 | `hobkin work search <text>` | Finds projects by name or path, and items by title, summary, `left` or last error. |
 | `hobkin work ready` | What can land, pinned to its commit, and why the rest cannot. For an explicit merge order use `ready explicit`: agent ratings do not hold back that order. Required checks and host protections still apply. |
 | `hobkin work pr <project> <item>` | A local PR: a local `hobkin/*` branch and its saved description, for the user to review. |
-| `hobkin work review <project> <item>` | Asks for a code review of that branch, about $2 and 14 minutes of a worker. Reviews run only when asked for, and `hobkin work reviews on` gives each finished branch one by itself. |
-| `hobkin work merge <project> <item> <head>` | On the user's merge order, lands the pinned branch locally or its PR on the code host, without an agent review. |
+| `hobkin work review <project> <item>` | Asks for a code review of that branch. By default, ordinary finished changes, Chat work and Dependabot changes are not reviewed automatically; reviews may still run for eligible changes or pull requests selected by the user's settings. |
+| `hobkin work merge <project> <item> <head>` | On the user's explicit merge order, lands the pinned branch locally or its PR on the code host. A missing rating blocks automatic merge only; required host checks and protections still apply. |
 | `hobkin work decline <project> <item>` | Says no to it, on the user's word. Its branch stays. |
 | `hobkin work ask <project> <item> <note>` | Sends an agent back to that branch with the user's note. |
 | `hobkin work offers` | What could land on one key, and why the rest cannot. It changes nothing. |

@@ -119,14 +119,6 @@ function WorkloadForm({ work, live }: { work: WorkState; live: boolean }) {
         <TokensRow value={settings.dailyTokens} spent={work.tokensToday ?? null} live={live} />
         <HoursRow value={settings.hours} live={live} />
         <ShipFirstRow on={settings.shipFirst} at={settings.shipFirstAt} live={live} />
-        <SwitchRow
-          setting="reviewOnFinish"
-          label="Score finished changes"
-          line="hobkin rates each finished change by itself, as YOLO mode needs, at the cost of a review run each."
-          value={settings.reviewOnFinish}
-          live={live}
-          change={(reviewOnFinish) => ({ reviewOnFinish })}
-        />
         <PullsRow value={settings.reviewPulls} live={live} />
       </div>
 
@@ -397,8 +389,7 @@ function PullsRow({ value, live }: { value: ReviewPulls; live: boolean }) {
     void save(next, { reviewPulls: next })
   }
   return (
-    <Row setting="reviewPulls" label="Review starts by itself for" line="Finished changes always get one. Pull requests get one too when you say so, which spends tokens on each." refused={refused} busy={busy} saved={saved}>
-      <Toggle on disabled label="Finished changes" />
+    <Row setting="reviewPulls" label="Also review these pull requests" line="Eligible YOLO changes are reviewed separately. Drafts and bot updates are skipped." refused={refused} busy={busy} saved={saved}>
       <Toggle on={shown.mine} label="My pull requests" onFlip={() => flip('mine')} />
       <Toggle on={shown.waiting} label="Waiting for my review" onFlip={() => flip('waiting')} />
     </Row>

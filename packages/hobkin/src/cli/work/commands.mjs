@@ -40,7 +40,7 @@ Read, as JSON, with nothing running:
   running, queue                       agents at work; the plan and its waits
   items [project] [--state state]      state, grade, branch, PR, what is left
   ready [explicit], pr <project> <item>  what can land, and why not; a local PR
-  review [project item]                the last week; or ask to review that item
+  review [project item]                the last week; or request a review of that item
   search <text>                        by name, path, title, summary or error
   attention, offers                    what is left for the user; what can land
   watching, signals <project>          what landed; what a project can show
@@ -66,7 +66,7 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   grade, max <project> <item> [P0..P3|auto]  its grade; max: ahead of critical
   level, priority <project> <value>    low..max: its worth; P0..P3: how often
   prs <project> <off|draft|published>  local PR, draft PR or published PR
-  auto, reviews, ship [on|off]         pick alone; review; ship before new work
+  auto, reviews, ship [on|off]         pick alone; legacy review setting (no effect); ship first
   agents <1-100>, tokens <number>      agents at once; the daily token limit
   allow [number|no], reset             a yes for today; forget all, while off
 Used by agents inside a run, with JSON on stdin:
@@ -94,9 +94,7 @@ function reviewsFrom(word) {
   return word === 'on';
 }
 
-const reviewsLine = on => (on
-  ? 'Each finished branch gets a review by itself, about $2 and 14 minutes of a worker each.'
-  : 'A review runs only when asked for: Get it reviewed on a card, or hobkin work review <project> <item>.');
+const reviewsLine = on => `Legacy reviews setting: ${on ? 'on' : 'off'}. This setting does not start reviews. Request one explicitly, or use the YOLO and pull-request settings.`;
 
 async function readText(input) {
   let text = '';

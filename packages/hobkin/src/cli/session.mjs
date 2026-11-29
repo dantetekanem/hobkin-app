@@ -23,26 +23,23 @@ export async function readBrief(input) {
 }
 
 const handoffs = root => join(root, 'runtime', 'handoffs');
-// A branch or a step that lives only in a report is lost work: nothing reviews, merges, deploys or closes it. So the session files them first.
-const filing = (root, { when }) => `Register each finished branch you made ${when}: pipe \`{ "title": "...", "branch": "<branch>", "state": "branch", "summary": "...", "proof": "..." }\` to \`hobkin work item <project> --home ${root}\`, with \`"issue": { "repo": "owner/name", "number": 12 }\` when it is for a GitHub issue. The project is its name, slug or folder. hobkin then takes the branch through its review, the user's merge and deploy, and the issue's closing, so do not push, open a PR for or merge it unless this brief says to.
+const chatBoundary = `A job requested in Chat belongs to the session and its parent, not Work Mode. Never file or trigger executable Work items for it unless the user explicitly chose that route. Keep the original outcome and acceptance check; finish the authorized steps here. If unfinished, record the verified checkpoint, the next concrete step and the actual owner or wake that will continue it. A queue receipt or a plan is not completion unless that was the request.`;
+const finishing = (report) => `\n\n## When you finish
 
-A job requested in Chat belongs to the session and its parent, not Work Mode. Never file or trigger executable Work items for it unless the user explicitly chose that route. Keep the original outcome and acceptance check; finish the authorized steps here. If unfinished, record the verified checkpoint, the next concrete step and the actual owner or wake that will continue it. A queue receipt or a plan is not completion unless that was the request.`;
-const finishing = (root, report) => `\n\n## When you finish
-
-${filing(root, { when: 'before you hand back' })}
+${chatBoundary}
 
 End in one of three ways: done with acceptance evidence; waiting on one real user-only decision, named exactly; or unfinished, with the checkpoint and next authorized step for your parent to resume. Do not turn unfinished work into an approval request or start a second owner. Respect explicit stops, scope and rate limits.
 
 Write a short report of what you did to \`${report}\`, naming each branch and item, and make your last reply that report.
 `;
 // A kept session is a durable hobkin, which does not end with a turn, so it stops and asks where a job would hand back.
-const carryingOn = root => `\n\n## How you carry on
+const carryingOn = () => `\n\n## How you carry on
 
 The main hobkin started you for the user as a durable hobkin. You do not end when a turn does: you keep this conversation, and only the user ends it.
 
 When you need the user, say exactly what you need, a choice, a fact or a yes, and stop your turn there. The user answers here in your conversation, and you carry on from their answer.
 
-${filing(root, { when: 'once it is ready' })}
+${chatBoundary}
 `;
 const KEPT = "It starts as a durable hobkin of its own in hobkin's list, under the title you gave it. When a turn ends it stays and waits for the user, with no limit. The user talks to it there, and only the user ends it. Its conversation stays there: you hear only what it sends you with hobkin tell.";
 
@@ -96,7 +93,7 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   const name = sessionName(title);
   // A kept one writes none, but a start that fails leaves why here.
   const report = join(handoffs(root), `${name}.report.md`);
-  const file = saveBrief(root, name, brief, keep ? carryingOn(root) : finishing(root, report));
+  const file = saveBrief(root, name, brief, keep ? carryingOn() : finishing(report));
   const folder = resolve(cwd);
   recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass }, now);
   requestJob(root, { name, title, cwd: folder, wake, ...(keep ? { keep } : {}), ...(tier ? { tier } : {}) });

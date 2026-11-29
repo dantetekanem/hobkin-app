@@ -349,8 +349,47 @@ function githubWith(lists: Partial<Pick<Lists, 'pulls' | 'reviews'>>, sample = f
 
 const workWith = (pr: string | null = null) => ({ finished: [{ changes: [{ slug: 'shop', item: '4c9e21', head: 'a'.repeat(40), pr }] }] }) as unknown as WorkState
 
+test('only the opted-in YOLO head starts a change review on publish; repeated publishes join it', async (t) => {
+  const { repo, head, rework } = project(t)
+  let card = head
+  const engine = engineThat('finishes')
+  const { reviews, assessments, reads } = hostOn(t, { root: temporaryDirectory(t), repo, card: () => card, engine: engine.engine })
+  const publish = ({ global = true, on = true, ready = true, reviewHead = card, branch = BRANCH, paused = false, linkedBot = false } = {}) => {
+    const bot = pull(12, { author: 'app/dependabot' })
+    const work = {
+      finished: [{ changes: [{ ...TARGET, head: card, branch, pr: linkedBot ? `${bot.url}/files` : null }] }],
+      workload: { reviewOnFinish: true },
+      yolo: { on: global, waits: paused ? 'work mode is paused' : null, projects: [{ slug: 'shop', on, ready, changes: [{ item: TARGET.item, reviewHead }] }] },
+    } as unknown as WorkState
+    reviews.watch(toPrepare(work, known(githubWith({ reviews: [bot] })), { pulls: 'both' }))
+  }
+  publish({ global: false })
+  publish({ on: false })
+  publish({ ready: false })
+  publish({ reviewHead: '' })
+  publish({ reviewHead: 'b'.repeat(40) })
+  publish({ branch: 'dependabot/npm_and_yarn/pkg-2' })
+  publish({ linkedBot: true })
+  publish({ paused: true })
+  await reviews.settled()
+  await assessments.settled()
+  assert.deepEqual(reads, [])
+
+  const publishTwice = async () => {
+    publish()
+    publish()
+    await reviews.settled()
+    await assessments.settled()
+  }
+  await publishTwice()
+  card = rework('export const total = (a, b) => a - b\n')
+  await publishTwice()
+  assert.deepEqual(reads, [head, card])
+  assert.equal(engine.runs.length, 2)
+})
+
 test('pull requests are prepared by themselves only as the setting names them: the user’s own, those waiting for their review, both, or none', () => {
-  const github = githubWith({ pulls: [pull(1), pull(2, { draft: true }), pull(3)], reviews: [pull(7), pull(1)] })
+  const github = githubWith({ pulls: [pull(1), pull(2, { draft: true }), pull(3), pull(4, { author: 'app/dependabot' })], reviews: [pull(7), pull(1), pull(5, { author: 'dependabot[bot]' })] })
   const ids = (watched: { id: string }[]) => watched.map(({ id }) => id)
 
   assert.deepEqual(ids(toPrepare(workWith(), known(github))), [ID], 'none, unless the setting says so')
@@ -361,7 +400,7 @@ test('pull requests are prepared by themselves only as the setting names them: t
   assert.deepEqual(toPrepare(workWith(), known(github), { pulls: 'mine' })[1], { id: 'pr:acme/shop/1', updatedAt: '2026-11-20T10:00:00Z' }, 'watched again when it changes on GitHub')
 
   // A finished change's own pull request is that change's review, and made-up data is never reviewed.
-  assert.deepEqual(ids(toPrepare(workWith('https://github.com/acme/shop/pull/3'), known(github), { pulls: 'mine' })), [ID, 'pr:acme/shop/1'])
+  assert.deepEqual(ids(toPrepare(workWith('https://github.com/Acme/Shop/pull/3'), known(github), { pulls: 'mine' })), [ID, 'pr:acme/shop/1'])
   assert.deepEqual(ids(toPrepare(workWith(), known(githubWith({ pulls: [pull(1)] }, true)), { pulls: 'both' })), [ID])
 })
 
@@ -385,7 +424,7 @@ test('with "my pull requests" on, a pull request of the user’s gets an AI revi
   const sample = sampleReviewSource()
   const reviews = new Reviews({ store: reviewStore(temporaryDirectory(t)), sources: { change: sample, pull: sample }, work: () => ({ workAction: async () => ({}) }), card: () => null, assessments })
   t.after(() => reviews.close())
-  const github = githubWith({ pulls: [pull(12)] })
+  const github = githubWith({ pulls: [pull(12), pull(13, { author: 'dependabot[bot]' })] })
   const empty = { finished: [] } as unknown as WorkState
 
   reviews.watch(toPrepare(empty, known(github)))
@@ -395,6 +434,10 @@ test('with "my pull requests" on, a pull request of the user’s gets an AI revi
   reviews.watch(toPrepare(empty, known(github), { pulls: 'mine' }))
   await reviews.settled()
   assert.deepEqual(started.map((job) => [job.target, job.head]), [[{ kind: 'pull', owner: 'acme', repo: 'shop', number: 12 }, await sample.head(TARGET)]])
+
+  reviews.prepare('pr:acme/shop/13', { asked: true })
+  await reviews.settled()
+  assert.deepEqual(started.map((job) => job.target.kind === 'pull' && job.target.number), [12, 13], 'the bot exclusion does not block an explicit review')
 })
 
 test('while hobkin cannot say whether a pull request is its own, that pull request waits, and is looked at again once hobkin can', async (t) => {

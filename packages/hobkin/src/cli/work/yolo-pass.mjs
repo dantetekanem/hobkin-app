@@ -128,16 +128,18 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
   }
   if (item.state === 'pr' && !rules.mergePulls) yield asks(PULLS_OFF, 'mergePulls');
   const incomplete = proofHold(item, unit, models, project);
-  if (incomplete) yield asks(incomplete);
+  if (incomplete) yield { setting: null, ...incomplete };
   if (row.holds && !rules.earlierBranchesMayMerge) yield asks('it brings earlier branches with it', 'earlierBranchesMayMerge');
   // The grades YOLO mode reads are Change Review's alone (`review-grades.mjs`): hobkin's own scored run, or a record written any other way, is not read.
   const scores = item.review?.by === GRADED_BY ? scoresOf(item.review, models, floorsOf(rules)) : null;
   const current = scores && scoresHoldAt(scores.head, unit);
-  if (!scores) yield asks('its review has not rated it');
+  if (!scores) yield { ...asks('its review has not rated it'), needsReview: true };
   else if (!current) {
     // Nothing takes a review's commits to a pull request, so a review that changed the change leaves its scores on a commit the pull request lacks.
-    if (item.state === 'pr' && unit.sha) yield asks(`its review scored ${String(scores.head).slice(0, SHORT_SHA)}, and its pull request is at ${unit.sha.slice(0, SHORT_SHA)}`);
-    else yield asks('its scores are for an older commit');
+    const why = item.state === 'pr' && unit.sha
+      ? `its review scored ${String(scores.head).slice(0, SHORT_SHA)}, and its pull request is at ${unit.sha.slice(0, SHORT_SHA)}`
+      : 'its scores are for an older commit';
+    yield { ...asks(why), needsReview: true };
   } else if (!rules.kinds.includes(scores.kind)) yield asks(`its review calls it ${scores.kind}`, 'kinds');
   // The readiness work's own branches are features that never merge by themselves, whatever kinds the user lets through.
   if (item.kind === 'feature' && (!rules.kinds.includes('feature') || String(item.key ?? '').startsWith('yolo:'))) yield asks('its item is a feature', 'kinds');

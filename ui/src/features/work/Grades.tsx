@@ -24,7 +24,7 @@ export const GRADES_WIDTH = 'w-[6.5rem]'
 export function Grades({ block, lowest }: { block: GradeBlock; lowest: number }) {
   if (block.kind === 'words') {
     return (
-      <div data-grades="" title="The grades land here when its review ends." className={cn('flex h-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-border text-[12px] text-muted-foreground', GRADES_WIDTH)}>
+      <div data-grades="" title="No rating: only automatic merge needs one; explicit merges still require host checks." className={cn('flex h-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-border text-[12px] text-muted-foreground', GRADES_WIDTH)}>
         {block.words}
       </div>
     )

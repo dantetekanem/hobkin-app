@@ -15,19 +15,21 @@ export function proofHold(item, unit, models, project) {
   const receipt = item.review?.proofCoverage;
   if (!receipt && !paths.some(path => manifest.test(path)) && !(paths.some(path => numbered.test(path)) && paths.some(path => modulePath.test(path)))
       && !/^prove \d{3}-.*\bTLAPS\b.*\bconformance\b/i.test(item.title ?? '')) return null;
-  if (!isProofCoverage(receipt) || item.review.by !== 'change-review' || item.review.kind !== 'state-machine' || item.review.missing) return 'its native review lacks complete criterion, boundary and executable conformance evidence';
-  if (unit.sha !== item.review.head) return 'its proof coverage and native ratings are not at this commit';
-  if (item.state === 'branch' && ['published', 'draft'].includes(project?.prMode)) return 'its project sends finished work through a pull request, not a local merge';
-  if (unit.kind === 'branch' && unit.pullsUnknown) return 'the survey could not rule out an open pull request for this proof branch';
-  if (unit.kind !== item.state || unit.readFailed || unit.size?.files !== paths.length) return 'its full proof-only diff was not read at this commit';
-  if (unit.kind === 'branch' && unit.behind !== 0) return 'its proof has not been verified against the current default branch';
+  if (item.state === 'branch' && ['published', 'draft'].includes(project?.prMode)) return { why: 'its project sends finished work through a pull request, not a local merge' };
+  if (unit.kind === 'branch' && unit.pullsUnknown) return { why: 'the survey could not rule out an open pull request for this proof branch' };
+  if (unit.kind !== item.state || unit.readFailed || unit.size?.files !== paths.length) return { why: 'its full proof-only diff was not read at this commit' };
+  if (unit.kind === 'branch' && unit.behind !== 0) return { why: 'its proof has not been verified against the current default branch' };
+  if (!isProofCoverage(receipt) || item.review.by !== 'change-review' || item.review.kind !== 'state-machine' || item.review.missing) {
+    return { why: 'its native review lacks complete criterion, boundary and executable conformance evidence', needsReview: item.review?.by !== 'change-review' || item.review.head !== unit.sha };
+  }
+  if (unit.sha !== item.review.head) return { why: 'its proof coverage and native ratings are not at this commit', needsReview: true };
   const allowed = new Set([receipt.spec, receipt.spec.replace(/spec\.md$/, 'proof-coverage.json'), ...receipt.tests]);
   for (const spec of receipt.models) {
     allowed.add(spec);
     allowed.add(spec.replace(/\.tla$/, '.cfg'));
-    if (!paths.includes(spec) || !models.some(fact => fact.spec === spec && fact.changed && fact.state === 'holds' && fact.formal === true)) return 'its committed model and configuration lack a passing exact-head SANY, TLC and strict TLAPS run';
+    if (!paths.includes(spec) || !models.some(fact => fact.spec === spec && fact.changed && fact.state === 'holds' && fact.formal === true)) return { why: 'its committed model and configuration lack a passing exact-head SANY, TLC and strict TLAPS run' };
   }
-  if (!paths.includes(receipt.spec.replace(/spec\.md$/, 'proof-coverage.json')) || !paths.every(path => allowed.has(path))) return 'its change is not confined to the reviewed proof artifacts and conformance tests';
+  if (!paths.includes(receipt.spec.replace(/spec\.md$/, 'proof-coverage.json')) || !paths.every(path => allowed.has(path))) return { why: 'its change is not confined to the reviewed proof artifacts and conformance tests' };
   return null;
 }
 

@@ -399,6 +399,8 @@ export interface YoloChange {
   why: string | null
   /** The name of the YOLO rule that holds it, so the page can open that setting. A hobkin older than rules does not send it. */
   setting?: string | null
+  /** Exact surveyed commit when a missing or stale native review is the sole known change hold. */
+  reviewHead?: string
 }
 
 /** A change YOLO mode merged by itself, from its ledger. */

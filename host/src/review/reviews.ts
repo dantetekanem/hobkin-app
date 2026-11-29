@@ -41,6 +41,8 @@ const SWEEP_EVERY_MS = 2 * 60_000
 
 /** Something to prepare in the background, with what says it changed: a change's commit, or when a pull request last changed on GitHub. */
 export interface Watched {
+  /** A surveyed YOLO candidate's commit. Null observes existing results without admitting a review. */
+  reviewHead?: string | null
   id: string
   head?: string | null
   updatedAt?: string | null
@@ -2293,14 +2295,15 @@ export class Reviews {
   }
 
   /**
-   * Prepares in the background what will be reviewed: finished changes, and the pull requests the user's setting names.
+   * Prepare opted-in candidates. Other finished changes only publish existing grades and risky results.
    * Each version of one is looked at once: a change at a commit with no review yet is prepared, a change whose AI review
    * was cut short is started again, and a pull request that changed on GitHub since its review is looked at again. A
    * finished change follows only the open pull request its card explicitly names. No more than `limit` wait or run at a
    * time, so the rest are looked at as those finish. A failure is not
    * tried again until the change moves.
    */
-  watch(wanted: readonly Watched[], limit = 3): void {
+  watch(entries: readonly Watched[], limit = 3): void {
+    const wanted = entries.filter((entry) => entry.reviewHead !== null)
     // The host calls this as it publishes its state: the moment to see which reviewed pull requests have closed, and
     // to stop what waits or runs for a change that merged since it was queued.
     void this.sweepPulls().catch((error: unknown) => this.options.log?.(`Reviews: asking GitHub which pull requests closed failed: ${messageOf(error)}`))
@@ -2309,22 +2312,22 @@ export class Reviews {
     } catch (error) {
       this.options.log?.(`Reviews: stopping the reviews of merged changes failed: ${messageOf(error)}`)
     }
-    this.watchRisk(wanted)
+    this.watchRisk(entries)
     this.finished = new Set(wanted.flatMap(({ id }) => (id.startsWith('change:') ? [id] : [])))
     this.watchedPulls = new Set(wanted.flatMap(({ id }) => (targetOfReviewId(id)?.kind === 'pull' ? [id] : [])))
     this.pullsWithoutHead = new Set(wanted.flatMap(({ id, head }) => (!head && this.watchedPulls.has(id) ? [id] : [])))
     this.pullsWithoutTimes = new Set(wanted.flatMap(({ id, openedAt, pushedAt }) => (!openedAt && !pushedAt && this.watchedPulls.has(id) ? [id] : [])))
     this.line = this.lineFor(wanted)
-    this.grade(wanted)
+    this.grade(entries)
     this.dropAtWork()
-    this.followPulls(wanted, limit)
+    this.followPulls(entries, limit)
     for (const entry of wanted) {
       if (this.queue.length + this.running.size >= limit) return
       this.watchOne(entry)
     }
   }
 
-  private readonly followedPulls = new Map<string, { pr: string; at: number; head?: string | null }>()
+  private readonly followedPulls = new Map<string, { pr: string; at: number; head?: string | null; reviewHead?: string }>()
 
   /** Only a change's explicitly linked open pull request can move its background review to another commit. */
   private followPulls(wanted: readonly Watched[], limit: number) {
@@ -2332,6 +2335,12 @@ export class Reviews {
     for (const entry of wanted) {
       const target = targetOfReviewId(entry.id)
       if (target?.kind !== 'change') continue
+      if (entry.reviewHead === null) {
+        this.followedPulls.delete(entry.id)
+        // A requested review still publishes its existing grades after a restart. Checking its range runs no model.
+        if (this.options.store.newest(target)) void this.lookAgain(entry.id, () => now)
+        continue
+      }
       const opened = this.pullOfChange(target)
       if (!opened) {
         this.followedPulls.delete(entry.id)
@@ -2340,8 +2349,8 @@ export class Reviews {
         continue
       }
       const last = this.followedPulls.get(entry.id)
-      if (last?.pr === opened.pr && now - last.at < LOOK_AGAIN_MS) continue
-      const checking = { pr: opened.pr, at: now, head: undefined as string | null | undefined }
+      if (last?.pr === opened.pr && last.reviewHead === entry.reviewHead && now - last.at < LOOK_AGAIN_MS) continue
+      const checking = { pr: opened.pr, at: now, head: undefined as string | null | undefined, ...(entry.reviewHead ? { reviewHead: entry.reviewHead } : {}) }
       this.followedPulls.set(entry.id, checking)
       void this.options.sources.pull.head(opened.pull).then((head) => {
         if (this.followedPulls.get(entry.id) !== checking || this.pullOfChange(target)?.pr !== opened.pr || !this.finished.has(entry.id)) return
@@ -2587,7 +2596,7 @@ export class Reviews {
   }
 
   /** The background's look at one thing to prepare, at the version it is at now. Never throws: the host publishes around it. */
-  private watchOne({ id, head: card = null, updatedAt = null }: Watched) {
+  private watchOne({ id, head: card = null, updatedAt = null, reviewHead }: Watched) {
     const { store } = this.options
     try {
       const target = targetOfReviewId(id)
@@ -2596,8 +2605,8 @@ export class Reviews {
       if (!this.line.current.has(id)) return
       const newest = store.newest(target)
       const followed = target.kind === 'change' ? this.followedPulls.get(id)?.head : undefined
-      if (followed === null) return
-      const head = target.kind === 'change' ? followed ?? store.latest(target)?.review.change.head ?? card : card
+      if (followed === null || (reviewHead && this.followedPulls.has(id) && followed !== reviewHead)) return
+      const head = reviewHead ?? (target.kind === 'change' ? followed ?? store.latest(target)?.review.change.head ?? card : card)
       const version = versionOf(head, updatedAt)
       // A build that failed here is tried again once a day has passed, in its turn, and not before.
       const failed = this.failedBuild(target, head)
@@ -2615,7 +2624,7 @@ export class Reviews {
       const moved = head ? !store.has(target, head) || newBase : updatedAt ? Date.parse(updatedAt) > (newest?.at ?? 0) : false
       if (newest && moved && followed && target.kind === 'change' && this.options.carry) this.carryOrBuild(id, target, followed)
       else if (!newest || moved) {
-        this.prepare(id, { head: target.kind === 'change' ? followed ?? null : null })
+        this.prepare(id, { head: reviewHead ?? followed ?? null })
       } else if (target.kind === 'change' && head && this.assessmentDue(target, head)) {
         // Never started at this commit, or cut short by a quit or a crash: it starts, once.
         const stored = store.read(target, head)

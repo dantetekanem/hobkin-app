@@ -634,32 +634,54 @@ export interface KnownPulls {
   sample: boolean
 }
 
+function pullId(url: string | null): string | null {
+  const target = url && targetOfReviewId(url)
+  return target && target.kind === 'pull' ? reviewIdOf(target) : null
+}
+
+const botUpdate = (author?: string | null, branch?: string | null) =>
+  /(?:\[bot\]$|^app\/|^(?:dependabot|renovate)$)/i.test(author ?? '') || /^(?:dependabot|renovate)\//i.test(branch ?? '')
+
 /**
- * What the background prepares: every finished change at its commit, then the open pull requests `pulls` names (spec 053):
+ * The background observes finished changes for existing grades and risky results. Only an opted-in YOLO candidate
+ * needs a new review, at the exact commit the survey admitted. Separately, the workload may select open pull requests:
  * the user's own, those waiting for the user's review, both, or none, as the code host last listed them, each watched by when it
  * last changed there. A draft is not ready for a review, a pull request a finished change opened is that change's review,
  * and made-up data is never reviewed. Any other pull request is reviewed once the user asks ("Start AI review", spec 032).
  */
 export function toPrepare(work: WorkState | null, known: KnownPulls | null = null, { pulls = 'none' }: { pulls?: ReviewPulls } = {}): Watched[] {
   const finished = finishedIn(work)
+  const yolo = work?.yolo
+  const candidates = new Map<string, string>()
+  if (yolo?.on && !yolo.waits) {
+    for (const project of yolo.projects) {
+      if (!project.on || !project.ready) continue
+      for (const change of project.changes ?? []) {
+        if (change.reviewHead) candidates.set(`${project.slug}:${change.item}`, change.reviewHead)
+      }
+    }
+  }
+  const blockedPulls = new Set((known && !known.sample ? [...known.mine, ...known.waiting] : [])
+    .filter((pull) => pull.draft || botUpdate(pull.author, pull.headBranch)).map((pull) => pullId(pull.url)))
   // In Work's order, with what each repository's line weighs (spec 058).
   const changes = finished.map((change) => ({
     id: reviewIdOf({ kind: 'change', slug: change.slug, item: change.item }),
     head: change.head,
+    reviewHead: change.head && candidates.get(`${change.slug}:${change.item}`) === change.head &&
+      !botUpdate(null, change.branch) && !(change.pr && blockedPulls.has(pullId(change.pr))) ? change.head : null,
     project: change.project,
     grade: change.grade,
     conflict: change.conflict,
     ...(change.at ? { at: change.at } : {}),
   }))
   if (pulls === 'none' || !known || known.sample) return changes
-  const openedByChanges = new Set(finished.flatMap((change) => (change.pr ? [change.pr] : [])))
+  const openedByChanges = new Set(finished.map((change) => pullId(change.pr)))
   const mine = pulls === 'mine' || pulls === 'both' ? known.mine : []
   const waitingForTheUser = pulls === 'waiting' || pulls === 'both' ? known.waiting : []
   const watched = new Map<string, Watched>()
   for (const pull of [...mine, ...waitingForTheUser]) {
-    const target = targetOfReviewId(pull.url)
-    if (pull.draft || openedByChanges.has(pull.url) || target?.kind !== 'pull') continue
-    const id = reviewIdOf(target)
+    const id = pullId(pull.url)
+    if (!id || blockedPulls.has(id) || openedByChanges.has(id)) continue
     // At the commit GitHub says it is at, which its place in the line goes by; an older list does not say.
     if (!watched.has(id)) {
       const { updatedAt, head, openedAt, pushedAt } = pull

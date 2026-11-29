@@ -7,7 +7,7 @@ import { scoresOf } from './classified.mjs';
 import { whyWorkModeWaits } from './controls.mjs';
 import { readJson, readMode, readProject } from './store.mjs';
 import { needOf } from './yolo-parts.mjs';
-import { AFTER_DEPLOY_MINUTES, askedOf, deployOf, deployWords, holdOf, holdsOf, kindWords, landingReasons, READINGS, readLedger, waitingToMerge } from './yolo-pass.mjs';
+import { AFTER_DEPLOY_MINUTES, askedOf, deployOf, deployWords, holdsOf, kindWords, landingReasons, READINGS, readLedger, waitingToMerge } from './yolo-pass.mjs';
 import { pullNoted } from './yolo-pulls.mjs';
 import { readYolo, yoloView } from './yolo.mjs';
 
@@ -186,8 +186,11 @@ function waitingChanges(root, yolo, now, { report = false } = {}) {
       const lastPull = item.state === 'pr' ? pullNoted(item, unit) : null;
       const change = { slug: row.slug, item, models };
       if (!report) {
-        const held = holdOf({ ...asked, models, readiness });
-        return { ...change, why: held?.why ?? lastPull, setting: held?.setting ?? null };
+        const holds = holdsOf({ ...asked, models, readiness });
+        const held = holds.next().value;
+        const needsReview = held?.needsReview && !lastPull && Array.from(holds).every(hold => hold.needsReview);
+        const reviewHead = needsReview && /^[0-9a-f]{40}$/.test(unit?.sha ?? '') ? unit.sha : undefined;
+        return { ...change, why: held?.why ?? lastPull, setting: held?.setting ?? null, reviewHead };
       }
       // Project-wide conditions are shown once at the top. Read every change-specific reason, even when the first is the PR switch.
       const changeOnly = { ...asked, yolo: { ...yolo, on: true }, on: true, project: { prMode: asked.project?.prMode }, models, readiness };
@@ -196,9 +199,9 @@ function waitingChanges(root, yolo, now, { report = false } = {}) {
     });
 }
 
-function changeFact({ item, models, why, setting }) {
+function changeFact({ item, models, why, setting, reviewHead }) {
   const { kind, rate } = item.review?.scores ? scoresOf(item.review, models) : {};
-  return { item: item.id, title: item.title, kind: kind ? kindWords[kind] : null, rate: rate ?? null, why, setting };
+  return { item: item.id, title: item.title, kind: kind ? kindWords[kind] : null, rate: rate ?? null, why, setting, ...(reviewHead ? { reviewHead } : {}) };
 }
 
 // `held` is what the latest reading after its deploy showed: true when it held, false on a regression, null with no reading yet.

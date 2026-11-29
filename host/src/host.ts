@@ -290,9 +290,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     windows.publish(now)
     // The runs' tool calls are in their feeds, which move with the snapshot.
     if (integrationHost?.hearsToolCalls()) toolCalls.activity(jobActivityOf(owner.snapshot))
-    // Finished changes and pull requests waiting for the user get their reviews ready in the background (005 S6).
-    // What a run left for the user is reviewed only once the user asks.
-    // The pull requests come from the integrations that know them.
+    // Observe finished work; only YOLO candidates and opted-in pull requests enter the review queue.
     reviews.watch(toPrepare(now.work, integrationHost?.pulls() ?? null, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
   }
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
