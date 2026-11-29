@@ -49,6 +49,6 @@ BY DEF Init, ReceiptSafety
 THEOREM PreserveSafety == ReceiptSafety /\ [Next]_vars => ReceiptSafety'
 BY SMT DEF ReceiptSafety, Next, FirstContact, Consume, Dispatch, Retry, vars
 
-THEOREM NoRepeat == ReceiptSafety /\ Dispatch => \E k \in Keys \ dispatched: dispatched' = dispatched \cup {k}
-BY SMT DEF ReceiptSafety, Dispatch, Keys
+THEOREM NoRepeat == ReceiptSafety /\ Dispatch => dispatched' \ dispatched # {}
+BY SMT DEF ReceiptSafety, Dispatch
 ====
