@@ -185,6 +185,8 @@ Each project hobkin works on gets three things. Auto-merge: a setting the user t
 
 ## Proof
 
+Partial model of the current implementation's deployment observation boundary: [`DeployObservation.tla`](../tla/DeployObservation.tla) and [`DeployObservation.cfg`](../tla/DeployObservation.cfg). A18's live observation overlaps this model, but the current code records a deployment receipt after handoff and monitoring, not a periodic confirmed read. A20 also differs from the later [YOLO mode](../049-yolo-mode/spec.md) handoff flow. The model assumes a matching deployment and well-formed monitoring fields; it does not prove that shared boundary, scheduling, merge admission, counts, UI, or the closed read list. Visual, keyboard and live-tool evidence remain separate.
+
 - A1. `ui/test/merges-deploys-rules.test.ts` › "auto-merge turns on only after Continue and then Turn on, and Cancel at either step leaves it off"; check: the lightbox on both confirmation screens with sample data, as a still render (server markup with the app's built CSS, no browser), dark and light.
 - A2. `host/test/work-merges-deploys.test.ts` › "hobkin's client tool refuses the auto-merge and deploy read changes" and › "auto-merge on needs a fresh confirm whose facts still hold"; `hobkin/test/cli-work-auto-merge.test.mjs` › "no hobkin work command or work action changes auto-merge"
 - A3. `hobkin/test/cli-work-auto-merge.test.mjs` › "a PR that passes the bar and is ready on GitHub merges at its graded head with route auto"; `hobkin/test/cli-work-launches.test.mjs` › "an auto landing opens its launch at pushed"
