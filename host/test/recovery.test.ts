@@ -35,13 +35,15 @@ test('marks an unfinished run interrupted and does not replay it', { timeout: 30
   const view = await after.live()
   assert.deepEqual(mainRuns(view), ['Conversation: interrupted'])
   assert.equal(view.snapshot.busy, false)
-  assert.deepEqual(view.messages.map(({ role, content }) => `${role}: ${content}`), ['user: hold'], 'what was asked is still there, unanswered')
+  // What was asked is still there, with what the model had said before the host died, as when the user stops a turn.
+  const said = ['user: hold', 'assistant: Holding this turn open. Stop it to end it.']
+  assert.deepEqual(view.messages.map(({ role, content }) => `${role}: ${content}`), said, 'what was asked and said so far, answered no further')
 
   // Several of hobkin's ticks later nothing has started by itself: no turn, no second run, no model call.
   await pause(2500)
   assert.deepEqual(mainRuns(after.view), ['Conversation: interrupted'])
   assert.deepEqual(after.view.turns, [])
-  assert.equal(after.view.messages.length, 1)
+  assert.equal(after.view.messages.length, said.length)
   assert.equal(after.view.snapshot.busy, false)
 })
 
