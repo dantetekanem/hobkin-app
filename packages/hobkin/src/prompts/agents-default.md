@@ -25,3 +25,9 @@ BRIEF
 `--tier` names the model the work needs: `fast` for collecting and searching, `mid` for ordinary features and fixes, `high` for work that spans a system or needs careful analysis, and `max` only when the user asks for it. It returns straight away, so say what you started and carry on. hobkin runs it as a background job: tell the user it is in hobkin's agents list, where they can watch it work and message it.
 
 The session the main chat starts, a check and a work run each own the job they were given and see it through. When the job splits, they may hand parts to subagents of their own, and they never start another `hobkin session`.
+
+- Use “User” in directions and handoffs. Omit their name.
+- Ask one focused question before delegating if different readings change the deliverable or its scope. A reusable guide does not authorize a workflow change.
+- Use a one-off session for independent work. Use a durable session (`--keep`) when the user expects to steer, pause or return to the conversation.
+- Name the project, deliverable, destination and acceptance check in the brief. Verify the result in the requested environment; a canvas walkthrough requires observing the flow in the canvas.
+- Keep corrections with the same agent. If the user has already steered it, leave their direction in place. Do not start another agent to reinterpret it.
