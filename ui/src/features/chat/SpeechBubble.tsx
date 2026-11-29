@@ -14,7 +14,7 @@ const move = { default: spring.alive, opacity: tween.enter }
  * hobkin moves from thinking to writing, and leaves when there is nothing to say. Held still, it only fades. It
  * hobkin's tips and reminders are thoughts: small circles trail from the bubble down to the face, and hovering or
  * focusing the bubble opens it upward to its whole text. It sits above the input, never over it. Its position is the
- * status row's: the bubble hangs from the row's bottom edge, which is the top of the face.
+ * status row's: beside the face and just above the input.
  */
 export function SpeechBubble({ bubble, onInspect }: { bubble: Bubble | null; onInspect?: (inspecting: boolean) => void }) {
   const still = useStill()
@@ -45,11 +45,11 @@ export function SpeechBubble({ bubble, onInspect }: { bubble: Bubble | null; onI
           onFocus={thought ? () => onInspect?.(true) : undefined}
           onBlur={thought ? () => onInspect?.(false) : undefined}
           className={cn(
-            'group/bubble absolute bottom-0 left-[96px] z-20 flex min-h-6 min-w-0 items-center rounded-full border border-border bg-card px-2.5 text-[12px] shadow-xs',
+            'group/bubble absolute bottom-0 left-2 z-20 flex min-h-6 min-w-0 items-center rounded-full border border-border bg-card px-2.5 text-[12px] shadow-xs',
             thought
-              ? 'max-w-[calc(100%-96px)] cursor-default outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring hover:rounded-2xl hover:py-1 focus-visible:rounded-2xl focus-visible:py-1'
-              : // While a turn runs it ends before what the row keeps at its right: 196px, or what the row says beside a schedule (`--status-reserve`).
-                cn('pointer-events-none h-6 select-none', bubble.kind === 'doing' ? 'max-w-[calc(100%-var(--status-reserve,196px))]' : 'max-w-[calc(100%-96px)]'),
+              ? 'max-w-[calc(100%-8px)] cursor-default outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring hover:rounded-2xl hover:py-1 focus-visible:rounded-2xl focus-visible:py-1'
+              : // While a turn runs it ends before what the row keeps at its right: 108px, or what the row says beside a schedule (`--status-reserve`).
+                cn('pointer-events-none h-6 select-none', bubble.kind === 'doing' ? 'max-w-[calc(100%-var(--status-reserve,108px))]' : 'max-w-[calc(100%-8px)]'),
           )}
         >
           {thought ? (

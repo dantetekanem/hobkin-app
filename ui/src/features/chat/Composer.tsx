@@ -234,18 +234,23 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   }
 
   return (
-    <div className="shrink-0 px-3 pt-1 pb-2">
-      <div className="mx-auto max-w-[640px]">
+    <div className="shrink-0 px-4 pt-1 pb-2">
+      {/* Two columns. hobkin's face stands at the left of all three rows. Beside it, from the top: a tip, the line that
+          says what hobkin is doing, and the input. The middle row takes what the face is taller than the input by, so
+          that line sits beside the face, just above the input, and the input moves only when what waits above it needs
+          the room. */}
+      <div className="mx-auto grid max-w-[640px] grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-x-2">
         <StatusLine reason={ready ? null : availability.reason} problem={problem} said={said} turnRunning={turnRunning} typing={text.length > 0} stopArmed={stopArmed} stopping={stopping} />
-        <div className="flex items-end gap-2">
+        <div className="contents">
           <ChatAvatar followWithin={followWithin} typing={text.length > 0} />
-          <div className="relative min-w-0 flex-1">
+          <div className="relative col-start-2 row-start-3 min-w-0">
             <SlashPanel list={list} id={listId} onReach={reachCommand} onChoose={(index) => (reachCommand(index), slashKey('Enter'))} />
             <QueuedRows rows={queued} />
             <form
               className={cn(
-                'rounded-[24px] border-[1.5px] bg-card py-1.5 pr-1.5 pl-1.5 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring',
-                dropping ? 'border-ring' : 'border-input',
+                'rounded-[24px] border bg-card py-1.5 pr-1.5 pl-1.5 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring',
+                // A quiet line at rest, so the frame does not outrank the words in it. The ring's color says it has the keyboard.
+                dropping ? 'border-ring' : 'border-border-strong/50',
               )}
               onSubmit={(event) => {
                 event.preventDefault()

@@ -16,13 +16,16 @@ const preview: AgentSchedule = { id: 'p', name: 'Preview is up', state: 'running
 
 const lineOf = (...list: AgentSchedule[]) => scheduleLine(list, NOW)!
 
-// The main chat's status row at the chat's narrowest (360px) and at its first width (460px): the row is 24px narrower.
-const NARROWEST_ROW = 336
-const FIRST_ROW = 436
-const WIDE_ROW = 640
+// The main chat's status row is the input's column: 100px narrower than the chat, for its gutters and hobkin's face.
+// At the chat's narrowest (360px), at its first width (460px), and in a chat too wide to widen the column further.
+const NARROWEST_ROW = 260
+const FIRST_ROW = 360
+const WIDE_ROW = 572
+// Where the bubble starts in the row, as `SpeechBubble.tsx` draws it.
+const BUBBLE_START = 8
 
 test('while the row is quiet the line takes 40% of it, between 8.5rem and 14rem', () => {
-  assert.equal(quietRoom(FIRST_ROW), 174)
+  assert.equal(quietRoom(FIRST_ROW), 144)
   assert.equal(quietRoom(NARROWEST_ROW), 136)
   assert.equal(quietRoom(WIDE_ROW), 224)
 })
@@ -43,20 +46,20 @@ const workingAt = (row: number, count = 3): TurnRow => ({ row, natural: WORKING,
 function shares(turn: TurnRow) {
   const { line, reserve } = turnRoom(turn)
   const beside = turn.row - 8 - line
-  return { line, kept: reserve - 96 - 8, bubbleMost: beside - reserve }
+  return { line, kept: reserve - BUBBLE_START - 8, bubbleMost: beside - reserve }
 }
 
 test('while a turn runs the elapsed time and the stop keys keep their whole width, and the line takes what the bubble can give', () => {
   assert.equal(shares(elapsedAt(WIDE_ROW)).line, 224, 'whole in a wide chat')
   assert.equal(shares(elapsedAt(FIRST_ROW)).line, COMPACT_WIDTH, 'its count and countdown at the first width')
-  assert.equal(shares(elapsedAt(NARROWEST_ROW)).line, DOT_WIDTH, 'its dot alone at the narrowest')
+  assert.equal(shares(elapsedAt(NARROWEST_ROW)).line, COUNT_WIDTH, 'its dot with the count at the narrowest')
   for (const row of [WIDE_ROW, FIRST_ROW, NARROWEST_ROW]) assert.equal(shares(elapsedAt(row)).kept, ELAPSED, `all of it at ${row}`)
 })
 
 test('the working line keeps what it has on a row with no schedules, and the line shows its dot with the count in what is left', () => {
-  // With no schedule the bubble keeps its 172px and the working line has the rest: 436 - 96 - 8 - 172.
+  // With no schedule the bubble keeps its 172px and the working line has the rest: 360 - 8 - 8 - 172.
   const first = shares(workingAt(FIRST_ROW))
-  assert.equal(first.kept, 160)
+  assert.equal(first.kept, 172)
   assert.equal(first.line, COUNT_WIDTH)
   assert.equal(shares(workingAt(FIRST_ROW, 1)).line, DOT_WIDTH, 'one schedule has no count to show')
 
@@ -69,7 +72,7 @@ test('the bubble never reaches the working line: it takes what is left beside th
   for (const turn of [elapsedAt(WIDE_ROW), elapsedAt(FIRST_ROW), elapsedAt(NARROWEST_ROW), workingAt(FIRST_ROW), workingAt(NARROWEST_ROW)]) {
     const { line, kept, bubbleMost } = shares(turn)
     assert.ok(bubbleMost > 0, `the bubble has room at ${turn.row}`)
-    assert.equal(96 + bubbleMost + 8 + kept + 8 + line, turn.row, 'the bubble, the working line and the line fill the row and do not overlap')
+    assert.equal(BUBBLE_START + bubbleMost + 8 + kept + 8 + line, turn.row, 'the bubble, the working line and the line fill the row and do not overlap')
   }
 })
 

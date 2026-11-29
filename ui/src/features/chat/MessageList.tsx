@@ -238,8 +238,9 @@ function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
           aria-busy={entry.state === 'writing' || undefined}
           className={cn(
             // Numbers in a sentence are set as text. The page's own line up for its lists and counters.
-            'max-w-[92%] min-w-0 text-[15px] leading-relaxed break-words proportional-nums',
-            mine && 'rounded-2xl rounded-br-md bg-secondary px-3.5 py-2',
+            'min-w-0 text-[15px] leading-relaxed break-words proportional-nums',
+            // hobkin's words run to the conversation's right edge, where its other rows end. The user's own keep to a bubble.
+            mine && 'max-w-[92%] rounded-2xl rounded-br-md bg-secondary px-3.5 py-2',
             // A queued message waits in a lighter tone until hobkin takes it. Opacity only, so it costs no layout.
             'transition-opacity duration-[220ms] ease-[ease]',
             queued && 'opacity-60',
