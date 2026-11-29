@@ -146,7 +146,7 @@ test('commits of specs or docs alone carry the review and say so', async (t) => 
   assert.deepEqual(await carrier(project).carry(coded), { carried: false, why: 'Its code changed since the commit it was built for: src/other.js is no spec or document nothing reads.' })
 })
 
-test('the background carries a change that moved in the line instead of building it again, and the review says it was carried and from where', async (t) => {
+test('the background carries a change whose tracked pull moved instead of building it again, and says where from', async (t) => {
   const project = reviewed(t)
   const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
   const { carry } = carrier(project)
@@ -156,10 +156,10 @@ test('the background carries a change that moved in the line instead of building
     store: project.store,
     sources: {
       change: { head: async () => head, read: async (_target, at) => (reads.push(at), Promise.reject(new Error('not built here'))) },
-      pull: { head: async () => null, read: async () => Promise.reject(new Error('no')) },
+      pull: { head: async () => head, read: async () => Promise.reject(new Error('no')) },
     },
     work: () => ({ workAction: async () => ({}) }),
-    card: () => null,
+    card: () => ({ branch: null, pr: 'https://github.com/acme/shop/pull/3', landing: 'mergePr', yes: 'Merge pull request' }),
     head: () => head,
     assessments,
     carry: (_target, at) => carry(at),

@@ -225,7 +225,7 @@ test('a queued review of a change sent back to work is dropped, and its row says
   assert.equal(reviews.status('change:shop:c3').phase, null)
 })
 
-test('a review whose change moved is built again by itself only in the line; out of it, its row is outdated, with the commit it was built for', async (t) => {
+test('an unlinked review whose change moved stays outdated, inside or outside the line', async (t) => {
   const { reviews, watch, started, root, settle } = background(t)
   const store = reviewStore(root)
   const built = (index: number) => ({ change: { title: `c${index}`, project: 'Shop', head: sha(index) } }) as unknown as Review
@@ -236,7 +236,7 @@ test('a review whose change moved is built again by itself only in the line; out
   watch(watchedChanges(5, 1))
   await settle()
 
-  assert.deepEqual(started, ['change:shop:c1', 'change:shop:c2', 'change:shop:c3'], 'c1 is in the line, so it is built again')
+  assert.deepEqual(started, ['change:shop:c2', 'change:shop:c3'], 'only changes without a review yet are built')
   const c5 = reviews.list().reviews.find((row) => row.id === 'change:shop:c5')
   assert.deepEqual([c5?.outdated, c5?.turn?.ahead], [{ builtFor: sha(5) }, 4])
 })

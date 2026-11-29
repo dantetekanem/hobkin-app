@@ -123,7 +123,7 @@ test('a cached graph of the same head is rebuilt when its stack base differs', a
   assert.equal(reads.length, 2)
 })
 
-test('a watched change rebuilds from a new stack base without waiting for a new head', async (t) => {
+test('a changed stack base is stale but is rebuilt only on an ask', async (t) => {
   const { reviews, git, write, move, stackOn, reads } = reviewsFor(t)
   const layer = git('rev-parse', 'HEAD')
   write('notes.md', 'Second layer\n')
@@ -136,6 +136,9 @@ test('a watched change rebuilds from a new stack base without waiting for a new 
   await reviews.lookAgain(ID, () => Date.now() + 65_000)
   assert.equal(reviews.status(ID).stale, true)
   reviews.watch([{ id: ID, head }], 1)
+  await reviews.settled()
+  assert.deepEqual(reads, [head])
+  reviews.prepare(ID)
   await reviews.settled()
   assert.equal(reviews.get(ID).review.change.base, layer)
   assert.deepEqual(reads, [head, head])
@@ -162,7 +165,7 @@ test('a failed preparation says why, and a review is opened only once it is read
   assert.throws(() => reviews.get(ID), /could not be prepared: The repository cannot be read/)
 })
 
-test('the background prepares what has no review yet, a few at a time, and again when the commit moves', async (t) => {
+test('the background prepares what has no review yet, a few at a time, but does not follow an unlinked branch', async (t) => {
   const clock = { now: Date.parse('2026-11-10T10:00:00Z') }
   const { reviews, git, write, move, pullTries, reads } = reviewsFor(t, { now: () => clock.now })
   reviews.watch([{ id: ID }, { id: 'pr:acme/shop/1' }, { id: 'pr:acme/shop/2' }], 1)
@@ -174,11 +177,14 @@ test('the background prepares what has no review yet, a few at a time, and again
   await reviews.settled()
   assert.equal(reads.length, 1)
 
-  // The change moved to a new commit, so it is prepared again.
+  // The local change moved, but without a linked PR only an explicit ask builds it again.
   write('src/doing.ts', "export function doingAfter(previous: string, event: { type: string }) {\n  if (event.type === 'tool') return 'working'\n  if (event.type === 'retry') return 'retrying'\n  return previous\n}\n")
   git('commit', '--quiet', '-am', 'Say retrying')
   const head = move()
   reviews.watch([{ id: ID, head }], 5)
+  await reviews.settled()
+  assert.equal(reads.length, 1)
+  reviews.prepare(ID)
   await reviews.settled()
   assert.equal(reads.length, 2)
   assert.equal(reviews.get(ID).review.change.head, head)
