@@ -122,7 +122,7 @@ test('finished identity names the actual change; explicit sample stays sample-on
   assert.equal(finishedReviewId({ slug: '../bad', item: 'item' }, true), null)
 })
 
-test('a verdict the host could not do is handed to hobkin to sort out, with the host\'s reason, and the panel says so', async () => {
+test('a refused explicit merge stays pinned and its reason is shown instead of starting an agent', async () => {
   const asked: [string, string][] = []
   const command = (async (name: string) => {
     if (name === 'review.preview') return { verdict: 'approve-merge', lines: ['Merge it.'], confirm: 'a'.repeat(64) }
@@ -141,10 +141,10 @@ test('a verdict the host could not do is handed to hobkin to sort out, with the 
   })
   await flow.preview('approve-merge')
   await flow.confirm()
-  assert.deepEqual(asked, [['approve-merge', '"Round the total" moved since it was offered, so nothing merged. It needs reading again.']])
+  assert.deepEqual(asked, [], 'an explicit merge refusal must not launch another agent')
   const { error, message } = flow.getState()
-  assert.equal(error, null, 'it is not left as a dead end')
-  assert.equal(message, 'It could not be done by itself, so hobkin was asked to sort it out: "Round the total" moved since it was offered, so nothing merged. It needs reading again.')
+  assert.match(error ?? '', /moved since it was offered/)
+  assert.equal(message, null)
 
   // With nobody to hand it to, or when the message did not go, the reason stays as the error it is.
   const alone = createVerdict({ id: 'change:shop:4c9e21', head: 'c'.repeat(40), command, saveNotes: async () => {}, current: () => true, failed: async () => false })

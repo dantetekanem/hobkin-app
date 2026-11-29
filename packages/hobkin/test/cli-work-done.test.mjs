@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, utimesSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { main } from '../src/cli/main.mjs';
 import { initialize } from '../src/cli/config.mjs';
 import { fillGaps, surveyAndClose } from '../src/cli/work/closing.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
@@ -224,6 +225,12 @@ test('a bulk landing takes work with proof whatever its grade, leaves out what a
   assert.match(why['work 1'], /rated medium B/);
   assert.match(why['work 2'], /rated risky D/);
   assert.match(why['work 5'], /no proof/);
+
+  let output = '';
+  await main(['work', 'ready', 'explicit', '--home', h.root], { write: chunk => { output += chunk; } });
+  const explicit = JSON.parse(output);
+  assert.deepEqual(explicit.landable.map(row => row.title).sort(), ['work 0', 'work 1', 'work 2', 'work 3', 'work 4']);
+  assert.deepEqual(explicit.leftOut.map(row => row.title), ['work 5']);
 });
 
 for (const state of ['branch', 'pr']) test(`a ${state} with work left stays out of ready and keeps its restriction`, async t => {

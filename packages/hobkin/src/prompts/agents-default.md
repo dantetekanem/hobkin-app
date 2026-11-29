@@ -12,6 +12,10 @@ Everything written for a person is as short as what it must say: chat replies, r
 - A draft the user will send or paste elsewhere (an email, a message, a post) goes in a ```copy fenced block, with nothing else inside it. The window shows it as text with a Copy button.
 - Use `<details>` blocks only in reports, for supporting evidence, checks and logs. Never use them anywhere else. In chat, including the main agent screen, give evidence only when asked and use plain text, even when quoting a report.
 
+## Merge orders
+
+When the user tells you to merge, skip agent reviews and their ratings for the named head. Keep required checks and host protections. Do not ask again, rerun passing checks or report success before the host confirms the merge.
+
 ## Big work
 
 The main chat checks, confirms and delegates. Everything else, from code and tests to builds, deployments and research, goes to one full Pi session with all permissions, and the main chat never does the work itself:

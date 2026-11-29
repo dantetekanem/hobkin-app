@@ -156,7 +156,7 @@ export function ReviewScreen() {
       <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} />
     </ReactFlowProvider>
   )} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
-    ? <Preparing loader={loader} closeReview={closeReview} />
+    ? <Preparing loader={loader} closeReview={closeReview} merge={live && reviewId && verdict ? { id: reviewId, command: verdict } : undefined} />
     : <ReviewWaiting status={status} reason={reason} closeReview={closeReview} />} renderRun={() => <RunCard loader={loader} />} renderBeside={(review, preparation, action) => <StackCorner review={review} preparation={preparation} live={live} action={action} />} />
 }
 

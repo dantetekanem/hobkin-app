@@ -130,6 +130,7 @@ export interface ReviewsOptions {
   publish?: Publisher
   /** The commit a change is at now, as the app already knows it without asking anyone. Null when it does not know. */
   head?: (target: ReviewTarget) => string | null
+  explicitMerge?: (target: ReviewTarget, head: string) => boolean
   /**
    * Whether a pull request is one a change of hobkin's opened, wherever that change stands: its review is that change's,
    * so the background never prepares it by itself. Null when it cannot tell now. A host given none prepares any.
@@ -246,7 +247,7 @@ interface Merge {
 /** A verdict's preview, with the review, card and pull request it was built from. */
 interface Planned {
   preview: VerdictPreview
-  review: Review
+  review: Review | null
   /** Null for a pull request from GitHub. */
   card: ChangeCard | null
   /** For `approve` on a finished change. */
@@ -442,7 +443,7 @@ function landingLines(plan: MergePlan, pr: string | null, carried?: { from: stri
   const at = plan.head.slice(0, 7)
   const how =
     plan.route === 'refreshMerge'
-      ? `It conflicts with ${plan.into}: an agent brings it up to date, then hobkin merges it.`
+      ? pr ? `Its pull request conflicts with ${plan.into}: GitHub must allow the exact commit to merge.` : `It conflicts with ${plan.into}: an agent brings it up to date, then hobkin merges it.`
       : plan.route === 'mergePr'
         ? `Merge its pull request on GitHub${pr ? `, ${pr}` : ''}, at ${at}.`
         : plan.merges === 'fast-forward'
@@ -537,6 +538,7 @@ export class Reviews {
   /** What each review's latest preparation did. */
   private readonly runs = new Map<string, RunLog>()
   /** The verdict under way on each review, and the token it was confirmed with: one at a time. */
+  private readonly mergePreviews = new Map<string, { confirm: string; head: string }>()
   private readonly deciding = new Map<string, { confirm: string; done: Promise<{ message: string }> }>()
   /** The confirmations whose words went on a pull request: one confirmation posts once, so the same words never go twice. */
   private readonly posted = new Set<string>()
@@ -838,6 +840,10 @@ export class Reviews {
     return true
   }
 
+  private mergeOrdered(target: ReviewTarget, head: string | null | undefined): boolean {
+    return Boolean(head && (this.options.store.explicitMergeHead(target) === head || this.options.explicitMerge?.(target, head)))
+  }
+
   /** Retires every review waiting or running whose change merged, or whose pull request closed, since it was queued. */
   private retireClosed() {
     const ids = new Map<string, ReviewTarget>()
@@ -845,7 +851,16 @@ export class Reviews {
     for (const id of this.running.keys()) ids.set(id, this.target(id))
     for (const target of this.options.assessments?.pending() ?? []) ids.set(reviewIdOf(target), target)
     let retired = false
-    for (const [id, target] of ids) if (this.closedOn(target) && this.retire(id, target)) retired = true
+    for (const [id, target] of ids) {
+      if (this.closedOn(target)) {
+        if (this.retire(id, target)) retired = true
+      } else {
+        const head = this.jobsUnderWay.get(id)?.head ?? this.queue.find((job) => reviewIdOf(job.target) === id)?.head ?? this.statuses.get(id)?.head
+        if (head && this.mergeOrdered(target, head)) {
+          try { this.stop(id, head) } catch { /* It already stopped. */ }
+        }
+      }
+    }
     if (retired) this.options.onChange?.()
   }
 
@@ -1031,7 +1046,7 @@ export class Reviews {
     const target = this.target(id)
     const now = this.status(id)
     // Merged, or closed on its host: there is nothing left to review, and its status says so.
-    if (this.closedOn(target)) return now
+    if (this.closedOn(target) || this.mergeOrdered(target, head ?? now.head)) return now
     // hobkin's agent asks as the background does (spec 058): in the line, or it hears why.
     if (byAgent) {
       const waits = this.agentWaits(id, target, now)
@@ -1116,6 +1131,11 @@ export class Reviews {
     say(target.kind === 'pull' ? `Asking ${target.host ?? 'GitHub'} where #${target.number} is.` : 'Looking up the commit the change is at.')
     const head = job.head ?? await source.head(target)
     if (!head) throw new Error(target.kind === 'change' ? 'This change has no branch to read any more.' : 'This pull request is not open any more.')
+    if (this.mergeOrdered(target, head)) {
+      this.asked.delete(id)
+      this.set(id, { state: store.newest(target) ? 'ready' : 'idle', phase: null })
+      return
+    }
     const log = this.runs.get(id)
     if (log) log.head = head
     this.cardAtLook.set(id, this.options.head?.(target) ?? null)
@@ -1190,7 +1210,7 @@ export class Reviews {
   /** Starts the change review at the commit the review's graph was built for. Never stops the graph. */
   private assess(target: ReviewTarget, review: Review, { again = false }: { again?: boolean } = {}) {
     const { assessments } = this.options
-    if (!assessments || !this.reviewsChange(target) || this.closedOn(target)) return
+    if (!assessments || !this.reviewsChange(target) || this.closedOn(target) || this.mergeOrdered(target, review.change.head)) return
     // The user stopped this review while its map was being prepared.
     if (this.halted.delete(reviewIdOf(target))) return
     const { change } = review
@@ -1370,15 +1390,24 @@ export class Reviews {
     this.options.onChange?.()
   }
 
+  skipForMerge(id: string, head: string): ReviewStatus {
+    if (!/^[0-9a-f]{40}$/.test(head)) throw new Unavailable('An exact commit SHA is required to skip the review.')
+    const target = this.target(id)
+    if (!this.mergeOrdered(target, head)) this.options.store.saveExplicitMergeHead(target, head)
+    try { this.stop(id, head) } catch { /* No review was running at that commit. */ }
+    this.options.onChange?.()
+    return this.status(id)
+  }
+
   /**
    * Stops a review that is waiting or under way, on the user's word: a preparation still waiting leaves the queue,
    * one under way finishes its map and starts no change review, and a change review is stopped where it is, its tests
    * with it. Whatever was ready before stays as it was. Refused when nothing of it is running.
    */
-  stop(id: string): ReviewStatus {
+  stop(id: string, head?: string): ReviewStatus {
     const target = this.target(id)
     let stopped = false
-    const waiting = this.queue.findIndex((job) => reviewIdOf(job.target) === id)
+    const waiting = this.queue.findIndex((job) => reviewIdOf(job.target) === id && (!head || (job.head ?? this.statuses.get(id)?.head) === head))
     if (waiting >= 0) {
       this.queue.splice(waiting, 1)
       this.asked.delete(id)
@@ -1386,12 +1415,12 @@ export class Reviews {
       this.set(id, { state: this.options.store.newest(target) ? 'ready' : 'idle', phase: null })
       stopped = true
     }
-    if (this.running.has(id)) {
+    if (this.running.has(id) && (!head || (this.jobsUnderWay.get(id)?.head ?? this.statuses.get(id)?.head) === head)) {
       // Its map is quick to finish. The change review after it is the long part, and that one does not start.
       this.halted.add(id)
       stopped = true
     }
-    if (this.options.assessments?.stop(target)) stopped = true
+    if (this.options.assessments?.stop(target, undefined, head)) stopped = true
     if (!stopped) throw new Unavailable('This review is not running, so there is nothing to stop.')
     this.options.onChange?.()
     return this.status(id)
@@ -1559,12 +1588,18 @@ export class Reviews {
    * another commit, prepared again since, it is refused, so nobody answers one review with what another would do.
    */
   async preview(id: string, verdict: Verdict, summary: string, head?: string): Promise<VerdictPreview> {
-    return (await this.planned(id, verdict, summary, head)).preview
+    const planned = await this.planned(id, verdict, summary, head)
+    const pin = planned.merge?.head ?? planned.plan?.head ?? planned.review?.change.head
+    if (verdict === 'approve-merge' && pin) this.mergePreviews.set(reviewIdOf(this.target(id)), { confirm: planned.preview.confirm, head: pin })
+    return planned.preview
   }
 
   /** The preview, and the review, card and pull request it was built from, so a verdict does exactly what was shown. */
   private async planned(id: string, verdict: Verdict, summary: string, head?: string): Promise<Planned> {
     const target = this.target(id)
+    if (verdict === 'approve-merge' && !this.opened.has(id) && !this.options.store.latest(target)) {
+      return this.unreviewedMerge(id, target, head)
+    }
     const loaded = this.loaded(id)
     const { files, review: prepared, meta } = loaded
     const review = this.shown(target, loaded)
@@ -1624,7 +1659,8 @@ export class Reviews {
         await this.layersUnder(target, { base, head: ref, defaultBranch })
         // It merges where the pull request is now, which the preview says: a head that moved since the review is no refusal.
         const reviewed = head != null && !at.startsWith(head) ? head : at
-        const current = now ?? reviewed
+        if (!now) throw new Unavailable(`GitHub did not identify the exact head of ${name}.`)
+        const current = now
         const movedOn = !(current.startsWith(reviewed) || reviewed.startsWith(current))
         const said = movedOn ? await this.pullMovedWords(target, reviewed, current, base) : null
         // GitHub lets nobody approve their own pull request: what the user wrote still goes, as a comment, and then it merges.
@@ -1710,6 +1746,25 @@ export class Reviews {
     const note = askForChanges(review, notes, summary)
     if (!note) throw new Unavailable('There is nothing to talk over yet. Write a comment, or a question to discuss with D.')
     return { review, card, preview: { verdict, lines: ["hobkin's agent goes back to this change with your notes:"], note, confirm: token(note) } }
+  }
+
+  private async unreviewedMerge(id: string, target: ReviewTarget, head?: string): Promise<Planned> {
+    const token = (value: unknown) => sha256(JSON.stringify([target.kind, id, 'approve-merge', value]))
+    const line = 'Skip the queued or running native AI review; verify required checks before merging.'
+    if (target.kind === 'change') {
+      const card = this.options.card(target.slug, target.item)
+      if (!card) throw new Unavailable('hobkin no longer lists this change as finished.')
+      const current = this.options.head?.(target) ?? this.status(id).head
+      if (!current || (head && head !== current) || !this.options.merging) throw new Unavailable('The exact head of this change is not available.')
+      const plan = await this.options.merging(target, { reviewed: current, current, pr: card.pr != null })
+      return { review: null, card, plan, preview: { verdict: 'approve-merge', lines: [line, ...landingLines(plan, card.pr, this.status(id).carried)], confirm: token(plan) } }
+    }
+    if (target.host) throw new Unavailable('Without a review, this code host cannot verify whether the pull request is yours.')
+    const facts = await this.pullFacts(target)
+    if (!facts.mine || !facts.head || (head && head !== facts.head)) throw new Unavailable('GitHub did not confirm that the pull request is yours at the shown head.')
+    await this.layersUnder(target, { base: facts.base, head: facts.ref, defaultBranch: facts.defaultBranch })
+    const merge: Merge = { post: null, method: facts.method, base: facts.base, mine: true, head: facts.head }
+    return { review: null, card: null, merge, preview: { verdict: 'approve-merge', lines: [line, `Merge ${target.owner}/${target.repo}#${target.number} into ${facts.base} at commit ${facts.head.slice(0, 7)}.`, 'If it is a draft, mark it ready first.'], confirm: token(merge) } }
   }
 
   /**
@@ -1916,13 +1971,18 @@ export class Reviews {
       if (under.confirm === confirm) return under.done
       throw new Unavailable('Another verdict on this review is under way. Wait for it to end, then look again.')
     }
+    const shown = this.mergePreviews.get(key)
+    if (verdict === 'approve-merge' && shown?.confirm === confirm) {
+      this.skipForMerge(id, shown.head)
+      this.mergePreviews.delete(key)
+    }
     const done = this.decide(id, verdict, summary, confirm, head)
     this.deciding.set(key, { confirm, done })
     try {
       const said = await done
       // The user's word on this commit of hobkin's own change: hobkin sends nothing of its own for it.
       const target = this.target(id)
-      if (target.kind === 'change') this.answered(target, this.loaded(id).review.change.head)
+      if (target.kind === 'change' && (this.opened.has(id) || this.options.store.latest(target))) this.answered(target, this.loaded(id).review.change.head)
       return said
     } finally {
       this.deciding.delete(key)
@@ -1978,10 +2038,19 @@ export class Reviews {
 
   private async give(id: string, verdict: Verdict, summary: string, confirm: string, head?: string): Promise<{ message: string; waiting?: string }> {
     // Done with what the token was checked against: a review prepared again meanwhile is never the one acted on.
-    const { preview, review, card, publication, merge, plan, done, discard } = await this.planned(id, verdict, summary, head)
+    let planned = await this.planned(id, verdict, summary, head)
+    if (verdict === 'approve-merge' && planned.preview.confirm !== confirm) {
+      const unreviewed = await this.unreviewedMerge(id, this.target(id), head).catch(() => null)
+      if (unreviewed?.preview.confirm === confirm) planned = unreviewed
+    }
+    const { preview, review, card, publication, merge, plan, done, discard } = planned
     if (preview.confirm !== confirm) throw new Unavailable('What would be sent has changed since it was shown. Look at it again before sending.')
     const target = this.target(id)
     if (done) return { message: done }
+    if (verdict === 'approve-merge') {
+      const orderedHead = merge?.head ?? plan?.head ?? review!.change.head
+      this.skipForMerge(id, orderedHead)
+    }
     if (discard) return this.discarded(id, target, discard)
 
     if (target.kind === 'pull') {
@@ -2008,13 +2077,36 @@ export class Reviews {
         return { message: `Asked ${where} to merge ${name}${went ? (merge.mine ? ', after your comment' : ', after approving it') : ''}. ${after}${posted ? ` ${posted}` : ''}`.trim(), waiting: after }
       }
       if (merge) {
+        const pullPath = `repos/${target.owner}/${target.repo}/pulls/${target.number}`
+        const url = `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
+        const readHead = async () => {
+          const pull = JSON.parse(await api({ path: pullPath })) as { state?: string; draft?: boolean; head?: { sha?: string } }
+          if (pull.state !== 'open' || pull.head?.sha !== merge.head) throw new Unavailable(`${name} is not open at the confirmed commit ${merge.head.slice(0, 7)}.`)
+          return pull
+        }
+        if ((await readHead()).draft) {
+          if (!this.options.gh) throw new Unavailable('GitHub cannot mark this draft ready for review.')
+          await ghText(this.options.gh, ['pr', 'ready', url])
+        }
+        if (!this.options.gh) throw new Unavailable('GitHub required checks cannot be verified.')
+        const checks = await this.options.gh(['pr', 'checks', url, '--required', '--json', 'name,bucket'])
+        if (checks.kind === 'done' || checks.kind === 'failed') {
+          if (!(checks.kind === 'failed' && /no required checks/i.test(checks.stderr))) {
+            const listed = JSON.parse(checks.stdout || 'null') as { name?: string; bucket?: string }[] | null
+            if (!Array.isArray(listed)) throw new Unavailable('GitHub required checks cannot be verified.')
+            const waiting = listed.filter((check) => check.bucket !== 'pass')
+            if (waiting.length) throw new Unavailable(`Required checks have not passed: ${waiting.map((check) => check.name).join(', ')}.`)
+          }
+        } else throw new Unavailable('GitHub required checks cannot be verified.')
+        if ((await readHead()).draft) throw new Unavailable('GitHub still reports this pull request as a draft.')
         // A merge that failed after its review went is tried again with that same yes: the review does not go twice.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null
         try {
           // `sha` is the commit the preview showed: GitHub refuses the merge if the pull request has moved since.
           const body = { sha: merge.head, merge_method: merge.method }
           try {
-            await api({ method: 'PUT', path: `repos/${target.owner}/${target.repo}/pulls/${target.number}/merge`, body })
+            const result = JSON.parse(await api({ method: 'PUT', path: `${pullPath}/merge`, body })) as { merged?: boolean; message?: string }
+            if (result.merged !== true) throw new Error(`${name} was not merged on GitHub: ${result.message ?? 'merge not confirmed'}.`)
           } catch (error) {
             // The bottom of a stack GitHub keeps for its own endpoint, which merges it and says when it is done.
             if (!/asynchronous merge endpoint/i.test(messageOf(error))) throw error
@@ -2040,7 +2132,7 @@ export class Reviews {
     }
     const said =
       verdict === 'approve-merge'
-        ? await this.options.work().workAction(plan?.route ?? card!.landing, target.slug, target.item, { head: plan?.head ?? review.change.head })
+        ? await this.options.work().workAction(card?.pr ? 'mergePr' : plan?.route ?? card!.landing, target.slug, target.item, { head: plan?.head ?? review!.change.head, ...(card?.pr ? { expectedPr: card.pr } : {}) })
         : await this.options.work().workAction('ask', target.slug, target.item, preview.note ?? '')
     this.markSent(target, verdict)
     if (verdict === 'approve-merge') this.merged(id)
@@ -2513,7 +2605,7 @@ export class Reviews {
       if ((this.watched.get(id) === version && !failed) || this.statuses.get(id)?.phase) return
       // A change being brought up to date or merged on the user's word is not reviewed again for its new commit, and a
       // pull request closed on its host is not reviewed at all.
-      if (this.landingOf(target) || this.closedOn(target)) return
+      if (this.landingOf(target) || this.closedOn(target) || this.mergeOrdered(target, head)) return
       // A pull request of hobkin's own change is reviewed as that change, never again by itself; one that cannot be told yet waits.
       const own = target.kind === 'pull' && this.options.ownPull ? this.options.ownPull(target) : false
       if (own === null) return

@@ -20,6 +20,22 @@ const ID = 'change:shop:4c9e21'
 const TARGET = { kind: 'change' as const, slug: 'shop', item: '4c9e21' }
 const BRANCH = 'hobkin/4c9e21-round-the-total'
 
+test('a chat merge pin suppresses preparation for both names of its head, not a later head', async (t) => {
+  const data = temporaryDirectory(t)
+  const head = 'a'.repeat(40)
+  mkdirSync(join(data, 'work', 'shop'), { recursive: true })
+  writeFileSync(join(data, 'work', 'projects.jsonl'), '{"slug":"shop"}\n')
+  writeFileSync(join(data, 'work', 'shop', 'items.jsonl'), JSON.stringify({ id: TARGET.item, state: 'pr', pr: 'https://github.com/acme/shop/pull/12', explicitMergeHead: head }) + '\n')
+  const { hostReviews } = await import('../src/review/seat.ts')
+  const reviews = hostReviews({ root: temporaryDirectory(t), live: false, data: () => data, work: () => null, app: () => ({ workAction: async () => ({}) }), runtime: async () => undefined })
+  t.after(() => reviews.close())
+  const { reviewHandlers } = await import('../src/review/seat.ts')
+  await reviewHandlers(reviews, 'hobkin')['review.stop']!({ id: 'pr:acme/shop/13', mergeHead: head })
+  for (const id of [ID, 'pr:acme/shop/12', 'pr:acme/shop/13']) assert.equal(reviews.prepare(id, { head }).state, 'idle')
+  assert.equal(reviews.prepare('pr:acme/shop/12', { head: 'b'.repeat(40) }).state, 'preparing')
+  await reviews.settled()
+})
+
 /** A project with main and a finished hobkin branch on it. Only this test's folders are touched. */
 function project(t: TestContext) {
   const repo = join(temporaryDirectory(t), 'repo')

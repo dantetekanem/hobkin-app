@@ -8,7 +8,7 @@ import { knownSoFar, launchSince, openLaunches } from './launches.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
 import { readOnce } from './one-read.mjs';
 import { offerFor, trackRecords } from './patterns.mjs';
-import { canStart, itemGrade, planWork, rowWait, withPending } from './plan.mjs';
+import { canStart, itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
 import { changeModels, scoresHoldAt } from './proofs.mjs';
 import {
   byPriority, byRank, chosenProjects, currentRequest, issueMode, itemStates, landing, nextLookAt, ownerView, prFile, priorityOf, readItems, readLaunches, readMode, readProjects, readTrust, runnableStates,
@@ -398,14 +398,14 @@ export function ratingWords({ safety }) {
 export const weakEarlierWork = (row, units) => stackedBeneath(row, units).find(heldByItsGrade);
 
 /** Work lands on its proof, at the commit the survey read. A row the survey never read has no commit to pin a yes to. */
-function whyLeftOut(row, units) {
+function whyLeftOut(row, units, explicit = false) {
   if (row.gap === 'elsewhere' && row.landedOn) return `it is already on ${row.landedOn}`;
   if (row.gap !== 'land') return gapWords[row.gap];
   if (row.left && !row.waitsForTheYes) return `it still has work left: ${row.left}`;
-  if (heldByItsGrade(row)) return ratingWords(row);
+  if (!explicit && heldByItsGrade(row)) return ratingWords(row);
   if (!row.head) return 'the last survey did not read its branch, and hobkin work sync reads it';
   if (row.proved === false) return 'it has no proof';
-  const weak = weakEarlierWork(row, units);
+  const weak = explicit ? null : weakEarlierWork(row, units);
   return weak ? `it brings ${weak.branch}, and ${ratingWords(weak)}` : null;
 }
 
@@ -467,10 +467,20 @@ export function pullRequestRows(root) {
 }
 
 /** Everything waiting to land, uncut. A PR merges on its host, so it stays out of the walk, but bulk landing has to see it. An open PR speaks for its branch. */
-function landingRows(root) {
+function landingRows(root, explicit = false) {
   const prs = pullRequestRows(root);
   const waiting = weighedRows(root).map(({ row }) => row);
-  const ordered = [...prs.filter(({ unread }) => !unread), ...waiting, ...prs.filter(({ unread }) => unread)];
+  const queue = explicit ? chosenProjects(root).flatMap(project => {
+    const items = readItems(root, project.slug);
+    const units = readUnmerged(root).projects[project.slug]?.open ?? [];
+    const running = ownerView(root).running;
+    return items.filter(item => queuedReviewOnly(item) && !running.some(run => run.slug === project.slug && run.item === item.id)).map(item => {
+      const ready = { ...item, reviewAsked: false, state: item.pr ? 'pr' : 'branch' };
+      const rest = items.map(other => other.id === item.id ? ready : other);
+      return ready.pr ? prRow(root, project, ready, rest, units) : readyRow(root, project, ready, rest, units);
+    });
+  }) : [];
+  const ordered = [...queue, ...prs.filter(({ unread }) => !unread), ...waiting, ...prs.filter(({ unread }) => unread)];
   return oncePerBranch(ordered).toSorted(nextToMerge);
 }
 
@@ -479,9 +489,9 @@ function landingRows(root) {
  * exact commit found, never what an item says about itself. What cannot go says why, so a plan can show what it left out. A PR row carries its `pr`,
  * because it lands on its host and not here. `surveyedAt` says how old this is, and `hobkin work sync` brings it up to date.
  */
-export function landingList(root) {
+export function landingList(root, { explicit = false } = {}) {
   const { at, projects } = readUnmerged(root);
-  const rows = landingRows(root).map(row => [row, row.unread ?? whyLeftOut(row, projects[row.slug]?.open ?? [])]);
+  const rows = landingRows(root, explicit).map(row => [row, row.unread ?? whyLeftOut(row, projects[row.slug]?.open ?? [], explicit)]);
   return {
     surveyedAt: at,
     landable: rows.filter(([, why]) => !why).map(([row]) => landingRow(row)),

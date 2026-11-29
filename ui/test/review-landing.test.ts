@@ -224,7 +224,7 @@ test('approve and merge closes the review at once: with Merged! when it is known
   }
 })
 
-test('a draft PR merge closes its review only after hobkin accepts the handoff', async () => {
+test('a refused approval closes its review only after hobkin accepts the handoff', async () => {
   for (const [kind, id, accepted] of [['change', ID, true], ['pull', 'pr:acme/shop/9', true], ['pull', 'pr:acme/shop/9', false]] as const) {
     const { screen, seen } = screenOf(null, kind)
     const commands: string[] = []
@@ -232,17 +232,17 @@ test('a draft PR merge closes its review only after hobkin accepts the handoff',
       id, current: () => true, saveNotes: async () => {},
       command: (async (name: string) => {
         commands.push(name)
-        if (name === 'review.preview') return { verdict: 'approve-merge', confirm: 'a'.repeat(64) }
-        throw new Error('Pull request is still a draft')
+        if (name === 'review.preview') return { verdict: 'approve', confirm: 'a'.repeat(64) }
+        throw new Error('Approval unavailable')
       }) as VerdictCommands,
       failed: async () => accepted,
       landed: (outcome, message) => afterVerdict(outcome, message, screen),
       comments: () => ['unsent'], markSent: () => assert.fail('handoff did not publish comments'),
     })
-    await choices.press('approve-merge')
-    await choices.press('approve-merge')
+    await choices.press('approve')
+    await choices.press('approve')
     assert.deepEqual(commands, ['review.preview', 'review.verdict'])
-    assert.deepEqual(seen, accepted ? ['done: It could not be done by itself, so hobkin was asked to sort it out: Pull request is still a draft', 'close'] : [])
+    assert.deepEqual(seen, accepted ? ['done: It could not be done by itself, so hobkin was asked to sort it out: Approval unavailable', 'close'] : [])
   }
 })
 

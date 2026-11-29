@@ -77,6 +77,8 @@ export interface ReviewStore {
   /** The merge the user asked for that has not happened, kept in the home so it outlives a restart. Null when there is none. */
   mergeAsked(target: ReviewTarget): MergeAsked | null
   saveMergeAsked(target: ReviewTarget, asked: MergeAsked | null): void
+  explicitMergeHead(target: ReviewTarget): string | null
+  saveExplicitMergeHead(target: ReviewTarget, head: string): void
   /** When the user's yes merged it, as an ISO time, or null. A merged review is kept and leaves the list of reviews. */
   landedAt(target: ReviewTarget): string | null
   saveLanded(target: ReviewTarget, at: string | null): void
@@ -204,6 +206,15 @@ export function reviewStore(root: string): ReviewStore {
       if (!asked) return rmSync(join(folder, 'merge-asked.json'), { force: true })
       mkdirSync(folder, { recursive: true, mode: 0o700 })
       writeWhole(join(folder, 'merge-asked.json'), JSON.stringify(asked))
+    },
+    explicitMergeHead(target) {
+      const saved = readJson<{ head?: string }>(join(folderOf(target), 'explicit-merge-head.json'))
+      return typeof saved?.head === 'string' && /^[0-9a-f]{40}$/.test(saved.head) ? saved.head : null
+    },
+    saveExplicitMergeHead(target, head) {
+      const folder = folderOf(target)
+      mkdirSync(folder, { recursive: true, mode: 0o700 })
+      writeWhole(join(folder, 'explicit-merge-head.json'), JSON.stringify({ head }))
     },
     buildFailed(target) {
       const saved = readJson<Partial<BuildFailed>>(join(folderOf(target), 'build-failed.json'))

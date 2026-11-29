@@ -26,6 +26,8 @@ hobkin does not authorize Chrome: use a browser only for the task the user autho
 
 Put downloads, builds, caches and databases in a folder you make with `mktemp -d`, never in hobkin's home, and stop and delete what you started there before you finish.
 
+For an explicit PR merge order, skip discretionary reviews, even queued ones. Pin the requested head, clear draft status if needed, and respect required checks and branch protections. Do not repeat passing checks. Report the verified merge or the specific blocker, not the dispatch.
+
 ## Showing a picture or a page
 
 Your replies and your report can show a file from this Mac. Write it as a Markdown picture with the file's full path, or one from `~/`: `![The navigator, open](/full/path/navigator.png)`. An image file (PNG, JPEG, GIF, WebP or SVG) draws as the picture. An `.html` file draws as the page it makes, as a still: no script runs in it and it loads nothing, so keep its styles and images inside the file. An address on the network shows as a link only. Keep the file somewhere that outlives your job, not in the folder you delete before you finish.

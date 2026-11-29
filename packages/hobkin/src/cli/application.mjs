@@ -53,7 +53,7 @@ import { clientNotice, clientNoticesToPost, markClientNoticesPosted } from './cl
 import { finishedLine, foldFinishedLines, withoutWorkNote, workNote } from './work/chat.mjs';
 import { WorkDirector } from './work/director.mjs';
 import { workStatus } from './work/commands.mjs';
-import { askAgent, declineItem, deleteItemBranch, fixRisk, markDone, mergeItem, mergePullRequest, openPullRequest, pauseWork, publishItem, requestReview, resumeWork, riskStays, triggerRow } from './work/controls.mjs';
+import { askAgent, declineItem, deleteItemBranch, fixRisk, markDone, mergeExplicit, mergeItem, openPullRequest, pauseWork, publishItem, requestReview, resumeWork, riskStays, triggerRow } from './work/controls.mjs';
 import { addIssue } from './work/issues.mjs';
 import { mergeGroup } from './work/merge-group.mjs';
 import { filePickUp, retirePickUp } from './work/pick-up.mjs';
@@ -1928,7 +1928,7 @@ export class HobkinApplication {
       words: () => this.answerWords(slug, value, extra?.actionItem),
       learning: () => this.answerLearning(slug, value),
       actionItem: () => this.answerGeneratedCard(slug, value),
-      mergePr: () => mergePullRequest(root, slug, value, extra),
+      mergePr: () => mergeExplicit(root, slug, value, { ...extra, requirePr: true }),
       // The user approved a finished branch in a review: its PR opens at the commit they approved.
       publish: () => publishItem(root, slug, value, { ...extra, now: this.now() }),
       refreshMerge: () => refreshThenMerge(root, slug, value, { ...extra, now: this.now() }),

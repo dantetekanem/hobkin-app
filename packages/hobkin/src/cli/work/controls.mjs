@@ -12,7 +12,7 @@ import { forecastWork } from './forecast.mjs';
 import { offeredIn } from './land-offer.mjs';
 import { userTrouble } from './launches.mjs';
 import { findItem, findProject, nameOf, projectNamed, runsNamed, stoppedSentence } from './names.mjs';
-import { itemGrade, planWork, rowWait, withPending } from './plan.mjs';
+import { itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
 import { NEEDS_AN_OWNER, weighedRows } from './reads.mjs';
 import { layerUnder } from './stacks.mjs';
 import {
@@ -21,6 +21,7 @@ import {
 } from './store.mjs';
 import { BRANCH_PREFIX, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, startRepository, worktreeOn } from './tree.mjs';
 import { AFTER_MERGE, changeFacts, closeMergedPull, ghWithin, landedRecord, landingTip, pullNow, readUnmerged, SHIP_KIND } from './unmerged.mjs';
+import { explicitPullHolds } from './yolo-pulls.mjs';
 
 const run = promisify(execFile);
 
@@ -606,7 +607,7 @@ async function ownPullOf(repo, item, gh) {
  * the PR merged, with the merge commit. A call that ended well with the PR still open, queued or set to merge later, is refused with why, and
  * carries `notMerged` and what the host said (`pull`), and the survey closes the item once its host says it merged.
  */
-export async function mergePullRequest(root, reference, id, { head = null, url = null, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
+export async function mergePullRequest(root, reference, id, { head = null, url = null, verifyHead = false, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
   const { project, item } = prOf(root, reference, id);
   assertLandsFirst(root, project, item);
   const repo = project.path ?? paths(root, project.slug).clone;
@@ -621,11 +622,65 @@ export async function mergePullRequest(root, reference, id, { head = null, url =
     const why = `"${item.title}" was sent to its host to merge, and its host has not said it merged: ${notMergedYet(pull)}. hobkin marks it merged once its host says so.`;
     throw Object.assign(Error(why), { notMerged: true, pull });
   }
+  if (verifyHead && (pull.headRefOid !== head || pull.url !== address)) throw Error(`The code host reported a different head or PR for "${item.title}". Its merge was not confirmed.`);
   const merged = { ...item, pr: address };
   closeMergedPull(root, project.slug, merged, pull, now);
 
   const named = `the PR for "${item.title}" on ${nameOf(project)}`;
   return reply(`Merged ${named}.`, { told: toldOfMerge(project, merged, 'merged the PR', `Merged ${named}: ${address}.`) });
+}
+
+function recordExplicitHead(root, project, item, head, now, verified = false) {
+  updateItem(root, project.slug, item.id, { explicitMergeHead: head }, now);
+  if (!verified) return;
+  const current = findItem(root, project, item.id);
+  if (queuedReviewOnly(current)) updateItem(root, project.slug, item.id, { reviewAsked: false, state: current.pr ? 'pr' : 'branch' }, now);
+}
+
+/** An explicit order lands the named change without a native review gate, but never bypasses its host's protection. */
+export async function mergeExplicit(root, reference, id, { head = null, requirePr = false, expectedPr = null, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
+  const project = findProject(root, reference);
+  const item = findItem(root, project, id);
+  assertNotRunning(root, project, item);
+  assertLandsFirst(root, project, item);
+  const repo = project.path ?? paths(root, project.slug).clone;
+  const queued = queuedReviewOnly(item);
+  if (requirePr && (!item.pr || (item.state !== 'pr' && !queued) || (expectedPr && expectedPr !== item.pr))) {
+    throw Error(`The pull request for "${item.title}" changed. Nothing merged.`);
+  }
+  if (head && !/^[a-f0-9]{40}$/i.test(head)) throw Error('A merge commit pin must be a full SHA.');
+  if (head && (queued || item.state === 'pr' || statesThatMerge.includes(item.state))) recordExplicitHead(root, project, item, head, now);
+  if (item.state !== 'pr' && !(queued && item.pr)) {
+    if ((!statesThatMerge.includes(item.state) && !queued) || !item.branch) return mergeItem(root, reference, id, { head, now });
+    const tip = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${item.branch}`);
+    if (!tip) throw Error(`"${item.title}" has no branch to merge.`);
+    assertSameHead(item.title, head, tip);
+    recordExplicitHead(root, project, item, tip, now, true);
+    return mergeItem(root, reference, id, { head: tip, now });
+  }
+  const address = await ownPullOf(repo, item, gh);
+  const base = await defaultBranch(repo);
+  const viewFields = 'url,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup';
+  const read = async () => JSON.parse(await gh(['pr', 'view', address, '--json', viewFields], repo));
+  const verifyIdentity = view => {
+    if (view.url !== address || view.state !== 'OPEN' || view.isCrossRepository !== false || view.headRefName !== item.branch || !base || view.baseRefName !== base || !/^[a-f0-9]{40}$/i.test(view.headRefOid ?? '')) {
+      throw Error(`"${item.title}" did not merge: its open PR, branch, base or head could not be verified.`);
+    }
+    assertSameHead(item.title, head, view.headRefOid);
+    head = view.headRefOid;
+    recordExplicitHead(root, project, item, head, now, true);
+  };
+  let view = await read();
+  verifyIdentity(view);
+  if (view.isDraft === true) {
+    await gh(['pr', 'ready', address], repo);
+    view = await read();
+    verifyIdentity(view);
+  }
+  const why = await explicitPullHolds({ gh, repo, view, address, head });
+  if (why) throw Error(`"${item.title}" did not merge: ${why}.`);
+  if (view.mergeable !== 'MERGEABLE' || view.isDraft !== false || view.mergeStateStatus !== 'CLEAN') throw Error(`"${item.title}" did not merge: its host has not confirmed it is ready and clean to merge (${view.mergeStateStatus}).`);
+  return mergePullRequest(root, reference, id, { head, url: address, verifyHead: true, gh, now });
 }
 
 /** Opens an item's PR in the browser, to read or comment on it there. */

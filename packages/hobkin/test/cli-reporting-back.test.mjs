@@ -14,6 +14,7 @@ import { recordSessionEnd, recordSessionStart, sessionsToTell, sessionsToWake } 
 import { recordCardAction } from '../src/cli/work/card-actions.mjs';
 import { foldFinishedLines, finishedLine } from '../src/cli/work/chat.mjs';
 import { chooseProject, fileItem, paths, readItems, readMode, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
+import { codeHost } from './helpers/code-host.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 import { repository } from './helpers/work-fixture.mjs';
 
@@ -420,8 +421,8 @@ test('a session line is not folded away by the runs around it', async t => {
 });
 
 /** A chosen project with a pile of finished rows, each proved and read by the last survey, and nothing else to do. */
-function pile(root, count) {
-  chooseProject(root, '/repos/api', 'important');
+function pile(root, count, repo = '/repos/api') {
+  chooseProject(root, repo, 'important');
   const open = [];
   for (let index = 0; index < count; index++) {
     const branch = `hobkin/${index}`;
@@ -540,18 +541,19 @@ const mergingHost = async ([, verb]) => {
 
 test('a PR merged from its card leaves Decisions at once, and Chat says which one with its link', async t => {
   const h = fixture(t);
-  pile(h.root, 1);
+  pile(h.root, 1, repository(h.root, 'api'));
+  const host = codeHost({ number: 1, branch: 'hobkin/0', head: 'a'.repeat(40) });
   const [{ id }] = readItems(h.root, 'api');
-  updateItem(h.root, 'api', id, { state: 'pr', pr: 'https://example.com/pull/1' });
+  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url });
   const app = await h.openApp();
   try {
     assert.equal(cards(await app.refresh()).length, 1);
 
-    await app.workAction('mergePr', 'api', id, { head: 'abc1234', gh: mergingHost });
+    await app.workAction('mergePr', 'api', id, { head: host.view.headRefOid, gh: host.gh });
     const view = await app.refresh();
 
     assert.deepEqual(cards(view), []);
-    assert.match(systemLines(view)[0].content, /^Merged the PR for "Row 0" on api: https:\/\/example\.com\/pull\/1\.$/);
+    assert.match(systemLines(view)[0].content, /^Merged the PR for "Row 0" on api: https:\/\/github\.invalid\/the-user\/api\/pull\/1\.$/);
   } finally {
     await app.close();
   }
@@ -559,13 +561,14 @@ test('a PR merged from its card leaves Decisions at once, and Chat says which on
 
 test('the main agent hears what the user did from a card with the next message, once, even across a restart', async t => {
   const h = fixture(t);
-  pile(h.root, 2);
+  pile(h.root, 2, repository(h.root, 'api'));
+  const host = codeHost({ number: 2, branch: 'hobkin/1', head: 'a'.repeat(40) });
   const [first, second] = readItems(h.root, 'api');
-  updateItem(h.root, 'api', second.id, { state: 'pr', pr: 'https://example.com/pull/2' });
+  updateItem(h.root, 'api', second.id, { state: 'pr', pr: host.url });
   let app = await h.openApp();
   try {
     await app.workAction('done', 'api', first.id);
-    await app.workAction('mergePr', 'api', second.id, { gh: mergingHost });
+    await app.workAction('mergePr', 'api', second.id, { gh: host.gh });
     const sent = t.mock.method(app.runtime, 'send');
 
     await app.send('what did I just do?');
@@ -574,7 +577,7 @@ test('the main agent hears what the user did from a card with the next message, 
     const [heard, heardAgain] = sent.mock.calls.map(({ arguments: [text] }) => noteOf(text).userDid);
     assert.deepEqual(heard.map(({ did, project, item, title, pr }) => [did, project, item, title, pr]), [
       ['marked it done', 'api', first.id, 'Row 0', undefined],
-      ['merged the PR', 'api', second.id, 'Row 1', 'https://example.com/pull/2'],
+      ['merged the PR', 'api', second.id, 'Row 1', host.url],
     ]);
     assert.ok(heard.every(({ at }) => Number.isFinite(Date.parse(at))));
     assert.equal(heardAgain, undefined);

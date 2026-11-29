@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { adoptBranch } from './adopt.mjs';
 import {
-  addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeItem, newProject, openRunPull, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
+  addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeExplicit, newProject, openRunPull, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
   skipWork, startMode, stopMode, syncWork, takeProject, triggerRow, trueOutcome, trustPattern,
 } from './controls.mjs';
 import { deployNow, recordDeployed } from './deploys.mjs';
@@ -38,7 +38,7 @@ Read, as JSON, with nothing running:
   projects [--state state]             chosen, proposed, skipped or dropped
   running, queue                       agents at work; the plan and its waits
   items [project] [--state state]      state, grade, branch, PR, what is left
-  ready, pr <project> <item>           what can land, and why not; a local PR
+  ready [explicit], pr <project> <item>  what can land, and why not; a local PR
   review [project item]                the last week; or ask to review that item
   search <text>                        by name, path, title, summary or error
   attention, offers                    what is left for the user; what can land
@@ -54,7 +54,8 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   add item <project> <title> [--brief text]  add work by hand
   skip, back <project> [look|study|item]  skip a proposal or row; put it back
   retry, ask <project> <item> [note]    tries reset; ask runs your note first
-  done, merge, decline <project> <item>  close; merge locally; or say no
+  done, decline <project> <item>        close; or say no
+  merge <project> <item> [commit]      explicit merge locally or on its host
   publish <project> <item> [commit] [draft]  approved: open its PR; draft only if configured or requested
   run-pr <project> <item> <commit>     worker: open the tested commit per project setting
   deploy <project>                     the user's ask: deploy what merged since
@@ -336,7 +337,7 @@ async function treeFor(root, slug) {
 const GOAL_HAS_NO_BRANCHES = 'A goal has no branches or pull requests. Finish a step with the state done, a summary and what shows it.';
 
 /** These take no lock. They only append or rewrite `mode.json`, and the owner picks that up on its next tick. */
-export async function runWorkCommand(requestedRoot, [action, ...args], input, { state, brief } = {}) {
+export async function runWorkCommand(requestedRoot, [action, ...args], input, { state, brief, gh } = {}) {
   const root = resolveDataRoot(requestedRoot);
   switch (action) {
     case undefined: return workStatus(root);
@@ -346,7 +347,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'running': return runningView(root);
     case 'queue': return queueView(root);
     case 'items': return itemsView(root, args[0], state);
-    case 'ready': return landingList(root);
+    case 'ready': return landingList(root, { explicit: args[0] === 'explicit' });
     case 'pr': return prView(root, ...args);
     case 'review': return args.length ? requestReview(root, args[0], args[1], QUEUED) : reviewView(root);
     case 'search': return searchView(root, args.join(' '));
@@ -382,7 +383,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'back': return putBackRow(root, ...args);
     case 'retry': return retryNow(root, ...args);
     case 'done': return markDone(root, ...args);
-    case 'merge': return mergeItem(root, args[0], args[1]);
+    case 'merge': return mergeExplicit(root, args[0], args[1], { head: args[2] ?? null, gh });
     case 'run-pr': return openRunPull(root, args[0], args[1], args[2]);
     case 'publish': {
       const draft = args.at(-1) === 'draft' && args.length > 2;
@@ -428,7 +429,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     }
     case 'item': {
       // Agents file work through this, and `max`, `grade`, `review` (Change Review's ratings come in through `recordGrades`, never from a run), `reviewAsked`, `reviewAskedFor`, `modelAsked`, `modelAskedFor`, `workNote`, the issue an item came from and what a merge, an offer or a deploy records are only ever hobkin's or the user's word, so none can arrive here. `stack` is read only when a branch is registered.
-      const { max, grade, review, reviewAsked, reviewAskedFor, modelAsked, modelAskedFor, workNote, landed, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, ...item } = await readJson(input);
+      const { max, grade, review, reviewAsked, reviewAskedFor, explicitMergeHead, modelAsked, modelAskedFor, workNote, landed, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, ...item } = await readJson(input);
       if (isGoal(readProject(root, args[0])) && (item.branch !== undefined || item.pr !== undefined || ['branch', 'pr'].includes(item.state))) throw Error(GOAL_HAS_NO_BRANCHES);
       // A branch an agent already made, with no item yet, is registered as finished work. Its `issue` only finds hobkin's own item for that issue.
       if (!item.id && item.branch !== undefined) return adoptBranch(root, args[0], { ...item, ...(issue === undefined ? {} : { issue }), stack });

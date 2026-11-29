@@ -37,6 +37,7 @@ function seat(t: TestContext, { viewer = 'dev', base = 'main', others = [] as La
     calls.push({ args, input })
     const path = args.find((arg) => arg === 'user' || arg.startsWith('repos/'))!
     const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
+    if (args[0] === 'pr' && args[1] === 'checks') return done([])
     const list = (key: 'head' | 'base', branch: string) => done(all.filter((pull) => pull[key] === branch).map(({ number, head, base }) => ({ number, head: { ref: head, repo: { full_name: 'acme/shop' } }, base: { ref: base } })))
     if (path === 'user') return done({ login: viewer })
     if (path === 'repos/acme/shop') return done({ default_branch: 'main', allow_squash_merge: true })

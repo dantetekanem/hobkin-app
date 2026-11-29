@@ -49,11 +49,11 @@ interface VerdictOptions {
 const HANDED_OVER = 'It could not be done by itself, so hobkin was asked to sort it out:'
 
 /**
- * Whether a verdict the host could not do goes to hobkin to sort out. A discard never does: it closes, says no and
+ * Whether a verdict the host could not do goes to hobkin to sort out. A confirmed merge or discard never does: it closes, says no and
  * deletes, and its refusals are what keep that to exactly what the user was shown, such as a branch that moved or a
  * folder of theirs that holds it. An agent told to do it anyway could do it by other means, unpinned. The user sees why.
  */
-export const handsOver = (verdict: Verdict): boolean => verdict !== 'discard' && verdict !== 'discard-branch'
+export const handsOver = (verdict: Verdict): boolean => verdict !== 'approve-merge' && verdict !== 'discard' && verdict !== 'discard-branch'
 
 export function createVerdict({ id, head, command, saveNotes, current, done, failed }: VerdictOptions) {
   const store = createStore<State>(() => ({ busy: false, preview: null, error: null, message: null }))

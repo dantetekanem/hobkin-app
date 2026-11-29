@@ -1066,9 +1066,9 @@ export const COMMANDS = {
   },
   'review.stop': {
     description:
-      "Stop a review that is waiting or running, by its review id: its tests are stopped where they are and nothing more of it runs. What was ready before stays. Several reviews can run at once, and each is stopped alone. Refused when that review is not running. review.prepare with `refresh: true` starts it again.",
+      "Stop a review that is waiting or running, by its review id: its tests are stopped where they are and nothing more of it runs. What was ready before stays. Several reviews can run at once, and each is stopped alone. Normally refused when that review is not running. For an explicit merge order, pass mergeHead to skip review work on that exact commit even if it has not started. This does not merge it.",
     runs: 'host',
-    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, mergeHead: Type.Optional(Type.String({ pattern: '^[0-9a-f]{40}$' })) }, { additionalProperties: false }),
     hobkin: true,
   },
   'review.remove': {

@@ -326,21 +326,24 @@ function pullSeat(
     sharing = { heads: [] as number[], bases: [] as number[] },
     /** Whose its review recorded it is: the user's own unless a test says otherwise, null for a review from before that. */
     owner = { author: 'dev', mine: true } as PullOwner | null,
+    unreviewed = false,
   } = {},
 ) {
   const id = 'pr:acme/shop/482'
   const store = reviewStore(temporaryDirectory(t))
-  store.write(targetOfReviewId(id)!, sample, files, owner ? { preparedAt: '2026-11-12T15:00:00.000Z', storyBy: 'host', owner } : undefined)
+  if (!unreviewed) store.write(targetOfReviewId(id)!, sample, files, owner ? { preparedAt: '2026-11-12T15:00:00.000Z', storyBy: 'host', owner } : undefined)
   const calls: { args: readonly string[]; input?: string }[] = []
   /**
    * GitHub as these calls find it. `gate`, while set, holds the close until a test lets it go; `pushOnClose` is a commit
    * someone pushes to the branch just as the pull request closes; `deleted` says whether its branch went.
    */
-  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, deleted: false }
+  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[] }
   const branchPath = `repos/acme/shop/branches/${headRef.split('/').map(encodeURIComponent).join('/')}`
   const listed = (numbers: number[]) => ({ kind: 'done' as const, stdout: JSON.stringify(numbers.map((number) => ({ number }))) })
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
     calls.push({ args, input })
+    if (args[0] === 'pr' && args[1] === 'checks') return { kind: 'done', stdout: JSON.stringify(github.checks) }
+    if (args[0] === 'pr' && args[1] === 'ready') { github.draft = false; return { kind: 'done', stdout: '' } }
     const path = args.find((arg) => arg === 'user' || arg === 'graphql' || arg.startsWith('repos/'))
     if (path === 'user') return { kind: 'done', stdout: JSON.stringify({ login: viewer }) }
     if (path === 'repos/acme/shop') return { kind: 'done', stdout: JSON.stringify({ default_branch: 'main', node_id: 'R_shop', ...github.settings }) }
@@ -366,11 +369,11 @@ function pullSeat(
     }
     if (path === 'repos/acme/shop/pulls/482') {
       const head = { sha: github.head, ref: headRef, repo: headRepo ? { full_name: headRepo } : null }
-      return { kind: 'done', stdout: JSON.stringify({ state: github.state, user: { login: author }, base: { ref: 'main', repo: { full_name: 'acme/shop' } }, head }) }
+      return { kind: 'done', stdout: JSON.stringify({ state: github.state, draft: github.draft, user: { login: author }, base: { ref: 'main', repo: { full_name: 'acme/shop' } }, head }) }
     }
     if (path === 'repos/acme/shop/pulls/482/reviews') return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
     if (path === 'repos/acme/shop/pulls/482/merge') {
-      return refuseMerge ? { kind: 'failed', code: 1, stdout: '', stderr: refuseMerge } : { kind: 'done', stdout: JSON.stringify({ merged: true, sha: 'e'.repeat(40) }) }
+      return refuseMerge ? { kind: 'failed', code: 1, stdout: '', stderr: refuseMerge } : { kind: 'done', stdout: JSON.stringify({ merged: github.mergeResult, sha: 'e'.repeat(40) }) }
     }
     return { kind: 'failed', code: 1, stdout: '', stderr: `HTTP 404: ${args.join(' ')}` }
   }
@@ -393,6 +396,49 @@ function pullSeat(
 }
 
 const PINNED = `At commit ${sample.change.head.slice(0, 7)}, the one this review was built from. GitHub refuses if the pull request has moved since.`
+
+test('an explicit merge needs no prepared graph, and suppresses native preparation only at its exact head', async (t) => {
+  const { id, reviews, sent, store, target } = pullSeat(t, { viewer: 'dev', author: 'dev', unreviewed: true })
+  const preview = await reviews.preview(id, 'approve-merge', '')
+  assert.match(preview.lines.join(' '), /Skip the queued or running native AI review/)
+  assert.equal(store.latest(target), null)
+  assert.equal(store.explicitMergeHead(target), null, 'preview does not cancel a review')
+  const merging = reviews.verdict(id, 'approve-merge', '', preview.confirm)
+  assert.equal(store.explicitMergeHead(target), sample.change.head, 'the worker cannot start while the code host is being checked')
+  assert.equal(store.mergeAsked(target), null, 'skipping a review alone does not claim a merge is waiting')
+  assert.equal(reviews.prepare(id, { head: sample.change.head }).phase, null)
+  await merging
+  assert.equal(sent().length, 1)
+  assert.equal(JSON.parse(sent()[0]!.input!).sha, sample.change.head)
+})
+
+test('the exact merge order does not suppress a newer head', async (t) => {
+  const { id, reviews } = pullSeat(t, { current: NEWER, unreviewed: true })
+  reviews.skipForMerge(id, sample.change.head)
+  assert.equal(reviews.prepare(id, { head: sample.change.head }).phase, null)
+  assert.notEqual(reviews.prepare(id, { head: NEWER }).phase, null)
+  await reviews.settled()
+})
+
+test('an explicit merge cannot report success when the host says it did not merge', async (t) => {
+  const { id, reviews, github, merges } = pullSeat(t)
+  github.mergeResult = false
+  const preview = await reviews.preview(id, 'approve-merge', '')
+  await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /not merged/)
+  assert.equal(merges.length, 0)
+})
+
+test('explicit merge makes a draft ready and refuses pending required checks before posting anything', async (t) => {
+  const { id, reviews, github, sent, calls } = pullSeat(t)
+  github.draft = true
+  github.checks = [{ name: 'build', bucket: 'pending' }]
+  const preview = await reviews.preview(id, 'approve-merge', '')
+  assert.equal(github.draft, true)
+  await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /Required checks have not passed: build/)
+  assert.equal(github.draft, false)
+  assert.ok(calls.some(({args}) => args[0] === 'pr' && args[1] === 'ready'))
+  assert.equal(sent().length, 0)
+})
 
 test('once a pull request has merged, the host is told, so what GitHub lists is read again at once and the merged one leaves', async (t) => {
   const { id, reviews, merges } = pullSeat(t)

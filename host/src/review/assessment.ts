@@ -511,6 +511,7 @@ export interface AssessmentsOptions {
   hostTree?: (target: ReviewTarget) => HostTree | null
   git?: GitRun
   onChange?: () => void
+  explicitMerge?: (target: ReviewTarget, head: string) => boolean
   /** A run finished and its review is ready, with its summary and what it reviewed. Once for each run that finishes. */
   onReady?: (ready: { target: ReviewTarget; head: string; summary: AssessmentSummary; request?: AssessmentRequest }) => void
   log?: (line: string) => void
@@ -709,6 +710,7 @@ export class Assessments {
    */
   start(job: AssessJob, { again = false }: { again?: boolean } = {}): AssessmentStatus {
     const now = this.status(job.target, job.head, job.base)
+    if (this.options.explicitMerge?.(job.target, job.head)) return now
     if (now.state === 'queued' || now.state === 'running') return now
     if (now.state === 'ready' && !again) return now
     if (this.queue.some((entry) => this.key(entry.target, entry.head) === this.key(job.target, job.head))) return now
@@ -732,6 +734,12 @@ export class Assessments {
     while (this.active.size < AT_ONCE && this.queue.length && !this.controller.signal.aborted) {
       const job = this.queue.shift()!
       const key = this.key(job.target, job.head)
+      if (this.options.explicitMerge?.(job.target, job.head)) {
+        this.live.delete(key)
+        this.records.delete(key)
+        this.options.onChange?.()
+        continue
+      }
       const stop = new AbortController()
       const signal = AbortSignal.any([this.controller.signal, stop.signal])
       const run = this.one(job, signal)
@@ -783,19 +791,19 @@ export class Assessments {
    * are and its checkout is put back. `why` is what its status says: the user's word unless another is given. Returns
    * whether there was one to stop.
    */
-  stop(target: ReviewTarget, why: string = STOPPED_BY_USER): boolean {
+  stop(target: ReviewTarget, why: string = STOPPED_BY_USER, head?: string): boolean {
     const mine = `${reviewIdOf(target)}@`
     let stopped = false
     for (let index = this.queue.length - 1; index >= 0; index -= 1) {
       const job = this.queue[index]!
-      if (!this.key(job.target, job.head).startsWith(mine)) continue
+      if (!this.key(job.target, job.head).startsWith(mine) || (head && job.head !== head)) continue
       this.queue.splice(index, 1)
       this.say(job.target, job.head, `Stopped: ${why}`)
       this.set(job.target, job.head, { state: 'failed', head: job.head, error: why })
       stopped = true
     }
     for (const [key, entry] of this.active) {
-      if (!key.startsWith(mine)) continue
+      if (!key.startsWith(mine) || (head && key !== this.key(target, head))) continue
       entry.why = why
       entry.stop.abort()
       stopped = true

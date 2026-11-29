@@ -1,6 +1,6 @@
 import { BellRing, FolderGit2, GitPullRequest, Sparkles } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useStops } from '@/app/stops.ts'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -17,6 +17,7 @@ import { Timeline } from './preparing/Timeline.tsx'
 import './preparing/preparing.css'
 import { elapsedAt, preparingOf, type Preparing as Run, type Subject } from './preparing-model.ts'
 import { useReduced, useRig } from './state/context.tsx'
+import { createVerdict, type VerdictCommands } from './verdict.ts'
 
 const CARD = 'rounded-3xl bg-background p-5'
 const HEADING = 'font-heading text-[14px] font-semibold text-muted-foreground'
@@ -31,7 +32,7 @@ const HEADING = 'font-heading text-[14px] font-semibold text-muted-foreground'
  * Purpose of the motion: the view arrives once there is something to say, the sentence of what it does now changes in
  * place, and only the running step breathes. With reduced motion everything is there at once and holds still.
  */
-export function Preparing({ loader, closeReview }: { loader: ReviewLoader; closeReview: () => void }) {
+export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader; closeReview: () => void; merge?: { id: string; command: VerdictCommands } }) {
   const root = useRef<HTMLDivElement>(null)
   const status = useStore(loader, (state) => state.status)
   const preparation = useStore(loader, (state) => state.preparation)
@@ -55,6 +56,7 @@ export function Preparing({ loader, closeReview }: { loader: ReviewLoader; close
     <div ref={root} data-reduced={reduced} className="@container scroll-quiet h-full overflow-y-auto">
       <motion.div {...enter} className="mx-auto flex w-full max-w-(--page-width) flex-col gap-5 px-6 pt-28 pb-12 @3xl:px-10">
         <Header run={run} awaiting={awaiting} reduced={reduced} />
+        {merge && <MergeWithoutReview id={merge.id} command={merge.command} close={closeReview} />}
         {awaiting ? (
           <Ask start={() => void loader.start()} close={closeReview} />
         ) : (
@@ -71,6 +73,20 @@ export function Preparing({ loader, closeReview }: { loader: ReviewLoader; close
       </motion.div>
     </div>
   )
+}
+
+function MergeWithoutReview({ id, command, close }: { id: string; command: VerdictCommands; close: () => void }) {
+  const flow = useMemo(() => createVerdict({ id, command, current: () => true, saveNotes: async () => {}, done: () => close() }), [id, command, close])
+  useEffect(() => flow.connect(), [flow])
+  const { busy, preview, error } = useStore(flow)
+  return <div className="flex flex-col gap-2">
+    {preview && <ul className="list-disc pl-5 text-sm">{preview.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
+    {error && <p role="alert" className="text-bad-fg text-sm">{error}</p>}
+    <div className="flex gap-2">
+      <Button disabled={busy} onClick={() => void (preview ? flow.confirm() : flow.preview('approve-merge'))}>{preview ? 'Confirm merge' : 'Approve and merge'}</Button>
+      {preview && <Button variant="outline" onClick={flow.cancel}>Cancel</Button>}
+    </div>
+  </div>
 }
 
 /**

@@ -208,7 +208,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     return { state: 'refreshing', ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message: `An agent is bringing it up to date with ${branch ?? 'its default branch'}, and hobkin merges it once that run ends well.` }
   }
   /** Whether a pull request is one of hobkin's changes opened, as its items say, whatever state each is in. Null while hobkin cannot be read. */
-  const ownPull = (target: PullTarget): boolean | null => {
+  const ownPull = (target: PullTarget, mergeHead?: string): boolean | null => {
     try {
       const data = seat.data()
       const id = reviewIdOf(target)
@@ -216,9 +216,20 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         const named = typeof pr === 'string' ? targetOfReviewId(pr) : null
         return named != null && reviewIdOf(named) === id
       }
-      return readProjects(data).some(({ slug }) => readItems(data, slug).some((item) => opened(item.pr)))
+      return readProjects(data).some(({ slug }) => readItems(data, slug).some((item) => (!mergeHead || item.explicitMergeHead === mergeHead) && opened(item.pr)))
     } catch {
       return null
+    }
+  }
+  // Work and Review may be in separate processes. Read the item's pin again before spending a worker.
+  const store = reviewStore(seat.root)
+  const explicitMerge = (target: ReviewTarget, head: string): boolean => {
+    if (store.explicitMergeHead(target) === head) return true
+    if (target.kind === 'pull') return ownPull(target, head) === true
+    try {
+      return readItems(seat.data(), target.slug).some((item) => item.id === target.item && item.explicitMergeHead === head)
+    } catch {
+      return false // Work has not opened in this host yet.
     }
   }
   /** Where hobkin's own work on a finished change stands, for what hobkin does when its AI review says risky (spec 032, A37). */
@@ -238,6 +249,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   // runs no tests and asks no model.
   const assessments = seat.live
     ? new Assessments({
+        explicitMerge,
         root: seat.root,
         repoOf,
         ...(checkout ? { pullRepo: (target, head, say) => checkout.repoFor(target, head, say) } : {}),
@@ -268,7 +280,6 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         log: seat.log,
       })
     : undefined
-  const store = reviewStore(seat.root)
   const grades = new GradesBridge({ root: seat.data, ...(seat.log ? { log: seat.log } : {}) })
   /** How many reviews each repository keeps current, when the workload names a whole number (spec 058). */
   const keepCurrent = () => {
@@ -311,6 +322,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   // The review at each change's commit stays whole, and one in use is left; `reviews` is made below, before any run.
   if (seat.live) keepCleaning(seat, closed, { headOf: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null), readRecently: (target) => reviews.inUse(target, READ_KEPT_MS) })
   const reviews: Reviews = new Reviews({
+    explicitMerge,
     ...(assessments ? { assessments } : {}),
     // Off for now: a check found reviews carried when they should have been built again (spec 058, S2).
     ...(CARRIES_REVIEWS && carry ? { carry } : {}),
@@ -672,7 +684,7 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.codeHosts': () => ({ hosts: reviews.codeHosts() }),
     'review.people': ({ id }) => reviews.people(id),
     'review.remove': ({ id }) => reviews.remove(id),
-    'review.stop': ({ id }) => reviews.stop(id),
+    'review.stop': ({ id, mergeHead }) => mergeHead ? reviews.skipForMerge(id, mergeHead) : reviews.stop(id),
     'review.status': ({ id }) => {
       // An open review asks now and then, so it can say when its change has moved on.
       void reviews.lookAgain(id)

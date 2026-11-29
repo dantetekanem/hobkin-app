@@ -56,6 +56,24 @@ test('a review asked for without its change review gets its graph and files, and
   assert.equal(reviews.status(ID).assessment?.state, 'idle')
 })
 
+test('a chat merge that arrives after a review queued wins before the worker reads that change', async (t) => {
+  const sample = sampleReviewSource()
+  const target = { kind: 'change' as const, slug: 'shop', item: '4c9e21' }
+  const head = (await sample.head(target))!
+  const read: string[] = []
+  let ordered = false
+  const { reviews, started } = reviewsFor(t, {
+    explicitMerge: (job, sha) => ordered && reviewIdOf(job) === ID && sha === head,
+    sources: { pull: sample, change: { ...sample, read: async (...args) => { read.push(reviewIdOf(args[0])); return sample.read(...args) } } },
+  })
+  reviews.prepare(OTHER, { head })
+  assert.equal(reviews.prepare(ID, { head }).phase, 'queued')
+  ordered = true
+  await reviews.settled()
+  assert.deepEqual(read, [OTHER])
+  assert.deepEqual(started(), [OTHER])
+})
+
 test('an ask with the change review starts it after a graph built alone: one waiting its turn, one under way, or one done', async (t) => {
   // Waiting behind another review's graph: the ask joins it, and its change review now waits behind it too.
   const waiting = reviewsFor(t)

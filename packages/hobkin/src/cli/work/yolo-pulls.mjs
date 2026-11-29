@@ -209,6 +209,20 @@ function notPassed(rollup, required, listed) {
   return [...new Set([...bucketsNotPassed, ...requiredNotPassed, ...othersHolding])];
 }
 
+// An explicit order skips native scoring, not the host's required checks or protection.
+export async function explicitPullHolds({ gh, repo, view, address, head }) {
+  const rollup = Array.isArray(view.statusCheckRollup) ? view.statusCheckRollup : [];
+  const [rules, required, queue] = await Promise.all([
+    branchRules(gh, address, view.baseRefName, repo), requiredChecks(gh, address, repo), mergeQueueOf(gh, address, repo),
+  ]);
+  if (!rules || !required || queue === null) return 'its required checks or branch protection could not be read';
+  if (queue || rules.queue) return 'its branch merges through a queue';
+  const fromApps = await pinnedNotPassed(gh, address, head, rules.pinned, repo);
+  if (!fromApps) return 'its required checks could not be read';
+  const failing = [...new Set([...notPassed(rollup, required, rules.names), ...fromApps])];
+  return failing.length ? `its checks have not all passed: ${failing.join(', ')}` : null;
+}
+
 const UNLISTED = 'hobkin could not list the checks its branch requires, so it relied on the host\'s own state';
 // Said while the change waits, a pass before it merges on the host's state alone, so the page shows it.
 const UNLISTED_WAIT = 'hobkin cannot list this branch\'s required checks, so it goes by GitHub\'s own state';

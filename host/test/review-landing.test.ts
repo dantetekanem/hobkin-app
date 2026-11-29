@@ -115,7 +115,7 @@ test('approve and merge merges a branch that merges cleanly straight away, whate
   const merged = await pull.reviews.preview(ID, 'approve-merge', '')
   assert.equal(merged.lines[0], `Merge its pull request on GitHub, https://github.com/acme/shop/pull/9, at ${pull.reviewed.slice(0, 7)}.`)
   await pull.reviews.verdict(ID, 'approve-merge', '', merged.confirm)
-  assert.deepEqual(pull.actions, [['mergePr', 'shop', 'f07742', { head: pull.reviewed }]])
+  assert.deepEqual(pull.actions, [['mergePr', 'shop', 'f07742', { head: pull.reviewed, expectedPr: 'https://github.com/acme/shop/pull/9' }]])
 })
 
 test('a branch that moved since its review is merged where it is now, and the preview says what moved instead of refusing', async (t) => {

@@ -14,7 +14,10 @@ import {
   chosenProjects, DISCOVERY_EVERY_MS, doableKinds, folderSearched, grades, hasWorkToShow, isGoal, lenses, levels, lookEveryHours, movesFinishedWork, paths, priorityOf, roomToFill,
   readDiscovery, readItems, readLaunches, readMode, readState, runnableStates, tokenEvents, tokenLabel, workHoursAt, workloadOf, workName,
 } from './store.mjs';
-import { pendingMerges } from './unmerged.mjs';
+import { pendingMerges, readUnmerged, SHIP_KIND } from './unmerged.mjs';
+
+/** The queued worker has no job on this item other than reviewing its finished branch. */
+export const queuedReviewOnly = item => Boolean(item.branch && item.reviewAsked && !item.workNote && !item.modelAsked && item.kind !== SHIP_KIND && runnableStates.includes(item.state));
 
 const HOUR_MS = 3600000;
 const STUDY_RETRY_MS = HOUR_MS / 4;
@@ -355,6 +358,8 @@ function projectEntries(context, project) {
   const studied = existsSync(paths(root, slug).project);
   const items = readItems(root, slug)
     .filter(item => runnableStates.includes(item.state) && doableKinds.includes(item.kind))
+    .filter(item => !(item.explicitMergeHead && queuedReviewOnly(item)
+      && readUnmerged(root).projects[slug]?.open.some(unit => unit.branch === item.branch && unit.sha === item.explicitMergeHead)))
     .filter(item => !running.some(run => run.slug === slug && run.item === item.id))
     .map(item => itemEntry(project, item));
   const triggered = kind => context.mode.queueNext.includes(`${kind}:${slug}`);
