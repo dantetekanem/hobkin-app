@@ -274,6 +274,7 @@ function Refresh({ id, title, running }: { id: string; title: string; running: b
   return (
     <button
       type="button"
+      data-tip-use="refresh-widget"
       aria-label={`Refresh ${title}`}
       title="Refresh"
       disabled={turning}

@@ -30,6 +30,7 @@ const HEADING: Record<SpotlightKind, string> = {
   action: 'Action items',
   pull: 'Pull requests',
   issue: 'Issues',
+  tip: 'Tips',
 }
 
 /**
@@ -79,7 +80,7 @@ function Panel() {
   }
 
   const choose = (target: SpotlightTarget | undefined) => {
-    if (!target) return
+    if (!target || target.kind === 'tip') return
     closeSpotlight()
     // Back where it was first, so a page opened outside the app leaves the keyboard there. Going to a place in the app takes it on from there.
     giveBack(cameFrom.current)
@@ -158,7 +159,7 @@ function Panel() {
                 setChosenId(null)
                 list.current?.scrollTo({ top: 0 })
               }}
-              placeholder="Search screens, reports, routines, agents and GitHub"
+              placeholder="Search screens, reports, tips, agents and more"
               className="min-w-0 flex-1 bg-transparent font-heading text-[17px] tracking-[-0.01em] outline-none select-text placeholder:text-muted-foreground"
             />
             <Kbd>esc</Kbd>
@@ -188,7 +189,7 @@ function Panel() {
             </span>
             <span className="flex items-center gap-1">
               <Kbd>↵</Kbd>
-              go there
+              {rows[chosen]?.kind === 'tip' ? 'read here' : 'go there'}
             </span>
             <span className="flex items-center gap-1">
               <Kbd>esc</Kbd>
@@ -243,10 +244,10 @@ function Row({ id, target, chosen, still, onPoint, onChoose }: RowProps) {
       </span>
       <span className="relative min-w-0 flex-1">
         <span className="block truncate text-[14px] leading-tight">{target.title}</span>
-        {target.detail ? <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">{target.detail}</span> : null}
+        {target.detail ? <span className={cn('mt-0.5 block text-muted-foreground', target.kind === 'tip' ? 'text-[14px] leading-normal' : 'truncate text-[12px]')}>{target.detail}</span> : null}
       </span>
       {target.keys ? <Kbd className="relative">{target.keys}</Kbd> : null}
-      <CornerDownLeft className={cn('relative size-3.5 shrink-0 text-muted-foreground transition-opacity duration-[120ms] ease-[ease]', !chosen && 'opacity-0')} aria-hidden="true" />
+      {target.kind !== 'tip' && <CornerDownLeft className={cn('relative size-3.5 shrink-0 text-muted-foreground transition-opacity duration-[120ms] ease-[ease]', !chosen && 'opacity-0')} aria-hidden="true" />}
     </div>
   )
 }

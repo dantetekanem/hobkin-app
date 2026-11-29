@@ -658,13 +658,13 @@ test('the top strip carries the base tips plus hobkin thoughts, and dismissing o
   const withThought = homeModel(input({ thoughts: [{ id: 't1', text: 'Your deps PR has been green for a day — merge it?' }] }))
   assert.equal(withThought.strip[0]?.kind, 'thought')
   assert.equal(withThought.strip[0]?.id, 'thought:t1')
-  assert.equal(withThought.strip.filter(item => item.kind === 'tip').length, 5)
+  assert.equal(withThought.strip.filter(item => item.kind === 'tip').length, plain.strip.length)
 
   // Dismissing by the item's key removes exactly that item, tip or thought.
-  const dismissed = homeModel(input({ thoughts: [{ id: 't1', text: 'x' }], dismissed: new Set(['thought:t1', 'tip:reload']) }))
+  const dismissed = homeModel(input({ thoughts: [{ id: 't1', text: 'x' }], dismissed: new Set(['thought:t1', plain.strip[0]!.id]) }))
   assert.equal(dismissed.strip.some(item => item.id === 'thought:t1'), false)
-  assert.equal(dismissed.strip.some(item => item.id === 'tip:reload'), false)
-  assert.equal(dismissed.strip.length, 4)
+  assert.equal(dismissed.strip.some(item => item.id === plain.strip[0]!.id), false)
+  assert.equal(dismissed.strip.length, plain.strip.length - 1)
 
   // A malformed thought is dropped at the boundary.
   assert.equal(homeModel(input({ thoughts: [{ id: 'bad' }, 'nope'] })).strip.some(item => item.kind === 'thought'), false)

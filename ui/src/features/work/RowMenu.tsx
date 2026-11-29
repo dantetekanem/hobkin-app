@@ -95,7 +95,7 @@ function StackItem({ id, live }: { id: string; live: boolean }) {
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuItem disabled={stack.busy} onClick={() => void stack.press()} title={stack.error ?? 'An agent splits the change into layers.'}>
+      <DropdownMenuItem data-tip-use="stack" disabled={stack.busy} onClick={() => void stack.press()} title={stack.error ?? 'An agent splits the change into layers.'}>
         {stack.busy ? 'Starting the agent…' : 'Make it a stack'}
       </DropdownMenuItem>
     </>

@@ -319,7 +319,7 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
           </p>
         )}
         <Dialog.Close render={<Button variant="ghost" />}>Cancel</Dialog.Close>
-        <Button disabled={!changed || applying} onClick={() => void apply()}>
+        <Button data-tip-use="tiers" disabled={!changed || applying} onClick={() => void apply()}>
           {applying ? 'Applying' : 'Apply'}
           <Kbd className="bg-foreground/10 text-primary-foreground">⌘↵</Kbd>
         </Button>

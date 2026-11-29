@@ -26,7 +26,7 @@ export function TryItItem({ change, onTry }: { change: FinishedChange; onTry: ()
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={onTry} title="How to run its project with this change in, from its run guide.">
+      <DropdownMenuItem data-tip-use="try-it" data-tip-subject={change.key} onClick={onTry} title="How to run its project with this change in, from its run guide.">
         Try it
       </DropdownMenuItem>
     </>

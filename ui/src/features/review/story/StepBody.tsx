@@ -1,3 +1,4 @@
+import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, CornerDownLeft, LoaderCircle, Minus, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { Unit } from '#shared/review/assessment.ts'
@@ -77,6 +78,8 @@ export function StepBody({ content, unit, gap, graph, ask, actions, canOpenCode,
   const tldr = tldrOf(content.kind === 'step' ? content.step : { text: isLineCount(content.node.summary) ? '' : content.node.summary }, unit)
   const details = unit ? unitDetails(unit, ask) : nodeDetails(content, graph)
   const models = useModelLines(focus)
+  useTipOccasion('origin', trail?.origin && changed)
+  useTipOccasion('story', content.kind === 'step' && focus[0])
 
   return (
     <div className="rv-step-body">
@@ -147,7 +150,7 @@ function From({ trail, nodeOf, onGo }: { trail: Trail; nodeOf: CardGraph['nodeOf
     )
     // A hop the review has no node for is told, but there is nothing to go to.
     return nodeOf.has(id) ? (
-      <button type="button" className="rv-step-hop pressable" title={`${words}. Go to it.`} onClick={() => onGo(id)}>
+      <button type="button" data-tip-use="origin" className="rv-step-hop pressable" title={`${words}. Go to it.`} onClick={() => onGo(id)}>
         {parts}
       </button>
     ) : (

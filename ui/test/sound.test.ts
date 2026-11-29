@@ -189,16 +189,14 @@ test('a sound asked for again too soon is skipped, so notices that arrive togeth
 })
 
 test('a new line hobkin says in its bubble babbles once, and what it is doing stays quiet', () => {
-  const tip: Bubble = { kind: 'tip', text: 'Cmd+K finds anything and takes you there.' }
+  const hello: Bubble = { kind: 'greeting', text: 'Hello again!' }
   const doing: Bubble = { kind: 'doing', text: "I'm thinking…" }
 
-  assert.deepEqual(bubbleCue(null, tip), { name: 'talk', detail: { word: 'Cmd+K' } })
-  assert.deepEqual(bubbleCue(doing, { kind: 'greeting', text: 'Hello again!' }), { name: 'talk', detail: { word: 'Hello' } })
-  assert.deepEqual(bubbleCue(tip, { kind: 'reminder', text: 'Daily check: 1 of 9 reports opened. Revisit it?' }), { name: 'talk', detail: { word: 'Daily' } })
-  assert.equal(bubbleCue(tip, { ...tip }), null, 'the same line kept on screen, as while it is read, says nothing new')
+  assert.deepEqual(bubbleCue(doing, hello), { name: 'talk', detail: { word: 'Hello' } })
+  assert.equal(bubbleCue(hello, { ...hello }), null)
   assert.equal(bubbleCue(null, doing), null)
   assert.equal(bubbleCue(doing, { kind: 'doing', text: "I'm writing…" }), null)
-  assert.equal(bubbleCue(tip, null), null)
+  assert.equal(bubbleCue(hello, null), null)
 })
 
 test('what cannot wait chimes, and what can wait a little nudges: one bell, softer and shorter than the chime', () => {

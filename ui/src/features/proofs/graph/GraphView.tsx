@@ -322,7 +322,7 @@ function StepBar({ run, graph, step, onStep, onMove }: StepBarProps) {
   const arrow = 'grid size-11 shrink-0 place-items-center rounded-xl border border-border text-foreground transition-colors hover:bg-tone-2 disabled:opacity-40 disabled:hover:bg-transparent'
   return (
     <div className="flex items-center gap-2.5">
-      <button type="button" aria-label="Previous step" className={arrow} disabled={step === 0} onClick={() => onMove(-1)}>
+      <button type="button" data-tip-use="counterexample" aria-label="Previous step" className={arrow} disabled={step === 0} onClick={() => onMove(-1)}>
         <ChevronLeft aria-hidden className="size-4" />
       </button>
       <ol aria-label="The counterexample, step by step" className="grid min-w-0 flex-1 gap-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
@@ -332,7 +332,7 @@ function StepBar({ run, graph, step, onStep, onMove }: StepBarProps) {
           </li>
         ))}
       </ol>
-      <button type="button" aria-label="Next step" className={arrow} disabled={step === length - 1} onClick={() => onMove(1)}>
+      <button type="button" data-tip-use="counterexample" aria-label="Next step" className={arrow} disabled={step === length - 1} onClick={() => onMove(1)}>
         <ChevronRight aria-hidden className="size-4" />
       </button>
     </div>

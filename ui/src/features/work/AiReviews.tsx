@@ -1,3 +1,4 @@
+import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { ChevronDown, ChevronRight, GitBranch, GitPullRequest, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
@@ -63,6 +64,7 @@ export function AiReviews({ live, reviews, priorityOf }: {
   const rows = useMemo(() => oneRowPerLayer(rowsOf(reviews.list, priorityOf), placeOf), [reviews.list, priorityOf, placeOf])
   const words = useMemo(() => repoWordsOf(reviews.list), [reviews.list])
   const waiting = useMemo(() => waitingRows(rows), [rows])
+  useTipOccasion('review-pass', live && offersStory(waiting) && JSON.stringify(waiting.map(row => row.item.id).sort()))
   const stackOf = useMemo(() => stackLookupOf(placeOf), [placeOf])
   const placed = usePlacedRows(rows, order, stackOf, work !== null)
   const projects = useMemo(() => projectEntries(entriesOf(placed, placeOf), projectOf), [placed, placeOf, projectOf])
@@ -116,7 +118,7 @@ export function StoryOffer({ count, onStart }: { count: number; onStart: () => v
       <p className="min-w-0 flex-1 text-[14px] leading-snug text-muted-foreground tabular-nums">
         {count} changes wait for you. Go through them one by one, easiest first?
       </p>
-      <Button variant="outline" size="sm" data-stop="" onClick={onStart} className="shrink-0">
+      <Button variant="outline" size="sm" data-stop="" data-tip-use="review-pass" onClick={onStart} className="shrink-0">
         Start
       </Button>
     </div>

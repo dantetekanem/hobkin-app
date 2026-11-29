@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { MAIN_PULSE, pulsesOf } from '#shared/protocol/pulse.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -11,10 +11,11 @@ import { useHost } from '@/lib/host/index.ts'
 import { tween } from '@/lib/motion.ts'
 import { useChat } from './chat-store.ts'
 import { cn } from '@/lib/utils.ts'
-import { bubbleNow, nextBubbleChange, reminderChoices, tipChoices, type Bubble } from './bubble.ts'
+import { DiscoveryCard } from '../discovery/DiscoveryCard.tsx'
+import { bubbleNow, GREETING_MS } from './bubble.ts'
 import { doingNow, elapsed, turnStartedAt } from './doing.ts'
 import { SpeechBubble } from './SpeechBubble.tsx'
-import { useNow } from './use-now.ts'
+import { useNow, useWakeAt } from './use-now.ts'
 
 export interface StatusLineProps {
   /** Why nothing can be sent, when that is so. */
@@ -32,16 +33,6 @@ export interface StatusLineProps {
   stopping?: boolean
 }
 
-/** The clock the greeting and the tips follow. It moves only when one of them starts or ends. */
-function useBubbleClock(openedAt: number): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(50, nextBubbleChange(now, openedAt) - Date.now()))
-    return () => clearTimeout(timer)
-  }, [now, openedAt])
-  return now
-}
-
 /** How long the turn has run: the one part of the row that counts the seconds, so only it draws again each second. */
 function Elapsed({ since }: { since: number }) {
   const now = useNow(true)
@@ -57,13 +48,11 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
   const doing = useHost((state) => doingNow(state.snapshot))
   const startedAt = useHost((state) => turnStartedAt(state.snapshot))
   const userName = useHost((state) => (typeof state.snapshot.userName === 'string' && state.snapshot.userName.trim() ? state.snapshot.userName.trim() : null))
-  const learning = useHost((state) => state.snapshot.learning)
-  const attention = useHost((state) => state.snapshot.reportAttention)
-  const tips = useMemo(() => tipChoices({ learning }), [learning])
-  const reminders = useMemo(() => reminderChoices({ reportAttention: attention }), [attention])
+  const home = useHost((state) => state.home)
   const working = turnRunning && doing !== null
   const [openedAt] = useState(() => Date.now())
-  const clock = useBubbleClock(openedAt)
+  const now = Date.now()
+  useWakeAt(now < openedAt + GREETING_MS ? openedAt + GREETING_MS : null)
   const still = useStill()
   // hobkin's runs say when the turn began. Until they do, the moment this line appeared stands in.
   const seenAt = useRef<number | null>(null)
@@ -71,13 +60,9 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
   else seenAt.current ??= Date.now()
 
   const line = stopping ? 'stopping' : problem ? 'problem' : said ? 'said' : reason ? 'reason' : null
-  const bubble = bubbleNow({ doing: working ? doing : null, typing, line, userName, openedAt, now: clock, tips, reminders })
-  // A thought being read stays until the pointer or the keyboard leaves it.
-  const [inspecting, setInspecting] = useState(false)
-  const lastThought = useRef<Bubble | null>(null)
-  if (bubble) lastThought.current = bubble
-  const shown = bubble ?? (inspecting && (lastThought.current?.kind === 'tip' || lastThought.current?.kind === 'reminder') ? lastThought.current : null)
-  const shownLine = shown ? null : line
+  const busy = typing || turnRunning || stopArmed || line !== null
+  const bubble = bubbleNow({ doing: working ? doing : null, typing: busy, line, userName, openedAt, now })
+  const shownLine = bubble ? null : line
   const pulsing = useHost((state) => Object.hasOwn(pulsesOf(state.snapshot), MAIN_PULSE))
   // The turn's working line stands where its elapsed time was, and gets the room between the bubble and the stop keys.
   const pulseShown = pulsing && bubble?.kind === 'doing' && !stopArmed
@@ -85,12 +70,13 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
   // what fits, and the bubble the rest (056).
   const room = useTurnRoom({ crowded: bubble?.kind === 'doing' || stopArmed, givesWay: pulseShown, doing: bubble?.kind === 'doing' ? bubble.text : '' })
 
-  return (
-    // The row's height is always there, so the input does not move when the bubble, a line or a schedule comes and goes.
-    // The schedules line (056) takes width at its right end only while a schedule exists, and its list rises from here.
+  return (<>
+    <DiscoveryCard key={home} home={home} quiet={!busy && !bubble} />
+    {/* The row's height is always there, so the input does not move when the bubble, a line or a schedule comes and goes.
+        The schedules line takes width at its right end only while a schedule exists. */}
     <div ref={room.row} className="relative flex h-6 items-center">
       <div className="relative flex h-6 min-w-0 flex-1 items-center gap-2 pl-[112px]" style={room.reserve}>
-        <SpeechBubble bubble={shown} onInspect={setInspecting} />
+        <SpeechBubble bubble={bubble} />
         {pulseShown ? (
           // Unseen and as wide as the bubble floating at the row's left, so the working line is cut before it goes under it.
           <span aria-hidden="true" className="invisible -ml-4 max-w-[calc(100%+112px-var(--status-reserve,196px))] shrink-0 truncate border px-2.5 text-[12px]">
@@ -139,7 +125,7 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
       {/* With no schedule it takes no room. While a turn runs it takes what the working line and the stop keys leave, before the bubble. */}
       <ScheduleLine place={HOME} inRow={{ width: room.line }} />
     </div>
-  )
+  </>)
 }
 
 /** The main chat lists every schedule in the home. */

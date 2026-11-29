@@ -1,0 +1,116 @@
+---- MODULE ComposerTips ----
+\* models: proposed composer teaching protocol (082-tips); not a model extracted from the UI.
+\* words: An opening snapshot or fresh observation buys one decision, not a place in a queue.
+\* Two lessons stand for two catalog-owned effects; status/count/routine data is not a lesson.
+\* A scope is a home/session generation, not a display name. Keys are semantic observation IDs
+\* (unchanged by rerender, report reorder, nomination, or a change of caption). They are unique
+\* within a generation. A producer must batch simultaneous evidence and retain those identities.
+EXTENDS Naturals
+CONSTANT LastScope, LastKey, None
+Scopes == 1..LastScope
+Keys == 1..LastKey
+Lessons == {"world", "integrations"}
+Raw == Lessons \cup {"routine"}
+Tokens == Scopes \X Keys
+Cards == [token : Tokens, lesson : Lessons]
+Catalog(l) == IF l = "world" THEN "openWorld" ELSE "editableDraft"
+
+VARIABLES scope, busy, eligible, learned, spent, card, effect, event
+vars == <<scope, busy, eligible, learned, spent, card, effect, event>>
+\* Ghost event provenance, never read by product decisions: two observation tags alternate
+\* so even a buggy ignored fresh delivery remains checkable rather than looking like stuttering.
+\* eligible: current corroborating context; learned: independently demonstrated judgment.
+\* spent records the entire batch even if busy, reading, or every candidate lost. No queue.
+\* effect is the last effect requested by a tip, not the app's current screen or editor value.
+TypeOK == /\ scope \in Scopes /\ busy \in BOOLEAN
+          /\ eligible \subseteq Lessons /\ learned \subseteq Lessons /\ spent \subseteq Keys
+          /\ event \in {"other", "observe0", "observe1", "use", "choose"}
+          /\ card \in Cards \cup {None}
+          /\ effect \in {None, "openWorld", "editableDraft", "send", "startWork"}
+Init == /\ scope = 1 /\ busy = FALSE /\ eligible = Lessons /\ learned = {}
+        /\ spent = {} /\ card = None /\ effect = None /\ event = "other"
+
+\* A source can suggest any ID, including a routine or an untrusted value. Only IDs in the
+\* evidence batch intersected with current eligibility can win. Otherwise use catalog order.
+Pool(raw) == ((raw \intersect Lessons) \intersect eligible) \ learned
+Winner(pool, nomination) == IF nomination \in pool THEN nomination
+                            ELSE IF "world" \in pool THEN "world" ELSE "integrations"
+Fresh(s,k) == s = scope /\ k \notin spent
+Observe(s,k,raw,nomination) ==
+  LET pool == Pool(raw) IN
+  /\ event' = IF event = "observe0" THEN "observe1" ELSE "observe0"
+  /\ spent' = IF Fresh(s,k) THEN spent \cup {k} ELSE spent
+  /\ card' = IF Fresh(s,k) /\ ~busy /\ card = None /\ pool # {}
+             THEN [token |-> <<s,k>>, lesson |-> Winner(pool, nomination)] ELSE card
+  /\ UNCHANGED <<scope, busy, eligible, learned, effect>>
+
+\* Typing, another composer status or leaving the teaching surface preempts reading.
+Attention == /\ event' = "other" /\ busy' = ~busy /\ card' = IF busy' THEN None ELSE card
+             /\ UNCHANGED <<scope, eligible, learned, spent, effect>>
+\* Context changes without a new occurrence never redisplay an old lesson. Losing the
+\* prerequisite or demonstrating the judgment elsewhere ends even the current presentation.
+Context(next) == /\ event' = "other" /\ eligible' = next
+                 /\ card' = IF card = None THEN None ELSE IF card.lesson \in next THEN card ELSE None
+                 /\ UNCHANGED <<scope, busy, learned, spent, effect>>
+IndependentUse(l) == /\ event' = "use" /\ learned' = learned \cup {l}
+                     /\ card' = IF card = None THEN None ELSE IF card.lesson = l THEN None ELSE card
+                     /\ UNCHANGED <<scope, busy, eligible, spent, effect>>
+SwitchHome == /\ event' = "other" /\ scope < LastScope /\ scope' = scope + 1
+              /\ card' = None /\ spent' = {} /\ effect' = None
+              /\ learned' \in SUBSET Lessons /\ eligible' \in SUBSET Lessons /\ busy' = FALSE
+\* SwitchHome loads the next home's independent evidence. It is not derived from tip history.
+
+Matches(t) == IF card = None THEN FALSE ELSE card.token = t
+\* Delivery of the 30s deadline; no clock ticks and no restart on focus/hover. An arbitrary
+\* token deliberately overapproximates late, duplicate and already cancelled callbacks.
+Deadline(t) == /\ event' = "other" /\ card' = IF Matches(t) THEN None ELSE card
+               /\ UNCHANGED <<scope, busy, eligible, learned, spent, effect>>
+\* Activation (keyboard or pointer) is a user event. Delayed activation is checked again at
+\* commit. Navigation changes no work state; an editable draft does not mean Submit.
+Choose(t) == /\ event' = "choose" /\ effect' = IF Matches(t) THEN Catalog(card.lesson) ELSE effect
+             /\ card' = IF Matches(t) THEN None ELSE card
+             /\ UNCHANGED <<scope, busy, eligible, learned, spent>>
+
+Next == \/ \E s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw \cup {"unknown"} : Observe(s,k,raw,n)
+        \/ Attention \/ SwitchHome
+        \/ \E next \in SUBSET Lessons : Context(next)
+        \/ \E l \in Lessons : IndependentUse(l)
+        \/ \E t \in Tokens : Deadline(t) \/ Choose(t)
+\* Only the timer is weakly fair. No assumption that the user clicks, learns, becomes quiet,
+\* changes home, or receives another opportunity. 30s of wall time is a platform obligation.
+CurrentDeadline == /\ card # None /\ Deadline(card.token)
+Spec == Init /\ [][Next]_vars /\ WF_vars(CurrentDeadline)
+
+LiveCardValid == IF card = None THEN TRUE ELSE
+                 /\ ~busy /\ card.token[1] = scope /\ card.token[2] \in spent
+                 /\ card.lesson \in eligible \ learned
+LocalEffectsOnly == effect \in {None, "openWorld", "editableDraft"}
+\* Visible identity changes require a fresh decision: time, idle, eligibility, or an earlier
+\* click alone cannot rotate a tip or drain a backlog. A tip being read is never replaced.
+NoRotation == [][(card' # None /\ card' # card) =>
+                  (card = None /\ scope' = scope /\ card'.token[2] \in spent' \ spent)]_vars
+\* Drop even useful signals received while busy/reading; check source and winner at admission.
+Admission == [][\A s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw \cup {"unknown"} :
+               Observe(s,k,raw,n) =>
+               /\ (Fresh(s,k) => k \in spent')
+               /\ ((busy \/ card # None \/ ~Fresh(s,k)) => card' = card)
+               /\ ((card' # card) => (card'.lesson \in raw \intersect Lessons /\
+                                      (n \in Pool(raw) => card'.lesson = n)))]_vars
+\* Even when the new home displays the same lesson with the same local key, yesterday's
+\* callback cannot close it or perform its action. This check quantifies over actual handlers.
+StaleCallbacksIgnored == [][\A t \in Tokens :
+    ((IF card = None THEN TRUE ELSE t # card.token) /\ (Deadline(t) \/ Choose(t))) =>
+    UNCHANGED <<card, effect>>]_vars
+DecisionsNotRewound == [][scope' = scope => spent \subseteq spent']_vars
+OnlyChosenEffect == [][(effect' # effect /\ effect' # None) =>
+                        IF card = None THEN FALSE ELSE Choose(card.token) /\ effect' = Catalog(card.lesson)]_vars
+IndependentEvidenceOnly == [][scope' = scope =>
+     /\ learned \subseteq learned'
+     /\ (\A l \in learned' \ learned : IndependentUse(l))]_vars
+\* An eligible quiet opportunity is admitted immediately, rather than solving safety by never
+\* displaying anything. Once visible, even a tip the user ignores eventually disappears.
+QuietAdmission == [][\A s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw \cup {"unknown"} :
+                    (Fresh(s,k) /\ ~busy /\ card = None /\ Pool(raw) # {} /\ Observe(s,k,raw,n))
+                    => card' # None]_vars
+ReadingEnds == (card # None) ~> (card = None)
+====

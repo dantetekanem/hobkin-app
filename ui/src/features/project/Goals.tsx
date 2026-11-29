@@ -110,7 +110,7 @@ function NewGoal({ slug, live }: { slug: string; live: boolean }) {
       />
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1 text-[12px] leading-snug text-muted-foreground">An agent plans it with you first. Nothing is built until you agree to the plan.</span>
-        <Button type="submit" data-stop="" disabled={!ready} focusableWhenDisabled>
+        <Button type="submit" data-tip-use="plan" data-stop="" disabled={!ready} focusableWhenDisabled>
           {busy ? 'Starting…' : 'Plan it'}
         </Button>
       </div>

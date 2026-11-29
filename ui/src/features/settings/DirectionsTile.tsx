@@ -29,7 +29,7 @@ export function DirectionsTile() {
         <p className="max-w-[60ch] text-[13px] text-muted-foreground">
           How every hobkin agent works: the main chat, routines and work runs. hobkin reads it again for each message and each run, so a save counts from the next one.
         </p>
-        <Button variant="outline" className="shrink-0" data-stop="" disabled={!hasHost} onClick={() => setOpen(true)}>
+        <Button variant="outline" className="shrink-0" data-stop="" data-tip-use="directions" disabled={!hasHost} onClick={() => setOpen(true)}>
           Edit directions
         </Button>
       </div>

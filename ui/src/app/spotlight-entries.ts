@@ -1,4 +1,5 @@
 import { CalendarClock, FileText, FolderGit2, Inbox, SlidersHorizontal, type LucideIcon } from 'lucide-react'
+import { lessons } from '../features/discovery/lessons.ts'
 import { useMemo } from 'react'
 import type { Mood } from '@/avatar/moods.tsx'
 import { useWaitingRows } from '@/features/actions/store.ts'
@@ -323,6 +324,12 @@ function usePartTargets(): SpotlightTarget[] {
   return useMemo(() => parts.flatMap((part, at) => part.spotlight?.(states[at] as never) ?? []), [...states, changed])
 }
 
+/** Untimed reference in existing search. Tips explain; selecting one never runs the feature. */
+const TIP_REFERENCE: SpotlightTarget[] = Object.entries(lessons).map(([id, lesson]) => ({
+  id: `tip:${id}`, kind: 'tip', title: lesson.title, detail: lesson.text,
+  keywords: ['tip', ...id.split('-')], mark: { icon: FileText }, go: () => {},
+}))
+
 /** Everything the spotlight can find right now. It follows the stores, so a new report or agent is found at once. */
 export function useSpotlightTargets(): SpotlightTarget[] {
   const outOfMenu = useSettings((settings) => settings.screensOutOfMenu)
@@ -339,6 +346,7 @@ export function useSpotlightTargets(): SpotlightTarget[] {
     return [
       ...screenTargets(outOfMenu),
       ...SETTING_TARGETS,
+      ...TIP_REFERENCE,
       NERD_STATS_TARGET,
       ...agents.map(agentTarget),
       ...(projects ?? []).filter(({ slug }) => slug).map(projectTarget),

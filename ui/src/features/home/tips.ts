@@ -1,52 +1,8 @@
+import { FIELD_GUIDE } from '../discovery/discoveries.ts'
 import type { StripItem, Thought, Tip } from './types.ts'
+export { thoughtsOf } from '../discovery/discoveries.ts'
 
-/**
- * Short, friendly hints that teach the app. Each one is about something that works today: every `kbd` is a real
- * binding from `key-list.ts`/`key-map.ts`, and every promise is true now, not "soon". They are the base rotation in
- * the top strip. Add a tip here only once the thing it describes actually ships.
- */
-export const TIPS: readonly Tip[] = [
-  {
-    id: 'prompt-editor',
-    kbd: '⌃⌥P',
-    text: 'Have an idea? Open the full prompt editor from any screen and write it out. Your draft stays until you send it.',
-  },
-  {
-    id: 'spotlight',
-    kbd: '⌘K',
-    text: 'Search everything — screens, reports, routines, agents — and jump straight there.',
-  },
-  {
-    id: 'mind',
-    kbd: '⌘J',
-    text: "Open hobkin's mind to watch its main agent work beside the chat. Press it again to close.",
-  },
-  {
-    id: 'history',
-    kbd: '⌘Y',
-    text: 'Open History to revisit anything that happened while you were away.',
-  },
-  {
-    id: 'reload',
-    kbd: '⌘R',
-    text: 'Reload any time — the window reopens right where you left it.',
-  },
-]
-
-const str = (value: unknown): value is string => typeof value === 'string' && value.length > 0
-
-/** The thoughts hobkin sent, validated and de-duplicated by id. Anything malformed is dropped, not thrown. */
-export function thoughtsOf(value: unknown): Thought[] {
-  if (!Array.isArray(value)) return []
-  const byId = new Map<string, Thought>()
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue
-    const raw = item as Record<string, unknown>
-    if (!str(raw.id) || !str(raw.text) || byId.has(raw.id)) continue
-    byId.set(raw.id, { id: raw.id, text: raw.text, ...(str(raw.at) ? { at: raw.at } : {}) })
-  }
-  return [...byId.values()]
-}
+export const TIPS: readonly Tip[] = FIELD_GUIDE
 
 /**
  * The live strip items: hobkin's thoughts first, so the proactive ones surface, then the base tips. Dismissed items

@@ -181,6 +181,7 @@ function CatchUpPress() {
         variant="outline"
         size="sm"
         disabled={asking}
+        data-tip-use="catch-up"
         onClick={async () => {
           setAsking(true)
           setSaid(await askCatchUp(sample))

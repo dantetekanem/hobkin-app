@@ -275,7 +275,7 @@ function IslandButton({ island, zone, fresh, pointing, onOpen }: IslandButtonPro
   const spoken = [project.name, merged, working, ...zone.facts, 'Opens its page.'].filter((part) => part !== null).join('. ')
 
   return (
-    <button type="button" data-stop="" {...pointing} onClick={onOpen} aria-label={spoken} className="world-island-button absolute left-0 top-0 rounded-full" style={plotStyle(island)}>
+    <button type="button" data-stop="" {...pointing} data-tip-use="world" onClick={onOpen} aria-label={spoken} className="world-island-button absolute left-0 top-0 rounded-full" style={plotStyle(island)}>
       <span className="world-name" style={nameStyle(island)}>
         <span className="block truncate font-heading text-[13px] font-semibold leading-[1.25]">{project.name}</span>
         {island.room >= ROOM_FOR_FACTS ? (
@@ -429,7 +429,7 @@ function IslandFacts({ zone, fresh, figures, target, onOpen }: IslandFactsProps)
         ) : null}
         {project.lookError ? <p className="mt-2 text-[11px] text-bad-fg">Last look failed: {project.lookError}</p> : null}
       </div>
-      <Button variant="outline" size="sm" data-stop="" data-world-target={target} aria-label={`Open project ${project.name}`} onClick={onOpen} className="mt-2.5 w-full">
+      <Button variant="outline" size="sm" data-stop="" data-world-target={target} data-tip-use="world" aria-label={`Open project ${project.name}`} onClick={onOpen} className="mt-2.5 w-full">
         Open project
       </Button>
     </>

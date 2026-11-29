@@ -14,12 +14,9 @@ export interface Cue {
   detail?: { word?: string }
 }
 
-/** The lines in hobkin's bubble a person reads. What its turn is doing changes all the time, so it stays quiet. */
-const SAID: ReadonlySet<Bubble['kind']> = new Set(['greeting', 'tip', 'reminder'])
-
 /** A new line in hobkin's bubble babbles once, from its first word. The same line kept on screen says nothing new. */
 export function bubbleCue(before: Bubble | null, now: Bubble | null): Cue | null {
-  if (!now || !SAID.has(now.kind)) return null
+  if (now?.kind !== 'greeting') return null
   if (before && before.kind === now.kind && before.text === now.text) return null
   return { name: 'talk', detail: { word: now.text.trim().split(/\s+/)[0] ?? '' } }
 }

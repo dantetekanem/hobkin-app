@@ -1,3 +1,4 @@
+import { worldAvailable } from './world-projects.ts'
 import { Map as MapIcon, Rocket, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
@@ -91,10 +92,7 @@ export function WorkScreen() {
   useStops(main)
   const { work, live } = useWorkView()
   const projects = work?.projects
-  const worldAvailable = useMemo(() => {
-    const chosen = projects?.filter(project => project.state === 'chosen' && project.slug).map(project => project.slug)
-    return new Set(chosen).size >= 3
-  }, [projects])
+  const canOpenWorld = useMemo(() => worldAvailable(projects), [projects])
   // The same agents the list under the input shows: hobkin's own with a host, the frame's sample without one.
   // A durable hobkin is the user's own and no work of hobkin's, so it is left out here (034-durable-hobkins).
   const listed = useRunningAgents()
@@ -304,7 +302,7 @@ export function WorkScreen() {
       <div ref={main} inert={covered} className={`${SCREEN_SCROLLER} pb-20`}>
       <div className={`flex flex-col gap-10 ${SCREEN_COLUMN}`}>
         <Hero>
-          <Header work={work} live={live} working={agents.length} tiles={tiles} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={worldAvailable ? openWorld : undefined} />
+          <Header work={work} live={live} working={agents.length} tiles={tiles} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={canOpenWorld ? openWorld : undefined} />
         </Hero>
         <div className="flex flex-col gap-6">
           <WorkTabs tab={tab} waits={waits} onChoose={chooseTab} />

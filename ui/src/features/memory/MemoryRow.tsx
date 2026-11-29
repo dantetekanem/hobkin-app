@@ -134,7 +134,7 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
               Keep
             </Button>
           ) : null}
-          <Button variant="outline" size="sm" data-key-stop="" data-row-edit="" disabled={busy} onClick={() => memoryStore.edit(name)} aria-label={`Edit ${description}`}>
+          <Button variant="outline" size="sm" data-key-stop="" data-tip-use="memory" data-row-edit="" disabled={busy} onClick={() => memoryStore.edit(name)} aria-label={`Edit ${description}`}>
             Edit
           </Button>
           <RowMenu name={name} description={description} isPrivate={memory.private === true} busy={busy} />

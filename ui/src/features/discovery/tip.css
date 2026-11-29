@@ -1,0 +1,65 @@
+.tip-perimeter { visibility: hidden; }
+.tip-ember { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-tip[data-arrives] { animation: tip-arrives 180ms ease-out both; }
+  .composer-tip[data-arrives] .tip-perimeter { visibility: visible; }
+  .tip-perimeter rect {
+    animation: tip-trace linear both;
+    animation-duration: inherit;
+  }
+  /* Each stroke ends at the same moving point. Only the hairline spans the whole elapsed path. */
+  .tip-trail { --length: 1; stroke-width: .8; opacity: .65; }
+  .tip-wake { --length: .045; stroke-width: 1.8; }
+  .tip-spark {
+    --length: 0; stroke-width: 4;
+    stroke: color-mix(in oklab, var(--hb-accent) 45%, white);
+    filter: drop-shadow(0 0 2px var(--hb-accent)) drop-shadow(0 0 3px var(--hb-accent));
+  }
+  /* The ember follows the stroke's rounded route. Its tangent turns the sparks around each corner. */
+  @supports (offset-path: inset(0 round 7px) padding-box) {
+    .tip-spark { display: none; }
+    .composer-tip[data-arrives] .tip-ember {
+      display: block;
+      position: absolute;
+      inset: 0 auto auto 0;
+      pointer-events: none;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fff;
+      color: var(--hb-accent);
+      box-shadow: 0 0 3px 1px white, 0 0 7px 3px currentColor, 0 0 17px 5px color-mix(in oklab, currentColor 55%, transparent);
+      offset-path: inset(0 round 7px) padding-box;
+      animation: tip-orbit linear both;
+    }
+    .tip-ember > i {
+      position: absolute;
+      left: 1px;
+      top: 1px;
+      width: 5px;
+      height: 5px;
+      background: color-mix(in oklab, currentColor 25%, white);
+      clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+      animation: tip-cinder 1.65s ease-out infinite;
+      --drift: -7px;
+    }
+    .tip-ember > i:nth-child(2) { --drift: 5px; animation-delay: -.68s; animation-duration: 1.95s; }
+    .tip-ember > i:nth-child(3) { --drift: -3px; animation-delay: -1.1s; animation-duration: 2.2s; }
+    @keyframes tip-orbit { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+    @keyframes tip-cinder {
+      0% { opacity: 0; transform: translate(-1px, 0) scale(.6); }
+      28% { opacity: .95; }
+      55% { transform: translate(-9px, var(--drift)) scale(1) rotate(18deg); }
+      100% { opacity: 0; transform: translate(-18px, var(--drift)) scale(.45) rotate(40deg); }
+    }
+  }
+  @keyframes tip-trace {
+    from { stroke-dasharray: 0 1; stroke-dashoffset: 0; }
+    to { stroke-dasharray: var(--length) calc(1 - var(--length)); stroke-dashoffset: calc(var(--length) - 1); }
+  }
+  @keyframes tip-arrives {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

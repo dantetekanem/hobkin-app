@@ -1,3 +1,4 @@
+import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { JobActivity } from '#shared/protocol/activity.ts'
 import type { AutoresearchView } from '#shared/protocol/autoresearch.ts'
@@ -56,6 +57,7 @@ export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: 
   const setShowing = useAutoresearchPanel((state) => state.setShowing)
   // `/autoresearch dashboard` typed on the page opens the table while one shows (HobkinScreen's talk box).
   const showsTable = face.kind === 'dashboard'
+  useTipOccasion('compare-runs', connected && showsTable && face.log.runs.length >= 2 && id)
   useEffect(() => {
     setShowing(id, showsTable)
     return () => setShowing(id, false)
@@ -130,6 +132,7 @@ function Dashboard({ id, log, running, opened }: { id: string; log: SessionLog; 
           title="/autoresearch dashboard"
           aria-expanded={opened}
           onClick={() => (opened ? close() : open(id))}
+          data-tip-use="compare-runs"
           className="shrink-0 rounded-full px-2 font-sans text-[11.5px] text-muted-foreground transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1 hover:text-foreground"
         >
           {opened ? 'Fewer runs' : 'All runs'}
