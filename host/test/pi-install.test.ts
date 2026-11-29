@@ -133,6 +133,9 @@ test('a copy a person already has counts as installed at any version and from an
     'User packages:',
     '  npm:pi-extended-teams@2.0.1',
     '  npm:pi-agentic-search@9.0.0',
+    // As Pi lists a package installed from its git address, with no version.
+    '  https://github.com/davebcn87/pi-autoresearch (filtered)',
+    '    /fake.invalid/agent/git/github.com/davebcn87/pi-autoresearch',
     '',
     'Project packages:',
     '  ../../projects/pi-solid-tasks',
@@ -142,7 +145,8 @@ test('a copy a person already has counts as installed at any version and from an
 
   const { packages } = await piSetup({ findPi: () => PI, findNpm: () => NPM, run, pinned: PIN })
 
-  assert.deepEqual(packages, none(['pi-extended-teams', 'pi-agentic-search', 'pi-solid-tasks']))
+  assert.deepEqual(packages, none(['pi-extended-teams', 'pi-agentic-search', 'pi-autoresearch', 'pi-solid-tasks']))
+  assert.equal(packages.find(({ name }) => name === 'pi-autoresearch')?.installed, true)
 })
 
 test('with a launcher the Pi check and a package install run through it, with its environment, and no Pi on the PATH is looked for', async () => {
