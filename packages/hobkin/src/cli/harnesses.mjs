@@ -61,7 +61,8 @@ const TEAMS_CHECK_MS = 15000;
 // command's own.
 const COMMAND_GRACE_MS = 2000;
 // What a command told the user, kept for the turn's reply: enough for `/autoresearch help`, never a whole log.
-const MOST_COMMAND_NOTICES = 8, MOST_NOTICE_CHARS = 4000;
+const MOST_COMMAND_NOTICES = 8;
+const MOST_NOTICE_CHARS = 4000;
 const dialogMethods = new Set(['select', 'confirm', 'input', 'editor']);
 // A grouped swarm suppresses member reports and answers through wakes. Its first wake lets go of it here; a group that
 // wakes once per report still holds the run through teams' files (`finishUnlessOut`) while a member is out.
@@ -133,8 +134,22 @@ const MEMORY_EXTENSIONS = { run: memoryExtension, keeper: memoryKeeperExtension 
 // A run that waits on its schedules is started again once more this long after the last of them ends, should nothing
 // have woken it by then (056-agent-schedules).
 const SCHEDULES_GRACE_MS = 5 * 60000;
+/** An extension's words for the user, as a turn's reply keeps them. */
+const extensionWords = text => clean(text).slice(0, MOST_NOTICE_CHARS).trim();
 /** A turn that an extension's command answered says what the command told the user, or that Pi ran it. */
 const commandReply = (notices, prompt) => notices.join('\n\n') || `Pi ran ${prompt.trim().split(/\s/, 1)[0]}.`;
+/** A turn whose extension stopped its own run says what the extension told the user, or its widget's words, or the agent's. */
+const ownStopReply = (notices, widget, said) => notices.join('\n\n') || widget || said || 'An extension stopped the run.';
+/** Whether `begun` settles within `ms`, with no timer left once it has. */
+async function settlesWithin(begun, ms) {
+  let timer;
+  const late = new Promise(resolve => { timer = setTimeout(resolve, ms, false); });
+  try {
+    return await Promise.race([begun, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 /** The tools an assistant reply called, by name. */
 const toolCallNames = message => (Array.isArray(message?.content) ? message.content : [])
   .filter(part => part?.type === 'toolCall' && typeof part.name === 'string').map(part => part.name);
@@ -699,11 +714,12 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       }
     }
     if (record.type === 'extension_ui_request' && record.method === 'notify' && typeof record.message === 'string' && notices.length < MOST_COMMAND_NOTICES) {
-      const words = clean(record.message).slice(0, MOST_NOTICE_CHARS).trim();
+      const words = extensionWords(record.message);
       if (words) notices.push(words);
     }
+    // A widget set in words, as pi-autoresearch's paused line is. One drawn by a component or taken away leaves none.
     if (record.type === 'extension_ui_request' && record.method === 'setWidget') {
-      widget = Array.isArray(record.widgetLines) ? clean(record.widgetLines.join('\n')).slice(0, MOST_NOTICE_CHARS).trim() || null : null;
+      widget = Array.isArray(record.widgetLines) ? extensionWords(record.widgetLines.join('\n')) || null : null;
     }
     if (record.type === 'agent_start') {
       notices.length = 0;
@@ -785,10 +801,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     let commandOnly = false;
     if (response?.disposition === 'handled') {
       if (!durable) throw Error('Pi handled the prompt without starting an assistant response.');
-      let grace;
-      const waited = new Promise(resolve => { grace = setTimeout(resolve, commandGraceMs, false); });
-      commandOnly = !agentStarted && !(await Promise.race([agentBegan.promise, waited]));
-      clearTimeout(grace);
+      commandOnly = !agentStarted && !(await settlesWithin(agentBegan.promise, commandGraceMs));
     }
     takesMessages = true;
     // Pi's force submit for the user's message: what waits in Pi's queue comes back, the turn under way stops, and the
@@ -820,8 +833,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // A job its agent said is done reports what it said then, a turn its command answered what the command said, and
     // one whose extension stopped its run what the extension said.
     const said = clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n'));
-    result.text = done ?? (commandOnly ? commandReply(notices, request.prompt)
-      : stoppedItself ? notices.join('\n\n') || widget || said || 'An extension stopped the run.' : said);
+    if (done !== undefined) result.text = done;
+    else if (commandOnly) result.text = commandReply(notices, request.prompt);
+    else if (stoppedItself) result.text = ownStopReply(notices, widget, said);
+    else result.text = said;
     // A turn that asked to wait and then ended as a turn ends leaves the run waiting, whatever its last words.
     const asked = waitAsked !== undefined && assistant?.stopReason === 'stop';
     // A run that can wait and keeps a live schedule waits for it to wake it, as one that asked to wait does. A living

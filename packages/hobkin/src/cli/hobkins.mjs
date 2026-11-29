@@ -158,6 +158,13 @@ function modeOf(mode, engine) {
   return mode;
 }
 
+/** What a hobkin is named after when no name is given: its first message, or for an Autoresearch hobkin the goal after `/autoresearch`. */
+function namingWords(asked, mode) {
+  if (!asked || mode !== 'autoresearch') return asked;
+  const goal = asked.replace(/^\/autoresearch(?=\s|$)/, '').trim();
+  return goal || asked;
+}
+
 function named(title) {
   if (typeof title !== 'string') throw Error('The name must be text.');
   const name = oneLine(title);
@@ -326,13 +333,12 @@ export class Hobkins {
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine);
-    const kept = modeOf(mode, runsOn);
-    // An Autoresearch hobkin is named after its goal, the words after `/autoresearch`.
-    const naming = asked && kept === 'autoresearch' ? asked.replace(/^\/autoresearch(?=\s|$)/, '').trim() || asked : asked;
+    const checkedMode = modeOf(mode, runsOn);
+    const naming = namingWords(asked, checkedMode);
     const fields = {
       cwd: folder(cwd),
       engine: runsOn,
-      ...(kept ? { mode: kept } : {}),
+      ...(checkedMode ? { mode: checkedMode } : {}),
       title: given || (naming ? madeTitle(naming) : UNNAMED),
       titleBy: given ? 'user' : asked ? 'message' : 'none',
     };

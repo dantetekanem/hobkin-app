@@ -111,10 +111,14 @@ const MOST_EXPERIMENT_TAIL = 2000;
 const MOST_SECONDARY = 8;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const seconds = value => (Number.isFinite(value) && value >= 0 ? value : undefined);
-const lastOf = text => {
+
+/** The end of what a run printed, cleaned and bounded. */
+function endText(text) {
   const kept = boundedText(text, Infinity);
-  return kept ? (kept.length > MOST_EXPERIMENT_TAIL ? endOf(kept, MOST_EXPERIMENT_TAIL) : kept) : undefined;
-};
+  if (!kept) return undefined;
+  return kept.length > MOST_EXPERIMENT_TAIL ? endOf(kept, MOST_EXPERIMENT_TAIL) : kept;
+}
+
 /** The best kept primary metric of the session's segment, as pi-autoresearch finds it (`findBestMetric`). */
 function bestOf(state) {
   const kept = state.results.filter(result => result?.segment === state.currentSegment && result.status === 'keep' && Number.isFinite(result.metric));
@@ -122,60 +126,98 @@ function bestOf(state) {
   const metrics = kept.map(result => result.metric);
   return state.bestDirection === 'higher' ? Math.max(...metrics) : Math.min(...metrics);
 }
+
+/** The loop's timing in seconds, from pi-autoresearch's `ExperimentTiming`, without its spans. */
 function timingOf(timing) {
   if (!isRecord(timing)) return undefined;
-  const run = seconds(timing.runSeconds), checks = seconds(timing.checksSeconds);
+  const run = seconds(timing.runSeconds);
+  const checks = seconds(timing.checksSeconds);
   if (run === undefined || checks === undefined) return undefined;
+
   const loop = seconds(timing.loopSeconds);
-  const longest = isRecord(timing.longest) && boundedText(timing.longest.name, 80) && seconds(timing.longest.seconds) !== undefined
-    ? { name: boundedText(timing.longest.name, 80), seconds: timing.longest.seconds } : undefined;
+  const longestName = isRecord(timing.longest) ? boundedText(timing.longest.name, 80) : undefined;
+  const longestSeconds = isRecord(timing.longest) ? seconds(timing.longest.seconds) : undefined;
+  const longest = longestName && longestSeconds !== undefined ? { name: longestName, seconds: longestSeconds } : undefined;
   return { ...(loop === undefined ? {} : { loop }), run, checks, ...(longest ? { longest } : {}) };
 }
+
+/** The run's secondary metrics that are numbers, with the units the session gives them. */
+function secondaryOf(experiment, state) {
+  const definitions = Array.isArray(state.secondaryMetrics) ? state.secondaryMetrics.filter(isRecord) : [];
+  const units = new Map(definitions.map(metric => [metric.name, metric.unit]));
+  const metrics = Object.entries(isRecord(experiment.metrics) ? experiment.metrics : {});
+  return metrics
+    .filter(([name, value]) => boundedText(name, 80) && Number.isFinite(value))
+    .slice(0, MOST_SECONDARY)
+    .map(([name, value]) => ({ name: boundedText(name, 80), value, unit: boundedText(units.get(name), 16) ?? '' }));
+}
+
+/** A run pi-autoresearch logged: its number, how it ended, what it tried, its metric, the best so far and what it revisits. */
+function loggedFacts(experiment, state) {
+  const facts = {
+    run: state.results.length,
+    status: experiment.status,
+    description: boundedText(experiment.description, 500) ?? '',
+  };
+  if (Number.isFinite(experiment.metric) && experiment.metric > 0) facts.metric = experiment.metric;
+  facts.metricName = boundedText(state.metricName, 80) || 'metric';
+  facts.metricUnit = boundedText(state.metricUnit, 16) ?? '';
+
+  const best = bestOf(state);
+  if (best !== undefined) facts.best = best;
+  const secondary = secondaryOf(experiment, state);
+  if (secondary.length) facts.secondary = secondary;
+  const revisits = isRecord(experiment.asi) ? experiment.asi.revisits_run : undefined;
+  if (Number.isInteger(revisits) && revisits > 0) facts.revisits = revisits;
+  return facts;
+}
+
+/** How `.auto/checks.sh` went: timed out, passed or failed, with its seconds. Undefined when it did not run. */
+function checksOf(details) {
+  const checksSeconds = seconds(details.checksDuration) ?? 0;
+  if (details.checksTimedOut === true) return { state: 'timeout', seconds: checksSeconds };
+  if (details.checksPass === true) return { state: 'passed', seconds: checksSeconds };
+  if (details.checksPass === false) return { state: 'failed', seconds: checksSeconds };
+  return undefined;
+}
+
+/** A run that was not logged in the same call, as pi-autoresearch 1.9's run_experiment returns it. */
+function unloggedFacts(details) {
+  const facts = {};
+  if (typeof details.crashed === 'boolean') facts.crashed = details.crashed;
+  if (typeof details.timedOut === 'boolean') facts.timedOut = details.timedOut;
+  if (Number.isInteger(details.exitCode)) facts.exitCode = details.exitCode;
+  if (Number.isFinite(details.parsedPrimary)) facts.parsed = details.parsedPrimary;
+  return facts;
+}
+
+/** What hobkin keeps of a run_experiment or log_experiment result's details for its row, or undefined for nothing. */
 function experimentFacts(details) {
   if (!isRecord(details)) return undefined;
+  const { experiment, state } = details;
+  const logged = isRecord(experiment) && EXPERIMENT_STATUSES.has(experiment.status) && isRecord(state) && Array.isArray(state.results);
+
   const facts = {};
   const elapsed = boundedText(details.elapsed, 40);
   if (elapsed) facts.elapsed = elapsed;
-  const { experiment, state } = details;
-  const logged = isRecord(experiment) && EXPERIMENT_STATUSES.has(experiment.status) && isRecord(state) && Array.isArray(state.results);
-  if (logged) {
-    facts.run = state.results.length;
-    facts.status = experiment.status;
-    facts.description = boundedText(experiment.description, 500) ?? '';
-    if (Number.isFinite(experiment.metric) && experiment.metric > 0) facts.metric = experiment.metric;
-    facts.metricName = boundedText(state.metricName, 80) || 'metric';
-    facts.metricUnit = boundedText(state.metricUnit, 16) ?? '';
-    const best = bestOf(state);
-    if (best !== undefined) facts.best = best;
-    const units = new Map((Array.isArray(state.secondaryMetrics) ? state.secondaryMetrics : []).filter(isRecord).map(metric => [metric.name, metric.unit]));
-    const secondary = Object.entries(isRecord(experiment.metrics) ? experiment.metrics : {})
-      .filter(([name, value]) => boundedText(name, 80) && Number.isFinite(value)).slice(0, MOST_SECONDARY)
-      .map(([name, value]) => ({ name: boundedText(name, 80), value, unit: boundedText(units.get(name), 16) ?? '' }));
-    if (secondary.length) facts.secondary = secondary;
-    const revisits = isRecord(experiment.asi) ? experiment.asi.revisits_run : undefined;
-    if (Number.isInteger(revisits) && revisits > 0) facts.revisits = revisits;
-  } else if (boundedText(details.metricName, 80)) {
+  if (logged) Object.assign(facts, loggedFacts(experiment, state));
+  else if (boundedText(details.metricName, 80)) {
     facts.metricName = boundedText(details.metricName, 80);
     facts.metricUnit = boundedText(details.metricUnit, 16) ?? '';
   }
+
   const wall = seconds(details.durationSeconds) ?? seconds(details.wallClockSeconds);
   if (wall !== undefined) facts.wall = wall;
-  const checksSeconds = seconds(details.checksDuration) ?? 0;
-  if (details.checksTimedOut === true) facts.checks = { state: 'timeout', seconds: checksSeconds };
-  else if (details.checksPass === true) facts.checks = { state: 'passed', seconds: checksSeconds };
-  else if (details.checksPass === false) facts.checks = { state: 'failed', seconds: checksSeconds };
+  const checks = checksOf(details);
+  if (checks) facts.checks = checks;
   const timing = timingOf(details.timing);
   if (timing) facts.timing = timing;
   if (typeof details.logged === 'boolean') facts.logged = details.logged;
   if (details.incompatibleOutput === true) facts.incompatible = true;
-  // A run that was not logged in the same call, as pi-autoresearch 1.9's run_experiment returns it.
-  if (!logged) {
-    if (typeof details.crashed === 'boolean') facts.crashed = details.crashed;
-    if (typeof details.timedOut === 'boolean') facts.timedOut = details.timedOut;
-    if (Number.isInteger(details.exitCode)) facts.exitCode = details.exitCode;
-    if (Number.isFinite(details.parsedPrimary)) facts.parsed = details.parsedPrimary;
-  }
-  const tail = lastOf(facts.checks && facts.checks.state !== 'passed' ? details.checksOutput : details.tailOutput);
+  if (!logged) Object.assign(facts, unloggedFacts(details));
+
+  // A failed or timed-out check printed what the row shows; any other run, the benchmark.
+  const tail = endText(checks && checks.state !== 'passed' ? details.checksOutput : details.tailOutput);
   if (tail) facts.tail = tail;
   return Object.keys(facts).length ? facts : undefined;
 }

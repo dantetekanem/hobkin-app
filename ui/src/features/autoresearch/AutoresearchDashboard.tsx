@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import type { ActivityEntry, JobActivity } from '#shared/protocol/activity.ts'
+import type { JobActivity } from '#shared/protocol/activity.ts'
+import type { AutoresearchView } from '#shared/protocol/autoresearch.ts'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { dashboardOf, type DashboardTable } from '#shared/autoresearch/dashboard.ts'
 import { span, type Line } from '#shared/autoresearch/format.ts'
@@ -8,11 +9,12 @@ import { Button } from '@/components/ui/button.tsx'
 import { useWidth } from '@/features/routines/hooks.ts'
 import { runCommand } from '@/lib/host/client.ts'
 import { useHostEqual } from '@/lib/host/index.ts'
+import type { HostState } from '@/lib/host/state.ts'
 import { cn } from '@/lib/utils.ts'
 import { LineText } from './Spans.tsx'
 import { useAutoresearchPanel } from './store.ts'
 import { useAutoresearch } from './use-autoresearch.ts'
-import { experimentsDone, rowsFor, runningExperiment, widgetFace, widgetLine, type RunningExperiment } from './widget.ts'
+import { experimentsDone, rowsFor, runningExperiment, runningLine, widgetFace, widgetLine, type RunningExperiment, type WidgetFace } from './widget.ts'
 
 /** What the page reads of the turn in flight: the experiment running now and how many calls have finished. */
 interface LiveTurn {
@@ -21,11 +23,22 @@ interface LiveTurn {
 }
 
 const NO_TURN: LiveTurn = { running: null, done: 0 }
-const sameTurn = (left: LiveTurn, right: LiveTurn) =>
-  left.done === right.done && left.running?.command === right.running?.command && left.running?.elapsed === right.running?.elapsed && left.running?.at === right.running?.at
 
-function liveTurn(entries: readonly ActivityEntry[] | undefined): LiveTurn {
+function sameTurn(left: LiveTurn, right: LiveTurn): boolean {
+  if (left.done !== right.done) return false
+  const [was, now] = [left.running, right.running]
+  return was?.command === now?.command && was?.elapsed === now?.elapsed && was?.at === now?.at
+}
+
+function liveTurnOf(state: HostState, liveRun: string | null): LiveTurn {
+  const entries = liveRun ? (state.snapshot.jobActivity as JobActivity | undefined)?.[liveRun] : undefined
   return entries ? { running: runningExperiment(entries), done: experimentsDone(entries) } : NO_TURN
+}
+
+/** The widget for this hobkin: none on Claude Code, which runs no Pi extension, and a running experiment only while it works. */
+function faceOf(view: AutoresearchView | null, turn: LiveTurn, hobkin: HobkinSummary | undefined): WidgetFace {
+  if (!hobkin || hobkin.engine.kind === 'claude') return { kind: 'none' }
+  return widgetFace(view, hobkin.state === 'working' ? turn.running : null, hobkin)
 }
 
 /**
@@ -36,11 +49,12 @@ function liveTurn(entries: readonly ActivityEntry[] | undefined): LiveTurn {
  * opens the fullscreen view in Pi's terminal, and Escape or Fewer runs closes it.
  */
 export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: string; hobkin: HobkinSummary | undefined; connected: boolean; liveRun: string | null }) {
-  const turn = useHostEqual((state) => liveTurn(liveRun ? (state.snapshot.jobActivity as JobActivity | undefined)?.[liveRun] : undefined), sameTurn)
+  const turn = useHostEqual((state) => liveTurnOf(state, liveRun), sameTurn)
   const view = useAutoresearch(id, hobkin, connected, turn.done)
-  const face = hobkin && hobkin.engine.kind !== 'claude' ? widgetFace(view, hobkin.state === 'working' ? turn.running : null, hobkin) : ({ kind: 'none' } as const)
+  const face = faceOf(view, turn, hobkin)
   const opened = useAutoresearchPanel((state) => state.opened === id)
   const setShowing = useAutoresearchPanel((state) => state.setShowing)
+  // `/autoresearch dashboard` typed on the page opens the table while one shows (HobkinScreen's talk box).
   const showsTable = face.kind === 'dashboard'
   useEffect(() => {
     setShowing(id, showsTable)
@@ -53,16 +67,16 @@ export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: 
       aria-label="Autoresearch"
       className="mx-[var(--page-gutter,10%)] mb-2 shrink-0 rounded-2xl border border-border bg-surface px-4 py-2.5 font-mono text-[12px] leading-[1.6]"
     >
-      {face.kind === 'dashboard' && view?.log ? (
-        <Dashboard id={id} log={view.log} running={face.running} opened={opened} />
-      ) : face.kind === 'paused' ? (
-        <Paused id={id} />
-      ) : face.kind === 'dashboard' ? null : (
-        <LineText line={widgetLine(face)} className="block truncate" />
-      )}
+      <WidgetBody id={id} face={face} opened={opened} />
       {view?.problem ? <p className="mt-1 text-bad-fg">{view.problem}</p> : null}
     </section>
   )
+}
+
+function WidgetBody({ id, face, opened }: { id: string; face: Exclude<WidgetFace, { kind: 'none' }>; opened: boolean }) {
+  if (face.kind === 'dashboard') return <Dashboard id={id} log={face.log} running={face.running} opened={opened} />
+  if (face.kind === 'paused') return <Paused id={id} />
+  return <LineText line={widgetLine(face)} className="block truncate" />
 }
 
 function Paused({ id }: { id: string }) {
@@ -92,9 +106,11 @@ function Paused({ id }: { id: string }) {
 function Dashboard({ id, log, running, opened }: { id: string; log: SessionLog; running: RunningExperiment | null; opened: boolean }) {
   const frame = useRef<HTMLDivElement | null>(null)
   const width = useWidth(frame)
+  // Until it is measured, the widget shows its six runs.
   const rows = rowsFor(width || Infinity, opened)
   const dashboard = useMemo(() => dashboardOf(log, { rows }), [log, rows])
-  const { open, close } = useAutoresearchPanel.getState()
+  const open = useAutoresearchPanel((state) => state.open)
+  const close = useAutoresearchPanel((state) => state.close)
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || !opened) return
     event.stopPropagation()
@@ -112,6 +128,7 @@ function Dashboard({ id, log, running, opened }: { id: string; log: SessionLog; 
         <button
           type="button"
           title="/autoresearch dashboard"
+          aria-expanded={opened}
           onClick={() => (opened ? close() : open(id))}
           className="shrink-0 rounded-full px-2 font-sans text-[11.5px] text-muted-foreground transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1 hover:text-foreground"
         >
@@ -123,12 +140,7 @@ function Dashboard({ id, log, running, opened }: { id: string; log: SessionLog; 
       ))}
       <div className={cn('mt-2 min-w-0', opened && 'max-h-[55vh] overflow-y-auto')}>
         <Table table={dashboard.table} />
-        {running ? (
-          <LineText
-            line={[span('dim', `${log.earlier + log.runs.length + 1}  `), span('warning', `⏳ running…${running.elapsed ? ` ${running.elapsed}` : ''}`)]}
-            className="block"
-          />
-        ) : null}
+        {running ? <LineText line={runningLine(log.earlier + log.runs.length + 1, running)} className="block" /> : null}
       </div>
     </div>
   )

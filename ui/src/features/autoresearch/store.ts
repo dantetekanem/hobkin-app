@@ -24,6 +24,8 @@ export const useAutoresearchPanel = create<AutoresearchPanel>((set) => ({
       const next = { ...state.showing }
       if (showing) next[id] = true
       else delete next[id]
-      return { showing: next, ...(state.opened === id && !showing ? { opened: null } : {}) }
+      // A dashboard that goes takes its opened table with it.
+      const closes = !showing && state.opened === id
+      return closes ? { showing: next, opened: null } : { showing: next }
     }),
 }))

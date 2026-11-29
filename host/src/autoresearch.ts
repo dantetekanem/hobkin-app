@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { extensionPaths } from 'hobkin/src/cli/pi-extensions.mjs'
 import { parseLog } from '#shared/autoresearch/log.ts'
 import type { AutoresearchPhase, AutoresearchView } from '#shared/protocol/autoresearch.ts'
@@ -19,14 +20,20 @@ const PACKAGE = 'pi-autoresearch'
 export const AUTORESEARCH_MISSING =
   'Pi does not load pi-autoresearch in this folder, so Autoresearch cannot run. Install it from Settings › Check this Mac, or turn it on in Extensions.'
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
 /** Why an Autoresearch hobkin cannot run in `cwd`, or null when Pi loads pi-autoresearch there. A failed look says so. */
 export async function autoresearchMissing(cwd: string, paths: (cwd: string) => Promise<string[]> = extensionPaths): Promise<string | null> {
+  let loaded: string[]
   try {
-    const loaded = await paths(cwd)
-    return loaded.some((path) => path.split(sep).includes(PACKAGE)) ? null : AUTORESEARCH_MISSING
+    loaded = await paths(cwd)
   } catch (error) {
-    return `hobkin could not read which extensions Pi loads here: ${error instanceof Error ? error.message : String(error)}`
+    return `hobkin could not read which extensions Pi loads here: ${messageOf(error)}`
   }
+
+  const fromThePackage = loaded.some((path) => path.split(sep).includes(PACKAGE))
+  return fromThePackage ? null : AUTORESEARCH_MISSING
 }
 
 /** pi-autoresearch's session files, under `.auto/` or, from before it, flat beside the code (`paths.ts` in pi-autoresearch). */
@@ -46,18 +53,22 @@ const MOST_LOG_BYTES = 32 * 1024 * 1024
 const MOST_FIRST_READ = 64 * 1024 * 1024
 const ACTIVATION = 'pi-autoresearch.activation'
 
-const exists = (path: string) => existsSync(path)
-
-/** Where pi-autoresearch keeps one of its files in `dir`: under `.auto/` once anything is there, else a legacy file that is there. */
-function sessionPath(dir: string, kind: SessionFile): string {
-  const current = join(dir, AUTO, SESSION_FILES[kind].current)
-  const layout = Object.values(SESSION_FILES).some(({ current: name }) => exists(join(dir, AUTO, name))) || exists(join(dir, AUTO, 'hooks'))
-  if (layout) return current
-  const legacy = join(dir, SESSION_FILES[kind].legacy)
-  return exists(legacy) ? legacy : current
+/** Once any of its files or its hooks are under `.auto/`, pi-autoresearch keeps every file there. */
+function usesAutoFolder(dir: string): boolean {
+  const anyFile = Object.values(SESSION_FILES).some(({ current }) => existsSync(join(dir, AUTO, current)))
+  return anyFile || existsSync(join(dir, AUTO, 'hooks'))
 }
 
-const canonical = (path: string) => {
+/** Where pi-autoresearch keeps one of its files in `dir`: under `.auto/`, or a legacy file that is there. */
+function sessionPath(dir: string, kind: SessionFile): string {
+  const current = join(dir, AUTO, SESSION_FILES[kind].current)
+  if (usesAutoFolder(dir)) return current
+
+  const legacy = join(dir, SESSION_FILES[kind].legacy)
+  return existsSync(legacy) ? legacy : current
+}
+
+function canonical(path: string): string {
   try {
     return realpathSync.native(path)
   } catch {
@@ -65,17 +76,25 @@ const canonical = (path: string) => {
   }
 }
 
-const withTilde = (path: string, home: string) => (path === home ? '~' : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
+function withTilde(path: string, home: string): string {
+  if (path === home) return '~'
+  if (path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`
+  return path
+}
 
 /** The folder pi-autoresearch works in for `cwd`: `.auto/config.json`'s `workingDir`, absolute or from `cwd`, or `cwd`. */
 function workDirOf(cwd: string): string {
+  let config: unknown
   try {
-    const config = JSON.parse(readFileSync(sessionPath(cwd, 'config'), 'utf8')) as { workingDir?: unknown }
-    if (typeof config.workingDir === 'string' && config.workingDir) return isAbsolute(config.workingDir) ? config.workingDir : resolve(cwd, config.workingDir)
+    config = JSON.parse(readFileSync(sessionPath(cwd, 'config'), 'utf8'))
   } catch {
     // No config, or one pi-autoresearch would not read either.
+    return cwd
   }
-  return cwd
+
+  const workingDir = isRecord(config) ? config.workingDir : undefined
+  if (typeof workingDir !== 'string' || !workingDir) return cwd
+  return isAbsolute(workingDir) ? workingDir : resolve(cwd, workingDir)
 }
 
 interface Activation {
@@ -83,11 +102,52 @@ interface Activation {
   paused: boolean
 }
 
+/** One of pi-autoresearch's records in a conversation (`recordAutoresearchActivation`): its folder and what it decided. */
+function activationOf(line: string): { workDir: string; activation: Activation } | null {
+  let entry: unknown
+  try {
+    entry = JSON.parse(line)
+  } catch {
+    return null
+  }
+
+  if (!isRecord(entry) || entry.type !== 'custom' || entry.customType !== ACTIVATION) return null
+  const { data } = entry
+  if (!isRecord(data) || typeof data.workDir !== 'string') return null
+  return {
+    workDir: data.workDir,
+    activation: { active: data.active === true, paused: data.paused === true },
+  }
+}
+
+/**
+ * A conversation as far as it has been read: how much of the file, the line it ended in, the decoder that holds a character
+ * split across two reads, and the last record by folder.
+ */
+interface ReadSoFar {
+  size: number
+  carry: string
+  decoder: StringDecoder
+  byFolder: Map<string, Activation>
+}
+
 /**
  * What pi-autoresearch last recorded in each conversation, by the folder it worked in, read as the conversation grows: a
  * conversation file only grows, so each read takes only what was added since, and a shorter one is read again.
  */
-const recorded = new Map<string, { size: number; carry: string; byFolder: Map<string, Activation> }>()
+const recorded = new Map<string, ReadSoFar>()
+
+/** The bytes added to a file since `from`, up to `size`. */
+function addedBytes(file: string, from: number, size: number): Buffer {
+  const descriptor = openSync(file, 'r')
+  try {
+    const bytes = Buffer.alloc(size - from)
+    const read = readSync(descriptor, bytes, 0, bytes.length, from)
+    return bytes.subarray(0, read)
+  } finally {
+    closeSync(descriptor)
+  }
+}
 
 function recordsOf(conversation: string): Map<string, Activation> {
   let size: number
@@ -97,33 +157,22 @@ function recordsOf(conversation: string): Map<string, Activation> {
     recorded.delete(conversation)
     return new Map()
   }
+
   let seen = recorded.get(conversation)
   if (!seen || size < seen.size) {
-    seen = { size: Math.max(0, size - MOST_FIRST_READ), carry: '', byFolder: new Map() }
+    seen = { size: Math.max(0, size - MOST_FIRST_READ), carry: '', decoder: new StringDecoder('utf8'), byFolder: new Map() }
     recorded.set(conversation, seen)
   }
   if (size === seen.size) return seen.byFolder
-  const file = openSync(conversation, 'r')
-  let added: string
-  try {
-    const bytes = Buffer.alloc(size - seen.size)
-    const read = readSync(file, bytes, 0, bytes.length, seen.size)
-    added = bytes.subarray(0, read).toString('utf8')
-    seen.size += read
-  } finally {
-    closeSync(file)
-  }
-  const lines = (seen.carry + added).split('\n')
+
+  const added = addedBytes(conversation, seen.size, size)
+  seen.size += added.length
+  const lines = (seen.carry + seen.decoder.write(added)).split('\n')
+  // The last line may still be being written. It is read with what comes next.
   seen.carry = lines.pop() ?? ''
   for (const line of lines) {
-    if (!line.includes(ACTIVATION)) continue
-    try {
-      const entry = JSON.parse(line) as { type?: unknown; customType?: unknown; data?: { workDir?: unknown; active?: unknown; paused?: unknown } }
-      if (entry.type !== 'custom' || entry.customType !== ACTIVATION || typeof entry.data?.workDir !== 'string') continue
-      seen.byFolder.set(canonical(entry.data.workDir), { active: entry.data.active === true, paused: entry.data.paused === true })
-    } catch {
-      // A line that is not one of its records.
-    }
+    const record = line.includes(ACTIVATION) ? activationOf(line) : null
+    if (record) seen.byFolder.set(canonical(record.workDir), record.activation)
   }
   return seen.byFolder
 }
@@ -135,31 +184,50 @@ function phaseOf(last: Activation | undefined, ownFolder: boolean): Autoresearch
   return last.paused ? 'paused' : 'off'
 }
 
+/** The session's log, or why it was not read. */
+function logOf(file: string): Pick<AutoresearchView, 'log' | 'problem'> {
+  try {
+    const size = statSync(file).size
+    if (size > MOST_LOG_BYTES) {
+      return { log: null, problem: `The session log is ${Math.round(size / 1048576)} MB, more than hobkin reads.` }
+    }
+    return { log: parseLog(readFileSync(file, 'utf8')), problem: null }
+  } catch (error) {
+    return { log: null, problem: `hobkin could not read the session log: ${messageOf(error)}` }
+  }
+}
+
 /**
  * The autoresearch session in a durable hobkin's folder, for its page's dashboard, or null when there is none: its log and
  * playbook in the folder pi-autoresearch works in, and whether the loop is on, paused or off by what it last recorded in
  * the hobkin's conversation. Only reads, and only what pi-autoresearch itself reads.
  */
-export async function readAutoresearch(cwd: string, conversation: string, { home = homedir() }: { home?: string } = {}): Promise<AutoresearchView | null> {
+export async function readAutoresearch(
+  cwd: string,
+  conversation: string,
+  { home = homedir() }: { home?: string } = {},
+): Promise<AutoresearchView | null> {
   const workDir = workDirOf(cwd)
   const shown = withTilde(workDir, home)
   if (workDir !== cwd && !existsSync(workDir)) {
-    return { workDir: shown, phase: 'off', playbook: false, log: null, problem: `workingDir ${shown} (from .auto/config.json) does not exist.` }
+    return {
+      workDir: shown,
+      phase: 'off',
+      playbook: false,
+      log: null,
+      problem: `workingDir ${shown} (from .auto/config.json) does not exist.`,
+    }
   }
+
   const logFile = sessionPath(workDir, 'log')
-  const playbook = exists(sessionPath(workDir, 'prompt'))
-  const hasLog = exists(logFile)
+  const hasLog = existsSync(logFile)
+  const playbook = existsSync(sessionPath(workDir, 'prompt'))
   if (!hasLog && !playbook) return null
 
-  const phase = phaseOf(recordsOf(conversation).get(canonical(workDir)), canonical(workDir) === canonical(cwd))
-  if (!hasLog) return { workDir: shown, phase, playbook, log: null, problem: null }
-  try {
-    const size = statSync(logFile).size
-    if (size > MOST_LOG_BYTES) return { workDir: shown, phase, playbook, log: null, problem: `The session log is ${Math.round(size / 1048576)} MB, more than hobkin reads.` }
-    return { workDir: shown, phase, playbook, log: parseLog(readFileSync(logFile, 'utf8')), problem: null }
-  } catch (error) {
-    return { workDir: shown, phase, playbook, log: null, problem: `hobkin could not read the session log: ${error instanceof Error ? error.message : String(error)}` }
-  }
+  const lastRecord = recordsOf(conversation).get(canonical(workDir))
+  const phase = phaseOf(lastRecord, canonical(workDir) === canonical(cwd))
+  const read = hasLog ? logOf(logFile) : { log: null, problem: null }
+  return { workDir: shown, phase, playbook, ...read }
 }
 
 export interface AutoresearchSeat {
@@ -168,6 +236,15 @@ export interface AutoresearchSeat {
   /** hobkin's data folder, where each durable hobkin keeps its conversation (`hobkins/<id>.jsonl`). */
   data: () => string
   home?: string
+}
+
+/** A durable hobkin as hobkin's runtime has it, with its refusal told as the command's reason. */
+async function summaryOf(hobkins: DurableHobkins, id: string) {
+  try {
+    return (await hobkins.read(id)).hobkin
+  } catch (error) {
+    throw new Unavailable(messageOf(error))
+  }
 }
 
 /**
@@ -179,14 +256,12 @@ export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pic
     'autoresearch.read': async ({ id }) => {
       const hobkins = app().hobkins
       if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
-      let hobkin
-      try {
-        hobkin = (await hobkins.read(id)).hobkin
-      } catch (error) {
-        throw new Unavailable(error instanceof Error ? error.message : String(error))
-      }
+
+      const hobkin = await summaryOf(hobkins, id)
       if (hobkin.engine.kind === 'claude') return null
-      return readAutoresearch(hobkin.cwd, join(data(), 'hobkins', `${id}.jsonl`), home === undefined ? {} : { home })
+
+      const conversation = join(data(), 'hobkins', `${id}.jsonl`)
+      return readAutoresearch(hobkin.cwd, conversation, home === undefined ? {} : { home })
     },
   }
 }

@@ -249,7 +249,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const choice = shownChoice(wanted, offers, claudeStart(last.claude, claude?.settings))
   const engine = engineOf(choice, models, offers)
   const autoresearch = choice.kind === 'autoresearch'
-  const args = startArgs({ cwd, choice, engine, text: prompt?.text, ...(autoresearch && !prompt ? { goal } : {}) })
+  // A prompt the sheet carries is the goal itself, so the field's words count only without one.
+  const args = startArgs({ cwd, choice, engine, text: prompt?.text, goal: prompt ? undefined : goal })
   const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
   const chooseAgain = wanted !== null && wanted.kind !== choice.kind
   const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && args !== null

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { AutoresearchView } from '#shared/protocol/autoresearch.ts'
 import { parseLog } from '#shared/autoresearch/log.ts'
-import { isDashboardCommand, rowsFor, runningExperiment, widgetFace, widgetLine } from '../src/features/autoresearch/widget.ts'
+import { isDashboardCommand, rowsFor, runningExperiment, runningLine, widgetFace, widgetLine } from '../src/features/autoresearch/widget.ts'
 
 const header = JSON.stringify({ type: 'config', name: 'Faster sort', metricName: 'total_ms', metricUnit: 'ms', bestDirection: 'lower' })
 const runLine = JSON.stringify({ run: 1, commit: 'a1b2c3d', metric: 40.7, status: 'keep', description: 'baseline' })
@@ -13,8 +13,9 @@ const waiting = { state: 'waiting' } as const
 const running = { command: './.auto/measure.sh', elapsed: '12s', at: 1000 }
 
 test('the widget shows what pi-autoresearch shows above the editor for each state of its loop', () => {
-  assert.deepEqual(widgetFace(view(), null, waiting), { kind: 'dashboard', running: null }, 'on with runs, even while the hobkin waits')
-  assert.deepEqual(widgetFace(view(), running, working), { kind: 'dashboard', running })
+  const on = view()
+  assert.deepEqual(widgetFace(on, null, waiting), { kind: 'dashboard', log: on.log, running: null }, 'on with runs, even while the hobkin waits')
+  assert.deepEqual(widgetFace(on, running, working), { kind: 'dashboard', log: on.log, running })
   assert.deepEqual(widgetFace(view({ phase: 'paused' }), null, waiting), { kind: 'paused' })
   assert.deepEqual(widgetFace(view({ phase: 'off' }), null, waiting), { kind: 'none' }, 'off shows nothing, as in Pi')
 
@@ -48,6 +49,8 @@ test('the running experiment is the newest run_experiment still running, with it
   assert.deepEqual(runningExperiment(entries), { command: './bench.sh', elapsed: '4s', at: 20 })
   assert.deepEqual(runningExperiment([{ ...entries[1]!, input: '{"description":"x"}', experiment: undefined }]), { command: './.auto/measure.sh', elapsed: undefined, at: 20 }, "2.0's default command")
   assert.equal(runningExperiment([entries[0]!]), null)
+  // Under the table, as the fullscreen view adds it: the next run's number and its time so far.
+  assert.equal(runningLine(8, { command: './bench.sh', elapsed: '4s', at: 20 }).map(({ text }) => text).join(''), '8  ⏳ running… 4s')
   assert.equal(runningExperiment(undefined), null)
 })
 

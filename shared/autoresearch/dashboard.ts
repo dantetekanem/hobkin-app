@@ -1,4 +1,4 @@
-import { formatNum, span, statusTone, timingSummary, type Line, type Span } from './format.ts'
+import { formatNum, span, statusTone, timingSummary, type Line, type Span, type Tone } from './format.ts'
 import type { Direction, LoggedRun, SessionLog } from './log.ts'
 
 /**
@@ -28,78 +28,56 @@ export interface Dashboard {
 export const WIDGET_ROWS = 6
 export const NARROW_ROWS = 4
 
+/** The segment's baseline run: its place in the log, its metric, and the baselines of the secondary metrics. */
+interface Baseline {
+  /** -1 while the segment has no successful run. */
+  index: number
+  metric: number | null
+  secondary: Record<string, number>
+}
+
+/** The segment's best kept run: its metric, its secondary metrics and its number. */
+interface Best {
+  metric: number
+  metrics: Record<string, number>
+  number: number
+}
+
 const better = (current: number, best: number, direction: Direction) => (direction === 'lower' ? current < best : current > best)
 const percent = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)}%`
-
-/** The first kept, finite run of a segment: its baseline. A crash or a failed check never is. */
-const firstSuccessful = (runs: readonly LoggedRun[], segment: number) => runs.findIndex((run) => run.segment === segment && run.status === 'keep' && Number.isFinite(run.metric))
+/** A run's number counts the runs left out before the ones kept. */
+const numberOf = (log: SessionLog, index: number) => log.earlier + index + 1
 
 export function dashboardTitle(log: Pick<SessionLog, 'name'>): string {
   return `🔬 autoresearch${log.name ? `: ${log.name}` : ''}`
 }
 
 /** The dashboard of a session with runs, showing the last `rows` of them, or all with 0. */
-export function dashboardOf(log: SessionLog, { rows: most }: { rows: number }): Dashboard {
-  const { runs, segment, direction, metricName, metricUnit } = log
-  // A run's number counts the runs left out before the ones kept.
-  const number = (index: number) => log.earlier + index + 1
-  const current = runs.filter((run) => run.segment === segment)
-  const count = (status: LoggedRun['status']) => current.filter((run) => run.status === status).length
-  const [kept, discarded, crashed, checksFailed] = [count('keep'), count('discard'), count('crash'), count('checks_failed')]
+export function dashboardOf(log: SessionLog, { rows }: { rows: number }): Dashboard {
+  const current = log.runs.filter((run) => run.segment === log.segment)
+  const baseline = baselineOf(log)
+  const best = bestOf(log)
 
-  const baselineIndex = firstSuccessful(runs, segment)
-  const baseline = baselineIndex === -1 ? null : runs[baselineIndex]!.metric
-  const baselineSecondary = secondaryBaselines(log)
-
-  // The best kept run of the segment, the latest of equals, as pi-autoresearch looks from the end.
-  let best: { metric: number; metrics: Record<string, number>; number: number } | null = null
-  for (let index = runs.length - 1; index >= 0; index--) {
-    const run = runs[index]!
-    if (run.segment !== segment || run.status !== 'keep' || !(run.metric > 0)) continue
-    if (best === null || better(run.metric, best.metric, direction)) best = { metric: run.metric, metrics: run.metrics, number: number(index) }
-  }
-
-  const summary: Line[] = []
-  // Its marginal confidence as logged with the segment's latest run, in pi-autoresearch's colors.
-  const confidence = current.at(-1)?.confidence ?? null
-  summary.push([
-    span('muted', 'Runs: '),
-    span('text', String(log.earlier + runs.length)),
-    span('success', `  ${kept} kept`),
-    ...(confidence === null ? [] : [span(confidence >= 2 ? 'success' : confidence >= 1 ? 'warning' : 'error', `  (conf: ${confidence.toFixed(1)}×)`)]),
-    ...(discarded ? [span('warning', `  ${discarded} discarded`)] : []),
-    ...(crashed ? [span('error', `  ${crashed} crashed`)] : []),
-    ...(checksFailed ? [span('error', `  ${checksFailed} checks failed`)] : []),
-  ])
-  summary.push([span('muted', 'Baseline: '), span('muted', `★ ${metricName}: ${formatNum(baseline, metricUnit)}${baselineIndex === -1 ? '' : ` #${number(baselineIndex)}`}`)])
-
+  const summary: Line[] = [runsLine(log, current), baselineLine(log, baseline)]
   if (best) {
-    const progress: Span[] = [span('muted', 'Progress: '), span('warning', `★ ${metricName}: ${formatNum(best.metric, metricUnit)}`, true), span('dim', ` #${best.number}`)]
-    if (baseline !== null && baseline !== 0 && best.metric !== baseline) {
-      progress.push(span(better(best.metric, baseline, direction) ? 'success' : 'error', ` (${percent(((best.metric - baseline) / baseline) * 100)})`))
-    }
-    const original = runs.find((run) => run.status === 'keep' && Number.isFinite(run.metric) && run.metricName === metricName && run.metricUnit === metricUnit && run.direction === direction)
-    if (original && original.segment !== segment && original.metric !== 0) {
-      progress.push(span('dim', ` (${percent(((best.metric - original.metric) / Math.abs(original.metric)) * 100)} from first baseline)`))
-    }
-    summary.push(progress)
-
-    const parts: Span[] = []
-    for (const { name, unit } of log.secondary) {
-      const value = best.metrics[name]
-      if (value === undefined) continue
-      if (parts.length) parts.push(span('dim', '  '))
-      parts.push(span('muted', `${name}: ${formatNum(value, unit)}`))
-      const from = baselineSecondary[name]
-      if (from !== undefined && from !== 0 && value !== from) parts.push(span(value <= from ? 'success' : 'error', ` ${percent(((value - from) / from) * 100)}`))
-    }
-    if (parts.length) summary.push([span('dim', '            '), ...parts])
+    summary.push(progressLine(log, best, baseline))
+    const secondary = secondaryLine(log, best, baseline)
+    if (secondary) summary.push(secondary)
   }
-
   const timing = current.at(-1)?.timing
   if (timing) summary.push([span('muted', timingSummary(timing))])
 
-  return { title: dashboardTitle(log), summary, table: tableOf(log, most, baselineIndex, baseline, baselineSecondary) }
+  return { title: dashboardTitle(log), summary, table: tableOf(log, rows, baseline) }
+}
+
+/** The first kept, finite run of the segment, and the baselines of its secondary metrics. A crash or a failed check never is. */
+function baselineOf(log: SessionLog): Baseline {
+  const index = log.runs.findIndex((run) => run.segment === log.segment && run.status === 'keep' && Number.isFinite(run.metric))
+  return {
+    index,
+    metric: index === -1 ? null : log.runs[index]!.metric,
+    secondary: secondaryBaselines(log),
+  }
 }
 
 /** The secondary metrics' baselines: the baseline run's, and for a metric it lacks, its first value in the segment. */
@@ -107,6 +85,7 @@ function secondaryBaselines(log: SessionLog): Record<string, number> {
   const current = log.runs.filter((run) => run.segment === log.segment && (run.status === 'keep' || run.status === 'discard'))
   const first = current.find((run) => run.status === 'keep' && Number.isFinite(run.metric))
   const baselines: Record<string, number> = { ...first?.metrics }
+
   for (const { name } of log.secondary) {
     if (baselines[name] !== undefined) continue
     const found = current.find((run) => run.metrics[name] !== undefined)
@@ -115,50 +94,143 @@ function secondaryBaselines(log: SessionLog): Record<string, number> {
   return baselines
 }
 
-function tableOf(log: SessionLog, most: number, baselineIndex: number, baseline: number | null, baselineSecondary: Record<string, number>): DashboardTable {
-  const { runs, segment, direction, metricName, metricUnit } = log
-  const from = most <= 0 ? 0 : Math.max(0, runs.length - most)
-  const shown = runs.slice(from)
-  // A secondary metric is a column only when a shown run has it.
+/** The best kept run of the segment, the latest of equals, as pi-autoresearch looks from the end. */
+function bestOf(log: SessionLog): Best | null {
+  let best: Best | null = null
+  for (let index = log.runs.length - 1; index >= 0; index--) {
+    const run = log.runs[index]!
+    const counts = run.segment === log.segment && run.status === 'keep' && run.metric > 0
+    if (!counts) continue
+    if (best === null || better(run.metric, best.metric, log.direction)) {
+      best = { metric: run.metric, metrics: run.metrics, number: numberOf(log, index) }
+    }
+  }
+  return best
+}
+
+/** pi-autoresearch's marginal confidence: likely real from 2.0×, marginal from 1.0×, within noise below. */
+function confidenceTone(confidence: number): Tone {
+  if (confidence >= 2) return 'success'
+  if (confidence >= 1) return 'warning'
+  return 'error'
+}
+
+/** Every run, the segment's kept ones, its confidence as logged with its latest run, and what was discarded or failed. */
+function runsLine(log: SessionLog, current: readonly LoggedRun[]): Line {
+  const count = (status: LoggedRun['status']) => current.filter((run) => run.status === status).length
+  const discarded = count('discard')
+  const crashed = count('crash')
+  const checksFailed = count('checks_failed')
+  const confidence = current.at(-1)?.confidence ?? null
+
+  const line: Span[] = [span('muted', 'Runs: '), span('text', String(log.earlier + log.runs.length)), span('success', `  ${count('keep')} kept`)]
+  if (confidence !== null) line.push(span(confidenceTone(confidence), `  (conf: ${confidence.toFixed(1)}×)`))
+  if (discarded) line.push(span('warning', `  ${discarded} discarded`))
+  if (crashed) line.push(span('error', `  ${crashed} crashed`))
+  if (checksFailed) line.push(span('error', `  ${checksFailed} checks failed`))
+  return line
+}
+
+function baselineLine(log: SessionLog, baseline: Baseline): Line {
+  const number = baseline.index === -1 ? '' : ` #${numberOf(log, baseline.index)}`
+  return [span('muted', 'Baseline: '), span('muted', `★ ${log.metricName}: ${formatNum(baseline.metric, log.metricUnit)}${number}`)]
+}
+
+/** The best run, its change from the baseline, and its change from the session's first baseline once a later segment began. */
+function progressLine(log: SessionLog, best: Best, baseline: Baseline): Line {
+  const { metricName, metricUnit, direction } = log
+  const line: Span[] = [
+    span('muted', 'Progress: '),
+    span('warning', `★ ${metricName}: ${formatNum(best.metric, metricUnit)}`, true),
+    span('dim', ` #${best.number}`),
+  ]
+
+  const from = baseline.metric
+  if (from !== null && from !== 0 && best.metric !== from) {
+    const tone = better(best.metric, from, direction) ? 'success' : 'error'
+    line.push(span(tone, ` (${percent(((best.metric - from) / from) * 100)})`))
+  }
+
+  // The first kept run measured as this segment measures, when the baseline was set again since.
+  const original = log.runs.find(
+    (run) => run.status === 'keep' && Number.isFinite(run.metric) && run.metricName === metricName && run.metricUnit === metricUnit && run.direction === direction,
+  )
+  if (original && original.segment !== log.segment && original.metric !== 0) {
+    const change = ((best.metric - original.metric) / Math.abs(original.metric)) * 100
+    line.push(span('dim', ` (${percent(change)} from first baseline)`))
+  }
+  return line
+}
+
+/** The best run's secondary metrics, each with its change from its baseline, under the progress line's value. Null with none. */
+function secondaryLine(log: SessionLog, best: Best, baseline: Baseline): Line | null {
+  const parts: Span[] = []
+  for (const { name, unit } of log.secondary) {
+    const value = best.metrics[name]
+    if (value === undefined) continue
+
+    if (parts.length) parts.push(span('dim', '  '))
+    parts.push(span('muted', `${name}: ${formatNum(value, unit)}`))
+    const from = baseline.secondary[name]
+    if (from !== undefined && from !== 0 && value !== from) {
+      parts.push(span(value <= from ? 'success' : 'error', ` ${percent(((value - from) / from) * 100)}`))
+    }
+  }
+  return parts.length ? [span('dim', '            '), ...parts] : null
+}
+
+/** The table of the last `most` runs, or all with 0, and the secondary metrics those runs have. */
+function tableOf(log: SessionLog, most: number, baseline: Baseline): DashboardTable {
+  const from = most <= 0 ? 0 : Math.max(0, log.runs.length - most)
+  const shown = log.runs.slice(from)
   const secondary = log.secondary.filter(({ name }) => shown.some((run) => run.metrics[name] !== undefined))
 
   const columns: Line[] = [
     [span('muted', '#')],
     [span('muted', 'commit')],
-    [span('warning', `★ ${metricName || 'metric'}`, true)],
+    [span('warning', `★ ${log.metricName || 'metric'}`, true)],
     ...secondary.map(({ name }) => [span('muted', name)]),
     [span('muted', 'status')],
     [span('muted', 'description')],
   ]
-
-  const rows = shown.map((run, offset): Line[] => {
-    const index = from + offset
-    const old = run.segment !== segment
-    const isBaseline = !old && index === baselineIndex
-    let primary: Span['tone'] = old ? 'dim' : 'text'
-    if (!old && !isBaseline && baseline !== null && run.status === 'keep' && run.metric > 0) {
-      if (better(run.metric, baseline, direction)) primary = 'success'
-      else if (run.metric !== baseline) primary = 'error'
-    }
-    const commit = old ? '(old)' : run.status !== 'keep' ? '—' : run.commit
-    return [
-      [span('dim', String(log.earlier + index + 1))],
-      [span(old ? 'dim' : 'accent', commit)],
-      [span(primary, formatNum(run.metric, metricUnit), !old)],
-      ...secondary.map(({ name, unit }): Line => {
-        const value = run.metrics[name]
-        if (value === undefined) return [span('dim', '—')]
-        let tone: Span['tone'] = 'dim'
-        if (!old) {
-          const from = baselineSecondary[name]
-          if (isBaseline) tone = 'text'
-          else if (from !== undefined && from !== 0) tone = value <= from ? 'success' : 'error'
-        }
-        return [span(tone, formatNum(value, unit))]
-      }),
-      [span(old ? 'dim' : statusTone(run.status), run.status)],
-      [span('muted', run.description)],
-    ]
-  })
+  const rows = shown.map((run, offset) => rowOf(log, run, from + offset, baseline, secondary))
   return { columns, rows, earlier: log.earlier + from }
+}
+
+/**
+ * One run's cells in pi-autoresearch's colors. A run of an earlier segment is dim, the baseline reads as text, and a kept
+ * run is green when it beats the baseline and red when it does not.
+ */
+function rowOf(log: SessionLog, run: LoggedRun, index: number, baseline: Baseline, secondary: SessionLog['secondary']): Line[] {
+  const old = run.segment !== log.segment
+  const isBaseline = !old && index === baseline.index
+
+  let primary: Tone = old ? 'dim' : 'text'
+  if (!old && !isBaseline && baseline.metric !== null && run.status === 'keep' && run.metric > 0) {
+    if (better(run.metric, baseline.metric, log.direction)) primary = 'success'
+    else if (run.metric !== baseline.metric) primary = 'error'
+  }
+
+  let commit = run.commit
+  if (old) commit = '(old)'
+  else if (run.status !== 'keep') commit = '—'
+
+  return [
+    [span('dim', String(numberOf(log, index)))],
+    [span(old ? 'dim' : 'accent', commit)],
+    [span(primary, formatNum(run.metric, log.metricUnit), !old)],
+    ...secondary.map(({ name, unit }) => secondaryCell(run.metrics[name], unit, { old, isBaseline, from: baseline.secondary[name] })),
+    [span(old ? 'dim' : statusTone(run.status), run.status)],
+    [span('muted', run.description)],
+  ]
+}
+
+/** A secondary metric's cell: a dash without a value, and otherwise green or red against its baseline, as the primary is. */
+function secondaryCell(value: number | undefined, unit: string, { old, isBaseline, from }: { old: boolean; isBaseline: boolean; from: number | undefined }): Line {
+  if (value === undefined) return [span('dim', '—')]
+
+  let tone: Tone = 'dim'
+  if (!old && isBaseline) tone = 'text'
+  else if (!old && from !== undefined && from !== 0) tone = value <= from ? 'success' : 'error'
+  return [span(tone, formatNum(value, unit))]
 }

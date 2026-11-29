@@ -32,114 +32,157 @@ export interface RowState {
   opened: boolean
 }
 
+/** The lines under the call, and whether opening the row shows more. */
+type Result = Pick<ExperimentRow, 'lines' | 'opens'>
+
+const NOTHING: Result = { lines: [], opens: false }
+
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+const metricNameOf = (facts: ExperimentFacts) => facts.metricName ?? 'metric'
+const metricUnitOf = (facts: ExperimentFacts) => facts.metricUnit ?? ''
 
 /** The call's line: the tool's name, then what it was given. */
 export function experimentCall(name: ExperimentTool, args: Record<string, unknown>): Line {
   const title = span('title', `${name} `, true)
   if (name === 'init_experiment') return [title, span('accent', text(args.name))]
+
   if (name === 'log_experiment') {
     const status = text(args.status)
     return [title, span(statusTone(status), status), span('dim', ` ${text(args.description)}`)]
   }
+
   const description = text(args.description)
   const command = text(args.command)
-  const timeout = typeof args.timeout_seconds === 'number' ? args.timeout_seconds : null
-  return [
-    title,
-    span('muted', description || command),
-    ...(command && description && command !== description ? [span('dim', ` (${command})`)] : []),
-    ...(timeout ? [span('dim', ` [timeout: ${timeout}s]`)] : []),
-  ]
+  const call: Span[] = [title, span('muted', description || command)]
+  if (command && description && command !== description) call.push(span('dim', ` (${command})`))
+  if (typeof args.timeout_seconds === 'number' && args.timeout_seconds) call.push(span('dim', ` [timeout: ${args.timeout_seconds}s]`))
+  return call
 }
 
-const lines = (output: string): string[] => output.split('\n')
-const dimLines = (output: string): Line[] => lines(output).map((line) => [span('dim', line)])
+const linesOf = (output: string): string[] => output.split('\n')
+const dimLines = (output: string): Line[] => linesOf(output).map((line) => [span('dim', line)])
 
 /** What a run printed, as pi-autoresearch appends it: its last lines and how many more there are, or its end once opened. */
-function printed(output: string | undefined, opened: boolean): { lines: Line[]; opens: boolean } {
-  if (!output) return { lines: [], opens: false }
+function printed(output: string | undefined, opened: boolean): Result {
+  if (!output) return NOTHING
   if (opened) return { lines: dimLines(output.slice(-OPENED_CHARS)), opens: false }
-  const all = lines(output)
+
+  const all = linesOf(output)
   const tail = all.slice(-PREVIEW_LINES).join('\n')
-  if (!tail.trim()) return { lines: [], opens: false }
+  if (!tail.trim()) return NOTHING
+
   const hidden = all.length - PREVIEW_LINES
-  return { lines: [...(hidden > 0 ? [[span('muted', `… ${hidden} more lines`)]] : []), ...dimLines(tail)], opens: hidden > 0 }
+  const more: Line[] = hidden > 0 ? [[span('muted', `… ${hidden} more lines`)]] : []
+  return { lines: [...more, ...dimLines(tail)], opens: hidden > 0 }
 }
 
 const ICON: Record<string, string> = { keep: '✓', crash: '✗', checks_failed: '⚠' }
 
-/** A run pi-autoresearch logged: its status, number, wall time and metric, what it tried, the best so far and its checks. */
-function loggedLine(facts: ExperimentFacts, wall: string | null): Span[] {
-  const status = facts.status ?? 'discard'
-  const tone = statusTone(status)
-  const parts = [...(wall === null ? [] : [`wall: ${wall}`]), ...(facts.metric !== undefined ? [`${facts.metricName ?? 'metric'}: ${formatNum(facts.metric, facts.metricUnit ?? '')}`] : [])]
-  const measured = parts.length
-    ? [span('dim', ' ('), ...parts.flatMap((part, index) => (index ? [span('dim', ', '), span('warning', part)] : [span('warning', part)])), span('dim', ')')]
-    : []
-  const best = facts.best === undefined ? [] : [span('dim', ' │ '), span('warning', `★ best: ${formatNum(facts.best, facts.metricUnit ?? '')}`)]
-  return [span(tone, `${ICON[status] ?? '–'} `), span('accent', `#${facts.run ?? '?'}`), ...measured, span('muted', ` ${facts.description ?? ''}`), ...best]
+/** Each part in pi-autoresearch's warning color, with dim commas between them. */
+function warningParts(parts: readonly string[]): Span[] {
+  return parts.flatMap((part, index) => (index === 0 ? [span('warning', part)] : [span('dim', ', '), span('warning', part)]))
 }
 
-const checksSpan = (facts: ExperimentFacts, seconds: (value: number) => string): Span[] => {
-  const checks = facts.checks
+/** A run pi-autoresearch logged: its status, number, wall time and metric, what it tried and the best so far. */
+function loggedLine(facts: ExperimentFacts, wall: string | null): Span[] {
+  const status = facts.status ?? 'discard'
+  const measured: string[] = []
+  if (wall !== null) measured.push(`wall: ${wall}`)
+  if (facts.metric !== undefined) measured.push(`${metricNameOf(facts)}: ${formatNum(facts.metric, metricUnitOf(facts))}`)
+
+  const line: Span[] = [span(statusTone(status), `${ICON[status] ?? '–'} `), span('accent', `#${facts.run ?? '?'}`)]
+  if (measured.length) line.push(span('dim', ' ('), ...warningParts(measured), span('dim', ')'))
+  line.push(span('muted', ` ${facts.description ?? ''}`))
+  if (facts.best !== undefined) line.push(span('dim', ' │ '), span('warning', `★ best: ${formatNum(facts.best, metricUnitOf(facts))}`))
+  return line
+}
+
+/** How `.auto/checks.sh` went, with its time as `seconds` writes it. */
+function checksSpans(facts: ExperimentFacts, seconds: (value: number) => string): Span[] {
+  const { checks } = facts
   if (!checks) return []
   if (checks.state === 'passed') return [span('success', ` ✓ checks ${seconds(checks.seconds)}`)]
   if (checks.state === 'timeout') return [span('error', ` ⏰ checks timeout ${seconds(checks.seconds)}`)]
   return [span('error', ` 💥 checks failed ${seconds(checks.seconds)}`)]
 }
 
+const checksFailed = (facts: ExperimentFacts) => facts.checks !== undefined && facts.checks.state !== 'passed'
 const revisiting = (facts: ExperimentFacts): Line[] => (facts.revisits ? [[span('accent', `↻ Revisiting #${facts.revisits}`)]] : [])
 
 /** pi-autoresearch 1.9 writes seconds with one decimal. */
 const tenths = (seconds: number) => `${seconds.toFixed(1)}s`
 
 /** A finished run_experiment from 2.0, as its `renderResult` draws it. */
-function runResult(facts: ExperimentFacts, opened: boolean): { lines: Line[]; opens: boolean } {
+function runResult(facts: ExperimentFacts, opened: boolean): Result {
   if (facts.incompatible) {
-    const out = printed(facts.tail, opened)
-    return { lines: [[span('error', `❌ Incompatible output (missing METRIC ${facts.metricName ?? 'metric'}=…) — not logged`)], ...out.lines], opens: out.opens }
+    const output = printed(facts.tail, opened)
+    const warning = span('error', `❌ Incompatible output (missing METRIC ${metricNameOf(facts)}=…) — not logged`)
+    return { lines: [[warning], ...output.lines], opens: output.opens }
   }
-  const first = [...loggedLine(facts, facts.wall === undefined ? null : formatDuration(facts.wall)), ...checksSpan(facts, formatDuration)]
-  const timing = facts.timing ? [[span('muted', timingSummary(facts.timing))]] : []
-  const failedChecks = facts.checks && facts.checks.state !== 'passed'
-  const shows = failedChecks || facts.status === 'crash' || opened
-  const out = shows ? printed(facts.tail, opened) : { lines: [], opens: Boolean(facts.tail) }
-  return { lines: [first, ...timing, ...revisiting(facts), ...out.lines], opens: out.opens }
+
+  const wall = facts.wall === undefined ? null : formatDuration(facts.wall)
+  const first = [...loggedLine(facts, wall), ...checksSpans(facts, formatDuration)]
+  const timing: Line[] = facts.timing ? [[span('muted', timingSummary(facts.timing))]] : []
+  // What it printed shows at once for a crash or a failed check, and for any other run once the row is opened.
+  const showsOutput = checksFailed(facts) || facts.status === 'crash' || opened
+  const output = showsOutput ? printed(facts.tail, opened) : { lines: [], opens: Boolean(facts.tail) }
+  return { lines: [first, ...timing, ...revisiting(facts), ...output.lines], opens: output.opens }
 }
 
-/** A finished run_experiment from 1.9, which ran the benchmark and logged nothing. */
-function ranOnly(facts: ExperimentFacts, opened: boolean): { lines: Line[]; opens: boolean } {
-  const wall = facts.wall ?? 0
-  const out = printed(facts.tail, opened)
-  const parsed = facts.parsed === undefined ? [] : [span('accent', `, ${facts.metricName ?? 'metric'}: ${formatNum(facts.parsed, facts.metricUnit ?? '')}`)]
-  let first: Span[]
-  if (facts.timedOut) first = [span('error', `⏰ TIMEOUT ${tenths(wall)}`)]
-  else if (facts.checks && facts.checks.state !== 'passed') first = [span('success', `✅ wall: ${tenths(wall)}`), ...parsed, ...checksSpan(facts, tenths)]
-  else if (facts.crashed) first = [span('error', `💥 FAIL exit=${facts.exitCode ?? '?'} ${tenths(wall)}`), ...parsed]
-  else {
-    const measured = [`wall: ${tenths(wall)}`, ...(facts.parsed === undefined ? [] : [`${facts.metricName ?? 'metric'}: ${formatNum(facts.parsed, facts.metricUnit ?? '')}`])]
-    first = [span('success', '✅ '), span('accent', measured.join(', ')), ...checksSpan(facts, tenths)]
-  }
-  return { lines: [first, ...out.lines], opens: out.opens }
+/** The first line of a finished run_experiment from 1.9, which ran the benchmark and logged nothing. */
+function ranOnlyLine(facts: ExperimentFacts): Span[] {
+  const wall = tenths(facts.wall ?? 0)
+  const metric = facts.parsed === undefined ? null : `${metricNameOf(facts)}: ${formatNum(facts.parsed, metricUnitOf(facts))}`
+  const parsed = metric === null ? [] : [span('accent', `, ${metric}`)]
+
+  if (facts.timedOut) return [span('error', `⏰ TIMEOUT ${wall}`)]
+  if (checksFailed(facts)) return [span('success', `✅ wall: ${wall}`), ...parsed, ...checksSpans(facts, tenths)]
+  if (facts.crashed) return [span('error', `💥 FAIL exit=${facts.exitCode ?? '?'} ${wall}`), ...parsed]
+
+  const measured = metric === null ? `wall: ${wall}` : `wall: ${wall}, ${metric}`
+  return [span('success', '✅ '), span('accent', measured), ...checksSpans(facts, tenths)]
 }
 
-/** A finished log_experiment from 1.9. */
+/** A finished run_experiment from 1.9, with what it printed. */
+function ranOnly(facts: ExperimentFacts, opened: boolean): Result {
+  const output = printed(facts.tail, opened)
+  return { lines: [ranOnlyLine(facts), ...output.lines], opens: output.opens }
+}
+
+/** A finished log_experiment from 1.9, with the run's other metrics inline. */
 function logResult(facts: ExperimentFacts): Line[] {
-  const secondary = facts.secondary?.length ? [span('dim', `  ${facts.secondary.map(({ name, value, unit }) => `${name}=${formatNum(value, unit)}`).join(' ')}`)] : []
-  return [[...loggedLine(facts, facts.wall === undefined ? null : tenths(facts.wall)), ...secondary], ...revisiting(facts)]
+  const line = loggedLine(facts, facts.wall === undefined ? null : tenths(facts.wall))
+  if (facts.secondary?.length) {
+    const metrics = facts.secondary.map(({ name, value, unit }) => `${name}=${formatNum(value, unit)}`).join(' ')
+    line.push(span('dim', `  ${metrics}`))
+  }
+  return [line, ...revisiting(facts)]
 }
 
-/** The row pi-autoresearch draws for one of its calls. With no facts, the result reads as the words the tool gave back. */
-export function experimentRow(name: ExperimentTool, args: Record<string, unknown>, facts: ExperimentFacts | undefined, state: RowState): ExperimentRow {
-  const call = experimentCall(name, args)
-  if (state.running) {
-    if (name !== 'run_experiment') return { call, lines: [], opens: false }
-    const tail = lines(state.output).slice(-(state.opened ? RUNNING_LINES : PREVIEW_LINES)).join('\n')
-    return { call, lines: [[span('warning', `⏳ Running${facts?.elapsed ? ` ${facts.elapsed}` : ''}…`)], ...(tail.trim() ? dimLines(tail) : [])], opens: !state.opened && lines(state.output).length > PREVIEW_LINES }
+/** A run_experiment still running: how long so far, and the last lines it printed, more of them once opened. */
+function runningResult(facts: ExperimentFacts | undefined, state: RowState): Result {
+  const all = linesOf(state.output)
+  const tail = all.slice(-(state.opened ? RUNNING_LINES : PREVIEW_LINES)).join('\n')
+  const elapsed = facts?.elapsed ? ` ${facts.elapsed}` : ''
+  return {
+    lines: [[span('warning', `⏳ Running${elapsed}…`)], ...(tail.trim() ? dimLines(tail) : [])],
+    opens: !state.opened && all.length > PREVIEW_LINES,
   }
-  if (name === 'log_experiment' && facts?.status) return { call, lines: logResult(facts), opens: false }
-  if (name === 'run_experiment' && facts && (facts.status || facts.incompatible)) return { call, ...runResult(facts, state.opened) }
-  if (name === 'run_experiment' && facts && facts.logged === undefined && facts.wall !== undefined) return { call, ...ranOnly(facts, state.opened) }
-  return { call, lines: state.output ? state.output.split('\n').map((line) => [span('text', line)]) : [], opens: false }
+}
+
+/** The result's lines as pi-autoresearch draws them, or the words the tool gave back when there is nothing to draw them from. */
+function resultOf(name: ExperimentTool, facts: ExperimentFacts | undefined, state: RowState): Result {
+  if (state.running) return name === 'run_experiment' ? runningResult(facts, state) : NOTHING
+  if (name === 'log_experiment' && facts?.status) return { lines: logResult(facts), opens: false }
+  if (name === 'run_experiment' && facts) {
+    if (facts.status || facts.incompatible) return runResult(facts, state.opened)
+    // 1.9 says nothing of logging, and always says how long the benchmark ran.
+    if (facts.logged === undefined && facts.wall !== undefined) return ranOnly(facts, state.opened)
+  }
+  return { lines: state.output ? linesOf(state.output).map((line) => [span('text', line)]) : [], opens: false }
+}
+
+/** The row pi-autoresearch draws for one of its calls: the call, and under it what its result says. */
+export function experimentRow(name: ExperimentTool, args: Record<string, unknown>, facts: ExperimentFacts | undefined, state: RowState): ExperimentRow {
+  return { call: experimentCall(name, args), ...resultOf(name, facts, state) }
 }

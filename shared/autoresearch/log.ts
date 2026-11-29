@@ -81,52 +81,67 @@ function metricsOf(value: unknown): Record<string, number> {
   return metrics
 }
 
-/** The session as pi-autoresearch reads its log back: lines that are not JSON objects are passed over, as it passes them. */
+/** A config header sets the session's name and metric. One after runs begins the next segment, with no secondary metrics yet. */
+function applyHeader(log: SessionLog, entry: Entry, runsBefore: number): void {
+  if (typeof entry.name === 'string') log.name = entry.name.slice(0, 200)
+  if (typeof entry.metricName === 'string') log.metricName = entry.metricName.slice(0, 80)
+  if (typeof entry.metricUnit === 'string') log.metricUnit = entry.metricUnit.slice(0, 16)
+  log.direction = entry.bestDirection === 'higher' ? 'higher' : 'lower'
+  if (runsBefore > 0) {
+    log.segment += 1
+    log.secondary = []
+  }
+}
+
+/** A run line as pi-autoresearch reads it (`runFrom`), measured as the segment it was logged in measures. */
+function runOf(entry: Entry, log: SessionLog): LoggedRun {
+  const run: LoggedRun = {
+    commit: words(entry.commit, 40),
+    metric: typeof entry.metric === 'number' ? entry.metric : 0,
+    metrics: metricsOf(entry.metrics),
+    status: statusOf(entry.status),
+    description: words(entry.description, MOST_DESCRIPTION),
+    segment: log.segment,
+    confidence: typeof entry.confidence === 'number' ? entry.confidence : null,
+    metricName: log.metricName,
+    metricUnit: log.metricUnit,
+    direction: log.direction,
+  }
+  const timing = timingOf(entry.timing)
+  if (timing) run.timing = timing
+  return run
+}
+
+/** One line of the log as an object, or null for a line that is not one, as pi-autoresearch passes such lines over. */
+function entryOf(line: string): Entry | null {
+  try {
+    const entry: unknown = JSON.parse(line)
+    return isEntry(entry) ? entry : null
+  } catch {
+    return null
+  }
+}
+
+/** The session as pi-autoresearch reads its log back, keeping the newest `MOST_RUNS` runs. */
 export function parseLog(text: string): SessionLog {
   const log: SessionLog = { name: null, metricName: 'metric', metricUnit: '', direction: 'lower', segment: 0, runs: [], earlier: 0, secondary: [] }
-  let all = 0
   for (const line of text.split('\n')) {
-    if (!line) continue
-    let entry: unknown
-    try {
-      entry = JSON.parse(line)
-    } catch {
-      continue
-    }
-    if (!isEntry(entry)) continue
+    const entry = line ? entryOf(line) : null
+    if (!entry) continue
+
     if (entry.type === 'config') {
-      if (typeof entry.name === 'string') log.name = entry.name.slice(0, 200)
-      if (typeof entry.metricName === 'string') log.metricName = entry.metricName.slice(0, 80)
-      if (typeof entry.metricUnit === 'string') log.metricUnit = entry.metricUnit.slice(0, 16)
-      log.direction = entry.bestDirection === 'higher' ? 'higher' : 'lower'
-      // A header before any run sets the session up; one after runs begins the next segment.
-      if (all > 0) {
-        log.segment += 1
-        log.secondary = []
-      }
+      applyHeader(log, entry, log.runs.length)
       continue
     }
     if (typeof entry.run !== 'number') continue
-    all += 1
-    const run: LoggedRun = {
-      commit: words(entry.commit, 40),
-      metric: typeof entry.metric === 'number' ? entry.metric : 0,
-      metrics: metricsOf(entry.metrics),
-      status: statusOf(entry.status),
-      description: words(entry.description, MOST_DESCRIPTION),
-      segment: log.segment,
-      confidence: typeof entry.confidence === 'number' ? entry.confidence : null,
-      metricName: log.metricName,
-      metricUnit: log.metricUnit,
-      direction: log.direction,
-    }
-    const timing = timingOf(entry.timing)
-    if (timing) run.timing = timing
+
+    const run = runOf(entry, log)
     log.runs.push(run)
     for (const name of Object.keys(run.metrics)) {
       if (!log.secondary.some((metric) => metric.name === name)) log.secondary.push({ name, unit: unitOf(name) })
     }
   }
+
   if (log.runs.length > MOST_RUNS) {
     log.earlier = log.runs.length - MOST_RUNS
     log.runs = log.runs.slice(-MOST_RUNS)

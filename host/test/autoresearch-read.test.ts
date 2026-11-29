@@ -95,3 +95,20 @@ test("autoresearch.read reads the session in the hobkin's own folder and convers
   engine = { kind: 'claude' }
   assert.equal(await handlers['autoresearch.read']!({ id: 'a1b2c3d4' }), null)
 })
+
+test('a record still being written when the conversation is read is read whole once it is, even split inside a character', async (t) => {
+  const home = temporaryDirectory(t)
+  // A folder whose name holds a character of two bytes, so the record can be cut between them.
+  const project = join(home, 'sörting')
+  mkdirSync(join(project, '.auto'), { recursive: true })
+  writeFileSync(join(project, '.auto', 'prompt.md'), '# Faster sort\n')
+  const conversation = join(home, 'conversation.jsonl')
+  const record = Buffer.from(activation(project, false, true))
+  const cut = record.indexOf(Buffer.from('ö')) + 1
+
+  writeFileSync(conversation, record.subarray(0, cut))
+  assert.equal((await readAutoresearch(project, conversation, { home }))?.phase, 'on', 'half a record says nothing yet')
+
+  appendFileSync(conversation, record.subarray(cut))
+  assert.equal((await readAutoresearch(project, conversation, { home }))?.phase, 'paused')
+})
