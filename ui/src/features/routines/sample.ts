@@ -318,6 +318,62 @@ const SEEDS: Seed[] = [
     past: [null, null, useful('2 things due in the next 30 days.', 64, 0.08), quiet(31, 0.04), useful('3 things due in the next 30 days.', 70, 0.09), quiet(29, 0.04), useful('1 thing due in the next 30 days.', 58, 0.07), quiet(30, 0.04), useful('2 things due in the next 30 days.', 62, 0.08)],
   },
   {
+    id: 'annual-dates',
+    title: 'Annual dates',
+    cadence: 'annual',
+    at: '09:30',
+    events: [
+      {
+        id: 'renewal',
+        label: 'Insurance renewal',
+        date: '2026-11-20',
+        daysBefore: 7,
+        scheduledSince: '2026-01-01',
+      },
+      {
+        id: 'birthday',
+        label: 'Marta’s birthday',
+        date: '2026-12-04',
+        daysBefore: 2,
+        scheduledSince: '2026-01-01',
+      },
+    ],
+    effort: 'low',
+    cwd: '/Users/sample/notes/dates',
+    context: ['annual-dates.md'],
+    prompt:
+      'Check annual-dates.md for birthdays, renewals and deadlines coming up. Give each date and what I should do before it. Start with anything due in the next two weeks.',
+    memory: '# Important dates\n\n- Insurance renews on November 20; compare the quote before then.\n- Marta’s birthday is December 4. Send a card a few days early.\n- Do not add dates from email unless the user has confirmed them.\n',
+    report: 'Useful: Two dates are coming up.\n\n- **Nov 20:** Insurance renews. Compare the quote by Nov 13.\n- **Dec 4:** Marta’s birthday. Send a card by Dec 2.',
+    past: [],
+    byHand: [
+      {
+        hoursAgo: 3,
+        run: useful('Two dates are coming up.', 46, 0.05),
+      },
+      {
+        hoursAgo: 8,
+        run: quiet(31, 0.04),
+      },
+      {
+        hoursAgo: 26,
+        run: useful('The insurance renewal is two weeks away.', 49, 0.05),
+      },
+      {
+        hoursAgo: 32,
+        run: quiet(29, 0.04),
+      },
+      {
+        hoursAgo: 50,
+        run: useful('Marta’s birthday is next month.', 43, 0.05),
+      },
+      {
+        hoursAgo: 56,
+        run: quiet(28, 0.04),
+      },
+    ],
+  },
+  {
     id: 'launch-day',
     title: 'Launch day watch',
     cadence: 'once',
