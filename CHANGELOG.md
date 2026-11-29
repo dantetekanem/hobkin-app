@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.2.6 — 2026-11-28
+
+### Ludicrous mode
+
+- New, beside YOLO mode: a conductor plans the work with five planners, then runs teams of agents at once. Each team has a leader that checks only committed work, and workers land their changes by compare-and-swap.
+- Its page shows the path, two controls and a live map of every team. Stop ends every agent at once.
+- A used-up subscription waits for its reset instead of failing the run.
+- Ludicrous agents reach no MCP server unless the plan names one the project needs.
+
+### Fixes
+
+- A Stop during Pi's preflight no longer sends the message anyway.
+- Work no longer reads its own folder hand-back as the user moving the folder.
+- A session's wake is no longer lost when the parent turn fails, and a failed session comes back with its brief and tier.
+- Marking work done or declining it ends the work filed to describe its branch.
+- Chat says a Stop in plain words again, and Work's help fits one screen.
+- Routines and reminders due at the same time all start then.
+- Queued work is dropped once GitHub confirms its issue closed.
+- Each agent keeps its unsent draft when you switch conversations.
+- Agent transcripts no longer flash when you scroll.
+- Control+Enter forces a message into a Claude Code agent's turn.
+
+### Also
+
+- Bundled Pi is 1.6.0, which keeps the Codex prompt cache.
+- Claude in Chrome is on for Claude Code durable hobkins and sessions. Hobkin's own agents drive their canvas browser, never Chrome.
+- The main agent hears which folder each session and durable hobkin works in.
+- Pi cache misses show in chat.
+- Every test passes again.
