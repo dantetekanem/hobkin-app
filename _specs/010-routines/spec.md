@@ -42,6 +42,8 @@ The Routines screen shows every routine hobkin has, when each runs next, how its
 
 ## Proof
 
+Partial formal model for A4: [`RoutineSchedule.tla`](../tla/routines/RoutineSchedule.tla) and [`RoutineSchedule.cfg`](../tla/routines/RoutineSchedule.cfg). `Switch`, `Edit`, and `Reject` abstract the loader's accepted switch/time changes and refusal before writing. The two theorems check initialization and preservation of the valid schedule shape. This assumes an initially valid native definition, no concurrent external edits, and validation of concrete time values by the loader. It does not yet model A1–A3 or A5–A8, or the host refresh/dispatch boundary with [002-host](../002-host/spec.md). The one-second timing, timeline rendering and empty state still require separate empirical evidence.
+
 - A1. `host/test/routines.test.ts` › "lists routines with next run and state"
 - A2. `ui/test/routines-timeline.test.ts` › "places occurrences in the next seven days"
 - A3. `host/test/routines.test.ts` › "run now dispatches through hobkin"
