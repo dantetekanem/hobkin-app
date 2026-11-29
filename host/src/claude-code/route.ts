@@ -23,6 +23,11 @@ export interface ClaudeLaunch {
   settings: ClaudeCodeSettings
   title: string
   directions: string
+  /**
+   * Claude in Chrome, for the agents the user talks to: a durable hobkin and a job from `hobkin session`. Work runs and
+   * routines run with no one there to allow a browser task, so they start without it.
+   */
+  chrome?: boolean
   /** The environment Claude Code starts with, when hobkin gives the run's process something of its own. */
   env?: NodeJS.ProcessEnv
 }
@@ -182,6 +187,7 @@ export function routeHarness(route: HarnessRoute): Harness {
         claude,
         settings: durable,
         title: run?.title?.trim() || 'A hobkin',
+        chrome: true,
         ...withScheduling(
           {
             directions: typeof request.directions === 'string' ? request.directions : '',
@@ -224,6 +230,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       claude,
       settings: chosen,
       title: run?.title?.trim() || 'An agent',
+      ...(kind === 'sessions' ? { chrome: true } : {}),
       ...withScheduling({ directions: route.directions(purpose), ...runEnvironment(request) }, scheduling, { durable: false, commands }),
     })
   }

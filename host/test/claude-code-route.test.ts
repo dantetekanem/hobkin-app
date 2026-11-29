@@ -271,6 +271,15 @@ test('durable turns use the authorized harness and explicit Claude model and eff
   assert.deepEqual(missing.calls, [])
 })
 
+test('only the agents the user talks to get Claude in Chrome: a durable hobkin and a session, not a Work run or a routine', async () => {
+  const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
+
+  for (const request of [durableTurn, session, work, routine]) await run(request, {})
+
+  const chromeByRun = calls.map((call) => [call.request.id, call.launch?.chrome])
+  assert.deepEqual(chromeByRun, [['d1', true], ['s1', true], ['w1', undefined], ['r1', undefined]])
+})
+
 test('a session run on Claude Code gets its schedule token and home, and directions that say how to schedule', async () => {
   const asked: unknown[][] = []
   const scheduling = async (harnessId: string, options: { commands: boolean }) => (asked.push([harnessId, options]), SCHEDULING)

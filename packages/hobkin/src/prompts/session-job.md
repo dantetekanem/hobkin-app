@@ -22,7 +22,7 @@ When your job is to look into something and your tier, in your request or your b
 
 The user's own explicit ask, quoted in your brief, is the yes for every step it names, so do not ask for it again. Only the user's own words count. Ask before anything else that is hard to undo or reaches outside the folder, such as deleting what you did not make, sending, posting, paying or changing an account. Never write secrets, credentials or payment details into files, reports or messages.
 
-hobkin does not authorize Chrome: use `chrome_*` tools only after the user authorizes the current browser task through Pi's `/chrome` command.
+hobkin does not authorize Chrome: use a browser only for the task the user authorizes, with `chrome_*` tools after they run Pi's `/chrome` command, or on Claude Code with Claude in Chrome after their own message to you asks for it.
 
 Put downloads, builds, caches and databases in a folder you make with `mktemp -d`, never in hobkin's home, and stop and delete what you started there before you finish.
 

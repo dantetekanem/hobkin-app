@@ -74,6 +74,11 @@ export interface ClaudeRunSetup {
   title: string
   /** hobkin's directions for this run, added to Claude's own system prompt. */
   directions: string
+  /**
+   * Claude in Chrome for an agent the user talks to. In print mode Claude Code leaves it off, whatever its "Enabled by
+   * default" setting says, unless it starts with `--chrome`.
+   */
+  chrome?: boolean
   ask: Ask
   spawnProcess?: typeof spawn
   env?: NodeJS.ProcessEnv
@@ -153,7 +158,7 @@ function killAtExit(kill: () => void): () => void {
 /** The `--effort` level Claude Code runs at, or undefined for its own. */
 const levelOf = (effort: ClaudeCodeSettings['effort'], request: ClaudeHarnessRequest) => (effort === 'tier' ? EFFORTS.get(request.effort ?? '') : effort)
 
-function claudeArguments({ model, effort, permissions }: ClaudeCodeSettings, request: ClaudeHarnessRequest, sessionId: string, directions: string): string[] {
+function claudeArguments({ model, effort, permissions }: ClaudeCodeSettings, request: ClaudeHarnessRequest, sessionId: string, directions: string, chrome = false): string[] {
   const level = levelOf(effort, request)
   return [
     '-p',
@@ -168,6 +173,7 @@ function claudeArguments({ model, effort, permissions }: ClaudeCodeSettings, req
     ...(directions ? ['--append-system-prompt', directions] : []),
     ...(model === 'default' ? [] : ['--model', model]),
     ...(level ? ['--effort', level] : []),
+    ...(chrome ? ['--chrome'] : []),
   ]
 }
 
@@ -342,7 +348,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   const { CLAUDECODE: _code, CLAUDE_CODE_ENTRYPOINT: _entry, ...env } = setup.env ?? process.env
   let child: ChildProcess
   // A stand-in a test passes gets the command as given.
-  const args = claudeArguments(settings, request, sessionId, setup.directions)
+  const args = claudeArguments(settings, request, sessionId, setup.directions, setup.chrome)
   const started = setup.spawnProcess ? { command: setup.claude, args } : claudeCommand(setup.claude, args, { cwd: request.cwd, path: env.PATH })
   try {
     child = (setup.spawnProcess ?? spawn)(started.command, started.args, {

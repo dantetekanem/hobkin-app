@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "020-settings", "021-agent-rendering", "022-questions"],
-  "updated": "2026-11-27"
+  "updated": "2026-11-28"
 }
 ---
 # hobkin's other agents on Claude Code
@@ -18,6 +18,7 @@ hobkin's other agents, the Work runs, the jobs it delegates and its routines, ca
 
 - The harness is the installed `claude` CLI: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio`, with `--permission-mode`, `--session-id` (the run's id), `--append-system-prompt` (hobkin's directions for the run), `--model` unless the choice is the account's default, and `--effort`. The Agent SDK is not added: it bundles a second copy of Claude Code, and the CLI speaks the same protocol on its own (its help names the SDK host as the one that answers permission prompts).
 - Not `--bare`: bare mode skips the claude.ai sign-in, so it would need an API key. The user's own Claude Code setup (CLAUDE.md, skills, MCP servers, hooks) loads as in any `claude -p` run.
+- Claude in Chrome (2026-11-28; the user: "you are claude, you can use your chrome tools", "fix that in hobkin"): a durable hobkin and a job from `hobkin session` start with `--chrome`. In print mode Claude Code leaves Chrome off whatever its "Enabled by default" setting says, so without the flag they never had it. Work runs and routines start without it, since no one is there to allow a browser task. Their directions say a browser task needs the user's own message on Claude Code, as it needs Pi's `/chrome` on Pi.
 - Routing lives in the host. The host passes hobkin a `runHarness` that sends a run to Claude Code when the settings name its kind, and to hobkin's own Pi harness otherwise, rebuilt exactly as hobkin builds it. hobkin's runtime is unchanged.
 - Only runs that use tools route: Work's discover, look and do runs, jobs from `hobkin session`, and routines. Reflection, compatibility checks, the humanizer and migration repair stay on Pi. A run's kind comes from its record: Work by its purpose, a delegated job by its schedule id `session.*`, any other run with no purpose a routine.
 - Settings are the host's, in `<data root>/client/claude-code.json`. `claude-code.read` reports them with what the host found of Claude Code, and hobkin may call it. `claude-code.apply` is window-only (`outside`), because it spends the user's Claude subscription and sets what agents may do.
@@ -64,6 +65,7 @@ hobkin's other agents, the Work runs, the jobs it delegates and its routines, ca
 - A16. A tier's model list offers the Claude Code group only when the host reports tiers on Claude Code and found Claude Code, and with Claude Code missing it says so and offers nothing. Choosing a Claude model keeps the tier's Pi model, and choosing a Pi model takes Claude Code off. The lead's list never offers it. When the group appears with the list open, nothing above it moves. (2026-11-21)
 - A17. A tier on Claude Code reads "Claude Code · " and its model, with its level, in the Models tile and on its card, and its card offers Claude Code's levels, low to max. (2026-11-21)
 - A18. A message sent to interrupt stops Claude's turn under way and is what it takes next, and the run goes on taking messages until the turn that message starts ends. A message sent any other way stops nothing. Taking back what waits writes Claude nothing and gives nothing back. (2026-11-27)
+- A19. A durable hobkin and a delegated job on Claude Code start `claude -p` with `--chrome`, so Claude in Chrome's tools are there when its extension is connected, and a Work run or a routine starts without it. (2026-11-28)
 
 ## Proof
 
@@ -85,6 +87,7 @@ hobkin's other agents, the Work runs, the jobs it delegates and its routines, ca
 - A16. `shared/test/tiers-claude-code.test.ts` › "the Claude Code group is offered only when the host keeps tiers on it and found Claude Code" and › "choosing a Claude model keeps the tier's Pi model, and a Pi model takes Claude Code off"; check: read the list against Pi's groups (the group comes last, so nothing above it moves).
 - A17. `shared/test/tiers-claude-code.test.ts` › "a tier on Claude Code reads so, with Claude Code's levels"; check: read the Models tile's rows and the card.
 - A18. `host/test/claude-code-harness.test.ts` › "a message sent to interrupt stops the turn under way and is what Claude takes next, and the run goes on taking messages", › "a message sent any other way does not stop the turn, and the first result still ends the taking of messages", › "an interrupting message Claude never takes does not hold the run open for good" and › "taking back what waits writes nothing to Claude, which keeps its own queue, and gives nothing back". Two runs of the real Claude Code 2.1.332 with the harness's flags and no tools (2026-11-27): an interrupt and a message written while it answered ended that turn at once and the message was answered a second later, and with the input left open two messages sent after it were taken once its turn ended. Control+Enter in the live window on a Claude Code agent was not seen.
+- A19. `host/test/claude-code-route.test.ts` › "only the agents the user talks to get Claude in Chrome: a durable hobkin and a session, not a Work run or a routine"; `host/test/claude-code-harness.test.ts` › "a run given Claude in Chrome starts with --chrome, and a run without it never does". The real Claude Code 2.1.332 with the harness's flags, asked `mcp_status` before any message (2026-11-28): with `--chrome` its servers include `claude-in-chrome`, connected; without it there is none. A durable hobkin's turn on the restarted host was not seen yet.
 
 ## Steps
 
@@ -96,6 +99,7 @@ hobkin's other agents, the Work runs, the jobs it delegates and its routines, ca
 - [ ] S6 (A4, A6). One live run on the real Claude Code, with the user's go-ahead, since it spends their subscription.
 - [ ] S7 (A14, A15, A16, A17). Tiers on Claude Code: the host keeps them and routes by them, and the lightbox and the Models tile offer and show them (2026-11-21).
 - [x] S8 (A18). Control+Enter forces a message into a Claude Code agent's turn (2026-11-27).
+- [x] S9 (A19). Claude in Chrome for a durable hobkin and a delegated job on Claude Code (2026-11-28).
 
 ## Open questions
 

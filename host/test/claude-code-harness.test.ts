@@ -249,6 +249,25 @@ test("starts claude headless with the run's settings", async (t) => {
   assert.equal(named.first.session_id, session)
 })
 
+test('a run given Claude in Chrome starts with --chrome, and a run without it never does', async (t) => {
+  const argsOf = async (setup: Partial<ClaudeRunSetup>) => {
+    const run = launch(t, { setup })
+    await until(() => run.fake.written.length === 1, 'the prompt')
+    run.fake.exit(0)
+    await run.finished
+    return run.spawned[0]!.args
+  }
+
+  const withChrome = await argsOf({ chrome: true })
+  const unset = await argsOf({})
+  const turnedOff = await argsOf({ chrome: false })
+
+  assert.equal(withChrome.filter((arg) => arg === '--chrome').length, 1)
+  assert.deepEqual(withChrome.filter((arg) => arg !== '--chrome'), unset, 'the flag is all that changes')
+  assert.ok(!unset.includes('--chrome'))
+  assert.deepEqual(turnedOff, unset)
+})
+
 test('a message reaches Claude and its receipt follows', async (t) => {
   const run = launch(t)
   await until(() => run.send(), 'the run to take messages')
