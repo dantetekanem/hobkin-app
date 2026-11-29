@@ -53,9 +53,9 @@ export function Today({ upcoming, unavailable }: { upcoming: HomeModel['upcoming
         <Empty icon={<CalendarClock />}>{WAITING}</Empty>
       ) : (
         <>
-          <div role="group" aria-label="Today's runs" className="relative h-16">
+          <div role="group" aria-label="Today's runs" className="home-day-ruler relative h-16">
             <span aria-hidden="true" className="absolute inset-x-0 top-[30px] h-1 rounded-full bg-tone-1" />
-            <span aria-hidden="true" style={{ width: position(day.now) }} className="absolute left-0 top-[30px] h-1 rounded-full bg-border-strong/50" />
+            <span aria-hidden="true" style={{ width: position(day.now) }} className="absolute left-0 top-[30px] h-1 rounded-full bg-gradient-to-r from-border-strong/50 to-sun/60" />
             {day.marks.map((run, at) => (
               <button
                 key={`${run.at}:${at}`}

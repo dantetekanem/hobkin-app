@@ -21,6 +21,7 @@ export const SPAN: Record<WidgetSize, string> = {
   full: 'col-span-6',
   half: 'col-span-6 @min-[760px]:col-span-3',
   third: 'col-span-6 @min-[760px]:col-span-3 @min-[1000px]:col-span-2',
+  sixth: 'col-span-6 @min-[760px]:col-span-3 @min-[1000px]:col-span-1',
 }
 
 export interface ClockFace {

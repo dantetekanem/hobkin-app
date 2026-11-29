@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils.ts'
 import { timeOf, waited } from '../reports/time.ts'
 import { askAboutWidget, clockFace, computerRows, everyWords, uptimeWords, type MeterRow } from './board.ts'
 import { openTarget } from './navigate.ts'
+import { WeatherScene } from './WeatherScene.tsx'
 import { DOT, Empty, Section, TEXT, ToneDot } from './parts.tsx'
 
 /** How often this Mac is read while its widget is on screen. */
@@ -45,16 +46,32 @@ export function AskButton({ text, children = 'Ask hobkin' }: { text: string; chi
 
 /** A clock: the time in its zone, ticking, with its date and how far it is from this Mac's time. */
 export function Clock({ widget }: { widget: ClockWidget }) {
-  const face = clockFace(useNow(true, 1000), widget)
-  const aside = face.offset ? <span className={ASIDE}>{face.offset}</span> : null
+  const now = useNow(true, 1000)
+  const face = clockFace(now, widget)
+  const second = new Date(now).getSeconds()
+  const digits = (value: number) => String(value).padStart(2, '0')
+  const aside = face.offset ? <span className={ASIDE}>{face.offset}</span> : (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0 text-muted-foreground" fill="none">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeDasharray="1 4.236" />
+      <path className="home-second-hand" d="M12 5v8" stroke="var(--hb-sun-fg)" strokeWidth="2" strokeLinecap="round" style={{ transform: `rotate(${second * 6}deg)` }} />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+    </svg>
+  )
   return (
-    <Section title={face.place} aside={aside}>
-      <div className="flex min-w-0 flex-col gap-1.5">
-        <p className="flex items-baseline gap-1.5 font-heading tabular-nums">
-          <span className="text-[44px] leading-none font-light">{face.time}</span>
-          {face.period ? <span className="text-base text-muted-foreground">{face.period}</span> : null}
+    <Section title={face.place} aside={aside} className={cn('grid grid-rows-[1fr_auto_1fr] [&>header]:self-start', widget.size === 'sixth' && 'home-pocket-clock px-4')}>
+      <div className="contents">
+        <p className="relative flex items-center justify-self-center font-heading tabular-nums">
+          <span className={cn('font-bold leading-none tracking-tight', widget.size === 'sixth' ? 'text-[32px]' : 'text-[44px]')}>{face.time}</span>
+          <span className="absolute left-full ml-1.5 flex flex-col items-start gap-0.5 font-mono text-[10px] leading-none">
+            <span className="home-seconds" role="timer" aria-live="off" aria-label={`${second} seconds`}>
+              <span key={second} aria-hidden="true" className="home-seconds-reel">
+                <span>{digits((second + 59) % 60)}</span><span>{digits(second)}</span>
+              </span>
+            </span>
+            {face.period && <span className="text-muted-foreground">{face.period}</span>}
+          </span>
         </p>
-        <p className="text-[13px] text-muted-foreground">{face.date}</p>
+        <p className="self-end text-center text-[13px] text-muted-foreground">{face.date}</p>
       </div>
     </Section>
   )
@@ -196,8 +213,11 @@ function View({ body }: { body: WidgetBody }) {
     case 'stat':
       return (
         <div className="flex min-w-0 flex-col gap-1">
-          <p className={cn('truncate font-heading text-[40px] leading-none font-light tabular-nums', toneText(body.tone))}>{body.value}</p>
-          {body.label ? <p className="truncate text-sm font-medium">{body.label}</p> : null}
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <p className={cn('min-w-0 truncate font-heading text-[40px] leading-none font-light tabular-nums', toneText(body.tone))}>{body.value}</p>
+            {body.label ? <p className="max-w-full truncate rounded-full bg-tone-1 px-2 py-0.5 text-xs font-medium">{body.label}</p> : null}
+            {body.note === 'Open-Meteo' && body.label && <WeatherScene condition={body.label} />}
+          </div>
           {body.detail ? <p className="line-clamp-2 text-[13px] text-muted-foreground">{body.detail}</p> : null}
         </div>
       )
