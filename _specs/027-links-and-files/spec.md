@@ -58,6 +58,8 @@ A link clicked in the Mac window opens in the system's default browser. A local 
 
 ## Proof
 
+- [LinkRouting.tla](../tla/links/LinkRouting.tla) and [TLC configuration](../tla/links/LinkRouting.cfg): bounded routing model for A7 and A14, with the current PDF exception (plain PDF clicks in the connected Mac window route to Chrome, not the viewer). Assumes an already classified target and a snapshot of host availability. `Click` maps to `decideLink`; `Safe` checks the host and Mac dispatch boundary. The host (002-host) and chat (003-chat) share this boundary; joint preservation across actual host connection changes and rendering is not yet established. Other acceptance criteria, including visual checks A8–A10 and A12, remain outside this model.
+
 - A1. `host/test/open.test.ts` › "system.open opens only what the opener is handed, and refuses other addresses"
 - A2. `host/test/open.test.ts` › "the real opener runs open with the address as one argument and no shell"
 - A3. `host/test/open.test.ts` › "file.read gives the text of a regular file, with ~/ and symlinks resolved"
