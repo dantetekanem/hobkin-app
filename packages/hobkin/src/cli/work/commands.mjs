@@ -33,17 +33,15 @@ import { writeYoloReports, yoloStatus } from './yolo-report.mjs';
 import { openReadinessPulls, partSaid, partWords, RECORDED } from './yolo-parts.mjs';
 import { mainModels, readinessOf, recordReadiness, yoloOnProject } from './yolo.mjs';
 
-const HELP = `Usage: hobkin work [command] [--home folder]. With no command, the full status.
-Read, as JSON, with nothing running:
-  status                               on or off, pauses, tokens, limits, next
+const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
+  status (default)                     on or off, pauses, tokens, limits, next
   projects [--state state]             chosen, proposed, skipped or dropped
   running, queue                       agents at work; the plan and its waits
   items [project] [--state state]      state, grade, branch, PR, what is left
   ready [explicit], pr <project> <item>  what can land, and why not; a local PR
-  review [project item]                the last week; or request a review of that item
+  review [project item]                the last week; or request an item review
   search <text>                        by name, path, title, summary or error
-  attention, offers                    what is left for the user; what can land
-  watching, signals <project>          what landed; what a project can show
+  attention, offers, watching, signals <project>  user steps, offers and signals
   yolo [project]                       YOLO mode; what a project still needs
 Change, printing ok and message. Project: name, slug or path. Item: id start.
   start [folder] [--auto], stop       on, only picks run; off: agents finish
@@ -57,8 +55,8 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   retry, ask <project> <item> [note]    tries reset; ask runs your note first
   done, decline <project> <item>        close; or say no
   merge <project> <item> [commit]      explicit merge locally or on its host
-  publish <project> <item> [commit] [draft]  approved: open its PR; draft only if configured or requested
-  run-pr <project> <item> <commit>     worker: open the tested commit per project setting
+  publish <project> <item> [commit] [draft]  open its approved PR
+  run-pr <project> <item> <commit>     worker: publish the tested commit
   deploy <project>                     the user's ask: deploy what merged since
   trust <pattern> <on|off>             the user's switch for a pattern's offers
   trouble <project> <item> [severe] [why]  a merge went wrong: files the fix
@@ -66,7 +64,7 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   grade, max <project> <item> [P0..P3|auto]  its grade; max: ahead of critical
   level, priority <project> <value>    low..max: its worth; P0..P3: how often
   prs <project> <off|draft|published>  local PR, draft PR or published PR
-  auto, reviews, ship [on|off]         pick alone; legacy review setting (no effect); ship first
+  auto, reviews, ship [on|off]         auto-pick; reviews (unused); ship first
   agents <1-100>, tokens <number>      agents at once; the daily token limit
   allow [number|no], reset             a yes for today; forget all, while off
 Used by agents inside a run, with JSON on stdin:
