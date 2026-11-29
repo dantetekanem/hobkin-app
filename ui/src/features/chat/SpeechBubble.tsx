@@ -33,8 +33,8 @@ export function SpeechBubble({ bubble }: { bubble: Bubble | null }) {
           // It grows from its tail, which points at the face.
           style={{ transformOrigin: '0% 100%' }}
           className={cn(
-            'group/bubble absolute bottom-0 left-[96px] z-20 flex min-h-6 min-w-0 items-center rounded-full border border-border bg-card px-2.5 text-[12px] shadow-xs',
-            'pointer-events-none h-6 select-none', bubble.kind === 'doing' ? 'max-w-[calc(100%-var(--status-reserve,196px))]' : 'max-w-[calc(100%-96px)]',
+            'group/bubble absolute bottom-0 left-2 z-20 flex min-h-6 min-w-0 items-center rounded-full border border-border bg-card px-2.5 text-[12px] shadow-xs',
+            'pointer-events-none h-6 select-none', bubble.kind === 'doing' ? 'max-w-[calc(100%-var(--status-reserve,108px))]' : 'max-w-[calc(100%-8px)]',
           )}
         >
           <span aria-hidden="true" className="absolute bottom-[5px] -left-[4.5px] size-2 rotate-45 border-b border-l border-border bg-card" />

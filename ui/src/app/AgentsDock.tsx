@@ -136,7 +136,7 @@ export function AgentsDock() {
   }
 
   return (
-    <div className="select-none-chrome shrink-0 px-3 pb-2">
+    <div className="select-none-chrome shrink-0 px-4 pb-2">
       <div className="mx-auto max-w-[640px]">
         <AnimatePresence initial={false}>
           {helpers.length ? (
@@ -146,7 +146,7 @@ export function AgentsDock() {
               initial={holdStill({ opacity: 0, transform: 'translateY(34px) scale(0.5)' }, still)}
               animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: agentEntry(still) }, still)}
               exit={holdStill({ opacity: 0, transform: 'translateY(0px) scale(0.7)', transition: { duration: 0.18 } }, still)}
-              className="flex items-center gap-2.5 px-2 py-1.5"
+              className="-mx-2 flex items-center gap-2.5 px-2 py-1.5"
             >
               {drawsPet ? (
                 <span className="grid w-7 shrink-0 place-items-center">
@@ -173,7 +173,8 @@ export function AgentsDock() {
               data-agents-dock
               // Four rows tall, with room for the headers and the line between the groups. The fades at the edges say the
               // list goes on, instead of a row cut in half. A list that goes on nowhere has no fade to draw.
-              className="overflow-x-hidden overflow-y-auto rounded-2xl outline-none [scrollbar-width:none]"
+              // A row's own padding hangs past the conversation's edges, so its face and its model stand on them.
+              className="-mx-2 overflow-x-hidden overflow-y-auto rounded-2xl outline-none [scrollbar-width:none]"
               style={{
                 maxHeight: dockHeight(shape),
                 maskImage:

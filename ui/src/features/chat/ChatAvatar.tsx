@@ -21,6 +21,16 @@ export interface ChatAvatarProps {
 const SIZE = 104
 /** The pet's feet end at y 197.5 of a view box that ends at 228. The art's empty edge below them hangs past the row, so the feet sit on the input's bottom line. */
 const BASE_INSET = ((228 - PET_FOOT_Y) / 256) * SIZE
+/** The pet's body is 34 to 166 across, in a view box from -28 to 228. The art's empty sides hang past its column, so the body stands on the conversation's left edge and the input begins close beside it. */
+const SIDE_INSET = ((34 + 28) / 256) * SIZE
+/** The room kept between the body and the input, with the columns' own gap: enough for a waving hand. */
+const BESIDE = 6
+/** How far the art's empty edges hang past the face's place beside the input. */
+const OVERHANG = {
+  marginBottom: -BASE_INSET,
+  marginLeft: -SIDE_INSET,
+  marginRight: BESIDE - SIDE_INSET,
+} as const
 
 /** hobkin's face beside the input. Its mood is hobkin's, with the user's pokes layered over it, as in the terminal app. */
 export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
@@ -68,7 +78,7 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   return (
     // Out of the keyboard's way: poking the face is play, and typing wakes it.
     // `data-hob-home` marks where hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
-    <button type="button" aria-label="hobkin" data-hob-home tabIndex={-1} className="shrink-0 cursor-default rounded-full outline-offset-2" style={{ marginBottom: -BASE_INSET }} {...handlers}>
+    <button type="button" aria-label="hobkin" data-hob-home tabIndex={-1} className="col-start-1 row-start-1 row-span-3 cursor-default self-end rounded-full outline-offset-2" style={OVERHANG} {...handlers}>
       <Hob mood={mood} size={SIZE} followWithin={followWithin} />
     </button>
   )

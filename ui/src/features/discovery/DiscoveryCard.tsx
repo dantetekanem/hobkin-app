@@ -111,7 +111,7 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
   if (!available || !card) return null
   const caption = card.dream ? 'Tip · From a dream' : 'Tip'
   const Icon = card.dream ? Moon : Compass
-  return <aside key={card.lesson} data-arrives={still || stillCard.current === card ? undefined : true} aria-label={caption} className="composer-tip mb-1 ms-[112px]">
+  return <aside key={card.lesson} data-arrives={still || stillCard.current === card ? undefined : true} aria-label={caption} className="composer-tip mb-1">
     <div title="Find this guidance again in ⌘K search" className="mb-1.5 flex items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground"><Icon size={15} aria-hidden="true" />{caption}</div>
     <div className="relative w-fit max-w-full rounded-lg border border-[color-mix(in_oklab,var(--hb-accent)_30%,var(--hb-border))] bg-[color-mix(in_oklab,var(--hb-accent)_8%,var(--hb-surface))] px-4 py-2.5 text-[15px] leading-6 text-foreground">
       <svg aria-hidden="true" focusable="false" className="tip-perimeter pointer-events-none absolute inset-0 h-full w-full overflow-visible" fill="none" stroke="var(--hb-accent)" strokeLinecap="round" style={{ animationDuration: `${READ_MS}ms` }}>

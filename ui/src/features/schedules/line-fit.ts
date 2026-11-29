@@ -20,13 +20,13 @@ export const COMPACT_WIDTH = 96
 export const COUNT_WIDTH = 40
 export const DOT_WIDTH = 28
 
-/** Where the bubble starts, at the face's right, and the gap between the bubble, the working line and the line. */
-const FACE = 96
+/** Where the bubble starts, just inside the row's left edge, and the gap between the bubble, the working line and the line. */
+const BUBBLE_START = 8
 const GAP = 8
 /** The bubble's least room before the line gives way to it: about "writing…". */
 const BUBBLE_LEAST = 72
-/** The room the bubble leaves at its right on a row with no schedules (`SpeechBubble.tsx`): the face and 100px more. */
-const PLAIN_RESERVE = 196
+/** The room the bubble leaves at its right on a row with no schedules (`SpeechBubble.tsx`): where it starts and 100px more. */
+const PLAIN_RESERVE = 108
 
 /** The pill around its words: its padding, the dot and the gap after it, and the arrow at its end with its gap. */
 const PADDING = 16
@@ -65,11 +65,11 @@ export interface TurnRow {
  */
 export function turnRoom({ row, natural, least, bubble, givesWay, count }: TurnRow): { line: number; reserve: number } {
   const bubbleWithoutSchedules = Math.min(bubble, row - PLAIN_RESERVE)
-  const kept = givesWay ? Math.max(least, Math.min(natural, row - FACE - GAP - bubbleWithoutSchedules)) : natural
-  // The line's margin, the face, the gap before the working line and the working line itself.
-  const forLineAndBubble = row - GAP - FACE - GAP - kept
+  const kept = givesWay ? Math.max(least, Math.min(natural, row - BUBBLE_START - GAP - bubbleWithoutSchedules)) : natural
+  // The line's margin, where the bubble starts, the gap before the working line and the working line itself.
+  const forLineAndBubble = row - GAP - BUBBLE_START - GAP - kept
   const forLine = forLineAndBubble - Math.min(bubble, BUBBLE_LEAST)
-  return { line: widestForm(forLine, quietRoom(row), count), reserve: FACE + GAP + kept }
+  return { line: widestForm(forLine, quietRoom(row), count), reserve: BUBBLE_START + GAP + kept }
 }
 
 function widestForm(room: number, whole: number, count: number): number {
