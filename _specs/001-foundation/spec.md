@@ -71,6 +71,11 @@ The app opens in a Mac window and in a browser tab and shows its full frame on s
 - A15. check: `rg -n "1040" ui/src` finds the number only in `tokens.css` and in sample data; the built style sheet holds `--page-width` and the three rules that read it (2026-11-23). Not seen in a window.
 - A16. `ui/test/screen-boundary.test.ts` › "a screen that fails once on what was mounted is drawn afresh by itself, and never shows a failure" and › "a screen that fails again at once says what went wrong and where, and Try again draws it once it can"; `ui/test/screen-recovery.test.ts` › "a screen that fails to draw is drawn afresh by itself, and only one that fails again at once shows what went wrong" and › "the failure names the parts it came through, innermost first, in this window and in a browser"
 
+### Formal evidence (partial)
+
+- A16: [ScreenRecovery.tla](../tla/foundation/ScreenRecovery.tla) and [ScreenRecovery.cfg](../tla/foundation/ScreenRecovery.cfg) model first failure, repeated failure, expiry and reset. `InitSafe`, `StepSafe`, `FreshDraw` and `RepeatedDraw` cover error visibility, assuming ordinary render failures and monotone time. Module loading errors, actual remounts and failure details require separate implementation evidence.
+- A5 contrast is empirical; the contrast script checks declared pairs, not rendered combinations. A1, A2, A6–A10, A12–A15 and theme persistence in A5 still require implementation or rendered evidence. Shared boundaries with host (002), work (011) and keyboard (019) remain to be modeled jointly.
+
 ## Steps
 
 - [ ] S1 (A1). Scaffold the package: pnpm, TypeScript, Vite, React, Tailwind, shadcn, fonts, scripts.
