@@ -34,7 +34,7 @@ import {
   type EngineChoice,
   type EngineOffer,
 } from './rules.ts'
-import { openingFocus, startTakesKeyboard } from './sheet-keyboard.ts'
+import { openingFocus, startTakesKeyboard, tierOnTab } from './sheet-keyboard.ts'
 import { useNewHobkin, type SheetPrompt } from './store.ts'
 
 /** A hue for the durable hobkin the explanation shows. Any other than hobkin's own yellow. */
@@ -46,7 +46,7 @@ const WORKER_HUE = 200
  * and what it runs on, the last ones chosen at first, with the keyboard on Start, so Command+N and Enter start one. Start
  * runs `hobkin.start` and opens the new hobkin's page with the keyboard in its talk box, where its first message goes. From
  * the full prompt editor (Shift+Control+Enter) the sheet carries the prompt, and Start sends it as that first message. It
- * is a dialog, so it owns the keys while it is open, and Tab walks its fields as in any dialog.
+ * takes Tab and Shift+Tab on Start to cycle tiers without launching one.
  */
 export function NewHobkin() {
   const open = useNewHobkin((state) => state.open)
@@ -89,7 +89,7 @@ export function NewHobkin() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
           ref={popup}
-          initialFocus={() => openingFocus(first.current, popup.current)}
+          initialFocus={() => openingFocus(first.current, popup.current?.querySelector('form') ?? popup.current)}
           finalFocus={() => started.current === null}
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(640px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] bg-background shadow-float outline-none',
@@ -251,6 +251,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && args !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const form = useRef<HTMLFormElement | null>(null)
+  const folder = useRef<HTMLButtonElement | null>(null)
   // Start is disabled until the model settings are read, so the sheet opened with the keyboard on itself
   // (`sheet-keyboard.ts`): once Start can be pressed it takes it, unless the user moved it to a field.
   useEffect(() => {
@@ -282,16 +283,30 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   return (
     <form
       ref={form}
+      tabIndex={-1}
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault()
         void start()
       }}
       onKeyDown={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return
+        if (event.target === first.current || event.target === form.current) {
+          const tier = tierOnTab(event, choice.kind === 'tier' ? choice.tier : null)
+          if (tier) {
+            event.preventDefault()
+            setChosen({ kind: 'tier', tier })
+            return
+          }
+          if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault()
+            folder.current?.focus()
+            return
+          }
+        }
         // Enter starts it from anywhere in the form, the choices of what it runs on included. A control with an Enter of its
         // own keeps it: a button does what it says, a select opens or chooses, and Start submits the form itself.
-        if (event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-        if (event.nativeEvent.isComposing) return
+        if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
         // Enter on a Claude radio may select it, but only the named Start action approves the unattended launch.
         if (engine?.kind === 'claude') return
         if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), [role="combobox"], [role="listbox"], [role="option"]')) return
@@ -317,7 +332,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         {prompt ? <FirstMessage text={prompt.text} images={prompt.images} /> : null}
         <Field label="Folder">
           <Select items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
-            <SelectTrigger aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
+            <SelectTrigger ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -349,7 +364,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         <p role={problem ? 'alert' : undefined} className={cn('min-w-0 flex-1 text-[12px] leading-snug', problem || !connected ? 'text-bad-fg' : 'text-muted-foreground')}>
           {status ?? (
             <span className="flex items-center gap-1.5">
-              <Kbd>↵</Kbd> starts it
+              <Kbd>Tab</Kbd> tier <Kbd>↑</Kbd> folder <Kbd>↵</Kbd> start
             </span>
           )}
         </p>
