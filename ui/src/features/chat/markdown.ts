@@ -37,7 +37,8 @@ const BLOCKS = {
 } as const satisfies Partial<Record<Tag, string>>
 
 const TABLE_WRAP = 'mb-3 overflow-x-auto last:mb-0'
-const TABLE = 'w-full border-collapse text-[14px]'
+// A reply's words set their numbers as text (`MessageList.tsx`). A table's still line up.
+const TABLE = 'w-full border-collapse text-[14px] tabular-nums'
 
 /** Whether `freshSpans` found an element on screen before. Drawn again, it starts where it is and does not arrive again. */
 const wasShown = (node: unknown): boolean =>

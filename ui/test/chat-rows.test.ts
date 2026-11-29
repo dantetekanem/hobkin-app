@@ -22,7 +22,7 @@ mock.method(HostConnection.prototype, 'command', async () => { throw new Error('
 const { hostStore } = await import('../src/lib/host/client.ts')
 const { useHost } = await import('../src/lib/host/index.ts')
 const { buildConversation } = await import('../src/features/chat/conversation.ts')
-const { arrangementOf, arrivalsOf, drawnOf } = await import('../src/features/chat/chat-rows.ts')
+const { arrangementOf, arrivalsOf, copyOf, drawnOf } = await import('../src/features/chat/chat-rows.ts')
 after(() => {
   mock.restoreAll()
   mock.timers.reset()
@@ -86,6 +86,25 @@ test('a token draws the writing row only', async () => {
   }
   assert.deepEqual([...draws], [['live:0', 9]])
   await mounted.unmount()
+})
+
+test('a reply offers its own words to copy, and no other row does', () => {
+  const entries = buildConversation({ messages: stored, outbox, now: NOW, timeZone: 'UTC' }).flatMap((day) => day.entries)
+  const isReply = (entry: Entry) => entry.kind === 'message' && entry.role === 'assistant'
+  const reply = entries.find(isReply)
+  const otherRows = entries.filter((entry) => !isReply(entry))
+  assert.ok(reply, 'the conversation holds a reply')
+
+  // The Markdown as hobkin wrote it, so it pastes with its emphasis.
+  assert.equal(copyOf(reply), 'Message 1 with **some** words')
+
+  // The user's own messages, the folded notice and the message waiting to be stored.
+  for (const row of otherRows) {
+    assert.equal(copyOf(row), null, `${row.kind} ${row.key}`)
+  }
+
+  const wordless = { ...reply, text: ' \n' }
+  assert.equal(copyOf(wordless), null)
 })
 
 /** Text that changes from outside React, as a host message changes a step's words. */

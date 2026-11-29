@@ -13,7 +13,7 @@ import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, choi
 import { useAgent, type RunningAgent } from './running-agents.ts'
 
 /** The pill's one width, whatever tier or model it names, so nothing in the row moves when either changes. */
-const PILL = 'w-[84px] shrink-0 truncate rounded-full border border-border px-1.5 text-center text-[10px] leading-4 font-medium text-muted-foreground'
+const PILL = 'w-[84px] shrink-0 truncate rounded-full border border-border-strong/50 px-1.5 text-center text-[11px] leading-[18px] font-medium text-muted-foreground'
 
 const runIn = (state: HostState, runId: string | null) => (runId === null ? undefined : state.snapshot.runs?.find((run) => run.id === runId))
 
@@ -62,15 +62,17 @@ export const AgentModelPill = memo(function AgentModelPill({ agent }: { agent: R
   const custom = engine?.kind === 'pi' && engine.tier === null
   const words = runs.tier ? tierWords(runs.tier) : custom ? 'Custom' : (modelWords(runs.current.model, named) ?? 'model')
   const full = runs.tier ? `${tierWords(runs.tier)}: ${fullName(runs.current)}` : fullName(runs.current)
+  // The pill names a tier by its word alone, High. Its hover and its choice say it is a tier.
+  const shown = runs.tier ? TIER_INFO[runs.tier].label : words
   const offer = changeTarget(agent)
   if ('why' in offer) {
     return (
       <span className={PILL} title={`${full}. ${offer.why}`}>
-        {words}
+        {shown}
       </span>
     )
   }
-  return <ModelChoicePopover agent={agent} target={offer.target} runs={runs} models={models} words={words} full={full} />
+  return <ModelChoicePopover agent={agent} target={offer.target} runs={runs} models={models} words={words} shown={shown} full={full} />
 })
 
 /** The pill's hover: the whole `provider/id`, and its level when known. */
@@ -84,7 +86,10 @@ interface ModelChoicePopoverProps {
   target: ChangeTarget
   runs: AgentRuns
   models: readonly ModelChoice[]
+  /** What it runs on, for a screen reader: "High tier". */
   words: string
+  /** What the pill shows: "High". */
+  shown: string
   full: string
 }
 
@@ -113,7 +118,7 @@ function useModelChange(target: ChangeTarget, { current, tiers }: AgentRuns) {
   }
 }
 
-function ModelChoicePopover({ agent, target, runs, models, words, full }: ModelChoicePopoverProps) {
+function ModelChoicePopover({ agent, target, runs, models, words, shown, full }: ModelChoicePopoverProps) {
   const [open, setOpen] = useState(false)
   const { clear, ...choice } = useModelChange(target, runs)
   // Where the keyboard was before the choice opened: it goes back there, not to the pill, which is out of Tab's way.
@@ -138,7 +143,7 @@ function ModelChoicePopover({ agent, target, runs, models, words, full }: ModelC
         onClick={(event) => event.stopPropagation()}
         className={cn(PILL, 'transition-colors duration-[160ms] ease-[ease] hover:border-border-strong hover:text-foreground data-[popup-open]:border-border-strong data-[popup-open]:text-foreground')}
       >
-        {words}
+        {shown}
       </PopoverTrigger>
       <PopoverContent
         side="top"

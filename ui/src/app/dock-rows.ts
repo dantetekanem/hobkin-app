@@ -54,6 +54,22 @@ export function viewHeight(shape: DockShape): number {
   return Math.min(listHeight(shape), dockHeight(shape))
 }
 
+/** A list scrolled to within this many pixels of an end is at that end. */
+const AT_END = 2
+
+/**
+ * Whether the list goes on above and below what is in view, which is where its edges fade. From the list's own sizes,
+ * never the page's: a row still arriving or leaving is drawn past the list's end for a moment, and is not more list.
+ */
+export function moreOf(shape: DockShape, scrollTop: number): { above: boolean; below: boolean } {
+  const viewEnd = scrollTop + viewHeight(shape)
+
+  return {
+    above: scrollTop > AT_END,
+    below: viewEnd < listHeight(shape) - AT_END,
+  }
+}
+
 /** The scroll that puts row `index` in the middle of the view, within the list's ends. */
 export function centeredOn(shape: DockShape, index: number): number {
   const view = viewHeight(shape)

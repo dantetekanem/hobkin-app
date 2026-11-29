@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { centeredOn, followedAgent, MOST_ROWS, ROW, rowsInView, rowTop, stepped, viewHeight, type DockShape } from '../src/app/dock-rows.ts'
+import { centeredOn, followedAgent, moreOf, MOST_ROWS, ROW, rowsInView, rowTop, stepped, viewHeight, type DockShape } from '../src/app/dock-rows.ts'
 
 /** The dock's list as the user walks it: what Up and Down select, where the list scrolls, and which rows it mounts. */
 function walk(shape: DockShape) {
@@ -50,6 +50,20 @@ test('100 agents mount six rows and the keys walk all of them', () => {
   }
   // A short list mounts every row.
   assert.deepEqual(rowsInView({ durable: 1, others: 2, row: ROW }, 0, null), [0, 1, 2])
+})
+
+test("the fades at the list's edges follow its own sizes and how far it is scrolled", () => {
+  const twoAgents: DockShape = { durable: 2, others: 0, row: ROW }
+  const twelveAgents: DockShape = { durable: 2, others: 10, row: ROW }
+  const inTheMiddle = centeredOn(twelveAgents, 6)
+  const atTheEnd = centeredOn(twelveAgents, 11)
+
+  // Two agents fit, so the list goes on nowhere, wherever a row still arriving or leaving is drawn.
+  assert.deepEqual(moreOf(twoAgents, 0), { above: false, below: false })
+
+  assert.deepEqual(moreOf(twelveAgents, 0), { above: false, below: true })
+  assert.deepEqual(moreOf(twelveAgents, inTheMiddle), { above: true, below: true })
+  assert.deepEqual(moreOf(twelveAgents, atTheEnd), { above: true, below: false })
 })
 
 test('an agent opened before the list has it is followed once the list has it, and only then', () => {

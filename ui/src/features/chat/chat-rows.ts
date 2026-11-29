@@ -31,6 +31,15 @@ function saying(entry: Entry): string {
   }
 }
 
+/** What a row's Copy puts on the clipboard: a reply's words as hobkin wrote them. No other row offers one. */
+export function copyOf(entry: Entry): string | null {
+  const isReply = entry.kind === 'message' && entry.role === 'assistant'
+  if (!isReply) return null
+
+  const hasWords = entry.text.trim().length > 0
+  return hasWords ? entry.text : null
+}
+
 /** A reply still held live: being written, or finished and waiting for hobkin to store it. Its blocks do the moving. */
 export const isLive = (entry: Entry) => entry.key.startsWith('live:')
 

@@ -1,14 +1,20 @@
 import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
-import { motion } from 'motion/react'
 import { Mark } from '@/components/Mark.tsx'
+import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
-import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useConnection } from '@/lib/host/index.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
 import { Spotlight } from './Spotlight.tsx'
 import { originOf, toggleTheme, useTheme } from './theme.ts'
 import { useView } from './view-store.ts'
+
+/** The strip's four round buttons: one size, one hover and one press. One that is on stays lit. */
+const round = (on = false) =>
+  cn(
+    'no-drag grid size-8 place-items-center rounded-full outline-offset-0 transition-[transform,background-color,color] duration-[140ms] ease-out hover:bg-surface-2 hover:text-foreground active:scale-[0.97]',
+    on ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
+  )
 
 /**
  * The strip above the chat. The window is dragged by it. It holds the wordmark, the button that veils the chat
@@ -57,38 +63,34 @@ export function ChatHeader() {
               onClick={toggleMind}
               aria-label="Hobkin's mind"
               aria-pressed={mindOpen}
-              className={cn(
-                'no-drag grid size-8 place-items-center rounded-full outline-offset-0 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2 hover:text-foreground',
-                mindOpen ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
-              )}
+              className={round(mindOpen)}
             />
           }
         >
           <Brain className="size-4" aria-hidden="true" />
         </TooltipTrigger>
-        <TooltipContent>Hobkin's mind ⌘J</TooltipContent>
+        <TooltipContent>
+          Hobkin's mind <Kbd>⌘J</Kbd>
+        </TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger
           render={
             <button
               type="button"
-              aria-pressed={historyOpen}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => (historyOpen ? closeVeil() : openVeil('history'))}
-              className={cn(
-                'no-drag relative flex h-8 items-center gap-1.5 rounded-full px-3 font-heading text-[13px] font-medium tracking-[-0.01em] outline-offset-0',
-                'transition-colors duration-[160ms] ease-[ease]',
-                historyOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-              )}
+              aria-label="History"
+              aria-pressed={historyOpen}
+              className={round(historyOpen)}
             />
           }
         >
-          {historyOpen ? <motion.span layoutId="chat-veil-button" className="absolute inset-0 rounded-full bg-surface-2" transition={spring.pill} /> : null}
-          <History className="relative size-3.5" aria-hidden="true" />
-          <span className="relative">History</span>
+          <History className="size-4" aria-hidden="true" />
         </TooltipTrigger>
-        <TooltipContent>⌘Y</TooltipContent>
+        <TooltipContent>
+          History <Kbd>⌘Y</Kbd>
+        </TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger
@@ -99,16 +101,15 @@ export function ChatHeader() {
               onClick={toggleSettings}
               aria-label="Settings"
               aria-pressed={settingsOpen}
-              className={cn(
-                'no-drag grid size-8 place-items-center rounded-full outline-offset-0 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2 hover:text-foreground',
-                settingsOpen ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
-              )}
+              className={round(settingsOpen)}
             />
           }
         >
           <Settings2 className="size-4" aria-hidden="true" />
         </TooltipTrigger>
-        <TooltipContent>Settings ⌘,</TooltipContent>
+        <TooltipContent>
+          Settings <Kbd>⌘,</Kbd>
+        </TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger
@@ -118,7 +119,7 @@ export function ChatHeader() {
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => toggleTheme(originOf(event.currentTarget))}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="no-drag grid size-8 place-items-center rounded-full text-muted-foreground outline-offset-0 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2 hover:text-foreground"
+              className={round()}
             />
           }
         >

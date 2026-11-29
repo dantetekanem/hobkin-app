@@ -23,9 +23,20 @@ export interface SendButtonProps {
   className?: string
 }
 
+/**
+ * How the button looks: Stop while a turn runs, Send in the accent once there is something to send, and a quiet tone
+ * until then, so the accent arriving says a message is ready.
+ */
+const LOOK = {
+  stop: 'border-border-strong bg-transparent text-foreground hover:bg-surface-2 disabled:opacity-40',
+  ready: 'border-transparent bg-primary text-primary-foreground',
+  empty: 'border-transparent bg-surface-2 text-muted-foreground',
+} as const
+
 /** Send, and Stop while a turn runs, in the same place and size, so nothing moves when it swaps. Its hover lists the keys for each. */
 export function SendButton({ turnRunning, canSend, stopping, onStop, sendLabel = 'Send', stopLabel = 'Stop hobkin', className }: SendButtonProps) {
   const icon = 'col-start-1 row-start-1 transition-[opacity,transform] duration-[140ms] ease-out'
+  const look = turnRunning ? 'stop' : canSend ? 'ready' : 'empty'
   return (
     <Tooltip>
       <TooltipTrigger
@@ -36,8 +47,8 @@ export function SendButton({ turnRunning, canSend, stopping, onStop, sendLabel =
             disabled={turnRunning ? stopping : !canSend}
             aria-label={turnRunning ? stopLabel : sendLabel}
             className={cn(
-              'grid size-8 shrink-0 place-items-center rounded-full border outline-offset-2 transition-[transform,opacity,background-color,border-color,color] duration-[140ms] ease-out active:scale-[0.97] disabled:opacity-40',
-              turnRunning ? 'border-border-strong bg-transparent text-foreground hover:bg-surface-2' : 'border-transparent bg-primary text-primary-foreground',
+              'grid size-8 shrink-0 place-items-center rounded-full border outline-offset-2 transition-[transform,opacity,background-color,border-color,color] duration-[140ms] ease-out active:scale-[0.97]',
+              LOOK[look],
               className,
             )}
           />

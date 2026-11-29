@@ -10,6 +10,9 @@ import { createElement, isValidElement, useEffect, useState, type ComponentProps
 /** How long the button says it copied. */
 const COPIED_MS = 1600
 
+const COPY_BUTTON =
+  'grid size-6 place-items-center rounded-full text-muted-foreground outline-offset-1 transition-[transform,background-color,color,opacity] duration-[140ms] ease-out hover:bg-surface-2 hover:text-foreground active:scale-[0.97]'
+
 /** The text under a node, through the spans that mark what just arrived in a reply being written. */
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -24,8 +27,11 @@ export function fenceOf(child: ReactNode): { copy: boolean; text: string } {
   return { copy: /(^|\s)language-copy(\s|$)/.test(className), text: textOf(children).replace(/\n$/, '') }
 }
 
-/** The button: its icon swaps and its size stays. It copies the text as it is when pressed, so a block still arriving copies what has come. */
-function CopyButton({ text }: { text: string }): ReactElement {
+/**
+ * The button: its icon swaps and its size stays. It copies the text as it is when pressed, so a block still arriving
+ * copies what has come. A reply's own button takes classes for where it sits and when it shows.
+ */
+export function CopyButton({ text, className }: { text: string; className?: string }): ReactElement {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -40,8 +46,7 @@ function CopyButton({ text }: { text: string }): ReactElement {
       'aria-label': copied ? 'Copied' : 'Copy',
       title: copied ? 'Copied' : 'Copy',
       onClick: () => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}),
-      className:
-        'grid size-6 place-items-center rounded-full text-muted-foreground outline-offset-1 transition-[transform,background-color,color] duration-[140ms] ease-out hover:bg-surface-2 hover:text-foreground active:scale-[0.97]',
+      className: className ? `${COPY_BUTTON} ${className}` : COPY_BUTTON,
     },
     createElement(copied ? Check : Copy, { className: 'size-3.5', 'aria-hidden': true }),
   )

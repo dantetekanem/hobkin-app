@@ -12,9 +12,10 @@ import { useHost } from '@/lib/host/index.ts'
 import { isLive as hobkinLive } from '@/lib/host/state.ts'
 import { spring, stagger, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { arrangementOf, arrivalsOf, drawnOf, isLive, type Drawn } from './chat-rows.ts'
+import { arrangementOf, arrivalsOf, copyOf, drawnOf, isLive, type Drawn } from './chat-rows.ts'
 import { useChat } from './chat-store.ts'
 import type { DayGroup, Entry, MessageEntry, NoticeEntry } from './conversation.ts'
+import { CopyButton } from './CopyBlock.ts'
 import type { Digest, DigestLine } from './digest.ts'
 import { heldBy, type Holder } from './doing.ts'
 import { MessageText, risen, StreamingMarkdown, sunk } from './markdown.ts'
@@ -26,7 +27,7 @@ import type { PinnedScroll } from './use-pinned-scroll.ts'
 import { useFirstWordShown } from './use-first-word.ts'
 import { StoredImages } from './StoredImages.tsx'
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
 // What is above a new message glides up to make room. No bounce: it is the new message that lands.
 const makeRoom = { layout: spring.sheet }
@@ -76,7 +77,8 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
         onScroll={scroll.onScroll}
         role="log"
         aria-label="Messages"
-        className="scroll-quiet h-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-3"
+        // What scrolls up under the header fades over the padding at the top, so no line is cut flat.
+        className="scroll-quiet h-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 [mask-image:linear-gradient(to_bottom,transparent,black_16px)]"
       >
         <ol ref={scroll.content} className="mx-auto flex max-w-[640px] flex-col gap-5 pb-4">
           {label ? (
@@ -151,7 +153,7 @@ const Row = memo(function Row({ entry, order, arrangement }: { entry: Entry; ord
         transition={{ transform: { ...spring.rise, delay }, opacity: { ...tween.enter, delay } }}
         // A message grows from the side it was said on.
         style={{ transformOrigin: mine ? '100% 100%' : '0% 100%' }}
-        className={cn('flex min-w-0', entry.kind !== 'notice' ? 'flex-col gap-1' : 'items-baseline gap-2', mine && 'items-end')}
+        className={cn('group/row flex min-w-0', entry.kind !== 'notice' ? 'flex-col gap-1' : 'items-baseline gap-2', mine && 'items-end')}
       >
         {entry.kind === 'shell' ? (
           <ShellTranscript message={{ role: 'bashExecution', ...entry }} at={entry.at} />
@@ -209,16 +211,21 @@ function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
   // A message hobkin has not taken yet says what it waits behind, if anything. A message already taken never looks.
   const sentAt = queued ? entry.at : null
   const held = useHost((state) => (sentAt === null ? null : heldBy(state.snapshot, sentAt)))
+  const copy = copyOf(entry)
   return (
     <>
-      <div className="flex items-baseline gap-2">
-        <span className="eyebrow">{AUTHOR[entry.role]}</span>
+      {/* The side a message is on says whose it is, so only an extension's note wears its name. The row keeps the
+          height of its one line before the time is known, so a reply does not move when it is stored. */}
+      <div className="flex min-h-[1.5em] items-center gap-2 text-[11px]">
+        <span className={entry.role === 'note' ? 'eyebrow' : 'sr-only'}>{AUTHOR[entry.role]}</span>
         {queued ? <span className="eyebrow rounded-full bg-surface-2 px-1.5 py-px text-foreground">{held ? 'Waiting' : 'Sending'}</span> : null}
         {entry.at === null ? null : (
           <time dateTime={new Date(entry.at).toISOString()} className="text-[11px] text-muted-foreground tabular-nums">
             {clock.format(entry.at)}
           </time>
         )}
+        {/* Shown while the pointer is on the reply or the keyboard is on the button, and no taller than the row. */}
+        {copy === null ? null : <CopyButton text={copy} className="-my-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100" />}
       </div>
       {entry.about ? (
         <div className="mt-0.5 mb-1 flex max-w-[92%] items-center gap-1.5 text-[12px] text-code-fg">
@@ -230,7 +237,8 @@ function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
         <div
           aria-busy={entry.state === 'writing' || undefined}
           className={cn(
-            'max-w-[92%] min-w-0 text-[15px] leading-relaxed break-words',
+            // Numbers in a sentence are set as text. The page's own line up for its lists and counters.
+            'max-w-[92%] min-w-0 text-[15px] leading-relaxed break-words proportional-nums',
             mine && 'rounded-2xl rounded-br-md bg-secondary px-3.5 py-2',
             // A queued message waits in a lighter tone until hobkin takes it. Opacity only, so it costs no layout.
             'transition-opacity duration-[220ms] ease-[ease]',
