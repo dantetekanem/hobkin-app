@@ -72,6 +72,7 @@ import { agentHandlers } from './agents.ts'
 import { AgentScheduleReader, scheduleEnvironmentOf, scheduleHandlers, scheduleOperationsOf, scheduleRunsOf } from './schedules.ts'
 import { memoryHandlers, memoryOperationsAt } from './memories.ts'
 import { hobkinHandlers } from './hobkins.ts'
+import { autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
 import { appearanceRequest, loadHostAppearance } from './appearance-host.ts'
@@ -925,6 +926,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         await signIn.refresh()
         return signIn.models ? whyNotUsable(signIn.models, model, effort) : 'Pi has not listed its models yet. Try again in a moment.'
       },
+      // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
+      autoresearchMissing: (cwd) => autoresearchMissing(cwd),
     }),
     // Action Items answered from the window, each through hobkin's own decision or learning action (012).
     ...decisionHandlers({ app: hobkin }),

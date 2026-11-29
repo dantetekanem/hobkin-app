@@ -8,7 +8,7 @@ import type { CatchUpState } from '../protocol/reports.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
-import { HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
+import { HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
 import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, type ClaudeCodeState } from '../protocol/claude-code.ts'
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '../protocol/directions.ts'
@@ -821,15 +821,23 @@ export const COMMANDS = {
   // user asks it to.
   'hobkin.start': {
     description:
-      'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it.',
+      'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` runs the pi-autoresearch loop, on a tier or a Pi model, with `/autoresearch <goal>` as its first message.',
     runs: 'host',
     args: Type.Object(
-      { cwd: words(1024), engine: hobkinEngine, selectedTier: Type.Optional(Type.Union([tierName, Type.Null()])), text: Type.Optional(words(HOBKIN_MESSAGE_MAX)), title: Type.Optional(words(HOBKIN_TITLE_MAX)) },
+      {
+        cwd: words(1024),
+        engine: hobkinEngine,
+        selectedTier: Type.Optional(Type.Union([tierName, Type.Null()])),
+        text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
+        title: Type.Optional(words(HOBKIN_TITLE_MAX)),
+        mode: Type.Optional(oneOf(HOBKIN_MODES)),
+      },
       { additionalProperties: false },
     ),
-    rule: ({ engine, selectedTier }) => {
-      if (selectedTier === undefined) return null
+    rule: ({ engine, selectedTier, mode }) => {
       const { kind } = engine as { kind: string }
+      if (mode !== undefined && kind === 'claude') return 'autoresearch runs on Pi, so its engine is a tier or a Pi model'
+      if (selectedTier === undefined) return null
       return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
     },
   },

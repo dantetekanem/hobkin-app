@@ -147,6 +147,17 @@ function engineOf(engine) {
   throw Error('Choose what it runs on: a tier, Claude Code or a Pi model.');
 }
 
+/**
+ * What a hobkin does beyond talking, chosen once when it starts. `autoresearch` runs pi-autoresearch's loop in its folder
+ * (080-autoresearch): a Pi extension, so it never runs on Claude Code. None is a hobkin the user talks to.
+ */
+function modeOf(mode, engine) {
+  if (mode === undefined) return undefined;
+  if (mode !== 'autoresearch') throw Error('Autoresearch is the only mode a hobkin starts in.');
+  if (engine.kind === 'claude') throw Error('Autoresearch runs on Pi: choose a tier or a Pi model.');
+  return mode;
+}
+
 function named(title) {
   if (typeof title !== 'string') throw Error('The name must be text.');
   const name = oneLine(title);
@@ -208,6 +219,7 @@ const summaryOf = record => ({
   title: record.title,
   cwd: record.cwd,
   engine: copy(record.engine),
+  ...(record.mode ? { mode: record.mode } : {}),
   state: record.state,
   turns: record.turns,
   run: record.run,
@@ -307,14 +319,18 @@ export class Hobkins {
   /**
    * Starts one. With a first message its first turn runs at once. With none it waits, with nothing to tell anybody,
    * and the first message sent to it is its first turn. `titleBy` says where its name came from, so only a name the
-   * user gave is never replaced: `none` until something names it, `message` for its first message's first line.
+   * user gave is never replaced: `none` until something names it, `message` for its first message's first line. `mode`
+   * `autoresearch` is kept with it for the window, which draws pi-autoresearch's dashboard on its page (`modeOf`).
    */
-  async start({ text, cwd, engine, title } = {}) {
+  async start({ text, cwd, engine, title, mode } = {}) {
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
+    const runsOn = engineOf(engine);
+    const kept = modeOf(mode, runsOn);
     const fields = {
       cwd: folder(cwd),
-      engine: engineOf(engine),
+      engine: runsOn,
+      ...(kept ? { mode: kept } : {}),
       title: given || (asked ? madeTitle(asked) : UNNAMED),
       titleBy: given ? 'user' : asked ? 'message' : 'none',
     };

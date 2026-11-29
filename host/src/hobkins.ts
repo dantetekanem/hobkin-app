@@ -23,6 +23,8 @@ export interface HobkinsSeat {
   claudeMissing: () => Promise<string | null>
   /** Why Pi cannot run this model at this thinking level now, or null when it can. */
   modelProblem: (model: string, effort: string) => Promise<string | null> | string | null
+  /** Why Pi would not run pi-autoresearch in this folder, in plain words, or null when it would (080-autoresearch). */
+  autoresearchMissing?: (cwd: string) => Promise<string | null>
   /** The models Pi can use now, read again, or null while it has not listed them. */
   models?: () => Promise<ModelsState | null>
   /** The user's home folder, for a folder that starts with ~. */
@@ -36,7 +38,7 @@ type Names = Extract<CommandName, `hobkin.${string}`>
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
 
-export function hobkinHandlers({ app, claudeMissing, modelProblem, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
+export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -69,7 +71,7 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, models, home 
   }
 
   return {
-    'hobkin.start': async ({ text, cwd, engine, title, selectedTier }) => {
+    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode }) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
       const path = folder(cwd)
@@ -81,7 +83,14 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, models, home 
         const problem = await modelProblem(engine.model, engine.effort)
         if (problem) throw new Unavailable(problem)
       }
-      const started = await ask((all) => all.start({ cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }))
+      // Without the extension `/autoresearch` would reach the model as words, so it is refused before anything starts.
+      if (mode === 'autoresearch') {
+        const missing = await autoresearchMissing?.(path)
+        if (missing) throw new Unavailable(missing)
+      }
+      const started = await ask((all) => all.start({
+        cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }), ...(mode === undefined ? {} : { mode }),
+      }))
       if (selectedTier === undefined) return started
       try {
         await hobkins.change!((records) => {

@@ -5,7 +5,7 @@
 
 declare module 'hobkin/src/cli/application.mjs' {
   import type { ExecutionTarget, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
-  import type { HobkinConversation, HobkinEngine, HobkinReach, HobkinSummary } from '#shared/protocol/hobkins.ts'
+  import type { HobkinConversation, HobkinEngine, HobkinMode, HobkinReach, HobkinSummary } from '#shared/protocol/hobkins.ts'
   import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
 
   /** The durable hobkins (034-durable-hobkins). A refusal is a thrown Error with a plain sentence. */
@@ -19,7 +19,7 @@ declare module 'hobkin/src/cli/application.mjs' {
 
   export interface DurableHobkins {
     /** With no `text` it starts waiting, and `run` is null: its first turn is the first message sent to it. */
-    start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string }): Promise<{ id: string; run: string | null }>
+    start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }): Promise<{ id: string; run: string | null }>
     /** Atomically updates the native records and refreshes the runtime's record cache. */
     change?<T>(update: (records: Record<string, { engine: HobkinEngine }>) => T): Promise<T>
     /**
@@ -428,6 +428,11 @@ declare module 'hobkin/src/cli/provider-extensions.mjs' {
     selection?: Record<string, string>,
     options?: { cwd?: string; agentDir?: string },
   ): Promise<unknown>
+}
+
+declare module 'hobkin/src/cli/pi-extensions.mjs' {
+  /** What Pi would load in this folder, by file, without the extensions hobkin leaves out. Nothing is loaded to find out. */
+  export function extensionPaths(cwd: string, options?: { agentDir?: string; leaveOut?: string[] }): Promise<string[]>
 }
 
 declare module 'hobkin/src/cli/telemetry/sender.mjs' {

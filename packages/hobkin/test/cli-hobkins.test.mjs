@@ -674,6 +674,34 @@ test('a hobkin started with no message waits, seen, and its first message is its
   assert.equal((await waitingNow(app, renamed.id)).title, 'Mine');
 });
 
+test('an Autoresearch hobkin keeps its mode through a restart and lists it, and Autoresearch never runs on Claude Code', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  let app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+
+  // Its first message is the command as the user would type it in Pi, and goes to Pi as typed (080-autoresearch).
+  const text = '/autoresearch optimize the sort, monitor correctness';
+  const { id } = await app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'tier', tier: 'high' }, title: 'optimize the sort', mode: 'autoresearch' });
+  const call = await turns.nth(0);
+  assert.deepEqual([call.request.prompt, call.request.harness, call.request.purpose], [text, 'pi', 'durable']);
+  const listed = (await app.refresh()).hobkins.find(hobkin => hobkin.id === id);
+  assert.deepEqual([listed.mode, listed.title, listed.engine], ['autoresearch', 'optimize the sort', { kind: 'tier', tier: 'high' }]);
+  answer(call, 'Paused after 12 runs.');
+  await waitingNow(app, id);
+
+  await app.close();
+  app = await h.openApp({ runHarness: turns.runHarness });
+  assert.equal((await app.hobkins.read(id)).hobkin.mode, 'autoresearch');
+
+  // A hobkin started any other way has no mode.
+  const plain = await app.hobkins.start({ cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } });
+  assert.equal('mode' in (await app.hobkins.read(plain.id)).hobkin, false);
+
+  await assert.rejects(app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'claude' }, mode: 'autoresearch' }), /Autoresearch runs on Pi/);
+  await assert.rejects(app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'tier', tier: 'mid' }, mode: 'loop' }), /Autoresearch is the only mode/);
+});
+
 test('a hobkin named from its first message can be given a better title once, and never over a name the user gave', async t => {
   const h = fixture(t);
   const turns = fakeTurns();

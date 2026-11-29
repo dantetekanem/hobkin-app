@@ -20,6 +20,14 @@ export type HobkinEngine =
   /** Any model Pi can reach, as `provider/id`, with one of its thinking levels; `tier: null` records an explicit Custom launch. */
   | { kind: 'pi'; model: string; effort: Effort; tier?: null }
 
+/**
+ * What a durable hobkin does beyond talking, chosen once when it starts. `autoresearch` runs pi-autoresearch's loop in
+ * its folder, on Pi (_specs/080-autoresearch): its first message is `/autoresearch <goal>` and its page draws the loop's
+ * dashboard. A hobkin without one is one the user talks to.
+ */
+export const HOBKIN_MODES = ['autoresearch'] as const
+export type HobkinMode = (typeof HOBKIN_MODES)[number]
+
 /** The thinking a durable hobkin on Claude Code runs at: Claude Code's own, or one of its `--effort` levels. */
 export const HOBKIN_CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type HobkinClaudeEffort = (typeof HOBKIN_CLAUDE_EFFORTS)[number]
@@ -34,6 +42,8 @@ export interface HobkinSummary {
   /** The folder it works in. */
   cwd: string
   engine: HobkinEngine
+  /** Left out for a hobkin the user talks to, and by a runtime from before 2026-11-28. */
+  mode?: HobkinMode
   /** `working` while a turn runs, `waiting` between turns. An ended hobkin is not listed. */
   state: 'working' | 'waiting'
   /** How many turns it has had, the one in flight included. None yet for one started without a first message. */
