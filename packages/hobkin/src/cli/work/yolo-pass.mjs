@@ -7,6 +7,7 @@ import { AFTER_DEPLOY_MINUTES, deployHeld, READINGS, readingFrom, sawIn } from '
 import { userTrouble } from './launches.mjs';
 import { readMachines, unmodeledIn } from './machines.mjs';
 import { askRecheck } from './proof-checks.mjs';
+import { proofHold } from './proof-routing.mjs';
 import { GRADED_BY } from './review-grades.mjs';
 import { nameOf } from './names.mjs';
 import { changeHoldsWith } from './patterns.mjs';
@@ -126,6 +127,8 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
     return;
   }
   if (item.state === 'pr' && !rules.mergePulls) yield asks(PULLS_OFF, 'mergePulls');
+  const incomplete = proofHold(item, unit, models, project);
+  if (incomplete) yield asks(incomplete);
   if (row.holds && !rules.earlierBranchesMayMerge) yield asks('it brings earlier branches with it', 'earlierBranchesMayMerge');
   // The grades YOLO mode reads are Change Review's alone (`review-grades.mjs`): hobkin's own scored run, or a record written any other way, is not read.
   const scores = item.review?.by === GRADED_BY ? scoresOf(item.review, models, floorsOf(rules)) : null;
@@ -319,12 +322,12 @@ export const waitingToMerge = (root, now) => [...weighedRows(root, now), ...pull
  * `gh` reaches the code host. While YOLO mode is on it also files the readiness work of any project that has none yet. A pull request whose
  * merge commit the host did not say hands on no deploy, so that merge is asked about like any other.
  */
-export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPullGh } = {}) {
+export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPullGh, only = null } = {}) {
   // From the first pass on, each project's switch is written down, so one taken on Work later starts off.
   settleSwitches(root);
   const yolo = readYolo(root);
   if (!yolo.on) return [];
-  prepareProjects(root, now);
+  if (!only) prepareProjects(root, now);
   if (whyWorkModeWaits(readMode(root), now)) return [];
 
   const landing = landingReasons(root);
@@ -333,6 +336,7 @@ export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPu
   let signedIn = null;
   const user = () => (signedIn ??= signedInUser(gh));
   for (const { row, item, unit } of waitingToMerge(root, now)) {
+    if (only && !only.some(wake => wake.slug === row.slug && wake.item === item.id && wake.head === unit?.sha)) continue;
     const { asked, models } = askedOf(root, { yolo, landing, row, item, unit });
     if ((mergedOn.get(row.slug) ?? 0) >= asked.rules.mergesAPass) continue;
     if (whyItAsks({ ...asked, models })) {

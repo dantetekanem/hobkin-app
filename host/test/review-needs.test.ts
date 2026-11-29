@@ -97,6 +97,24 @@ test("a review's status and row carry its ratings, the commit they were made at 
   assert.deepEqual(row?.needs, [own, hobkins])
 })
 
+test('proof coverage comes from an exact fresh native graph, not an ordinary rating or carried graph', (t) => {
+  const base = 'b'.repeat(40)
+  const proofCoverage = { spec: '_specs/001-state/spec.md', models: ['State.tla'], tests: ['state.test.ts'] }
+  const needs = { ...ENGINE_NEEDS, proofCoverage }
+  assert.equal(engineNeeds({ needs })?.proofCoverage, undefined, 'generic ratings are never receipt producers')
+  const summary = { level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'model', at: '2026-11-23T10:00:00.000Z', range: { base, head: HEAD } }
+  for (const [graph, saved, expected] of [
+    [{ base, head: HEAD, needs }, summary, proofCoverage],
+    [{ base, head: HEAD, needs }, { ...summary, range: undefined }, undefined],
+    [{ base, head: HEAD, needs, notRated: { tries: 1, why: 'partial' } }, summary, undefined],
+    [{ base, head: HEAD, needs }, { ...summary, carried: { from: HEAD, why: 'carried', tests: 1 } }, undefined],
+  ] as const) {
+    const reviews = reviewed(t, graph)
+    writeFileSync(join(reviews.folder, 'summary.json'), JSON.stringify(saved))
+    assert.deepEqual(reviews.status('change:shop:a1').needs?.[0]?.proofCoverage, expected)
+  }
+})
+
 test('a changed stack base invalidates a same-head score on the card and in the list', async (t) => {
   const reviews = reviewed(t, { base: 'b'.repeat(40), head: HEAD, needs: ENGINE_NEEDS }, undefined, 'a'.repeat(40))
   const id = 'change:shop:a1'

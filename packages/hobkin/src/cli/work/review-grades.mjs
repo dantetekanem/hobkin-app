@@ -1,3 +1,4 @@
+import { isProofCoverage, wakeProofDecision } from './proof-routing.mjs';
 import { keptReview } from './classified.mjs';
 import { readItems, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
@@ -30,8 +31,10 @@ export function recordGrades(root, slug, id, grades, now = Date.now()) {
   if (!item) throw Error(`There is no item ${id} on ${slug} to rate.`);
   if (!FINISHED.includes(item.state)) throw Error(`"${item.title}" is ${item.state}, not finished work, so it has nothing to rate yet.`);
   const head = currentHead(root, slug, item);
-  if (head && kept.head !== head) throw Error(`The ratings are for ${kept.head.slice(0, 7)}, and "${item.title}" is at ${head.slice(0, 7)} now.`);
-  const review = { ...kept, by: GRADED_BY, at: new Date(now).toISOString() };
+  if (head && kept.head !== head) throw Object.assign(Error(`The ratings are for ${kept.head.slice(0, 7)}, and "${item.title}" is at ${head.slice(0, 7)} now.`), { code: 'STALE_SURVEY_HEAD' });
+  const coverage = isProofCoverage(grades.proofCoverage) && !kept.missing ? { proofCoverage: grades.proofCoverage } : {};
+  const review = { ...kept, ...coverage, by: GRADED_BY, at: new Date(now).toISOString() };
   updateItem(root, slug, id, { review }, now);
+  if (coverage.proofCoverage) wakeProofDecision(root, slug, id, kept.head);
   return review;
 }

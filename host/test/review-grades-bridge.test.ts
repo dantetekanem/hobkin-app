@@ -48,6 +48,31 @@ test('a finished review at the commit the change is at is recorded once, as the 
   assert.equal(runtime.calls.length, 1)
 })
 
+test('proof coverage goes with complete native grades at the current head only', async () => {
+  const proofCoverage = { spec: '_specs/001-state/spec.md', models: ['proofs/State.tla'], tests: ['test/state.test.ts'] }
+  const needs = rated({ kind: 'state-machine', proofCoverage })
+  assert.deepEqual(gradesOf(needs, HEAD)?.proofCoverage, proofCoverage)
+  assert.equal(gradesOf(needs, OTHER), null)
+  assert.equal(gradesOf({ ...needs, by: 'hobkin' }, HEAD), null)
+  assert.equal(gradesOf({ ...needs, scores: {} }, HEAD), null)
+  assert.equal(gradesOf({ ...needs, missing: 'A required rejection case.' }, HEAD)?.proofCoverage, undefined)
+  assert.equal(gradesOf({ ...needs, kind: 'feature' }, HEAD)?.proofCoverage, undefined)
+  const runtime = fakeRuntime()
+  const grades = bridge(runtime)
+  await grades.send(target, needs, HEAD)
+  assert.deepEqual((runtime.calls[0]?.[3] as ReviewNeeds).proofCoverage, proofCoverage)
+})
+
+test('proof grades refused by an older survey are recorded when the survey catches up', async () => {
+  let calls = 0
+  const grades = new GradesBridge({ root: () => '/home/none', runtime: async () => ({ recordGrades() {
+    if (++calls === 1) throw Object.assign(new Error('Older survey'), { code: 'STALE_SURVEY_HEAD' })
+  } }) })
+  const needs = rated({ kind: 'state-machine', proofCoverage: { spec: '_specs/001-state/spec.md', models: ['_specs/tla/state/State.tla'], tests: ['test/state.test.ts'] } })
+  for (const expected of ['refused', 'recorded', 'recorded']) assert.equal((await grades.send(target, needs, HEAD)).state, expected)
+  assert.equal(calls, 2)
+})
+
 test('a fresh review with different evidence at the same head replaces its previous grades once', async () => {
   const runtime = fakeRuntime()
   const grades = bridge(runtime)

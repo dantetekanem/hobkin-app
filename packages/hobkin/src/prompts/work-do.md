@@ -114,6 +114,10 @@ When your change touches a state machine, one the code names or one hidden in fl
 
 A model check covers the small world it was given, and it is about the model, not the code. Never write that the code is proved.
 
+### Proving an existing numbered spec without changing production code
+
+For native Review to verify coverage, commit `proof-coverage.json` beside `spec.md`. Use `{ "version": 1, "criteria": [...] }`. For every active `A1`, `A2`, etc., include its `id`, exact `acceptance` sentence, `models` (each with `path`, `actions`, `properties`, `theorems`), `implementation` source paths, and `positive` and `negative` cases (each `{ "path": "test/example.test.mjs", "name": "exact top-level Node test name" }`). Use real entry points and compare actual transitions with the model; the negative case must detect a deliberately incompatible transition. Supply each shared invariant and separate evidence for empirical claims. Do not weaken the spec to fit a proof. Run the committed model and sibling configuration at the final head, including strict TLAPS. Leave partial or unsupported checks unfinished with the gap named. A passing report alone never authorizes landing; native Review and the project's merge rules decide.
+
 ## A model hobkin sent back for
 
 When `work.item.modelAsked` is set, your branch is finished and its review has scored it, but it changes a state machine no model covers. `work.item.modelAsked.machines` names each machine and the files of it your branch changes. This takes the place of the steps above:

@@ -61,7 +61,7 @@ const PATCH_CHECK_TIMEOUT_MS = 60000;
 // of it the system juggling up to 88 git processes, and two at a time 28 s and 48 CPU seconds.
 const AT_ONCE = 2;
 // Which reading of a branch `readAt` is. A change to what `branchFacts` reads or how raises it, so nothing an older reading saved is kept.
-const READ_VERSION = 1;
+const READ_VERSION = 2;
 // A survey asked for while another runs waits up to five minutes, asking again every 200 ms.
 const SURVEY_LOCK = { realpath: false, stale: 30000, update: 5000, retries: { retries: 1500, factor: 1, minTimeout: 200, maxTimeout: 200 } };
 
@@ -124,11 +124,14 @@ const pullUnit = pr => ({
  */
 async function pullRequests(repo, gh) {
   const origin = await gitOrNothing(repo, 'remote', 'get-url', 'origin');
+  const hosted = /^(?:https?:\/\/|ssh:\/\/|git:\/\/|[^/\s]+@[^:]+:)/i.test(origin);
   try {
     const list = JSON.parse(await gh(['pr', 'list', ...(origin ? ['--repo', origin] : []), '--state', 'all', '--limit', String(MOST_PRS), '--json', PR_FIELDS], repo));
-    return Array.isArray(list) ? list : null;
+    return Array.isArray(list)
+      ? { pulls: list, unknown: hosted && list.length >= MOST_PRS }
+      : { pulls: [], unknown: hosted };
   } catch {
-    return null;
+    return { pulls: [], unknown: hosted };
   }
 }
 
@@ -380,7 +383,7 @@ export async function changeFacts(repo, base, name) {
 /** What git says of a branch. What it holds is measured from where it left its default branch. How far behind it is, and whether it conflicts, from where it lands. */
 async function branchFacts({ repo, copies, tip, name, sha }) {
   const start = await startOfChange(repo, copies, sha);
-  const touched = await pathsOf(repo, start, name);
+  const touched = await pathsOf(repo, start, sha);
   // The TLA+ models at its head that cover what it touches, whose runs at that head speak for it (`proofs.mjs`).
   const models = await modelsAt(repo, sha, touched.paths);
   // The commits whose code this head still has, since only models changed after them, so a review of one still counts.
@@ -391,7 +394,7 @@ async function branchFacts({ repo, copies, tip, name, sha }) {
     ...touched,
     ...(models.length ? { models } : {}),
     ...(sameCode.length ? { sameCode } : {}),
-    behind: await commitsBehind(repo, tip, name),
+    behind: await commitsBehind(repo, tip, sha),
     // Not knowing is an answer, so nothing here can cost a project its survey.
     conflict: await conflictsWith(repo, tip, name).catch(() => null),
     onlyDocs: await changesOnlyDocs(repo, start, name),
@@ -423,7 +426,7 @@ async function freshFacts(read) {
   return failed ? { ...answer, readFailed: true } : answer;
 }
 
-async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades, others, previous, sameDefaults }) {
+async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades, others, previous, sameDefaults, pullsUnknown }) {
   const before = (previous.open ?? []).find(unit => unit.branch === name);
   const kept = before?.kind === 'branch' && before.sha === sha ? before : null;
   // With the branch at the same head, read in full last time, and the default branch where it was (`sameDefaults`), what git said of it still holds.
@@ -437,6 +440,7 @@ async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades
     title,
     openedAt: new Date(at).toISOString(),
     ...facts,
+    ...(pullsUnknown ? { pullsUnknown: true } : {}),
     safety: await safetyOf({ repo, name, sha, change: facts.change, grades, before, sameCode: facts.sameCode ?? [] }),
     ...await placesOf({ repo, name, sha, others, kept }),
   };
@@ -486,7 +490,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   // A branch whose change landed by another commit has landed as surely as one merged, so it is no open work either.
   const samePatch = await patchLandings({ repo, tip, branches: listed, settling });
   const branches = listed.map(branch => (samePatch.has(branch.name) ? { ...branch, merged: true } : branch));
-  const pulls = await pullRequests(repo, gh) ?? [];
+  const { pulls, unknown: pullsUnknown } = await pullRequests(repo, gh);
   // Count hobkin heads and explicitly adopted branches whose recorded PR matches the host's URL and head name.
   const ownPulls = pulls.filter(pr => pr.headRefName?.startsWith(BRANCH_PREFIX)
     || adoptedPulls.some(item => item.branch === pr.headRefName && item.pr === pr.url));
@@ -498,7 +502,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   // Where the default branch was when its branches were read, so the next survey reads again only a branch that moved, or all of them once this does.
   const readAt = { version: READ_VERSION, tip, copies: lines(await gitOrNothing(repo, 'rev-parse', ...copies)) };
   const sameDefaults = JSON.stringify(previous.readAt) === JSON.stringify(readAt);
-  const units = await inTurns(bare, branch => branchUnit({ repo, copies, tip, branch, grades, others, previous, sameDefaults }));
+  const units = await inTurns(bare, branch => branchUnit({ repo, copies, tip, branch, grades, others, previous, sameDefaults, pullsUnknown }));
   const landed = await mergedHere({ repo, base, units, previous });
   // Git keeps no date for a local merge, so one seen now is dated now.
   const merges = [previous.lastMergeAt, landed.length ? new Date(now).toISOString() : null, ...ownPulls.map(pr => pr.mergedAt)];
@@ -509,11 +513,12 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
     const head = pr.headRefOid ?? null;
     const headHere = Boolean(head) && Boolean(await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${head}^{commit}`));
     const start = await startOfChange(repo, copies, head);
-    const read = head ? (headHere ? await pathsOf(repo, start, head) : {}) : await pathsOf(repo, start, pr.headRefName);
+    const read = headHere ? await pathsOf(repo, start, head) : {};
     return {
       ...pullUnit(pr),
       ...read,
       headHere,
+      ...(headHere ? { models: await modelsAt(repo, head, read.paths) } : {}),
       ...await pullHead({ repo, start, pr, grades, previous }),
     };
   };

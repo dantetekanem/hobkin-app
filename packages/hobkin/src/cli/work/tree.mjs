@@ -375,8 +375,9 @@ async function mergeCommit({ repo, tip, head, message }) {
  * moves the default branch forward only. A folder holding that branch moves with it by fast-forward, so git refuses rather than touch uncommitted work.
  * `tip` is where the default branch really stands, and nothing here pushes.
  */
-export async function landBranch({ repo, base, branch, tip, message }) {
+export async function landBranch({ repo, base, branch, tip, message, expectedHead = null }) {
   const head = await git(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
+  if (expectedHead && head !== expectedHead) throw Error('The branch moved since it was offered, so nothing merged.');
   const target = await isMerged(repo, tip, head) ? head : await mergeCommit({ repo, tip, head, message });
   const holder = await worktreeOn(repo, base);
   if (holder) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);

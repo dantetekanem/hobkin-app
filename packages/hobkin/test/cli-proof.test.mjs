@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkProof, parseCheckArgs, runCheck, stopProof } from '../src/cli/proof/check.mjs';
 import { jarPath } from '../src/cli/proof/tools.mjs';
+import { modelsAt } from '../src/cli/work/proofs.mjs';
 import { messageReader, readMessage } from '../src/cli/proof/tool-messages.mjs';
 import { readSany } from '../src/cli/proof/sany.mjs';
 import { parseDot, parseState, parseValue } from '../src/cli/proof/values.mjs';
@@ -77,6 +78,30 @@ async function check(t, plan, options = {}) {
 }
 
 const okParse = { sany: { stdout: 'sany-ok.out' } };
+
+test('a check attests only to the clean actual checkout and its committed sibling config', async t => {
+  const place = setting(t);
+  const git = (...args) => execFileSync('git', args, { cwd: place.project, encoding: 'utf8' }).trim();
+  git('add', '.');
+  git('-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', 'model');
+  const head = git('rev-parse', 'HEAD');
+  const stub = stubTools(t, { ...okParse, tlc: { stdout: 'tlc-holds.out' }, graph: { stdout: 'tlc-holds.out', dot: 'states.dot' } });
+  const options = { home: place.home, spec: place.spec, workers: 1, tools: { java: stub.java, jar: jarPath(place.home), tlapm: null } };
+  const clean = await runCheck({ ...options, head });
+  assert.equal(clean.checkedHead, head);
+  assert.equal(clean.tlcExitCode, 0);
+  const [model] = await modelsAt(place.project, head, [clean.spec]);
+  assert.equal(model.sha256, clean.specHash);
+  assert.equal(model.cfgHash, clean.cfgHash);
+  assert.equal((await runCheck({ ...options, head: 'a'.repeat(40) })).checkedHead, undefined);
+  const alternate = join(place.project, 'Alternate.cfg');
+  copyFileSync(join(place.project, clean.cfg), alternate);
+  git('add', 'Alternate.cfg');
+  git('-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', 'alternate config');
+  assert.equal((await runCheck({ ...options, cfg: alternate })).checkedHead, undefined);
+  writeFileSync(join(place.project, 'untracked'), 'dirty');
+  assert.equal((await runCheck(options)).checkedHead, undefined);
+});
 
 test('TLC\'s framed messages are read whole, across chunk edges, and stray lines are kept as text', () => {
   const seen = [];

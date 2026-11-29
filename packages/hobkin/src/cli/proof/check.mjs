@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readProject } from '../work/store.mjs';
+import { formalRun } from '../work/proofs.mjs';
 import { startProcess } from './child.mjs';
 import { isRunId, newRunId, openRecord, proofsFolder, readRun, recordStopped, runCounts, runFolder } from './record.mjs';
 import { readSany } from './sany.mjs';
@@ -116,6 +117,21 @@ function locate({ spec, cfg, root, cwd }) {
     specRel: inFolder(specPath),
     cfgRel: cfgPath ? inFolder(cfgPath) : undefined,
   };
+}
+
+/** A formal run must actually check the clean, committed checkout it names, including the sibling cfg. */
+function checkedCheckout(place, requestedHead) {
+  if (!place.cfg || place.cfgRel !== place.specRel.replace(/\.tla$/, '.cfg')) return undefined;
+  try {
+    const actual = git(place.root, ['rev-parse', 'HEAD']);
+    if (!actual || (requestedHead !== undefined && requestedHead !== actual)) return undefined;
+    const readGit = (...args) => execFileSync('git', ['-C', place.root, ...args], { stdio: ['ignore', 'pipe', 'ignore'] });
+    if (readGit('status', '--porcelain', '--untracked-files=all').length) return undefined;
+    const matches = (rel, path) => createHash('sha256').update(readGit('show', `${actual}:${rel}`)).digest('hex') === sha256(path);
+    return matches(place.specRel, place.spec) && matches(place.cfgRel, place.cfg) ? actual : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The tools on this machine, in the shape a run uses. */
@@ -312,6 +328,7 @@ export async function runCheck({
   const found = tools ?? await toolsOnMachine(home, env);
   // A spec with a proof EXTENDS TLAPS, whose module only tlapm brings.
   const library = tlapsLibrary(found.tlapm);
+  const checkedHead = checkedCheckout(place, head);
   const source = readFileSync(place.spec, 'utf8');
   const parts = readSpec(source);
   const cfgInfo = place.cfg ? readCfg(readFileSync(place.cfg, 'utf8')) : null;
@@ -421,6 +438,7 @@ export async function runCheck({
       if (!watched) return null;
 
       const judged = judge(watched.seen, watched.ended, rules);
+      if (judged.outcome === 'holds' && watched.ended.code === 0) extra.tlcExitCode = 0;
       for (const rule of rules) emit({ type: 'rule', ...rule, status: judged.statuses[rule.name] });
       if (judged.outcome === 'error') {
         step('check', 'failed', 'TLC · error');
@@ -586,6 +604,7 @@ export async function runCheck({
     const specHash = sha256(place.spec);
     record.finish(defined({
       ...extra,
+      checkedHead: checkedHead && checkedCheckout(place, head) === checkedHead ? checkedHead : undefined,
       specHash,
       cfgHash: place.cfg ? sha256(place.cfg) : undefined,
       counts: runCounts({ ...run, specHash }, { head: run.head, specHash }),
@@ -599,6 +618,10 @@ export async function runCheck({
     Object.assign(ending, { outcome: 'error', message: error.message });
   } finally {
     settle();
+  }
+  if (run.checkedHead && project && item && formalRun(run, run.checkedHead, run.spec, run.cfgHash)) {
+    const { wakeProofDecision } = await import('../work/proof-routing.mjs');
+    await wakeProofDecision(home, project, item, run.checkedHead);
   }
   return run;
 }

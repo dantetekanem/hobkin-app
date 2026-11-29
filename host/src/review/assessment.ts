@@ -1068,13 +1068,15 @@ export class Assessments {
     if (kept?.at === at && kept.summaryAt === summaryAt) return kept
     const summary = readJson<AssessmentSummary>(summaryFile)
     if (!summary?.at || (summary.range && summary.range.head !== head)) return null
-    const graph = readJson<{ head?: string; base?: string }>(file)
+    const graph = readJson<{ head?: string; base?: string; needs?: { proofCoverage?: ReviewNeeds['proofCoverage'] } }>(file)
     if (graph?.head && graph.head !== (summary.carried?.from ?? head)) return null
     if (summary.range && graph?.base && !summary.carried && graph.base !== summary.range.base) return null
     const rated = engineNeeds(graph)
-    const needs = rated ? { ...rated, at: summary.at } : null
     const sent = (graph as { notRated?: { tries?: unknown; why?: unknown } } | null | undefined)?.notRated
     const notRated = typeof sent?.why === 'string' && Number.isInteger(sent.tries) ? { tries: sent.tries as number, why: sent.why.slice(0, 300) } : null
+    const coverage = graph?.needs?.proofCoverage
+    const fresh = target.kind === 'change' && summary.storyBy === 'model' && !summary.carried && !sent && at <= summaryAt && summary.range?.head === head && graph?.head === head && graph.base === summary.range.base && rated?.head === head && rated.rate != null
+    const needs = rated ? { ...rated, at: summary.at, ...(fresh && coverage ? { proofCoverage: coverage } : {}) } : null
     const read = { at, summaryAt, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
     this.ratings.set(key, read)
     return read

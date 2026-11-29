@@ -3,7 +3,7 @@ import { mergePullRequest } from './controls.mjs';
 import { nameOf } from './names.mjs';
 import { pullRequestRows } from './reads.mjs';
 import { paths, readItems, readProject, updateItem } from './store.mjs';
-import { BRANCH_PREFIX, defaultBranch } from './tree.mjs';
+import { BRANCH_PREFIX, defaultBranch, isMerged } from './tree.mjs';
 import { closeMergedPull, ghWithin, pullNow, readUnmerged } from './unmerged.mjs';
 import { rulesOf } from './yolo-rules.mjs';
 
@@ -243,7 +243,8 @@ export async function signedInUser(gh, repo) {
  * when it may merge on the host's own clean state alone, since the checks its branch requires could not be listed. Checked in this order.
  */
 export async function pullHolds({ gh, repo, item, unit, user }) {
-  const view = await gh(['pr', 'view', unit.url, '--json', VIEW_FIELDS], repo).then(parsed, () => null);
+  const fields = item.review?.proofCoverage ? `${VIEW_FIELDS},baseRefOid` : VIEW_FIELDS;
+  const view = await gh(['pr', 'view', unit.url, '--json', fields], repo).then(parsed, () => null);
   if (!view?.state) return 'its pull request could not be read, so nothing merges';
   if (view.state !== 'OPEN') return `its pull request is ${view.state.toLowerCase()}`;
   if (view.url !== unit.url || item.pr !== unit.url) return 'its pull request is not the one the survey found on its branch in this repository';
@@ -254,6 +255,7 @@ export async function pullHolds({ gh, repo, item, unit, user }) {
   const base = await defaultBranch(repo);
   if (!base || view.baseRefName !== base) return `its pull request goes into ${view.baseRefName}, not ${base || 'the default branch'}`;
   if (view.headRefOid !== unit.sha) return `its pull request moved to ${String(view.headRefOid).slice(0, SHORT_SHA)} since its review scored it`;
+  if (item.review?.proofCoverage && (!/^[a-f0-9]{40}$/.test(view.baseRefOid) || !await isMerged(repo, view.baseRefOid, unit.sha))) return 'its proof has not been verified against its current PR base';
   if (view.isDraft !== false) return 'its pull request is a draft';
   if (view.mergeable !== 'MERGEABLE') return view.mergeable === 'CONFLICTING' ? 'its pull request conflicts with its base branch' : mergeStateWords.UNKNOWN;
   if (view.reviewDecision === 'CHANGES_REQUESTED') return 'changes were requested on its pull request';

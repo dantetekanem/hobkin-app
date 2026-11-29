@@ -70,13 +70,17 @@ export const readRuns = root => readOnce(`runs:${root}`, () => {
 });
 
 /** One spec as committed at `head`, read as bytes so its sha256 matches the file the check read. Null when git cannot show it. */
-async function readSpec(repo, head, spec) {
+async function readSpec(repo, head, spec, hasCfg) {
   try {
-    const { stdout } = await run('git', ['-C', repo, 'show', `${head}:${spec}`], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
+    const read = async path => (await run('git', ['-C', repo, 'show', `${head}:${path}`], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout;
+    const bytes = await read(spec);
+    const digest = data => createHash('sha256').update(data).digest('hex');
+    const cfgHash = hasCfg ? digest(await read(spec.replace(/\.tla$/, '.cfg'))) : undefined;
     return {
       spec,
-      sha256: createHash('sha256').update(stdout).digest('hex'),
-      models: modeledFiles(stdout.toString('utf8')),
+      sha256: digest(bytes),
+      models: modeledFiles(bytes.toString('utf8')),
+      ...(cfgHash ? { cfgHash } : {}),
     };
   } catch {
     noteReadFailed();
@@ -89,10 +93,11 @@ export async function specsAt(repo, head) {
   if (!head) return [];
 
   const listed = await gitOrNothing(repo, 'ls-tree', '-r', '--name-only', head, '--', SPECS_FOLDER);
-  const specs = listed.split('\n').filter(path => path.endsWith('.tla'));
+  const files = new Set(listed.split('\n'));
+  const specs = [...files].filter(path => path.endsWith('.tla'));
   // One at a time, because a survey already reads two branches at once, and each reads every spec at its head.
   const read = [];
-  for (const spec of specs) read.push(await readSpec(repo, head, spec));
+  for (const spec of specs) read.push(await readSpec(repo, head, spec, files.has(spec.replace(/\.tla$/, '.cfg'))));
   return read.filter(Boolean);
 }
 
@@ -105,7 +110,7 @@ export async function modelsAt(repo, head, changed = []) {
   const edits = spec => touched.has(spec) || touched.has(spec.replace(/\.tla$/, '.cfg'));
   return (await specsAt(repo, head))
     .filter(({ spec, models }) => edits(spec) || models.some(file => touched.has(file)))
-    .map(({ spec, sha256, models }) => ({ spec, sha256, changed: edits(spec), covers: models.filter(file => touched.has(file)) }));
+    .map(({ spec, sha256, cfgHash, models }) => ({ spec, sha256, ...(cfgHash ? { cfgHash } : {}), changed: edits(spec), covers: models.filter(file => touched.has(file)) }));
 }
 
 /**
@@ -175,11 +180,29 @@ function factOf(spec, run, extra = {}) {
  * otherwise, or an action never fired) or `unchecked`. A run counts only at that head and on the spec committed there, and one that broke there
  * outweighs one that held.
  */
+export function formalRun(run, head, spec, cfgHash) {
+  const positive = value => Number.isInteger(value) && value > 0;
+  const done = id => Array.isArray(run.steps) && run.steps.some(step => step.id === id && step.state === 'done');
+  const proof = run.proof;
+  return Boolean(run.finished && cfgHash && run.checkedHead === head && run.cfgHash === cfgHash
+    && run.cfg === spec.replace(/\.tla$/, '.cfg') && run.tlcExitCode === 0
+    && counts(run) && ['parse', 'check', 'prove'].every(done)
+    && positive(run.stats?.distinct) && positive(run.stats?.generated) && run.stats?.queue === 0
+    && run.actions.every(action => positive(action.count))
+    && Array.isArray(run.rules) && run.rules.some(rule => ['invariant', 'property'].includes(rule.kind))
+    && run.rules.every(rule => rule.status === 'holds')
+    && proof?.strict === true && proof.proved === true && proof.exitCode === 0
+    && Array.isArray(proof.obligations) && proof.obligations.length > 0
+    && proof.obligations.every(obligation => obligation.status === 'proved'));
+}
+
 export function modelFacts(runs, { slug, head, specs = [] }) {
-  return specs.map(({ spec, sha256, changed = false }) => {
+  return specs.map(({ spec, sha256, cfgHash, changed = false }) => {
     const here = runs.filter(run => run.project === slug && run.spec === spec && run.head === head && run[SPEC_HASH] === sha256);
-    const speaking = here.find(run => run.outcome === 'broken') ?? here.find(counts) ?? here[0];
-    return factOf(spec, speaking, { changed });
+    const broken = here.find(run => run.outcome === 'broken');
+    const formal = !broken && here.find(run => formalRun(run, head, spec, cfgHash));
+    const speaking = broken ?? formal ?? here.find(counts) ?? here[0];
+    return factOf(spec, speaking, { changed, ...(formal ? { formal: true } : {}) });
   });
 }
 

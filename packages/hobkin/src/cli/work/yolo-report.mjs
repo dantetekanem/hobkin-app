@@ -190,7 +190,7 @@ function waitingChanges(root, yolo, now, { report = false } = {}) {
         return { ...change, why: held?.why ?? lastPull, setting: held?.setting ?? null };
       }
       // Project-wide conditions are shown once at the top. Read every change-specific reason, even when the first is the PR switch.
-      const changeOnly = { ...asked, yolo: { ...yolo, on: true }, on: true, project: null, models, readiness };
+      const changeOnly = { ...asked, yolo: { ...yolo, on: true }, on: true, project: { prMode: asked.project?.prMode }, models, readiness };
       const reasons = [...holdsOf(changeOnly)].map(hold => hold.why);
       return { ...change, reasons: [...new Set(reasons)], lastPull };
     });

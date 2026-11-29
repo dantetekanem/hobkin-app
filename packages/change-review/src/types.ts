@@ -639,6 +639,8 @@ export interface Answered {
  * hold is left out, never guessed. The general rate and the floors are hobkin's formula, worked out by the host.
  */
 export interface ReviewNeeds extends Answered {
+  /** Native coverage verifier's exact-head result; never part of the model's ratings answer. */
+  proofCoverage?: { spec: string; models: string[]; tests: string[] }
   /** The commit they were made at: the review's head. */
   head: string
   by: 'change-review'

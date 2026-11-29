@@ -12,6 +12,7 @@ export interface Grades {
   kind: NeedKind
   head: string
   scores: Record<NeedName, NeedScore>
+  proofCoverage?: ReviewNeeds['proofCoverage']
 }
 
 /** hobkin's door for them, when it has one. Looked up on the module, since an older hobkin has none. */
@@ -32,7 +33,7 @@ export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | n
     if (!given || !given.evidence.trim()) return null
     scores[name] = { score: given.score, evidence: given.evidence }
   }
-  return { kind: needs.kind, head: needs.head, scores }
+  return { kind: needs.kind, head: needs.head, scores, ...(needs.kind === 'state-machine' && needs.proofCoverage && !needs.missing && !needs.atOtherCommit ? { proofCoverage: needs.proofCoverage } : {}) }
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -91,7 +92,8 @@ export class GradesBridge {
       return recorded
     } catch (error) {
       const refused: GradeOutcome = { state: 'refused', why: messageOf(error) }
-      this.done.set(key, { evidence, outcome: refused })
+      if (grades.proofCoverage && error instanceof Error && 'code' in error && error.code === 'STALE_SURVEY_HEAD') this.done.delete(key)
+      else this.done.set(key, { evidence, outcome: refused })
       this.options.log?.(`Grades of ${reviewIdOf(target)} at ${grades.head.slice(0, 7)} were not recorded: ${refused.why}`)
       return refused
     }

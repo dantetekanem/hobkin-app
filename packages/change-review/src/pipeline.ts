@@ -20,6 +20,7 @@ import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.t
 import { gitRepo } from './git.ts'
 import { type ContextEntry, readReviewAnswer, reviewRequest } from './model.ts'
 import { applyModelChecks } from './model-checks.ts'
+import { verifyProofCoverage } from './proof-coverage.ts'
 import { changesOnlyUnread } from './unread.ts'
 import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type AskRatings } from './needs.ts'
 import { nodeTestsOf, removedTestsOf } from './node-tests.ts'
@@ -77,6 +78,8 @@ export interface ReviewChangeOptions {
   description?: ChangeDescription
   /** The Reviewer, which reviews and reorganizes the map, and the blind check. Null or absent: floors only, and a story from the facts. */
   model?: ModelRunner | null
+  /** The host opts in only for its own change targets, never pull requests. */
+  verifyCoverage?: boolean
   config?: ReviewConfig
   /** How this repository runs one test file, when detection gets it wrong. */
   runbook?: RunbookOverride
@@ -882,6 +885,17 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const assessed = applied.nodes.filter((node) => node.level?.current !== 'safe' || node.hosts_condition).length
   halt('risk-model')
   tracker.start('risk-model', model ? 1 : 0, model ? `risk-model: the Reviewer is reading ${assessed} changed part${assessed === 1 ? '' : 's'} to see whether anything breaks, and reorganizing the map` : 'risk-model: no model')
+  let proofCoverage: ReviewNeeds['proofCoverage']
+  let proofOnly = false
+  const hasContract = changedPaths.some((path) => /^_specs\/\d{3}-[^/]+\/proof-coverage\.json$/.test(path))
+  const baselineFailed = proof.runs.some(run => run.kind === 'baseline' && (run.exit_code !== 0 || run.not_run || run.failed.length))
+  if (model && options.verifyCoverage && hasContract && proof.clean && !proof.refused && !baselineFailed && runbook.some(book => book.report?.runner === 'node')) {
+    const verified = await attempt(() => verifyProofCoverage({ cwd, base, head, paths: changedPaths, signal, ask: async (prompt) => (await model({ pass: 'review', system: 'Verify the committed proof coverage contract. Return only the requested JSON.', prompt, signal })) ?? '' }))
+    halt('risk-model')
+    if ('value' in verified) proofCoverage = verified.value
+    proofOnly = Boolean(proofCoverage)
+  }
+  const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), onlyUnread, ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
   if (!model) tracker.skip('risk-model', 'no model to ask: levels stay at their floors and the story is written from the facts')
   else {
     const code = Object.fromEntries(nodes.map((node) => [node.id, changedExcerpt(diffs, node)]))
@@ -892,10 +906,11 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       .sort((a, b) => Number(directCallees.has(b.id)) - Number(directCallees.has(a.id)) || a.path.localeCompare(b.path) || a.startLine - b.startLine)
       .map((entry) => ({ symbol: entry.symbol, path: entry.path, lines: [entry.startLine, entry.endLine], ...(directCallees.has(entry.id) ? { direct: true } : {}) }))
     const zones = graphOf(applied.nodes).zones
-    const ratingEvidence = needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), onlyUnread }).evidence
+    const ratingEvidence = measuredNeeds().evidence
     const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
-    const asked = await attempt(() => model({ pass: 'review', system: request.system, prompt: request.prompt, signal }))
+    const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
+    const asked = await attempt(() => model({ pass: 'review', system: request.system + kindAdvice, prompt: request.prompt, signal }))
     // A call the signal stopped is the review stopping, not the model failing.
     halt('risk-model')
     const text = 'value' in asked ? asked.value : null
@@ -1026,14 +1041,14 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const askRatings: AskRatings | undefined = model
     ? async ({ system, prompt }) => {
         if (signal.aborted) throw stopped()
-        const asked = await attempt(() => model({ pass: 'review', system, prompt, signal }))
+        const asked = await attempt(() => model({ pass: 'review', system: system + (proofOnly ? '\nVerified proof-only changes are state-machine, not feature or unclear.' : ''), prompt, signal }))
         if (signal.aborted) throw stopped()
         return 'value' in asked ? { text: asked.value } : asked
       }
     : undefined
   const rating = await rateNeeds({
     ...(answered ? { answered } : {}),
-    facts: needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), onlyUnread }),
+    facts: measuredNeeds(),
     head,
     review: story,
     ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}),
@@ -1043,11 +1058,14 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   })
   needs = rating.needs
   notRated = rating.notRated
+  const answer = deployAnswer(units.units, words.answer, modelChecks, changesOnlyModels(changedPaths) ? { models: changedPaths } : undefined)
+  const completeReview = scanned.ok && !scan.coverage.truncated && storyBy === 'model' && blind.ran && !blind.openQuestions.length && answer.deploy === 'safe'
+  if (completeReview && needs?.kind === 'state-machine' && !needs.missing && !notRated && proofCoverage) needs = { ...needs, proofCoverage }
   problems.push(...dropped.map((problem) => `From the Reviewer: ${problem}`))
   const graph = graphOf(applied.nodes)
   save('graph.json', graph)
   if (applied.rejected.length) save('rejected-events.json', applied.rejected)
-  return { triage, graph, units, story, blind, rejected: applied.rejected, problems, progress: tracker.progress(), storyBy, answer: deployAnswer(units.units, words.answer, modelChecks, changesOnlyModels(changedPaths) ? { models: changedPaths } : undefined), ...(needs ? { needs } : {}), ...(notRated ? { notRated } : {}) }
+  return { triage, graph, units, story, blind, rejected: applied.rejected, problems, progress: tracker.progress(), storyBy, answer, ...(needs ? { needs } : {}), ...(notRated ? { notRated } : {}) }
 }
 
 /** What the blind check leaves on the units: its questions, each on the unit it was asked of. It changes no level. */

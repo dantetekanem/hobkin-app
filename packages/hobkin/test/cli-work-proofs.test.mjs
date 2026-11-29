@@ -13,11 +13,12 @@ import { readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, paths, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { setYolo, yoloView } from '../src/cli/work/yolo.mjs';
-import { branched, commit, git, repository, writeJson } from './helpers/work-fixture.mjs';
+import { branched, commit, git, pull, repository, withOrigin, writeJson } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
 const WEEK = 7 * 24 * 3600000;
 const SPEC = '_specs/tla/WorkItem.tla';
+const PR_SPEC = '_specs/tla/proof/WorkItem.tla';
 const QUEUE = '_specs/tla/ReviewQueue.tla';
 
 const specText = (models = 'app.txt', name = 'WorkItem') => [
@@ -151,6 +152,65 @@ test('a run covers a change whose files its spec models, and counts only when it
     spec: SPEC, state: 'broken', changed: false, run: 'broke', why: 'MergedAtReviewedHead',
     line: `TLC: MergedAtReviewedHead breaks in 5 steps · at ${modeled.head.slice(0, 7)}`,
   }]);
+});
+
+test('hobkin checks a reviewed manifest model at an open PR head when strict evidence is missing', async t => {
+  const h = workspace(t);
+  mkdirSync(join(h.checkout, '_specs', 'tla', 'proof'), { recursive: true });
+  withSpec(h, PR_SPEC);
+  const branch = 'hobkin/reviewed-proof';
+  branched(h.checkout, branch, 'app.txt', 'changed\n');
+  git(h.checkout, 'switch', '-q', branch);
+  mkdirSync(join(h.checkout, '_specs/050-proof'), { recursive: true });
+  commit(h.checkout, '_specs/050-proof/proof-coverage.json', '{}\n');
+  const head = git(h.checkout, 'rev-parse', branch);
+  commit(h.checkout, 'later.txt', 'the local branch moved after the host head was read\n');
+  git(h.checkout, 'switch', '-q', 'main');
+  const { id } = fileItem(h.root, 'api', { key: 'Reviewed proof', kind: 'improvement', title: 'Reviewed proof', brief: 'Check its proof.' }, NOW);
+  updateItem(h.root, 'api', id, {
+    state: 'pr', branch, pr: 'https://example.test/pull/1',
+    review: { by: 'change-review', head },
+  }, NOW);
+  const gh = async () => JSON.stringify([pull(1, { headRefName: branch, headRefOid: head })]);
+  await surveyUnmerged(h.root, { now: NOW, gh, reviews: join(h.base, 'no-reviews') });
+  const unit = readUnmerged(h.root).projects.api.open.find(open => open.kind === 'pr');
+  assert.equal(unit.sha, head);
+  assert.ok(!unit.paths.includes('later.txt'), 'PR paths stay pinned to the host-reported SHA, not the moving local branch');
+  assert.deepEqual(unit.models.map(({ spec }) => spec), [PR_SPEC]);
+  writeRun(h, { id: 'ordinary-pr-hold', spec: PR_SPEC, head, item: id });
+
+  const { spawn, calls } = fakeSpawn();
+  const started = await checkChangeModels(h.root, { now: NOW, survey: readUnmerged(h.root).projects, spawn });
+  assert.deepEqual([started.item, started.spec, started.head], [id, PR_SPEC, head]);
+  assert.equal(flagOf(calls[0], '--item'), id);
+});
+
+test('a proof branch is marked when its GitHub PR survey fails, but the branch stays unmarked without a GitHub remote', async t => {
+  const h = workspace(t);
+  const change = finished(h, 'Proof branch', { file: 'app.txt', text: 'proof work\n' });
+  git(h.checkout, 'switch', '-q', change.branch);
+  mkdirSync(join(h.checkout, '_specs/050-proof'), { recursive: true });
+  commit(h.checkout, '_specs/050-proof/proof-coverage.json', '{}\n');
+  const head = git(h.checkout, 'rev-parse', change.branch);
+  git(h.checkout, 'switch', '-q', 'main');
+  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', head } }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: async () => { throw Error('GitHub is unavailable'); }, reviews: join(h.base, 'no-reviews') });
+  const localOnly = readUnmerged(h.root).projects.api.open.find(open => open.kind === 'branch');
+  assert.equal(localOnly.pullsUnknown, undefined);
+
+  withOrigin(h.base, h.checkout);
+  git(h.checkout, 'remote', 'set-url', 'origin', 'https://github.com/example/api.git');
+  await surveyUnmerged(h.root, { now: NOW + 1000, gh: async () => { throw Error('GitHub is unavailable'); }, reviews: join(h.base, 'no-reviews') });
+  const uncertain = readUnmerged(h.root).projects.api.open.find(open => open.kind === 'branch');
+  assert.equal(uncertain.pullsUnknown, true);
+
+  await surveyUnmerged(h.root, {
+    now: NOW + 2000,
+    gh: async () => JSON.stringify(Array.from({ length: 200 }, (_, index) => pull(index + 1))),
+    reviews: join(h.base, 'no-reviews'),
+  });
+  const possiblyTruncated = readUnmerged(h.root).projects.api.open.find(open => open.kind === 'branch');
+  assert.equal(possiblyTruncated.pullsUnknown, true, 'a full page at the configured cap may omit an open PR');
 });
 
 test('hobkin checks each model of a finished change that no run speaks for at its head, with YOLO mode off and whether or not the change edited the spec', async t => {

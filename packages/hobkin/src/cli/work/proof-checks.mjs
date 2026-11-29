@@ -93,12 +93,15 @@ export async function startCheck(root, check, { now = Date.now(), spawn = spawnP
 
 /** The check of each model no run speaks for at a finished change's head, as the survey read that head, naming the change's item. */
 function uncheckedModels(root, slug, units, runs) {
-  const modeled = units.filter(unit => unit.kind === 'branch' && unit.models?.length);
-  return readItems(root, slug).filter(({ state }) => state === 'branch').flatMap(item => {
-    const unit = modeled.find(({ branch }) => branch === item.branch);
+  const modeled = units.filter(unit => ['branch', 'pr'].includes(unit.kind) && unit.models?.length);
+  return readItems(root, slug).filter(({ state }) => ['branch', 'pr'].includes(state)).flatMap(item => {
+    const unit = modeled.find(({ branch, kind }) => branch === item.branch && kind === item.state);
     if (!unit) return [];
+    const proofManifest = unit.paths?.some(path => /^_specs\/\d{3}-[\w-]+\/proof-coverage\.json$/.test(path));
+    const reviewedProof = proofManifest && item.review?.by === 'change-review' && item.review.head === unit.sha;
+    if (unit.kind === 'pr' && !reviewedProof) return [];
     return modelFacts(runs, { slug, head: unit.sha, specs: unit.models })
-      .filter(({ state }) => state === 'unchecked')
+      .filter(fact => reviewedProof ? fact.formal !== true : fact.state === 'unchecked')
       .map(({ spec }) => ({ slug, item: item.id, spec, head: unit.sha }));
   });
 }

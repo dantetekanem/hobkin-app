@@ -549,9 +549,10 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   assertSameHead(title, head, await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`));
   if (await isMerged(repo, branch, tip)) throw Error(`"${title}" holds nothing ${base} lacks, so nothing changed.`);
 
+  if (route === 'yolo' && item.review?.proofCoverage && (!head || !await isMerged(repo, tip, head))) throw Error('The proof branch is behind the current default branch.');
   const facts = await changeFacts(repo, base, branch);
   const { offer } = weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {};
-  const target = await landBranch({ repo, base, branch, tip, message: `Merge: ${title}` })
+  const target = await landBranch({ repo, base, branch, tip, expectedHead: head, message: `Merge: ${title}` })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
   const landing = { ...facts, route, read, readMs, spot: Boolean(offer?.spot) };
   const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now });

@@ -23,6 +23,8 @@ export interface NeedScore {
 }
 
 export interface ReviewNeeds {
+  /** Coverage verified by a fresh native change review, not the reviewer's ratings output. */
+  proofCoverage?: { spec: string; models: string[]; tests: string[] }
   /** The kind of change. Missing when none was given. */
   kind?: NeedKind
   /**

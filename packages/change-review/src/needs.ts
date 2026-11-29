@@ -29,6 +29,8 @@ export interface NeedsFacts {
   /** The change is TLA+ models and their configs, and nothing else. */
   onlyModels: boolean
   onlyTests?: boolean
+  /** Reviewed conformance cases ran for a proof-only diff; no production definition changed to mutate. */
+  conformance?: boolean
   /** Every changed file is documentation and nothing that runs, builds or generates names it: nothing runs differently. */
   onlyUnread: boolean
   /** Models of the change whose check broke a rule at this commit. */
@@ -62,7 +64,7 @@ function named(names: readonly string[]): string {
 const several = (names: readonly string[]) => names.map(oneLine).filter(Boolean).length > 1
 
 /** What the caps read, from the review's parts as rated, the change's files, the model checks and the monitoring given. */
-export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [] }: { nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
+export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [], proofCoverage }: { proofCoverage?: ReviewNeeds['proofCoverage']; nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
   const paths = files.map((file) => file.path)
   const parts = nodes.filter((node) => !node.hidden && node.kind !== 'test' && node.change !== 'none')
   const definitions = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text')
@@ -86,6 +88,7 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     const result = check?.result ?? (own && !own.not_run ? own.exit_code === 0 ? 'passed at head' : 'failed at head' : !own && baselines.length ? 'no individual file result' : 'not run at head')
     evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && (!own || Boolean(own.not_run)), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
   }
+  if (proofCoverage) evidence.conformance = { criteria: ['coverage', 'proof'], text: `Native Review matched ${proofCoverage.spec} to ${proofCoverage.models.join(', ')} and observed passing real trace and negative-control cases in ${proofCoverage.tests.join(', ')}.` }
   if (monitoring) evidence.monitoring = { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' }
   if (onlyUnread) evidence.unread = { criteria: ['coverage', 'proof', 'safety', 'rollback'], text: `No runtime, build or generator consumer found for ${paths.join(', ')}.` }
   return {
@@ -100,6 +103,7 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     dataOrLoad: parts.filter((node) => ['data', 'load'].includes(node.facts.effect.value) || node.facts.exposure.value === 'at-load').map((node) => node.symbol),
     monitoring,
     onlyModels,
+    ...(proofCoverage ? { conformance: true } : {}),
     onlyTests,
     onlyUnread,
     brokenModels: specs.filter((spec) => checkOf(spec)?.result === 'violated').map(fileOf),
@@ -111,11 +115,11 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
 function capsOf(facts: NeedsFacts): Partial<Record<NeedCriterion, { most: number; why: string }>> {
   const caps: Partial<Record<NeedCriterion, { most: number; why: string }>> = {}
   // A change of only TLA+ models is proven by its model check, not by tests: the test caps do not apply to it.
-  if (!facts.onlyModels && facts.proven === 0 && facts.unproven.length) caps.coverage = { most: 3, why: `no test that ran proves a changed definition (${named(facts.unproven)})` }
+  if (!facts.conformance && !facts.onlyModels && facts.proven === 0 && facts.unproven.length) caps.coverage = { most: 3, why: `no test that ran proves a changed definition (${named(facts.unproven)})` }
   if (facts.brokenModels.length) caps.proof = { most: 3, why: `the model check of ${named(facts.brokenModels)} breaks a rule at this commit` }
   else if (facts.onlyModels && facts.uncheckedModels.length) caps.proof = { most: 4, why: `the model check of ${named(facts.uncheckedModels)} was not run at this commit` }
-  else if (!facts.onlyModels && !facts.onlyUnread && facts.testsChanged === 0) caps.proof = { most: 4, why: 'no test was added or changed with the change' }
-  else if (!facts.onlyModels && !facts.onlyTests && !facts.onlyUnread && facts.changedProof === 0) caps.proof = { most: 4, why: 'no added or changed test was measured proving a changed definition' }
+  else if (!facts.conformance && !facts.onlyModels && !facts.onlyUnread && facts.testsChanged === 0) caps.proof = { most: 4, why: 'no test was added or changed with the change' }
+  else if (!facts.conformance && !facts.onlyModels && !facts.onlyTests && !facts.onlyUnread && facts.changedProof === 0) caps.proof = { most: 4, why: 'no added or changed test was measured proving a changed definition' }
   if (facts.high.length) caps.safety = { most: 5, why: `${named(facts.high)} ${several(facts.high) ? 'are' : 'is'} rated high` }
   if (facts.undoNone.length) caps.rollback = { most: 4, why: `nothing undoes ${named(facts.undoNone)}` }
   // With no monitoring known visibility is set by rule (`capNeeds`). With monitoring given, whether it covers

@@ -43,6 +43,7 @@ import { offerSubscriptionPause, retireSubscriptionPause } from './subscription.
 import { nextPause, usageLimitIn } from './usage.mjs';
 import { readWatch, watchFolder } from './watcher.mjs';
 import { openReadinessPulls } from './yolo-parts.mjs';
+import { takeProofWakes } from './proof-routing.mjs';
 import { yoloPass } from './yolo-pass.mjs';
 import { writeYoloReports } from './yolo-report.mjs';
 
@@ -441,13 +442,19 @@ export class WorkDirector {
 
   // After the survey, so what it found merged lets go of its tree on the same pass. A tree that cannot go yet is asked about again next time.
   surveyWork() {
-    if (this.surveying || elapsedSince(readUnmerged(this.root).at, this.now()) < SURVEY_EVERY_MS) return;
+    if (this.surveying) return;
+    const wakes = takeProofWakes(this.root);
+    const lastRegular = this.lastRegularSurvey ?? readUnmerged(this.root).at;
+    const regular = elapsedSince(lastRegular, this.now()) >= SURVEY_EVERY_MS;
+    if (!regular && !wakes.length) return;
+    // A proof wake doesn't postpone the next ordinary pass for other work.
+    this.lastRegularSurvey = regular ? null : lastRegular;
     if (!chosenProjects(this.root).length) return;
     this.checkingSources = true;
     this.surveying = surveyAndClose(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}), ...(this.fetch ? { fetch: this.fetch } : {}) })
       .finally(() => { this.checkingSources = false; })
       // Only this survey, the owner's own, lets a change merge by itself, and only while the user has YOLO mode on (`yolo-pass.mjs`).
-      .then(() => yoloPass(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}), ...(this.onHandOff ? { handOff: this.onHandOff } : {}) }))
+      .then(() => yoloPass(this.root, { now: this.now(), only: regular ? null : wakes, ...(this.gh ? { gh: this.gh } : {}), ...(this.onHandOff ? { handOff: this.onHandOff } : {}) }))
       // Each project's YOLO report says what the pass found and did, written only where its words changed (`yolo-report.mjs`).
       .then(merged => {
         const reported = writeYoloReports(this.root, { now: this.now() });
@@ -455,7 +462,7 @@ export class WorkDirector {
       })
       .catch(() => {})
       // Each branch readiness made is offered as a PR by itself, YOLO mode on or off, since the user asked readiness to open them (`yolo-parts.mjs`).
-      .then(() => openReadinessPulls(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}) }))
+      .then(() => regular ? openReadinessPulls(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}) }) : [])
       .then(opened => {
         if (opened.length) this.onChange();
       })
@@ -465,7 +472,7 @@ export class WorkDirector {
       .then(() => checkChangeModels(this.root, { now: this.now(), survey: readUnmerged(this.root).projects }))
       .catch(() => {})
       // hobkin's own weekly check of each TLA+ model on a default branch, one at a time (`proof-checks.mjs`).
-      .then(() => recheckModels(this.root, { now: this.now(), survey: readUnmerged(this.root).projects }))
+      .then(() => regular && recheckModels(this.root, { now: this.now(), survey: readUnmerged(this.root).projects }))
       .catch(() => {})
       .then(() => retireClosedTrees(this.root, { running: this.running() }))
       .catch(() => {})

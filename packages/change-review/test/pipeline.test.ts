@@ -37,6 +37,53 @@ function repoOf(t: TestContext, before: Record<string, string>, after: Record<st
   return { repo, base, head: commit(after, 'Change'), out: join(root, 'out'), git }
 }
 
+test('native review records complete proof-only coverage, not missing cases or implementation changes', async t => {
+  const dir = '_specs/123-switch'
+  const spec = `${dir}/spec.md`, manifest = `${dir}/proof-coverage.json`, modelPath = '_specs/tla/switch/Switch.tla'
+  const tests = 'test/switch.test.mjs', implementation = 'switch.mjs'
+  const acceptance = 'Switch accepts only allowed values'
+  const cases = [{ path: tests, name: 'positive trace' }, { path: tests, name: 'negative incompatible' }]
+  const contract = { version: 1, criteria: [{ id: 'A1', acceptance, models: [{ path: modelPath, actions: ['Switch'], properties: ['Safe'], theorems: ['Safety'] }], implementation: [implementation], positive: [cases[0]], negative: [cases[1]] }] }
+  for (const variant of ['complete', 'missing', 'implementation', 'failing'] as const) {
+    const files = { 'package.json': PACKAGE, [spec]: `---\n{"id":"123-switch","depends":[]}\n---\n## Acceptance\n- A1. ${acceptance}\n`, [implementation]: 'export const allowed = value => value === 1\n' }
+    const testCode = `import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { allowed } from '../switch.mjs'\ntest('positive trace', () => assert.equal(allowed(1),true))\ntest('negative incompatible', () => assert.equal(allowed(2),false))\n`
+    const modelText = '---- MODULE Switch ----\nVARIABLE value\nInit == value = 0\nSwitch == value = 0 /\\ value\' = 1\nSafe == value \\in {0, 1}\nSpec == Init /\\ [][Switch]_value\nTHEOREM Safety == Spec => []Safe\n====\n'
+    const { repo, base, head, out } = repoOf(t, files, { [manifest]: JSON.stringify(contract, null, 2), [tests]: testCode, [modelPath]: modelText, [modelPath.replace('.tla', '.cfg')]: 'SPECIFICATION Spec\nINVARIANT Safe\n', ...(variant === 'implementation' ? {[implementation]: 'export const allowed = value => Object.is(value, 1)\n'} : variant === 'failing' ? {[tests]: testCode.replace('allowed(2),false', 'allowed(2),true')} : {}) })
+    const anchors: ScanAnchor[] = cases.map(({ name }, i) => ({ id: `case${i}`, symbol: name, kind: 'test', path: tests, startLine: i + 4, endLine: i + 4, changedLines: [i + 4], language: 'javascript', status: 'added', tests: [] }))
+    if (variant === 'implementation') anchors.push({ id: 'allowed', symbol: 'allowed', kind: 'function', path: implementation, startLine: 1, endLine: 1, changedLines: [1], language: 'javascript', status: 'modified', tests: cases.map(({ name }, i) => ({ id: `case${i}`, symbol: name, path: tests, line: i + 4 })) })
+    const scan = scanWith(anchors)
+    scan.tests = [{ path: tests, entries: cases.map(({ name }, i) => ({ symbol: name, startLine: i + 4, endLine: i + 4 })) }]
+    let verified = false
+    let sawReceipt = false
+    const result = await reviewChange({ cwd: repo, base, head, out, verifyCoverage: true, monitoring: ['Failures alert the project owner.'], scan: scanning(scan), ratingTries: 0,
+      model: async ({ pass, system, prompt }) => {
+        if (pass === 'checker') {
+          const units = JSON.parse(prompt.match(/```json\n([\s\S]*?)\n```/)![1]!) as { id: string }[]
+          return JSON.stringify({ units: units.map(({ id }) => ({ id, agree: 'yes', understood: 'yes', context: 'about right' })), needs: [] })
+        }
+        if (system.startsWith('Verify the committed proof coverage')) {
+          verified = true
+          sawReceipt = prompt.includes('ok 1 - positive trace') && prompt.includes('ok 2 - negative incompatible')
+          return JSON.stringify({ verified: true, criteria: [{ id: 'A1', correspondence: 'Switch permits only value 1; the implementation admits only that value.', boundary: 'There is only one switch; no shared cross-model boundary.', negative: 'The negative incompatible case rejects value 2;' }] })
+        }
+        const { rating_evidence: evidence } = JSON.parse(prompt.slice(prompt.indexOf('\n') + 1)) as { rating_evidence: Record<string, { criteria: string[]; text: string }> }
+        const scores = Object.fromEntries(['coverage', 'proof', 'safety', 'visibility', 'rollback'].map(name => {
+          const [id, fact] = Object.entries(evidence).find(([, fact]) => fact.criteria.includes(name))!
+          return [name, { score: 8, evidence: fact.text, facts: [id] }]
+        }))
+        return JSON.stringify({ events: [], needs: { kind: 'state-machine', ...(variant === 'missing' ? { missing: 'Additional required case.' } : {}), scores } })
+      } })
+    const checked = variant === 'complete' || variant === 'missing'
+    assert.equal(verified, checked, variant)
+    assert.equal(sawReceipt, checked, variant)
+    if (variant === 'complete') assert.deepEqual(Object.values(result.needs!.scores).map(score => score.score), [8, 8, 8, 8, 8])
+    assert.equal(result.storyBy, 'model', variant)
+    assert.equal(result.blind.ran, true, variant)
+    assert.equal(result.notRated, undefined, variant)
+    assert.deepEqual(result.needs?.proofCoverage, variant === 'complete' ? { spec, models: [modelPath], tests: [tests] } : undefined, variant)
+  }
+})
+
 const PACKAGE = JSON.stringify({ name: 'shop', type: 'module', scripts: { test: 'node --test' } })
 const TEST_HEADER = "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n"
 
