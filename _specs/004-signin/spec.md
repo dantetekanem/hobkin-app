@@ -64,6 +64,8 @@ Every way to reach a model comes from Pi, the way Pi's own `/login` and `/model`
 
 ## Proof
 
+Partial formal coverage: [ProviderObservation.tla](../tla/signin/ProviderObservation.tla) and [ProviderObservation.cfg](../tla/signin/ProviderObservation.cfg) model A20's snapshot notifications via `Observe`, `InitialSafe`, `ObservationSafe` and `QuietObservation`. The model assumes distinct provider identities and an already computed readiness flag; it checks notification safety, not authentication or callback delivery. Joint invariants with [002-host](../002-host/spec.md), onboarding and tier selection remain unproved. A17's real subscription and the rendered screen require separate evidence. Other active criteria remain outside this model; full proof coverage is not claimed.
+
 - A1. `host/test/signin.test.ts` › "reports signed out when no model is available"
 - ~~A2. `host/test/signin.test.ts` › "carries the auth url and finishes when the provider resolves"~~ Retired with A2.
 - A3. `host/test/signin.test.ts` › "a pasted redirect url resolves the manual prompt"
