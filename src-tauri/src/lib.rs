@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, Wry, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
@@ -256,6 +256,9 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         icon: Some(tauri::include_image!("icons/icon.png")),
         ..Default::default()
     };
+    // Tauri's predefined Close item always binds ⌘W. Keep explicit menu commands without that shortcut.
+    let file_close = MenuItem::with_id(app, "file-close-window", "Close", true, None::<&str>)?;
+    let window_close = MenuItem::with_id(app, "window-close-window", "Close", true, None::<&str>)?;
     Menu::with_items(
         app,
         &[
@@ -274,7 +277,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &PredefinedMenuItem::quit(app, None)?,
                 ],
             )?,
-            &Submenu::with_items(app, "File", true, &[&PredefinedMenuItem::close_window(app, None)?])?,
+            &Submenu::with_items(app, "File", true, &[&file_close])?,
             &Submenu::with_items(
                 app,
                 "Edit",
@@ -298,7 +301,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &PredefinedMenuItem::minimize(app, None)?,
                     &PredefinedMenuItem::maximize(app, None)?,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::close_window(app, None)?,
+                    &window_close,
                 ],
             )?,
             &Submenu::with_items(app, "Help", true, &[])?,
@@ -342,6 +345,14 @@ fn keep_window_place(app: &AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .menu(|app| app_menu(app))
+        .on_menu_event(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event.id().as_ref(), "file-close-window" | "window-close-window") {
+                if let Some(window) = _app.get_focused_window() {
+                    let _ = window.close();
+                }
+            }
+        })
         // Reopens the window at the size, position and maximized state it was last left in.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         // The Mac's notifications for what needs the user (037-notifications).
