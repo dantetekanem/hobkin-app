@@ -153,6 +153,8 @@ On 2026-11-14 the questions half moved to `044-goal-first-setup`, on the user's 
 
 ## Proof
 
+Partial formal model for A5: [`OnboardingGate.tla`](../tla/OnboardingGate.tla) and [`OnboardingGate.cfg`](../tla/OnboardingGate.cfg). Observe abstracts Pi and account observations (004-signin); Skip models the guarded story transition. Safe preserves readiness at exit, assuming observations are atomic and frozen after exit. It does not prove that a provider remains connected later. Other criteria, joint invariants and visual checks remain separate obligations.
+
 - A1. `ui/test/onboarding.test.ts` › "the setup shows on the first run, and not once it has been seen"
 - A2. `ui/test/onboarding.test.ts` › "?setup=1 in the address shows it whatever was saved"
 - A5. `ui/test/onboarding-story.test.ts` › "skip shows only once Pi is in and a model account answers, and before that no way of skipping does anything" and "skip ends the story from anywhere once it shows, the last bubble ends it as done, and then nothing moves". The button in the window reads the same rule; not seen in a window.
