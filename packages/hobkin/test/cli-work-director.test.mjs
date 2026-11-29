@@ -2164,9 +2164,14 @@ test('two items of one project run at once, each kept and settled on its own', {
   const [onFirst] = h.director.running().filter(run => run.item === first.id);
   assert.match(onFirst.branch, /^hobkin\/[0-9a-f]{6}-update-rack$/, 'a run says which branch it holds');
   assert.equal(onFirst.ships, first.id, 'and whose description it writes');
-  await new Promise(resolve => setTimeout(resolve, 200));
-  gates.get(first.id)?.resolve();
-  await new Promise(resolve => setTimeout(resolve, 200));
+  // Each run reaches its agent, and later settles, in its own time on a busy computer, so the test waits for each, not for a fixed while.
+  const until = async (done, what) => {
+    for (let tries = 0; tries < 500 && !done(); tries++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(done(), what);
+  };
+  await until(() => gates.has(first.id) && gates.has(second.id), 'both runs reached their agents');
+  gates.get(first.id).resolve();
+  await until(() => !h.director.running().some(run => run.item === first.id), 'the first run settled');
   assert.deepEqual(h.director.running().map(run => run.item), [second.id], 'the first run settled and left the second');
   assert.notEqual(readItems(h.root, 'api').find(entry => entry.id === first.id).state, 'doing');
   gates.get(second.id)?.resolve();
