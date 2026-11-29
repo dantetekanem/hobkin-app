@@ -49,6 +49,19 @@ export function readYolo(root) {
 const readinessFile = (root, slug) => join(paths(root, slug).directory, 'yolo.json');
 const readinessItem = (root, slug) => readItems(root, slug).find(({ key }) => key === READY_KEY) ?? null;
 
+/**
+ * Whether an item is its project's own readiness work: the readiness item itself, or the finished work its readiness record filed for a branch
+ * a readiness run set parts up on. Only that record names those, and only the readiness run writes it, so no key a run gives an item makes it
+ * one. YOLO mode weighs this work by its rating like any change, and a project that is not ready yet does not hold it (`yolo-pass.mjs`): it
+ * is what makes the project ready, and held behind the bar it builds it could never land by itself.
+ */
+export function isReadinessWork(root, slug, item) {
+  if (!item) return false;
+  if (readinessItem(root, slug)?.id === item.id) return true;
+  const record = readKeptJson(readinessFile(root, slug), null);
+  return Object.values(record?.parts ?? {}).some(part => part?.item === item.id);
+}
+
 // Each project's own switch, as the window set it, or null in a home where no switch was set yet.
 const projectSwitches = ({ yoloProjects }) => (yoloProjects && typeof yoloProjects === 'object' && !Array.isArray(yoloProjects) ? yoloProjects : null);
 

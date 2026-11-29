@@ -1,4 +1,3 @@
-import { isProofCoverage, wakeProofDecision } from './proof-routing.mjs';
 import { keptReview } from './classified.mjs';
 import { readItems, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
@@ -10,6 +9,15 @@ import { readUnmerged } from './unmerged.mjs';
  */
 
 export const GRADED_BY = 'change-review';
+const numbered = /^_specs\/\d{3}-[\w-]+\/spec\.md$/;
+const modulePath = /^_specs\/tla\/(?:[\w-]+\/)+[\w-]+\.tla$/;
+const testPath = /^(?:[\w-]+\/)*(?:test|tests|__tests__)\/(?:[\w-]+\/)*[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const listOf = (list, pattern) => Array.isArray(list) && list.length > 0 && list.every(path => typeof path === 'string' && pattern.test(path));
+/**
+ * What a review of proof work says it matched: a numbered spec, the models that cover it and the tests that compare them with the code. It is
+ * kept with the ratings as what the review saw. It decides no merge: proof work lands on hobkin's own checks (`proof-lane.mjs`).
+ */
+export const isProofCoverage = receipt => Boolean(receipt) && numbered.test(receipt.spec) && listOf(receipt.models, modulePath) && listOf(receipt.tests, testPath);
 // Finished work waiting to merge, as a branch or as its own pull request.
 const FINISHED = ['branch', 'pr'];
 
@@ -35,6 +43,5 @@ export function recordGrades(root, slug, id, grades, now = Date.now()) {
   const coverage = isProofCoverage(grades.proofCoverage) && !kept.missing ? { proofCoverage: grades.proofCoverage } : {};
   const review = { ...kept, ...coverage, by: GRADED_BY, at: new Date(now).toISOString() };
   updateItem(root, slug, id, { review }, now);
-  if (coverage.proofCoverage) wakeProofDecision(root, slug, id, kept.head);
   return review;
 }

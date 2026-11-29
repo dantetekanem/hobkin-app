@@ -401,6 +401,8 @@ export interface YoloChange {
   setting?: string | null
   /** Exact surveyed commit when a missing or stale native review is the sole known change hold. */
   reviewHead?: string
+  /** The project's own readiness work, which is rated and merges while its project is still getting ready. An older hobkin does not send it. */
+  readiness?: boolean
 }
 
 /** A change YOLO mode merged by itself, from its ledger. */

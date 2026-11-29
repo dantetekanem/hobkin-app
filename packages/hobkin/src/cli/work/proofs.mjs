@@ -162,7 +162,7 @@ function tlapsWords({ proof }) {
 }
 
 /** What a run showed, in the line a proof score's evidence takes. */
-function lineOf(run) {
+export function lineOf(run) {
   const where = run.head ? `at ${run.head.slice(0, SHORT_SHA)}` : null;
   const parts = [tlcWords(run), tlapsWords(run), where].filter(Boolean);
   return parts.join(' · ').slice(0, LONGEST_LINE);
@@ -180,21 +180,35 @@ function factOf(spec, run, extra = {}) {
  * otherwise, or an action never fired) or `unchecked`. A run counts only at that head and on the spec committed there, and one that broke there
  * outweighs one that held.
  */
-export function formalRun(run, head, spec, cfgHash) {
-  const positive = value => Number.isInteger(value) && value > 0;
-  const done = id => Array.isArray(run.steps) && run.steps.some(step => step.id === id && step.state === 'done');
-  const proof = run.proof;
-  return Boolean(run.finished && cfgHash && run.checkedHead === head && run.cfgHash === cfgHash
-    && run.cfg === spec.replace(/\.tla$/, '.cfg') && run.tlcExitCode === 0
-    && counts(run) && ['parse', 'check', 'prove'].every(done)
-    && positive(run.stats?.distinct) && positive(run.stats?.generated) && run.stats?.queue === 0
-    && run.actions.every(action => positive(action.count))
-    && Array.isArray(run.rules) && run.rules.some(rule => ['invariant', 'property'].includes(rule.kind))
-    && run.rules.every(rule => rule.status === 'holds')
-    && proof?.strict === true && proof.proved === true && proof.exitCode === 0
-    && Array.isArray(proof.obligations) && proof.obligations.length > 0
-    && proof.obligations.every(obligation => obligation.status === 'proved'));
+const positive = value => Number.isInteger(value) && value > 0;
+const stepDone = (run, id) => Array.isArray(run.steps) && run.steps.some(step => step.id === id && step.state === 'done');
+
+/** Whether strict TLAPS proved every step of the run's proof, and it had steps to prove. */
+const proved = ({ proof }) => proof?.strict === true && proof.proved === true && proof.exitCode === 0
+  && Array.isArray(proof.obligations) && proof.obligations.length > 0
+  && proof.obligations.every(obligation => obligation.status === 'proved');
+
+/**
+ * Why a run does not verify its spec as committed at `head`, in words that follow the spec's name, or null when it does: SANY parsed it and TLC
+ * checked it there on a clean checkout with its own cfg, every action fired, every rule held, and, when the spec has a proof (`proves`), strict
+ * TLAPS proved every step. The first thing wrong is the one said.
+ */
+export function whyNotVerified(run, { head, spec, cfgHash, proves }) {
+  if (!run?.finished) return 'did not finish its check';
+  if (run.outcome === 'broken') return `breaks: ${run.broken ?? 'a rule'}`;
+  if (run.outcome !== 'holds') return `did not hold: ${run.message ?? `it was ${run.outcome ?? 'never finished'}`}`;
+  if (!cfgHash || run.cfgHash !== cfgHash || run.cfg !== spec.replace(/\.tla$/, '.cfg')) return 'was not checked with its own committed cfg';
+  if (run.checkedHead !== head) return 'was not checked on the clean commit that lands';
+  if (!stepDone(run, 'parse') || !stepDone(run, 'check')) return 'was not parsed and checked to the end';
+  if (!counts(run) || !run.actions.every(action => positive(action.count))) return unfired(run).length ? `checked nothing ${unfired(run).join(', ')} guards: ${unfired(run).join(', ')} never fired` : 'counted no action';
+  if (!Array.isArray(run.rules) || !run.rules.some(rule => ['invariant', 'property'].includes(rule.kind))) return 'checks no invariant or property';
+  if (!run.rules.every(rule => rule.status === 'holds')) return 'left a rule that does not hold';
+  if (run.tlcExitCode !== 0 || !positive(run.stats?.distinct) || !positive(run.stats?.generated) || run.stats?.queue !== 0) return 'did not hold: TLC did not end cleanly with every state explored';
+  if (proves && (!stepDone(run, 'prove') || !proved(run))) return 'has a proof that is not proved under strict TLAPS';
+  return null;
 }
+
+export const formalRun = (run, head, spec, cfgHash) => !whyNotVerified(run, { head, spec, cfgHash, proves: true });
 
 export function modelFacts(runs, { slug, head, specs = [] }) {
   return specs.map(({ spec, sha256, cfgHash, changed = false }) => {

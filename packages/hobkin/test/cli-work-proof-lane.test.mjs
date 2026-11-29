@@ -1,0 +1,567 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { runWorkCommand } from '../src/cli/work/commands.mjs';
+import { isProofWork, proofPass, proofWaits } from '../src/cli/work/proof-lane.mjs';
+import { pauseWork } from '../src/cli/work/controls.mjs';
+import { fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
+import { landBranch, mergeCandidate } from '../src/cli/work/tree.mjs';
+import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
+import { holdsOf } from '../src/cli/work/yolo-pass.mjs';
+import { readYolo, readinessOf } from '../src/cli/work/yolo.mjs';
+import { codeHost } from './helpers/code-host.mjs';
+import { director, studied } from './helpers/work-director.mjs';
+import { commit, git } from './helpers/work-fixture.mjs';
+import { NOW, survey, workspace } from './helpers/yolo-fixture.mjs';
+
+const MODEL = '_specs/tla/routines/RoutineSchedule.tla';
+const CONFIG = MODEL.replace(/\.tla$/, '.cfg');
+const NOTE = '_specs/010-routines/spec.md';
+const TEST = 'host/test/routine-conformance.test.mjs';
+
+const modelText = (proof = true) => [
+  '---- MODULE RoutineSchedule ----',
+  '\\* models: app.txt',
+  'VARIABLE due',
+  'Init == due = FALSE',
+  '\\* code: app.txt:1',
+  'Fire == due\' = TRUE',
+  'Next == Fire',
+  'Safe == due \\in BOOLEAN',
+  ...(proof ? ['THEOREM Safety == Safe', 'BY DEF Safe'] : []),
+  '====',
+  '',
+].join('\n');
+const proofFiles = (proof = true) => ({ [MODEL]: modelText(proof), [CONFIG]: 'INIT Init\nNEXT Next\nINVARIANT Safe\n', [NOTE]: 'Model: RoutineSchedule.\n' });
+
+const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+/** A branch from `main` holding these files in one commit, with the checkout back on `main`. */
+function branchWith(checkout, branch, files) {
+  git(checkout, 'switch', '-qc', branch);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(checkout, path)), { recursive: true });
+    writeFileSync(join(checkout, path), text);
+  }
+  git(checkout, 'add', '.');
+  git(checkout, 'commit', '-qm', `Model ${branch}`);
+  git(checkout, 'switch', '-q', 'main');
+  return git(checkout, 'rev-parse', branch);
+}
+
+/** Work on a branch as a run left it: finished, or still open with what is left, as a proof run that modeled one criterion leaves it. */
+function proofWork(h, title, { files = proofFiles(), state = 'branch', left = null } = {}) {
+  const branch = `hobkin/${title.toLowerCase().replaceAll(' ', '-')}`;
+  const head = branchWith(h.checkouts.api, branch, files);
+  const { id } = fileItem(h.root, 'api', { key: title, kind: 'improvement', title, brief: 'Prove the spec.' }, NOW);
+  updateItem(h.root, 'api', id, { state, branch, proof: 'The model holds.', left, attempts: state === 'open' ? 1 : 0 }, NOW);
+  return { id, branch, head };
+}
+
+/** The run `hobkin proof check` records when everything passes on the clean commit it was given, read from the tree it ran in. */
+const passingRun = ({ tree, spec, head, slug, item }, change = {}) => ({
+  id: `20260601-120000-${spec.split('/').at(-1).replace('.tla', '').toLowerCase()}-ab12`,
+  project: slug,
+  item,
+  spec,
+  cfg: spec.replace(/\.tla$/, '.cfg'),
+  head,
+  checkedHead: head,
+  specHash: sha256(join(tree, spec)),
+  cfgHash: sha256(join(tree, spec.replace(/\.tla$/, '.cfg'))),
+  outcome: 'holds',
+  finished: new Date(NOW).toISOString(),
+  tlcExitCode: 0,
+  steps: ['parse', 'check', 'prove'].map(id => ({ id, state: 'done' })),
+  stats: { distinct: 2, generated: 3, queue: 0, depth: 2 },
+  actions: [{ name: 'Fire', count: 2 }],
+  rules: [{ name: 'Safe', kind: 'invariant', status: 'holds' }],
+  proof: { strict: true, proved: true, exitCode: 0, obligations: [{ status: 'proved' }] },
+  ...change,
+});
+
+/** hobkin's checker and test runner, standing in for TLC, TLAPS and Node: each call is kept, and `change` alters what a check found. */
+function tools(change = {}, tests = {}) {
+  const checked = [];
+  const tested = [];
+  const check = async asked => {
+    checked.push(asked);
+    return passingRun(asked, typeof change === 'function' ? change(asked) : change);
+  };
+  const runTest = async asked => {
+    tested.push(asked);
+    return tests[asked.path] ?? null;
+  };
+  return { check, test: runTest, checked, tested };
+}
+
+const itemOf = (h, { id }) => readItems(h.root, 'api').find(item => item.id === id);
+const onMain = (h, path) => existsSync(join(h.checkouts.api, path));
+const pass = (h, options) => proofPass(h.root, { now: NOW, ...options });
+
+test('proof work is models, their configs, spec notes and tests, with at least one model', () => {
+  assert.equal(isProofWork([MODEL, CONFIG, NOTE]), true);
+  assert.equal(isProofWork([CONFIG]), true, 'a config alone changes what its model checks');
+  assert.equal(isProofWork([MODEL, CONFIG, NOTE, TEST]), true);
+  assert.equal(isProofWork([NOTE]), false, 'a note alone proves nothing');
+  assert.equal(isProofWork([TEST]), false);
+  assert.equal(isProofWork([MODEL, 'host/src/routines.ts']), false, 'code with its model is a change like any other');
+  assert.equal(isProofWork([MODEL, 'host/test/helpers/fixture.mjs']), false, 'a helper other tests load is not one test');
+  assert.equal(isProofWork([]), false);
+});
+
+test('verified proof work lands by itself at the commit hobkin checked, with YOLO mode off and its project not ready', async t => {
+  const h = workspace(t);
+  const change = proofWork(h, 'Model the schedule');
+  await survey(h);
+  assert.equal(readYolo(h.root).on, false);
+  assert.equal(readinessOf(h.root, 'api').ready, false);
+
+  const lane = tools();
+  const { merged, waiting } = await pass(h, lane);
+
+  assert.deepEqual(waiting, []);
+  assert.equal(merged.length, 1);
+  const main = git(h.checkouts.api, 'rev-parse', 'main');
+  assert.equal(merged[0].target, main);
+  assert.equal(lane.checked.length, 1);
+  assert.equal(lane.checked[0].head, main, 'the commit that landed is the one that was checked');
+  assert.equal(lane.checked[0].spec, MODEL);
+  assert.ok(onMain(h, MODEL) && onMain(h, CONFIG) && onMain(h, NOTE));
+  const item = itemOf(h, change);
+  assert.equal(item.state, 'merged');
+  assert.equal(item.landed.route, 'proof');
+});
+
+test('a branch behind the default branch is checked and landed as its merge, never as it stood before', async t => {
+  const h = workspace(t);
+  const change = proofWork(h, 'Model the schedule');
+  commit(h.checkouts.api, 'app.txt', 'two\n');
+  await survey(h);
+
+  const lane = tools();
+  const { merged } = await pass(h, lane);
+
+  const main = git(h.checkouts.api, 'rev-parse', 'main');
+  assert.equal(merged[0].target, main);
+  assert.notEqual(main, change.head, 'the merge is its own commit');
+  assert.equal(lane.checked[0].head, main);
+  assert.equal(readFileSync(join(lane.checked[0].tree, 'app.txt'), 'utf8'), 'two\n', 'the tree checked holds what the default branch gained');
+  assert.equal(git(h.checkouts.api, 'log', '-1', '--format=%s', 'main'), 'Merge verified proof: RoutineSchedule');
+});
+
+test('a model that fails any of hobkin\'s own checks never lands, and says which', async t => {
+  const failures = {
+    'breaks': [{ outcome: 'broken', broken: 'Safe' }, /RoutineSchedule\.tla breaks: Safe/],
+    'never finished': [{ outcome: 'stopped', message: 'Stopped at the time limit of 20 minutes.' }, /did not hold: Stopped at the time limit/],
+    'an action never fired': [{ actions: [{ name: 'Fire', count: 0 }] }, /Fire never fired/],
+    'no rule checked': [{ rules: [] }, /checks no invariant or property/],
+    'another commit': [{ checkedHead: 'f'.repeat(40) }, /not checked on the clean commit that lands/],
+    'an uncommitted edit': [{ specHash: 'e'.repeat(64) }, /not checked as committed/],
+    'TLC ended badly': [{ tlcExitCode: 1 }, /TLC did not end cleanly/],
+    'the proof failed': [{ proof: { strict: true, proved: false, exitCode: 1, obligations: [{ status: 'failed' }] } }, /proof that is not proved under strict TLAPS/],
+    'the proof never ran': [{ proof: undefined, steps: [{ id: 'parse', state: 'done' }, { id: 'check', state: 'done' }, { id: 'prove', state: 'skipped' }] }, /proof that is not proved under strict TLAPS/],
+  };
+  for (const [name, [change, why]] of Object.entries(failures)) {
+    const h = workspace(t);
+    const work = proofWork(h, 'Model the schedule');
+    await survey(h);
+    const tip = git(h.checkouts.api, 'rev-parse', 'main');
+
+    const { merged, waiting } = await pass(h, tools(change));
+
+    assert.deepEqual(merged, [], name);
+    assert.match(waiting[0].why, why, name);
+    assert.equal(git(h.checkouts.api, 'rev-parse', 'main'), tip, name);
+    assert.equal(itemOf(h, work).state, 'branch', name);
+  }
+});
+
+test('a check that hobkin could not run at all leaves the change waiting', async t => {
+  const h = workspace(t);
+  proofWork(h, 'Model the schedule');
+  await survey(h);
+  const { merged, waiting } = await pass(h, { check: async () => null, test: async () => null });
+  assert.deepEqual(merged, []);
+  assert.match(waiting[0].why, /did not finish/);
+});
+
+test('a model with no proof lands on its model check, and one with a proof only once strict TLAPS proved it', async t => {
+  const h = workspace(t);
+  proofWork(h, 'Model the schedule', { files: proofFiles(false) });
+  await survey(h);
+  const unproved = { proof: undefined, steps: [{ id: 'parse', state: 'done' }, { id: 'check', state: 'done' }, { id: 'prove', state: 'skipped' }] };
+  const { merged } = await pass(h, tools(unproved));
+  assert.equal(merged.length, 1);
+});
+
+test('a change that touches code is not proof work: the lane leaves it to the usual yes', async t => {
+  const h = workspace(t);
+  const mixed = proofWork(h, 'Model and change', { files: { ...proofFiles(), 'app.txt': 'changed\n' } });
+  await survey(h);
+  const lane = tools();
+  const { merged, waiting } = await pass(h, lane);
+  assert.deepEqual([merged, waiting], [[], []]);
+  assert.deepEqual(lane.checked, []);
+  assert.equal(itemOf(h, mixed).state, 'branch');
+});
+
+test('the checked part of an item still open lands, and the item carries on from the default branch with its tries back at zero', async t => {
+  const h = workspace(t);
+  const work = proofWork(h, 'Prove the routines', { state: 'open', left: 'Model the remaining criteria.' });
+  await survey(h);
+
+  const { merged } = await pass(h, tools());
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].part, true);
+  assert.ok(onMain(h, MODEL));
+  const item = itemOf(h, work);
+  assert.equal(item.state, 'open', 'what is left is still the item\'s work');
+  assert.equal(item.branch, null, 'its next run starts from the default branch');
+  assert.equal(item.attempts, 0);
+  assert.equal(item.left, 'Model the remaining criteria.');
+  assert.equal(item.landedParts.length, 1);
+  assert.equal(item.landedParts[0].sha, git(h.checkouts.api, 'rev-parse', 'main'));
+});
+
+test('a conformance test rides along only when hobkin ran it at that commit and it passed', async t => {
+  const files = { ...proofFiles(), [TEST]: 'import { test } from "node:test";\ntest("conforms", () => {});\n' };
+  const passed = workspace(t);
+  proofWork(passed, 'Model the schedule', { files });
+  await survey(passed);
+  const lane = tools();
+  const landed = await pass(passed, lane);
+  assert.equal(landed.merged.length, 1);
+  assert.deepEqual(lane.tested.map(({ path }) => path), [TEST]);
+  assert.equal(lane.tested[0].head, git(passed.checkouts.api, 'rev-parse', 'main'));
+  assert.ok(onMain(passed, TEST));
+
+  const failed = workspace(t);
+  proofWork(failed, 'Model the schedule', { files });
+  await survey(failed);
+  const held = await pass(failed, tools({}, { [TEST]: 'its test host/test/routine-conformance.test.mjs fails at this commit: 1 of 1 failed' }));
+  assert.deepEqual(held.merged, []);
+  assert.match(held.waiting[0].why, /routine-conformance\.test\.mjs fails at this commit/);
+  assert.ok(!onMain(failed, TEST));
+});
+
+test('hobkin runs a changed test itself with Node\'s own runner at the commit that would land, and one it cannot run waits', async t => {
+  const manifest = { 'package.json': '{ "type": "module", "scripts": { "test": "node --test" } }\n' };
+  const passing = 'import { test } from "node:test";\ntest("fires once", () => {});\n';
+  const failing = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("fires once", () => assert.equal(1, 2));\n';
+  const withTest = (h, text, packaged = true) => {
+    if (packaged) commit(h.checkouts.api, 'package.json', manifest['package.json']);
+    proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [TEST]: text } });
+  };
+  const real = () => ({ check: tools().check });
+
+  const passes = workspace(t);
+  withTest(passes, passing);
+  await survey(passes);
+  assert.equal((await pass(passes, real())).merged.length, 1);
+  assert.ok(onMain(passes, TEST));
+
+  const fails = workspace(t);
+  withTest(fails, failing);
+  await survey(fails);
+  const held = await pass(fails, real());
+  assert.deepEqual(held.merged, []);
+  assert.equal(held.waiting[0].why, `its test ${TEST} fails at this commit: fires once`);
+
+  const empty = workspace(t);
+  withTest(empty, 'import { test } from "node:test";\ntest.skip("fires once", () => {});\n');
+  await survey(empty);
+  const ranNothing = await pass(empty, real());
+  assert.deepEqual(ranNothing.merged, []);
+  assert.equal(ranNothing.waiting[0].why, `its test ${TEST} ran no test that passed at this commit`);
+
+  const unknown = workspace(t);
+  withTest(unknown, passing, false);
+  await survey(unknown);
+  const waits = await pass(unknown, real());
+  assert.deepEqual(waits.merged, []);
+  assert.match(waits.waiting[0].why, /hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
+});
+
+test('a change that deletes a model or a test, or conflicts with the default branch, waits and says so', async t => {
+  const h = workspace(t);
+  mkdirSync(join(h.checkouts.api, '_specs', 'tla', 'routines'), { recursive: true });
+  commit(h.checkouts.api, MODEL, modelText());
+  commit(h.checkouts.api, CONFIG, 'INIT Init\nNEXT Next\nINVARIANT Safe\n');
+  git(h.checkouts.api, 'switch', '-qc', 'hobkin/drop-the-config');
+  git(h.checkouts.api, 'rm', '-q', CONFIG);
+  git(h.checkouts.api, 'commit', '-qm', 'Drop the config');
+  git(h.checkouts.api, 'switch', '-q', 'main');
+  const { id } = fileItem(h.root, 'api', { key: 'drop', kind: 'improvement', title: 'Drop the config', brief: 'Remove it.' }, NOW);
+  updateItem(h.root, 'api', id, { state: 'branch', branch: 'hobkin/drop-the-config', proof: 'None.' }, NOW);
+  const clash = proofWork(h, 'Edit the model', { files: { [MODEL]: modelText().replace('due = FALSE', 'due = TRUE') } });
+  commit(h.checkouts.api, MODEL, modelText().replace('due = FALSE', 'due \\in BOOLEAN'));
+  await survey(h);
+
+  const { merged, waiting } = await pass(h, tools());
+
+  assert.deepEqual(merged, []);
+  const why = Object.fromEntries(waiting.map(each => [each.item, each.why]));
+  assert.match(why[id], /deletes _specs\/tla\/routines\/RoutineSchedule\.cfg/);
+  assert.match(why[clash.id], /conflicts with the default branch/);
+});
+
+test('the lane only adds: words taken out of a spec or a test, a rule taken out of a model and a link each wait for the user', async t => {
+  const note = 'Routines.\n\n- A1. Runs on time.\n- A2. Never twice.\n';
+  const conformance = 'import { test } from "node:test";\ntest("fires once", () => {});\n';
+  const cfg = 'INIT Init\nNEXT Next\nINVARIANT Safe\nINVARIANT Typed\n';
+  const model = modelText().replace('Safe == due \\in BOOLEAN', 'Safe == due \\in BOOLEAN\nTyped == due \\in BOOLEAN');
+  const cases = {
+    'a line taken out of a spec': [{ [NOTE]: 'Routines.\n\n- A1. Runs on time.\n', [CONFIG]: `${cfg}\n` }, /rewrites _specs\/010-routines\/spec\.md/],
+    'a spec\'s words changed': [{ [NOTE]: note.replace('Never twice', 'Sometimes twice'), [CONFIG]: `${cfg}\n` }, /rewrites _specs\/010-routines\/spec\.md/],
+    'an assertion taken out of a test': [{ [TEST]: 'import { test } from "node:test";\n', [CONFIG]: `${cfg}\n` }, /rewrites host\/test\/routine-conformance\.test\.mjs/],
+    'a rule taken out of a model': [{ [CONFIG]: 'INIT Init\nNEXT Next\nINVARIANT Safe\n' }, /takes Typed out of _specs\/tla\/routines\/RoutineSchedule\.cfg/],
+    'the deadlock check turned off': [{ [CONFIG]: `${cfg}CHECK_DEADLOCK FALSE\n` }, /takes the deadlock check out of/],
+  };
+  for (const [name, [files, why]] of Object.entries(cases)) {
+    const h = workspace(t);
+    branchWith(h.checkouts.api, 'base', { [MODEL]: model, [CONFIG]: cfg, [NOTE]: note, [TEST]: conformance });
+    git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
+    proofWork(h, 'Change the routines', { files });
+    await survey(h);
+    const lane = tools();
+    const { merged, waiting } = await pass(h, lane);
+    assert.deepEqual(merged, [], name);
+    assert.match(waiting[0].why, why, name);
+    assert.deepEqual(lane.checked, [], `${name}: nothing is checked for a change that is not the lane's`);
+  }
+
+  const adds = workspace(t);
+  branchWith(adds.checkouts.api, 'base', { [MODEL]: model, [CONFIG]: cfg, [NOTE]: note, [TEST]: conformance });
+  git(adds.checkouts.api, 'merge', '-q', '--ff-only', 'base');
+  proofWork(adds, 'Extend the routines', { files: {
+    [NOTE]: note.replace('- A2. Never twice.', '- A2. Never twice. Model: RoutineSchedule.tla.').concat('- A3. Skips a holiday.\n'),
+    [TEST]: `${conformance}test("skips a holiday", () => {});\n`,
+    [CONFIG]: `${cfg}INVARIANT Safe\n`,
+    [MODEL]: model.replace('Fire == due\' = TRUE', 'Fire == due\' = ~due'),
+  } });
+  await survey(adds);
+  const landed = await pass(adds, tools());
+  assert.equal(landed.merged.length, 1, 'a line extended, lines added and a model edited all land');
+
+  const linked = workspace(t);
+  git(linked.checkouts.api, 'switch', '-qc', 'hobkin/link-a-model');
+  for (const [path, text] of Object.entries(proofFiles())) {
+    mkdirSync(dirname(join(linked.checkouts.api, path)), { recursive: true });
+    writeFileSync(join(linked.checkouts.api, path), text);
+  }
+  symlinkSync('../../../app.txt', join(linked.checkouts.api, '_specs/tla/routines/Linked.tla'));
+  git(linked.checkouts.api, 'add', '.');
+  git(linked.checkouts.api, 'commit', '-qm', 'Link a model');
+  git(linked.checkouts.api, 'switch', '-q', 'main');
+  const { id } = fileItem(linked.root, 'api', { key: 'link', kind: 'improvement', title: 'Link a model', brief: 'Prove the spec.' }, NOW);
+  updateItem(linked.root, 'api', id, { state: 'branch', branch: 'hobkin/link-a-model', proof: 'The model holds.' }, NOW);
+  await survey(linked);
+  const held = await pass(linked, tools());
+  assert.deepEqual(held.merged, []);
+  assert.match(held.waiting[0].why, /adds _specs\/tla\/routines\/Linked\.tla as a link or an executable file/);
+});
+
+test('work mode off or paused, a paused project, a running agent and a no each keep the lane from landing anything', async t => {
+  const holds = {
+    'its project paused': h => pauseWork(h.root, 'api'),
+    'work mode off': h => writeMode(h.root, { enabled: false }),
+    'work mode paused': h => writeMode(h.root, { pausedAt: new Date(NOW).toISOString() }),
+    'an agent on it': (h, work) => {
+      writeOwnerView(h.root, { running: [{ id: 'work:api:do:1', slug: 'api', lane: 'do', item: work.id }] });
+      writeFileSync(join(h.root, 'runtime.lock'), '');
+    },
+    'declined': (h, work) => updateItem(h.root, 'api', work.id, { state: 'declined' }, NOW),
+  };
+  for (const [name, hold] of Object.entries(holds)) {
+    const h = workspace(t);
+    const work = proofWork(h, 'Model the schedule');
+    await survey(h);
+    hold(h, work);
+    const lane = tools();
+    const { merged } = await pass(h, lane);
+    assert.deepEqual(merged, [], name);
+    assert.deepEqual(lane.checked, [], name);
+    assert.ok(!onMain(h, MODEL), name);
+  }
+});
+
+test('only the commit that was checked lands: a branch that moved since, or a commit that is not this branch on the default branch, is refused', async t => {
+  const h = workspace(t);
+  const work = proofWork(h, 'Model the schedule');
+  const repo = h.checkouts.api;
+  const tip = git(repo, 'rev-parse', 'main');
+  const landing = { repo, base: 'main', tip, branch: work.branch, message: 'never merged' };
+
+  await assert.rejects(landBranch({ ...landing, expectedHead: tip }), /moved/);
+  await assert.rejects(landBranch({ ...landing, checked: tip }), /was checked is not this branch/);
+  assert.equal(git(repo, 'rev-parse', 'main'), tip);
+
+  const checked = await mergeCandidate({ repo, tip, head: work.head, message: 'Merge verified proof' });
+  assert.equal(await landBranch({ ...landing, expectedHead: work.head, checked }), checked);
+  assert.equal(git(repo, 'rev-parse', 'main'), checked);
+});
+
+test('the user\'s own order lands verified proof work while work mode is off', async t => {
+  const h = workspace(t);
+  proofWork(h, 'Model the schedule');
+  await survey(h);
+  writeMode(h.root, { enabled: false });
+  const { merged } = await pass(h, { ...tools(), explicit: true });
+  assert.equal(merged.length, 1);
+  assert.ok(onMain(h, MODEL));
+});
+
+test('a model that failed is not checked again at the same commit for a day, and is once its branch moves', async t => {
+  const h = workspace(t);
+  const work = proofWork(h, 'Model the schedule');
+  await survey(h);
+  const broken = tools({ outcome: 'broken', broken: 'Safe' });
+  await pass(h, broken);
+  const again = await pass(h, broken);
+  assert.equal(broken.checked.length, 1, 'one try for one commit');
+  assert.match(again.waiting[0].why, /breaks: Safe/);
+  assert.match(proofWaits(h.root, 'api', work.branch), /breaks: Safe/);
+
+  git(h.checkouts.api, 'switch', '-q', work.branch);
+  commit(h.checkouts.api, NOTE, 'Model: RoutineSchedule, fixed.\n');
+  git(h.checkouts.api, 'switch', '-q', 'main');
+  await survey(h);
+  const fixed = tools();
+  const { merged } = await pass(h, fixed);
+  assert.equal(merged.length, 1);
+  assert.equal(proofWaits(h.root, 'api', work.branch), null);
+});
+
+test('several verified changes land one after another, each checked on top of the one before', async t => {
+  const h = workspace(t);
+  const other = '_specs/tla/routines/Other.tla';
+  proofWork(h, 'Model the schedule');
+  proofWork(h, 'Model the other', { files: { [other]: modelText().replace('RoutineSchedule', 'Other'), [other.replace('.tla', '.cfg')]: 'INIT Init\nNEXT Next\nINVARIANT Safe\n' } });
+  await survey(h);
+  const lane = tools();
+  const { merged } = await pass(h, lane);
+  assert.equal(merged.length, 2);
+  assert.ok(onMain(h, MODEL) && onMain(h, other));
+  const [first, second] = lane.checked;
+  assert.notEqual(first.head, second.head);
+  assert.equal(git(h.checkouts.api, 'merge-base', first.head, second.head), first.head, 'the second was checked on top of the first');
+  assert.equal(git(h.checkouts.api, 'rev-parse', 'main'), second.head);
+});
+
+test('YOLO mode asks no rating of proof work and never merges it by one: it is the lane\'s', () => {
+  const scores = Object.fromEntries(['proof', 'safety', 'rollback', 'coverage', 'visibility'].map(name => [name, { score: 10, evidence: name }]));
+  const head = 'a'.repeat(40);
+  const asked = {
+    yolo: { on: true, rate: 8 }, on: true, readiness: { ready: true }, landable: true, row: {},
+    proof: 'hobkin checks it on its next pass',
+    unit: { kind: 'branch', sha: head, paths: [MODEL, CONFIG, NOTE], size: { files: 3, additions: 30 }, area: '_specs/tla' },
+    item: { state: 'branch', kind: 'improvement', review: { by: 'change-review', head, kind: 'state-machine', scores } },
+  };
+  const holds = [...holdsOf(asked)];
+  assert.deepEqual(holds.map(({ why }) => why), ['it is proof work, which lands once hobkin\'s own checks pass: hobkin checks it on its next pass']);
+  assert.ok(holds.every(hold => !hold.needsReview));
+});
+
+test('hobkin work proofs says what waits and why, and with land it lands what passes on the user\'s word', async t => {
+  const h = workspace(t);
+  const work = proofWork(h, 'Model the schedule');
+  await survey(h);
+  writeMode(h.root, { enabled: false });
+
+  const before = await runWorkCommand(h.root, ['proofs'], null);
+  assert.deepEqual(before.waiting.map(({ item, why }) => [item, why]), [[work.id, 'hobkin checks it on its next pass']]);
+
+  const lane = tools();
+  const landed = await runWorkCommand(h.root, ['proofs', 'land'], null, { proofTools: lane });
+  assert.equal(landed.ok, true);
+  assert.match(landed.message, /Landed 1 verified proof change/);
+  assert.ok(onMain(h, MODEL));
+  assert.deepEqual((await runWorkCommand(h.root, ['proofs'], null)).waiting, []);
+});
+
+test('a run that leaves proof work on its branch has it checked and landed before its item starts again, and the item carries on from there', async t => {
+  const h = director(t);
+  const checkout = studied(h, 'api');
+  const lane = tools();
+  h.director.proofTools = lane;
+  const { id } = fileItem(h.root, 'api', { key: 'prove', kind: 'improvement', title: 'Prove the routines', brief: 'Prove the spec.' }, h.clock);
+  const runs = () => h.calls.filter(call => call.purpose === 'work-do');
+  h.agent = async request => {
+    if (request.purpose !== 'work-do' || runs().length > 1) return;
+    for (const [path, text] of Object.entries(proofFiles())) {
+      mkdirSync(dirname(join(request.cwd, path)), { recursive: true });
+      writeFileSync(join(request.cwd, path), text);
+    }
+    git(request.cwd, 'add', '.');
+    git(request.cwd, 'commit', '-qm', 'Model the routine schedule');
+    updateItem(h.root, 'api', id, { state: 'open', proof: 'The model holds.', left: 'Model the remaining criteria.' }, h.clock);
+  };
+
+  await h.tick();
+  assert.equal(runs().length, 1);
+  assert.ok(!existsSync(join(checkout, MODEL)), 'the run itself merges nothing');
+
+  await h.tick();
+  assert.equal(runs().length, 1, 'its item waits while the owner checks what the run left');
+  assert.equal(lane.checked.length, 1);
+  assert.equal(lane.checked[0].head, git(checkout, 'rev-parse', 'main'));
+  assert.ok(existsSync(join(checkout, MODEL)));
+  const item = readItems(h.root, 'api').find(entry => entry.id === id);
+  assert.equal(item.landedParts.length, 1);
+  assert.equal(item.branch, null);
+  assert.equal(item.left, 'Model the remaining criteria.');
+  assert.notEqual(item.state, 'merged');
+
+  await h.tick();
+  assert.equal(runs().length, 2, 'then it carries on');
+  assert.ok(existsSync(join(runs()[1].cwd, MODEL)), 'from a branch that holds what landed');
+});
+
+/** Proof work hobkin opened a pull request for, as the code host a test plays has it, surveyed. */
+async function proofPull(h) {
+  const branch = 'hobkin/model-the-schedule';
+  const head = branchWith(h.checkouts.api, branch, proofFiles());
+  const host = codeHost({ number: 7, branch, head });
+  const { id } = fileItem(h.root, 'api', { key: 'pull', kind: 'improvement', title: 'Model the schedule', brief: 'Prove the spec.' }, NOW);
+  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'The model holds.' }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: join(h.base, 'no-reviews') });
+  return { id, branch, head, host };
+}
+
+test('proof work waiting on its own pull request is checked at its head and merges on its host, pinned to that commit, with YOLO mode off', async t => {
+  const h = workspace(t);
+  const work = await proofPull(h);
+  const lane = tools();
+
+  const { merged } = await pass(h, { ...lane, gh: work.host.gh });
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].pr, work.host.url);
+  assert.equal(lane.checked[0].head, work.head);
+  assert.deepEqual(work.host.merges(), [['pr', 'merge', work.host.url, '--merge', '--match-head-commit', work.head]]);
+  const item = itemOf(h, work);
+  assert.equal(item.state, 'merged');
+  assert.equal(item.landed.route, 'proof');
+});
+
+test('a pull request of proof work whose host checks have not passed, or whose model fails, is never asked to merge', async t => {
+  const pending = workspace(t);
+  const waits = await proofPull(pending);
+  waits.host.required = [{ name: 'test', bucket: 'pending' }];
+  waits.host.view.statusCheckRollup = [{ name: 'test', status: 'IN_PROGRESS', conclusion: '' }];
+  const held = await pass(pending, { ...tools(), gh: waits.host.gh });
+  assert.deepEqual(held.merged, []);
+  assert.match(held.waiting[0].why, /checks have not all passed at this commit/);
+  assert.deepEqual(waits.host.merges(), []);
+
+  const broken = workspace(t);
+  const fails = await proofPull(broken);
+  const failed = await pass(broken, { ...tools({ outcome: 'broken', broken: 'Safe' }), gh: fails.host.gh });
+  assert.deepEqual(failed.merged, []);
+  assert.match(failed.waiting[0].why, /breaks: Safe/);
+  assert.deepEqual(fails.host.merges(), []);
+});

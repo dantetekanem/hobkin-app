@@ -181,8 +181,12 @@ test('with ship first off, new work starts while 8 finished changes wait, and th
 test('a director with work hours lets its running agent finish and starts nothing new once the hours end', async t => {
   const h = director(t);
   const release = Promise.withResolvers();
+  // The agent finishes its item, since a run that leaves its item unfinished ends as incomplete, whatever the hours.
   h.agent = async request => {
-    if (request.purpose === 'work-do') await release.promise;
+    if (request.purpose !== 'work-do') return;
+    await release.promise;
+    const { project, item: assigned } = h.work(request);
+    updateItem(h.root, project.slug, assigned.id, { state: 'done', summary: 'Nothing needed changing.' }, h.clock);
   };
   studied(h, 'api');
   studied(h, 'web');

@@ -116,9 +116,14 @@ When your change touches a state machine, one the code names or one hidden in fl
 
 A model check covers the small world it was given, and it is about the model, not the code. Never write that the code is proved.
 
-### Proving an existing numbered spec without changing production code
+### Proof work lands by itself
 
-For native Review to verify coverage, commit `proof-coverage.json` beside `spec.md`. Use `{ "version": 1, "criteria": [...] }`. For every active `A1`, `A2`, etc., include its `id`, exact `acceptance` sentence, `models` (each with `path`, `actions`, `properties`, `theorems`), `implementation` source paths, and `positive` and `negative` cases (each `{ "path": "test/example.test.mjs", "name": "exact top-level Node test name" }`). Use real entry points and compare actual transitions with the model; the negative case must detect a deliberately incompatible transition. Supply each shared invariant and separate evidence for empirical claims. Do not weaken the spec to fit a proof. Run the committed model and sibling configuration at the final head, including strict TLAPS. Leave partial or unsupported checks unfinished with the gap named. A passing report alone never authorizes landing; native Review and the project's merge rules decide.
+A branch that holds only TLA+ models and their `.cfg` files under `_specs/tla/`, notes under `_specs/` and test files is proof work. hobkin lands it without a review, a rating or the user's yes, on any project, whatever YOLO mode or the project's readiness says: once your run ends it builds the commit that would land, checks each model your branch changes there itself (SANY, TLC with every action fired, and strict TLAPS when the spec has a proof), runs each test file your branch changes, and merges that commit when all of it passes. You never merge. Nothing you report lands anything, and nothing you report holds it back: what hobkin's own checks find decides. So:
+
+- Keep proof work on a branch with no code on it. A branch that also changes code is a change like any other, and waits for its review and the usual yes.
+- Work in whole, checked steps: a model with its `.cfg` beside it, a line in the spec it proves that names both, and its conformance test when it has one. Commit a step only once `work.commands.proof` says it holds at your head, so every commit on your branch can land. A proof left `OMITTED` or failing keeps the whole branch from landing.
+- A test is one test file under `test/`, `tests/` or `__tests__/`, never a helper other tests load. Delete nothing: a deletion waits for the user.
+- When the item asks for more than one run can prove, such as every criterion of a spec, record `open` with `left` saying what remains. What you committed lands by itself, and your next run starts from the default branch with it there. Read the models already under `_specs/tla/` first and extend one that covers the same machine, so no run proves what an earlier one already landed.
 
 ## A model hobkin sent back for
 

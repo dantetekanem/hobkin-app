@@ -7,7 +7,7 @@ import { AFTER_DEPLOY_MINUTES, deployHeld, READINGS, readingFrom, sawIn } from '
 import { userTrouble } from './launches.mjs';
 import { readMachines, unmodeledIn } from './machines.mjs';
 import { askRecheck } from './proof-checks.mjs';
-import { proofHold } from './proof-routing.mjs';
+import { proofWaitOf } from './proof-lane.mjs';
 import { GRADED_BY } from './review-grades.mjs';
 import { nameOf } from './names.mjs';
 import { changeHoldsWith } from './patterns.mjs';
@@ -15,7 +15,7 @@ import { changeModels, scoresHoldAt, specName } from './proofs.mjs';
 import { heldByItsGrade, landingList, ratingWords, weighedRows } from './reads.mjs';
 import { readMode, readProject, retryItem, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
-import { holdProject, prepareProjects, readinessOf, readYolo, settleSwitches, yoloOnProject } from './yolo.mjs';
+import { holdProject, isReadinessWork, prepareProjects, readinessOf, readYolo, settleSwitches, yoloOnProject } from './yolo.mjs';
 import { FLOOR_RULES, floorsOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
 import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds, signedInUser } from './yolo-pulls.mjs';
 
@@ -111,13 +111,20 @@ function landingHold({ landable, leftOut, row, rules }) {
  * with the rate of `yolo`. `models` is what hobkin's own runs say of each TLA+ model covering the change, at its head (`changeModels`), and
  * `unmodeled` the machines the state machines look found that it touches with no model naming those files (`unmodeledIn`). Scores given before
  * commits that changed only models still count. `leftOut` is why the landing list leaves it out, in that list's words, when it does.
+ * `proof` is the verified proof lane's word on a change that is proof work: that lane lands it on hobkin's own checks, so no rating is asked
+ * of it here and none lets it through. `ownReadiness` marks the project's own readiness work, which is what makes a project ready, so a
+ * project that is not ready yet does not hold it, and neither does its having been filed as a feature: its rating and every other rule do.
  */
-export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate } }) {
+export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate } }) {
+  if (proof) {
+    yield asks(`it is proof work, which lands once hobkin's own checks pass: ${proof}`);
+    return;
+  }
   if (!yolo.on) yield asks('YOLO mode is off');
   // `on` is the project's own switch.
   if (on === false) yield asks('YOLO mode is off on its project');
   if (project?.paused) yield asks('its project is paused');
-  if (!readiness.ready) yield asks(notReady(readiness), readiness.holds?.[0] ?? null);
+  if (!readiness.ready && !ownReadiness) yield asks(notReady(readiness), readiness.holds?.[0] ?? null);
   const unfixed = rules.brokenModelFixMayMerge ? brokenNotFixed(readiness, models) : null;
   if (unfixed) yield asks(unfixed, 'brokenModelFixMayMerge');
   const left = landingHold({ landable, leftOut, row, rules });
@@ -127,8 +134,6 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
     return;
   }
   if (item.state === 'pr' && !rules.mergePulls) yield asks(PULLS_OFF, 'mergePulls');
-  const incomplete = proofHold(item, unit, models, project);
-  if (incomplete) yield { setting: null, ...incomplete };
   if (row.holds && !rules.earlierBranchesMayMerge) yield asks('it brings earlier branches with it', 'earlierBranchesMayMerge');
   // The grades YOLO mode reads are Change Review's alone (`review-grades.mjs`): hobkin's own scored run, or a record written any other way, is not read.
   const scores = item.review?.by === GRADED_BY ? scoresOf(item.review, models, floorsOf(rules)) : null;
@@ -141,8 +146,8 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
       : 'its scores are for an older commit';
     yield { ...asks(why), needsReview: true };
   } else if (!rules.kinds.includes(scores.kind)) yield asks(`its review calls it ${scores.kind}`, 'kinds');
-  // The readiness work's own branches are features that never merge by themselves, whatever kinds the user lets through.
-  if (item.kind === 'feature' && (!rules.kinds.includes('feature') || String(item.key ?? '').startsWith('yolo:'))) yield asks('its item is a feature', 'kinds');
+  // Readiness work is filed as a feature only so it shows as one. What it is, is its review's to say, like any change.
+  if (item.kind === 'feature' && !rules.kinds.includes('feature') && !ownReadiness) yield asks('its item is a feature', 'kinds');
   // A broken model is a floor, said before the proof score of 3 it leaves.
   for (const model of [...models.filter(({ state }) => state === 'broken'), ...models.filter(({ state }) => !['broken', 'holds'].includes(state))]) yield asks(modelWords[model.state](model));
   for (const machine of unmodeled) yield asks(`it changes ${machine.name}, a state machine no model covers yet`);
@@ -311,6 +316,8 @@ export function askedOf(root, { yolo, landing, row, item, unit }) {
     item,
     unit,
     unmodeled: unmodeledIn(readMachines(root, row.slug)?.machines, unit),
+    proof: proofWaitOf(root, row.slug, item, unit),
+    ownReadiness: isReadinessWork(root, row.slug, item),
     rules: rulesOf(root, row.slug),
   };
   return { asked, models: changeModels(root, row.slug, unit) };

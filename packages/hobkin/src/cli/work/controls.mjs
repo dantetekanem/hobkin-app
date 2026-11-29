@@ -39,6 +39,8 @@ const everyWords = hours => {
 };
 // `done` here is an older record of finished work, and Done lists it as not landed.
 const statesThatMerge = ['branch', 'done'];
+// Work still in the queue, or waiting on a decision, whose branch can hold a part hobkin checked itself. That part lands, and the item carries on.
+const statesThatCarryOn = [...runnableStates, 'waiting'];
 const OFFER_HOLD_MS = 24 * 3600000;
 const PATTERN = /^([^/]+)\/([^/]+)\/.+$/;
 const landings = {
@@ -504,14 +506,23 @@ const whyNoMerge = (error, base, title) => {
   return `"${title}" did not merge: ${firstLine(error.stderr || error.message)}`;
 };
 
-/** Finished branches the default branch now holds, because a branch brings along whatever it was built on. Each is a landed change of its own. */
-async function closeWhatLanded({ root, repo, slug, merged, target, landing, now }) {
+/**
+ * Finished branches the default branch now holds, because a branch brings along whatever it was built on. Each is a landed change of its own.
+ * With `part`, what landed is a checked part of work still in the queue: its item keeps its place, with the commit that landed, its tries back
+ * at zero and no branch, so its next run starts from the default branch.
+ */
+async function closeWhatLanded({ root, repo, slug, merged, target, landing, now, part = false }) {
   const finished = readItems(root, slug).filter(item => item.id === merged.id || (item.state === 'branch' && item.branch));
   const held = await Promise.all(finished.map(item => isMerged(repo, item.branch, target)));
   const closing = finished.filter((_item, index) => held[index]);
   const units = readUnmerged(root).projects[slug]?.open ?? [];
   const at = new Date(now).toISOString();
   for (const item of closing) {
+    if (part && item.id === merged.id) {
+      const landedParts = [...(item.landedParts ?? []), { at, sha: target, route: landing.route }];
+      updateItem(root, slug, item.id, { branch: null, attempts: 0, lastError: null, landedParts }, now);
+      continue;
+    }
     const unit = units.find(({ branch }) => branch === item.branch);
     const { size = null, area = null } = item.id === merged.id ? landing : unit ?? {};
     const landed = landedRecord(item, { ...landing, sha: target, at, safety: unit?.safety, size, area, spot: item.id === merged.id && landing.spot });
@@ -532,15 +543,18 @@ const assertSameHead = (title, offered, head) => {
 };
 
 /**
- * The only merge in work mode, and only ever the user's word. It stays on this machine: pushing is a separate step they take. `head` is the commit the
- * user was asked about, and `route`, `read` and `readMs` say how they came to say yes, for what `landed` records.
+ * The only merge in work mode. It is the user's word, or, by their standing word, YOLO mode's pass and the verified proof lane's. It stays on this
+ * machine: pushing is a separate step. `head` is the commit the yes was given for, and `route`, `read` and `readMs` say how it came, for what
+ * `landed` records. `checked` is `{ tip, target }` from the proof lane: the commit hobkin checked itself, made of this branch on that tip, which
+ * lands as it is or not at all. Only a checked commit lands for an item still in the queue, as a part of its work the item carries on from.
  */
-export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, now = Date.now() } = {}) {
+export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, checked = null, now = Date.now() } = {}) {
   const project = findProject(root, reference);
   const item = findItem(root, project, id);
   const { title, branch, state } = item;
   assertNotRunning(root, project, item);
-  if (!statesThatMerge.includes(state) || !branch) throw Error(`"${title}" is ${state}, so there is no local branch to merge.`);
+  const part = Boolean(checked) && statesThatCarryOn.includes(state);
+  if ((!statesThatMerge.includes(state) && !part) || !branch) throw Error(`"${title}" is ${state}, so there is no local branch to merge.`);
   assertLandsFirst(root, project, item);
 
   const repo = project.path ?? paths(root, project.slug).clone;
@@ -549,20 +563,22 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   if (!tip) throw Error(`"${title}" did not merge: ${nameOf(project)} has no ${base || 'default branch'} to merge into.`);
   assertSameHead(title, head, await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`));
   if (await isMerged(repo, branch, tip)) throw Error(`"${title}" holds nothing ${base} lacks, so nothing changed.`);
+  if (checked && checked.tip !== tip) throw Error(`${base} moved while "${title}" was checked, so nothing merged.`);
 
-  if (route === 'yolo' && item.review?.proofCoverage && (!head || !await isMerged(repo, tip, head))) throw Error('The proof branch is behind the current default branch.');
   const facts = await changeFacts(repo, base, branch);
   const { offer } = weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {};
-  const target = await landBranch({ repo, base, branch, tip, expectedHead: head, message: `Merge: ${title}` })
+  const target = await landBranch({ repo, base, branch, tip, expectedHead: head, message: `Merge: ${title}`, checked: checked?.target ?? null })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
   const landing = { ...facts, route, read, readMs, spot: Boolean(offer?.spot) };
-  const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now });
+  const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now, part });
   const reviewed = readMs > 0 ? { reviewMinutes: readMs / 60000 } : {};
   noteOutcome(root, codeBranchClass(project.slug), { clean: true, ...reviewed }, now);
   const others = closed - 1;
   const alongside = others > 0 ? ` It brought ${others} earlier ${others === 1 ? 'branch' : 'branches'} with it.` : '';
-  const message = `Merged "${title}" into ${base} on ${nameOf(project)}.${alongside} Nothing was pushed.`;
-  return reply(message, { target, route, told: toldOfMerge(project, item, 'merged it locally', message) });
+  const message = part
+    ? `Landed the checked part of "${title}" in ${base} on ${nameOf(project)}. The item stays open for what is left. Nothing was pushed.`
+    : `Merged "${title}" into ${base} on ${nameOf(project)}.${alongside} Nothing was pushed.`;
+  return reply(message, { target, route, part, told: toldOfMerge(project, item, part ? 'landed its checked part locally' : 'merged it locally', message) });
 }
 
 const MERGE_PR_TIMEOUT_MS = 2 * 60000;

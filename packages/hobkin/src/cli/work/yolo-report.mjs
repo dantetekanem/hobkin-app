@@ -19,8 +19,6 @@ import { readYolo, yoloView } from './yolo.mjs';
  */
 
 const SHORT_SHA = 7;
-// The readiness work and the branches it set parts up on are said with the parts, not as changes waiting to merge.
-const READINESS_KEYS = 'yolo:';
 const indexPath = root => join(root, 'work', 'yolo-reports.json');
 const readIndex = root => readJson(indexPath(root), null)?.projects ?? {};
 const digestOf = body => createHash('sha256').update(body).digest('hex');
@@ -178,13 +176,14 @@ function reportText(project, facts) {
 function waitingChanges(root, yolo, now, { report = false } = {}) {
   const landing = landingReasons(root);
   return waitingToMerge(root, now)
-    .filter(({ item }) => ['branch', 'pr'].includes(item.state) && !String(item.key ?? '').startsWith(READINESS_KEYS))
+    .filter(({ item }) => ['branch', 'pr'].includes(item.state))
     .map(({ row, item, unit }) => {
       const { asked, models } = askedOf(root, { yolo, landing, row, item, unit });
       const readiness = { ...asked.readiness, ready: true };
       // A pull request the code host held back at the last pass says why, while the survey reads the same commit.
       const lastPull = item.state === 'pr' ? pullNoted(item, unit) : null;
-      const change = { slug: row.slug, item, models };
+      // The project's own readiness work is rated and merges while its project is still getting ready, so it says that it is.
+      const change = { slug: row.slug, item, models, ...(asked.ownReadiness ? { readiness: true } : {}) };
       if (!report) {
         const holds = holdsOf({ ...asked, models, readiness });
         const held = holds.next().value;
@@ -199,9 +198,9 @@ function waitingChanges(root, yolo, now, { report = false } = {}) {
     });
 }
 
-function changeFact({ item, models, why, setting, reviewHead }) {
+function changeFact({ item, models, why, setting, reviewHead, readiness }) {
   const { kind, rate } = item.review?.scores ? scoresOf(item.review, models) : {};
-  return { item: item.id, title: item.title, kind: kind ? kindWords[kind] : null, rate: rate ?? null, why, setting, ...(reviewHead ? { reviewHead } : {}) };
+  return { item: item.id, title: item.title, kind: kind ? kindWords[kind] : null, rate: rate ?? null, why, setting, ...(reviewHead ? { reviewHead } : {}), ...(readiness ? { readiness } : {}) };
 }
 
 // `held` is what the latest reading after its deploy showed: true when it held, false on a regression, null with no reading yet.

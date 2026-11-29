@@ -661,9 +661,10 @@ export function toPrepare(work: WorkState | null, known: KnownPulls | null = nul
   const candidates = new Map<string, string>()
   if (yolo?.on && !yolo.waits) {
     for (const project of yolo.projects) {
-      if (!project.on || !project.ready) continue
+      if (!project.on) continue
       for (const change of project.changes ?? []) {
-        if (change.reviewHead) candidates.set(`${project.slug}:${change.item}`, change.reviewHead)
+        // A project still getting ready has only its own readiness work rated: that work is what makes it ready.
+        if (change.reviewHead && (project.ready || change.readiness)) candidates.set(`${project.slug}:${change.item}`, change.reviewHead)
       }
     }
   }

@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readProject } from '../work/store.mjs';
-import { formalRun } from '../work/proofs.mjs';
 import { startProcess } from './child.mjs';
 import { isRunId, newRunId, openRecord, proofsFolder, readRun, recordStopped, runCounts, runFolder } from './record.mjs';
 import { readSany } from './sany.mjs';
@@ -618,10 +617,6 @@ export async function runCheck({
     Object.assign(ending, { outcome: 'error', message: error.message });
   } finally {
     settle();
-  }
-  if (run.checkedHead && project && item && formalRun(run, run.checkedHead, run.spec, run.cfgHash)) {
-    const { wakeProofDecision } = await import('../work/proof-routing.mjs');
-    await wakeProofDecision(home, project, item, run.checkedHead);
   }
   return run;
 }

@@ -371,14 +371,22 @@ async function mergeCommit({ repo, tip, head, message }) {
 }
 
 /**
+ * The commit that would land `head` on `tip`: the head itself when it already holds the tip, or else their merge, worked out away from any
+ * folder and on no branch yet. It can be checked as it is before anything moves (`proof-lane.mjs`), and `landBranch` lands that very commit.
+ */
+export const mergeCandidate = async ({ repo, tip, head, message }) => (await isMerged(repo, tip, head) ? head : mergeCommit({ repo, tip, head, message }));
+
+/**
  * Lands a branch on the default branch, on the user's word. It works the merge out away from any folder, because the folder may be busy, then
  * moves the default branch forward only. A folder holding that branch moves with it by fast-forward, so git refuses rather than touch uncommitted work.
- * `tip` is where the default branch really stands, and nothing here pushes.
+ * `tip` is where the default branch really stands, and nothing here pushes. `checked` is a commit `mergeCandidate` already made of this branch on
+ * this tip, landed as it is, so what was checked is what lands.
  */
-export async function landBranch({ repo, base, branch, tip, message, expectedHead = null }) {
+export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, checked = null }) {
   const head = await git(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
   if (expectedHead && head !== expectedHead) throw Error('The branch moved since it was offered, so nothing merged.');
-  const target = await isMerged(repo, tip, head) ? head : await mergeCommit({ repo, tip, head, message });
+  if (checked && !(await isMerged(repo, tip, checked) && await isMerged(repo, head, checked))) throw Error('The commit that was checked is not this branch on the default branch, so nothing merged.');
+  const target = checked ?? await mergeCandidate({ repo, tip, head, message });
   const holder = await worktreeOn(repo, base);
   if (holder) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);
   else await git(repo, 'update-ref', `refs/heads/${base}`, target);

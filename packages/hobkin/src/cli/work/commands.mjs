@@ -17,6 +17,7 @@ import { ownerReadiness } from './offline-owner-view.mjs';
 import { oneRead } from './one-read.mjs';
 import { fileFirstPair, setShipFirst } from './pairs.mjs';
 import { filePickUp } from './pick-up.mjs';
+import { proofLaneView, proofPass } from './proof-lane.mjs';
 import { finishesWork, holdingOf, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, planWork, rowWait } from './plan.mjs';
 import { assertState, attentionView, closingItems, itemCounts, itemsView, landingList, projectsView, prView, queueView, readyItems, runningView, searchView, statusView, watchingView } from './reads.mjs';
 import { reviewView } from './review.mjs';
@@ -43,7 +44,7 @@ const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   review [project item]                the last week; or request an item review
   search <text>                        by name, path, title, summary or error
   attention, offers, watching, signals <project>  user steps, offers and signals
-  yolo [project]                       YOLO mode; what a project still needs
+  yolo [project], proofs [land]        YOLO mode; proof work, or land it now
 Change, printing ok and message. Project: name, slug or path. Item: id start.
   start [folder] [--auto], stop       on, only picks run; off: agents finish
   pause, resume [project]              agents finish, none start; resume ends it
@@ -344,8 +345,24 @@ async function treeFor(root, slug) {
 
 const GOAL_HAS_NO_BRANCHES = 'A goal has no branches or pull requests. Finish a step with the state done, a summary and what shows it.';
 
+/**
+ * `hobkin work proofs` reads what the verified proof lane landed and what waits with why. `proofs land [project]` is the user's own order: it
+ * lands now, work mode on or off, every proof change that passes hobkin's own checks, as the last survey read them (`hobkin work sync` reads
+ * again). Nothing an agent says lands anything here: only what the checks find does.
+ */
+async function proofsCommand(root, [word, reference], { gh, proofTools }) {
+  if (!word) return proofLaneView(root);
+  if (word !== 'land') throw new WrongCommand(HELP);
+  const only = reference ? findProject(root, reference).slug : null;
+  const { merged, waiting } = await proofPass(root, { explicit: true, only, ...(proofTools ?? {}), ...(gh ? { gh } : {}) });
+  const count = list => `${list.length} verified proof ${list.length === 1 ? 'change' : 'changes'}`;
+  const landed = merged.length ? `Landed ${count(merged)}: ${merged.map(({ title }) => `"${title}"`).join(', ')}. Nothing was pushed.` : 'No proof change passed every check, so nothing landed.';
+  const waits = waiting.length ? ` ${waiting.length} still ${waiting.length === 1 ? 'waits' : 'wait'}: ${waiting.map(({ title, why }) => `"${title}" (${why})`).join('; ')}.` : '';
+  return reply(`${landed}${waits}`, { merged, waiting });
+}
+
 /** These take no lock. They only append or rewrite `mode.json`, and the owner picks that up on its next tick. */
-export async function runWorkCommand(requestedRoot, [action, ...args], input, { state, brief, gh } = {}) {
+export async function runWorkCommand(requestedRoot, [action, ...args], input, { state, brief, gh, proofTools } = {}) {
   const root = resolveDataRoot(requestedRoot);
   switch (action) {
     case undefined: return workStatus(root);
@@ -444,6 +461,8 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
       // A task names a goal its project has and did not remove (080-project-goals).
       if (item.goal !== undefined) openGoal(root, args[0], item.goal);
       if (!item.id) return fileItem(root, args[0], item);
+      // An item's key is given once, as it is filed. A run that could change it could name its own work the project's readiness work.
+      delete item.key;
       assertState(item.state, agentStates);
       if (item.launch) assertLaunch(item.launch);
       if (item.files !== undefined && !(Array.isArray(item.files) && item.files.every(file => typeof file === 'string'))) throw Error('files must be a list of paths relative to the project\'s folder.');
@@ -456,6 +475,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'signals': return signalsCommand(root, args[0], input);
     case 'watch': return watchCommand(root, args[0], input);
     case 'yolo': return yoloCommand(root, args, input, requestedRoot);
+    case 'proofs': return proofsCommand(root, args, { gh, proofTools });
     case 'deployed': {
       const report = input && !input.isTTY ? await readText(input) : '';
       if (!report.trim()) throw Error('Pipe the live check and what the monitoring showed after the deploy, as JSON.');

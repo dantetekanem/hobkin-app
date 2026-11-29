@@ -9,13 +9,14 @@ const scored = (numbers = {}) => Object.fromEntries(['coverage', 'proof', 'safet
 const unitOf = change => ({ sha: HEAD, area: 'src/cli', conflict: false, size: { additions: 100, deletions: 20, files: 2 }, paths: ['src/cli/a.mjs', 'src/cli/b.mjs'], deletedTests: [], ...change });
 
 // A change that merges at the usual rules. `rules` are the user's changes to them, and each case holds exactly one thing.
-function asks({ numbers, kind = 'bug-fix', unit = {}, item = {}, row = {}, rules = {}, rate = 8, landable = true, leftOut = null }) {
+function asks({ numbers, kind = 'bug-fix', unit = {}, item = {}, row = {}, rules = {}, rate = 8, landable = true, leftOut = null, readiness = { ready: true }, ownReadiness = false }) {
   const review = { kind, scores: scored(numbers), head: HEAD, by: 'change-review' };
   return holdOf({
     yolo: { on: true, rate },
     on: true,
     project: {},
-    readiness: { ready: true },
+    readiness,
+    ownReadiness,
     landable,
     leftOut,
     row: { holds: 0, ...row },
@@ -44,12 +45,28 @@ test('a lowest score lets a change with a lower score through only when it was l
   }
 });
 
+test('readiness work is weighed by its rating: its project not being ready yet and its filing as a feature do not hold it, and every other rule does', () => {
+  const readiness = { ready: false, holds: ['testsPass'] };
+  const filed = { kind: 'feature', key: 'yolo:pr:hobkin/ready-tests' };
+  const own = { item: filed, readiness, ownReadiness: true };
+
+  assert.equal(asks({ readiness })?.why, 'its project is not ready for YOLO mode', 'any other change waits for the project');
+  assert.equal(asks({ item: filed, readiness })?.why, 'its project is not ready for YOLO mode', 'a key alone makes nothing readiness work');
+  assert.equal(asks(own), null, 'what makes the project ready merges by its rating');
+
+  assert.equal(asks({ ...own, numbers: { safety: 7 } })?.setting, 'floorSafety');
+  assert.equal(asks({ ...own, numbers: { visibility: 6 } })?.setting, 'floorVisibility');
+  assert.equal(asks({ ...own, rate: 10, numbers: { coverage: 9 } })?.setting, 'lowestRate');
+  assert.equal(asks({ ...own, kind: 'feature' })?.setting, 'kinds', 'what it is, is its review\'s to say');
+  assert.equal(asks({ ...own, unit: { paths: ['.github/workflows/ci.yml'], area: '.github/workflows', size: { additions: 3, deletions: 0, files: 1 } } })?.setting, 'askPaths');
+  assert.equal(asks({ ...own, unit: { size: { additions: 400, deletions: 0, files: 2 } } })?.setting, 'mostLines');
+});
+
 test('kinds, lines, areas, deleted tests, one-way undo, earlier branches and a run\'s note each hold or release only their own rule', () => {
   assert.deepEqual(asks({ kind: 'feature' }), { why: 'its review calls it feature', setting: 'kinds' });
   assert.equal(asks({ kind: 'feature', item: { kind: 'fix' }, rules: { kinds: ['feature'] } }), null);
   assert.equal(asks({ kind: 'bug-fix', rules: { kinds: ['feature'] } })?.setting, 'kinds');
   assert.equal(asks({ kind: 'feature', item: { kind: 'feature' }, rules: { kinds: ['feature'] } }), null, 'a feature item merges once features may');
-  assert.equal(asks({ kind: 'feature', item: { kind: 'feature', key: 'yolo:ready' }, rules: { kinds: ['feature'] } })?.setting, 'kinds', 'readiness\'s own branches never do');
 
   const long = { size: { additions: 400, deletions: 0, files: 2 } };
   assert.deepEqual(asks({ unit: long }), { why: 'over 300 changed lines', setting: 'mostLines' });

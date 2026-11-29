@@ -28,6 +28,7 @@ import { nameOf } from './names.mjs';
 import { watchPile } from './pairs.mjs';
 import { countsAgainst, ideasWanted, planWork, skipsTheHour } from './plan.mjs';
 import { checkChangeModels, recheckModels } from './proof-checks.mjs';
+import { isProofWork, proofPass } from './proof-lane.mjs';
 import { reviewDue, reviewMessage, reviewView } from './review.mjs';
 import { readSignals } from './signals.mjs';
 import {
@@ -35,8 +36,8 @@ import {
   prFile, proposedProjects, readDiscovery, readItems, readMode, readProject, readProjects, readState, recordDiscovery, recordTokens, requestAllowance, roomToFill, runnableStates, takeHanded,
   sessionError, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
 } from './store.mjs';
-import { BRANCH_PREFIX, changedPaths, commitPaths, currentBranch, enterFolder, folderRefusal, headBranch, leaveFolder, prepareTree, realPlace, releaseTree } from './tree.mjs';
-import { readUnmerged } from './unmerged.mjs';
+import { BRANCH_PREFIX, changedPaths, commitPaths, currentBranch, defaultBranch, enterFolder, folderRefusal, gitOrNothing, headBranch, leaveFolder, prepareTree, realPlace, releaseTree } from './tree.mjs';
+import { landingTip, readUnmerged } from './unmerged.mjs';
 import { copyJson, unchangedSince, withVersions } from '../file-version.mjs';
 import { oneRead } from './one-read.mjs';
 import { lookAfterHarness, stampUpkeep, upkeepDue } from './upkeep.mjs';
@@ -44,7 +45,6 @@ import { offerSubscriptionPause, retireSubscriptionPause } from './subscription.
 import { nextPause, usageLimitIn } from './usage.mjs';
 import { readWatch, watchFolder } from './watcher.mjs';
 import { openReadinessPulls } from './yolo-parts.mjs';
-import { takeProofWakes } from './proof-routing.mjs';
 import { yoloPass } from './yolo-pass.mjs';
 import { writeYoloReports } from './yolo-report.mjs';
 
@@ -99,10 +99,15 @@ const declineMutations = new WeakMap();
 
 /** Decides what runs next. Everything it knows lives in `work/`, so it can restart at any time. Every agent is a Pi job of the runner's, recorded with the other runs. */
 export class WorkDirector {
-  constructor({ root, config, runtime, runner, runHarness = defaultRunHarness, now = Date.now, onChange = () => {}, onDraftDone = () => {}, onHandOff, gh, fetch, ownFolder = HOBKIN_FOLDER }) {
-    Object.assign(this, { root, config, runtime, runner, runHarness, now, onChange, onDraftDone, onHandOff, gh, fetch, ownFolder });
+  constructor({ root, config, runtime, runner, runHarness = defaultRunHarness, now = Date.now, onChange = () => {}, onDraftDone = () => {}, onHandOff, gh, fetch, ownFolder = HOBKIN_FOLDER, proofTools }) {
+    // `proofTools` stands in for the proof lane's checker and test runner, as `gh` does for the code host.
+    Object.assign(this, { root, config, runtime, runner, runHarness, now, onChange, onDraftDone, onHandOff, gh, fetch, ownFolder, proofTools });
     this.planWork = planWork;
     this.active = new Map();
+    // The projects a run just left proof work on, each surveyed for the proof lane on a tick of its own (`surveyWork`), and the items that
+    // work is of, as `<project>:<item>`, which start again only once the lane has had its pass.
+    this.proofsDue = new Set();
+    this.proofItems = new Set();
     // When the last run started survives a restart, so a new owner keeps the gap instead of starting two at once.
     this.lastStartAt = Date.parse(readMode(root).lastStartAt) || null;
   }
@@ -233,6 +238,8 @@ export class WorkDirector {
     if (pause?.kind === 'day') this.askForAllowance(current, budget);
     // The survey may be about to retire this pick. Plan it again after the source checks, without waiting for reviews or merges.
     if (this.checkingSources && queuedIssue(next?.item)) return;
+    // What a run just left on its branch is checked and landed before its item starts again: a new run would hold that branch back.
+    if (next?.lane === 'do' && this.proofItems.has(`${next.slug}:${next.item?.id}`)) return;
     if (next && !this.runtime.workWaitsForChat) this.begin(next, budget, current);
   }
 
@@ -448,18 +455,27 @@ export class WorkDirector {
   // After the survey, so what it found merged lets go of its tree on the same pass. A tree that cannot go yet is asked about again next time.
   surveyWork() {
     if (this.surveying) return;
-    const wakes = takeProofWakes(this.root);
-    const lastRegular = this.lastRegularSurvey ?? readUnmerged(this.root).at;
-    const regular = elapsedSince(lastRegular, this.now()) >= SURVEY_EVERY_MS;
-    if (!regular && !wakes.length) return;
-    // A proof wake doesn't postpone the next ordinary pass for other work.
-    this.lastRegularSurvey = regular ? null : lastRegular;
+    // A run that just left proof work on its branch has its project surveyed at once, so that work lands on hobkin's own checks without
+    // waiting out the half hour. Such a survey reads that project alone and leaves the time of the ordinary one where it was.
+    const regular = elapsedSince(readUnmerged(this.root).at, this.now()) >= SURVEY_EVERY_MS;
+    const [only = null, ...later] = regular ? [] : [...this.proofsDue];
+    if (!regular && !only) return;
+    this.proofsDue = new Set(later);
+    // Once this pass is over, checked or not, the items it covers may start again.
+    const passed = [...this.proofItems].filter(key => regular || key.startsWith(`${only}:`));
     if (!chosenProjects(this.root).length) return;
     this.checkingSources = true;
-    this.surveying = surveyAndClose(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}), ...(this.fetch ? { fetch: this.fetch } : {}) })
+    const one = only ? { only } : {};
+    this.surveying = surveyAndClose(this.root, { now: this.now(), ...one, ...(this.gh ? { gh: this.gh } : {}), ...(this.fetch ? { fetch: this.fetch } : {}) })
       .finally(() => { this.checkingSources = false; })
-      // Only this survey, the owner's own, lets a change merge by itself, and only while the user has YOLO mode on (`yolo-pass.mjs`).
-      .then(() => yoloPass(this.root, { now: this.now(), only: regular ? null : wakes, ...(this.gh ? { gh: this.gh } : {}), ...(this.onHandOff ? { handOff: this.onHandOff } : {}) }))
+      // Proof work lands on hobkin's own checks of the commit that lands, YOLO mode on or off and whatever a project's readiness (`proof-lane.mjs`).
+      .then(() => proofPass(this.root, { now: this.now(), running: this.running(), ...one, ...(this.proofTools ?? {}), ...(this.gh ? { gh: this.gh } : {}) }))
+      .then(({ merged }) => {
+        if (merged.length) this.onChange();
+      })
+      .catch(() => {})
+      // Only this survey, the owner's own, lets a rated change merge by itself, and only while the user has YOLO mode on (`yolo-pass.mjs`).
+      .then(() => (regular ? yoloPass(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}), ...(this.onHandOff ? { handOff: this.onHandOff } : {}) }) : []))
       // Each project's YOLO report says what the pass found and did, written only where its words changed (`yolo-report.mjs`).
       .then(merged => {
         const reported = writeYoloReports(this.root, { now: this.now() });
@@ -481,7 +497,10 @@ export class WorkDirector {
       .catch(() => {})
       .then(() => retireClosedTrees(this.root, { running: this.running() }))
       .catch(() => {})
-      .finally(() => { this.surveying = null; });
+      .finally(() => {
+        for (const key of passed) this.proofItems.delete(key);
+        this.surveying = null;
+      });
   }
 
   // Once for each pause, in Chat. The tab keeps the live numbers, and a daily pause speaks through its question.
@@ -1009,6 +1028,22 @@ export class WorkDirector {
     this.onDraftDone({ slug, id, title, project: nameOf(readProject(this.root, slug)) });
   }
 
+  /**
+   * A run that ended, however it ended, may have left proof work on its branch, which hobkin checks and lands itself (`proof-lane.mjs`). One
+   * git read says whether it did, and then its project is surveyed on the next tick.
+   */
+  async noteProofWork(slug, branch, item) {
+    const project = readProject(this.root, slug);
+    if (!branch || !project || isGoal(project)) return;
+    const repo = project.path ?? paths(this.root, slug).clone;
+    const tip = await landingTip(repo, await defaultBranch(repo));
+    if (!tip) return;
+    const changed = await gitOrNothing(repo, '-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', `${tip}...refs/heads/${branch}`);
+    if (!isProofWork(changed.split('\n').filter(Boolean))) return;
+    this.proofsDue.add(slug);
+    this.proofItems.add(`${slug}:${item}`);
+  }
+
   settleItem(slug, id, run, { moved = false, stalled = false, declined = false } = {}) {
     if (declined && run?.status === 'interrupted') return declineStopped(this.root, slug, id, this.now());
     const interrupted = run?.status === 'interrupted';
@@ -1190,9 +1225,10 @@ export class WorkDirector {
       const facts = { slug, lane, kind, startedAt, ...(item ? { item } : {}), ...(!estimated && level ? { level } : {}) };
       recordTokens(this.root, { ...facts, tokens, cached, usageIncomplete, cleanupUnknown, incompleteEvents,
         ...(estimated ? { estimated: true } : {}) }, this.now());
-      if (run?.status === 'completed') this.clearUsagePause();
+      // A run that got to its end shows the usage limit is over, whether or not its item is finished yet.
+      if (['completed', 'incomplete'].includes(run?.status)) this.clearUsagePause();
       // Deciding on a finished branch reads git, and a failure there costs its review, never the run's outcome.
-      return Promise.resolve(settle?.(run, entry)).catch(() => {}).finally(() => {
+      return Promise.resolve(settle?.(run, entry)).catch(() => {}).then(() => (lane === 'do' ? this.noteProofWork(slug, branch, item) : null)).catch(() => {}).finally(() => {
         this.publish();
         this.onChange();
       });

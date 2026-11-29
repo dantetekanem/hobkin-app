@@ -388,6 +388,19 @@ test('only the opted-in YOLO head starts a change review on publish; repeated pu
   assert.equal(engine.runs.length, 2)
 })
 
+test('a project still getting ready has only its own readiness work rated by itself', () => {
+  const head = 'a'.repeat(40)
+  const work = (change: object, ready = false) => ({
+    finished: [{ changes: [{ slug: 'shop', item: '4c9e21', head, branch: 'hobkin/ready-tests', pr: null }] }],
+    yolo: { on: true, waits: null, projects: [{ slug: 'shop', on: true, ready, changes: [{ item: '4c9e21', reviewHead: head, ...change }] }] },
+  }) as unknown as WorkState
+  const admitted = (state: WorkState) => toPrepare(state)[0].reviewHead
+
+  assert.equal(admitted(work({})), null, 'any other change waits for its project to be ready')
+  assert.equal(admitted(work({ readiness: true })), head, 'what makes the project ready is rated now')
+  assert.equal(admitted(work({}, true)), head)
+})
+
 test('pull requests are prepared by themselves only as the setting names them: the user’s own, those waiting for their review, both, or none', () => {
   const github = githubWith({ pulls: [pull(1), pull(2, { draft: true }), pull(3), pull(4, { author: 'app/dependabot' })], reviews: [pull(7), pull(1), pull(5, { author: 'dependabot[bot]' })] })
   const ids = (watched: { id: string }[]) => watched.map(({ id }) => id)

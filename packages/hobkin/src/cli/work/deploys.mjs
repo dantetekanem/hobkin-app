@@ -51,7 +51,8 @@ export function deployPathOf(root, slug) {
  */
 export function awaitDeploy(root, { slug }, item, now = Date.now()) {
   if (item.deploy) return item.deploy;
-  if (item.kind === SHIP_KIND || !deployPathOf(root, slug)) return null;
+  // Proof work holds models, notes and tests alone (`proof-lane.mjs`), so nothing of it is deployed.
+  if (item.kind === SHIP_KIND || item.landed?.route === 'proof' || !deployPathOf(root, slug)) return null;
   const deploy = { state: 'waiting', at: timeAt(now) };
   updateItem(root, slug, item.id, { deploy }, now);
   return deploy;

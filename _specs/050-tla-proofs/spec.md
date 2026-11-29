@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "032-change-review", "049-yolo-mode"],
-  "updated": "2026-11-20"
+  "updated": "2026-11-29"
 }
 ---
 # TLA+ proofs in work mode and YOLO mode
@@ -118,6 +118,25 @@ Every view keeps its controls still when the content changes: fixed heights, cla
 - The window keeps a run for as long as its change waits (A24). The `proofs` slice held the 20 newest runs that ended, so the review of a change whose check was older than those said "not checked at this commit" of a model that was checked. The slice now also holds the newest run of each model of each change that still waits, at any age.
 - A model with no run at the reviewed head is work still owed. Its row in the panel and its line on a node say so in the warning tone, where they were a quiet line.
 
+### The verified proof lane (2026-11-29)
+
+- The user, 2026-11-29, after 61 runs had left checked models on fifty branches and none had merged: "this is a bypass authorization for TLA on the whole system", "this goes over yolo", "this is readiness value, so this is AUTO APPROVE", then "i want TLA work (models and proof) tasks, that work and pass, to be automerged. this is in work mode, and should bypass any readiness" and "a run and discard for a task should NEVER happen".
+- Proof work is a change that holds only TLA+ models and their cfgs under `_specs/tla/`, notes under `_specs/` (Markdown and `proof-coverage.json`) and test files (a `*.test.*` or `*.spec.*` file under `test/`, `tests/` or `__tests__/`), with at least one model or cfg. A change with any other file in it is not proof work, and goes the usual way.
+- hobkin lands proof work by itself, on every project, whatever YOLO mode's switches, its rate and rules or the project's readiness say, with no review and no rating (`packages/hobkin/src/cli/work/proof-lane.mjs`). It is a lane of its own, after the owner's survey and before YOLO mode's pass. YOLO mode asks no rating of proof work and never merges it by one, so no review is paid for it.
+- What decides is hobkin's own check of the commit that lands, never what a run reported:
+  1. hobkin builds that commit away from any folder: the branch merged into the default branch as it stands, or the branch's own head when it already holds the default branch (`mergeCandidate`).
+  2. It reads from git what that commit changes, and leaves a change that is not the lane's (below).
+  3. In a tree of its own at that commit it runs `hobkin proof check` on each model the change adds or edits. The run must have checked that very commit on a clean checkout with the model's own cfg: SANY parsed it, TLC ended cleanly with every state explored, every action fired, it checks at least one invariant or property and each holds, and, when the spec has a proof, strict TLAPS proved every step.
+  4. It runs each test file the change adds or edits there, with Node's own test runner when the file's package runs its tests on it, the installs the project's folder has and the Node it pins, with a link to one of the project's own packages pointed at the tree's copy. A test counts only when the runner's own summary counts a test that passed and none that failed, since a run that ran nothing ends well too. A test hobkin cannot run itself keeps the change waiting.
+  5. It moves the default branch to that same commit (`mergeItem` with `checked`), which is refused if the default branch or the branch moved since. Nothing is pushed.
+- The lane only adds. It lands new models, notes and tests, and edits to a model. A deleted file, words taken out of a spec or a test, a rule taken out of a model's cfg, and a file that is a link or an executable each wait for the user, with that reason.
+- A change waiting on its own pull request is checked at the pull request's head and merges on its host by the path YOLO mode uses for its own pull requests (`mergeOwnPull`), so every required check there must have passed, and its tests are its host's checks.
+- A part of work still in the queue lands too. A run that proved one criterion of a large item records `open` with what is left, and its branch lands the same way: the item keeps its place and what is left, records the commit in `landedParts`, has its tries back at zero and no branch, and its next run starts from the default branch with that part there. The owner checks what a run left before that item starts again, so a new run never holds its own branch back.
+- A model or a test that failed at a commit is not tried again at that commit for a day. The user's own order checks everything again.
+- It runs only while work mode runs, never on a paused project, a branch an agent is still working on, or work the user said no to. `hobkin work proofs` says what waits and why and what landed, and `hobkin work proofs land [project]` is the user's own order, with work mode on or off.
+- Each landing is written to `work/proof-lane.jsonl` with the runs that verified it and said in Chat in one line a project a pass. A merge by the lane records the route `proof` and asks no "Deploy now?", since nothing of it is deployed.
+- This replaces the route of 2026-11-29 through YOLO mode's own decision (hobkin-app 7d9f8ff84), which asked for YOLO mode on, a ready project, a rating with a coverage receipt and a branch not one commit behind. No change ever met it.
+
 ## Out of scope
 
 - Apalache and Quint. Their ITF traces can come later.
@@ -152,6 +171,14 @@ Every view keeps its controls still when the content changes: fixed heights, cla
 - A22. The review panel lists each of the change's models with its result and states, each opening its run on the proof screen, and `T` opens the first.
 - A23. hobkin checks, itself, each model of a finished change that no run speaks for at the change's head, with YOLO mode on or off and whether or not the change edited the spec. One check runs at a time, and one that was tried in the last week is not started again.
 - A24. The review's row and a node's line for a model say what its newest run at the reviewed head said, however many runs ended since, for as long as the change waits. A model with no run there reads as a warning.
+- A25. Proof work whose every changed model passes hobkin's own check at the commit that lands merges by itself, with YOLO mode off and its project not ready, and the commit that lands is the one that was checked. A branch behind the default branch is checked and landed as its merge.
+- A26. A model that breaks, did not finish, left an action unfired, checks no rule, was checked at another commit or as an uncommitted edit, or has a proof strict TLAPS did not prove keeps its change waiting with that reason, and is not checked again at that commit for a day.
+- A27. A change with any other file in it is left to the usual yes. The lane lands no deletion, no words taken out of a spec or a test, no rule taken out of a cfg, and no link or executable.
+- A28. A changed test file rides along only when hobkin ran it at that commit and its runner counted a test that passed and none that failed. One hobkin cannot run itself keeps the change waiting.
+- A29. The checked part of an item still in the queue lands, and the item keeps its place with what is left. It starts again from the default branch, and only after the lane had its pass.
+- A30. Nothing lands by the lane while work mode is off or paused, on a paused project, while an agent works on the branch, or for work the user said no to. `hobkin work proofs land` lands what passes on the user's word with work mode off.
+- A31. A pull request of proof work merges on its host only after its models pass at its head and its host's checks passed, pinned to that head.
+- A32. YOLO mode asks no rating of proof work and never merges it by one.
 
 ## Proof
 
@@ -179,6 +206,14 @@ Every view keeps its controls still when the content changes: fixed heights, cla
 - A22. `ui/test/review-model-checks.test.ts` and `ui/test/review-panel.test.ts`, as spec 032's A36 lists them; check: a still render of the panel's rows.
 - A23. `hobkin/test/cli-work-proofs.test.mjs` › "hobkin checks each model of a finished change that no run speaks for at its head, with YOLO mode off and whether or not the change edited the spec" and › "hobkin checks one model of a finished change at a time, never one it tried this week, and none while work mode is off"
 - A24. `host/test/proofs.test.ts` › "a change that waits keeps the newest ended run of each of its models, however old"; `ui/test/review-model-checks.test.ts`, the cases of a model with no run.
+- A25. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "verified proof work lands by itself at the commit hobkin checked, with YOLO mode off and its project not ready", › "a branch behind the default branch is checked and landed as its merge, never as it stood before", › "several verified changes land one after another, each checked on top of the one before" and › "only the commit that was checked lands: a branch that moved since, or a commit that is not this branch on the default branch, is refused"; check: the lane's own run on hobkin-app's waiting proof branches with real TLC and TLAPS, 2026-11-29.
+- A26. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a model that fails any of hobkin's own checks never lands, and says which", › "a check that hobkin could not run at all leaves the change waiting", › "a model with no proof lands on its model check, and one with a proof only once strict TLAPS proved it" and › "a model that failed is not checked again at the same commit for a day, and is once its branch moves"; `packages/hobkin/test/cli-work-formal-proofs.test.mjs`, the test in it.
+- A27. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "proof work is models, their configs, spec notes and tests, with at least one model", › "a change that touches code is not proof work: the lane leaves it to the usual yes", › "a change that deletes a model or a test, or conflicts with the default branch, waits and says so" and › "the lane only adds: words taken out of a spec or a test, a rule taken out of a model and a link each wait for the user".
+- A28. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a conformance test rides along only when hobkin ran it at that commit and it passed" and › "hobkin runs a changed test itself with Node's own runner at the commit that would land, and one it cannot run waits", which runs Node's real test runner.
+- A29. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "the checked part of an item still open lands, and the item carries on from the default branch with its tries back at zero" and › "a run that leaves proof work on its branch has it checked and landed before its item starts again, and the item carries on from there", with a real director.
+- A30. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "work mode off or paused, a paused project, a running agent and a no each keep the lane from landing anything", › "the user's own order lands verified proof work while work mode is off" and › "hobkin work proofs says what waits and why, and with land it lands what passes on the user's word".
+- A31. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "proof work waiting on its own pull request is checked at its head and merges on its host, pinned to that commit, with YOLO mode off" and › "a pull request of proof work whose host checks have not passed, or whose model fails, is never asked to merge", against a stand-in for `gh`. Never tried against a real code host.
+- A32. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "YOLO mode asks no rating of proof work and never merges it by one: it is the lane's".
 
 ## Steps
 
@@ -200,6 +235,7 @@ Every view keeps its controls still when the content changes: fixed heights, cla
 - [x] S15 (A21, A22). The change review weighs the runs, and its panel lists each model with a way to its run. Spec 032's S15. Not seen live yet.
 - [x] S16 (A23). Runtime: after each survey hobkin starts the check of each finished change's model that no run speaks for at its head, YOLO mode on or off, and only while work mode is on. hobkin 0fddfcb. It takes the place of the check the YOLO pass started. Not seen live yet.
 - [x] S17 (A24). Host and window: the `proofs` slice keeps the newest run of each model of each change that still waits, and a model with no run reads as a warning. Host 5c352df, window ff856d6. Not seen live yet.
+- [x] S18 (A25 to A32). Runtime: the verified proof lane, wired in after the owner's survey, with `hobkin work proofs`, the part of an unfinished item that lands, and the hold on that item until the lane had its pass. The route through YOLO mode's decision and its wake-ups go. Files: new `packages/hobkin/src/cli/work/proof-lane.mjs`, `packages/hobkin/src/cli/work/{controls,tree,proofs,director,commands,deploys,yolo-pass,yolo-pulls,review-grades}.mjs`, `packages/hobkin/src/cli/proof/check.mjs`, `packages/hobkin/src/prompts/work-do.md`; `proof-routing.mjs` is removed. The window shows the lane's word on a waiting change on the YOLO page, and nothing else of it yet.
 
 ## Open questions
 

@@ -3,7 +3,7 @@ import { mergePullRequest } from './controls.mjs';
 import { nameOf } from './names.mjs';
 import { pullRequestRows } from './reads.mjs';
 import { paths, readItems, readProject, updateItem } from './store.mjs';
-import { BRANCH_PREFIX, defaultBranch, isMerged } from './tree.mjs';
+import { BRANCH_PREFIX, defaultBranch } from './tree.mjs';
 import { closeMergedPull, ghWithin, pullNow, readUnmerged } from './unmerged.mjs';
 import { rulesOf } from './yolo-rules.mjs';
 
@@ -243,8 +243,7 @@ export async function signedInUser(gh, repo) {
  * when it may merge on the host's own clean state alone, since the checks its branch requires could not be listed. Checked in this order.
  */
 export async function pullHolds({ gh, repo, item, unit, user }) {
-  const fields = item.review?.proofCoverage ? `${VIEW_FIELDS},baseRefOid` : VIEW_FIELDS;
-  const view = await gh(['pr', 'view', unit.url, '--json', fields], repo).then(parsed, () => null);
+  const view = await gh(['pr', 'view', unit.url, '--json', VIEW_FIELDS], repo).then(parsed, () => null);
   if (!view?.state) return 'its pull request could not be read, so nothing merges';
   if (view.state !== 'OPEN') return `its pull request is ${view.state.toLowerCase()}`;
   if (view.url !== unit.url || item.pr !== unit.url) return 'its pull request is not the one the survey found on its branch in this repository';
@@ -255,7 +254,6 @@ export async function pullHolds({ gh, repo, item, unit, user }) {
   const base = await defaultBranch(repo);
   if (!base || view.baseRefName !== base) return `its pull request goes into ${view.baseRefName}, not ${base || 'the default branch'}`;
   if (view.headRefOid !== unit.sha) return `its pull request moved to ${String(view.headRefOid).slice(0, SHORT_SHA)} since its review scored it`;
-  if (item.review?.proofCoverage && (!/^[a-f0-9]{40}$/.test(view.baseRefOid) || !await isMerged(repo, view.baseRefOid, unit.sha))) return 'its proof has not been verified against its current PR base';
   if (view.isDraft !== false) return 'its pull request is a draft';
   if (view.mergeable !== 'MERGEABLE') return view.mergeable === 'CONFLICTING' ? 'its pull request conflicts with its base branch' : mergeStateWords.UNKNOWN;
   if (view.reviewDecision === 'CHANGES_REQUESTED') return 'changes were requested on its pull request';
@@ -318,12 +316,12 @@ async function turnBackQueued(root, { project, repo, row, item, unit, gh, now })
  * this pass asked for is this pass's merge, and recorded as YOLO mode's. One that cannot be read back is not: Chat says it may have merged, and
  * the survey records it as a merge on the remote if it did.
  */
-async function readBackCutShort(root, { project, repo, row, item, unit, gh, relied, now }) {
+async function readBackCutShort(root, { project, repo, row, item, unit, gh, relied, route, now }) {
   const pull = await pullNow(unit.url, repo, gh);
   if (pull?.state === 'MERGED' && pull.mergeCommit?.oid && pull.headRefOid === unit.sha) {
     closeMergedPull(root, row.slug, { ...item, pr: unit.url }, pull, now);
     const merged = readItems(root, row.slug).find(({ id }) => id === item.id);
-    updateItem(root, row.slug, item.id, { landed: { ...merged.landed, route: 'yolo' } }, now);
+    updateItem(root, row.slug, item.id, { landed: { ...merged.landed, route } }, now);
     return { target: pull.mergeCommit.oid, pr: unit.url, ...(relied ? { relied } : {}) };
   }
   const named = `"${item.title}" on ${nameOf(project)}`;
@@ -342,9 +340,9 @@ export const pullNoted = (item, unit) => (item.yoloPull && item.yoloPull.head ==
 /**
  * Merges one change's own pull request on the code host by the user's own path, pinned to the commit its review scored, and answers the merge
  * commit the default branch got there (null when the host did not say it) with the pull request, or null when it did not merge, with why noted
- * on its item. `user` reads the signed-in user once a pass.
+ * on its item. `user` reads the signed-in user once a pass. `route` is whose word merged it: YOLO mode's, or the verified proof lane's.
  */
-export async function mergeOwnPull(root, { row, item, unit, gh, user, now }) {
+export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', now }) {
   // A merge asked for at this commit that did not happen is not asked for again until the pull request moves, or a day after a refusal.
   if (askedAlready(item, unit.sha, now)) return null;
   const project = readProject(root, row.slug);
@@ -369,7 +367,7 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, now }) {
     await mergePullRequest(root, row.slug, item.id, { head: unit.sha, url: unit.url, gh, now });
   } catch (error) {
     if (error.notMerged && error.pull?.state === 'OPEN') return turnBackQueued(root, { project, repo, row, item, unit, gh, now });
-    if (error.cutShort) return readBackCutShort(root, { project, repo, row, item, unit, gh, relied, now });
+    if (error.cutShort) return readBackCutShort(root, { project, repo, row, item, unit, gh, relied, route, now });
     const said = error.notMerged ? `its host has not said its pull request merged, so nothing is recorded: ${firstLine(error.message)}` : `its pull request did not merge: ${firstLine(error.message).replace(/^"[^"]*" did not merge: /, '')}`;
     noteWhy(root, row.slug, item, unit.sha, said, now, { tried: true, again: true });
     return null;
@@ -377,8 +375,8 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, now }) {
   // The item closed only once its host said it merged, with its merge commit (`mergePullRequest`).
   const merged = readItems(root, row.slug).find(({ id }) => id === item.id);
   if (merged?.state !== 'merged' || !merged.landed?.sha) return null;
-  // It merged on YOLO mode's word, not the user's.
-  updateItem(root, row.slug, item.id, { landed: { ...merged.landed, route: 'yolo' } }, now);
+  // It merged on hobkin's own word, not the user's.
+  updateItem(root, row.slug, item.id, { landed: { ...merged.landed, route } }, now);
   return { target: merged.landed.sha, pr: unit.url, ...(relied ? { relied } : {}) };
 }
 
