@@ -94,6 +94,18 @@ test('the look reads only: it never calls hobkin to add and never refreshes', as
   assert.deepEqual([added, refreshed], [[], []])
 })
 
+test('a previously available folder is refused if it becomes known before Add', async t => {
+  let known = false
+  const { paths, look, add, added } = world(t, ({ repo }) => known ? [{ slug: 'storefront', path: repo, state: 'chosen' }] : [])
+  assert.equal((await look(paths.repo)).known, null)
+  known = true
+  const refused = await add({ folder: paths.repo, kind: 'code' })
+  const observed = [refused.ok, added.length]
+  const check = (trace: (boolean | number)[]) => assert.deepEqual(trace, [false, 0])
+  check(observed)
+  assert.throws(() => check([true, 1]), { name: 'AssertionError' })
+})
+
 test('an add passes hobkin the real folder, the kind and the words, then reads hobkin again', async (t) => {
   const { paths, add, added, refreshed } = world(t)
   const outcome = await add({ folder: '~/code/alias', kind: 'code', wants: '  Make checkout faster.  ' })
