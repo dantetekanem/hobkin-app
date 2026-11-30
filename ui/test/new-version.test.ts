@@ -46,7 +46,7 @@ test('a new version is shown once for each version the host names, and reads sto
   })
 
   await settle()
-  assert.deepEqual(shown, [], 'nothing newer, nothing shown')
+  assert.equal(shown.length, 0, 'nothing newer, nothing shown')
 
   const asksLeft = hostAnswers.length
   for (let ask = 0; ask < asksLeft; ask++) {
