@@ -60,6 +60,8 @@ Decided once, when Start is pressed, and kept until the story ends. A review tha
 
 ## Proof
 
+- A1 (threshold only): `_specs/tla/review/StoryOffer.tla` and `_specs/tla/review/StoryOffer.cfg` model the boundary at 9, 10 and 11 already-filtered waiting rows. Observe preserves Correct; the comparator in `ui/test/work-review-story.test.ts` rejects a threshold of more than ten. Membership filtering, shared review-state boundaries (032, 060, 061), ordering, navigation, and native presentation remain separate proof obligations.
+
 - A1. `ui/test/work-review-story.test.ts` › "the offer counts every review waiting on the user: ready, running and waiting its turn"
 - A2. `ui/test/work-review-story.test.ts` › "highest priority first, then safest, then smallest, and ties keep the list order", › "a stack stays together, bottom layer first, at the place of its best layer" and › "reviews still being prepared or not reviewed yet come after the rated ones, even when they press more"
 - A3. `ui/test/work-review-story.test.ts` › "the story walks the queue, skips a review that is gone, and ends after the last"; `ui/test/review-landing.test.ts` › "approve and merge closes the review at once: with Merged! when it is known merged, with the host's words when it is not" (the verdict says it closed the review). The step into the next review in the window was not run.
