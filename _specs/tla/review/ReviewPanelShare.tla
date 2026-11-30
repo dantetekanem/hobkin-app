@@ -14,7 +14,7 @@ Init == share = 30 /\ saved = 0
 Resize == \E n \in Requests: /\ share' = Clamp(n) /\ saved' = share'
 \* code: ui/src/features/review/state/memory.ts:446
 \* words: Reopening with a saved share restores it, otherwise the default applies.
-Restore == /\ share' = IF saved = 0 THEN 30 ELSE saved /\ UNCHANGED saved
+Restore == /\ share' = (IF saved = 0 THEN 30 ELSE saved) /\ UNCHANGED saved
 \* words: The panel can resize or restore.
 Next == Resize \/ Restore
 \* words: The displayed share is within bounds, and a saved share matches it.
