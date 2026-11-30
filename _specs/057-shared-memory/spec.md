@@ -62,6 +62,31 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A9 (extension selection): `_specs/tla/continuity/MemoryExtensionChoice.tla` and `_specs/tla/continuity/MemoryExtensionChoice.cfg` model the ordinary Pi harness's selection of installed enabled extensions. `SelectSafe` establishes exclusion of the duplicate memory extension without excluding another enabled extension. Assumes ordinary Pi resource discovery, both fixture extensions installed and enabled; managed launchers and native model use are separate. `packages/hobkin/test/cli-memory-runs.test.mjs` checks the three actual selection cases and rejects two memory sources. The scheduling interaction with [056-agent-schedules](../056-agent-schedules/spec.md) is not composed.
+
+### Formal coverage ledger
+
+The following is partial coverage, not a certification of every acceptance criterion. The linked entries below give the individual assumptions and tests.
+
+| Criterion | Modeled action/theorem | Remaining evidence |
+| --- | --- | --- |
+| A1 | MemoryLifecycle: `Preserved`, `ExactRestore`, `StalePreserved`; MemorySaveGate: `SaveSafe` | Duplicate/cap checks, concurrent writes, expiry, provenance and input validation |
+| A2 | MemoryIndexCap: `OfferSafe`; MemoryIndexExpiry: `ObserveSafe` | Ordering and full delivery eligibility |
+| A3 | MemorySearch: `SearchAgreement`; MemoryIndexExpiry: `ObserveSafe` | Name/kind/limit handling and differing ranking |
+| A4 | MemoryNews: `NotTaken`, `TakenSnapshot`; MemoryUnread: `NoAckOnReturn` | Actual model use and full tool/delivery contract |
+| A5 | MemoryNews: `TakenSnapshot` | Durable Pi and Claude turn routing and lifecycle composition |
+| A6 | No dedicated theorem yet | Run/helper delivery and suggestion contract |
+| A7 | No dedicated theorem yet | Outside session provenance and once-only notification |
+| A8 | No dedicated theorem yet | Defensive visibility governance across all readers |
+| A9 | MemoryExtensionChoice: `SelectSafe` | Scheduler joint selection and managed harness behavior |
+| A10 | MemoryNowVersion: `ReplaceSafe`; MemorySaveGate: `SaveSafe` | Sender authorization, backup and complete command contract |
+| A11 | MemoryPageCounts: `CountConsistent`; MemorySearch: `SearchAgreement`; MemoryDraftWarning: `DisplayCorrect` | Full row lifecycle and native geometry |
+| A12 | MemoryLineUndo: `NextOnce` | Old host compatibility and actual native display |
+| A13 | MemorySample: `FirstIsolated`, `SecondIsolated` | Native no-host rendering |
+| A14 | MemoryConfirmation: `StepSafe`, `EditPreserves`; MemoryPageCounts: `CountConsistent` | Confirmation authority, delivery and source attribution |
+| A15 | No dedicated theorem yet | Defensive validation and retention policy; the documented filter is not a guarantee |
+| A16 | MemoryQuotation: `DisplaySafe`; MemoryDraftWarning: `DisplayCorrect`; MemorySaveGate: `SaveSafe` | Concurrent add and end-to-end provenance and draft retry |
+
 - A14 (confirmation transition): `_specs/tla/continuity/MemoryConfirmation.tla` and `_specs/tla/continuity/MemoryConfirmation.cfg` model the stored unconfirmed flag in `changingMemory` and `memorySave`. `StepSafe` and `EditPreserves` establish that a successful ordinary edit cannot change confirmation and a successful keep clears it. Assumes one unconfirmed memory and a successful already-authorized keep; undo, provenance, authorization and delivery eligibility are separate. `packages/hobkin/test/memory-confirmation-conformance.test.mjs` checks ordinary edit, window save and subsequent edit on actual temporary storage, rejecting an incompatible ordinary edit. The shared authorization boundary in [013-hobkin-access](../013-hobkin-access/spec.md) remains open.
 
 - A1/A10 (known save version): `_specs/tla/continuity/MemorySaveGate.tla` and `_specs/tla/continuity/MemorySaveGate.cfg` model the host's `moved` check and the runtime's `changingMemory` version check. `SaveSafe` establishes that modeled success matches both known observations. Assumes a valid named save, known versions, no later write between runtime observation and commit, and no unrelated refusal. This is a version-check boundary, not a proof of atomic writes or of sender authorization in [013-hobkin-access](../013-hobkin-access/spec.md). `host/test/memories.test.ts` checks every two-version preflight combination and rejects forwarding a stale one; runtime window tests exercise stale-save refusal separately. The UI draft warning is a distinct projection, not a claim that the draft's originally opened version is always sent.

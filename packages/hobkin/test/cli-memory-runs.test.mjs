@@ -246,11 +246,14 @@ test("a run that gets hobkin's memory leaves out the Pi memory extension, so it 
   await run(job(t, { memories: 'keeper', purpose: 'durable' }));
   await run(job(t));
   const [given, keeper, other] = started;
-  for (const extensions of [given, keeper]) {
-    assert.equal(extensions.some(path => path.includes('pi-memory')), false);
+  const compare = (extensions, sharedMemory) => {
+    assert.equal(extensions.some(path => path.includes('pi-memory')), !sharedMemory);
     assert.equal(extensions.some(path => path.endsWith('own.ts')), true, 'the user\'s own extensions stay');
-  }
-  assert.equal(other.some(path => path.includes('pi-memory')), true);
+  };
+  compare(given, true);
+  compare(keeper, true);
+  compare(other, false);
+  assert.throws(() => compare(other, true), 'the comparator rejects two memory sources');
 });
 
 test('a routine, a Work run or a session run that gets no memories is told nothing about them, and one that does is told in its request', async t => {
