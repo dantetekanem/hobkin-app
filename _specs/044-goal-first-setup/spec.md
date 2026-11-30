@@ -162,6 +162,11 @@ This takes over the questions half of `025-onboarding` on the user's word of 202
 - Changing or regrouping the user's existing routines, or grouping the Routines screen by goal.
 - More goals than the five.
 
+## Formal model checkpoint
+
+- [GoalCardMarks](../tla/setup/GoalCardMarks.tla) and [TLC configuration](../tla/setup/GoalCardMarks.cfg): A7 marking only, six distinct available cards, initially empty. `Keep` and `Drop` model the real card reducers; `Exclusive` and `Capacity` are TLC invariants. TLAPS obligations cover initialization, exclusivity and capacity preservation within the six-card universe; TLC additionally checks `CountBound` directly. Card edits, restored picks, keyboard interaction and visuals are outside this model.
+- Shared setup persistence and question boundaries with 025 and 022, routine creation and care with 010, and report/action boundaries with 012 remain unproved. Other acceptance criteria remain open; visual A8 and empirical agent behavior require separate evidence.
+
 ## Acceptance
 
 - A1. Right after the email hobkin asks what the person is working toward, with five bubbles (Writing code, A project of my own, Starting a business, Keeping life in order, Finding a job) and room for their own words. Any number can be picked, own words count as a project, and the question can be passed with none. No line before it pitches development, and the personal-or-work fork is not asked there.
