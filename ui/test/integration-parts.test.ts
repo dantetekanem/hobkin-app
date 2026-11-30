@@ -87,6 +87,31 @@ test('a folder that fails to load is left out and the others stay', async () => 
   assert.equal(logged.length, 2)
 })
 
+test('window part visibility agrees with every pair of bounded folder outcomes', async () => {
+  const results = ['missing', 'valid', 'broken', 'empty'] as const
+  for (const a of results) {
+    for (const b of results) {
+      const folders: Record<string, () => Promise<{ default?: unknown }>> = {}
+      const expected: string[] = []
+      for (const [id, result] of [['a', a], ['b', b]] as const) {
+        if (result === 'missing') continue
+        const fixture = { ...part, manifest: defineIntegration({ id, name: id, line: id, commands: {}, screens: [] }) }
+        folders[id] = async () => {
+          if (result === 'broken') throw new Error('broken')
+          return result === 'empty' ? {} : { default: fixture }
+        }
+        if (result === 'valid') expected.push(id)
+      }
+      const loaded = await loadWindowParts(folders, () => {})
+      assert.deepEqual(loaded.map((item) => item.manifest.id), expected)
+      assert.deepEqual(windowParts().map((item) => item.manifest.id), expected)
+      if (a === 'broken' && b === 'valid') {
+        assert.throws(() => assert.deepEqual(['a', 'b'], windowParts().map((item) => item.manifest.id)))
+      }
+    }
+  }
+})
+
 test('loading the parts again, as a hot update of the window does, adds their commands and screens again without a clash', async () => {
   const { isCommand, isScreen } = await import('#shared/commands/registry.ts')
   const logged: string[] = []

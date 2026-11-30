@@ -70,6 +70,8 @@ Partial formal model (A5, remembered page only): [`IntegrationPageMigration.tla`
 
 Partial formal model (A8, entry selection): [`IntegrationEntries.tla`](../tla/packaging/IntegrationEntries.tla) and [`IntegrationEntries.cfg`](../tla/packaging/IntegrationEntries.cfg). Select models `integrationEntries`; InitialSafety and StepSafety establish exact eligibility for two representative folders and four excluded paths. Assumes a complete listing, valid folder names and distinct paths. [016-packaging](../016-packaging/spec.md) models release record coherence, not entry selection; the shared release boundary requires actual staged archive evidence, including transitive imports, which this model does not establish.
 
+Partial formal model (A1/A3, window part visibility): [`IntegrationWindowLoad.tla`](../tla/IntegrationWindowLoad.tla) and [`IntegrationWindowLoad.cfg`](../tla/IntegrationWindowLoad.cfg). Load abstracts the filtered result published by `loadWindowParts`; InitialSafety and StepSafety establish that missing, empty or throwing parts are excluded without suppressing valid peers. Assumes distinct manifest ids and a completed serialized load. Registry commands, host startup and actual rendered menu are not modeled.
+
 - A1. check: a `git archive` copy with `integrations/github/` deleted: typecheck, `vite build`, the host and window tests, a scripted host started on a scratch home.
 - A2. `integrations/github/test/*` (the 024 tests, moved).
 - A3. `host/test/integration-host.test.ts`, `ui/test/integration-parts.test.ts`, on a test integration.
