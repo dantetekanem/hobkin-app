@@ -30,4 +30,10 @@ THEOREM InitSafe == Init => Safe
 BY DEF Init, Safe, Routes
 THEOREM StepSafe == Safe /\ Next => Safe'
 BY SMT DEF Safe, Next, Click, Decision, Kinds, Routes
+\* words: Without a host, local files stay in the viewer and other links keep their default behavior.
+Fallback == ~host => route = (IF kind \in {"file", "pdf"} THEN "file" ELSE "default")
+THEOREM InitFallback == Init => Fallback
+BY SMT DEF Init, Fallback
+THEOREM StepFallback == Next => Fallback'
+BY SMT DEF Next, Click, Decision, Fallback
 ====
