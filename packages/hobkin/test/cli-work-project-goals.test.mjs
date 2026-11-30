@@ -126,6 +126,20 @@ test('a removed goal drops its open tasks, and none of its tasks starts again', 
   assert.throws(() => changeGoal(root, slug, 'ffffff', 'paused', now), /has no goal ffffff/);
 });
 
+test('a foreign or removed goal refuses new submissions without writing an item', async t => {
+  const root = dataRoot(t);
+  const owner = project(root, 'owner');
+  const other = project(root, 'other');
+  const goal = addGoal(root, owner, 'A project-specific goal.', now);
+
+  await assert.rejects(fileFromShell(root, other, task('foreign', goal.id)), /has no goal/);
+  assert.deepEqual(readItems(root, other), []);
+
+  changeGoal(root, owner, goal.id, 'removed', now);
+  await assert.rejects(fileFromShell(root, owner, task('removed', goal.id)), /was removed/);
+  assert.deepEqual(readItems(root, owner), []);
+});
+
 test("a goal's words are the user's: needed, kept as written and bounded", t => {
   const root = dataRoot(t);
   const slug = project(root);

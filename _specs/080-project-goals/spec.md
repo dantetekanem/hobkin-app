@@ -47,6 +47,8 @@ On a Work project's page, the user writes a goal for that project, such as "let'
 
 The bounded passive display portion of A1 and A2 is modeled by `_specs/tla/work/GoalCardDisplay.tla` and its `.cfg`. `ui/test/project-goals.test.ts` compares all 48 bounded observations against the projection, including an unrelated conversation. This does not cover planner creation, task scheduling, persistence, or the live first answer.
 
+The refusal portion of A2 and the permanent-removal guard of A4 are modeled by `_specs/tla/work/GoalRemovalGuard.tla` and its `.cfg`. The CLI test checks that a foreign or removed goal refuses new submissions without writing an item. This is not a proof of the execution queue.
+
 ## Steps
 
 - [x] S1 (A2, A3, A4). hobkin's runtime: `work/goals.mjs`, the `goal` of an item, the plan's paused and removed goals, and each project's goals in Work's status. `cli-work-project-goals.test.mjs` 4 of 4, and the plan, queue, commands and goal-project tests 187 of 187, on Node 26.13.1.
