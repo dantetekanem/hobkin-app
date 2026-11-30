@@ -25,10 +25,11 @@ test('the approved lessons can each win on matching evidence, not just be found 
   const change = { key: 'one:fix', slug: 'one', item: 'fix', head: 'abcd', branch: 'fix', size: { lines: 400, files: 3 }, scoring: { scores: [{ score: 5, evidence: 'needs a rollback check' }] } }
   const facts: TipContext = { ...spread, changes: [change as NonNullable<TipContext['changes']>[number]], codeProjects: ['one'],
     runs: [{ ...runs[0]!, work: { slug: 'one', item: 'fix' } }, runs[1]!], project: 'one', board: true, widget: 'disk',
-    helper: 'helper', proof: 'broken', schedule: 'watch', skillRun: 'run', report: 'r1', catchUp: 'r1', typedAnswer: 'q',
-    decision: 'd', memoryStamp: 'm1', models: true, researcher: 'experiment' }
+    helper: 'helper', proof: 'broken', proofTraceLength: 2, schedule: 'watch', skillRun: 'run', report: 'r1', catchUp: 'r1', typedAnswer: 'q',
+    decision: 'd', models: true, researcher: 'experiment' }
   const sample: TipContext[] = ['home', 'work', 'project', 'memory', 'settings', 'integrations'].map(screen => ({ ...facts, screen }))
-  for (const screen of ['canvas', 'home']) sample.push({ screen, canvas: { kind: 'drawing', open: true, revision: 1, url: null, title: null } })
+  sample.push({ screen: 'memory', local: [{ lesson: 'memory', key: 'editable' }, { lesson: 'expiry', key: 'editable' }] })
+  for (const screen of ['canvas', 'home']) sample.push({ screen, canvas: { kind: 'drawing', open: true, revision: 1, url: 'https://example.com/drawing', title: null } })
   sample.push({ screen: 'canvas', canvas: { open: true, url: 'http://localhost:9000', title: null } })
   for (const lesson of ['story', 'origin', 'review-pass', 'compare-runs'] as const) sample.push({ screen: 'review', local: [{ lesson, key: 'mounted-feature' }] })
   const winners = new Set(sample.flatMap(scene => observeTips(scene).map(({ lesson }) => {
