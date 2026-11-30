@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { faceMotion, faceMovement, SMALL_FACE_PX } from '../src/avatar/face-motion.ts'
+import { drawingOf, PET_CHOICES } from '../src/avatar/pets.ts'
 
 test('a face under 40 px holds its parts and moves as a whole in its mood', () => {
   assert.equal(SMALL_FACE_PX, 40)
@@ -30,6 +31,27 @@ test('following the Mac a face plays its mood when it changes, and holds still w
   // The page before Settings marks it moves as Follow the Mac does.
   assert.equal(faceMovement(null, false), 'plays on change')
   assert.equal(faceMovement(null, true), 'still')
+})
+
+test('PetMotion projection agrees for each choice, preference and face size', () => {
+  for (const choice of PET_CHOICES) {
+    for (const preference of ['still', 'system', 'lively', null]) {
+      for (const reduced of [false, true]) {
+        for (const size of [39, 40]) {
+          const held = preference === 'still' || (reduced && preference !== 'lively')
+          const expectedParts = choice !== 'none' && !held && size === 40
+          const expectedWhole = choice !== 'none' && !held && size === 39
+          const drawn = drawingOf({ choice }) === 'pet'
+          // CSS supplies global stillness; this compares the effective policy, not animation frames.
+          const motion = faceMotion({ size, mood: 'idle', still: faceMovement(preference, reduced) === 'still' })
+          assert.deepEqual(
+            { parts: drawn && motion.parts, whole: drawn && motion.whole !== null },
+            { parts: expectedParts, whole: expectedWhole },
+          )
+        }
+      }
+    }
+  }
 })
 
 test('under Still no face moves', () => {
