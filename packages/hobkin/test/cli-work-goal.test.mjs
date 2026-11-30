@@ -347,7 +347,9 @@ test('a step\'s run ends with one commit of exactly what it changed, recorded on
   assert.equal(item.commit, git(folder, 'rev-parse', 'HEAD'));
   assert.equal(git(folder, 'log', '-1', '--format=%an|%s', 'HEAD'), 'Hobkin|Draft chapter three');
   assert.match(git(folder, 'log', '-1', '--format=%b', 'HEAD'), new RegExp(id));
-  assert.deepEqual(git(folder, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['chapter3.md', 'notes.md']);
+  const check = paths => assert.deepEqual(paths, ['chapter3.md', 'notes.md']);
+  check(git(folder, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort());
+  assert.throws(() => check(['chapter3.md', 'mine.md', 'notes.md']), { name: 'AssertionError' });
   assert.equal(git(folder, 'status', '--porcelain'), 'M mine.md');
 });
 
