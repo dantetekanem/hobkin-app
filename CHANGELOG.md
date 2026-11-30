@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2 — 2026-11-30
+
+- A durable hobkin's page, and the page of any agent hobkin started, show how full its context is beside End, as Pi's footer does: `45.2%/272k (auto)`. It turns amber past 70% and red past 90%, and its card says when and how that agent compacts by itself.
+- ⌘↵ sends the draft in the message input or an agent's message box, and steers the turn when one is under way. Anywhere else it still goes to the message input.
+- On a hobkin's page, select a running subagent to message it (M), interrupt its tool (I) or stop it (X).
+- Ending a hobkin from its page opens the next agent in the list instead of going home.
+- An integration you have reviewed can add its own screens to the window, and integrations can start, stop and list Change Reviews.
+- Change Review checks the TLA+ models a change adds or edits with TLC.
+- Home widgets can keep a width you choose, and a Tip stays on screen while you use the canvas.
+- The agents list puts each agent's title beside its pet.
+
 ## 0.3.1 — 2026-11-30
 
 - The Mac install instructions tell agents to run `pnpm tauri dev` directly in the current shell.
