@@ -47,6 +47,22 @@ test('a run is idle only while hobkin says so of a running run, and a turn start
   assert.equal(ended?.doing, 'completed')
 })
 
+test('idle badge observations match the model, including stale markers', () => {
+  const phases = ['running', 'waiting', 'completed', 'interrupted'] as const
+  const allowed = (phase: typeof phases[number], marked: boolean, badge: boolean) =>
+    badge === (phase === 'running' && marked)
+
+  for (const state of phases) {
+    for (const marked of [false, true]) {
+      const [agent] = agentsFrom({ runs: [run('j1', { state, idle: marked })] }, { includeEnded: true })
+      assert.ok(agent)
+      const badge = agent.idle !== undefined
+      assert.ok(allowed(state, marked, badge))
+      assert.equal(allowed(state, marked, !badge), false)
+    }
+  }
+})
+
 test("an idle job's row says since when in the dock's time: today, yesterday, or the weekday further back", () => {
   const toronto = { timeZone: 'America/Toronto', locale: 'en-US' }
   const sameNight = Date.parse('2026-11-25T04:30:00.000Z')
