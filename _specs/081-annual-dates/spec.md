@@ -44,6 +44,10 @@ External calendars, birthday lookup, purchasing or contacting anyone, movable ho
 
 A1 partial executable evidence: `packages/hobkin/test/annual-validation.test.mjs` checks accepted and rejected occasion data without invoking a runner. File persistence and schedule field compatibility are not covered by this test.
 
+A2 partial executable evidence: `packages/hobkin/test/annual-calendar.test.mjs` checks reminder-date arithmetic across December/January, leap-century exclusion and the spring DST weekend using a UTC calendar projection. The existing runner forecast test checks Toronto wall-clock arithmetic; execution is not covered by the passive projection test.
+
+A3/A4: the runner tests listed above are the intended lifecycle checks; no formal joint admission invariant is established here. `RoutineSchedule.tla` covers the generic switch and schedule shape, not annual occurrence identity or delivery.
+
 A5 partial model: `_specs/tla/routines/AnnualCalendarIdentity.tla` and `.cfg` check distinct calendar keys for two IDs, two labels and two years. `ui/test/routines-timeline.test.ts` compares all eight bounded states against the displayed projection and rejects a collapsed ID. This model does not cover delivery, date arithmetic, persistence or the native detail editor.
 
 ## Steps
