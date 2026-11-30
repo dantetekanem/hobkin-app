@@ -16,8 +16,8 @@ First == \E d \in 0..9:
   /\ UNCHANGED total
 \* code: ui/src/features/review/story/digits.ts:28
 \* words: A second digit inside the window commits the two-digit number once.
-Second == /\ pending /\ \E d \in 0..9:
-  /\ pending' = FALSE /\ jump' = Clip(10 + d) /\ UNCHANGED total
+Second == \E d \in 0..9:
+  /\ pending /\ pending' = FALSE /\ jump' = Clip(10 + d) /\ UNCHANGED total
 \* code: ui/src/features/review/story/digits.ts:39
 \* words: When the waiting digit commits on timeout, it goes to step one.
 Timeout == /\ pending /\ pending' = FALSE /\ jump' = 1 /\ UNCHANGED total
