@@ -92,7 +92,9 @@ Commands, `shared/commands/registry.ts`, `runs: 'host'`:
 
 ## Proof
 
-(Filled in as each step is checked.)
+A1 (receipt projection): [`ReportReadState.tla`](../tla/reports/ReportReadState.tla) and [`ReportReadState.cfg`](../tla/reports/ReportReadState.cfg) model the `Read`, `Cover`, and `Glance` actions. `InitiallySafe` and `Preserved` establish that coverage does not count as reading and cannot downgrade a real read. This assumes persisted receipts are retained and readable; telemetry write failures and log eviction are outside the model. `packages/hobkin/test/report-read-state.test.mjs` checks two-receipt traces against the actual telemetry projection, including attention read signals. Snapshot, CLI and rendered presentation still need separate evidence. The neighboring [051-short-reports](../051-short-reports/spec.md) concerns summary availability and deletion; its interacting boundary with catch-up material is not proved here.
+
+Other acceptance criteria remain unproved.
 
 ## Steps
 
