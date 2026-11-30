@@ -89,11 +89,20 @@ The Work screen shows one hobkin delegating to many. hobkin sits on the left of 
 - Shared passive boundary with `_specs/002-host/spec.md` A4/A6 and A20: `Supply`, `Omit`, `Remove`, and `Reset` describe the Work slice in `applyState`. `InitialSafety` and `FrameSafety` show that an explicit removal or reset without a Work slice cannot leave stale Work present. This assumes ordered accepted frames and abstracts away their contents; it does not prove connection recovery or command behavior.
 - `ui/test/work-snapshot-model.test.ts` compares pairs of accepted frames with the allowed projection and rejects stale presence after reset. Rendering of sample and unknown-state labels remains empirical.
 
+### Joint host and issue display boundary (A20, A30)
+
+- Model: `_specs/tla/work/WorkSnapshotChip.tla`; TLC configuration: `_specs/tla/work/WorkSnapshotChip.cfg`. It instantiates the host snapshot and issue chip projections, composing host frame observation with the chip derived from the same Work slice. `InitialJoint` and `StepJoint` preserve both component safety properties and rule out a stale chip target or warning when Work is absent. Neighbors: `_specs/002-host/spec.md` A4/A6 and `_specs/024-github/spec.md`. Assumes a coherent snapshot and atomic projection, not a rendering or delivery guarantee.
+- `ui/test/work-snapshot-model.test.ts` exercises removal/reset and omission through the real state reducer and chip projection, and rejects a stale target with absent Work.
+
 ### Passive issue chip model (A30)
 
 - Model: `_specs/tla/work/WorkIssueChip.tla`; TLC configuration: `_specs/tla/work/WorkIssueChip.cfg`.
 - `Observe` maps a Work snapshot to the GitHub chip through `placeOnWork` and `issueChip`; `InitialSafety` and `ObservationSafety` establish that warning emphasis never exists without a visible destination. This is the passive display boundary with `_specs/024-github/spec.md`: both views share a snapshot, not a command or job transition. Snapshots are assumed coherent; any of the four places may be observed next.
 - `integrations/github/test/work-issue-chip-model.test.ts` compares the projection against allowed observations and rejects an incompatible warning without a destination. The current implementation gives a merging row no link, contrary to A30's navigation wording; this model does not establish that requirement. Rendered accessibility, timing and all other criteria require separate evidence.
+
+### Coverage limits
+
+The passive models above cover only the observational portions of A20 and A30. A1–A3, A12–A19, A21–A23, and A27–A29 also include presentation, focus, animation, timing or native rendering claims; the models do not establish those. A4–A11, A14, A24–A26, and A31–A35 include runtime or command behavior beyond these projections and are not proved here. The 017-model-tiers boundary is not established: `ui/src/lib/host/frame.ts` derives the displayed tier from effort, not an independently recorded tier. None of the observational proofs establishes delivery, command execution, agent autonomy, or deployment behavior.
 
 - A1. `host/test/work.test.ts` › "running agents reach the state with what each is doing"
 - A2. `host/test/work.test.ts` › "a finished run leaves running and files a notice"
