@@ -83,6 +83,12 @@ The Work screen shows one hobkin delegating to many. hobkin sits on the left of 
 
 ## Proof
 
+### Passive issue chip model (A30)
+
+- Model: `_specs/tla/work/WorkIssueChip.tla`; TLC configuration: `_specs/tla/work/WorkIssueChip.cfg`.
+- `Observe` maps a Work snapshot to the GitHub chip through `placeOnWork` and `issueChip`; `InitialSafety` and `ObservationSafety` establish that warning emphasis never exists without a visible destination. This is the passive display boundary with `_specs/024-github/spec.md`: both views share a snapshot, not a command or job transition. Snapshots are assumed coherent; any of the four places may be observed next.
+- `integrations/github/test/work-issue-chip-model.test.ts` compares the projection against allowed observations and rejects an incompatible warning without a destination. The current implementation gives a merging row no link, contrary to A30's navigation wording; this model does not establish that requirement. Rendered accessibility, timing and all other criteria require separate evidence.
+
 - A1. `host/test/work.test.ts` › "running agents reach the state with what each is doing"
 - A2. `host/test/work.test.ts` › "a finished run leaves running and files a notice"
 - A3. `host/test/work.test.ts` › "job activity is forwarded and kept"
