@@ -103,7 +103,7 @@ The client is a second front end for the hobkin that the terminal app runs. It u
 - A2. See `001-foundation` A2 and `013-hobkin-access` A1.
 - A3. See `014-continuity` A1. The current review place is an in-memory map in `ui/src/features/review/state/place.ts`; `ui/test/review-kept-place.test.ts` checks restoration between pages while the window is open, including a changed commit starting afresh. `ui/src/app/location.ts` describes session storage for reloads, not reopening a new window. These checks do not establish A3 after a full quit; native restart evidence and a persisted review-position contract are missing.
 - A4. See `014-continuity` A5.
-- A5. See `001-foundation` A5.
+- A5. See `001-foundation` A5. `node scripts/contrast.ts` checks 45 declared foreground/background pairs per theme against WCAG AA (4.5:1 for text, 3:1 for interface glyphs). All 90 pairs pass. This is empirical token evidence, not a temporal invariant; rendered contrast, theme restoration and the shared appearance boundary with Settings (`020-settings`) still need separate evidence.
 
 ## Open questions
 
