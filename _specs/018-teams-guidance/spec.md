@@ -50,6 +50,10 @@ hobkin leads the way a good team lead does. It keeps the outcome, splits substan
 
 ## Proof
 
+Partial formal coverage of A4: [`SessionTierAdmission.tla`](../tla/teams/SessionTierAdmission.tla) and [`SessionTierAdmission.cfg`](../tla/teams/SessionTierAdmission.cfg). `Reject` and `Admit` model the public CLI tier gate; `InitialSafety` and `StepSafety` preserve the allowed-tier invariant from [017-model-tiers](../017-model-tiers/spec.md). The abstraction assumes all other admission gates pass and models one request at a time, not session execution. A4's diagnostic wording needs an executable check.
+
+Conformance gap: the two prompt files named by A1 are absent, and `packages/hobkin/src/prompts/v2-runtime.md:13` still delegates jobs longer than a few commands to one session. A2, A3, A5 and A6 are not covered by this model; live model routing and visual mission cards require separate evidence. Joint lifecycle and wake boundaries remain unproved.
+
 - A1. `test/cli-teams-prompt.test.mjs` (in hobkin) › "the guidance names only hobkin's tools and tiers"
 - A2. `test/cli-teams-prompt.test.mjs` (in hobkin) › "a delegated brief carries the handoff card and a tier"
 - A3. check: with a live model in the development home, give hobkin one small task, then one with two independent outcomes, and read what it starts.
