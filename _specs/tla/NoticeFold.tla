@@ -7,8 +7,8 @@ vars == <<sameDay, sameText, sameTone, rows, firstCount>>
 CanFold(d, t, n) == d /\ t /\ n
 \* words: Observe two ordinary notices with independently varying equality facts.
 Observation(d, t, n) == /\ sameDay = d /\ sameText = t /\ sameTone = n
-                       /\ rows = IF CanFold(d,t,n) THEN 1 ELSE 2
-                       /\ firstCount = IF CanFold(d,t,n) THEN 2 ELSE 1
+                       /\ rows = (IF CanFold(d,t,n) THEN 1 ELSE 2)
+                       /\ firstCount = (IF CanFold(d,t,n) THEN 2 ELSE 1)
 Init == Observation(FALSE, FALSE, FALSE)
 \* code: ui/src/features/chat/conversation.ts:201
 \* words: Rebuild the displayed rows for the next pair of ordinary notices.
