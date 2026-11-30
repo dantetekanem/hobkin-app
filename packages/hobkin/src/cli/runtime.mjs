@@ -774,6 +774,8 @@ export class HobkinRuntime {
           cost: result.cost ?? run.cost ?? null,
           wait,
           ...(result.performance ? { performance: copy(result.performance) } : {}),
+          // How full its context was as it went to wait (083-context-meter), for its row while it waits.
+          ...(result.context ? { context: copy(result.context) } : {}),
         });
         return copy(run);
       }

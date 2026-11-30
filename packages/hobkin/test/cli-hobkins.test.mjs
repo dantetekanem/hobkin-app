@@ -321,6 +321,34 @@ test('a hobkin and its turns are still there after a restart, and a cut-off turn
   assert.equal((await waitingNow(app, id)).turns, 3);
 });
 
+test("a durable hobkin keeps its last turn's context reading, and its turn's reading is live while it works", async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  let app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const reading = tokens => ({ engine: 'pi', tokens, window: 272000, auto: true, compactAt: 255616, keepRecent: 20000 });
+  const { id, run } = await app.hobkins.start({ text: 'Read the logs.', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const call = await turns.nth(0);
+  call.options.onEvent({ type: 'hobkin_context', context: { ...reading(64000), private: 'dropped' } });
+  const working = await until(async () => {
+    const view = await app.refresh();
+    return view.contexts?.[run] && view;
+  });
+  assert.deepEqual(working.contexts, { [run]: reading(64000) });
+  assert.equal('context' in working.hobkins.find(hobkin => hobkin.id === id), false, 'its first turn has no last reading yet');
+
+  answer(call, 'Found it.', { context: reading(66000) });
+  await waitingNow(app, id);
+  const waiting = await app.refresh();
+  assert.equal(waiting.contexts, undefined, 'a turn that ended leaves no live reading');
+  assert.deepEqual(waiting.hobkins.find(hobkin => hobkin.id === id).context, reading(66000));
+  assert.deepEqual(waiting.runs.find(row => row.id === run).context, reading(66000), "the turn's row keeps it too");
+
+  await app.close();
+  app = await h.openApp({ runHarness: fakeTurns().runHarness });
+  assert.deepEqual((await listed(app, id)).context, reading(66000), 'a restart keeps it');
+});
+
 test('a turn leaves no report, no humanizer pass and no place taken', async t => {
   const h = fixture(t);
   h.config.concurrency = 1;

@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import type { AgentContext } from '#shared/protocol/context.ts'
 import { AGENT_PAGE_TOP } from '@/app/screen-layout.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -7,6 +8,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { endingOf, pressEndOf, takeBackEnd, useEnding } from '@/features/work/end-agent.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { ContextMeter } from './ContextMeter.tsx'
 
 /**
  * The parts every agent's page shares (`034-durable-hobkins`, `021-agent-rendering`): a run's and a durable hobkin's
@@ -71,16 +73,18 @@ interface PageHeaderProps {
   end: { ready: boolean; why: string } | null
   /** What the last stop of its turn did, in the host's words. */
   status?: string | null
+  /** How full its context is, shown left of End (`083-context-meter`). Nothing shows without one. */
+  context?: AgentContext | null
 }
 
 /**
- * Its face, its name, the line under it, and End, which asks once. Control+X presses End too (`end-agent.ts`), so the
+ * Its face, its name, the line under it, how full its context is, and End, which asks once. Control+X presses End too (`end-agent.ts`), so the
  * key and the button share the ask: a durable hobkin ends, a run is force stopped.
  *
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.
  */
-export function PageHeader({ agentId, split, face, title, rename, line, lineTitle, end, status = null }: PageHeaderProps) {
+export function PageHeader({ agentId, split, face, title, rename, line, lineTitle, end, status = null, context = null }: PageHeaderProps) {
   const still = useStill()
   const top = split ? 56 : AGENT_PAGE_TOP
   const [naming, setNaming] = useState<string | null>(null)
@@ -190,6 +194,7 @@ export function PageHeader({ agentId, split, face, title, rename, line, lineTitl
             </p>
           ) : null}
         </div>
+        <ContextMeter context={context} />
         {end && !asking ? (
           <Button data-end-agent={agentId} variant="ghost" size="sm" disabled={!end.ready} onClick={pressEnd}>
             End <Kbd>⌃X</Kbd>

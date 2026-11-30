@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { AgentContext } from '#shared/protocol/context.ts'
 
 /**
  * Claude Code's stream, as a Pi run gives it (`033-claude-code-agents`). `claude -p --output-format stream-json` prints
@@ -18,6 +19,8 @@ export type SessionLine = Record<string, unknown>
 export interface StreamOptions {
   /** The folder the run works in, for the session file's header. */
   cwd: string
+  /** Whether Claude Code compacts by itself (`autoCompacts` in `harness.ts`), for its context reading. Unknown when not given. */
+  auto?: boolean | null
   now?: () => Date
   newId?: () => string
 }
@@ -42,6 +45,25 @@ const tokensOf = (value: unknown): number => (typeof value === 'number' && Numbe
 const none = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
 const isEmpty = (usage: Usage) => !usage.input && !usage.output && !usage.cacheRead && !usage.cacheWrite
 const fresh = (usage: Usage) => usage.input + usage.cacheWrite + usage.output
+/** What a reply leaves in the context, as Pi counts it: its whole request, read from cache or not, and its output. */
+const held = (usage: Usage) => usage.input + usage.cacheRead + usage.cacheWrite + usage.output
+/** The event hobkin's runtime keeps a run's context reading from (`context-meter.mjs`). */
+const CONTEXT_EVENT = 'hobkin_context'
+
+/**
+ * The window of the run's own model in Claude's count of the session (`result.modelUsage`), which also counts its
+ * subagents' models: the model's own entry, one named after it, or the only one. Zero when none says.
+ */
+function windowOf(modelUsage: unknown, model: string | null): number {
+  if (!isRecord(modelUsage)) return 0
+  const counts = Object.entries(modelUsage).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))
+
+  const own = model ? counts.find(([name]) => name === model) : undefined
+  const namedAfter = model ? counts.find(([name]) => name.startsWith(model) || model.startsWith(name)) : undefined
+  const only = counts.length === 1 ? counts[0] : undefined
+  const count = own ?? namedAfter ?? only
+  return count ? tokensOf(count[1].contextWindow) : 0
+}
 // How much of a failed call's words its session line keeps. hobkin's hold brief shows less of each.
 const MAX_FAILURE = 2000
 
@@ -99,6 +121,14 @@ export class ClaudeStream {
   /** The last `result` record. The run's last one decides how it ended. */
   result: ClaudeRecord | null = null
 
+  /** How full the context is (083-context-meter): the latest reply's tokens, null after a compaction until the next one. */
+  private holds: number | null = null
+  /** The window of its model, from its first result. */
+  private window: number | null = null
+  private compacting = false
+  private readonly auto: boolean | null
+  /** The reading last told, as JSON, so one that did not change is not told again. */
+  private told: string | null = null
   private readonly cwd: string
   private readonly now: () => Date
   private readonly newId: () => string
@@ -115,7 +145,8 @@ export class ClaudeStream {
   /** Whether the reply to come was asked for, by the message or by the tool results that went back. */
   private asked = false
 
-  constructor({ cwd, now = () => new Date(), newId = randomUUID }: StreamOptions) {
+  constructor({ cwd, auto = null, now = () => new Date(), newId = randomUUID }: StreamOptions) {
+    this.auto = auto
     this.cwd = cwd
     this.now = now
     this.newId = newId
@@ -141,13 +172,21 @@ export class ClaudeStream {
     else if (record.type === 'stream_event' && isRecord(record.event)) this.streamed(record.event, events, lines)
     else if (record.type === 'assistant' && isRecord(record.message)) this.assistant(record.message, events, lines)
     else if (record.type === 'user' && isRecord(record.message)) this.user(record, events, lines)
-    else if (record.type === 'result') {
+    // Claude Code's status says `compacting` while it compacts, and another status once it has finished.
+    else if (record.type === 'system' && record.subtype === 'status') this.compacting = record.status === 'compacting'
+    else if (record.type === 'system' && record.subtype === 'compact_boundary') {
+      // What the context holds now is known again with the next reply.
+      this.compacting = false
+      this.holds = null
+    } else if (record.type === 'result') {
       this.close(events)
       this.rest(events)
       this.flush(lines)
       this.countElsewhere(record.modelUsage, lines)
+      this.window = windowOf(record.modelUsage, this.model) || this.window
       this.result = record
     }
+    this.tell(events)
     return { events, lines }
   }
 
@@ -158,7 +197,35 @@ export class ClaudeStream {
     this.close(events)
     this.rest(events)
     this.flush(lines)
+    this.tell(events)
     return { events, lines }
+  }
+
+  /**
+   * How full the context is now (083-context-meter), as hobkin's runtime keeps a reading: the latest reply's tokens, the
+   * window of the run's model and whether Claude Code compacts by itself. Null before anything is known.
+   */
+  get context(): AgentContext | null {
+    // Once a reading was told, a count that became unknown is told too, so the meter does not keep the old one.
+    if (this.holds === null && this.window === null && !this.compacting && this.told === null) return null
+    return {
+      engine: 'claude',
+      tokens: this.holds,
+      window: this.window,
+      auto: this.auto,
+      ...(this.compacting ? { compacting: true } : {}),
+    }
+  }
+
+  /** A reading that changed goes among the run's events. */
+  private tell(events: PiEvent[]): void {
+    const context = this.context
+    if (!context) return
+
+    const said = JSON.stringify(context)
+    if (said === this.told) return
+    this.told = said
+    events.push({ type: CONTEXT_EVENT, context })
   }
 
   /** The line that says why the run failed, in the provider's words, as Pi records an error. Null before any session. */
@@ -204,6 +271,7 @@ export class ClaudeStream {
       events.push(textDelta(text))
     } else if (event.type === 'message_delta' && this.reply) {
       merge(this.reply.usage, event.usage)
+      this.holds = held(this.reply.usage)
     } else if (event.type === 'message_stop') {
       events.push(replyEnd(this.reply?.usage.output ?? 0))
       this.asked = false
@@ -309,6 +377,7 @@ export class ClaudeStream {
     if (this.reply && this.reply.id !== id) this.flush(lines)
     this.reply ??= { id, model: textOf(message.model) || this.model || 'claude', usage: none() }
     merge(this.reply.usage, message.usage)
+    this.holds = held(this.reply.usage)
   }
 
   private flush(lines: SessionLine[]): void {

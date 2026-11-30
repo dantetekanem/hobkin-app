@@ -31,6 +31,7 @@ import { loadSkillExtension } from './load-skill-extension.mjs';
 import { SHIPPED_SKILLS } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
 import { integrationEnvironment, isIntegrationCall, serveIntegration } from './integrations.mjs';
+import { CONTEXT_EVENT, piCompactionSettings, piContextMeter } from './context-meter.mjs';
 
 const workPurposes = ['work-discover', 'work-look', 'work-do'];
 // A durable hobkin's turn works like a delegated job, with its own directions in place of a check's.
@@ -509,7 +510,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 }
 
 /** The caller persists admission before invoking this function. It never retries a child; only its signal stops one. */
-export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
+export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
   const invocation = buildInvocation(request);
@@ -574,6 +575,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   };
   let assistant;
   let metrics;
+  let meter;
+  let finalStats = null;
   let metricIdentity;
   let streamingMessage;
   // Agents live in this child and report as later turns, so a settled lead may not be finished.
@@ -791,6 +794,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // What the run's first model request was made of, from the usage extension. Only hashes and sizes are kept.
     promptFacts ??= promptFactsIn(record);
     onEvent(record);
+    meter?.observe(record);
   };
   // This run reads the process's records and failures while it runs. A kept process already has its lane.
   const lane = Object.assign(reused?.lane ?? {}, { accept, fail: error => settled.reject(error) });
@@ -822,6 +826,18 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     const kind = request.purpose === 'durable' ? 'durable' : workPurposes.includes(request.purpose) ? 'work' : 'other';
     metrics = createTurnMetrics({ ...metricIdentity, turn: { since: entered, origin: 'run', kind, ...turn,
       engine: 'pi', model, effort: request.effort, marks: { ...turn?.marks, ...(reused ? {} : { spawned, ready: Date.now() }) } } });
+    // How full its context is, as Pi's footer reads it (083-context-meter), from this run's own Pi and its settings.
+    const { sessionId } = state;
+    meter = piContextMeter({
+      ask: async () => {
+        const stats = await child.request('get_session_stats');
+        return stats?.sessionId === sessionId ? stats : null;
+      },
+      settings: readCompaction(request.cwd, state.model, env.PI_CODING_AGENT_DIR),
+      auto: state.autoCompactionEnabled,
+      emit: context => onEvent({ type: CONTEXT_EVENT, context }),
+    });
+    meter.start();
     // Images the user attached go with the words, as Pi's image content (`imagesProblem` in `paste-image.mjs`).
     const response = await child.request('prompt', { message: request.prompt, ...(request.images?.length ? { images: request.images } : {}) });
     // A durable turn may begin with an extension's command, typed as in Pi's own editor, such as `/autoresearch <goal>`
@@ -900,6 +916,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     if (!statsUnavailable && stats?.sessionId !== state.sessionId) {
       throw Error('Pi session identity changed during the job.');
     }
+    if (!statsUnavailable) finalStats = stats;
     if (validCost(stats?.cost)) {
       result.cost = { usd: stats.cost, kind: 'estimate', cumulative: true, sessionId: state.sessionId };
     }
@@ -927,6 +944,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     turns++;
     clearTimeout(recheck);
     request.signal?.removeEventListener('abort', cancel);
+    // The run keeps its last reading, also when it failed, and its meter tells nothing more.
+    const context = await meter?.finish(finalStats);
+    if (context) result.context = context;
     if (durable && result.status === 'completed' && !child.failure && !child.exited) {
       holding = false;
       released.resolve({ code: null, signal: null });

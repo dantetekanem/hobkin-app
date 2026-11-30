@@ -1,13 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, appendFileSync, constants, existsSync, mkdirSync, statSync } from 'node:fs'
-import { delimiter, dirname, resolve } from 'node:path'
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { atUtilityPriority } from 'hobkin/src/cli/priority.mjs'
 import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
+import type { AgentContext } from '#shared/protocol/context.ts'
 import type { Ask } from '../questions.ts'
 import { answerToolRequest, type ToolRequest } from './asking.ts'
 import { ClaudeStream, type ClaudeRecord, type PiEvent, type SessionLine } from './stream.ts'
@@ -111,6 +113,8 @@ export interface ClaudeHarnessResult {
   sessionId: string | null
   freshSession: true
   tokens?: number
+  /** How full its context was when it ended (083-context-meter), as its stream last read it. */
+  context?: AgentContext
   error?: string
   /** When each moment of the turn came, and what it spent: hobkin's `run_performance` facts. The event also lists each response. */
   performance?: Omit<TurnFacts, 'steps'>
@@ -139,6 +143,25 @@ const later = (run: () => void, ms: number) => {
   const timer = setTimeout(run, ms)
   timer.unref()
   return timer
+}
+/** A switch in the environment Claude Code reads as on. */
+const switchedOn = (value: string | undefined) => /^(1|true|yes|on)$/i.test(value?.trim() ?? '')
+
+/**
+ * Whether Claude Code compacts its conversation by itself (083-context-meter): on, unless `DISABLE_AUTO_COMPACT` or
+ * `DISABLE_COMPACT` is set for it or its config turns `autoCompactEnabled` off. Its config is `.claude.json` in
+ * `CLAUDE_CONFIG_DIR`, or in the home folder, and is only read.
+ */
+export function autoCompacts(env: NodeJS.ProcessEnv, read = (path: string) => readFileSync(path, 'utf8')): boolean {
+  if (switchedOn(env.DISABLE_AUTO_COMPACT) || switchedOn(env.DISABLE_COMPACT)) return false
+
+  const folder = env.CLAUDE_CONFIG_DIR?.trim() || env.HOME || homedir()
+  try {
+    const config: unknown = JSON.parse(read(join(folder, '.claude.json')))
+    return !(isRecord(config) && config.autoCompactEnabled === false)
+  } catch {
+    return true
+  }
 }
 
 const signalGroup = (child: ChildProcess, signal: Signal) => {
@@ -370,7 +393,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
     return { ...result, error: startFailure(error, setup.claude, request.cwd) }
   }
 
-  const stream = new ClaudeStream({ cwd: request.cwd })
+  const stream = new ClaudeStream({ cwd: request.cwd, auto: autoCompacts(env) })
   const record = sessionWriter(request.sessionFile)
   const signalAll = setup.signalGroup ?? signalGroup
   const timers: NodeJS.Timeout[] = []
@@ -633,6 +656,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   result.sessionId = stream.sessionId
   if (stream.model) result.model = `claude-code/${stream.model}`
   if (stream.sessionId) result.tokens = stream.tokens
+  const context = stream.context
+  if (context) result.context = context
   const last = stream.result
   const usd = last?.total_cost_usd
   const costSession = stream.sessionId ?? (typeof last?.session_id === 'string' ? last.session_id : null)
