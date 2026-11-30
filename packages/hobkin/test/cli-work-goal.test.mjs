@@ -246,6 +246,23 @@ test('every project has a repository of its own: a plain folder gets one whose f
   assert.equal(readProject(h.root, 'tool').kind, undefined);
 });
 
+test('repository admission trace preserves a new first commit on a duplicate add', async t => {
+  const h = director(t);
+  const folder = goalFolder(h, 'papers');
+  const snapshot = () => [existsSync(join(folder, '.git')), readProjects(h.root).length];
+  const before = snapshot();
+  await newProject(h.root, { path: folder, kind: 'goal', wants: words });
+  const head = git(folder, 'rev-parse', 'HEAD');
+  const accepted = snapshot();
+  await assert.rejects(newProject(h.root, { path: folder, kind: 'goal', wants: words }));
+  const refused = snapshot();
+  const check = trace => assert.deepEqual(trace, [[false, 0], [true, 1], [true, 1]]);
+  check([before, accepted, refused]);
+  assert.equal(git(folder, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(folder, 'rev-list', '--count', 'HEAD'), '1');
+  assert.throws(() => check([before, accepted, [false, 1]]), { name: 'AssertionError' });
+});
+
 test('an empty folder gets a repository with an empty first commit', async t => {
   const h = director(t);
   const folder = goalFolder(h, 'empty');
