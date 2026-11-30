@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { largeReview } from '../src/features/review/sample/large.ts'
+import { pullReview } from '../src/features/review/sample/pull.ts'
 import { createReviewMemory } from '../src/features/review/state/memory.ts'
 import { forgetPlace, keepPlace, placeOf, resumedCamera } from '../src/features/review/state/place.ts'
 import { createSession } from '../src/features/review/state/session.ts'
@@ -27,6 +28,23 @@ test('a review left for another page and opened again comes back to the same ste
   assert.deepEqual(back.view.plan.open, left.view.plan.open)
   assert.equal(back.outline, false)
   assert.equal(back.mode, 'story')
+})
+
+test('a retained review restores its explicit zone fold projection', () => {
+  const review = pullReview('pr:hobkin-sample/storefront/482')
+  const memory = createReviewMemory()
+  const first = createSession(review, memory)
+  const zone = first.getState().view.zones.find((item) => item.label === 'Helpers · Posts')!.id
+  assert.equal(first.getState().toggleZone(zone), true)
+  const left = first.getState()
+  const back = createSession(review, memory, left.placeNow()).getState()
+  assert.deepEqual(back.fold, left.fold)
+  for (const id of ['u1', 'tests:u1', 'c1']) {
+    assert.equal(back.view.plan.groupOf[id], left.view.plan.groupOf[id])
+  }
+  assert.equal(back.view.plan.groupOf.u1, `fold:zone:${zone}`)
+  assert.equal(back.view.plan.groupOf['tests:u1'], `fold:zone:${zone}`)
+  assert.equal(back.view.plan.groupOf.c1, `fold:zone:${zone}:way`)
 })
 
 test('Free Roam comes back as Free Roam, on the node it was on, with the code that was open', () => {
