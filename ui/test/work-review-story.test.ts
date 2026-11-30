@@ -56,6 +56,25 @@ test('pair ordering matches the bounded precedence cases and rejects reversing t
   assert.equal(matches((rows) => sortStory(rows).reverse()), false)
 })
 
+test('combined ranking respects priority before risk before size for rated rows', () => {
+  const ranks = Array.from({ length: 8 }, (_, rank) => ({
+    priority: (rank & 4) === 0 ? 'P0' as const : 'P3' as const,
+    risky: (rank & 2) !== 0,
+    lines: (rank & 1) === 0 ? 10 : 100,
+  }))
+  const matches = (sort: typeof sortStory) => ranks.every((left, a) => ranks.every((right, b) => {
+    const items = [
+      ready('first', { lines: left.lines }, { deploy: left.risky ? 'risky' : 'safe' }),
+      ready('second', { lines: right.lines }, { deploy: right.risky ? 'risky' : 'safe' }),
+    ]
+    const rows = rowsFor(items, { first: left.priority, second: right.priority })
+    return ids(sort(rows))[0] === (a <= b ? 'first' : 'second')
+  }))
+
+  assert.equal(matches(sortStory), true)
+  assert.equal(matches((rows) => [...rows].sort((a, b) => a.item.lines! - b.item.lines!)), false)
+})
+
 test('a stack stays together, bottom layer first, at the place of its best layer', () => {
   const rows = rowsFor([ready('top', { lines: 10 }), ready('lone', { lines: 50 }), ready('bottom', { lines: 900 }), ready('mid', { lines: 300 })])
   const layers: Record<string, { id: string; layer: number }> = { bottom: { id: 's', layer: 1 }, mid: { id: 's', layer: 2 }, top: { id: 's', layer: 3 } }
