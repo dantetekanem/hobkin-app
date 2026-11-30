@@ -327,6 +327,31 @@ function handSource() {
 
 const lists = (count: number) => connected(readAnswer(answer({ pulls: Array.from({ length: count }, (_, index) => pullNode(index + 1)) }))).lists
 
+test('a closed row stays hidden across an overlapping stale read and a failed read', async () => {
+  const hand = handSource()
+  const github = new GitHub({ source: hand.source, onChange: () => {} })
+  try {
+    const initial = github.refresh()
+    hand.answer({ found: 'connected', login: 'sample', lists: lists(2), note: null })
+    await initial
+    const active = github.refresh()
+    const closed = github.state.pulls.find(row => row.number === 1)!
+    github.closed({ url: closed.url })
+    assert.deepEqual(github.state.pulls.map(row => row.number), [2])
+    assert.equal(hand.reads(), 2)
+    hand.answer({ found: 'connected', login: 'sample', lists: lists(2), note: null })
+    await active
+    assert.deepEqual(github.state.pulls.map(row => row.number), [2])
+    const failed = github.refresh()
+    hand.answer({ found: 'failed', message: 'offline' })
+    await failed
+    assert.deepEqual(github.state.pulls.map(row => row.number), [2])
+    assert.throws(() => assert.deepEqual([1, 2], [2]), 'a stale closed row is incompatible')
+  } finally {
+    github.close()
+  }
+})
+
 test('there is never more than one read at a time', async () => {
   const hand = handSource()
   let changes = 0
