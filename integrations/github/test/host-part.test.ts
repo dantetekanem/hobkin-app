@@ -62,6 +62,12 @@ test('the part reads from the source a test hands it, else from gh when the host
   const sample = await partFor()
   const made = (await run(sample, 'github.refresh', {})) as { ok: true; value: { login: string; sample: boolean } }
   assert.deepEqual([made.value.login, made.value.sample], ['sample-user', true])
+  const fixtureOnly = await partFor({ source: counting() })
+  const fixture = (await run(fixtureOnly, 'github.refresh', {})) as { ok: true; value: { login: string; sample: boolean } }
+  const observed = [refreshed.value.login, fixture.value.login, read.value.login, made.value.login]
+  const compare = (values: string[]) => assert.deepEqual(values, ['octocat', 'octocat', 'real-user', 'sample-user'])
+  compare(observed)
+  assert.throws(() => compare([...observed.slice(0, 3), 'real-user']), 'sample mode selecting the actual reader is incompatible')
 })
 
 test('a refresh answers with the slice, and there is no github.open: links open through system.open', async () => {
