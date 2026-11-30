@@ -86,6 +86,11 @@ export function timeLeft(queue: QuestionQueue): number {
   return Math.max(0, WAIT_MS - queue.idleMs)
 }
 
+/** Do not take the keyboard from a full prompt or active typing unless the question was opened. */
+export function shouldPeek(id: string, promptOpen: boolean, typing: boolean, opened: string | undefined): boolean {
+  return (promptOpen || typing) && opened !== id
+}
+
 /**
  * The question the sheet shows. While something covers the window (`covered`), such as the first-run setup or its
  * tour, the sheet under it could not be reached, so it shows nothing and its wait does not run. What waits stays.

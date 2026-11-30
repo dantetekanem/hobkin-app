@@ -4,12 +4,14 @@ import { focusHome } from '@/app/focus-home.ts'
 import { stillVariants, useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { useChat } from '@/features/chat/chat-store.ts'
+import { useAgentPrompt } from '@/features/chat/prompt-target.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { CardFactsLine, ChoiceText, PickMark } from './CardParts.tsx'
-import { WAIT_MS, onSheet, timeLeft, type Question } from './queue.ts'
+import { WAIT_MS, onSheet, shouldPeek, timeLeft, type Question } from './queue.ts'
 import { useQuestions } from './store.ts'
 import { watchAskTyping } from './typing.ts'
 // hobkin's own questions rise on this sheet, and the answers go back to it (022 S4).
@@ -32,15 +34,18 @@ export function QuestionSheet() {
   const touring = useTour((state) => state.open)
   const covered = setupOpen || touring
   const question = onSheet(queue, covered)
+  const mainPromptOpen = useChat((state) => state.draft.place === 'editor')
+  const agentPromptOpen = useAgentPrompt((state) => state.agent !== null)
+  const promptOpen = mainPromptOpen || agentPromptOpen
   const still = useStill()
   const [typing, setTyping] = useState(false)
   const [opened, setOpened] = useState<string>()
   const id = question?.id
   useEffect(() => watchAskTyping(document, setTyping), [])
   useEffect(() => {
-    if (!typing || !id) setOpened(id)
-  }, [typing, id])
-  const peek = question && typing && opened !== id
+    if ((!promptOpen && !typing) || !id) setOpened(id)
+  }, [promptOpen, typing, id])
+  const peek = question && shouldPeek(question.id, promptOpen, typing, opened)
 
   // Stepping aside and coming back, the question gets its whole wait.
   useEffect(() => {

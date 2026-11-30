@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WAIT_MS, advance, answer, current, defer, emptyQueue, freshWait, onSheet, raise, timeLeft, type Question } from '../src/features/questions/queue.ts'
+import { WAIT_MS, advance, answer, current, defer, emptyQueue, freshWait, onSheet, shouldPeek, raise, timeLeft, type Question } from '../src/features/questions/queue.ts'
 
 const question = (id: string): Question => ({
   id,
@@ -76,6 +76,18 @@ test('left alone for the whole wait, the question moves to action items', () => 
   assert.deepEqual(queue.deferred.map((item) => item.id), ['a'])
   assert.equal(current(queue)?.id, 'b')
   assert.equal(timeLeft(queue), WAIT_MS, 'the next question gets its own full wait')
+})
+
+test('a question arriving in the full prompt waits without opening until deliberately opened or the prompt closes', () => {
+  const waiting = raise(raise(emptyQueue, question('a')), question('a'))
+  const pending = onSheet(waiting, false)!
+  assert.equal(shouldPeek(pending.id, true, false, undefined), true, 'even an idle prompt keeps its keyboard')
+  assert.equal(shouldPeek(pending.id, true, true, undefined), true)
+  assert.equal(shouldPeek(pending.id, true, false, pending.id), false, 'deliberate opening works')
+  assert.equal(shouldPeek(pending.id, false, false, undefined), false, 'normal delivery resumes')
+  assert.equal(waiting.waiting.length, 1)
+  assert.deepEqual(waiting.answered, [])
+  assert.deepEqual(waiting.deferred, [])
 })
 
 test('while the first-run setup or the tour covers the window the sheet shows nothing, and it comes back with a fresh wait', () => {
