@@ -106,6 +106,8 @@ On the user's word of 2026-11-26: "after subscription is detected, we need to ha
 
 Partial formal model: [`TierSnapshots.tla`](../tla/tiers/TierSnapshots.tla) and [`TierSnapshots.cfg`](../tla/tiers/TierSnapshots.cfg). A4 and A8 map to Edit, Confirm, Cancel and Launch; InitSafe and StepSafe establish type preservation, Frozen protects the first launch, CancelSafe preserves the committed binding and Fresh captures the next binding. This abstracts a valid model/effort pair as one setting, assumes serialized commits and launches, and bounds the model to one tier and two launches. It does not prove host persistence, UI confirmation, or the shared host/sign-in/onboarding boundaries. A9 and A12 require separate visual evidence. Other acceptance criteria remain outside this model.
 
+Partial display model: [`EffortDisplay.tla`](../tla/tiers/EffortDisplay.tla) and [`EffortDisplay.cfg`](../tla/tiers/EffortDisplay.cfg) cover A11's catalog projection only. Observe maps to `effortsOf`; Initial, Refresh and RetainOrder preserve the displayed sequence of recognized levels. The model bounds each observation to two entries, assumes the catalog supplied by the host, and filters unknown future levels. The focused `shared/test/tiers-from-pi.test.ts` compares all 64 observations and rejects reversed order. This does not establish catalog accuracy, actual widget rendering or host acceptance; the shared catalog boundary with 004-signin remains unproved.
+
 - A1. `host/test/tiers.test.ts` › "lists the lead and four tiers with fallbacks"
 - A2. `host/test/tiers.test.ts` › "offers the models Pi reports"
 - A3. `host/test/tiers.test.ts` › "clamps the thinking level to the model"
