@@ -153,7 +153,16 @@ On 2026-11-14 the questions half moved to `044-goal-first-setup`, on the user's 
 
 ## Proof
 
+Coverage inventory (bounded models are not full conformance):
+
+- A1/A2/A5/A28/A29/A31/A41/A50/A52/A60/A79: the projections below cover only the named portions; real reload, cross-beat history, question timers and rendering remain separate.
+- A10/A18/A19/A20/A22/A26/A40/A43/A44/A46/A47/A48/A54/A55: keyboard ownership, reduced motion, theme, opening, character, accessibility, tour geometry and sound require empirical evidence. Geometry and pure key/sound rules have existing tests named below, not formal coverage. Shared settings and home boundaries are [020-settings](../020-settings/spec.md) and [031-home](../031-home/spec.md).
+- A30/A32/A33/A34/A35/A36/A37/A45/A49: existing story and host tests cover portions of key routing, profile validation and readiness; full installation/sign-in lifecycle and profile persistence are not modeled. Account dependency: [004-signin](../004-signin/spec.md).
+- A53/A57/A61/A62/A63/A64/A65/A68/A69/A70/A71/A72/A73/A74/A75/A76/A77/A78: existing tests named below cover selected behavior; no complete formal coverage or live integration evidence is claimed. Shared goal and model-tier boundaries: [044-goal-first-setup](../044-goal-first-setup/spec.md), [017-model-tiers](../017-model-tiers/spec.md). These mappings identify outstanding obligations rather than discharge them.
+
 Partial formal model for A31 and A52 target balance: [`ChoiceBalance.tla`](../tla/setup/ChoiceBalance.tla) and [`ChoiceBalance.cfg`](../tla/setup/ChoiceBalance.cfg). Observe abstracts bounded pointer target pulls in hundredths; InitialBalance and ObservedBalance preserve equal and opposite size and light changes and the target limits. The projection is passive and has no shared state with neighboring specs. The spring's transient values, keyboard focus, still mode, rendered brightness and actual pointer geometry need separate evidence; `Choices.tsx` supplies spring values, not just target pulls. `ui/test/onboarding-choice-balance.test.ts` compares the pure projection to the finite model and rejects an inverted size transition.
+
+Partial formal model for A79: [`QuietLine.tla`](../tla/setup/QuietLine.tla) and [`QuietLine.cfg`](../tla/setup/QuietLine.cfg). Observe projects the current beat and optional trouble origin; Safe requires a matching beat for display. The model abstracts two distinct beats and assumes the current beat and trouble are observed atomically. `ui/test/onboarding-quiet-line-model.test.ts` compares all six observations and rejects a line from another beat. This local passive projection has no neighboring shared state; actual rendering and the separate persistent proof-tools line are outside it.
 
 Partial formal model for A50 selection and button choice: [`BubblePicks.tla`](../tla/setup/BubblePicks.tla) and [`BubblePicks.cfg`](../tla/setup/BubblePicks.cfg). Toggle covers two distinct options in either order; Safe preserves uniqueness and the Continue/Skip rule. `ui/test/onboarding-pick-model.test.ts` compares every bounded toggle and rejects a duplicate selection. Filtering, arbitrary-length lists, visual placement and the downstream goal-answer boundary with [044-goal-first-setup](../044-goal-first-setup/spec.md) are separate obligations.
 
