@@ -62,6 +62,8 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A8 (ordinary reader visibility): `_specs/tla/continuity/MemoryVisibility.tla` and `_specs/tla/continuity/MemoryVisibility.cfg` model the defensive rule that restricted entries do not appear in ordinary run index or recall views. `ObserveSafe` establishes the rule in the abstraction. Assumes one readable memory with known classification and a normal run reader; it does not prove end-to-end authorization, filesystem isolation, or other reader paths in [013-hobkin-access](../013-hobkin-access/spec.md). `packages/hobkin/test/memory-visibility-conformance.test.mjs` verifies the two views with invented data and rejects an incompatible disclosure in the comparator.
+
 - A6/A7 (suggestion inbox): `_specs/tla/continuity/MemorySuggestion.tla` and `_specs/tla/continuity/MemorySuggestion.cfg` model `suggestMemory` and acknowledgment for one fixed normalized suggestion key. `StepSafe` and `Reuse` establish one pending entry for that key and no stored memory from suggesting alone. Assumes sequential calls, one already-authorized run identity and no unrelated records; filing, concurrent suggestions, and the shared [013-hobkin-access](../013-hobkin-access/spec.md) and [014-continuity](../014-continuity/spec.md) transport boundaries remain open. `packages/hobkin/test/memory-suggestion-conformance.test.mjs` checks real repeated suggestion, receipt and subsequent new suggestion on temporary storage, including a negative duplicate-entry comparator.
 
 - A7 (outside-session inbox): `_specs/tla/continuity/MemoryInbox.tla` and `_specs/tla/continuity/MemoryInbox.cfg` model one successfully saved memory and its unread inbox notification. `StepSafe` and `NoRepeat` establish that observing it without acknowledgment leaves it as news and acknowledgment removes it from later notes. Assumes one successful save, no duplicate or unrelated inbox records, and acknowledgment only after receipt; transport and [014-continuity](../014-continuity/spec.md) remain separate. `packages/hobkin/test/memory-inbox-conformance.test.mjs` checks real temporary-home inbox transitions and rejects repeat notification after acknowledgment; the existing CLI integration test checks the source and notification.
@@ -81,7 +83,7 @@ The following is partial coverage, not a certification of every acceptance crite
 | A5 | MemoryNews: `TakenSnapshot` | Durable Pi and Claude turn routing and lifecycle composition |
 | A6 | MemorySuggestion: `StepSafe`, `Reuse` | Run/helper index delivery, authorization and full suggestion provenance |
 | A7 | MemoryInbox: `StepSafe`, `NoRepeat` | Outside session provenance, repeated saves and run suggestion boundary |
-| A8 | No dedicated theorem yet | Defensive visibility governance across all readers |
+| A8 | MemoryVisibility: `ObserveSafe` | End-to-end reader authorization and all delivery paths |
 | A9 | MemoryExtensionChoice: `SelectSafe` | Scheduler joint selection and managed harness behavior |
 | A10 | MemoryNowVersion: `ReplaceSafe`; MemorySaveGate: `SaveSafe` | Sender authorization, backup and complete command contract |
 | A11 | MemoryPageCounts: `CountConsistent`; MemorySearch: `SearchAgreement`; MemoryDraftWarning: `DisplayCorrect` | Full row lifecycle and native geometry |
