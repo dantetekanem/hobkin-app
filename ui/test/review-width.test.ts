@@ -14,6 +14,21 @@ test('a review that has the user attention covers 98% of the window, whatever th
   }
 })
 
+test('review width agrees with every Observe state and rejects a full-width projection', () => {
+  for (const windowWidth of [1250, 1450, 1900]) {
+    for (const conversationWidth of [360, 460, 720]) {
+      for (const canvasEngaged of [false, true]) {
+        const input = { screen: 'review' as const, windowWidth, conversationWidth, canvasEngaged }
+        const expected = canvasEngaged ? conversationWidth + 10 - windowWidth / 50 : 0
+        assert.equal(canvasGrowth(input), expected)
+        if (canvasEngaged) {
+          assert.throws(() => assert.equal(conversationWidth + 10, expected), assert.AssertionError)
+        }
+      }
+    }
+  }
+})
+
 test('a TLA+ run opened from a review keeps the same width, and a review the user stepped out of gives the chat its room', () => {
   const width = { conversationWidth: 460, windowWidth: 1440 }
   const review = canvasGrowth({ screen: 'review', canvasEngaged: true, ...width })
