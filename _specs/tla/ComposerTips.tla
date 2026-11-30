@@ -199,4 +199,39 @@ BY DEF Attention, SwitchHome, LiveCardValid
 THEOREM DeadlinePreservesLiveCard ==
   \A t : LiveCardValid /\ Deadline(t) => LiveCardValid'
 BY DEF Deadline, LiveCardValid
+
+\* words: The catalog's tie breaker selects only from the nonempty evidence pool.
+THEOREM WinnerInPool ==
+  \A pool,n : pool \subseteq Lessons /\ pool # {} => Winner(pool,n) \in pool
+BY DEF Lessons, Winner
+
+\* words: A nonempty evidence pool selects an eligible, unlearned lesson.
+THEOREM EligibleWinner ==
+  \A raw,n : Pool(raw) # {} => Winner(Pool(raw),n) \in eligible \ learned
+BY WinnerInPool DEF Pool
+
+\* words: An independent-use event preserves any visible card only if it teaches a different lesson.
+THEOREM IndependentUsePreservesLiveCard ==
+  \A l : LiveCardValid /\ IndependentUse(l) => LiveCardValid'
+BY DEF IndependentUse, LiveCardValid
+
+\* words: Observing evidence preserves the validity of a displayed card.
+THEOREM ObservationPreservesLiveCard ==
+  \A s,k,raw,n : LiveCardValid /\ Observe(s,k,raw,n) => LiveCardValid'
+BY EligibleWinner DEF Observe, Fresh, LiveCardValid
+
+\* words: Dismissing a card at the person's request cannot invalidate a remaining card.
+THEOREM DismissalPreservesLiveCard ==
+  \A t : LiveCardValid /\ Choose(t) => LiveCardValid'
+BY DEF Choose, LiveCardValid
+
+\* words: Every modeled transition preserves valid presentation.
+THEOREM LiveCardStep == LiveCardValid /\ [Next]_vars => LiveCardValid'
+BY ObservationPreservesLiveCard, ContextPreservesLiveCard, AttentionPreservesLiveCard,
+   DeadlinePreservesLiveCard, IndependentUsePreservesLiveCard, DismissalPreservesLiveCard
+   DEF Next, vars, LiveCardValid
+
+\* words: Every displayed card in a modeled history is valid.
+THEOREM LiveCardHistory == Spec => []LiveCardValid
+BY LiveCardInit, LiveCardStep, PTL DEF Spec
 ====
