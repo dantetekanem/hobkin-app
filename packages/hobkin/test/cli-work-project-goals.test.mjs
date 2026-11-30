@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { runWorkCommand, workStatus } from '../src/cli/work/commands.mjs';
 import { addGoal, changeGoal, goalRows, linkGoal, readGoals } from '../src/cli/work/goals.mjs';
 import { planWork } from '../src/cli/work/plan.mjs';
-import { chooseProject, fileItem, paths, readItems, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, paths, readItems, setProjectPaused, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
 import { writeJson } from './helpers/work-fixture.mjs';
 
 // 080-project-goals: goals the user writes for a project, planned with them and built as its items.
@@ -157,6 +157,23 @@ test('passive goal counts exclude unrelated, declined and dropped records', t =>
   const [paused] = goalRows(root, slug, observations);
   assert.equal(paused.phase, 'paused');
   assert.deepEqual(paused.tasks, row.tasks);
+});
+
+test('either pause remains a hold on a goal task in the plan', t => {
+  for (const [projectPaused, goalPaused] of [[true, false], [false, true], [true, true]]) {
+    const root = dataRoot(t);
+    const slug = project(root);
+    const goal = addGoal(root, slug, 'A project-specific goal.', now);
+    const item = fileItem(root, slug, task('held task', goal.id), now);
+    if (projectPaused) setProjectPaused(root, slug, true);
+    if (goalPaused) changeGoal(root, slug, goal.id, 'paused', now);
+
+    const plan = planWork(root, { now });
+    const entry = plan.entries.find(each => each.item?.id === item.id);
+    assert.equal(entry?.paused, true);
+    assert.notEqual(plan.next?.item?.id, item.id);
+    assert.equal(readItems(root, slug)[0].state, 'open');
+  }
 });
 
 test('a foreign or removed goal refuses new submissions without writing an item', async t => {
