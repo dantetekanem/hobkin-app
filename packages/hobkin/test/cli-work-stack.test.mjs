@@ -80,8 +80,11 @@ test('stack landing traces match the bounded prefix model and reject an incompat
     const observed = items.map(item => read(h, item).state === 'merged');
     const expected = items.map((_, index) => index < landed);
     assert.deepEqual(observed, expected);
-    if (landed + 1 < items.length) {
-      await assert.rejects(mergeItem(h.root, 'api', items[landed + 1].id, { now: NOW }));
+    for (const blocked of items.slice(landed + 1)) {
+      assert.equal(row(h, blocked).gap, 'stacked');
+      assert.equal(offerFor({ slug: 'api', item: read(h, blocked), unit: {}, gap: row(h, blocked).gap, records: new Map() }).offerable, false);
+      await assert.rejects(publishItem(h.root, 'api', blocked.id, { now: NOW, gh: async () => assert.fail('no host is asked') }), /lands first/);
+      await assert.rejects(mergeItem(h.root, 'api', blocked.id, { now: NOW }), /lands first/);
       assert.deepEqual(items.map(item => read(h, item).state === 'merged'), expected);
       const incompatible = expected.with(landed + 1, true);
       assert.throws(() => assert.deepEqual(observed, incompatible), { name: 'AssertionError' });
