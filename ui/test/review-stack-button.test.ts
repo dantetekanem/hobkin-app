@@ -33,6 +33,18 @@ test('a row offers the stack only when it knows the change is above 300 lines', 
   assert.equal(rowOffersStack({ lines: 301 }), true)
 })
 
+test('model snapshots cover the current size gate on both surfaces', () => {
+  for (const lines of [0, 299, 300, 301]) {
+    for (const merged of [false, true]) {
+      const observed = [stackButton({ lines, merged, busy: false }).shown, rowOffersStack({ lines })]
+      const expected = [!merged && lines > 300, lines > 300]
+      assert.deepEqual(observed, expected)
+      const incompatible = [!expected[0], expected[1]]
+      assert.throws(() => assert.deepEqual(observed, incompatible), { name: 'AssertionError' })
+    }
+  }
+})
+
 function start({ live = true, answer = { hobkin: 'h1', run: 'r1', already: false } as StackStarted | Error } = {}) {
   const calls: string[] = []
   const opened: string[] = []
