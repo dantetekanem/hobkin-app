@@ -46,6 +46,8 @@ When hobkin needs an answer, for itself or on behalf of a routine or an agent, t
 
 ## Proof
 
+Partial formal model: `_specs/tla/questions/QuestionWait.tla` and `_specs/tla/questions/QuestionWait.cfg`. `Raise` and `Leave` abstract A2–A4 and A6 to queue counts, `Tick` abstracts A5, and `Cover` abstracts the sheet side of A9 (`025-onboarding`). Assumes distinct requests, at most two waiting questions, visible-head interaction, and three equal idle ticks per wait. `InitiallySafe` and `Preserved` establish bounded elapsed time and zero elapsed time for an empty queue. This does not prove identity, ordering, answer validity, host persistence or keyboard ownership (`019-keyboard`), nor the joint onboarding/host invariant. The host's independent timer in `host/src/questions.ts` can expire while covered or engaged; the sheet's clock alone is insufficient. A1 and A8 need rendered evidence.
+
 - A1. check: raise the sample question over each screen in both themes.
 - A2. `ui/test/questions.test.ts` › "a number, a click or Enter answers with the choice"
 - A3. `ui/test/questions.test.ts` › "typed text answers, and an empty field does not"
