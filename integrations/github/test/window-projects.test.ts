@@ -94,6 +94,26 @@ test('the others the AI reviewed are the most recent of the tab’s own, so a bu
   assert.deepEqual(pageIn(all, tabs.find(({ slug }) => slug === 'billing-api')!, 8).sections.reviewed.map(({ number }) => number), [1100])
 })
 
+test('project filter observations follow the repository projection model', () => {
+  const input = page()
+  const source = { ...input, sections: { requested: [], mine: [], reviewed: [] }, issues: [
+    { ...elsewhere, number: 1, repo: 'HOBKIN-SAMPLE/API' },
+    { ...elsewhere, number: 2, repo: 'hobkin-sample/api' },
+    elsewhere,
+  ] }
+  const tabs = projectTabs([...PROJECTS, project('elsewhere', { repo: elsewhere.repo })], source)
+  const expected = new Map([[null, [1, 2, 3]], ['billing-api', [1, 2]], ['elsewhere', [3]]])
+  for (const first of expected.keys()) {
+    for (const second of expected.keys()) {
+      for (const selection of [first, second]) {
+        const tab = chosenTab(tabs, selection)
+        assert.deepEqual(pageIn(source, tab).issues.map(({ number }) => number), expected.get(selection))
+      }
+    }
+  }
+  assert.notDeepEqual(source.issues.map(({ number }) => number), expected.get('billing-api'), 'an unfiltered transition is incompatible')
+})
+
 test('the chosen tab is the one remembered, and a project hobkin no longer works on falls back to All', () => {
   const tabs = projectTabs(PROJECTS, page())
   assert.equal(chosenTab(tabs, 'billing-api')?.slug, 'billing-api')
