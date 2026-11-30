@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { runWorkCommand, workStatus } from '../src/cli/work/commands.mjs';
-import { addGoal, changeGoal, linkGoal, readGoals } from '../src/cli/work/goals.mjs';
+import { addGoal, changeGoal, goalRows, linkGoal, readGoals } from '../src/cli/work/goals.mjs';
 import { planWork } from '../src/cli/work/plan.mjs';
 import { chooseProject, fileItem, paths, readItems, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
 import { writeJson } from './helpers/work-fixture.mjs';
@@ -124,6 +124,39 @@ test('a removed goal drops its open tasks, and none of its tasks starts again', 
   assert.equal(readGoals(root, slug)[0].state, 'removed');
   assert.throws(() => changeGoal(root, slug, goal.id, 'active', now), /was removed/);
   assert.throws(() => changeGoal(root, slug, 'ffffff', 'paused', now), /has no goal ffffff/);
+});
+
+test('passive goal counts exclude unrelated, declined and dropped records', t => {
+  const root = dataRoot(t);
+  const slug = project(root);
+  const goal = addGoal(root, slug, 'A project-specific goal.', now);
+  const states = ['open', 'stuck', 'doing', 'done', 'merged', 'declined', 'dropped'];
+  const observations = states.flatMap(state => [
+    { goal: goal.id, state },
+    { goal: 'unrelated', state },
+    { state },
+  ]);
+
+  for (const record of observations) {
+    const [single] = goalRows(root, slug, [record]);
+    const counted = record.goal === goal.id && !['declined', 'dropped'].includes(record.state);
+    const finished = counted && ['done', 'merged'].includes(record.state);
+    const working = counted && record.state === 'doing';
+    assert.deepEqual(single.tasks, { total: Number(counted), finished: Number(finished), working: Number(working) });
+    assert.equal(single.phase, !counted ? 'planning' : finished ? 'done' : 'building');
+  }
+
+  const [row] = goalRows(root, slug, observations);
+  assert.equal(row.phase, 'building');
+  assert.deepEqual(row.tasks, { total: 5, finished: 2, working: 1 });
+
+  changeGoal(root, slug, goal.id, 'paused', now);
+  for (const record of observations) {
+    assert.equal(goalRows(root, slug, [record])[0].phase, 'paused');
+  }
+  const [paused] = goalRows(root, slug, observations);
+  assert.equal(paused.phase, 'paused');
+  assert.deepEqual(paused.tasks, row.tasks);
 });
 
 test('a foreign or removed goal refuses new submissions without writing an item', async t => {
