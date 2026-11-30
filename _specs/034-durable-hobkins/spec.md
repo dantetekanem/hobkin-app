@@ -139,6 +139,8 @@ The user, 2026-11-13: a durable hobkin asked to tell the main hobkin something r
 
 ## Proof
 
+Formal occupancy model: [`DurableLifecycle.tla`](../tla/durable/DurableLifecycle.tla), [`DurableLifecycle.cfg`](../tla/durable/DurableLifecycle.cfg). A1/A15 map to StartTurn/StartEmpty and Finish, A2 to Say, A3 to Restart, and the capacity portion of A8 to EndWaiting/EndWorking and the admission guards. InitialSafety and PreserveSafety establish the occupancy bound for a natural-number limit; TLC uses two places, while the implementation limit is 48. The abstraction assumes atomic record updates and counts live records, not conversation identities, process handles or run histories. It does not establish the remaining criteria, steering, conversation retention, or delivery semantics. Joint boundaries with [work admission](../011-work/spec.md) and [model tiers](../017-model-tiers/spec.md) remain to be modeled; visual and live checks below are separate evidence.
+
 - A1. `hobkin/test/cli-hobkins.test.mjs` › "a started hobkin runs its first turn and then waits"
 - A2. `hobkin/test/cli-hobkins.test.mjs` › "a message to a waiting hobkin starts a turn on the same conversation, and one to a working hobkin steers it" and › "a message sent as a turn starts reaches that turn"
 - A3. `hobkin/test/cli-hobkins.test.mjs` › "a hobkin and its turns are still there after a restart, and a cut-off turn reads as cut off"
