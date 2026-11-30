@@ -72,6 +72,8 @@ Partial formal model (A8, entry selection): [`IntegrationEntries.tla`](../tla/pa
 
 Partial formal model (A1/A3, window part visibility): [`IntegrationWindowLoad.tla`](../tla/IntegrationWindowLoad.tla) and [`IntegrationWindowLoad.cfg`](../tla/IntegrationWindowLoad.cfg). Load abstracts the filtered result published by `loadWindowParts`; InitialSafety and StepSafety establish that missing, empty or throwing parts are excluded without suppressing valid peers. Assumes distinct manifest ids and a completed serialized load. Registry commands, host startup and actual rendered menu are not modeled.
 
+Partial formal model (A1/A3/A5, menu walk): [`IntegrationMenuWalk.tla`](../tla/IntegrationMenuWalk.tla) and [`IntegrationMenuWalk.cfg`](../tla/IntegrationMenuWalk.cfg). Preference and Navigate abstract the inputs to `walkScreens`; the safety theorems preserve absence and hidden-screen membership. Assumes a fixed loaded screen set and valid navigation input, not native rendering or keyboard delivery. The remembered menu migration provides the initial hidden choice; this checks its use, not the persistence transport.
+
 - A1. check: a `git archive` copy with `integrations/github/` deleted: typecheck, `vite build`, the host and window tests, a scripted host started on a scratch home.
 - A2. `integrations/github/test/*` (the 024 tests, moved).
 - A3. `host/test/integration-host.test.ts`, `ui/test/integration-parts.test.ts`, on a test integration.

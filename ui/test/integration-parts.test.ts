@@ -145,6 +145,24 @@ test("a part's screen is in the menu walk after Work, and opened and closed whil
   assert.equal(useView.getState().screen, 'reports')
 })
 
+test('menu walk matches every bounded navigation and visibility state', async () => {
+  const { GitPullRequest } = await import('lucide-react')
+  const { walkScreens } = await import('../src/app/screens.ts')
+  const drawn: WindowPart<Sketch> = { ...part, screens: [{ id: 'sketch', icon: GitPullRequest, component: () => null }] }
+  for (const present of [false, true]) {
+    setWindowParts(present ? [drawn] : [])
+    for (const hidden of [false, true]) {
+      for (const opened of [false, true]) {
+        if (opened && !present) continue
+        const walk = walkScreens({ screen: opened ? 'sketch' : 'home', reviewOpen: false, outOfMenu: hidden ? ['sketch'] : [] })
+        const expected = present && (!hidden || opened)
+        assert.equal(walk.includes('sketch'), expected)
+        if (present && hidden && !opened) assert.throws(() => assert.equal(walk.includes('sketch'), true))
+      }
+    }
+  }
+})
+
 test('with no part for a screen, the window has no such screen', async () => {
   const { screenIndex, walkScreens } = await import('../src/app/screens.ts')
   assert.equal(screenIndex('sketch'), -1)
