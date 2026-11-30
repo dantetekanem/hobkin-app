@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CODE_THEMES, highlightCode, highlightInChunks, languageOf, loadedLanguages, tokenStyle, type Highlighted } from '../src/features/review/code/highlight.ts'
 
+import { loadGrammar } from '../src/features/review/code/languages.ts'
+
 const sample = `// One word for what the main agent is doing.
 export function doingAfter(previous: string | null, event: TurnEvent): string | null {
   const part = event?.assistantMessageEvent?.type
@@ -57,6 +59,20 @@ test('loads the grammar of the language shown, and no other', async () => {
 
   await highlightCode("const face = 'hob'\n", 'javascript')
   assert.ok(loadedLanguages().includes('javascript'))
+})
+
+test('grammar requests reuse the cached promise and unknown languages do not load a grammar', async () => {
+  const first = loadGrammar('typescript')
+  assert.equal(loadGrammar('typescript'), first)
+  assert.ok((await first)?.length)
+  assert.equal(loadGrammar('typescript'), first, 'reuse after resolution')
+
+  const other = loadGrammar('javascript')
+  assert.notEqual(other, first)
+  assert.equal(loadGrammar('javascript'), other)
+  assert.ok((await other)?.length)
+  assert.equal(await loadGrammar(null), null)
+  assert.equal(await loadGrammar('unknown-language'), null)
 })
 
 test('a language it does not know shows as plain text', async () => {

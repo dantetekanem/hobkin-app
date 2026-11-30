@@ -76,6 +76,10 @@ The story movement boundary with [007-review-story](../007-review-story/spec.md)
 
 `_specs/tla/review/ReviewPanelShare.tla` and `_specs/tla/review/ReviewPanelShare.cfg` model the default, clamped resize and restoration of the saved share in integer percentage units. `Resize` corresponds to `CodePanel.tsx`'s `resize` calling `clampShare` and `setPanelShare`; `Restore` corresponds to `memory.ts`'s persisted-state merge and `ReviewScreen.tsx`'s default share. `InitialShare` and `PreserveShare` prove the bounds and saved-share agreement for finite inputs in the sample. The model assumes a fresh store, a successful synchronous write and no arbitrary writes bypassing the resize handler. The check "the saved panel share survives a fresh review memory store" in `ui/test/review-mode.test.ts` exercises the storage half with already-clamped inputs. It does not exercise the mounted resize handler, real disk persistence or the camera's re-framing during drag; those still need native evidence. The story-camera boundary remains as described above.
 
+### Formal grammar request cache (A6)
+
+`_specs/tla/review/ReviewGrammarCache.tla` and `_specs/tla/review/ReviewGrammarCache.cfg` model the promise cache in `languages.ts` (`loadGrammar`). `First`, `Repeat` and `Unknown` represent first requests, repeated requests and requests for null or ordinary unsupported language names. `InitialCache` and `PreserveCache` show that only requested supported keys are recorded and these keys are retained. The model abstracts two supported languages and the request cache, not asynchronous worker delivery, promise failure, inherited object property names, grammar-internal dependencies or actual network traffic. The focused highlighting tests check promise identity, distinct requests, unknown-language fallback and the loaded-language list. A5's existing token test checks both theme colors in one pass; mounted theme switching, network and bundle size remain empirical checks. This cache belongs to the code display and does not change story state.
+
 ## Steps
 
 - [ ] S1 (A5, A6). The highlighter: core build, JavaScript engine, lazy grammars, both themes as variables, in a worker.
