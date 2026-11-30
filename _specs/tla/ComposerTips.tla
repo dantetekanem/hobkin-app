@@ -164,4 +164,21 @@ BY NoRotationStep, PTL DEF Spec, NoRotation
 \* words: In typed histories, consumed observations cannot become fresh again in the same home generation.
 THEOREM SpentHistory == Spec /\ []TypeOK => DecisionsNotRewound
 BY SpentMonotonicStep, PTL DEF Spec, DecisionsNotRewound
+
+\* words: Within a typed home generation, only an independent-use event can add learned evidence.
+THEOREM IndependentEvidenceStep ==
+  TypeOK /\ [Next]_vars /\ scope' = scope =>
+    /\ learned \subseteq learned'
+    /\ (\A l \in learned' \ learned : IndependentUse(l))
+BY DEF TypeOK, Scopes, Next, Observe, Attention, SwitchHome, Context,
+       IndependentUse, Deadline, Choose, vars
+
+\* words: Exposure and expiry alone cannot establish independent learning anywhere in a typed history.
+THEOREM IndependentEvidenceHistory == Spec /\ []TypeOK => IndependentEvidenceOnly
+BY IndependentEvidenceStep, PTL DEF Spec, IndependentEvidenceOnly
+
+\* words: A new scope begins with typed state when the configured scope bound is positive.
+THEOREM TypedInit == LastScope \in Nat /\ LastScope >= 1 /\ Init => TypeOK
+BY DEF Init, TypeOK, Scopes
+
 ====
