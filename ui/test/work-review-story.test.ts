@@ -64,6 +64,26 @@ test('a stack stays together, bottom layer first, at the place of its best layer
   assert.deepEqual(ids(sortStory(rows, stackOf)), ['bottom', 'mid', 'top', 'lone'])
 })
 
+test('stack display matches all distinct size ranks and rejects interleaving layers', () => {
+  const stackOf = (row: ReviewRow) => {
+    const id = ids([row])[0]
+    if (id === 'bottom') return { id: 's', layer: 1 }
+    if (id === 'top') return { id: 's', layer: 2 }
+    return null
+  }
+  const ranks = [1, 2, 3]
+  const cases = ranks.flatMap((bottom) => ranks.flatMap((top) => ranks.filter((lone) => new Set([bottom, top, lone]).size === 3)
+    .map((lone) => ({ bottom, top, lone }))))
+  const matches = (sort: typeof sortStory) => cases.every(({ bottom, top, lone }) => {
+    const rows = rowsFor([ready('top', { lines: top }), ready('lone', { lines: lone }), ready('bottom', { lines: bottom })])
+    const expected = Math.min(bottom, top) < lone ? ['bottom', 'top', 'lone'] : ['lone', 'bottom', 'top']
+    return ids(sort(rows, stackOf)).join(',') === expected.join(',')
+  })
+
+  assert.equal(matches(sortStory), true)
+  assert.equal(matches((rows) => sortStory(rows)), false)
+})
+
 test('reviews still being prepared or not reviewed yet come after the rated ones, even when they press more', () => {
   const rows = rowsFor(
     [
