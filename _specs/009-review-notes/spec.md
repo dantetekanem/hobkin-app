@@ -55,6 +55,8 @@ Marker projection (A2 and A10, bounded): [`NoteMarkerCounts.tla`](../tla/review/
 
 Detachment projection (A8): [`NoteDetachment.tla`](../tla/review/NoteDetachment.tla) and [`NoteDetachment.cfg`](../tla/review/NoteDetachment.cfg). `Observe` abstracts `detached` in `shared/review/notes.ts`, with source equality determined by `hashLines` (see [008-review-code](../008-review-code/spec.md)). `InitialSafety` and `ObserveSafety` preserve a single existing line note and its count while the observed source switches between matching, different and missing. `shared/test/note-detachment.test.ts` compares actual hash-based classification and `countNotes` over a match/change/missing/restore trace and rejects reversed classification. This assumes stable note identity and no explicit removal; persistence, rendering and the broader code-selection boundary remain separate obligations.
 
+Folded log projection (A1/A6/A12, in-memory): [`NoteLogFold.tla`](../tla/review/NoteLogFold.tla) and [`NoteLogFold.cfg`](../tla/review/NoteLogFold.cfg). `Observe` maps to `foldNotes` in `shared/review/notes.ts`; `InitialConsistency` and `PreserveConsistency` establish that an observed put or remove leaves the folded author projection equal to the last observed value for each of two identities. `shared/test/note-log-fold.test.ts` compares all 216 three-event traces, rejects an incompatible author/absence result and checks uniqueness. This assumes ordered observed entries, and abstracts content, ordering, actual durable storage, and UI authorship rendering.
+
 - A1. `host/test/review-notes.test.ts` › "appends notes and folds them by id"
 - A2. check: add notes to each kind of target in the sample review.
 - A3. Retired.
