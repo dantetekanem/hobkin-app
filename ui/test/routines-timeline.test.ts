@@ -42,6 +42,25 @@ test('annual timeline keeps each projected event identity and label even when tw
   assert.equal(next({ ...annual, nextRun: { state: 'scheduled', at: far, calendar: [] } }, '2026-11-09'), new Date(far).toISOString())
 })
 
+test('annual calendar identity agrees with all eight bounded model states', () => {
+  for (const year of [2026, 2027]) {
+    for (const a of ['Gift', 'Holiday']) {
+      for (const b of ['Gift', 'Holiday']) {
+        const scheduledAt = `${year}-11-11T14:00:00Z`
+        const calendar = [{ id: 'a', label: a }, { id: 'b', label: b }].map(({ id, label }) => ({
+          id: `gifts:annual:${id}:${year}`, localDate: `${year}-11-11`, scheduledAt, occasion: { label },
+        }))
+        const annual = routine({ cadence: 'annual', nextRun: { state: 'scheduled', at: scheduledAt, calendar } })
+        const entries = nextSevenDays([annual], at(`${year}-11-09T12:00:00Z`), TORONTO).flatMap(day => day.entries)
+        const expected = calendar.map(slot => [slot.id, slot.occasion.label])
+        const compare = (rows: typeof expected) => assert.deepEqual(rows, expected)
+        compare(entries.map(entry => [entry.key, entry.label ?? '']))
+        assert.throws(() => compare([[expected[0][0], a], [expected[0][0], b]]))
+      }
+    }
+  }
+})
+
 test('a daily routine runs today while its time is ahead, and tomorrow once it has passed', () => {
   const daily = routine()
 
