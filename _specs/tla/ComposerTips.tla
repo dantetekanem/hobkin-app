@@ -181,4 +181,22 @@ BY IndependentEvidenceStep, PTL DEF Spec, IndependentEvidenceOnly
 THEOREM TypedInit == LastScope \in Nat /\ LastScope >= 1 /\ Init => TypeOK
 BY DEF Init, TypeOK, Scopes
 
+\* words: A new composer starts without a visible card.
+THEOREM LiveCardInit == Init => LiveCardValid
+BY DEF Init, LiveCardValid
+
+\* words: A context change cannot leave a card visible with lost eligibility.
+THEOREM ContextPreservesLiveCard ==
+  \A next : LiveCardValid /\ Context(next) => LiveCardValid'
+BY DEF Context, LiveCardValid
+
+\* words: Attention changes and home switches preserve valid visible cards or remove them.
+THEOREM AttentionPreservesLiveCard ==
+  LiveCardValid /\ (Attention \/ SwitchHome) => LiveCardValid'
+BY DEF Attention, SwitchHome, LiveCardValid
+
+\* words: A deadline either removes its card or leaves a valid card unchanged.
+THEOREM DeadlinePreservesLiveCard ==
+  \A t : LiveCardValid /\ Deadline(t) => LiveCardValid'
+BY DEF Deadline, LiveCardValid
 ====
