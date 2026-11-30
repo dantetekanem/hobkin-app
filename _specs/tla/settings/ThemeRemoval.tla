@@ -11,7 +11,7 @@ Init == kept = Ids /\ worn = 0 /\ showing = FALSE
 Observe(w, s) == w \in kept \cup {0} /\ worn' = w /\ showing' = s /\ kept' = kept
 \* code: host/src/theme-history.ts:95
 \* words: Remove a kept theme only if it is not the one currently displayed, clearing its pointer if needed.
-Forget(i) == i \in kept /\ ~(showing /\ worn = i) /\ kept' = kept \ {i} /\ worn' = IF worn = i THEN 0 ELSE worn /\ showing' = showing
+Forget(i) == i \in kept /\ ~(showing /\ worn = i) /\ kept' = kept \ {i} /\ worn' = (IF worn = i THEN 0 ELSE worn) /\ showing' = showing
 \* words: Either observe a selection or remove a permitted theme.
 Next == (\E w \in Ids \cup {0}, s \in BOOLEAN : Observe(w,s)) \/ (\E i \in Ids : Forget(i))
 \* words: The last worn pointer always refers to a kept theme or nothing.
