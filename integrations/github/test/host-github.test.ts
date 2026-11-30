@@ -160,6 +160,18 @@ test("a pull request's head commit, when it was opened and when its head was com
   assert.equal(GH_QUERY.match(/search\(/g)?.length, 4)
 })
 
+test('branch projection agrees with all bounded missing-name and fork combinations', () => {
+  for (const base of ['main', 'topic', undefined]) {
+    for (const head of ['main', 'topic', undefined]) {
+      for (const fork of [false, true]) {
+        const [row] = connected(readAnswer(answer({ pulls: [pullNode(1, { baseRefName: base, headRefName: head, isCrossRepository: fork })] }))).lists.pulls
+        assert.deepEqual([row?.baseBranch, row?.headBranch], [base, fork ? undefined : head])
+        if (fork && head) assert.throws(() => assert.deepEqual([base, head], [base, undefined]), 'a fork head is incompatible')
+      }
+    }
+  }
+})
+
 test("a pull request's base and head branch come from the same read, and a fork's head, which lives in another repository, is left out", () => {
   const stdout = answer({
     pulls: [
