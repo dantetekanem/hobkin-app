@@ -83,6 +83,12 @@ The Work screen shows one hobkin delegating to many. hobkin sits on the left of 
 
 ## Proof
 
+### Host snapshot presence (A20)
+
+- Model: `_specs/tla/work/WorkSnapshot.tla`; TLC configuration: `_specs/tla/work/WorkSnapshot.cfg`.
+- Shared passive boundary with `_specs/002-host/spec.md` A4/A6 and A20: `Supply`, `Omit`, `Remove`, and `Reset` describe the Work slice in `applyState`. `InitialSafety` and `FrameSafety` show that an explicit removal or reset without a Work slice cannot leave stale Work present. This assumes ordered accepted frames and abstracts away their contents; it does not prove connection recovery or command behavior.
+- `ui/test/work-snapshot-model.test.ts` compares pairs of accepted frames with the allowed projection and rejects stale presence after reset. Rendering of sample and unknown-state labels remains empirical.
+
 ### Passive issue chip model (A30)
 
 - Model: `_specs/tla/work/WorkIssueChip.tla`; TLC configuration: `_specs/tla/work/WorkIssueChip.cfg`.
