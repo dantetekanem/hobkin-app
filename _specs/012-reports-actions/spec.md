@@ -85,6 +85,8 @@ Formal checkpoint for A2 (local read projection): `_specs/tla/reports/ReportRead
 
 Formal checkpoint for A1, shared host inventory boundary with `_specs/002-host/spec.md`: `_specs/tla/reports/ReportVisibility.tla` and `_specs/tla/reports/ReportVisibility.cfg`. `Publish` and `Display` model the host and UI filtering independently; `InitJoint`, `StepJoint` and `StableProjection` establish exclusion of nothing-new reports and idempotent composition. Assumes valid distinct rows with fixed classification; does not model timing, reconnect, ordering, the title filter, or rendering. `host/test/report-visibility-conformance.test.ts` compares both filter entry points on every bounded inventory; the existing UI host test checks the real store projection.
 
+Formal checkpoint for A1 narrowing: `_specs/tla/reports/ReportFilters.tla` and `_specs/tla/reports/ReportFilters.cfg`. `ChooseKind`, `ChooseTitle` and `StepExact` preserve the intersection of both filters. Assumes two valid reports, one per kind, with title matching abstracted to a subset. `ui/test/report-filters-conformance.test.ts` covers all twelve combinations and checks newest-first order with distinct times; visual metadata and arbitrary string classification remain outside the model.
+
 - A1. `ui/test/reports.test.ts` › "filters by kind and title"
 - A2. `host/test/reports.test.ts` › "opening a report records the read"
 - A3. `host/test/reports.test.ts` › "a reply carries its report"
