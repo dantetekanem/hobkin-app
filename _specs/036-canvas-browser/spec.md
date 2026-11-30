@@ -74,7 +74,7 @@ A canvas that shows a web page is a real browser pane. The page loads in a nativ
 - A7. check: after the native patch, `window.__canvasDev.show('https://github.com')`, then follow a link, go Back and Forward, Reload, and type `example.com`.
 - A8. check: open the panel, drag its edge, resize the window, then press Command+K and cause a question.
 - A9. check: click the address field, press Escape twice.
-- A10. check: before the patch, show `http://localhost:5187` and a drawing; both frame as before.
+- A10. [CanvasRendererChoice.tla](../tla/canvas/CanvasRendererChoice.tla), [TLC configuration](../tla/canvas/CanvasRendererChoice.cfg) extends [035-canvas-drawings](../035-canvas-drawings/spec.md)'s `CanvasDrawings` model. `Content` and `Feature` preserve `JointPreserved`: blank content selects no renderer, and drawing content selects a drawing regardless of shell browser availability. The projection follows `CanvasView.tsx`'s conditional renderer selection, assuming retained content is the observed kind; actual mounts, outgoing animation, sandboxing and native rendering remain empirical checks. Before the patch, show `http://localhost:5187` and a drawing; both frame as before.
 - A11. check: with the pane on a page, run `window.__TAURI_INTERNALS__.invoke('browser_close')` in its inspector; it is refused and the pane stays.
 
 ## Steps
