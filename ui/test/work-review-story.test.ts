@@ -104,6 +104,25 @@ test('the offer counts every review waiting on the user: ready, running and wait
   assert.equal(offersStory(waiting.slice(1)), false)
 })
 
+test('the offer crosses ten only when the additional classified row is eligible', () => {
+  const base = Array.from({ length: 9 }, (_, index) => ready(`base${index}`))
+  const cases: { item: ReviewListItem; eligible: boolean }[] = [
+    { item: ready('extra'), eligible: true },
+    { item: ready('extra', { state: 'preparing', phase: 'reading', assessment: undefined }), eligible: true },
+    { item: ready('extra', { state: 'idle', waiting: true, assessment: undefined }), eligible: true },
+    { item: ready('extra', { state: 'failed', assessment: undefined }), eligible: false },
+    { item: ready('extra', { mergeAsked: { state: 'failed', at: '2026-11-24T12:00:00Z' } }), eligible: false },
+    { item: ready('extra', { mergeAsked: { state: 'waiting', at: '2026-11-24T12:00:00Z' } }), eligible: false },
+  ]
+  const matches = (select: typeof waitingRows) => cases.every(({ item, eligible }) => {
+    const rows = rowsFor([...base, item])
+    return offersStory(select(rows)) === eligible
+  })
+
+  assert.equal(matches(waitingRows), true)
+  assert.equal(matches((rows) => [...rows]), false)
+})
+
 test('offer projection matches the bounded model and rejects an off-by-one threshold', () => {
   const matches = (offer: typeof offersStory) => [9, 10, 11].every((count) => {
     const rows = waitingRows(rowsFor(Array.from({ length: count }, (_, n) => ready(`r${n}`))))
