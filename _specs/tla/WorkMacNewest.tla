@@ -28,8 +28,8 @@ THEOREM InitialSafety == Init => Safe
 BY DEF Init, Safe, Bounds
 THEOREM StepSafety == Safe /\ Next => Safe'
 <1>1. ASSUME Safe, More PROVE Safe'
-  BY SMT DEF Safe, More, Bounds
+  BY SMT, Safe, More DEF Safe, More, Bounds
 <1>2. ASSUME Safe, Append PROVE Safe'
-  BY SMT DEF Safe, Append, Bounds
+  BY SMT, Safe, Append DEF Safe, Append, Bounds
 <1> QED BY <1>1, <1>2 DEF Next
 ====
