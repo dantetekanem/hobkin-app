@@ -120,7 +120,7 @@ The model is pi-coder 0.9.10's `/diff` (`src/ui/review-app.ts`, read on 2026-11-
 - A7. `ui/test/review-look.test.ts`.
 - A8. `ui/test/review-width.test.ts`.
 - A9. `ui/test/review-look.test.ts`.
-- A10. `ui/test/review-look.test.ts` › Escape in a code view opened from the graph.
+- A10. `ui/test/review-look.test.ts` › Escape in a code view opened from the graph. [`ReviewCodeEscape.tla`](../tla/review/ReviewCodeEscape.tla) and [`ReviewCodeEscape.cfg`](../tla/review/ReviewCodeEscape.cfg) model the local Escape priority and destination (`Dismiss`, `Exit`, `InitialSafety`, `StepSafety`). Assumes a mounted code view with working close callbacks; layout and native keyboard routing are separate evidence. The graph selection boundary (008) and persisted place boundary are not yet jointly proved.
 - A11. `ui/test/review-ask.test.ts`, `ui/test/review-panel.test.ts`, `shared/test/review-verdict.test.ts`, `host/test/review-notes.test.ts`.
 - A12. `ui/test/review-foot.test.ts`, `ui/test/review-verdict-actions.test.ts`, `ui/test/review-panel.test.ts` › X; still renders of the code view's line for a change and for someone else's pull request at 1411 and 1040 pixels (`scratchpad/still-b/page-*.png`).
 - A13. `shared/test/review-grammar.test.ts`, `host/test/review-verdict.test.ts`, `ui/test/review-verdict-actions.test.ts`. The suggestion block is not seen in a still.
