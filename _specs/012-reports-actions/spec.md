@@ -93,6 +93,8 @@ Formal checkpoint for A1 narrowing: `_specs/tla/reports/ReportFilters.tla` and `
 - A4. `host/test/actions.test.ts` › "lists waiting items and counts them"
 - A5. `host/test/actions.test.ts` › "an answer resolves the item", the failed selection fixtures, and the successful Chat control; runtime `test/cli-action-dismissal.test.mjs` › failed Chat delivery, generated cards, double selection and interrupted receipt/reopen. Check: click a disposable failing card in the desktop and reload.
 - A6. `host/test/actions.test.ts` › "a timed-out question is listed"
+Formal checkpoint for the local A7 undo boundary: `_specs/tla/reports/ReportUndo.tla` and `_specs/tla/reports/ReportUndo.cfg`. `Remove`, `Undo`, `Expire`, `StepPartition` and `StepPermanent` preserve the exclusive listed/pending/settled partition and prevent restoring a settled report. Assumes a fixed inventory, no host refresh, and an abstract expiry event; an empty settled inbox is terminal. `ui/test/report-undo-conformance.test.ts` walks bounded real inbox traces. Host deletion and durable persistence are not established by this model.
+
 - A7. `host/test/reports.test.ts` › "delete uses hobkin's deleted list"
 - A8. check: open Action items on a home with nothing waiting.
 - A9. check: open Action Items, with samples and with hobkin, and Reports. Each item's card, each open card and the report reader show Discuss.
