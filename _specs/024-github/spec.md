@@ -84,6 +84,8 @@ Partial display model: [`GitHubProjectFilter.tla`](../tla/GitHubProjectFilter.tl
 
 Partial issue ordering model: [`GitHubIssueOrder.tla`](../tla/GitHubIssueOrder.tla), [`GitHubIssueOrder.cfg`](../tla/GitHubIssueOrder.cfg). A27 issue ordering maps to Choose and Preservation. Assumes three unchanged issues with distinct valid timestamps; the comparator in `integrations/github/test/page-order-model.test.ts` checks both directions and rejects retaining newest order after choosing oldest. Pull grouping, keyboard, persistence and layout remain separate.
 
+Partial stack order model: [`GitHubStackOrder.tla`](../tla/GitHubStackOrder.tla), [`GitHubStackOrder.cfg`](../tla/GitHubStackOrder.cfg). A28 maps to Choose and Preservation for a two-layer stack and one independent pull, with unchanged membership and distinct valid timestamps. `integrations/github/test/stack-order-model.test.ts` compares all six timestamp rankings in both directions through `pullStacks` and `arrangePulls`, rejecting a split or reversed stack. A26 graph construction, split lists, larger stacks, and rendering require separate evidence.
+
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
 - A3. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
