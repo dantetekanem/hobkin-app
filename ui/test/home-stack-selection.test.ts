@@ -2,6 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { visibleCardId, type StackSelection } from '../src/features/home/stack-selection.ts'
 
+test('bounded HomeStackSelection refresh, pick and expiry observations conform to Visible', () => {
+  const lists = [[], ['A'], ['B'], ['A', 'B'], ['B', 'A']]
+  const expected = (ids: string[], picked: string | null) => picked && ids.includes(picked) ? picked : ids[0] ?? null
+  for (const before of lists) {
+    for (const picked of [null, ...before]) {
+      const selection = picked ? { id: picked, at: 0 } : null
+      for (const after of lists) {
+        assert.equal(visibleCardId(after, selection, 29_999), expected(after, picked))
+        assert.equal(visibleCardId(after, selection, 30_000), expected(after, null))
+      }
+    }
+  }
+  assert.throws(() => assert.equal('B', expected(['A'], 'B')), assert.AssertionError)
+})
+
 test('empty stacks have no visible card, even with a previous choice', () => {
   assert.equal(visibleCardId([], null, 0), null)
   assert.equal(visibleCardId([], { id: 'old', at: 0 }, 1), null)

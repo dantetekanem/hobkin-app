@@ -73,6 +73,11 @@ Reworked on 2026-11-12 at the user's request ("UX is bad, UI is not rich, clicks
 
 - A25. Remove `<HomeIdeas/>` and the `standalone` prop from `reports/Overview.tsx`. Delete `reports/HomeIdeas.tsx`, `reports/home-ideas.ts` and `ui/test/home-ideas.test.ts`. Overview stays the Reports pane's briefing.
 
+## Formal verification checkpoint
+
+- [HomeStackSelection.tla](../tla/home/HomeStackSelection.tla) and [TLC configuration](../tla/home/HomeStackSelection.cfg) model A7, A10 and the empty-selection part of A11. Refresh, Pick and Expire correspond to `Stage.tsx` and `stack-selection.ts`; DisplaySafety constrains the visible identity to the current list. The model abstracts the clock as an expiry event and bounds the list to two distinct IDs. Ranking, exact timing and rendering require separate evidence.
+- Shared boundaries remain to be proved: [Reports and Actions](../012-reports-actions/spec.md) for action ownership and [GitHub](../024-github/spec.md) for review targets. Reminder terminal persistence, other widget criteria and visual layout are not covered by this checkpoint.
+
 ## Later (needs data the app does not get yet)
 
 These need host work and are not part of this task:
