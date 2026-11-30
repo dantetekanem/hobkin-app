@@ -87,6 +87,26 @@ test("a durable hobkin's directions carry the index with private memories, it re
   h.calls[2].end.resolve({ status: 'completed', text: 'Welcome.', cost: null });
 });
 
+test('a durable slash command defers a memory note until a normal turn', { timeout: 10000 }, async t => {
+  const h = home(t);
+  addMemory(h.root, { name: 'reading', kind: 'preference', description: 'Reads novels' }, as);
+  const app = await h.open();
+  const { id } = await app.hobkins.start({ text: 'Hello', cwd: h.root, engine: { kind: 'tier', tier: 'mid' }, title: 'Reading' });
+  await until(() => h.calls.length === 1);
+  h.calls[0].end.resolve({ status: 'completed', text: 'Done', cost: null });
+  await until(async () => (await app.hobkins.read(id)).hobkin.state === 'waiting');
+  changeMemory(h.root, 'reading', { description: 'Reads poetry' }, as);
+  await app.hobkins.say(id, { text: '/compact' });
+  await until(() => h.calls.length === 2);
+  assert.equal(h.calls[1].request.prompt, '/compact');
+  h.calls[1].end.resolve({ status: 'completed', text: 'Done', cost: null });
+  await until(async () => (await app.hobkins.read(id)).hobkin.state === 'waiting');
+  await app.hobkins.say(id, { text: 'Continue' });
+  await until(() => h.calls.length === 3);
+  assert.match(h.calls[2].request.prompt, /reading: Reads poetry/);
+  h.calls[2].end.resolve({ status: 'completed', text: 'Done', cost: null });
+});
+
 test('a durable hobkin on Claude Code reads and saves with hobkin memory in its turn, private ones too, and its token names it only while the turn runs', { timeout: 10000 }, async t => {
   const h = home(t);
   addMemory(h.root, { name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true }, as);
