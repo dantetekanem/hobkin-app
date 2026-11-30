@@ -69,6 +69,8 @@ hobkin's other agents, the Work runs, the jobs it delegates and its routines, ca
 
 ## Proof
 
+Routing abstraction: [`ClaudeRoute.tla`](../tla/ClaudeRoute.tla), [`ClaudeRoute.cfg`](../tla/ClaudeRoute.cfg). `Route` models A1, A3, A11 (missing installation only), and the selection portion of A14. `UpkeepSafe`, `MissingSafe`, and `UnselectedSafe` constrain its outcomes. Inputs assume an admitted run, effective kind switch and resolved tier; durable turns, launch flags, settings persistence, stream behavior and live UI/timing are outside this abstraction. The Work and Settings boundaries still require joint proofs against 011-work and 020-settings; rendering and questions against 021-agent-rendering and 022-questions likewise remain open.
+
 - A1. `host/test/claude-code-route.test.ts` › "with Claude Code off every run goes to Pi"
 - A2. `host/test/claude-code-harness.test.ts` › "starts claude headless with the run's settings"; `host/test/claude-code-agents.test.ts` › "a live home's harness is hobkin's own for Pi runs and Claude Code's for the rest"
 - A3. `host/test/claude-code-route.test.ts` › "a run's kind decides its route"
