@@ -64,6 +64,8 @@ The conversation column is the real, persistent hobkin conversation. The user re
 
 ## Proof
 
+- Partial formal model for A2 and A21 follow-state behavior: `_specs/tla/ChatFollow.tla` and `_specs/tla/ChatFollow.cfg`. Hold, Resume, Layout and Settle abstract classified scroll events; the model assumes event classification is correct and does not model scroll coordinates, drag ownership or timing. LayoutPreserves, HoldStops and ResumeFollows establish local transition properties only. The shared host boundary (`002-host`) and digest boundary (`075-chief-of-staff`), joint invariants, all other criteria and rendered behavior remain unproved.
+
 - A1. `ui/test/conversation.test.ts` › "groups stored messages by day"
 - A2. `ui/test/conversation.test.ts` › "applies deltas to the open message and replaces it with the stored one"
 - A3. `host/test/chat.test.ts` › "interrupt returns unsent text"
