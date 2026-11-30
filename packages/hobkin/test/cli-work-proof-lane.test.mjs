@@ -300,6 +300,40 @@ test('hobkin runs a changed test itself with Node\'s own runner at the commit th
   assert.match(waits.waiting[0].why, /hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
 });
 
+test('a TypeScript test also has to pass its package\'s own typecheck, which Node\'s runner never asks', async t => {
+  const typed = TEST.replace(/\.mjs$/, '.ts');
+  // A stand-in for the project's type checker: it refuses a test that writes into a read-only record, as tsc would.
+  const checker = [
+    'import { readFileSync } from "node:fs";',
+    `const text = readFileSync(${JSON.stringify(typed)}, "utf8");`,
+    'if (text.includes("frozen.picks =")) {',
+    `  console.log(${JSON.stringify(`${typed}(4,8): error TS2540: Cannot assign to 'picks' because it is a read-only property.`)});`,
+    '  process.exit(2);',
+    '}',
+    '',
+  ].join('\n');
+  const tracked = {
+    'package.json': '{ "type": "module", "scripts": { "test": "node --test", "typecheck": "node typecheck.mjs" } }\n',
+    'typecheck.mjs': checker,
+  };
+  const sound = 'import { test } from "node:test";\nconst picks: readonly number[] = [1];\ntest("picks", () => { if (picks.length !== 1) throw Error("no pick"); });\n';
+  const refused = 'import { test } from "node:test";\nconst frozen: { readonly picks: number } = { picks: 1 };\ntest("picks", () => {\n  (frozen as { picks: number }).picks = 2; // frozen.picks = 2\n});\n';
+  const withTypedTest = async text => {
+    const h = workspace(t);
+    branchWith(h.checkouts.api, 'base', tracked);
+    git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
+    proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [typed]: text } });
+    await survey(h);
+    return pass(h, { check: tools().check });
+  };
+
+  assert.equal((await withTypedTest(sound)).merged.length, 1);
+
+  const held = await withTypedTest(refused);
+  assert.deepEqual(held.merged, []);
+  assert.equal(held.waiting[0].why, `its package's typecheck fails at this commit: ${typed}(4,8): error TS2540: Cannot assign to 'picks' because it is a read-only property.`);
+});
+
 test('a test that loads one of the project\'s own packages runs that package as the commit has it, with the installs that package needs', async t => {
   const h = workspace(t);
   const repo = h.checkouts.api;

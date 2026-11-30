@@ -49,6 +49,10 @@ const NOT_PROOF_WORK = 'it changes more than models, their cfgs, spec notes and 
 const GIT_TIMEOUT_MS = 120000;
 // A test file that takes longer than this is not a conformance check.
 const TEST_TIMEOUT_MS = 10 * 60000;
+const TYPECHECK_TIMEOUT_MS = 10 * 60000;
+const TYPED_TEST = /\.[cm]?tsx?$/;
+const MOST_TYPECHECKS_KEPT = 20;
+const LONGEST_ERROR = 200;
 // A model or a test that failed at a commit fails there again, so it is tried again only once its branch moves, or a day later.
 const RETRY_FAILED_MS = 24 * 3600000;
 const MOST_LEDGER_SHOWN = 20;
@@ -325,12 +329,43 @@ function failuresIn(output) {
 /** How many tests a run counted under a word of its closing summary, such as `# pass 3`, or 0 when it gave no such line. */
 const counted = (output, word) => Number(new RegExp(`^# ${word} (\\d+)$`, 'm').exec(String(output))?.[1] ?? 0);
 
+// What each package's own `typecheck` script said at a commit, so several tests of one package cost one check.
+const typechecks = new Map();
+
+/**
+ * What a package's own `typecheck` script says of the commit in the lane's tree: the first error it names, or null when it passes or the
+ * package has no such script. Node runs a TypeScript test with its types stripped, so a test can pass there and still be one the project's
+ * own check refuses. The script is the default branch's own, since a change that edits a manifest is not proof work.
+ */
+async function typecheckError({ tree, folder, manifest, head }) {
+  const script = manifest?.scripts?.typecheck;
+  if (typeof script !== 'string' || !script.trim()) return null;
+
+  const key = `${tree}\0${head}\0${folder}`;
+  if (typechecks.has(key)) return typechecks.get(key);
+  if (typechecks.size >= MOST_TYPECHECKS_KEPT) typechecks.clear();
+
+  const cwd = join(tree, folder);
+  // As a package manager runs a script: with the installs' own commands on the path.
+  const commands = [join(cwd, 'node_modules', '.bin'), join(tree, 'node_modules', '.bin'), process.env.PATH].join(':');
+  let found = null;
+  try {
+    await run('/bin/sh', ['-c', script], { cwd, timeout: TYPECHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: { ...testEnv(), PATH: commands } });
+  } catch (error) {
+    const said = String(error.stdout || error.stderr || error.message).split('\n').map(line => line.trim()).filter(Boolean);
+    found = (said.find(line => /\berror\b/i.test(line)) ?? said[0] ?? 'it did not end well').slice(0, LONGEST_ERROR);
+  }
+  typechecks.set(key, found);
+  return found;
+}
+
 /**
  * Runs one changed test file itself, in the lane's tree at the commit that would land, and answers why it holds the change, or null when it
  * passed. hobkin runs only what it knows how to: a test file of a package whose own scripts run Node's test runner, with the installs the
- * project's folder already has and the Node it pins. Anything else is said, and waits for the usual yes.
+ * project's folder already has and the Node it pins. A TypeScript test also has to pass its package's own `typecheck` script, when it has
+ * one. Anything else is said, and waits for the usual yes.
  */
-async function runTestFile({ repo, tree, path }) {
+export async function runTestFile({ repo, tree, path, head }) {
   const folder = packageOf(tree, path);
   const manifest = folder === null ? null : readJson(join(tree, folder, 'package.json'), null);
   if (!runsOnNode(manifest)) return `hobkin cannot run its test ${path} itself, since its package does not run Node's test runner`;
@@ -344,11 +379,15 @@ async function runTestFile({ repo, tree, path }) {
     const { stdout } = await run(node, ['--test', '--test-reporter=tap', file], { cwd: join(tree, folder), timeout: TEST_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: testEnv() });
     // Ending well proves nothing by itself: a run that ran no test ends well too. Its own count of what passed does.
     const passed = counted(stdout, 'pass') > 0 && counted(stdout, 'fail') === 0 && counted(stdout, 'cancelled') === 0;
-    return passed ? null : `its test ${path} ran no test that passed at this commit`;
+    if (!passed) return `its test ${path} ran no test that passed at this commit`;
   } catch (error) {
     const failed = failuresIn(error.stdout || error.stderr || error.message);
     return `its test ${path} fails at this commit${failed ? `: ${failed}` : ''}`;
   }
+
+  if (!TYPED_TEST.test(path)) return null;
+  const refused = await typecheckError({ tree, folder, manifest, head });
+  return refused ? `its package's typecheck fails at this commit: ${refused}` : null;
 }
 
 /** Each model the candidate changes as it is committed there, or `{ why }` when one has no model or no cfg beside it. */
