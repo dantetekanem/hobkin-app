@@ -82,6 +82,8 @@ Partial formal model: [`GitHubReadCache.tla`](../tla/GitHubReadCache.tla), [`Git
 
 Partial display model: [`GitHubProjectFilter.tla`](../tla/GitHubProjectFilter.tla), [`GitHubProjectFilter.cfg`](../tla/GitHubProjectFilter.cfg). A21 maps to Select and Preservation for open issue membership. The finite input assumes normalized repository identities and an unchanged source during tab selection; All restores all rows. The implementation comparison is `integrations/github/test/window-projects.test.ts` ("project filter observations follow the repository projection model"). Counts, reviewed history, actual tab availability, persistence and native presentation are not modeled. The 002-host and 023-integrations source boundaries and the 019-keyboard selection boundary remain unproved jointly.
 
+Partial issue ordering model: [`GitHubIssueOrder.tla`](../tla/GitHubIssueOrder.tla), [`GitHubIssueOrder.cfg`](../tla/GitHubIssueOrder.cfg). A27 issue ordering maps to Choose and Preservation. Assumes three unchanged issues with distinct valid timestamps; the comparator in `integrations/github/test/page-order-model.test.ts` checks both directions and rejects retaining newest order after choosing oldest. Pull grouping, keyboard, persistence and layout remain separate.
+
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
 - A3. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
