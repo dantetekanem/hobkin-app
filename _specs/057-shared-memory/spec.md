@@ -62,6 +62,8 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A6/A7 (suggestion inbox): `_specs/tla/continuity/MemorySuggestion.tla` and `_specs/tla/continuity/MemorySuggestion.cfg` model `suggestMemory` and acknowledgment for one fixed normalized suggestion key. `StepSafe` and `Reuse` establish one pending entry for that key and no stored memory from suggesting alone. Assumes sequential calls, one already-authorized run identity and no unrelated records; filing, concurrent suggestions, and the shared [013-hobkin-access](../013-hobkin-access/spec.md) and [014-continuity](../014-continuity/spec.md) transport boundaries remain open. `packages/hobkin/test/memory-suggestion-conformance.test.mjs` checks real repeated suggestion, receipt and subsequent new suggestion on temporary storage, including a negative duplicate-entry comparator.
+
 - A7 (outside-session inbox): `_specs/tla/continuity/MemoryInbox.tla` and `_specs/tla/continuity/MemoryInbox.cfg` model one successfully saved memory and its unread inbox notification. `StepSafe` and `NoRepeat` establish that observing it without acknowledgment leaves it as news and acknowledgment removes it from later notes. Assumes one successful save, no duplicate or unrelated inbox records, and acknowledgment only after receipt; transport and [014-continuity](../014-continuity/spec.md) remain separate. `packages/hobkin/test/memory-inbox-conformance.test.mjs` checks real temporary-home inbox transitions and rejects repeat notification after acknowledgment; the existing CLI integration test checks the source and notification.
 
 - A9 (extension selection): `_specs/tla/continuity/MemoryExtensionChoice.tla` and `_specs/tla/continuity/MemoryExtensionChoice.cfg` model the ordinary Pi harness's selection of installed enabled extensions. `SelectSafe` establishes exclusion of the duplicate memory extension without excluding another enabled extension. Assumes ordinary Pi resource discovery, both fixture extensions installed and enabled; managed launchers and native model use are separate. `packages/hobkin/test/cli-memory-runs.test.mjs` checks the three actual selection cases and rejects two memory sources. The scheduling interaction with [056-agent-schedules](../056-agent-schedules/spec.md) is not composed.
@@ -77,7 +79,7 @@ The following is partial coverage, not a certification of every acceptance crite
 | A3 | MemorySearch: `SearchAgreement`; MemoryIndexExpiry: `ObserveSafe` | Name/kind/limit handling and differing ranking |
 | A4 | MemoryNews: `NotTaken`, `TakenSnapshot`; MemoryUnread: `NoAckOnReturn` | Actual model use and full tool/delivery contract |
 | A5 | MemoryNews: `TakenSnapshot` | Durable Pi and Claude turn routing and lifecycle composition |
-| A6 | No dedicated theorem yet | Run/helper delivery and suggestion contract |
+| A6 | MemorySuggestion: `StepSafe`, `Reuse` | Run/helper index delivery, authorization and full suggestion provenance |
 | A7 | MemoryInbox: `StepSafe`, `NoRepeat` | Outside session provenance, repeated saves and run suggestion boundary |
 | A8 | No dedicated theorem yet | Defensive visibility governance across all readers |
 | A9 | MemoryExtensionChoice: `SelectSafe` | Scheduler joint selection and managed harness behavior |
