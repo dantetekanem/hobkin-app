@@ -33,6 +33,30 @@ test("keeps a moved node's position for that review", () => {
   assert.deepEqual(positionOf(sample, storage, moved.id), laidOut(sample, moved.id))
 })
 
+test('bounded orientation updates agree with the position model', () => {
+  const actions = ['MoveAcross', 'MoveDown', 'Reset'] as const
+  const id = sample.nodes[3]!.id
+  for (const first of actions) for (const second of actions) for (const third of actions) {
+    const storage = memoryStorage()
+    const memory = createReviewMemory(storage)
+    let expected = [false, false]
+    for (const action of [first, second, third]) {
+      if (action === 'Reset') {
+        expected = [false, false]
+        memory.getState().resetLayout(sample)
+      } else {
+        const across = action === 'MoveAcross'
+        expected[across ? 0 : 1] = true
+        memory.getState().moveNode(sample, id, { x: 17, y: 21 }, across ? 'left-to-right' : 'top-to-bottom')
+      }
+      const reopened = createReviewMemory(storage).getState().of(sample)
+      const actual = [Boolean(reopened.positions[id]), Boolean(reopened.topToBottomPositions[id])]
+      assert.deepEqual(actual, expected)
+      assert.throws(() => assert.deepEqual(actual, [!expected[0], expected[1]]))
+    }
+  }
+})
+
 test('a saved position that makes no sense is ignored', () => {
   const storage = memoryStorage()
   const memory = createReviewMemory(storage)

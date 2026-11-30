@@ -53,6 +53,8 @@ A review opens on the canvas as a node graph in the hobkin palette. At a glance 
 
 ## Proof
 
+Partial formal coverage: `_specs/tla/review/ReviewGraphPositions.tla` and `_specs/tla/review/ReviewGraphPositions.cfg` model A5 and the position-isolation part of A16, for one node, one review, valid drops, and successful persistence. MoveAcross and MoveDown preserve the other orientation (AcrossIsolation and DownIsolation); ResetBoth clears both. Coordinates, persistence failures, camera/step continuity, and joint invariants with 005 and 007 remain outside this model. A2, A3, A6, A8–A11 require separate rendered or empirical evidence. Remaining behavioral criteria are not formally covered by this module.
+
 - A1. `shared/test/review-layout.test.ts` › "places nodes in columns without overlap"
 - A2. check: view the graph with a grayscale filter. Kinds are still distinct.
 - A3. check: open the sample review. Compare three nodes against the review file.
