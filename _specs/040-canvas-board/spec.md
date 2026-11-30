@@ -80,6 +80,8 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 - A15. Under Still movement, the canvas place and the split fade without travelling.
 
 ## Proof
+- Partial A10 routing model: `_specs/tla/canvas/RevisionRouting.tla` and `_specs/tla/canvas/RevisionRouting.cfg`. `Observe` abstracts `onScreen` and `behind`; `Revise` maps to `revise` in `ui/src/features/canvas-panel/live-frame.ts`. `InitSafe` and `StepSafe` establish the routing guard, not the resulting frame lifecycle. `ui/test/canvas-revision-conformance.test.ts` checks all four observations and rejects an incompatible pre-ready post.
+- Assumptions: one drawing, a revision event sees a consistent frame observation; readiness and pending are supplied independently. The runtime's script/fetch fallback, ordering and visual crossfade remain unmodeled. Shared boundaries with 030 canvas ownership, 035 drawing revisions, 036 web canvas, 034 durable ownership and 019 keyboard need joint invariants. Layout, movement, theme and native focus require separate empirical checks. Other acceptance criteria are not formally discharged.
 - A1. `ui/test/canvas-place.test.ts`; check: ask hobkin to draw, go to Reports and back by the pill, close it.
 - A2. check: a still render of the canvas place in light and dark.
 - A3. `ui/test/canvas-place.test.ts`; check: ask hobkin to draw, go to Reports and back by the pill, close it.
