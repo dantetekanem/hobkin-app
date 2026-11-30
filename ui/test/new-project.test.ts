@@ -43,6 +43,18 @@ test('an answer for older text is no answer: the line says it is looking', () =>
   assert.equal(folderLine({ ...form, looked: { asked: '~/Projects/app', look: look() } }), 'Looking…')
 })
 
+test('form admission follows the modeled lookup and description traces', () => {
+  const ready = formFor({ found: { git: false }, wants: 'Draft chapter three' })
+  const stale = { ...ready, folder: '~/Projects/other' }
+  const blankGoal = { ...ready, wants: ' ' }
+  const trace = [ready, stale, blankGoal, { ...blankGoal, picked: 'code' as const }]
+  const allowed = [true, false, false, true]
+  const check = (observed: boolean[]) => assert.deepEqual(observed, allowed)
+  const observed = trace.map(form => newProjectArgs(form) !== null)
+  check(observed)
+  assert.throws(() => check([true, true, false, true]), { name: 'AssertionError' })
+})
+
 test('the kind follows the folder until the user picks, and either kind can be picked for any folder', () => {
   const repository = formFor({ found: { git: true } })
   const plainFolder = formFor({ found: { git: false } })
