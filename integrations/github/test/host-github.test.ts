@@ -202,6 +202,24 @@ test("a pull request's base and head branch come from the same read, and a fork'
   assert.equal(GH_QUERY.match(/search\(/g)?.length, 4)
 })
 
+test('review and check status projections agree for every bounded source combination', () => {
+  const decisions = [[null, null], ['APPROVED', 'approved'], ['CHANGES_REQUESTED', 'changes-requested'], ['REVIEW_REQUIRED', 'waiting']] as const
+  const checks = [[null, 'none'], ['SUCCESS', 'passing'], ['FAILURE', 'failing'], ['ERROR', 'failing'], ['PENDING', 'pending'], ['EXPECTED', 'pending']] as const
+  for (const [sourceDecision, decision] of decisions) {
+    for (let flags = 0; flags < 8; flags++) {
+      const changes = Boolean(flags & 1), approval = Boolean(flags & 2), asked = Boolean(flags & 4)
+      const nodes = [changes && { state: 'CHANGES_REQUESTED' }, approval && { state: 'APPROVED' }].filter(Boolean)
+      const expectedReview = decision ?? (changes ? 'changes-requested' : approval ? 'approved' : asked ? 'waiting' : 'none')
+      for (const [sourceCheck, expectedCheck] of checks) {
+        const input = pullNode(1, { reviewDecision: sourceDecision, latestReviews: { nodes }, reviewRequests: { totalCount: asked ? 1 : 0 }, commits: rollup(sourceCheck) })
+        const [row] = connected(readAnswer(answer({ pulls: [input] }))).lists.pulls
+        assert.deepEqual([row?.review, row?.checks], [expectedReview, expectedCheck])
+      }
+    }
+  }
+  assert.throws(() => assert.deepEqual(['approved', 'passing'], ['approved', 'failing']), 'a failing rollup cannot display passing')
+})
+
 test('a review and its checks read as one of a few plain states', () => {
   const cases: [Record<string, unknown>, GitHubPull['review'], GitHubPull['checks']][] = [
     [{ reviewDecision: 'APPROVED', commits: rollup('SUCCESS') }, 'approved', 'passing'],
