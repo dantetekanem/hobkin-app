@@ -45,6 +45,8 @@ On a Work project's page, the user writes a goal for that project, such as "let'
 - A3. `packages/hobkin/test/cli-work-project-goals.test.mjs` › "a paused goal's tasks wait in the queue, and start again once resumed"
 - A4. `packages/hobkin/test/cli-work-project-goals.test.mjs` › "a removed goal drops its open tasks, and none of its tasks starts again"
 
+The bounded passive display portion of A1 and A2 is modeled by `_specs/tla/work/GoalCardDisplay.tla` and its `.cfg`. `ui/test/project-goals.test.ts` compares all 48 bounded observations against the projection, including an unrelated conversation. This does not cover planner creation, task scheduling, persistence, or the live first answer.
+
 ## Steps
 
 - [x] S1 (A2, A3, A4). hobkin's runtime: `work/goals.mjs`, the `goal` of an item, the plan's paused and removed goals, and each project's goals in Work's status. `cli-work-project-goals.test.mjs` 4 of 4, and the plan, queue, commands and goal-project tests 187 of 187, on Node 26.13.1.
