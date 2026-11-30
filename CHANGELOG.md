@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-11-30
+
+- The Mac install instructions tell agents to run `pnpm tauri dev` directly in the current shell.
+
 ## 0.3.0 — 2026-11-30
 
 - Press ⌘Y to search agent conversations alongside your main chat history.

@@ -24,7 +24,9 @@ Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and s
    - Rust: check with `cargo -V`. If missing, install it with rustup (https://rustup.rs),
      then run `. "$HOME/.cargo/env"`.
 2. Clone the repository, go into it and run `pnpm run bootstrap`.
-3. Run `pnpm tauri dev` and leave it running. The first build takes a few minutes.
+3. Run `pnpm tauri dev` in the foreground in the current shell. The first build takes a few minutes.
+   Don't open or copy Terminal, add anything to the Dock, create a launcher, or run hobkin in the background.
+   If you can't keep a foreground command attached, stop and give me the command to run myself.
 4. When the hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.
 If a step fails, stop and show me its last lines of output.
 ```
@@ -50,7 +52,7 @@ Or do it yourself:
 
    `bootstrap` installs hobkin's runtime in `packages/hobkin` first, then the app, each from its lockfile.
 
-3. Start the app:
+3. Start the app in the foreground from that same shell:
 
    ```sh
    pnpm tauri dev
