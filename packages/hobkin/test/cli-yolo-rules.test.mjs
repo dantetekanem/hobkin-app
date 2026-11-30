@@ -130,6 +130,26 @@ test('a setting for one project changes that project only, and clearing it retur
   assert.throws(() => setYoloRules(root, null, { same: ['mostLines'] }), /one project/);
 });
 
+test('retry setting follows the bounded ReviewRetrySetting trace', t => {
+  const { root } = workspace(t);
+  const compare = (actual, expected) => assert.equal(actual, expected);
+  let expected = 3;
+  compare(rulesOf(root).tries, expected);
+  for (const value of [1, 0, 10, 11, 3]) {
+    if (value >= 1 && value <= 10) {
+      setYoloRules(root, null, { tries: value });
+      expected = value;
+    } else {
+      assert.throws(() => setYoloRules(root, null, { tries: value }), /1 to 10/);
+    }
+    compare(rulesOf(root).tries, expected);
+    assert.throws(() => setYoloRules(root, 'api', { tries: value }));
+    compare(rulesOf(root, 'api').tries, expected);
+    compare(rulesOf(root, 'web').tries, expected);
+  }
+  assert.throws(() => compare(11, expected), /11 !== 3/);
+});
+
 test('no hobkin work command writes a rule', () => {
   const sources = readdirSync(new URL('../src', import.meta.url), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && /\.mjs$/.test(entry.name))
