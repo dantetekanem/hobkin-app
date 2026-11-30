@@ -64,6 +64,21 @@ test('every node names its zone, and the review lists its zones in the order a r
   assert.ok(review.nodes.every((node) => node.zone && review.zones!.some((zone) => zone.id === node.zone)), 'every node')
 })
 
+test('the bounded request zone order follows model transitions irrespective of input order', () => {
+  const paths = ['app/controllers/users_controller.rb', 'app/models/user.rb', 'test/models/user_test.rb']
+  const nodes: ReviewNode[] = paths.map((subtitle, index) => ({ id: String(index), kind: index === 2 ? 'test' : 'code', title: subtitle, subtitle, change: 'modified', summary: '', anchors: [], position: { x: 0, y: 0 } }))
+  const edges: ReviewEdge[] = [{ id: 'call', kind: 'calls', from: '0', to: '1', certainty: 'host' }, { id: 'test', kind: 'exercises', from: '2', to: '1', certainty: 'host' }]
+  const expected = paths.map((path) => zoneOf(path).id)
+  const allowed = (order: string[]) => order.length === expected.length && order.every((id, index) => id === expected[index])
+  for (const input of [nodes, [...nodes].reverse(), [nodes[1]!, nodes[2]!, nodes[0]!]]) {
+    const review = withZones(input, edges)
+    const order = review.zones.map((zone) => zone.id)
+    assert.ok(allowed(order))
+    assert.ok(review.nodes.every((node) => node.zone === expected[Number(node.id)]))
+    assert.equal(allowed([order[1]!, order[0]!, order[2]!]), false)
+  }
+})
+
 test('a test zone no code mirrors follows the code its tests cover', async () => {
   // The notes are in a folder of their own, so the code is in two zones and the test's zone can stand between them.
   const doing = (body: string) => lines("import { remember } from './memory/notes.ts';", 'export function doingAfter(previous: string) {', `  remember(${body});`, '  return previous;', '}')

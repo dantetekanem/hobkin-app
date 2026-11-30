@@ -46,6 +46,21 @@ test('the tests of changed code are told apart: there before, added or edited, a
   assert.deepEqual([...firstTests(split, 4)], [before, 'u4', removed, 'u5'])
 })
 
+test('each test relation follows the model group without changing its result', () => {
+  const cases = [['unchanged', 'before'], ['added', 'changed'], ['modified', 'changed'], ['deleted', 'removed']] as const
+  for (const [change, group] of cases) {
+    for (const status of ['passed', 'failed', 'not-run'] as const) {
+      const node: ReviewNode = { id: 'test', kind: 'test', title: 'test', change, status, summary: '', anchors: [], position: { x: 0, y: 0 } }
+      const split = splitTests([node])
+      assert.deepEqual(split[group], [node])
+      assert.equal(split[group][0]?.status, status)
+      const allowed = (candidate: typeof split) => Object.entries(candidate).every(([key, members]) => key === group ? members.length === 1 && members[0] === node : members.length === 0)
+      assert.ok(allowed(split))
+      assert.equal(allowed({ ...split, [group === 'removed' ? 'before' : 'removed']: [node] }), false)
+    }
+  }
+})
+
 test('a test that says what it covers is listed by that, and one that does not by its wires', () => {
   const node = (id: string, kind: ReviewNode['kind'], covers?: string[]): ReviewNode => ({ id, kind, title: id, change: 'added', summary: '', anchors: [], position: { x: 0, y: 0 }, ...(kind === 'test' ? { status: 'passed' as const } : {}), ...(covers ? { covers } : {}) })
   const nodes = [node('code', 'code'), node('other', 'code'), node('t1', 'test', ['code']), node('t2', 'test', ['other']), node('t3', 'test')]
