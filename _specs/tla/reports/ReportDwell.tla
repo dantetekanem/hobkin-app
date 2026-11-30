@@ -4,7 +4,8 @@ EXTENDS TLC
 VARIABLES mounted, connected, sameHome, selected, armed, emitted
 vars == <<mounted, connected, sameHome, selected, armed, emitted>>
 \* words: A mounted reader starts connected in its own home with its report selected.
-Init == /\ mounted /\ connected /\ sameHome /\ selected /\ armed /\ ~emitted
+Init == /\ mounted = TRUE /\ connected = TRUE /\ sameHome = TRUE
+        /\ selected = TRUE /\ armed = TRUE /\ emitted = FALSE
 \* code: ui/src/features/reports/store.ts:51
 \* words: Losing the link cancels the timer.
 Disconnect == /\ connected' = FALSE /\ armed' = FALSE /\ UNCHANGED <<mounted, sameHome, selected, emitted>>
