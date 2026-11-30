@@ -73,6 +73,8 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 
 ## Proof
 
+Partial formal model for A3: `_specs/tla/ScreenMirror.tla` and `_specs/tla/ScreenMirror.cfg`. Receive, Take, Hide and Show model an append-only host and its frame mirror; InitPrefix, StepPrefix and HiddenStep establish snapshot ordering and hidden stability. The fake-clock screen-store tests exercise the actual mirror. The model abstracts callback scheduling and does not establish list pacing, fallback timing, or joint behavior with 021-agent-rendering and 030-canvas-panel. CPU, GPU, layout, animation and native opacity claims require separate empirical evidence. Other acceptance criteria remain outside this model.
+
 - A1. `ui/test/agent-redraws.test.ts` › "100 rows and five list readers build the agents list once for a message"
 - A2. check: `node scripts/perf/window-frames.ts` prints the script time per message at 100 agents.
 - A3. `ui/test/screen-store.test.ts` › "messages in one frame draw once, a hidden page draws none, and showing it draws the latest"
