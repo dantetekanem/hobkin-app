@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { keepUnread, readUnread, forgetUnread } from '../src/cli/unread.mjs';
 
 const words = ['first', 'second'];
-const actions = [[], ['first'], ['second'], words, 'open', 'forget'];
+const actions = [[], ['first'], ['second'], words, [...words].reverse(), 'open', 'forget'];
 
 function checkTrace(root, trace, open = readUnread) {
   let expected = new Set();
@@ -15,12 +15,12 @@ function checkTrace(root, trace, open = readUnread) {
       forgetUnread(root);
       expected = new Set();
     } else if (action === 'open') {
-      assert.deepEqual(new Set(open(root).map(entry => entry.text)), expected);
+      assert.deepEqual(open(root).map(entry => entry.text), [...expected]);
     } else {
       keepUnread(root, action);
       expected = new Set([...expected, ...action]);
     }
-    assert.deepEqual(new Set(readUnread(root).map(entry => entry.text)), expected);
+    assert.deepEqual(readUnread(root).map(entry => entry.text), [...expected]);
   }
 }
 
@@ -33,6 +33,8 @@ test('bounded unread retention matches Keep, Open and Forget traces', () => {
     }
     forgetUnread(root);
     assert.throws(() => checkTrace(root, [['first'], 'open'], () => []), assert.AssertionError);
+    forgetUnread(root);
+    assert.throws(() => checkTrace(root, [words, 'open'], root => readUnread(root).reverse()), assert.AssertionError);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
