@@ -77,6 +77,21 @@ test('offer projection matches the bounded model and rejects an off-by-one thres
   assert.equal(matches((rows) => rows.length > 10), false)
 })
 
+test('waiting membership matches the bounded row projection and rejects failed rows', () => {
+  const sample = rowsFor([ready('sample')])[0]!
+  const states: ReviewRow['state'][] = [
+    { kind: 'ready' }, { kind: 'reviewing', percent: null },
+    { kind: 'waits', ahead: null }, { kind: 'failed' },
+  ]
+  const cases = states.flatMap((state) => [null, { why: 'failed', at: null }].map((merge) => ({ ...sample, state, merge })))
+  const matches = (select: typeof waitingRows) => cases.every((row) => {
+    const expected = row.merge === null && row.state.kind !== 'failed'
+    return select([row]).includes(row) === expected
+  })
+  assert.equal(matches(waitingRows), true)
+  assert.equal(matches((rows) => rows.filter((row) => !row.merge)), false)
+})
+
 test('the story walks the queue, skips a review that is gone, and ends after the last', () => {
   const story = startStory(['a', 'b', 'c', 'd'])!
   assert.equal(storyPlace(story), '1 of 4')
