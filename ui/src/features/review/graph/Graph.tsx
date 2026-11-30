@@ -1,5 +1,5 @@
-import { Background, BackgroundVariant, ReactFlow, ViewportPortal, useNodesState, useStore as useFlowStore, type Edge, type Node, type NodeMouseHandler, type OnMove } from '@xyflow/react'
-import '@xyflow/react/dist/base.css'
+import { Background, BackgroundVariant, ReactFlow, ViewportPortal, useNodesState, useViewportStore, type Edge, type Node, type NodeMouseHandler, type OnMove } from '@xyflow/react'
+import '@xyflow/react/base.css'
 import './graph.css'
 import { motion, useTransform } from 'motion/react'
 import { useEffect, useMemo, useRef } from 'react'
@@ -140,7 +140,7 @@ export function Graph() {
       panActivationKeyCode={null}
       nodeDragThreshold={4}
       onlyRenderVisibleElements={large}
-      colorMode={theme}
+      forceColorMode={theme}
       proOptions={PRO_OPTIONS}
       aria-label="The change as a graph"
     >
@@ -156,7 +156,7 @@ export function Graph() {
  * the camera pulls back and they crowd together. Their color is a token of the review (`--rv-dot`), for both themes.
  */
 function Dots() {
-  const zoom = useFlowStore((state) => state.transform[2])
+  const zoom = useViewportStore((state) => state.transform[2])
   const apart = DOTS.gap * zoom
   const opacity = Math.min(1, Math.max(0.3, (apart - 6) / 18))
   return <Background variant={BackgroundVariant.Dots} gap={DOTS.gap} size={DOTS.size / zoom} color="var(--rv-dot)" style={{ opacity }} />
