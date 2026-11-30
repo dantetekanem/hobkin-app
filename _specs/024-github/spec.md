@@ -86,6 +86,8 @@ Partial issue ordering model: [`GitHubIssueOrder.tla`](../tla/GitHubIssueOrder.t
 
 Partial stack order model: [`GitHubStackOrder.tla`](../tla/GitHubStackOrder.tla), [`GitHubStackOrder.cfg`](../tla/GitHubStackOrder.cfg). A28 maps to Choose and Preservation for a two-layer stack and one independent pull, with unchanged membership and distinct valid timestamps. `integrations/github/test/stack-order-model.test.ts` compares all six timestamp rankings in both directions through `pullStacks` and `arrangePulls`, rejecting a split or reversed stack. A26 graph construction, split lists, larger stacks, and rendering require separate evidence.
 
+A16 shares the passive window slice boundary with [065-integration-drops](../065-integration-drops/spec.md) and [023-integrations](../023-integrations/spec.md). Reused [`IntegrationSlice.tla`](../tla/IntegrationSlice.tla) and [`IntegrationSlice.cfg`](../tla/IntegrationSlice.cfg): Keep, Replace, Reset and Connection preserve Safety, GitHubKeep, GitHubReplace and ResetSafety, so both displays agree on sample provenance and a reset removes a stale GitHub observation. `ui/test/github-slice-model.test.ts` compares actual GitHub payloads through the shared reducer and slice selector, including a deliberately stale reset. Assumes a registered part and ordered messages; host transport and reconnect timing ([002-host](../002-host/spec.md)) remain unproved jointly.
+
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
 - A3. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
