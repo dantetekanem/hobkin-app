@@ -67,6 +67,18 @@ function connected(read: GitHubRead): Extract<GitHubRead, { found: 'connected' }
   return read
 }
 
+test('issue membership follows the assigned and authored union model', () => {
+  const node = issueNode(10, '2026-11-08T09:00:00Z')
+  for (const assigned of [false, true]) {
+    for (const authored of [false, true]) {
+      const read = connected(readAnswer(answer({ assigned: assigned ? [node] : [], authored: authored ? [node] : [] })))
+      const expected = assigned || authored ? [{ number: 10, assigned, authored }] : []
+      assert.deepEqual(read.lists.issues.map(({ number, assigned, authored }) => ({ number, assigned, authored })), expected)
+      if (assigned && authored) assert.throws(() => assert.deepEqual([...expected, ...expected], expected), 'duplicate membership is incompatible')
+    }
+  }
+})
+
 test('reads the three lists from one gh answer', () => {
   const stdout = answer({
     // A node GitHub left empty, and one it hid, stand among the real ones.
