@@ -12,7 +12,10 @@ Observation(d, t, n) == /\ sameDay = d /\ sameText = t /\ sameTone = n
 Init == Observation(FALSE, FALSE, FALSE)
 \* code: ui/src/features/chat/conversation.ts:201
 \* words: Rebuild the displayed rows for the next pair of ordinary notices.
-Observe == \E d,t,n \in BOOLEAN: Observation(d,t,n)'
+Observe == \E d,t,n \in BOOLEAN:
+  /\ sameDay' = d /\ sameText' = t /\ sameTone' = n
+  /\ rows' = (IF CanFold(d,t,n) THEN 1 ELSE 2)
+  /\ firstCount' = (IF CanFold(d,t,n) THEN 2 ELSE 1)
 Spec == Init /\ [][Observe]_vars
 \* words: The two notices are accounted for and differing observations never fold.
 Safe == /\ rows + firstCount = 3
