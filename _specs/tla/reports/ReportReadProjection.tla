@@ -14,7 +14,7 @@ Read == persisted' = "read" /\ UNCHANGED mark
 Glance == UNCHANGED vars
 \* code: packages/hobkin/src/cli/telemetry.mjs:81
 \* words: Catch-up covers an unread report but does not replace a real read.
-CatchUp == persisted' = IF persisted = "unread" THEN "caught-up" ELSE persisted
+CatchUp == /\ persisted' = (IF persisted = "unread" THEN "caught-up" ELSE persisted)
            /\ UNCHANGED mark
 \* code: ui/src/features/reports/store.ts:190
 \* words: A same-home snapshot clears the unread mark for either durable state and preserves local read marks.
