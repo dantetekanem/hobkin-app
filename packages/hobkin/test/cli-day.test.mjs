@@ -126,6 +126,28 @@ test('a day off holds the default for a normal day off, and every event counts w
   assert.equal(load.tooFull, true);
 });
 
+test('DayLoad observations agree with the bounded integer-minute model', () => {
+  function check(calculate) {
+    for (const workDay of [true, false]) {
+      for (const meeting of [0, 180]) {
+        for (const committed of [0, 12, 203, 204]) {
+          for (const waiting of [0, 24]) {
+            const actual = calculate(day({ workDay, events: meeting ? [event('09:00', '12:00')] : [] }), {
+              committedMinutes: committed, waitingMinutes: waiting,
+            });
+            const total = meeting + committed + waiting;
+            assert.equal(actual.capacityMinutes, workDay ? 480 : 240);
+            assert.equal(actual.loadMinutes, total);
+            assert.equal(actual.tooFull, total >= (workDay ? 384 : 192));
+          }
+        }
+      }
+    }
+  }
+  check(dayLoad);
+  assert.throws(() => check((...args) => ({ ...dayLoad(...args), tooFull: false })), assert.AssertionError);
+});
+
 test('with no day file the load is a work day with no meetings, and minutes that make no sense count as none', () => {
   assert.deepEqual(dayLoad(null, { committedMinutes: -30, waitingMinutes: Number.NaN }), {
     capacityMinutes: 480,
