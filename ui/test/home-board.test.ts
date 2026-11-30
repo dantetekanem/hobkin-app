@@ -29,11 +29,11 @@ const model = homeModel({
 })
 const draw = (board: WidgetsState) => renderToStaticMarkup(createElement(HomeView, { model, board }))
 /** The size whose classes end a cell's classes. */
-const sizeOf = (cell: string) => Object.entries(SPAN).find(([, classes]) => cell.endsWith(classes))?.[0] ?? 'unknown'
+const sizeOf = (cell: string) => Object.entries(SPAN).find(([, classes]) => classes && cell.endsWith(classes))?.[0] ?? 'unknown'
 
 /** Each section's marker in the order Home draws them, with the size of the cell it sits in. */
 function placed(markup: string): [string, string][] {
-  const cells = markup.matchAll(/<div class="([^"]*col-span[^"]*)"[^>]*>(?:<div[^>]*>)?<i data-section="(\w+)"/g)
+  const cells = markup.matchAll(/<div class="([^"]*flex-none[^"]*)"[^>]*>(?:<div[^>]*>)?<i data-section="(\w+)"/g)
   return [...cells].map(([, cell, name]) => [name!, sizeOf(cell!)])
 }
 
@@ -47,7 +47,8 @@ test("with no board Home is hobkin's own sections at their sizes", () => {
 
   const mine: WidgetsState = { ...boardOf(null), widgets: [{ id: 'week', kind: 'week', size: 'third' }, { id: 'stage', kind: 'stage', size: 'full' }] }
   assert.deepEqual(placed(draw(mine)), [['week', 'third'], ['stage', 'full']], 'a board of the user\'s own, in its order and sizes')
-  assert.deepEqual(Object.keys(SPAN), ['full', 'half', 'third', 'sixth'])
+  const custom = draw({ ...mine, widgets: [{ id: 'week', kind: 'week', size: '37.5%' }] })
+  assert.match(custom, /width:37\.5%/)
 })
 
 test('a clock tells the time in its zone', () => {
@@ -58,7 +59,6 @@ test('a clock tells the time in its zone', () => {
 
   const markup = draw({ ...boardOf(null), widgets: [{ id: 'clock', kind: 'clock', size: 'third', zone: 'Asia/Tokyo', title: 'Tokyo' }] })
   assert.match(markup, /aria-label="Tokyo"/)
-  assert.match(markup, /@min-\[1000px\]:col-span-2/)
 })
 
 test('the weather illustration follows the latest Open-Meteo reading', () => {

@@ -102,7 +102,10 @@ export function checkWidget(asked) {
   if (!own && OWN_KINDS.includes(id)) throw Error(`"${id}" is the id of hobkin's own ${id} section. Pick another.`);
 
   const size = asked.size ?? (own ? OWN_BOARD.find(widget => widget.kind === kind).size : SIZE_OF[kind]);
-  if (!SIZES.includes(size)) throw Error(`size is one of ${SIZES.join(', ')}.`);
+  if (!SIZES.includes(size)) {
+    const percent = typeof size === 'string' && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(size) ? parseFloat(size) : NaN;
+    if (!(percent > 0 && percent <= 100)) throw Error(`size is one of ${SIZES.join(', ')}, or a percentage greater than 0 and up to 100%, such as "37.5%".`);
+  }
 
   const fields = ['id', 'kind', 'size', ...(own ? [] : FIELDS[kind])];
   const extra = Object.keys(asked).find(field => !fields.includes(field));

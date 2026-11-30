@@ -18,7 +18,7 @@ Home is made of widgets: hobkin's own sections, as they are today, and new ones 
 
 - The user, 2026-11-28: "the dashboard should be built of blocks, widgets, they can be refreshed, using data hobkin controls (like now) or external things. I can make a clock if I want, get my computer stats in there or even the weather. this should also be simple, with our current design and have great instructions for hobkin to customize it. it should also connect to all data hobkin owns, so anyone can ask anything in the side agent and get it done".
 - The dashboard is Home. The board is one file in hobkin's home, `widgets/board.json`: the widgets in the order Home draws them. Without the file, Home is today's Home: the stage, Today, Needs you, YOLO mode, Problems, This week and Projects, in that order and at today's sizes. The first change writes the whole board.
-- A widget has an `id`, a `kind` and a `size`: `full`, `half`, `third` or `sixth` of Home's width. A narrow window draws every widget full width.
+- A widget has an `id`, a `kind` and a `size`: a percentage greater than 0 through 100% of Home's width, or a preset (`full`, `half`, `third`, `sixth`). A narrow window draws preset sizes full width; explicit percentages keep their share.
 - The kinds:
   - hobkin's own sections: `stage`, `today`, `needs`, `yolo`, `problems`, `week`, `projects`. They stay live as they are now; the board only places them. Removing one hides it.
   - `clock`: the time and date, in this Mac's time zone or the one `zone` names. It ticks in the window.

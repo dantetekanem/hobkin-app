@@ -25,9 +25,9 @@ A widget that is not right is refused with what is wrong, and the board stays as
 
 ## A widget
 
-Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `kind` and a `size`: `full`, `half`, `third` or `sixth` of Home's width. Use `sixth` for a compact widget such as a clock.
+Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `kind` and a `size`: a percentage of Home’s width, such as `"37.5%"` (greater than 0 through 100%), or a preset: `full`, `half`, `third` or `sixth`. Use `sixth` for a compact widget such as a clock.
 
-Widgets fill rows left to right. On a wide board a sixth, a third and a half fill one row. A widget that does not fit starts the next row. On a medium board, thirds and sixths each take half a row. Place and size widgets so their rows fill, and when one can't, say so to the user. A narrow window draws every widget full width.
+Widgets fill rows left to right. On a wide board a sixth, a third and a half fill one row. A widget that does not fit starts the next row. On a medium board, thirds and sixths each take half a row. Place and size widgets so their rows fill, and when one can't, say so to the user. A narrow window draws preset sizes full width. An explicit percentage keeps its share at every window width.
 
 - hobkin's own sections: `stage` (hobkin, the card that matters most and the agents at work), `today`, `needs`, `yolo`, `problems`, `week` and `projects`. Each takes only `size`, and its id is its kind, such as `{"id": "week", "kind": "week", "size": "third"}`.
 - `clock`: the time and date. `zone` is a time zone such as `"America/Edmonton"`; without it, this Mac's. `title` names it, such as the city; without it, the zone's city. It ticks in the window, so it needs no command. Third by default.
