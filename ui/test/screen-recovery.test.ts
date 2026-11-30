@@ -20,6 +20,29 @@ test('a screen that drew well for a while is given its try again', () => {
   assert.deepEqual(later.failedAt, [1_000 + RECOVERY.withinMs], 'old failures are forgotten')
 })
 
+test('failure traces agree with the bounded recovery model', () => {
+  const check = (transition: typeof afterFailure) => {
+    for (const a of [0, 4999, 5000, 5001]) {
+      for (const b of [0, 4999, 5000, 5001]) {
+        let history: number[] = []
+        let previous: number | undefined
+        for (const now of [1000, 1000 + a, 1000 + a + b]) {
+          const recent = previous !== undefined && now - previous < 5000
+          const result = transition(history, now)
+          assert.equal(result.again, !recent)
+          history = result.failedAt
+          previous = now
+        }
+      }
+    }
+  }
+  check(afterFailure)
+  assert.throws(() => check((history, now) => {
+    const result = afterFailure(history, now)
+    return { ...result, again: !result.again }
+  }), assert.AssertionError)
+})
+
 test('the failure names the parts it came through, innermost first, in this window and in a browser', () => {
   const webkit = '\nChangeRow@http://localhost:5187/src/features/agent-activity/StepView.tsx:482:20\ndiv\nStepView@http://localhost:5187/src/features/agent-activity/StepView.tsx:60:3\nAgentScreen@http://localhost:5187/src/features/work/AgentScreen.tsx:70:1\nScreenBoundary@http://localhost:5187/src/app/ScreenBoundary.tsx:12:5'
   assert.deepEqual(failedIn(webkit), ['ChangeRow', 'StepView', 'AgentScreen'])

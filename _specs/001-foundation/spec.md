@@ -73,7 +73,7 @@ The app opens in a Mac window and in a browser tab and shows its full frame on s
 
 ### Formal evidence (partial)
 
-- A16: [ScreenRecovery.tla](../tla/foundation/ScreenRecovery.tla) and [ScreenRecovery.cfg](../tla/foundation/ScreenRecovery.cfg) model first failure, repeated failure, expiry and reset. `InitSafe`, `StepSafe`, `FreshDraw` and `RepeatedDraw` cover error visibility, assuming ordinary render failures and monotone time. Module loading errors, actual remounts and failure details require separate implementation evidence.
+- A16: [ScreenRecovery.tla](../tla/foundation/ScreenRecovery.tla) and [ScreenRecovery.cfg](../tla/foundation/ScreenRecovery.cfg) model first failure, repeated failure, expiry and reset. `InitSafe`, `StepSafe`, `FreshDraw` and `RepeatedDraw` cover error visibility, assuming ordinary render failures and monotone time. `ClearedHistory` covers reset. The bounded trace test in `ui/test/screen-recovery.test.ts` compares sequences of three failures at elapsed times 0, 4999, 5000 and 5001 ms against first/repeat/expiry decisions and rejects inverted retry decisions. Module loading errors, actual remounts and failure details require separate implementation evidence.
 - A5 contrast is empirical; the contrast script checks declared pairs, not rendered combinations. A1, A2, A6–A10, A12–A15 and theme persistence in A5 still require implementation or rendered evidence. Shared boundaries with host (002), work (011) and keyboard (019) remain to be modeled jointly.
 
 ## Steps
