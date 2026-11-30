@@ -57,6 +57,8 @@ Detachment projection (A8): [`NoteDetachment.tla`](../tla/review/NoteDetachment.
 
 Folded log projection (A1/A6/A12, in-memory): [`NoteLogFold.tla`](../tla/review/NoteLogFold.tla) and [`NoteLogFold.cfg`](../tla/review/NoteLogFold.cfg). `Observe` maps to `foldNotes` in `shared/review/notes.ts`; `InitialConsistency` and `PreserveConsistency` establish that an observed put or remove leaves the folded author projection equal to the last observed value for each of two identities. `shared/test/note-log-fold.test.ts` compares all 216 three-event traces, rejects an incompatible author/absence result and checks uniqueness. This assumes ordered observed entries, and abstracts content, ordering, actual durable storage, and UI authorship rendering.
 
+Seen rail boundary (A7 discrepancy): [`StorySeenRail.tla`](../tla/review/StorySeenRail.tla) and [`StorySeenRail.cfg`](../tla/review/StorySeenRail.cfg) model the shared display with [007-review-story](../007-review-story/spec.md). `Visit` and `Reopen` correspond to `goToStep` and `startStory`; `pagerOf` projects the exact seen set. `InitiallySafe` and `PreserveRail` establish agreement for three fixed steps. `ui/test/review-seen-projection.test.ts` compares nine visit traces and rejects a reversed mark. This does **not** prove A7's explicit understood mark or remaining count: the current code records seen steps automatically and the rail labels them seen. Native rendering remains untested.
+
 - A1. `host/test/review-notes.test.ts` › "appends notes and folds them by id"
 - A2. check: add notes to each kind of target in the sample review.
 - A3. Retired.
