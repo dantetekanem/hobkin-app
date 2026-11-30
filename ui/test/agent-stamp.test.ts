@@ -30,6 +30,20 @@ test('hobkin\'s written times read as its numbers do, and a step with no time ha
   for (const none of [undefined, null, '', 'not a time', Number.NaN]) assert.equal(stampOf(none, when), null)
 })
 
+test('stamp presence and date follow every bounded StampProjection input', () => {
+  const now = at(11, 15, 12, 0, 0)
+  const check = (project: typeof stampOf) => {
+    for (const [value, dated] of [[undefined, false], [at(11, 15, 1, 0, 0), false], [at(11, 14, 1, 0, 0), true]] as const) {
+      const stamp = project(value, now)
+      assert.equal(stamp !== null, value !== undefined)
+      assert.equal(stamp?.date != null, dated)
+      if (value !== undefined) assert.equal(stamp?.iso, new Date(value).toISOString())
+    }
+  }
+  check(stampOf)
+  assert.throws(() => check((value, now) => stampOf(value ?? now, now)), assert.AssertionError)
+})
+
 test('the column is as wide as the widest time of day, whatever the hour', () => {
   const shape = (time: string) => time.replace(/\d/g, '0')
   const shapes = new Set(STAMP_SHAPES.map(shape))
