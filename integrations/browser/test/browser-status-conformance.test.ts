@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BrowserState } from '../protocol.ts'
 import { browserCard } from '../window/model.ts'
+import { browserHome } from '../window/home.ts'
 
 type Status = BrowserState['engine']['state']
 const statuses: Status[] = ['unknown', 'missing', 'installing', 'ready', 'failed']
@@ -15,9 +16,24 @@ function allowed(state: Status, note: string | null, card: { progress: string | 
     && card.failure === (state === 'failed' ? note : null)
 }
 
-function display(observation: typeof observations[number]) {
-  return browserCard({ engine: { ...observation, version: null, chrome: null }, sessions: [] }, 0)
+function browser(observation: typeof observations[number]): BrowserState {
+  return { engine: { ...observation, version: null, chrome: null }, sessions: [] }
 }
+
+function display(observation: typeof observations[number]) {
+  return browserCard(browser(observation), 0)
+}
+
+test('Home needs and card prompts agree for every modeled observation', () => {
+  for (const observation of observations) {
+    const card = display(observation)
+    const home = browserHome(browser(observation), 0)
+    const expected = observation.state === 'missing' || observation.state === 'failed'
+
+    assert.equal(card.button !== null, expected)
+    assert.equal(Boolean(home.needs?.length), expected)
+  }
+})
 
 test('all modeled observation pairs preserve the status message projection', () => {
   for (const before of observations) {
