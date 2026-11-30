@@ -10,7 +10,7 @@ import { largeReview } from '../src/features/review/sample/large.ts'
 import { pullReview } from '../src/features/review/sample/pull.ts'
 import { escapeReview } from '../src/features/review/entry.ts'
 import { pressKey } from '../src/features/review/keys.ts'
-import { createReviewMemory } from '../src/features/review/state/memory.ts'
+import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession } from '../src/features/review/state/session.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
@@ -179,6 +179,28 @@ test('explicit zone folding follows the bounded subject, test and way-in model',
   }
   assert.equal(allowed([parts, parts, parts]), false)
   assert.equal(allowed(['drawn', parts, 'drawn']), false)
+})
+
+test('explicit folding and saved position presence preserve each other', () => {
+  const memory = createReviewMemory(memoryStorage())
+  const zone = arrange(pull).zones.find((item) => item.label === 'Helpers · Posts')!.id
+  const positionBits = () => {
+    const saved = memory.getState().of(pull)
+    return [Boolean(saved.positions.u1), Boolean(saved.topToBottomPositions.u1)]
+  }
+  const fold = () => focusOn(pull, { opened: [], pinned: [], zones: [zone] }).plan
+  const foldedBefore = fold()
+
+  memory.getState().moveNode(pull, 'u1', { x: 17, y: 21 })
+  assert.deepEqual(positionBits(), [true, false])
+  assert.deepEqual(fold(), foldedBefore)
+  memory.getState().moveNode(pull, 'u1', { x: 21, y: 17 }, 'top-to-bottom')
+  assert.deepEqual(positionBits(), [true, true])
+  assert.deepEqual(focusOn(pull).plan.groupOf.u1, undefined)
+  assert.deepEqual(positionBits(), [true, true])
+  memory.getState().resetLayout(pull)
+  assert.deepEqual(positionBits(), [false, false])
+  assert.deepEqual(fold(), foldedBefore)
 })
 
 test('a review the host did not rate folds only the zones the reviewer folds, and the budget holds with every zone folded', () => {
