@@ -2,6 +2,21 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { holdStill, isStill, stillVariants } from '../src/app/still-rule.ts'
 
+test('movement observations match the six modeled states and reject inverted system preference', () => {
+  const cases = [
+    ['still', false, true], ['still', true, true],
+    ['lively', false, false], ['lively', true, false],
+    ['system', false, false], ['system', true, true],
+  ] as const
+  for (const [movement, mac, expected] of cases) {
+    assert.equal(isStill(movement, mac), expected)
+    assert.equal('transform' in holdStill({ transform: 'translateY(1px)', opacity: 1 }, isStill(movement, mac)), !expected)
+  }
+  assert.throws(() => {
+    for (const [movement, mac, expected] of cases) assert.equal(isStill(movement, !mac), expected)
+  }, assert.AssertionError)
+})
+
 test('still holds when the setting says still, whatever the Mac says', () => {
   assert.equal(isStill('still', false), true)
   assert.equal(isStill('still', true), true)

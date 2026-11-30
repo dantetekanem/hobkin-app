@@ -19,6 +19,29 @@ const BURGER = { background: '#fff0d3', surface: '#fffaed', text: '#482b1b', mut
 const id = (n: number) => n.toString(16).padStart(8, '0')
 const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T12:00:00.000Z`
 
+test('forget traces protect the showing theme and preserve a valid worn pointer', () => {
+  const one = keepTheme(NO_THEMES, { palette: DRACULA }, { id: id(1), at: at(13) }).history
+  const two = keepTheme(one, { palette: BURGER }, { id: id(2), at: at(14) }).history
+  const verify = (forget: typeof forgetTheme) => {
+    for (const worn of [null, id(1), id(2)]) {
+      for (const showing of [false, true]) {
+        for (const target of [id(1), id(2)]) {
+          const history = { ...two, worn }
+          if (showing && worn === target) {
+            assert.throws(() => forget(history, target, { showing }), /on now/)
+          } else {
+            const result = forget(history, target, { showing })
+            assert.deepEqual(result.themes.map(({ id }) => id), two.themes.filter(({ id }) => id !== target).map(({ id }) => id))
+            assert.equal(result.worn, worn === target ? null : worn)
+          }
+        }
+      }
+    }
+  }
+  verify(forgetTheme)
+  assert.throws(() => verify((history, target) => forgetTheme(history, target, { showing: false })), assert.AssertionError)
+})
+
 test('a new theme goes first and is the one worn; the same colors again keep their place', () => {
   const first = keepTheme(NO_THEMES, { palette: DRACULA }, { id: id(1), at: at(13), name: 'Dracula', asked: 'dracula!' })
   const second = keepTheme(first.history, { palette: BURGER }, { id: id(2), at: at(14), name: 'Burger Joint' })

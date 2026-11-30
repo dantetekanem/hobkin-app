@@ -14,6 +14,21 @@ import {
   stepOpacity,
 } from '../src/features/settings/rules.ts'
 
+test('saved block visibility matches the migration model and rejects retaining old change visibility', () => {
+  const verify = (migrate: typeof migrateSettings) => {
+    for (const version of [4, 5]) {
+      for (let mask = 0; mask < 16; mask++) {
+        const saved = { change: !!(mask & 1), shell: !!(mask & 2), looks: !!(mask & 4), other: !!(mask & 8) }
+        assert.deepEqual(migrate({ openByDefault: saved }, version).openByDefault, {
+          ...saved, change: version >= 5 && saved.change,
+        })
+      }
+    }
+  }
+  verify(migrateSettings)
+  assert.throws(() => verify((saved) => saved as Record<string, unknown>), assert.AssertionError)
+})
+
 test('canonical receipts validate optional borders', () => {
   const state = { appearanceId: 0 }
   const receipt = { id: 2, name: null, palette: DARK_PALETTE, border: '#ABCDEF', borderStrong: '#123456' }
