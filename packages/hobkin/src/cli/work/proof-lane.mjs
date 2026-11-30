@@ -11,7 +11,7 @@ import { hasProof, readCfg } from '../proof/spec.mjs';
 import { assertLandsFirst, mergeItem, whyWorkModeWaits } from './controls.mjs';
 import { nameOf } from './names.mjs';
 import { lineOf, specName, whyNotVerified } from './proofs.mjs';
-import { chosenProjects, isGoal, landing, ownerView, paths, readItems, readJson, readKeptJson, readMode } from './store.mjs';
+import { chosenProjects, isGoal, ownerView, paths, readItems, readJson, readKeptJson, readMode } from './store.mjs';
 import { defaultBranch, gitOrNothing, gitWithin, isMerged, mergeCandidate, realPlace } from './tree.mjs';
 import { landingTip, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 import { defaultPullGh, mergeOwnPull, signedInUser } from './yolo-pulls.mjs';
@@ -26,7 +26,8 @@ import { defaultPullGh, mergeOwnPull, signedInUser } from './yolo-pulls.mjs';
  * are what hobkin checks itself: it builds the commit that would land (the branch merged into the default branch as it stands now), checks
  * each changed model there with `hobkin proof check` (SANY, TLC with every action fired, and strict TLAPS when the spec has a proof), runs each
  * changed test file there, and only then moves the default branch to that commit. A change that touches anything else is not proof work and
- * goes the usual way. A change waiting on its pull request is checked at its head and merges on its host once the host says it may.
+ * goes the usual way. A change lands in the form it has: a local branch here, as the user's own merge of one does whatever the project's pull
+ * request setting, and a change waiting on its pull request on its host, checked at its head, once the host says it may.
  *
  * The lane only adds. It lands new models, notes and tests, and edits to a model, and anything that takes something away waits for the user:
  * a deleted file, words taken out of a spec or a test, a rule taken out of a model's cfg, and a file that is a link or an executable.
@@ -133,7 +134,6 @@ function surveyHold(root, { project, item, unit }, running) {
   if (running.some(job => job.slug === project.slug && job.item === item.id)) return 'an agent is still working on it';
   if (unit.readFailed) return 'the last survey could not read its branch in full, and the next one reads it again';
   if (unit.conflict === true) return 'it conflicts with the default branch';
-  if (unit.kind === 'branch' && landing(project) !== 'off') return 'its project lands work through pull requests, and its pull request is not open yet';
   if (unit.kind === 'pr' && unit.headHere === false) return 'its pull request\'s head is not in this repository, so its models cannot be checked';
 
   try {

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { isProofWork, proofPass, proofWaits } from '../src/cli/work/proof-lane.mjs';
-import { pauseWork } from '../src/cli/work/controls.mjs';
+import { pauseWork, setPrMode } from '../src/cli/work/controls.mjs';
 import { fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
 import { landBranch, mergeCandidate } from '../src/cli/work/tree.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
@@ -133,6 +133,20 @@ test('verified proof work lands by itself at the commit hobkin checked, with YOL
   const item = itemOf(h, change);
   assert.equal(item.state, 'merged');
   assert.equal(item.landed.route, 'proof');
+});
+
+test('a local branch of proof work lands here on a project that opens pull requests for finished work, as the user\'s own merge of it would', async t => {
+  const h = workspace(t);
+  setPrMode(h.root, 'api', 'published');
+  const open = proofWork(h, 'Prove the routines', { state: 'open', left: 'Model the remaining criteria.' });
+  await survey(h);
+
+  const { merged, waiting } = await pass(h, tools());
+
+  assert.deepEqual(waiting, []);
+  assert.equal(merged.length, 1);
+  assert.ok(onMain(h, MODEL));
+  assert.equal(itemOf(h, open).landedParts.length, 1);
 });
 
 test('a branch behind the default branch is checked and landed as its merge, never as it stood before', async t => {
