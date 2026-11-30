@@ -127,7 +127,7 @@ A security review of this folder on 2026-11-25 found the first of these for real
 
 ## Proof
 
-- A13 (status-message projection only): `_specs/tla/BrowserStatusDisplay.tla` and `_specs/tla/BrowserStatusDisplay.cfg`. `Observe` abstracts arbitrary host readings (five states, optional message); `InitialSafety` and `StepSafety` establish that progress and failure messages cannot both appear or persist in an unrelated state. This does not model engine operations, integration source selection (023/065), Home (031), or native rendering; joint boundaries and empirical checks remain open.
+- A13 (status-message projection only): `_specs/tla/BrowserStatusDisplay.tla` and `_specs/tla/BrowserStatusDisplay.cfg`. `Observe` abstracts arbitrary host readings (five states, optional message); `InitialSafety` and `StepSafety` establish that progress and failure messages cannot both appear or persist in an unrelated state. The passive conformance test `integrations/browser/test/browser-status-conformance.test.ts` compares all 100 observation pairs with the real card projection and rejects a deliberately stale failure message. This does not model engine operations, integration source selection (023/065), Home (031), or native rendering; joint boundaries and empirical checks remain open.
 
 - A1. `integrations/browser/test/host-engine.test.ts` › "a chain stops at its first failing step and keeps what ran before it"
 - A2. `integrations/browser/test/host-engine.test.ts` › "a target is a ref, a css selector, or words that match exactly one element"
