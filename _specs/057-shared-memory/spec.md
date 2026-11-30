@@ -62,6 +62,8 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A7 (outside-session inbox): `_specs/tla/continuity/MemoryInbox.tla` and `_specs/tla/continuity/MemoryInbox.cfg` model one successfully saved memory and its unread inbox notification. `StepSafe` and `NoRepeat` establish that observing it without acknowledgment leaves it as news and acknowledgment removes it from later notes. Assumes one successful save, no duplicate or unrelated inbox records, and acknowledgment only after receipt; transport and [014-continuity](../014-continuity/spec.md) remain separate. `packages/hobkin/test/memory-inbox-conformance.test.mjs` checks real temporary-home inbox transitions and rejects repeat notification after acknowledgment; the existing CLI integration test checks the source and notification.
+
 - A9 (extension selection): `_specs/tla/continuity/MemoryExtensionChoice.tla` and `_specs/tla/continuity/MemoryExtensionChoice.cfg` model the ordinary Pi harness's selection of installed enabled extensions. `SelectSafe` establishes exclusion of the duplicate memory extension without excluding another enabled extension. Assumes ordinary Pi resource discovery, both fixture extensions installed and enabled; managed launchers and native model use are separate. `packages/hobkin/test/cli-memory-runs.test.mjs` checks the three actual selection cases and rejects two memory sources. The scheduling interaction with [056-agent-schedules](../056-agent-schedules/spec.md) is not composed.
 
 ### Formal coverage ledger
@@ -76,7 +78,7 @@ The following is partial coverage, not a certification of every acceptance crite
 | A4 | MemoryNews: `NotTaken`, `TakenSnapshot`; MemoryUnread: `NoAckOnReturn` | Actual model use and full tool/delivery contract |
 | A5 | MemoryNews: `TakenSnapshot` | Durable Pi and Claude turn routing and lifecycle composition |
 | A6 | No dedicated theorem yet | Run/helper delivery and suggestion contract |
-| A7 | No dedicated theorem yet | Outside session provenance and once-only notification |
+| A7 | MemoryInbox: `StepSafe`, `NoRepeat` | Outside session provenance, repeated saves and run suggestion boundary |
 | A8 | No dedicated theorem yet | Defensive visibility governance across all readers |
 | A9 | MemoryExtensionChoice: `SelectSafe` | Scheduler joint selection and managed harness behavior |
 | A10 | MemoryNowVersion: `ReplaceSafe`; MemorySaveGate: `SaveSafe` | Sender authorization, backup and complete command contract |
