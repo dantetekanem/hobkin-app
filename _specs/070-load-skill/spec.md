@@ -50,6 +50,10 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 - A4. The line says "1 loaded skill" or "N loaded skills", shows only once one is loaded, lists the names on hover and on focus, and moves nothing in its row when it appears or grows.
 - A5. The counted calls are not drawn as transcript rows.
 
+## Display proof
+
+`_specs/tla/activity/LoadedSkillsDisplay.tla` and `_specs/tla/activity/LoadedSkillsDisplay.cfg` model the bounded display projection of A3 and the count/visibility part of A4. AddA and AddB represent first-seen or repeated classified display names; Ignore represents an observation with no name. The invariant checks uniqueness, count and visibility. This assumes two names and an append-only sequence of classified observations; it does not establish classification correctness, tool availability, prompt behavior, transcript filtering, or the native hover, focus and layout behavior. The activity boundary (021-agent-rendering) and its joint invariants remain to be checked.
+
 ## Steps
 
 - [x] S1 (A1, A2, A3, A4, A5). The spec (lead). 1c4a44a.
