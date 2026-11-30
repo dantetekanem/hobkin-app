@@ -1755,15 +1755,15 @@ export const COMMANDS = {
   },
   'history.list': {
     description:
-      "List hobkin's main conversations from its home, newest first: the one it is in now, and each earlier one a /reset left behind. Each has when it last spoke, a title and how many messages it holds. It only reads.",
+      "List main and agent conversations from this home, newest first, including ended agents. Each has when it last spoke, a title and how many messages it holds. It only reads.",
     runs: 'host',
     args: nothing,
   },
   'history.open': {
     description:
-      "Read one of hobkin's main conversations by the `id` history.list gave it: its user and assistant messages as Chat shows them, without thinking or tool calls, the newest few hundred. It only reads, and never resumes the conversation.",
+      "Read a conversation by the `id` history.list gave it: its user and assistant messages as Chat shows them, without thinking or tool calls, the newest few hundred. It only reads, and never resumes the conversation.",
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.jsonl$' }) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: '^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.jsonl|hobkin:[0-9a-f]{8})$' }) }, { additionalProperties: false }),
   },
 } as const satisfies Record<string, CommandDefinition>
 
@@ -2062,9 +2062,10 @@ export interface SavedJobSession {
   limit: number
 }
 
-/** One of hobkin's main conversations, as History lists it. */
+/** A saved conversation, as History lists it. */
 export interface HistoryEntry {
-  /** Its file in the home's `sessions` folder. */
+  source: 'main' | 'agent' | 'claude'
+  /** A main session filename or a namespaced agent id. */
   id: string
   /** Its name in Pi, or the first line the user wrote. */
   title: string
@@ -2081,6 +2082,7 @@ export interface HistoryEntry {
 export interface StoredImage { mimeType: string; data: string }
 
 export interface HistoryMessage extends Partial<ShellFields> {
+  author?: string
   id?: string
   role: 'user' | 'assistant' | 'bashExecution'
   /** Markdown for normal messages; literal output for native shells. */

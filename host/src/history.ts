@@ -11,6 +11,8 @@ import { isWakeBrief } from 'hobkin/src/cli/wake.mjs'
 import { withoutWorkNote } from 'hobkin/src/cli/work/chat.mjs'
 import type { HistoryConversation, HistoryEntry, HistoryMessage } from '#shared/commands/registry.ts'
 import { shellFields } from '#shared/protocol/snapshot.ts'
+import { agentHistory, type AgentHistoryState } from './agent-history.ts'
+import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { Unavailable } from './commands.ts'
 import { rasterImage } from './message-images.ts'
 import type { StoredImage } from '#shared/commands/registry.ts'
@@ -146,15 +148,17 @@ export class History {
   private readonly current: () => string | null | undefined
   private readonly limits: HistoryLimits
   /** What each file held when it was last listed, so a file that did not change is not read again. */
-  private readonly listed = new Map<string, { stamp: string; read: (Omit<HistoryEntry, 'id' | 'current'> & { named: boolean; words: string[] }) | null }>()
+  private readonly listed = new Map<string, { stamp: string; read: (Omit<HistoryEntry, 'id' | 'current' | 'source'> & { named: boolean; words: string[] }) | null }>()
   private readonly titles?: Titling
+  private readonly agents?: () => Promise<AgentHistoryState> | undefined
 
   /** `current` is the file of the conversation hobkin is in now, when hobkin is open. */
-  constructor(root: string, current: () => string | null | undefined, limits: HistoryLimits = LIMITS, titles?: Titling) {
+  constructor(root: string, current: () => string | null | undefined, limits: HistoryLimits = LIMITS, titles?: Titling, agents?: () => Promise<AgentHistoryState> | undefined) {
     this.root = root
     this.current = current
     this.limits = limits
     this.titles = titles
+    this.agents = agents
   }
 
   /** The title a conversation shows: Pi's name, else a made one, else its first line. A made one is asked for when it is missing. */
@@ -168,7 +172,8 @@ export class History {
 
   async list(): Promise<{ conversations: HistoryEntry[]; titling?: number }> {
     const current = this.current()
-    const conversations: HistoryEntry[] = []
+    const state = await this.agents?.()
+    const conversations: HistoryEntry[] = state ? agentHistory(state).conversations : []
     for (const found of await this.files()) {
       const stamp = `${found.size} ${found.changed}`
       let kept = this.listed.get(found.file)
@@ -179,13 +184,19 @@ export class History {
       }
       if (kept.read) {
         const { named, words, ...entry } = kept.read
-        conversations.push({ id: found.id, ...entry, title: this.titled(found.id, kept.read), current: !!current && resolve(current) === found.file })
+        conversations.push({ source: 'main', id: found.id, ...entry, title: this.titled(found.id, kept.read), current: !!current && resolve(current) === found.file })
       }
     }
     return { conversations: conversations.sort((a, b) => b.at - a.at), ...(this.titles ? { titling: this.titles.pending() } : {}) }
   }
 
   async open(id: string): Promise<HistoryConversation> {
+    if (hobkinOfAgent(id)) {
+      const state = await this.agents?.()
+      const conversation = state && agentHistory(state, { id, limit: this.limits.messages }).opened
+      if (!conversation) throw new Unavailable(`${id} is not one of hobkin's conversations.`)
+      return conversation
+    }
     const file = join(this.folder(), id)
     const stat = MAIN.test(id) ? await lstat(file).catch(() => null) : null
     const read = stat?.isFile() ? await readConversation({ id, file, size: stat.size, changed: stat.mtimeMs }, this.limits.bytes) : null
@@ -193,7 +204,7 @@ export class History {
     const current = this.current()
     const earlier = Math.max(0, read.messages.length - this.limits.messages)
     const { named, words, ...conversation } = read
-    return { id, ...conversation, title: this.titled(id, read), messages: read.messages.slice(earlier), earlier, current: !!current && resolve(current) === file }
+    return { source: 'main', id, ...conversation, title: this.titled(id, read), messages: read.messages.slice(earlier), earlier, current: !!current && resolve(current) === file }
   }
 
   async image(id: string, messageId: string, ordinal: number): Promise<StoredImage | null> {

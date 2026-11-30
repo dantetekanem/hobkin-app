@@ -554,7 +554,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
     log: (line, error) => log(`${line}${error ? ` ${error instanceof Error ? error.message : String(error)}` : ''}`),
   })
-  const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles)
+  const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles, () => owner.app?.runtime.state())
   const sync = new StateSync(facts())
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
