@@ -28,7 +28,7 @@ export class ReviewedWindow {
     response.setHeader('x-content-type-options', 'nosniff')
     if (request.headers.host !== address) { response.writeHead(403).end(); return }
     if (request.method === 'GET') {
-      response.setHeader('content-security-policy', `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors tauri://localhost http://127.0.0.1:5187; script-src 'sha256-${this.scriptHash}'; style-src 'unsafe-inline'; connect-src ${endpoint}`)
+      response.setHeader('content-security-policy', `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors tauri://localhost http://127.0.0.1:5187; script-src 'sha256-${this.scriptHash}'; style-src 'unsafe-inline'; font-src data:; connect-src ${endpoint}`)
       response.setHeader('permissions-policy', 'microphone=(), camera=(), geolocation=()')
       response.writeHead(200, {'content-type':'text/html; charset=utf-8'}).end(this.html)
       return

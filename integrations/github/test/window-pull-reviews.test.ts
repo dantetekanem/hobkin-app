@@ -80,12 +80,12 @@ test('review requested, your pull requests, and the others reviewed by AI, each 
 })
 
 test('a pull request on another code host is never on the GitHub page, though its review is in the list: only github.com ones are', (t) => {
-  learnCodeHosts([{ name: 'delta', web: 'https://delta.example.invalid' }])
+  learnCodeHosts([{ name: 'other-host', web: 'https://other-host.example.invalid' }])
   t.after(() => learnCodeHosts([]))
   const rows = rowsOf({
     reviews: [
-      review('pr:delta:acme/web/7', { updatedAt: ago(1) }),
-      review('change:web:a1', { kind: 'change', project: 'web', pr: 'https://delta.example.invalid/acme/web/pull/8', updatedAt: ago(2) }),
+      review('pr:other-host:acme/web/7', { updatedAt: ago(1) }),
+      review('change:web:a1', { kind: 'change', project: 'web', pr: 'https://other-host.example.invalid/acme/web/pull/8', updatedAt: ago(2) }),
       review('pr:acme/web/9', { updatedAt: ago(3) }),
     ],
   })

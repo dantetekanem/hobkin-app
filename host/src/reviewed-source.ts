@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { isBuiltin, registerHooks } from 'node:module'
@@ -67,6 +68,21 @@ function resolveFromCopy(copy: string) {
 }
 
 export interface ReviewedFolder { drops: string; screens: boolean; close(): void }
+
+/** An owner preference, not a project file. No app command can write it or approve new bytes. */
+function macReviewedIntegrations(): string | undefined {
+  try {
+    return execFileSync('/usr/bin/defaults', ['read', 'dev.hobkin.client', 'ReviewedIntegrations'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1000, maxBuffer: 256 * 1024,
+    }).trim()
+  } catch {
+    return undefined
+  }
+}
+
+export function reviewedAtLaunch(realMacDesktop: boolean, supplied: string | undefined, saved = macReviewedIntegrations): string | undefined {
+  return supplied ?? (realMacDesktop ? saved() : undefined)
+}
 
 /** The setting is supplied by the owner at launch, not read from a project or written by an agent command. */
 export function reviewedFolders(setting: string, reserved: Set<string>, log: (line: string) => void): ReviewedFolder[] {

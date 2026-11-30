@@ -268,7 +268,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const other = runningHost(root)
   if (other) throw Error(`A host is already serving ${root} (process ${other.pid}).`)
   // The app keeps this host when it starts another once this one ends, so this one can restart onto newer code.
-  const kept = options.dev === true && keptByApp(parentCommand())
+  const desktop = (dev || (live && real)) && keptByApp(parentCommand())
+  const kept = dev && desktop
   // A copy run from git hears of a new version on GitHub (077-new-version).
   const versions = new NewVersion({ repo: REPO, looks: live })
 
@@ -504,6 +505,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       onChange: (listener) => reviews.subscribe(listener),
     },
     integrations: options.integrationFolder,
+    realMacDesktop: desktop && real && live && process.platform === 'darwin',
     live,
     ...(options.reviewGh ? { gh: options.reviewGh } : {}),
     integrationOptions: options.integrationOptions,

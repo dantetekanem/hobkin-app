@@ -13,6 +13,31 @@ import { partScreen } from '../../ui/src/integration/screens.ts'
 import { hostStore } from '../../ui/src/lib/host/client.ts'
 import { applyHostMessage } from '../../ui/src/lib/host/state.ts'
 
+test('a reviewed screen inherits appearance without receiving private theme photos or window state', async () => {
+  const { readScreenAppearance, applyScreenAppearance } = await import('../../shared/integration/screen-appearance.ts')
+  const { document } = installPage()
+  const source = document.createElement('div') as unknown as HTMLElement
+  const target = document.createElement('div') as unknown as HTMLElement
+  source.classList.add('dark')
+  source.setAttribute('data-type', 'inter')
+  source.setAttribute('data-font-size', 'large')
+  source.setAttribute('data-palette', 'custom')
+  source.style.setProperty('--hb-custom-accent', '#ffbb00')
+  source.style.setProperty('--hb-bg-image', 'url(private-photo)')
+  const appearance = readScreenAppearance(source)
+  assert.ok(!JSON.stringify(appearance).includes('private-photo'))
+  applyScreenAppearance(target, appearance)
+  assert.ok(target.classList.contains('dark'))
+  assert.equal(target.getAttribute('data-type'), 'inter')
+  assert.equal(target.getAttribute('data-font-size'), 'large')
+  assert.equal(target.style.getPropertyValue('--hb-custom-accent'), '#ffbb00')
+  source.removeAttribute('data-palette')
+  source.style.removeProperty('--hb-custom-accent')
+  applyScreenAppearance(target, readScreenAppearance(source))
+  assert.equal(target.getAttribute('data-palette'), null)
+  assert.equal(target.style.getPropertyValue('--hb-custom-accent'), '')
+})
+
 test('a reviewed React screen is discovered, renders its own command result, and needs fresh review after an edit', async t => {
   const folder = join(temporaryDirectory(t), 'paper')
   mkdirSync(folder)
@@ -39,6 +64,7 @@ test('a reviewed React screen is discovered, renders its own command result, and
   const response = await fetch(url)
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-security-policy')!, /default-src 'none'/)
+  assert.match(response.headers.get('content-security-policy')!, /(?:^|; )font-src data:(?:;|$)/, 'a reviewed bundle may embed the desktop fonts but not load a font from the network')
   const script = (await response.text()).match(/<script>([\s\S]+)<\/script>/)![1]!
   // Execute only this test's compiled component, using ReactDOM and the project's in-memory DOM. No browser or live home.
   const page = installPage()

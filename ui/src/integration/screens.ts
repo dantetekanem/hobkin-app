@@ -1,5 +1,6 @@
 import { Puzzle, type LucideIcon } from 'lucide-react'
-import { createElement, type ComponentType } from 'react'
+import { createElement, useEffect, useRef, type ComponentType } from 'react'
+import { appearanceAttributes, readScreenAppearance } from '#shared/integration/screen-appearance.ts'
 import { hostStore } from '../lib/host/client.ts'
 import type { ReviewedScreen } from '#shared/protocol/messages.ts'
 import { windowParts } from './registry.ts'
@@ -14,6 +15,21 @@ export interface PartScreen {
   keywords: readonly string[]
   icon: LucideIcon
   component: ComponentType
+}
+
+function ReviewedFrame({ screen }: { screen: ReviewedScreen }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  // An opaque sandbox needs '*'. Send only display values, to this iframe; never listen for guest commands here.
+  const showAppearance = () => frame.current?.contentWindow?.postMessage(readScreenAppearance(document.documentElement), '*')
+  useEffect(() => {
+    const observer = new MutationObserver(showAppearance)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: appearanceAttributes })
+    return () => observer.disconnect()
+  }, [])
+  return createElement('iframe', {
+    ref: frame, onLoad: showAppearance, title: screen.label, src: screen.url, sandbox: 'allow-scripts',
+    referrerPolicy: 'no-referrer', className: 'block h-full w-full border-0 pt-(--page-top)',
+  })
 }
 
 let held: { parts: ReturnType<typeof windowParts>; reviewed?: readonly ReviewedScreen[]; screens: readonly PartScreen[] } | null = null
@@ -31,10 +47,7 @@ export function partScreens(): readonly PartScreen[] {
   )
   for (const screen of reviewed ?? []) {
     if (!/^http:\/\/127\.0\.0\.1:\d+\/reviewed-window\/[a-f0-9]{64}#/.test(screen.url) || screens.some(other => other.id === screen.id)) continue
-    screens.push({ ...screen, icon: Puzzle, component: () => createElement('iframe', {
-      title: screen.label, src: screen.url, sandbox: 'allow-scripts', referrerPolicy: 'no-referrer',
-      className: 'h-full w-full border-0 pt-24',
-    }) })
+    screens.push({ ...screen, icon: Puzzle, component: () => createElement(ReviewedFrame, { screen }) })
   }
   held = { parts, reviewed, screens }
   return screens

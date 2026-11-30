@@ -11,7 +11,7 @@ import { REPOSITORY_ROOT } from './home.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CommandOutcome } from './commands.ts'
 import { ReviewedWindow } from './reviewed-window.ts'
-import { reviewedFolders, type ReviewedFolder } from './reviewed-source.ts'
+import { reviewedAtLaunch, reviewedFolders, type ReviewedFolder } from './reviewed-source.ts'
 import type { GhCall } from './review/gh.ts'
 import type { WorkApp } from './work.ts'
 
@@ -43,6 +43,7 @@ export interface KnownPulls {
 export interface IntegrationHostOptions {
   /** A folder holding one folder per integration, or the modules themselves. The repository's own folder when not given. */
   integrations?: string | readonly IntegrationModule[]
+  realMacDesktop?: boolean
   live: boolean
   gh?: GhCall
   reviews?: HostContext['reviews']
@@ -196,7 +197,7 @@ export class IntegrationHost {
     const given = options.integrations ?? INTEGRATIONS_FOLDER
     const modules = typeof given === 'string' ? await modulesIn(given, log) : [...given].sort((left, right) => left.folder.localeCompare(right.folder))
     // Only the normal desktop loader consults the owner's launch setting. Injected test folders stay isolated.
-    const setting = options.integrations === undefined && process.env.HOBKIN_REVIEWED_INTEGRATIONS
+    const setting = options.integrations === undefined && reviewedAtLaunch(options.realMacDesktop === true, process.env.HOBKIN_REVIEWED_INTEGRATIONS)
     const reviewed = setting ? reviewedFolders(setting, new Set(existsSync(INTEGRATIONS_FOLDER) ? readdirSync(INTEGRATIONS_FOLDER) : []), log) : []
     for (const folder of reviewed) modules.push(...await modulesIn(folder.drops, log, folder))
     const running: Running[] = []

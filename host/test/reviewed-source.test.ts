@@ -11,6 +11,22 @@ import { afterTest, Client, hostFor } from './support.ts'
 const script = fileURLToPath(new URL('../../scripts/integration-source.ts', import.meta.url))
 const setting = 'HOBKIN_REVIEWED_INTEGRATIONS'
 
+test('only the real Mac desktop uses its saved approvals, and an explicit launch list wins', async () => {
+  const { reviewedAtLaunch } = await import('../src/reviewed-source.ts')
+  const approval = JSON.stringify([{ folder: '/approved', sha256: 'a'.repeat(64), screens: true }])
+  let reads = 0
+  const saved = () => {
+    reads++
+    return approval
+  }
+  assert.equal(reviewedAtLaunch(false, undefined, saved), undefined)
+  assert.equal(reviewedAtLaunch(true, '[]', saved), '[]')
+  assert.equal(reviewedAtLaunch(true, '', saved), '')
+  assert.equal(reads, 0)
+  assert.equal(reviewedAtLaunch(true, undefined, saved), approval)
+  assert.equal(reads, 1)
+})
+
 function example(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'integration-check-'))
   const previous = process.env[setting]
