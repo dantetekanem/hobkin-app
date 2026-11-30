@@ -81,12 +81,24 @@ Before Discuss, only the last row had a way to chat ("Reply in chat", while work
 
 ## Proof
 
+Formal checkpoint for A2 (local read projection): `_specs/tla/reports/ReportRead.tla` and `_specs/tla/reports/ReportRead.cfg`. `Open` and `Absent` map to `openReport`; `InitTyped`, `StepTyped` and `StepMonotone` cover membership and preservation of previously read reports. Assumes a fixed snapshot of two distinct report identities, initially unread. `ui/test/report-read-conformance.test.ts` enumerates every bounded pre-state and input, including an incompatible clearing transition. Host persistence (002-host), other report operations, and rendered unread marks remain separate proof obligations; this checkpoint does not establish a shared invariant.
+
+Formal checkpoint for A1, shared host inventory boundary with `_specs/002-host/spec.md`: `_specs/tla/reports/ReportVisibility.tla` and `_specs/tla/reports/ReportVisibility.cfg`. `Publish` and `Display` model the host and UI filtering independently; `InitJoint`, `StepJoint` and `StableProjection` establish exclusion of nothing-new reports and idempotent composition. Assumes valid distinct rows with fixed classification; does not model timing, reconnect, ordering, the title filter, or rendering. `host/test/report-visibility-conformance.test.ts` compares both filter entry points on every bounded inventory; the existing UI host test checks the real store projection.
+
+Formal checkpoint for A1 narrowing: `_specs/tla/reports/ReportFilters.tla` and `_specs/tla/reports/ReportFilters.cfg`. `ChooseKind`, `ChooseTitle` and `StepExact` preserve the intersection of both filters. Assumes two valid reports, one per kind, with title matching abstracted to a subset. `ui/test/report-filters-conformance.test.ts` covers all twelve combinations and checks newest-first order with distinct times; visual metadata and arbitrary string classification remain outside the model.
+
 - A1. `ui/test/reports.test.ts` › "filters by kind and title"
+Formal checkpoint for A2 reader lifetime: `_specs/tla/reports/ReportDwell.tla` and `_specs/tla/reports/ReportDwell.cfg`. `Disconnect`, `Reconnect`, `ChangeHome`, `Deselect`, `Unmount` and `Elapsed` model a single reader's timer; `StepSafe` and `EmissionSafe` establish that a new read emission requires its own active connected reader and selection. Assumes a full dwell event, successful command, and no return to a departed home or selection within the same watcher. `ui/test/reports-host.test.ts` exercises simulated timer and link events, including premature emission rejection. Host acceptance and durable persistence (002-host) are separate obligations; no native timing is established.
+
+Formal checkpoint for A2 and the read-state boundary with `_specs/069-report-catch-up/spec.md`: `_specs/tla/reports/ReportReadProjection.tla` and `_specs/tla/reports/ReportReadProjection.cfg`. `Read`, `Glance`, `CatchUp`, `Refresh` and `Open` model the durable and local projections. `PreserveRead`, `PreserveMark` and `RefreshClears` forbid downgrades and require the published durable state to clear the unread mark. Assumes a single retained report in the same home, successful persistence, no log truncation and an eventual snapshot. `packages/hobkin/test/report-read-projection-conformance.test.mjs` compares persisted classifications and the screen's read predicate, including the incompatible downgrade. Local refresh is covered by the existing UI host test; actual filesystem failures and native timing remain separate.
+
 - A2. `host/test/reports.test.ts` › "opening a report records the read"
 - A3. `host/test/reports.test.ts` › "a reply carries its report"
 - A4. `host/test/actions.test.ts` › "lists waiting items and counts them"
 - A5. `host/test/actions.test.ts` › "an answer resolves the item", the failed selection fixtures, and the successful Chat control; runtime `test/cli-action-dismissal.test.mjs` › failed Chat delivery, generated cards, double selection and interrupted receipt/reopen. Check: click a disposable failing card in the desktop and reload.
 - A6. `host/test/actions.test.ts` › "a timed-out question is listed"
+Formal checkpoint for the local A7 undo boundary: `_specs/tla/reports/ReportUndo.tla` and `_specs/tla/reports/ReportUndo.cfg`. `Remove`, `Undo`, `Expire`, `StepPartition` and `StepPermanent` preserve the exclusive listed/pending/settled partition and prevent restoring a settled report. Assumes a fixed inventory, no host refresh, and an abstract expiry event; an empty settled inbox is terminal. `ui/test/report-undo-conformance.test.ts` walks bounded real inbox traces. Host deletion and durable persistence are not established by this model.
+
 - A7. `host/test/reports.test.ts` › "delete uses hobkin's deleted list"
 - A8. check: open Action items on a home with nothing waiting.
 - A9. check: open Action Items, with samples and with hobkin, and Reports. Each item's card, each open card and the report reader show Discuss.
