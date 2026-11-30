@@ -42,6 +42,8 @@ External calendars, birthday lookup, purchasing or contacting anyone, movable ho
 - A4. `packages/hobkin/test/cli-annual.test.mjs` › hold release admits still-useful catch-up once and skips expired occasions.
 - A5. `host/test/routines.test.ts` › annual occasions save through the host, preserve distinct calendar slots and reject stale drafts. `ui/test/routines-timeline.test.ts` checks same-time labels and far forecasts. Manual check remaining: open the detail on a fictional routine, add and remove a row, save and reopen it; verify Cancel discards a draft.
 
+A5 partial model: `_specs/tla/routines/AnnualCalendarIdentity.tla` and `.cfg` check distinct calendar keys for two IDs, two labels and two years. The timeline test above checks the displayed projection; this model does not cover delivery, date arithmetic, persistence or the native detail editor.
+
 ## Steps
 - [x] S1 (A1). Extend native routine format and validation.
 - [x] S2 (A2, A3, A4). Resolve annual occurrences, admit by event identity and pass occasion context.
