@@ -327,4 +327,28 @@ BY DEF Deadline, Choose, Matches
 \* words: The stale-callback guard holds throughout every modeled history.
 THEOREM StaleCallbacksHistory == Spec => StaleCallbacksIgnored
 BY StaleCallbacksStep, PTL DEF Spec, StaleCallbacksIgnored
+
+\* words: The model starts without a requested effect.
+THEOREM LocalEffectsInit == Init => LocalEffectsOnly
+BY DEF Init, LocalEffectsOnly
+
+\* words: The modeled effect field can never become a send or start-work request.
+THEOREM LocalEffectsStep == LocalEffectsOnly /\ [Next]_vars => LocalEffectsOnly'
+BY DEF Next, Observe, Attention, SwitchHome, Context, IndependentUse, Deadline, Choose,
+       Catalog, LocalEffectsOnly, vars
+
+\* words: Effect restrictions hold throughout modeled histories, not just at initialization.
+THEOREM LocalEffectsHistory == Spec => []LocalEffectsOnly
+BY LocalEffectsInit, LocalEffectsStep, PTL DEF Spec
+
+\* words: A new nonempty effect requires the currently displayed card's choice.
+THEOREM OnlyChosenEffectStep ==
+  [Next]_vars /\ effect' # effect /\ effect' # None =>
+    IF card = None THEN FALSE ELSE Choose(card.token) /\ effect' = Catalog(card.lesson)
+BY DEF Next, Observe, Attention, SwitchHome, Context, IndependentUse, Deadline, Choose,
+       Matches, vars
+
+\* words: The model's effect restriction follows on every step of its history.
+THEOREM OnlyChosenEffectHistory == Spec => OnlyChosenEffect
+BY OnlyChosenEffectStep, PTL DEF Spec, OnlyChosenEffect
 ====
