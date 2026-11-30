@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TipSession } from '../src/features/discovery/session.ts'
+import { observeTips } from '../src/features/discovery/observe.ts'
 
 const drawing = { lesson: 'redraw' as const, key: 'revision-one', subject: 'drawing-one' }
+
+test('routine completion and unrecognized dream nominations cannot introduce a lesson', () => {
+  const routine = { scheduleId: 'email-follow-up', outcome: 'completed', body: 'Discovery: world' }
+  const unknownDream = { scheduleId: 'dream', outcome: 'completed', body: 'Discovery: routine' }
+
+  assert.deepEqual(observeTips({ screen: 'routines', reports: [routine, unknownDream] }), [])
+
+  const knownDrawing = { screen: 'canvas', canvas: { open: true, kind: 'drawing' as const, revision: 1, url: null, title: null } }
+  assert.deepEqual(observeTips({ ...knownDrawing, reports: [routine, unknownDream] }), observeTips(knownDrawing))
+})
 
 test('a quiet observation is spent when its prerequisite disappears', () => {
   const session = new TipSession([], [])
