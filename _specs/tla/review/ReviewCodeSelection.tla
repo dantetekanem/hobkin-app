@@ -1,8 +1,9 @@
 ---- MODULE ReviewCodeSelection ----
 \* models: ui/src/features/review/state/session.ts, ui/src/features/review/code/CodePanel.tsx
-EXTENDS TLC
+EXTENDS TLC, TLAPS
 VARIABLES code, selection
 vars == <<code, selection>>
+\* words: Two distinct graph code targets represent the bounded sample.
 Files == {"A", "B"}
 \* words: The panel starts closed with no selected lines.
 Init == code = "closed" /\ selection = "none"
@@ -21,4 +22,11 @@ Next == Navigate \/ Pick \/ Close
 VisibleSelection == selection = "none" \/ selection = code
 \* words: The small panel model starts closed and follows these transitions.
 Spec == Init /\ [][Next]_vars
+\* words: Opening or closing the panel never leaves a selection from another target.
+THEOREM InitialSelection == Init => VisibleSelection
+BY DEF Init, VisibleSelection
+
+\* words: Navigation, selection, closing and stuttering preserve selection ownership.
+THEOREM PreserveSelection == VisibleSelection /\ [Next]_vars => VisibleSelection'
+BY DEF VisibleSelection, Next, Navigate, Pick, Close, vars
 ====

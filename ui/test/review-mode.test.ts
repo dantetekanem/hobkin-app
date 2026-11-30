@@ -72,6 +72,19 @@ test('in Free Roam nothing leads: every arrow walks the nodes, a node of a step 
   assert.deepEqual(session.getState().editor?.target, { kind: 'node', node: told[0] }, 'a comment is about the node in focus')
 })
 
+test('the saved panel share survives a fresh review memory store', () => {
+  const storage = memoryStorage()
+  const memory = createReviewMemory(storage)
+  assert.equal(memory.getState().panelShare, null)
+
+  // The panel supplies the already-clamped share to the memory store.
+  for (const share of [0.2, 0.45, 0.7]) {
+    memory.getState().setPanelShare(share)
+    const restored = createReviewMemory(storage)
+    assert.equal(restored.getState().panelShare, share)
+  }
+})
+
 test('the mode chosen last is remembered: the next review and the same one after a reload open in it, and an older saved state opens in Story', () => {
   const storage = memoryStorage()
   createSession(sample, createReviewMemory(storage)).getState().setMode('roam')

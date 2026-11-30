@@ -62,6 +62,46 @@ Double-clicking a node shows its code. A panel rises from the bottom to 30% of t
 - A10. `ui/test/diff-rows.test.ts` › "handles added, deleted, renamed and binary files"
 - A11. check: reduced motion on, open and close the panel.
 
+### Formal panel selection model
+
+`_specs/tla/review/ReviewCodeSelection.tla` and `_specs/tla/review/ReviewCodeSelection.cfg` model the graph panel's selection ownership. `Navigate` abstracts opening and following a different code target (session.ts `openCode` and `apply`); `Pick` abstracts UI selection of a line on that target (`selectLines`); `Close` abstracts closing (`closeCode`). `InitialSelection` and `PreserveSelection` establish that selection is empty or belongs to the displayed target, including on close (A7, part of A1). The two abstract targets stand for distinct graph nodes, not every tab or file. The UI must supply a selection for the displayed target; the store setter alone does not enforce this assumption. The model assumes a fresh session and does not cover restore, tab changes or arbitrary setter calls.
+
+The story movement boundary with [007-review-story](../007-review-story/spec.md) (A3) is represented only by a change of target; joint preservation of story focus, camera and panel state remains unproved. `ui/test/review-camera.test.ts` checks framing with panel coverage, but its case "a focus spread too far to read keeps its card, its node and the nearest of the rest" explicitly allows a distant focus node outside the viewport. Thus an unconditional all-focus-visible joint invariant would not describe current behavior; the reading-size constraint must be resolved before proving it. `ui/test/review-code-toggle.test.ts` › "graph code selection follows ReviewCodeSelection traces" compares the real store's open, pick, move, pick and close states against the model's allowed trace and rejects a deliberately stale selection on the move. A2, A3–A6 and A8–A11 are outside this selection model; rendering, timing, grammar requests, bundle size, persistence and reduced motion require separate evidence. The existing manual checks remain necessary.
+
+### Formal diff expansion model (A4)
+
+`_specs/tla/review/ReviewDiffGap.tla` and `_specs/tla/review/ReviewDiffGap.cfg` model the remaining hidden rows of a single complete-file middle gap. `Expand` and `Whole` map to `expandGap` and `showWholeFile`; the projection is the visible gap count from `unifiedRows` (`gapsOf` and `shown`). `InitialBounds` and `RevealSafety` prove that revealing a gap never increases its hidden count and never exceeds its original size. The sample starts with 53 hidden rows after the initial three lines of context; it assumes one fixed complete diff, a visible middle gap, no target change and no partial patch. Both directions have the same count effect; row identity and the initial three-line placement are checked separately by `ui/test/diff-rows.test.ts`. The test "the middle gap follows ReviewDiffGap reveal traces" compares the real count trace with the model and checks the whole-file transition. This local projection does not change story or camera state.
+
+### Formal panel share model (A8)
+
+`_specs/tla/review/ReviewPanelShare.tla` and `_specs/tla/review/ReviewPanelShare.cfg` model the default, clamped resize and restoration of the saved share in integer percentage units. `Resize` corresponds to `CodePanel.tsx`'s `resize` calling `clampShare` and `setPanelShare`; `Restore` corresponds to `memory.ts`'s persisted-state merge and `ReviewScreen.tsx`'s default share. `InitialShare` and `PreserveShare` prove the bounds and saved-share agreement for finite inputs in the sample. The model assumes a fresh store, a successful synchronous write and no arbitrary writes bypassing the resize handler. The check "the saved panel share survives a fresh review memory store" in `ui/test/review-mode.test.ts` exercises the storage half with already-clamped inputs. It does not exercise the mounted resize handler, real disk persistence or the camera's re-framing during drag; those still need native evidence. The story-camera boundary remains as described above.
+
+### Formal grammar request cache (A6)
+
+`_specs/tla/review/ReviewGrammarCache.tla` and `_specs/tla/review/ReviewGrammarCache.cfg` model the promise cache in `languages.ts` (`loadGrammar`). `First`, `Repeat` and `Unknown` represent first requests, repeated requests and requests for null or ordinary unsupported language names. `InitialCache` and `PreserveCache` show that only requested supported keys are recorded and these keys are retained. The model abstracts two supported languages and the request cache, not asynchronous worker delivery, promise failure, inherited object property names, grammar-internal dependencies or actual network traffic. The focused highlighting tests check promise identity, distinct requests, unknown-language fallback and the loaded-language list. A5's existing token test checks both theme colors in one pass; mounted theme switching, network and bundle size remain empirical checks. This cache belongs to the code display and does not change story state.
+
+### Formal highlight delivery (A9)
+
+`_specs/tla/review/ReviewHighlightChunks.tla` and `_specs/tla/review/ReviewHighlightChunks.cfg` model the contiguous prefix delivered by `highlightWith` in `highlight-core.ts`. `NextChunk` corresponds to the generator's loop and `Plain` to its no-grammar branch. `InitialPrefix` and `PreservePrefix` prove bounds and monotonic delivery for a five-line file with two-line chunks. Assume a successfully completed request, positive chunk size, and that the tokenizer returns one output line per source line. The check "highlight delivery follows ReviewHighlightChunks prefix traces" compares both paths against real output offsets and lengths. It does not prove virtual-list behavior or performance.
+
+### Coverage map
+
+| Criterion | Logical evidence | Separate empirical evidence still needed |
+| --- | --- | --- |
+| A1 | `ReviewCodeSelection.Navigate`, `PreserveSelection`; Enter test | Double-click, spring timing and camera containment |
+| A2 | Conversation is outside the panel's modeled state | Mounted conversation interaction |
+| A3 | Pure diff-row test: line numbers, markers and changed words; no transition | Rendered tint and emphasis |
+| A4 | `ReviewDiffGap.Expand`, `Whole`, `RevealSafety`; context and trace tests | Mounted controls |
+| A5 | Pure token test: both theme colors from one pass; no transition modeled | Mounted theme switch without a request |
+| A6 | `ReviewGrammarCache.First`, `Repeat`, `Unknown`, `PreserveCache` | Network and gzipped bundle size |
+| A7 | `ReviewCodeSelection.Close`, `PreserveSelection`; Escape test | Restored camera framing |
+| A8 | `ReviewPanelShare.Resize`, `Restore`, `PreserveShare` | Drag, camera movement and actual restart |
+| A9 | `ReviewHighlightChunks.NextChunk`, `Plain`, `PreservePrefix` | First paint and frame rate |
+| A10 | Pure diff-row classification test; no transition | Rendered added/deleted/renamed/binary states |
+| A11 | No transition modeled | Reduced-motion fade and absence of travel |
+
+No model proves the rendering requirements. The passive tests establish logical output and bounded history only; the joint camera invariant remains unresolved.
+
 ## Steps
 
 - [ ] S1 (A5, A6). The highlighter: core build, JavaScript engine, lazy grammars, both themes as variables, in a worker.

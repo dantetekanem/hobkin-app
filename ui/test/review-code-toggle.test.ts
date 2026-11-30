@@ -47,6 +47,52 @@ test('navigation to another code file drops selected lines before starting a not
   assert.equal(session.getState().selection, null)
 })
 
+test('graph code selection follows ReviewCodeSelection traces', () => {
+  const session = createSession(sample, createReviewMemory(memoryStorage()))
+  const targets = new Map<string, string>()
+  function observe() {
+    const state = session.getState()
+    if (state.code && !targets.has(state.code)) {
+      targets.set(state.code, targets.size === 0 ? 'A' : 'B')
+    }
+    const code = state.code ? targets.get(state.code)! : 'closed'
+    const file = state.code ? state.nodeOf.get(state.code)?.anchors[0]?.fileId : undefined
+    const selection = state.selection == null ? 'none' : state.selection.fileId === file ? code : 'foreign'
+    return { code, selection }
+  }
+  const trace = [observe()]
+  const pick = () => {
+    const state = session.getState()
+    const anchor = state.nodeOf.get(state.code!)!.anchors[0]!
+    state.selectLines({ kind: 'lines', fileId: anchor.fileId, side: anchor.side, startLine: anchor.startLine, endLine: anchor.startLine, hash: 'h' })
+  }
+  session.getState().goTo(3)
+  press(session, 'Enter')
+  trace.push(observe())
+  pick()
+  trace.push(observe())
+  session.getState().goTo(5)
+  trace.push(observe())
+  pick()
+  trace.push(observe())
+  session.getState().closeCode()
+  trace.push(observe())
+
+  const allowed = [
+    { code: 'closed', selection: 'none' }, // Init
+    { code: 'A', selection: 'none' },     // Navigate
+    { code: 'A', selection: 'A' },        // Pick
+    { code: 'B', selection: 'none' },     // Navigate
+    { code: 'B', selection: 'B' },        // Pick
+    { code: 'closed', selection: 'none' }, // Close
+  ]
+  assert.equal(targets.size, 2)
+  const compare = (observed: typeof trace) => assert.deepEqual(observed, allowed)
+  compare(trace)
+  const stale = trace.map((state, index) => index === 3 ? { ...state, selection: 'A' } : state)
+  assert.throws(() => compare(stale), { code: 'ERR_ASSERTION' })
+})
+
 test('a move while the code is open keeps the reviewer where they went once Enter closes it, and Escape still closes it as before', () => {
   const session = createSession(sample, createReviewMemory(memoryStorage()))
   session.getState().goTo(3)
