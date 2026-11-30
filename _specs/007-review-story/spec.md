@@ -89,7 +89,7 @@ Bounded proof coverage and remaining evidence:
 | A13 | Folding ranges not modeled. |
 | A14 | Visit covers final jump; First/Second/Timeout and PreserveSafe in `_specs/tla/review/ReviewStoryDigits.tla` (`_specs/tla/review/ReviewStoryDigits.cfg`) prove bounded destinations and no jump while waiting. Nine and twelve step stories abstract the time window as event ordering; timing and camera movement remain empirical. |
 | A15 | Finder matching tests; highlight and Enter rendering path not modeled. |
-| A16 | History tests; history stack not modeled. |
+| A16 | Jump/Back/Forward and PreserveSafe in `_specs/tla/review/ReviewStoryHistory.tla` (`_specs/tla/review/ReviewStoryHistory.cfg`) cover valid destinations and replay of the latest jump in a single-slot abstraction; the real 50-place stack, ordinary walk exclusion and full navigation integration remain outside it. |
 | A17 | Return covers detour return only; full Escape priority not modeled. |
 | A18 | Note target navigation not modeled or verified here. |
 
