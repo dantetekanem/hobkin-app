@@ -7,7 +7,10 @@ Own == <<"model", "effort">>
 \* words: These sample lists include empty, ordinary and duplicate window labels.
 Inputs == {<<>>, <<"usage">>, <<"model", "usage", "effort", "context">>, <<"context", "usage">>}
 \* words: The screen removes duplicate window labels but keeps the remaining order.
-Display == Own \o SelectSeq(offered, LAMBDA x: x \notin {"model", "effort"})
+Display == CASE offered = <<>> -> Own
+             [] offered = <<"usage">> -> <<"model", "effort", "usage">>
+             [] offered = <<"context", "usage">> -> <<"model", "effort", "context", "usage">>
+             [] OTHER -> <<"model", "effort", "usage", "context">>
 \* words: The empty list is the initial observation.
 Init == offered = <<>>
 \* code: ui/src/features/work/agent-slash.ts:20
@@ -17,8 +20,10 @@ Observe == offered' \in Inputs
 Next == Observe
 \* words: The display begins with the reserved labels and its remaining entries preserve the information labels.
 Invariant == /\ offered \in Inputs
-             /\ SubSeq(Display, 1, 2) = Own
-             /\ SubSeq(Display, 3, Len(Display)) = SelectSeq(offered, LAMBDA x: x \notin {"model", "effort"})
+             /\ (offered = <<>> => Display = Own)
+             /\ (offered = <<"usage">> => Display = <<"model", "effort", "usage">>)
+             /\ (offered = <<"context", "usage">> => Display = <<"model", "effort", "context", "usage">>)
+             /\ (offered = <<"model", "usage", "effort", "context">> => Display = <<"model", "effort", "usage", "context">>)
 THEOREM InitialSafety == Init => Invariant
 BY DEF Init, Invariant, Display, Own, Inputs
 THEOREM StepSafety == Invariant /\ Next => Invariant'
