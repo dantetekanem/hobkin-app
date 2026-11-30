@@ -297,9 +297,9 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
       )}
     </span>
   )
-  // On Claude Code the crab pal stands still beside the face, drawn up close. A row on Pi keeps its layout.
+  // Overlap the face by 12px after accounting for each layout's gap.
   const pal = agent.onClaudeCode ? (
-    <PalCrab className={faceBeside ? undefined : '-ml-2'} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
+    <PalCrab className={cn('z-10', faceBeside ? '-ml-3.5' : '-ml-5')} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
   ) : null
   return (
     <motion.div
@@ -334,17 +334,15 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
       // The question mark on the face is the only sign that an agent waits. The row itself stays as any other.
       className="group/agent absolute inset-x-0 flex cursor-default items-center"
     >
-      {/* Its face stands under hobkin's own, in the face's column, and its words in a box with the input's own edges. */}
       {faceBeside ? (
-        <span className="flex shrink-0 items-center gap-0.5 pl-px" style={FACE_CELL}>
+        <span className="flex shrink-0 items-center gap-0.5 pl-px">
           {faceCell}
           {pal}
         </span>
       ) : null}
       <span
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-2.5 rounded-[24px] py-1.5 transition-colors duration-[160ms] ease-[ease]',
-          faceBeside ? BOX_INSET : 'pr-[7px] pl-2',
+          'flex min-w-0 flex-1 items-center gap-2 rounded-[24px] py-1.5 pr-[7px] pl-2 transition-colors duration-[160ms] ease-[ease]',
           selected ? 'bg-surface-2' : 'group-hover/agent:bg-tone-1',
         )}
       >
