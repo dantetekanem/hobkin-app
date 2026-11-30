@@ -100,6 +100,26 @@ test('shows three lines of context and expands by twenty', () => {
   assert.equal(gaps(unifiedRows(close, startView(close))).length, 2)
 })
 
+test('the middle gap follows ReviewDiffGap reveal traces', () => {
+  const diff = diffOf(numbered(100), numbered(100, { 10: 'changed 10', 70: 'changed 70' }))
+  let view = startView(diff)
+  const gap = gaps(unifiedRows(diff, view))[1]!
+  const hidden = () => gaps(unifiedRows(diff, view)).find((item) => item.id === gap.id)?.hidden ?? 0
+  const trace = [hidden()]
+  view = expandGap(view, gap.id, 'below')
+  trace.push(hidden())
+  view = expandGap(view, gap.id, 'above')
+  trace.push(hidden())
+  const beforeWhole = view
+  view = expandGap(view, gap.id, 'below')
+  trace.push(hidden())
+  assert.deepEqual(trace, [53, 33, 13, 0])
+
+  view = showWholeFile(beforeWhole)
+  assert.equal(hidden(), 0)
+  assert.equal(gaps(unifiedRows(diff, view)).length, 0)
+})
+
 test('lines a node points at are shown with their surroundings, changed or not', () => {
   // An unchanged file, as for a context node: nothing changed, so only what is pointed at shows.
   const text = numbered(60)
