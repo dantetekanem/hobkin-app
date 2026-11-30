@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import { skillsOf } from '../src/features/agent-activity/skills.ts'
+import { skillsCount, skillsOf } from '../src/features/agent-activity/skills.ts'
 import { stepsOf, type Step } from '../src/features/agent-activity/steps.ts'
 
 // Entries as hobkin keeps them (src/cli/job-activity.mjs): the arguments as indented JSON, the result's text only. A run on
@@ -87,6 +87,21 @@ test('only a file named SKILL.md is a skill, named by its folder', () => {
   ] satisfies ActivityEntry[]
 
   assert.deepEqual(skillsOf(entries), ['ticket-writer'])
+})
+
+test('display projection follows the bounded first-seen name traces', () => {
+  const observations = [loadSkill('a', 'a'), loadSkill('b', 'b'), bash('ignored', 'ls')]
+  const expected = (names: readonly string[], index: number) => {
+    const name = ['a', 'b'][index]
+    return name && !names.includes(name) ? [...names, name] : names
+  }
+  function check(entries: ActivityEntry[], names: readonly string[], depth: number) {
+    assert.deepEqual(skillsOf(entries), names)
+    if (names.length) assert.equal(skillsCount(names.length), names.length === 1 ? '1 loaded skill' : '2 loaded skills')
+    if (depth) observations.forEach((entry, index) => check([...entries, entry], expected(names, index), depth - 1))
+  }
+  check([], [], 3)
+  assert.throws(() => assert.deepEqual(skillsOf([observations[0]!, observations[0]!]), ['a', 'a']))
 })
 
 const kinds = (steps: readonly Step[]) => steps.map((step) => step.kind)
