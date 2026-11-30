@@ -62,6 +62,8 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A16 (quotation display only): `_specs/tla/continuity/MemoryQuotation.tla` and `_specs/tla/continuity/MemoryQuotation.cfg` model `saidWords` in `ui/src/features/memory/groups.ts`. `DisplaySafe` restricts quotations to Chat and window source labels with words present. This assumes the host supplied accurate source labels; it does not prove provenance at the host boundary, concurrent adds, or stale drafts. The neighboring 014-continuity boundary is not yet composed. The existing quotation test in `ui/test/memory-groups.test.ts` checks the display rule; native rendering remains separate.
+
 - A1. In hobkin, `test/cli-memories.test.mjs` › "an add is refused for a name in use, for a near double naming the other, for what looks like a secret, and for bad fields" and › "every change is undone each way, and an undo is refused once the memory changed since"
 - A2. In hobkin, `test/cli-memories.test.mjs` › "the index lists by kind in order, newest change first, leaves out a past one, and over its cap says how many more"
 - A3. In hobkin, `test/cli-memories.test.mjs` › "recall finds by name, by kind and by words, every word matching, the name counting most, and says what is past"
