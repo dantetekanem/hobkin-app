@@ -51,6 +51,22 @@ test('group disclosure follows all six GroupDisclosure states', () => {
   assert.throws(() => check((group, marks) => groupExpanded(group, marks)), assert.AssertionError)
 })
 
+test('display grouping matches every bounded WeekdayGrouping input', () => {
+  const check = (project: typeof groupOf) => {
+    for (let mask = 0; mask < 128; mask++) {
+      const weekday = Array.from({ length: 7 }, (_, day) => day).filter(day => mask & (1 << day))
+      for (const cadence of ['daily', 'weekly', 'monthly', 'once', 'annual'] as const) {
+        const routine = { cadence, weekday }
+        const expected = cadence === 'weekly' && mask === 62 ? 'daily' : cadence
+        assert.equal(project(routine), expected)
+        assert.equal(routine.cadence, cadence)
+      }
+    }
+  }
+  check(groupOf)
+  assert.throws(() => check(({ cadence }) => cadence), assert.AssertionError)
+})
+
 test('a weekly routine that runs exactly Monday to Friday is listed, and walked, with the daily ones', () => {
   const weekdays = { ...weekly, id: 'weekdays', weekday: [1, 2, 3, 4, 5] }
   const shuffled = { ...weekly, id: 'shuffled', weekday: [5, 3, 1, 4, 2] }
