@@ -53,6 +53,8 @@ Receipt safety (partial model): [`ReviewSentReceipts.tla`](../tla/review/ReviewS
 
 Marker projection (A2 and A10, bounded): [`NoteMarkerCounts.tla`](../tla/review/NoteMarkerCounts.tla) and [`NoteMarkerCounts.cfg`](../tla/review/NoteMarkerCounts.cfg). `Observe` corresponds to `countNotes` in `shared/review/notes.ts`; `InitiallyConsistent` and `PreserveCounts` establish agreement between the step intent counts and a single node marker for two distinct notes on that step and node. `shared/test/note-marker-counts.test.ts` compares all four observations with the code and rejects an inflated marker. This does not model wire or line markers, rendered placement, or the joint boundary with [007-review-story](../007-review-story/spec.md).
 
+Detachment projection (A8): [`NoteDetachment.tla`](../tla/review/NoteDetachment.tla) and [`NoteDetachment.cfg`](../tla/review/NoteDetachment.cfg). `Observe` abstracts `detached` in `shared/review/notes.ts`, with source equality determined by `hashLines` (see [008-review-code](../008-review-code/spec.md)). `InitialSafety` and `ObserveSafety` preserve a single existing line note and its count while the observed source switches between matching, different and missing. `shared/test/note-detachment.test.ts` compares actual hash-based classification and `countNotes` over a match/change/missing/restore trace and rejects reversed classification. This assumes stable note identity and no explicit removal; persistence, rendering and the broader code-selection boundary remain separate obligations.
+
 - A1. `host/test/review-notes.test.ts` › "appends notes and folds them by id"
 - A2. check: add notes to each kind of target in the sample review.
 - A3. Retired.
