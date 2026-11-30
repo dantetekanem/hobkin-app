@@ -4,6 +4,12 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 
 const [registry, ...args] = process.argv.slice(2)
+// A bare `node --test` runs every file under a test folder, this one too, with no registry to answer from or to log
+// beside. It refuses that as well, before it would leave an `undefined.log` where the tests were started.
+if (registry === undefined) {
+  process.stderr.write('The test npm needs its registry file as its first argument.\n')
+  process.exit(1)
+}
 appendFileSync(`${registry}.log`, `${JSON.stringify(args)}\n`)
 const { root, versions } = JSON.parse(readFileSync(registry, 'utf8'))
 
