@@ -300,6 +300,37 @@ test('hobkin runs a changed test itself with Node\'s own runner at the commit th
   assert.match(waits.waiting[0].why, /hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
 });
 
+test('a test that loads one of the project\'s own packages runs that package as the commit has it, with the installs that package needs', async t => {
+  const h = workspace(t);
+  const repo = h.checkouts.api;
+  // A workspace: the project's own package `own`, linked into the root's installs, needs `dep`, which only its own folder has installed.
+  const tracked = {
+    '.gitignore': 'node_modules\n',
+    'package.json': '{ "type": "module", "scripts": { "test": "node --test" } }\n',
+    'packages/own/package.json': '{ "name": "own", "type": "module", "exports": "./index.js" }\n',
+    'packages/own/index.js': 'import { word } from "dep";\nexport const said = `main says ${word}`;\n',
+  };
+  branchWith(repo, 'base', tracked);
+  git(repo, 'merge', '-q', '--ff-only', 'base');
+  mkdirSync(join(repo, 'packages/own/node_modules/dep'), { recursive: true });
+  writeFileSync(join(repo, 'packages/own/node_modules/dep/package.json'), '{ "name": "dep", "type": "module", "exports": "./index.js" }\n');
+  writeFileSync(join(repo, 'packages/own/node_modules/dep/index.js'), 'export const word = "hello";\n');
+  mkdirSync(join(repo, 'node_modules'), { recursive: true });
+  symlinkSync('../packages/own', join(repo, 'node_modules/own'));
+  // The folder's own copy of the package moved on, uncommitted. The commit that would land still says "main".
+  writeFileSync(join(repo, 'packages/own/index.js'), 'import { word } from "dep";\nexport const said = `the folder says ${word}`;\n');
+  const conformance = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { said } from "own";\ntest("says", () => assert.equal(said, "main says hello"));\n';
+  git(repo, 'stash', '-q');
+  proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [TEST]: conformance } });
+  git(repo, 'stash', 'pop', '-q');
+  await survey(h);
+
+  const { merged, waiting } = await pass(h, { check: tools().check });
+
+  assert.deepEqual(waiting.map(({ why }) => why), []);
+  assert.equal(merged.length, 1);
+});
+
 test('a change that deletes a model or a test, or conflicts with the default branch, waits and says so', async t => {
   const h = workspace(t);
   mkdirSync(join(h.checkouts.api, '_specs', 'tla', 'routines'), { recursive: true });

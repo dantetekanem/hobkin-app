@@ -282,7 +282,7 @@ const testEnv = () => Object.fromEntries(Object.entries(process.env).filter(([na
 /**
  * The installs one folder of the project has, linked into the same folder of the lane's tree, entry by entry. An entry that is a link to one
  * of the project's own packages, as a workspace makes them, points at the tree's copy of that package, so a test runs the code of the commit
- * that would land and never the folder's own.
+ * that would land and never the folder's own. That package's own installs are linked the same way, since its code loads them from there.
  */
 function linkInstalls(repo, tree, folder) {
   const installed = join(repo, folder, 'node_modules');
@@ -293,7 +293,13 @@ function linkInstalls(repo, tree, folder) {
   const link = (from, to) => {
     const real = realPlace(from);
     const ownPackage = lstatSync(from).isSymbolicLink() && real.startsWith(inside) && !real.includes(`${sep}node_modules${sep}`);
-    symlinkSync(ownPackage ? join(tree, real.slice(inside.length)) : from, to);
+    if (!ownPackage) {
+      symlinkSync(from, to);
+      return;
+    }
+    const itsFolder = real.slice(inside.length);
+    symlinkSync(join(tree, itsFolder), to);
+    linkInstalls(repo, tree, itsFolder);
   };
 
   mkdirSync(linked, { recursive: true });
