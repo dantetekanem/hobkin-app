@@ -65,9 +65,12 @@ For a finished change, the client has one file that describes it as a graph and 
 
 ### Formal proof checkpoint
 
-- A10: [`ReviewAnchorLoad.tla`](../tla/review/ReviewAnchorLoad.tla), [`ReviewAnchorLoad.cfg`](../tla/review/ReviewAnchorLoad.cfg): `Load`, `InitialSafety`, `LoadSafety`. Abstracts structural validation and hash equality as observations; assumes atomic reads and does not establish hash collision resistance or host storage correctness. The existing refusal test exercises matching, changed, missing and invalid inputs.
-- A7: current host preparation is host-only (`host/test/review-prepare.test.ts`, “a review’s graph is the host’s own: no model narrates it”); the spec's model-run requirement does not match that path.
-- A1–A9, joint invariants with 006/007/009/032/055 and exact executable trace comparison remain unproved. Timing and rendered layout need separate evidence.
+A10: [`ReviewAnchorLoad.tla`](../tla/review/ReviewAnchorLoad.tla), [`ReviewAnchorLoad.cfg`](../tla/review/ReviewAnchorLoad.cfg): `Load`, `InitialSafety`, `LoadSafety`. Abstracts structural validation and hash equality as observations; assumes atomic reads and does not establish hash collision resistance or host storage correctness. The existing refusal test exercises matching, changed, missing and invalid inputs.
+
+A7: current host preparation is host-only (`host/test/review-prepare.test.ts`, “a review’s graph is the host’s own: no model narrates it”); the spec's model-run requirement does not match that path.
+
+A1–A9, joint invariants with 006/007/009/032/055 and exact executable trace comparison remain unproved. Timing and rendered layout need separate evidence.
+
 
 ## Steps
 
