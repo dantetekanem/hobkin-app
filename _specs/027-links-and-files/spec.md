@@ -62,6 +62,8 @@ A link clicked in the Mac window opens in the system's default browser. A local 
 
 - [PathClassification.tla](../tla/links/PathClassification.tla) and [TLC configuration](../tla/links/PathClassification.cfg): explicit destinations and running text for A6/A13 and the local-versus-network classification used by A17. `Classify` models `localPathOf`; `ClassifyProse` models `splitPaths` on isolated, preclassified fragments. `Safe` excludes nonlocal destinations and restricts prose to home and recognized Mac folders. `ui/test/path-classification-conformance.test.ts` compares representative destinations and rejects an incompatible classification. This does not establish renderer or network behavior, nor joint preservation with chat (003-chat) or report rendering.
 
+- [CodePathDisplay.tla](../tla/links/CodePathDisplay.tla) and [TLC configuration](../tla/links/CodePathDisplay.cfg): A6/A13 code context distinction, assuming a recognized local path. `Chat` and `Report` map to the remark and rehype plugins; `Safe` preserves chat blocks and existing links. `ui/test/code-path-display-conformance.test.ts` compares their actual tree transformations, including a negative control. The neighboring chat spec (003-chat) and report rendering still need joint evidence at their renderer boundaries.
+
 - A1. `host/test/open.test.ts` › "system.open opens only what the opener is handed, and refuses other addresses"
 - A2. `host/test/open.test.ts` › "the real opener runs open with the address as one argument and no shell"
 - A3. `host/test/open.test.ts` › "file.read gives the text of a regular file, with ~/ and symlinks resolved"
