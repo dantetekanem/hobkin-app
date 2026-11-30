@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { localPathOf } from '../src/features/viewer/paths.ts'
+import { localPathOf, splitPaths } from '../src/features/viewer/paths.ts'
 
 function compareDestinations(classify: typeof localPathOf) {
   const domains = [
@@ -14,6 +14,19 @@ function compareDestinations(classify: typeof localPathOf) {
     for (const value of values) assert.equal(classify(value) !== null, linked, value)
   }
 }
+
+test('running text matches the narrower prose classification', () => {
+  const domains = [
+    ['/tmp/notes.md', '~/notes.md'],
+    ['/api/users', 'notes.md', 'https://example.org/a.png', '#section', 'and/or'],
+  ]
+  for (const [index, values] of domains.entries()) {
+    for (const value of values) {
+      const pieces = splitPaths(`See ${value}.`)
+      assert.deepEqual(pieces.filter(piece => 'path' in piece), index === 0 ? [{ path: value }] : [])
+    }
+  }
+})
 
 test('explicit destinations match the bounded path classification', () => compareDestinations(localPathOf))
 test('the comparison rejects treating network addresses as local files', () => {
