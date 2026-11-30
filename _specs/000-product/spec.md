@@ -99,7 +99,7 @@ The client is a second front end for the hobkin that the terminal app runs. It u
 
 ## Proof
 
-- A1. See `001-foundation` A10 and `008-review-code` A2. Bounded geometry model: [`ProductCanvas.tla`](../tla/product/ProductCanvas.tla), [`ProductCanvas.cfg`](../tla/product/ProductCanvas.cfg). `Next` models ordinary, engaged review and review-proof canvas modes; `InitSafe` and `StepSafe` preserve an uncovered strip at a fixed 1440×460 window/chat geometry. This excludes durable splits (which intentionally cover the chat) and does not establish conversation readability or rendered code-panel visibility. Joint review selection and canvas ownership remain unproved.
+- A1. See `001-foundation` A10 and `008-review-code` A2. Bounded geometry model: [`ProductCanvas.tla`](../tla/product/ProductCanvas.tla), [`ProductCanvas.cfg`](../tla/product/ProductCanvas.cfg). `Next` models ordinary, engaged review and review-proof canvas modes; `InitSafe` and `StepSafe` preserve an uncovered strip at a fixed 1440×460 window/chat geometry. This excludes durable splits (which intentionally cover the chat) and does not establish conversation readability or rendered code-panel visibility. The bounded geometry projection is exercised by `ui/test/product-canvas-conformance.test.ts` along every three-step model trace, with incompatible growth and a disallowed edge as negative controls. This checks the geometry function, not actual navigation or the rendered window. Joint review selection and canvas ownership remain unproved.
 - A2. See `001-foundation` A2 and `013-hobkin-access` A1.
 - A3. See `014-continuity` A1.
 - A4. See `014-continuity` A5.
