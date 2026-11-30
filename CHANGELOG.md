@@ -4,7 +4,7 @@
 
 - hobkin shows a **Tip** above the message input when one fits what you are doing, from 30 so far. A Tip stays for 30 seconds, and ⌘K search finds it again.
 - Keep birthdays, holidays and other annual occasions in one routine. Choose how many days before each occasion to get a reminder, and edit the dates in Routines.
-- The chat is easier to read. Its words, the input, the agents and the key hints stand on the same two edges, and the input is two lines tall with nothing empty above it. Times read 1:58 PM, and each reply has a Copy button.
+- The chat is easier to read. Its words, the input, the agents and the key hints stand on the same two edges, and the empty band over the input is gone. Times read 1:58 PM, and each reply has a Copy button.
 - An agent's page keeps its thinking line just above the message box, under what waits for the turn.
 - Home's clock, weather and timeline can share one compact row.
 - Command+W no longer closes the window on macOS.

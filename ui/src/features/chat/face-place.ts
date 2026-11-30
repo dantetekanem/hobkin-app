@@ -2,8 +2,9 @@ import { PET_FOOT_Y } from '@/avatar/pets.ts'
 
 /**
  * Where hobkin's face stands beside the input. Its art is drawn in a box wider and taller than the pet, so the box's
- * empty edges hang past the face's place: its body on the conversation's left edge, its feet on the input's bottom line.
- * The agents' faces stand under it in the same column (`AgentsDock.tsx`).
+ * empty edges hang past the face's place: its body on the conversation's left edge, its feet on the input's bottom
+ * line, and its head over the input's row, beside the line that says what hobkin is doing. The agents' faces stand
+ * under it in the same column (`AgentsDock.tsx`).
  */
 
 /** The side of the face's box. */
@@ -21,8 +22,12 @@ const BESIDE = 14
 /** The face's column, from the conversation's left edge to the input's: the body and the room beside it. */
 export const FACE_COLUMN = FACE_SIZE - 2 * SIDE_INSET + BESIDE
 
-/** How far the box's empty edges hang past the face's place. */
+/** The input at one line: its controls (32), its padding (12) and its border (2). The face takes that much of the input's row and no more. */
+const ONE_LINE = 46
+
+/** How far the box hangs past the face's place: its head over the row, its empty edges at the sides and under the feet. */
 export const FACE_OVERHANG = {
+  marginTop: ONE_LINE - (FACE_SIZE - BASE_INSET),
   marginBottom: -BASE_INSET,
   marginLeft: -SIDE_INSET,
   marginRight: BESIDE - SIDE_INSET,
