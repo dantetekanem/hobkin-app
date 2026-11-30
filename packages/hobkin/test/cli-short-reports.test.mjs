@@ -172,6 +172,27 @@ test('deleting a report deletes its short version', t => {
   assert.equal(readShortReport(root, 'run:1'), null);
 });
 
+const deletionInvariant = ({ deleted, short }) => !deleted || !short;
+
+test('deletion while a short answer is pending preserves the model invariant', async t => {
+  const root = home(t);
+  setShortReports(root, true, ON_AT);
+  const answer = Promise.withResolvers();
+  const { shorts, requests } = queue(t, root, () => answer.promise);
+  const id = 'pending';
+  saveReport(root, id, long);
+  shorts.carry([report(id, ON_AT + HOUR)]);
+  assert.equal(requests.length, 1);
+  deleteReports(root, [id]);
+  answer.resolve({ status: 'completed', text: short });
+  await shorts.idle();
+  assert.ok(deletionInvariant({ deleted: true, short: readShortReport(root, id) !== null }));
+});
+
+test('the model rejects a late answer resurrecting a deleted summary', () => {
+  assert.equal(deletionInvariant({ deleted: true, short: true }), false);
+});
+
 test('hobkin\'s snapshot lists a finished report at once and carries its short version once it is made', { timeout: 10000 }, async t => {
   const root = home(t);
   setShortReports(root, true, Date.now() - HOUR);
