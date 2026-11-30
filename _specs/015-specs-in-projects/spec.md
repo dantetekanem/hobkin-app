@@ -53,6 +53,10 @@ When a hobkin agent takes an item, it writes the spec first: what will be true, 
 - [ ] S2 (A4). hobkin: the opt-out read from `directions.md`.
 - [ ] S3 (A5). Client: a full run in the development home through to Change Review.
 
+## Formal evidence (partial)
+
+A5's passive review projection is modeled by `_specs/tla/review/SpecCriterionProjection.tla` with `_specs/tla/review/SpecCriterionProjection.cfg`. `Read` abstracts `shared/review/draft.ts:275–313` for one non-retired criterion after parsing and test resolution; Initialization and Preservation establish that a test wire appears exactly when a named test resolves, while a manual check is marked proven without a test wire. This is a structural label, not evidence that the test ran. The shared boundary with [005-review-model](../005-review-model/spec.md) is the review graph; the joint invariant across its other graph operations is not yet established. Native rendering and a full work-run walkthrough remain empirical. A1–A4 and A6 describe a draft workflow, not a verified current implementation.
+
 ## Open questions
 
 - Should a finished item's spec folder stay in the project after merge, or move to an archive folder? Keeping it is the default here, because it documents why the code is the way it is.

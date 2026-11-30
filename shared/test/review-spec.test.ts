@@ -133,6 +133,21 @@ test('turns acceptance lines into nodes and flags missing proof', async () => {
   assert.deepEqual(validateReview(review), [])
 })
 
+test('criterion projection follows the allowed model observations', async () => {
+  const review = await prepareReview(await input(spec))
+  const allowed = new Map([
+    ['A1', [true, true]], ['A2', [true, true]], ['A3', [false, false]],
+    ['A4', [false, false]], ['A5', [true, false]],
+  ])
+  const observations = review.nodes.filter(node => node.kind === 'criterion').map(node => ({
+    id: node.id, state: [node.status === 'proven', review.edges.some(edge => edge.from === node.id && edge.kind === 'proves')],
+  }))
+  const conforms = (trace: typeof observations) => trace.length === allowed.size &&
+    trace.every(({ id, state }) => JSON.stringify(state) === JSON.stringify(allowed.get(id)))
+  assert.ok(conforms(observations))
+  assert.equal(conforms(observations.map(entry => entry.id === 'A3' ? { ...entry, state: [true, true] } : entry)), false)
+})
+
 test('a spec that does not follow the format is read as far as it goes, and the review says what is wrong', async () => {
   const review = await prepareReview(await input(spec.replace('- A5. check:', '- A9. check:')))
 
