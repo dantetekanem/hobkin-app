@@ -20,6 +20,17 @@ test('a window saved before this comes back on its screen with its tab and proje
   assert.deepEqual(readSpot(sessionStorage.getItem(KEY))?.pages, { github: { tab: 'issues', project: 'storefront' } })
 })
 
+test('restoring and saving a page preserves the modern selection over conflicting legacy fields', () => {
+  const legacy = { screen: 'github', githubTab: 'issues', githubProject: 'storefront' }
+  const modern = { github: { tab: 'pulls', project: 'other' } }
+  const old = readSpot(JSON.stringify(legacy))
+  assert.deepEqual(old?.pages, { github: { tab: 'issues', project: 'storefront' } })
+  const restored = readSpot(JSON.stringify({ ...legacy, pages: modern }))
+  assert.deepEqual(restored?.pages, modern)
+  assert.deepEqual(readSpot(JSON.stringify(restored))?.pages, modern)
+  assert.throws(() => assert.deepEqual(old?.pages, modern))
+})
+
 test('settings saved before keep GitHub out of the menu', async () => {
   const values = new Map<string, string>([['hobkin-client-settings', JSON.stringify({ version: 5, state: { movement: 'still', showGitHubInMenu: false } })]])
   Object.defineProperty(globalThis, 'window', {
