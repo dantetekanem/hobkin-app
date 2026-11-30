@@ -121,6 +121,20 @@ test("reads only a skill on Pi's list, with its description and the rest of its 
   assert.ok(cut.body.startsWith('# Long'))
 
   await assert.rejects(skills.read(secret), (error: unknown) => error instanceof Unavailable && /not one of Pi's skills/.test(error.message))
+
+  // SkillReadGate: observe the two Read outcomes after Refresh.
+  const observe = async (path: string) => {
+    try {
+      return (await skills.read(path)).path
+    } catch (error) {
+      if (!(error instanceof Unavailable)) throw error
+      return 'rejected'
+    }
+  }
+  const actual = [await observe(alpha), await observe(secret)]
+  const allowed = [alpha, 'rejected']
+  assert.deepEqual(actual, allowed)
+  assert.throws(() => assert.deepEqual(actual, [alpha, secret]), assert.AssertionError)
 })
 
 /** One skill as a stand-in Pi has it. */
