@@ -11,6 +11,19 @@ guide for real examples of commands, screens, a card, Home and the spotlight. Fo
 see the test integration named in [Giving agents more to work with](#giving-agents-more-to-work-with). The spec
 behind all of this is `_specs/065-integration-drops/spec.md`.
 
+## Using a folder from another project
+
+From the hobkin-app checkout, give the review command a local folder or a GitHub permalink. In GitHub's file view, press `y` to replace the branch name with its commit. Use the folder containing `integration.ts`, not the file's own link:
+
+```sh
+node scripts/integration-source.ts /path/to/echo
+node scripts/integration-source.ts https://github.com/OWNER/REPO/tree/FULL_40_CHARACTER_COMMIT/examples/echo
+```
+
+Each command prints a **temporary folder for review**. Neither runs the integration, installs dependencies, nor enables it. A GitHub integration at the repository root uses `/tree/FULL_40_CHARACTER_COMMIT` with no subfolder. The folder (or repository) name must match the manifest id. Hidden entries and `node_modules` are skipped; links, special files and Git submodules aren't supported. GitHub sources require Git and read access.
+
+Read the copy first, including its imports, hooks and workflows. The host will execute trusted integrations with its own permissions; checking the manifest is not a sandbox. **Only if you trust this copy**, move the printed folder into the checkout's `integrations/` as a new `integrations/<id>/`. Do not overwrite an existing integration. Restart the host and rebuild the window to pick it up. To undo, move the folder back out and repeat the restart and build. The running desktop app does not load a path or URL directly, and upstream changes do not update the copy.
+
 ## The folder
 
 ```
