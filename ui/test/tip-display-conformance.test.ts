@@ -15,6 +15,22 @@ test('routine completion and unrecognized dream nominations cannot introduce a l
   assert.deepEqual(observeTips({ ...knownDrawing, reports: [routine, unknownDream] }), observeTips(knownDrawing))
 })
 
+test('tips require actionable proof, drawing return and memory controls', () => {
+  const broken = { screen: 'home', proof: 'broken-id' }
+  assert.ok(!observeTips(broken).some(o => o.lesson === 'counterexample'))
+  const traced = { ...broken, proofTraceLength: 2 }
+  assert.ok(observeTips(traced).some(o => o.lesson === 'counterexample'))
+
+  const canvas = { open: true, kind: 'drawing' as const, revision: 1, url: null, title: null }
+  assert.ok(!observeTips({ screen: 'home', canvas }).some(o => o.lesson === 'canvas-return'))
+  assert.ok(observeTips({ screen: 'home', canvas: { ...canvas, url: 'https://example.com/drawing' } }).some(o => o.lesson === 'canvas-return'))
+
+  const memory = { screen: 'memory', memoryStamp: 'stamp' }
+  assert.deepEqual(observeTips(memory), [])
+  const local = [{ lesson: 'memory' as const, key: 'editable' }, { lesson: 'expiry' as const, key: 'editable' }]
+  assert.deepEqual(observeTips({ ...memory, local }), local)
+})
+
 test('a visible tip outlasts its prerequisite without replaying after dismissal', () => {
   const session = new TipSession([], [])
   assert.equal(session.observe([drawing], true), drawing)

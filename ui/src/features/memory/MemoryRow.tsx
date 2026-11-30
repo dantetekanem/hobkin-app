@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils.ts'
 import { fromWords, linksIn, nameWords, saidWords, textParts, untilWords, type WordsAt } from './groups.ts'
 import { LinkPress } from './LinkPress.tsx'
 import { MemoryEditor } from './MemoryEditor.tsx'
+import { useTipOccasion } from '../discovery/local-occasions.ts'
 import { changedMeanwhile, draftOf, type Forgotten, type MemoryDraft } from './store.ts'
 import { memoryActions, memoryStore, useMemory } from './use-memories.ts'
 
@@ -67,6 +68,9 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
   const root = useRef<HTMLElement | null>(null)
   const mode: RowMode = forgotten ? 'forgotten' : draft ? 'editing' : 'shown'
   const shownMode = useRef(mode)
+  const editable = mode === 'shown' && !busy && name
+  useTipOccasion('memory', editable)
+  useTipOccasion('expiry', editable)
 
   // The keyboard follows the row as it changes: into the editor, back to Edit, onto Undo.
   useEffect(() => {

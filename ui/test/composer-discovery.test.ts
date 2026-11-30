@@ -18,7 +18,7 @@ test('only live lessons reach the composer, for 30 seconds; reading and typing s
     assert.equal(view.container.textContent, '')
     await view.change(() => hostStore.setState({ widgets: { widgets: [], running: [], problem: null, values: {} } }))
     assert.match(view.container.textContent, /free disk space/)
-    await view.change(() => hostStore.setState({ canvas: { open: true, kind: 'drawing', url: null, title: 'Map', revision: 1 } }))
+    await view.change(() => hostStore.setState({ canvas: { open: true, kind: 'drawing', url: 'https://example.com/drawing', title: 'Map', revision: 1 } }))
     await view.change(() => t.mock.timers.tick(15000))
     await view.change(() => useView.getState().engageCanvas())
     assert.match(view.container.textContent, /free disk space/, 'starting a canvas drag keeps the current Tip')
@@ -32,7 +32,7 @@ test('only live lessons reach the composer, for 30 seconds; reading and typing s
     await view.change(() => useChat.getState().change({ type: 'typed', text: '' }))
     await view.change(() => hostStore.setState({ snapshot: { homeThoughts: [{ id: 'x', text: 'Not a lesson' }], reportAttention: [{ scheduleId: 'email', ignored: true }] } }))
     assert.equal(view.container.textContent, '')
-    await view.change(() => hostStore.setState({ canvas: { open: true, kind: 'drawing', url: null, title: 'Map', revision: 2 } }))
+    await view.change(() => hostStore.setState({ canvas: { open: true, kind: 'drawing', url: 'https://example.com/drawing', title: 'Map', revision: 2 } }))
     assert.match(view.container.textContent, /drawing is still open/)
     await view.change(() => useChat.getState().change({ type: 'typed', text: 'busy' }))
     const box = view.container.firstChild

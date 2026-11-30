@@ -15,7 +15,6 @@ export interface TipContext {
   codeProjects?: readonly string[]
   project?: string | null
   canvas?: CanvasState | null
-  memoryStamp?: string
   board?: boolean
   widget?: string
   helper?: string
@@ -23,6 +22,7 @@ export interface TipContext {
   researcher?: string
   skillRun?: string
   proof?: string
+  proofTraceLength?: number
   report?: string
   catchUp?: string
   decision?: string
@@ -47,19 +47,18 @@ export function observeTips(c: TipContext): Opportunity[] {
       add('world', JSON.stringify(assigned.map(r => [r.id, r.work?.slug]).sort()))
     }
     add('helpers', c.helper); add('agent-wake', c.schedule); add('loaded-skills', c.skillRun)
-    add('counterexample', c.proof)
+    if ((c.proofTraceLength ?? 0) > 1) add('counterexample', c.proof)
     add('durable', c.runs?.find(r => r.id && r.work?.item && r.state === 'running')?.id)
   }
   if (on('reports', 'home')) { add('report-reply', c.report); add('catch-up', c.catchUp) }
   if (on('actions', 'home')) { add('own-answer', c.typedAnswer); add('discuss', c.decision) }
   if (c.canvas?.open) {
     const rev = String(c.canvas.revision ?? 0)
-    if (c.canvas.kind === 'drawing') add(on('canvas') ? 'redraw' : 'canvas-return', rev)
+    if (c.canvas.kind === 'drawing' && (on('canvas') || c.canvas.url)) add(on('canvas') ? 'redraw' : 'canvas-return', rev)
     if (c.canvas.url && isLocalPage(c.canvas.url)) add('canvas-preview', rev)
   }
   if (on('home')) { add('refresh-widget', c.widget); add('widgets', c.board && 'board') }
   if (on('integrations')) add('integrations', 'integrations')
-  if (on('memory') && c.memoryStamp) { add('memory', c.memoryStamp); add('expiry', c.memoryStamp) }
   if (on('settings')) { add('tiers', c.models && 'models'); add('directions', 'settings') }
   if (on('work', 'project', 'home')) {
     for (const change of c.changes ?? []) {
