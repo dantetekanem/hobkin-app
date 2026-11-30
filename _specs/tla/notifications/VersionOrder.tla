@@ -23,6 +23,6 @@ THEOREM Init => Safe
 BY DEF Init, Safe, Higher
 THEOREM Safe /\ Next => Safe'
 BY DEF Safe, Next, Observe
-THEOREM Safe /\ (local = remote \/ local = 0 \/ remote = 0 \/ remote < local) => ~newer
+THEOREM Safe /\ local \in Nat /\ remote \in Nat /\ (local = remote \/ local = 0 \/ remote = 0 \/ remote < local) => ~newer
 BY DEF Safe, Higher
 ====
