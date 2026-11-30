@@ -248,6 +248,23 @@ test('an answer that comes with errors keeps what GitHub sent and says what it l
   assert.equal(readAnswer('<html>').found, 'failed')
 })
 
+test('connection display follows the modeled read outcome categories', async () => {
+  const cases: [GhOutcome, GitHubRead['found']][] = [
+    [{ kind: 'missing' }, 'missing'],
+    [{ kind: 'failed', code: 4, stdout: '', stderr: '' }, 'signed-out'],
+    [{ kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 401' }, 'signed-out'],
+    [{ kind: 'timeout', ms: 20000 }, 'failed'],
+    [{ kind: 'failed', code: 1, stdout: '', stderr: 'offline' }, 'failed'],
+    [{ kind: 'failed', code: 1, stdout: answer(), stderr: 'partial' }, 'connected'],
+    [{ kind: 'done', stdout: answer() }, 'connected'],
+  ]
+  for (const [outcome, expected] of cases) {
+    const observed = await ghSource(async () => outcome).read()
+    assert.equal(observed.found, expected)
+  }
+  assert.throws(() => assert.equal('connected', 'signed-out'), 'a refused sign-in cannot appear connected')
+})
+
 test('gh runs only the fixed read, and how it ends becomes the connection', async () => {
   const calls: string[][] = []
   /** What the source reads when gh ends the way the test says. */
