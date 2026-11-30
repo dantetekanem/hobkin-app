@@ -127,4 +127,20 @@ BY DEF Deadline
 \* words: Becoming busy removes the card immediately.
 THEOREM BusyAttention == Attention /\ busy' => card' = None
 BY DEF Attention
+
+\* words: Fresh observations are consumed regardless of attention or eligibility.
+THEOREM FreshSpent ==
+  \A s,k,raw,n : Fresh(s,k) /\ Observe(s,k,raw,n) => k \in spent'
+BY DEF Fresh, Observe
+
+\* words: A quiet eligible observation can display a card without a backlog.
+THEOREM FreshQuietCard ==
+  \A s,k,raw,n : Fresh(s,k) /\ ~busy /\ card = None /\ Pool(raw) # {} /\ Observe(s,k,raw,n)
+    => card' = [token |-> <<s,k>>, lesson |-> Winner(Pool(raw),n)]
+BY DEF Observe
+
+\* words: Changing context without a fresh observation cannot introduce a card.
+THEOREM ContextNeverIntroduces ==
+  \A next : Context(next) => card' = None \/ card' = card
+BY DEF Context
 ====
