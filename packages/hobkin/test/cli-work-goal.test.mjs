@@ -40,7 +40,10 @@ test('a goal takes no pull request or issue setting, and code still does', t => 
 
   assert.throws(() => setProjectPrMode(h.root, 'novel', 'draft'), /A goal has no pull requests/);
   assert.throws(() => setProjectIssues(h.root, 'novel', 'all'), /A goal has no GitHub issues/);
-  assert.equal(readProject(h.root, 'novel').prMode, undefined);
+  const noSettings = values => assert.deepEqual(values, [undefined, undefined]);
+  const goal = readProject(h.root, 'novel');
+  noSettings([goal.prMode, goal.issues]);
+  assert.throws(() => noSettings(['draft', undefined]), { name: 'AssertionError' });
   assert.equal(setProjectPrMode(h.root, 'api', 'draft').prMode, 'draft');
 });
 
