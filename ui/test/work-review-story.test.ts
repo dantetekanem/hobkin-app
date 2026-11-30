@@ -144,6 +144,16 @@ test('navigation matches every bounded availability mask and rejects skipping an
   assert.equal(matches(() => null), false)
 })
 
+test('story position reflects every bounded queue length and cursor', () => {
+  const matches = (place: typeof storyPlace) => [1, 2, 3].every((length) => {
+    const ids = Array.from({ length }, (_, index) => `r${index}`)
+    return ids.every((_, at) => place({ ids, at }) === `${at + 1} of ${length}`)
+  })
+
+  assert.equal(matches(storyPlace), true)
+  assert.equal(matches(({ ids, at }) => `${at} of ${ids.length}`), false)
+})
+
 test('the story walks the queue, skips a review that is gone, and ends after the last', () => {
   const story = startStory(['a', 'b', 'c', 'd'])!
   assert.equal(storyPlace(story), '1 of 4')
