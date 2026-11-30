@@ -182,6 +182,21 @@ test('navigation matches every bounded availability mask and rejects skipping an
   assert.equal(matches(() => null), false)
 })
 
+test('next-position display agrees with navigation for every bounded availability mask', () => {
+  const queue = ['a', 'b', 'c']
+  const matches = (place: typeof storyPlace) => queue.every((_, at) => {
+    return Array.from({ length: 8 }, (_, mask) => mask).every((mask) => {
+      const gone = (id: string) => (mask & (1 << queue.indexOf(id))) !== 0
+      const next = advanceStory({ ids: queue, at }, gone)
+      const expected = queue.findIndex((id, index) => index > at && !gone(id))
+      return expected === -1 ? next === null : next !== null && place(next) === `${expected + 1} of 3`
+    })
+  })
+
+  assert.equal(matches(storyPlace), true)
+  assert.equal(matches(() => '1 of 3'), false)
+})
+
 test('story position reflects every bounded queue length and cursor', () => {
   const matches = (place: typeof storyPlace) => [1, 2, 3].every((length) => {
     const ids = Array.from({ length }, (_, index) => `r${index}`)
