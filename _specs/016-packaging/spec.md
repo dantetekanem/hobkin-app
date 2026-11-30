@@ -59,6 +59,8 @@ One command per chip builds hobkin for Apple silicon or Intel from one commit. I
 
 The release-record gate is modeled in [Packaging.tla](../tla/packaging/Packaging.tla) with [Packaging.cfg](../tla/packaging/Packaging.cfg). `RecordBuild` and `ProofBuild` represent A8 and A11; `Gather` and `Reject` represent A11. `InitialSafety` and `StepSafety` establish that a gathered snapshot contains only verified records from one revision (a version/commit pair). This assumes trusted `build.json` records, complete files, serialized invocations and successful filesystem writes. It does not prove the underlying signatures, notarization or archive contents.
 
+A2's per-Mach-O classification is modeled by [NativeClassification.tla](../tla/packaging/NativeClassification.tla) and [NativeClassification.cfg](../tla/packaging/NativeClassification.cfg). `Observe`, `InitialSafety` and `StepSafety` cover representative folders and slice lists for both chips, assuming correct format detection and lipo output. `host/test/package-native-traces.test.ts` compares the pure implementation rules with all 30 bounded observations and checks an incompatible classification. Package-owner completeness and actual staged files remain unverified by this model.
+
 The remaining A1–A10, A12–A13 criteria need separate checks or model extensions. In particular, host startup/shutdown (002-host), home selection (014-continuity), and bundled runtime setup (025-onboarding) cross model boundaries; joint invariants are not yet proved. Developer ID, Gatekeeper, actual Intel hardware and public-feed access need empirical evidence. A4–A7 cannot be established by an ad hoc build alone.
 
 - A1. check: the ad hoc proof run of `build.ts` for each chip.
