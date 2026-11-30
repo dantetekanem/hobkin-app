@@ -2,7 +2,7 @@ import type { ActivityEntry } from './activity.ts'
 
 /**
  * The agents a run's own Pi started with pi-extended-teams, as hobkin's runtime shows them (`src/cli/teams-agents.mjs`,
- * `_specs/046-teams-layer`). Display only: hobkin never starts, stops, messages or owns them, and they are never its
+ * `_specs/046-teams-layer`). The owning Pi handles live controls; these agents are never hobkin’s
  * helpers. They are not `RunChild` rows and never travel in `jobChildren`.
  */
 
@@ -25,6 +25,8 @@ export interface TeamsAgent {
   /** Unique within its run: the spawn call and the name. */
   key: string
   name: string
+  /** Exact admitted lifecycle from the spawn receipt, never inferred from its name. */
+  lifecycle?: string
   /** What it was asked, up to 2,000 characters. Empty when neither the run nor teams said. */
   task: string
   /** Its teams tier, such as `read-collect`. */

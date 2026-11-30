@@ -1008,6 +1008,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     signIn: signIn.state,
     models: signIn.models,
     viewState: null,
+    reviewedScreens: loadedIntegrations.reviewedScreens(server!.port),
     timings: true,
     watch: true,
   })
@@ -1052,7 +1053,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     token,
     origins: options.origins ?? [APP_ORIGIN, ...(dev ? [DEV_UI_ORIGIN] : [])],
     dev,
-    serve: (request, response) => canvases.serve(request, response),
+    serve: (request, response) => loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) || canvases.serve(request, response),
     onConnection: (socket, request) => {
       owner.reconnectStartup()
       send(socket, hello())

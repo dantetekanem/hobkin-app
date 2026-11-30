@@ -781,6 +781,12 @@ export class Hobkins {
     return (await keptCommands(record.sessionFile)) ?? [];
   }
 
+  async subagent(id, run, target) {
+    const record = live(await this.runtime.state(), id);
+    if (record.state !== 'working' || record.run !== run) throw Error('That turn is no longer working.');
+    return this.runtime.controlSubagent(run, target);
+  }
+
   /** The user looked at it, so the window stops marking this wait. */
   async seen(id) {
     live(await this.runtime.state(), id);

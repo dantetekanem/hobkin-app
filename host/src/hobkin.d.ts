@@ -27,6 +27,7 @@ declare module 'hobkin/src/cli/application.mjs' {
      * for a working hobkin's turn; an interrupting message gives back what that turn never read (`unsent`).
      */
     say(id: string, args: { text: string; noteId?: string; sentAt?: number; images?: ImageContent[]; queue?: TalkQueue }): Promise<{ started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }>
+    subagent?(id: string, run: string, target: { action: 'message' | 'interrupt' | 'stop'; lifecycle: string; name: string; text?: string }): Promise<{ message: string }>
     /** What waits for a working hobkin's turn, as the user typed it, taken out of Pi's queue. Absent in a runtime from before. */
     takeBack?(id: string): Promise<{ unsent: TakenBack[] }>
     end(id: string): Promise<{ ok: true }>

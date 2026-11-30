@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import type { HostMessage } from '../../shared/protocol/messages.ts'
 import type { RunChild } from '../../shared/protocol/snapshot.ts'
 import type { TeamsAgent } from '../../shared/protocol/teams.ts'
+import { CONTROL_KEYS, controlKey } from '../src/features/teams/control-keys.ts'
 import type { ActivityAgent } from '../src/features/teams/activity.ts'
 import { applyHostMessage } from '../src/lib/host/state.ts'
 import { mountCounting } from './render-count.ts'
@@ -54,6 +55,14 @@ test('the open navigator follows the live roster as agents finish', async () => 
   await mounted.change(() => useNavigator.setState({ open: null }))
   assert.deepEqual(states(), [], 'closed, those that ended leave')
   await mounted.unmount()
+})
+
+test('subagent controls match Pi without acting on held keys, IME input or OS shortcuts', () => {
+  const press = { key: 'X', repeat: false, isComposing: false, metaKey: false, ctrlKey: false, altKey: false }
+  for (const [key, action] of [['M', 'message'], ['i', 'interrupt'], ['X', 'stop']] as const) {
+    assert.equal(CONTROL_KEYS[controlKey({ ...press, key })!], action)
+  }
+  for (const field of ['repeat', 'isComposing', 'metaKey', 'ctrlKey', 'altKey']) assert.equal(controlKey({ ...press, [field]: true }), null)
 })
 
 test('Down opens the navigator only over an agent whose strip draws agents, on the first or the one asked for', () => {

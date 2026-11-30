@@ -159,6 +159,7 @@ export class TeamsAgents {
       return this.add(run, fields({
         ...shared,
         key: cut(`${event.toolCallId}:${name}`, 240),
+        lifecycle: nameOf(agent.lifecycleRunId),
         name,
         task: cut(args.prompt, 2000) ?? '',
         modelSlot: cut(agent.modelSlot ?? args.model_slot ?? call.args.defaults?.model_slot, 60),
@@ -301,6 +302,7 @@ export class TeamsAgents {
 
     return fields({
       key: row.key,
+      lifecycle: state === 'running' ? row.lifecycle : undefined,
       name: row.name,
       task: row.task || facts?.prompt || '',
       modelSlot: row.modelSlot,

@@ -66,7 +66,7 @@ function resolveFromCopy(copy: string) {
   } })
 }
 
-export interface ReviewedFolder { drops: string; close(): void }
+export interface ReviewedFolder { drops: string; screens: boolean; close(): void }
 
 /** The setting is supplied by the owner at launch, not read from a project or written by an agent command. */
 export function reviewedFolders(setting: string, reserved: Set<string>, log: (line: string) => void): ReviewedFolder[] {
@@ -88,12 +88,12 @@ export function reviewedFolders(setting: string, reserved: Set<string>, log: (li
       mkdirSync(drops)
       const copy = join(drops, id)
       if (reviewedDigest(entry.folder, copy) !== entry.sha256) throw Error(`${id} changed. Review a fresh copy before registering it again.`)
-      if (existsSync(join(copy, 'window.tsx'))) throw Error(`${id} has a window part; the desktop window only loads bundled parts.`)
+      if (existsSync(join(copy, 'window.tsx')) && entry.screens !== true) throw Error(`${id} has a window part; explicitly register its reviewed screens.`)
       writeFileSync(join(scratch, 'package.json'), '{"type":"module"}')
       const hooks = resolveFromCopy(copy)
       const root = scratch
       result.push({
-        drops,
+        drops, screens: entry.screens === true,
         close() {
           hooks.deregister()
           rmSync(root, { recursive: true, force: true })

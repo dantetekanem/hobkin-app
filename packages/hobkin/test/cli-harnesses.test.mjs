@@ -42,7 +42,7 @@ function assertOrdinaryPiDefaults(args) {
   const appended = args.indexOf('--append-system-prompt');
   assert.ok(appended >= 0 && args[appended + 1].trim(), 'Hobkin instructions should extend the normal Pi prompt');
 }
-const rpc = (body, thinking = 'medium', model = { provider: 'test', id: 'model' }, statsResponse = "reply({ sessionId: 'pi-job', cost: 0.25, tokens: { input: 10, output: 5 } })") => `
+const rpc = (body, thinking = 'medium', model = { provider: 'test', id: 'model' }, statsResponse = "reply({ sessionId: 'pi-job', cost: 0.25, tokens: { input: 10, output: 5 } })", extensionReply = '', abort = 'reply();') => `
 let input = '';
 const send = event => process.stdout.write(JSON.stringify(event) + '\\n');
 process.stdin.setEncoding('utf8');
@@ -64,12 +64,43 @@ process.stdin.on('data', chunk => {
     } else if (cmd.type === 'prompt') {
       reply({ disposition: 'started' });
       ${body}
+    } else if (cmd.type === 'extension_ui_response') {
+      ${extensionReply}
     } else if (cmd.type === 'abort') {
-      reply();
+      ${abort}
     }
   }
 });
 `;
+
+test('a custom window controls its child over RPC without prompting or aborting the lead', { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable' };
+  t.after(() => closeKept(input.sessionFile));
+  const target = { name: 'reader', lifecycle: 'run-one' };
+  const offer = `send({ type:'extension_ui_request', method:'input', title:'pi-extended-teams:control:v1', id:'slot'+serial++, placeholder:JSON.stringify(receipt) });`;
+  const program = 'let serial = 1, receipt = {}, prompts = 0;\n' + rpc(`
+    if (++prompts !== 1 || process.env.PI_TEAMS_PARENT_CONTROLS !== '1') process.exit(2);
+    ${offer}
+    send({ type:'tool_execution_end', toolName:'spawn_agent', result:{details:{name:'reader',lifecycleRunId:'run-one'}} });
+    send({ type:'message_end', message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Parent stayed up.'}]} });
+    send({ type:'agent_settled' });
+  `, undefined, undefined, undefined, `
+    const action = JSON.parse(cmd.value);
+    receipt = { replyTo: action.requestId, message: action.action };
+    ${offer}
+  `, 'process.exit(3);');
+  let lease;
+  const ready = Promise.withResolvers();
+  const run = runHarness(input, { spawnProcess: fake(program), teamsDir: input.cwd, onControl: handle => { lease = handle; },
+    onEvent: event => { if (event.type === 'agent_settled') ready.resolve(); } });
+  await ready.promise;
+  await assert.rejects(lease.subagent({ ...target, lifecycle: 'replaced', action: 'stop' }), /no longer/);
+  for (const action of ['message', 'interrupt', 'stop']) {
+    assert.deepEqual(await lease.subagent({ ...target, action, ...(action === 'message' ? { text: 'hello' } : {}) }), { message: action });
+  }
+  assert.equal((await run).text, 'Parent stayed up.');
+  await assert.rejects(lease.subagent({ ...target, action: 'stop' }), /not taking/);
+});
 
 for (const mode of ['completed', 'failed', 'interrupted', 'capture-only', 'storage-error']) {
   test(`background metrics record locally after ${mode}`, { timeout: 3000 }, async t => {

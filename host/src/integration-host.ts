@@ -8,6 +8,9 @@ import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
 import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { CommandOutcome } from './commands.ts'
+import { ReviewedWindow } from './reviewed-window.ts'
 import { reviewedFolders, type ReviewedFolder } from './reviewed-source.ts'
 import type { GhCall } from './review/gh.ts'
 import type { WorkApp } from './work.ts'
@@ -23,6 +26,7 @@ import type { WorkApp } from './work.ts'
 export interface IntegrationModule {
   /** The folder's name, which the manifest's id must equal. */
   folder: string
+  window?: ReviewedWindow
   manifest: IntegrationManifest
   host?: HostPartFactory
   /** The folder of its workflows (`workflows/<name>.md`), when it has one. */
@@ -94,7 +98,7 @@ function manifestProblem(manifest: unknown): string | null {
 const isFolder = (path: string, name: string): boolean => !name.startsWith('.') && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
 /** Imports each folder's `integration.ts`, and its `host.ts` when it has one. A folder that cannot be loaded is logged and left out. */
-async function modulesIn(folder: string, log: (line: string) => void, hostOnly = false): Promise<IntegrationModule[]> {
+async function modulesIn(folder: string, log: (line: string) => void, reviewed?: ReviewedFolder): Promise<IntegrationModule[]> {
   if (!existsSync(folder)) return []
   const found: IntegrationModule[] = []
   for (const name of readdirSync(folder).sort()) {
@@ -104,7 +108,15 @@ async function modulesIn(folder: string, log: (line: string) => void, hostOnly =
       const manifestFile = join(path, 'integration.ts')
       if (!existsSync(manifestFile)) throw Error('it has no integration.ts')
       const manifest = ((await import(pathToFileURL(manifestFile).href)) as { default?: IntegrationManifest }).default as IntegrationManifest
-      if (hostOnly && (manifest.screens.length || Object.values(manifest.commands).some(command => command.runs === 'view'))) throw Error('External folders can only register host commands, not screens or view commands.')
+      let window: ReviewedWindow | undefined
+      if (reviewed) {
+        if (Object.values(manifest.commands).some(command => command.runs !== 'host')) throw Error('External commands must run in the host.')
+        if (manifest.screens.length) {
+          if (!reviewed.screens || !existsSync(join(path, 'window.tsx'))) throw Error('Screens require an explicitly reviewed window.tsx and its bundle.')
+          if (manifest.screens.some(screen => screen.id !== name && !screen.id.startsWith(`${name}-`))) throw Error('External screen ids must match their folder or start with its name and a dash.')
+          window = new ReviewedWindow(path)
+        }
+      }
       const hostFile = join(path, 'host.ts')
       let host: HostPartFactory | undefined
       if (existsSync(hostFile)) {
@@ -113,7 +125,7 @@ async function modulesIn(folder: string, log: (line: string) => void, hostOnly =
         host = factory as HostPartFactory
       }
       const workflows = join(path, 'workflows')
-      found.push({ folder: name, manifest, ...(host ? { host } : {}), ...(isFolder(workflows, 'workflows') ? { workflows } : {}) })
+      found.push({ folder: name, manifest, window, ...(host ? { host } : {}), ...(isFolder(workflows, 'workflows') ? { workflows } : {}) })
     } catch (error) {
       log(`The integration ${name} is left out: ${message(error)}`)
     }
@@ -124,6 +136,7 @@ async function modulesIn(folder: string, log: (line: string) => void, hostOnly =
 const isRefusal = (error: unknown): boolean => error instanceof Unavailable || (error instanceof Error && error.constructor.name === 'Unavailable')
 
 interface Running {
+  window?: ReviewedWindow
   manifest: IntegrationManifest
   part: HostPart
   log: (line: string) => void
@@ -184,9 +197,9 @@ export class IntegrationHost {
     // Only the normal desktop loader consults the owner's launch setting. Injected test folders stay isolated.
     const setting = options.integrations === undefined && process.env.HOBKIN_REVIEWED_INTEGRATIONS
     const reviewed = setting ? reviewedFolders(setting, new Set(existsSync(INTEGRATIONS_FOLDER) ? readdirSync(INTEGRATIONS_FOLDER) : []), log) : []
-    for (const { drops } of reviewed) modules.push(...await modulesIn(drops, log, true))
+    for (const folder of reviewed) modules.push(...await modulesIn(folder.drops, log, folder))
     const running: Running[] = []
-    for (const { folder, manifest, host, workflows } of modules) {
+    for (const { folder, manifest, host, workflows, window } of modules) {
       try {
         const problem = manifestProblem(manifest)
         if (problem) throw Error(problem)
@@ -220,7 +233,7 @@ export class IntegrationHost {
         if (badHooks) throw Error(badHooks)
         const tools = toolsOf(id, part, new Set(running.flatMap((other) => [...other.tools.keys()])))
         registerIntegration(manifest)
-        running.push({ manifest, part, log: say, tools, ...(workflows ? { workflows } : {}) })
+        running.push({ manifest, window, part, log: say, tools, ...(workflows ? { workflows } : {}) })
       } catch (error) {
         log(`The integration ${folder} is left out: ${message(error)}`)
       }
@@ -231,6 +244,19 @@ export class IntegrationHost {
   /** The ids of the integrations that loaded, in order. */
   ids(): string[] {
     return this.running.map(({ manifest }) => manifest.id)
+  }
+
+  reviewedScreens(port: number) {
+    return this.running.flatMap(({ manifest, window }) => !window ? [] : manifest.screens.map(screen => ({
+      ...screen, integration: manifest.id, url: `http://127.0.0.1:${port}${window.path}#${encodeURIComponent(screen.id)}`,
+    })))
+  }
+
+  serveWindow(request: IncomingMessage, response: ServerResponse, run: (name: string, args: unknown) => Promise<CommandOutcome>): boolean {
+    const match = this.running.find(({ window }) => window && window.path === request.url)
+    if (!match?.window) return false
+    void match.window.respond(request, response, match.manifest, () => match.part.state?.(), run)
+    return true
   }
 
   /** Whether any part wants to hear tool calls, so the host looks for them only then. */

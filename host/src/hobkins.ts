@@ -120,6 +120,10 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchM
       if (images.length) attached?.given(images)
       return said
     }),
+    'hobkin.subagent': ({ id, run, ...target }) => ask(hobkins => {
+      if (!hobkins.subagent) throw new Unavailable('Restart the app to load subagent controls.')
+      return hobkins.subagent(id, run, target)
+    }),
     'hobkin.end': ({ id }) => ask((hobkins) => hobkins.end(id)),
     'hobkin.dequeue': ({ id }) => ask((hobkins) => {
       if (!hobkins.takeBack) throw new Unavailable('This hobkin cannot take messages back from a hobkin yet. Restart the app to load it.')

@@ -842,6 +842,13 @@ export const COMMANDS = {
       return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
     },
   },
+  'hobkin.subagent': {
+    description: "Message a running subagent, interrupt its tool or stop it in this custom agent window.",
+    runs: 'host',
+    args: Type.Object({ id: hobkinId, run: words(200), name: words(120), lifecycle: words(120),
+      action: oneOf(['message', 'interrupt', 'stop'] as const), text: Type.Optional(words(8000)) }, { additionalProperties: false }),
+    rule: ({ action, text }) => (action === 'message') === (text !== undefined) ? null : 'Only message takes text.',
+  },
   'hobkin.say': {
     description:
       "Send the user's words to a durable hobkin, with the images attached for it (`conversation.attach` with `agent` as `hobkin:<id>`), by id. While it waits they start its next turn; while it works they reach the turn in flight as `queue` says: `steer` it (the default), wait as a `follow-up` until it would end, or `interrupt` it and start at once, with `unsent` for what it never read.",
@@ -1870,6 +1877,7 @@ export interface CommandResults {
   'hobkin.start': { id: string; run: string | null; warning?: string }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
+  'hobkin.subagent': { message: string }
   'hobkin.say': { started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }
   'hobkin.dequeue': { unsent: TakenBack[] }
   'hobkin.end': { ok: true }

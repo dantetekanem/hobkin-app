@@ -930,6 +930,12 @@ export class HobkinRuntime {
     return active.transport.commands();
   }
 
+  async controlSubagent(runId, target) {
+    const active = this.active.get(runId);
+    if (!active?.admitted || active.finished || active.transportClosed || !active.transport?.subagent) throw Error('That turn cannot control subagents.');
+    return active.transport.subagent(target);
+  }
+
   async forceRun(runId, stop = { source: 'user', reason: 'Stopped from the agent view.' }) {
     const active = this.active.get(runId);
     if (!active?.admitted || active.request.kind === 'main') {

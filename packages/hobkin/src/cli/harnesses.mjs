@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { efforts, validateBinding } from './schedules.mjs';
+import { teamControlChannel } from './team-control.mjs';
 import { piCommand, piEnvironment } from './launcher.mjs';
 import { keptEffort } from './model-settings.mjs';
 import { extensionArguments, extensionPaths, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
@@ -266,6 +267,7 @@ const usable = (kept, key) => kept?.key === key && !kept.child.failure && !kept.
  * it runs, and `between` while the process is kept.
  */
 function startOnLane(lane, { invocation, cwd, env, startProcess, spawnProcess, maxOutputBytes }) {
+  const controls = env.PI_TEAMS_PARENT_CONTROLS === '1' && teamControlChannel(record => child.send(record));
   const child = startProcess({
     ...invocation,
     cwd,
@@ -273,10 +275,11 @@ function startOnLane(lane, { invocation, cwd, env, startProcess, spawnProcess, m
     spawnProcess,
     maxRecordBytes: maxOutputBytes,
     maxKeptBytes: Math.min(maxOutputBytes, MAX_KEPT_RECORD_BYTES),
-    onRecord: record => lane.accept(record),
+    onRecord: record => { if (!controls || !controls.accept(record)) lane.accept(record); },
     onFail: error => lane.fail(error),
   });
-  child.closed.then(({ error }) => lane.fail(error));
+  if (controls) child.subagent = controls.act;
+  child.closed.then(({ error }) => { if (controls) controls.close(); lane.fail(error); });
   return child;
 }
 
@@ -526,7 +529,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // What hobkin gives this run's own process, such as a durable hobkin's turn token (`hobkin-tell.mjs`), and what has
   // every agent the run spawns follow the user's directions (`agent-directions-extension.mjs`).
   const providerEnv = request.launcher ? {} : providerExtensionBinding(request.providerExtensions, request.model, usesTools(request.purpose) ? request.extensions : []).env;
-  const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv };
+  const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv, ...(durable ? { PI_TEAMS_PARENT_CONTROLS: '1' } : {}) };
   // Everything a durable turn's process starts with. The conversation's next turn reuses it only when all of it is the same.
   const key = durable && JSON.stringify([invocation.command, invocation.args, request.cwd, env]);
   if (request.warm === true) {
@@ -553,6 +556,17 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   let holding = true;
   const lease = {
     closed: released.promise,
+    async subagent(target) {
+      if (!holding || !takesMessages || !child.subagent) throw Error('That turn is not taking subagent actions.');
+      if (!target.lifecycle || lifecycles.get(target.name) !== target.lifecycle) throw Error('That subagent is no longer in this turn.');
+      const result = await child.subagent(target);
+      if (holding && target.action === 'stop' && lifecycles.get(target.name) === target.lifecycle) {
+        lifecycles.delete(target.name);
+        agents.delete(target.name);
+        if (leadSettled && !agents.size) void finishUnlessOut();
+      }
+      return result;
+    },
     force: () => { if (holding) child.force(); },
     terminate: () => { if (holding) child.terminate(); },
     changeBinding: change => (holding ? changeOn(child, change) : Promise.reject(Error('Its turn has ended.'))),
@@ -564,6 +578,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   let streamingMessage;
   // Agents live in this child and report as later turns, so a settled lead may not be finished.
   const agents = new Set();
+  const lifecycles = new Map();
+  let leadSettled = false;
   // A turn that starts or settles makes a read of teams' files begun before it stale.
   let turns = 0, recheck;
   const extensionErrors = new Set();
@@ -712,6 +728,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     if (record.type === 'tool_execution_end') {
       executedTool = true;
       for (const agent of agentsStarted(record)) agents.add(agent);
+      if (durable && !record.isError && ['spawn_agent', 'spawn_swarm_agents'].includes(record.toolName)) {
+        const details = record.result?.details;
+        for (const member of details?.spawned ?? (details ? [details] : [])) lifecycles.set(member.name, member.lifecycleRunId);
+      }
       if (record.toolName === 'stop_teammate' && !record.isError) {
         const stop = record.result?.details;
         if (stop?.stopped === true && stop.session === `session-${state?.sessionId}` && typeof stop.agentName === 'string') agents.delete(stop.agentName);
@@ -754,6 +774,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       extensionErrors.add(clean(`${record.extensionPath ?? 'An extension'} (${record.event ?? 'event'}): ${record.error ?? 'handler failed'}`));
     }
     if (record.type === 'agent_start' || record.type === 'agent_settled') {
+      leadSettled = record.type === 'agent_settled';
       turns++;
       clearTimeout(recheck);
     }
