@@ -17,5 +17,9 @@ test('Claude information labels retain their metadata without displacing window 
     { name: '/model', source: 'hobkin' }, { name: '/effort', source: 'hobkin' },
   ])
   assert.deepEqual(displayed.slice(2), [usage, context])
-  assert.deepEqual(agentCommands([]), displayed.slice(0, 2))
+  const own = displayed.slice(0, 2)
+  assert.deepEqual(agentCommands([]), own)
+  assert.deepEqual(agentCommands([usage]), [...own, usage])
+  assert.deepEqual(agentCommands([context, usage]), [...own, context, usage])
+  assert.notDeepEqual(displayed, [...own, ...offered])
 })
