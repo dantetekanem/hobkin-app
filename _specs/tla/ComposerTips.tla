@@ -5,7 +5,7 @@
 \* A scope is a home/session generation, not a display name. Keys are semantic observation IDs
 \* (unchanged by rerender, report reorder, nomination, or a change of caption). They are unique
 \* within a generation. A producer must batch simultaneous evidence and retain those identities.
-EXTENDS Naturals
+EXTENDS Naturals, TLAPS
 CONSTANT LastScope, LastKey, None
 Scopes == 1..LastScope
 Keys == 1..LastKey
@@ -113,4 +113,18 @@ QuietAdmission == [][\A s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw 
                     (Fresh(s,k) /\ ~busy /\ card = None /\ Pool(raw) # {} /\ Observe(s,k,raw,n))
                     => card' # None]_vars
 ReadingEnds == (card # None) ~> (card = None)
+
+\* words: An observation received while busy cannot change the visible card.
+THEOREM BusyObservation ==
+  \A s,k,raw,n : busy /\ Observe(s,k,raw,n) => card' = card
+BY DEF Observe
+
+\* words: A deadline with the wrong presentation token cannot dismiss the card.
+THEOREM StaleDeadline ==
+  \A t : ~Matches(t) /\ Deadline(t) => card' = card
+BY DEF Deadline
+
+\* words: Becoming busy removes the card immediately.
+THEOREM BusyAttention == Attention /\ busy' => card' = None
+BY DEF Attention
 ====
