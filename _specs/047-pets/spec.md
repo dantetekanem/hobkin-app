@@ -48,7 +48,7 @@ hobkin's character is no longer a pointed hood. The user picks one of four pets 
 
 ## Proof
 
-Bounded client choice model: `_specs/tla/avatar/PetChoice.tla` with `_specs/tla/avatar/PetChoice.cfg`. `Init`, `Select` and `Reload` and their safety theorems cover the normalized client choice in A2/A3/A9. The shared settings boundary (020-settings) assumes synchronous successful local storage writes, current-version storage (legacy migrations may rewrite the saved record), and a single window; setup (025-onboarding) observes `Setup(choice)`, always a real pet, including when decoration is disabled. This is a joint observation invariant only, not a proof of either neighbor's full lifecycle. The model does not cover actual rendering, cross-window subscriptions, storage failures, the website, native icon, actual mood animation (052-ten-times-lighter), or crab routing. A1/A4–A8/A10 still need separate source, visual, runtime or empirical evidence; the render portions of A2/A3/A9 also remain unverified.
+Bounded client choice model: `_specs/tla/avatar/PetChoice.tla` with `_specs/tla/avatar/PetChoice.cfg`. `Init`, `Select` and `Reload` and their safety theorems cover the normalized client choice in A2/A3/A9. The shared settings boundary ([020-settings](../020-settings/spec.md)) assumes synchronous successful local storage writes, current-version storage (legacy migrations may rewrite the saved record), and a single window; setup ([025-onboarding](../025-onboarding/spec.md)) observes `Setup(choice)`, always a real pet, including when decoration is disabled. This is a joint observation invariant only, not a proof of either neighbor's full lifecycle. The model does not cover actual rendering, cross-window subscriptions, storage failures, the website, native icon, actual mood animation (052-ten-times-lighter), or crab routing. A1/A4–A8/A10 still need separate source, visual, runtime or empirical evidence; the render portions of A2/A3/A9 also remain unverified.
 
 Motion boundary (A5, [052-ten-times-lighter](../052-ten-times-lighter/spec.md), [020-settings](../020-settings/spec.md)): `_specs/tla/avatar/PetMotion.tla` and `_specs/tla/avatar/PetMotion.cfg` extend PetChoice. `Pick`, `Project` and `Refresh` preserve `Joint` by InitialJoint, PickJoint, ProjectJoint and RefreshJoint: the effective decorative motion policy is still when the pet is absent or movement is still, and a face never uses both part and whole motion. `ui/test/avatar-motion.test.ts` exercises the 80 valid choice/preference/size/reduced-motion combinations. This projection assumes the CSS honors the effective movement policy; it excludes explicit pet overrides, per-face overrides, actual pose, timing, visibility, crab and native rendering. It is not a proof of the neighboring models' full lifecycle.
 
@@ -57,6 +57,21 @@ Mood presentation (A5, [052-ten-times-lighter](../052-ten-times-lighter/spec.md)
 Passive crab display (A10): `_specs/tla/avatar/PalDisplay.tla` and `_specs/tla/avatar/PalDisplay.cfg` model the expression projected from independent status observations, not the run lifecycle or harness selection. `Observe` preserves `Safe` by InitialSafety and ObserveSafety: celebration and sleep agree for both faces, resting holds motion, and listening takes precedence over the ordinary mood mapping. `ui/test/pals.test.ts` compares all 288 input observations to the model projection. The ten-minute clock threshold has a separate executable check. Actual status production, greeting, rendered motion, layout and lifecycle interactions remain outside this projection.
 
 Website choice (A3/A7): `_specs/tla/avatar/WebsitePet.tla` and `_specs/tla/avatar/WebsitePet.cfg` model `Pick`, `Cycle` and `Reload`, with InitialSafety and preservation theorems for the displayed/stored choice. The website has independent localStorage, not a synchronized desktop setting; there is no shared runtime state with PetChoice. The model assumes successful synchronous writes and valid selection events. Local website source inspection and its `_checks/script-check.mjs` pet-selection test cover the button and choice; a VM execution of its actual `boot.js` checked all four saved pets and missing/unknown storage. Those are script observations, not proof of first paint, real browser storage, deployment, or rendering.
+
+Coverage by criterion (the model checks do not replace the visual evidence below):
+
+| Criterion | Formal coverage | Separate evidence needed |
+| --- | --- | --- |
+| A1 | None: asset identity | Source and image inspection |
+| A2 | PetChoice Select/Reload | Window-wide rendered update |
+| A3 | PetChoice and WebsitePet InitialSafety | Actual first paint |
+| A4 | None: artwork geometry | All 72 pet/mood renders and clear extras |
+| A5 | PetMotion Joint; MoodPresentation Safe | CSS poses, duration and actual animation |
+| A6 | PetChoice Setup projection | Setup geometry tests and rendered ground contact |
+| A7 | WebsitePet Pick/Cycle/Reload | Browser persistence and first paint |
+| A8 | None: native asset identity | Installed icon after authorized restart |
+| A9 | PetChoice Safe | Wordmark, tinted dots and decoration layout |
+| A10 | PalDisplay ObserveSafety | Passive marker display tests; producer lifecycle, greeting, live render and row geometry not formally covered |
 
 - A1. check: `rg` for the hood path `100 22 Q160` in `ui/`, `src-tauri/app-icon.svg` and `~/Poetry/hobkin.dev` finds nothing.
 - A2. `ui/test/pets.test.ts` › the settings store keeps the pet and defaults to Ears; exhausts PetChoice's seven initial states, 35 Select edges and seven Reload edges through the real store and drawing/setup helpers. An injected stale saved choice is rejected by the same comparison. Check: still renders of the Pet tile.
