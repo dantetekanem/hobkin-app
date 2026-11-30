@@ -114,7 +114,9 @@ test('status carries a goal\'s kind and how many steps are done, and gives code 
   const { projects } = workStatus(h.root);
 
   const novel = projects.find(({ slug }) => slug === 'novel');
-  assert.deepEqual([novel.kind, novel.done, novel.open], ['goal', 1, 1]);
+  const check = observation => assert.deepEqual(observation, ['goal', 1, 1]);
+  check([novel.kind, novel.done, novel.open]);
+  assert.throws(() => check(['goal', 2, 0]), { name: 'AssertionError' });
   assert.equal('done' in projects.find(({ slug }) => slug === 'api'), false);
 });
 
