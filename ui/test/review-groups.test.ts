@@ -298,6 +298,24 @@ test('opening a group draws its members while the budget lasts; past it they sta
   assert.equal(reached.shown[generated.id]![0], last)
 })
 
+test('opening groups spends only the room remaining after explicit zone folding', () => {
+  const zone = arrange(large).zones.find((item) => !item.tests && item.members.length > 1)!.id
+  const closed = focusOn(large, { opened: [], pinned: [], zones: [zone] }).plan
+  const openable = closed.order.filter((id) => closed.groups[id]!.kind !== 'zone')
+  assert.ok(openable.length > 1)
+  for (const opened of [openable, [...openable].reverse(), openable.slice(0, 2)]) {
+    const plan = focusOn(large, { opened, pinned: [], zones: [zone] }).plan
+    let remaining = FOCUS_BUDGET.cards - closed.cards.length
+    for (const id of [...opened].reverse()) {
+      const admitted = Math.min(remaining, closed.groups[id]!.members.length)
+      assert.equal(plan.shown[id]!.length, admitted)
+      remaining -= admitted
+    }
+    assert.equal(plan.cards.length, FOCUS_BUDGET.cards - remaining)
+    assert.ok(remaining >= 0)
+  }
+})
+
 test('the budget: the 200-file review never draws more than 60 cards and 120 wires, closed, with each group open, or with all of them', () => {
   const { plan } = focusOn(large)
   const states: FocusState[] = [
