@@ -68,6 +68,8 @@ Reviewing a change is a guided walk. The right arrow moves to the next step: the
 
 ## Proof
 
+- Passive navigation model: `_specs/tla/review/ReviewStory.tla`, configuration `_specs/tla/review/ReviewStory.cfg`. Visit, Detour and Return cover the remembered step and seen marks of A1, A6 and A8; Reopen models the current first-step reopening behavior rather than A9's saved-step wording. StartSafe and PreserveSafe establish the valid, seen current step for a fixed three-step story. Camera timing, rendering, other acceptance criteria and joint boundaries remain outside this model.
+
 - A1. `ui/test/review-focus.test.ts` › "assigns focus, neighbor and background levels for a step"
 - A2. `ui/test/review-travel.test.ts` › "picks the connecting wire, or a straight glide when there is none"
 - A3. `ui/test/review-camera.test.ts` › "frames the focus inside the uncovered area"
