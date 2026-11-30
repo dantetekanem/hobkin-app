@@ -40,6 +40,22 @@ test('highest priority first, then safest, then smallest, and ties keep the list
   assert.deepEqual(ids(sortStory(rows)), ['p0-risky', 'small-safe', 'tie-a', 'tie-b', 'big-safe', 'risky', 'critical'])
 })
 
+test('pair ordering matches the bounded precedence cases and rejects reversing the order', () => {
+  const cases = [
+    rowsFor([ready('first', { assessment: undefined }), ready('second')]),
+    rowsFor([ready('first'), ready('second')], { second: 'P0' }),
+    rowsFor([ready('first', {}, { level: 'high', deploy: 'risky' }), ready('second')]),
+    rowsFor([ready('first', { lines: 100 }), ready('second', { lines: 10 })]),
+    rowsFor([ready('first'), ready('second')]),
+  ]
+
+  const expected = ['second', 'second', 'second', 'second', 'first']
+  const matches = (sort: typeof sortStory) => cases.every((rows, index) => ids(sort(rows))[0] === expected[index])
+
+  assert.equal(matches(sortStory), true)
+  assert.equal(matches((rows) => sortStory(rows).reverse()), false)
+})
+
 test('a stack stays together, bottom layer first, at the place of its best layer', () => {
   const rows = rowsFor([ready('top', { lines: 10 }), ready('lone', { lines: 50 }), ready('bottom', { lines: 900 }), ready('mid', { lines: 300 })])
   const layers: Record<string, { id: string; layer: number }> = { bottom: { id: 's', layer: 1 }, mid: { id: 's', layer: 2 }, top: { id: 's', layer: 3 } }
