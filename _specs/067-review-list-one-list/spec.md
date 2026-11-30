@@ -91,6 +91,8 @@ The user, 2026-11-24, looking at four full cards of the rpsleague stack: "does t
 
 ## Proof
 
+- A2 (bounded normalized host observations): `_specs/tla/review/ReviewRowState.tla` and `_specs/tla/review/ReviewRowState.cfg`, Observe and InitialSafety/PreserveSafety. Assumes host facts are normalized by `stateOf` precedence; percentage and ahead formatting are checked in the executable test, not modeled. Shared boundaries with 032, 058, 064 and 066 remain to be proved; native rendering and timing remain empirical.
+
 - A6. `ui/test/work-review-stacks.test.ts`; still renders at 1300 and 760 pixels, dark and light. No press or key was run in the real window.
 - A8. `ui/test/work-review-stacks.test.ts`.
 - A2. `ui/test/work-ai-reviews.test.ts`, `ui/test/work-review-list.test.ts`, `ui/test/work-review-story.test.ts`.
