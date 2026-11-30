@@ -43,6 +43,20 @@ test('settings saved before keep GitHub out of the menu', async () => {
     assert.deepEqual(state.screensOutOfMenu, ['github'])
     const { walkScreens } = await import('../src/app/screens.ts')
     assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false, outOfMenu: state.screensOutOfMenu }), ['home', 'reports', 'routines', 'actions', 'work'])
+    for (const old of [false, true]) {
+      for (const modern of [undefined, [], ['github'], ['other'], ['github', 'other']]) {
+        values.set('hobkin-client-settings', JSON.stringify({ version: 5, state: { showGitHubInMenu: old, screensOutOfMenu: modern } }))
+        await useSettings.persist.rehydrate()
+        const expected = modern ?? (old ? [] : ['github'])
+        const actual = useSettings.getState().screensOutOfMenu
+        assert.deepEqual(actual, expected)
+        if (!old && modern?.[0] === 'other') {
+          assert.throws(() => assert.deepEqual(['github'], actual), 'reject legacy override of modern selection')
+        }
+        await useSettings.persist.rehydrate()
+        assert.deepEqual(useSettings.getState().screensOutOfMenu, expected)
+      }
+    }
   } finally {
     Reflect.deleteProperty(globalThis, 'window')
   }
