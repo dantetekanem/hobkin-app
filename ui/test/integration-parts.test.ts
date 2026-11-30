@@ -8,6 +8,8 @@ import { loadWindowParts } from '../src/integration/load-parts.ts'
 import { setWindowParts, windowParts } from '../src/integration/registry.ts'
 import { sliceOf } from '../src/integration/slice.ts'
 import { applyHostMessage, initialHostState } from '../src/lib/host/state.ts'
+import { shownServers } from '../src/features/integrations/source.ts'
+import { SAMPLE_SERVERS } from '../src/features/integrations/sample-data.ts'
 
 const manifest = defineIntegration({
   id: 'sketch',
@@ -58,6 +60,20 @@ test('slice trace drops stale values on reset and rejects a retained-value trans
   const allowed = [{ lines: 3 }, { lines: 9 }, { lines: 9 }, { lines: -1 }]
   assert.deepEqual(trace, allowed)
   assert.throws(() => assert.deepEqual([...trace.slice(0, 3), sliceOf('sketch', kept, true)], allowed))
+})
+
+test('both integration display sources agree on whether the window is connected', () => {
+  setWindowParts([part])
+  const supplied = applyHostMessage(initialHostState, message({ slices: { sketch: { lines: 9 } } }))
+  const reset = applyHostMessage(supplied, message({ reset: true }))
+  for (const held of [supplied, reset]) {
+    for (const live of [false, true]) {
+      const sliceSample = sliceOf<Sketch>('sketch', held, live).lines === 3
+      const serverSample = shownServers({ live, pi: null, sample: SAMPLE_SERVERS }) === SAMPLE_SERVERS
+      assert.equal(sliceSample, !live)
+      assert.equal(serverSample, sliceSample)
+    }
+  }
 })
 
 test('a folder that fails to load is left out and the others stay', async () => {
