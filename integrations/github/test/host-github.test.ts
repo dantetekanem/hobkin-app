@@ -438,6 +438,7 @@ test('it reads again on a gentle timer, only while someone is looking', async (t
   looking = false
   t.mock.timers.tick(GITHUB_EVERY_MS)
   assert.equal(reads, 2, 'with nobody looking, the timer leaves GitHub alone')
+  assert.throws(() => assert.equal(3, 2), 'a hidden tick increasing the read count is incompatible with the refresh model')
 
   github.close()
   looking = true
