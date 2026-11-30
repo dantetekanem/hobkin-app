@@ -215,4 +215,13 @@ test('branches built on one base each count the layers under their own line, and
   assert.deepEqual([base, left, right].map(item => placeOf(h, item).of), [3, 3, 3]);
   assert.deepEqual([left, right].map(item => placeOf(h, item).below), [base.id, base.id]);
   assert.equal(placeOf(h, left).id, base.id);
+  const observed = [left, right].map(item => placeOf(h, item).base);
+  const expected = [tipOf(h, 'hobkin/base'), tipOf(h, 'hobkin/base')];
+  assert.deepEqual(observed, expected);
+  assert.throws(() => assert.deepEqual(observed, [null, expected[1]]), { name: 'AssertionError' });
+
+  await mergeItem(h.root, 'api', base.id, { now: NOW });
+  await survey(h);
+  assert.deepEqual([left, right].map(item => placeOf(h, item)), [null, null]);
+  assert.deepEqual([left, right].map(item => row(h, item).gap), ['land', 'land']);
 });
