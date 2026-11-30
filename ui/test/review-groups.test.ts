@@ -337,6 +337,21 @@ test('the budget: the 200-file review never draws more than 60 cards and 120 wir
   assert.ok(arrange(large).nodes.length > 3 * FOCUS_BUDGET.cards)
 })
 
+test('wire admission keeps only drawn distinct endpoints within the budget', () => {
+  const { arranged, plan } = focusOn(large)
+  const [from, to] = arranged.nodes.filter((node) => plan.cards.includes(node.id)).map((node) => node.id)
+  assert.ok(from && to && from !== to)
+  const template = arranged.edges[0]!
+  const candidates = Array.from({ length: FOCUS_BUDGET.wires + 1 }, (_, i) => ({ ...template, id: `wire-${i}`, from, to }))
+  const invalid = [
+    { ...template, id: 'self', from, to: from },
+    { ...template, id: 'missing', from, to: 'not-drawn' },
+  ]
+  const folded = foldArranged({ ...arranged, edges: [...invalid, ...candidates] }, plan)
+  assert.equal(folded.edges.length, FOCUS_BUDGET.wires)
+  assert.ok(folded.edges.every((edge) => edge.from === from && edge.to === to))
+})
+
 test('a folded node is drawn as its group: its wires go to the group card, and a step about it focuses the card', () => {
   const { plan, folded } = focusOn(large)
   const generated = groupNamed(plan, 'Generated files')
