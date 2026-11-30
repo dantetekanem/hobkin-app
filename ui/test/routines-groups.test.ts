@@ -37,6 +37,20 @@ test('explicit expansion survives refreshed facts and a changing view window', (
   assert.equal(groupExpanded(facts, [{ routineId: 'weekly', kind: 'due' }], false), false)
 })
 
+test('group disclosure follows all six GroupDisclosure states', () => {
+  const facts = factsOf(fixture, NOW)
+  const check = (expand: typeof groupExpanded) => {
+    for (const choice of [undefined, true, false]) {
+      for (const active of [false, true]) {
+        const marks = active ? [{ routineId: 'weekly', kind: 'due' as const }] : []
+        assert.equal(expand(facts, marks, choice), choice === undefined ? active : choice)
+      }
+    }
+  }
+  check(groupExpanded)
+  assert.throws(() => check((group, marks) => groupExpanded(group, marks)), assert.AssertionError)
+})
+
 test('a weekly routine that runs exactly Monday to Friday is listed, and walked, with the daily ones', () => {
   const weekdays = { ...weekly, id: 'weekdays', weekday: [1, 2, 3, 4, 5] }
   const shuffled = { ...weekly, id: 'shuffled', weekday: [5, 3, 1, 4, 2] }

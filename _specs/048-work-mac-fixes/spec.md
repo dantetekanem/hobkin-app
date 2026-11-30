@@ -42,6 +42,7 @@ The fixes the user made on their work Mac, which stayed uncommitted there, are r
 - A2. The performance commits' bodies.
 - A3. hobkin ef6d989 (the canvas skill) and client dcf4d4b (the client tool and the canvas commands); check: ask a durable hobkin for a plan without asking for a drawing; its canvas stays closed.
 - A4. `pnpm typecheck`; each commit's focused tests.
+- A1, entry 20: [`GroupDisclosure.tla`](../tla/routines/GroupDisclosure.tla) and [`GroupDisclosure.cfg`](../tla/routines/GroupDisclosure.cfg) model `Choose` and `Refresh`; `InitialSafety` and `StepSafety` preserve explicit disclosure across visible activity changes. The model assumes one mounted group and a Boolean activity projection. The [six-state comparator](../../ui/test/routines-groups.test.ts) rejects ignoring an explicit choice. Shared boundary: [010-routines](../010-routines/spec.md); persisted reload, keyboard focus and native restart require separate evidence.
 
 ### Partial formal evidence
 
