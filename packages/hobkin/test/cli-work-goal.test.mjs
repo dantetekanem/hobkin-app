@@ -55,6 +55,10 @@ test('the user\'s words are written as the directions, and blank words write not
   assert.equal(existsSync(paths(h.root, 'novel').directions), false);
   writeDirections(h.root, 'novel', 'Finish chapter three.\n');
   assert.equal(readFileSync(paths(h.root, 'novel').directions, 'utf8'), 'Finish chapter three.\n');
+  writeDirections(h.root, 'novel', '  \n');
+  const check = text => assert.equal(text, 'Finish chapter three.\n');
+  check(readFileSync(paths(h.root, 'novel').directions, 'utf8'));
+  assert.throws(() => check(''), { name: 'AssertionError' });
 });
 
 test('YOLO mode files nothing on a goal, refuses its switch, leaves it out of the view, and still treats code as before', t => {
