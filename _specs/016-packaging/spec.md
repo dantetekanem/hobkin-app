@@ -57,6 +57,10 @@ One command per chip builds hobkin for Apple silicon or Intel from one commit. I
 
 ## Proof
 
+The release-record gate is modeled in [Packaging.tla](../tla/packaging/Packaging.tla) with [Packaging.cfg](../tla/packaging/Packaging.cfg). `RecordBuild` and `ProofBuild` represent A8 and A11; `Gather` and `Reject` represent A11. `InitialSafety` and `StepSafety` establish that a gathered snapshot contains only verified records from one revision (a version/commit pair). This assumes trusted `build.json` records, complete files, serialized invocations and successful filesystem writes. It does not prove the underlying signatures, notarization or archive contents.
+
+The remaining A1–A10, A12–A13 criteria need separate checks or model extensions. In particular, host startup/shutdown (002-host), home selection (014-continuity), and bundled runtime setup (025-onboarding) cross model boundaries; joint invariants are not yet proved. Developer ID, Gatekeeper, actual Intel hardware and public-feed access need empirical evidence. A4–A7 cannot be established by an ad hoc build alone.
+
 - A1. check: the ad hoc proof run of `build.ts` for each chip.
 - A2. `host/test/package-binaries.test.ts` › "drops a native binary only from a folder named for another platform or the other Mac chip", "a Mach-O file runs on a chip when lipo lists its architecture", "tells Mach-O files ... from everything else"; check: the stage's list of kept and dropped files.
 - A3. `host/test/package-stage.test.ts` › "accepts only a standalone official Node for the stage's chip"; check: the build's checksum line.
