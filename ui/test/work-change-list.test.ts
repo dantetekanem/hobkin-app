@@ -127,6 +127,25 @@ test('the grades block holds the rate and the five cells, or the words for why t
   assert.deepEqual(gradeBlockOf(none, 'ready'), { kind: 'words', words: 'not graded' })
 })
 
+test('grade display snapshot trace agrees with the model, including scores arriving during review', () => {
+  const trace = [
+    [null, undefined, 'not reviewed'],
+    [null, 'queued', 'grading'],
+    [null, 'running', 'grading'],
+    [scoring(8), 'running', 'graded'],
+    [scoring(8), 'failed', 'graded'],
+    [null, 'failed', 'review failed'],
+    [null, 'ready', 'not graded'],
+  ] as const
+  const observe = (block: ReturnType<typeof gradeBlockOf>) => block.kind === 'graded' ? block.kind : block.words
+  const actual = trace.map(([scores, review]) => observe(gradeBlockOf(change('trace', { scoring: scores }), review)))
+  const expected = trace.map(([, , display]) => display)
+  assert.deepEqual(actual, expected)
+  const incompatible = [...actual]
+  incompatible[3] = 'grading'
+  assert.throws(() => assert.deepEqual(incompatible, expected))
+})
+
 test('the rate reads good at the lowest rate or more, middling from 6, and low under it', () => {
   assert.equal(rateTone(8, 8), 'good')
   assert.equal(rateTone(7.9, 8), 'middling')
