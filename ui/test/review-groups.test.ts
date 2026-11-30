@@ -162,6 +162,25 @@ test('a zone the reviewer folds is one card, its way in on a card of its own tha
   assert.deepEqual(focusOn(pull, { opened: [], pinned: [] }).folded.nodes.map((node) => [node.id, node.position]), focusOn(pull).folded.nodes.map((node) => [node.id, node.position]))
 })
 
+test('explicit zone folding follows the bounded subject, test and way-in model', () => {
+  const arranged = arrange(pull)
+  const subjectZone = arranged.zones.find((zone) => zone.label === 'Helpers · Posts')!
+  const testZone = arranged.zones.find((zone) => zone.tests)!
+  const parts = `fold:zone:${subjectZone.id}`
+  const context = `${parts}:way`
+  const allowed = (projection: string[]) => projection.every((value) => value === 'drawn') ||
+    (projection[0] === parts && projection[1] === parts && projection[2] === context)
+
+  for (const zones of [[], [subjectZone.id], [], [testZone.id]]) {
+    const { plan } = focusOn(pull, { opened: [], pinned: [], zones })
+    const projection = ['u1', 'tests:u1', 'c1'].map((id) => plan.groupOf[id] ?? (plan.cards.includes(id) ? 'drawn' : 'missing'))
+    assert.ok(allowed(projection), projection.join(', '))
+    assert.deepEqual(projection, zones.includes(subjectZone.id) ? [parts, parts, context] : ['drawn', 'drawn', 'drawn'])
+  }
+  assert.equal(allowed([parts, parts, parts]), false)
+  assert.equal(allowed(['drawn', parts, 'drawn']), false)
+})
+
 test('a review the host did not rate folds only the zones the reviewer folds, and the budget holds with every zone folded', () => {
   const zones = arrange(sample).zones
   const one = zones.find((zone) => !zone.tests && zone.members.length > 1)!
