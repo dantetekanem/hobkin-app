@@ -116,6 +116,8 @@ When someone reviews a pull request hobkin opened, hobkin reads the unresolved t
 
 ## Proof
 
+Partial draft model: `_specs/tla/review/ReviewFeedback.tla` with `_specs/tla/review/ReviewFeedback.cfg`. `File`, `Bound` and `Gate` cover the admission portion of A2, A3 and A12 for one unresolved thread. `eligible` assumes permission and feedback filtering already happened; `pending` abstracts running and waiting drafts. The current survey implements conflict priority and does not implement review rounds at all. The model's enabling, filing and closing actions are therefore proposed transitions, not verified implementation. The shared boundaries with `011-work` (queue), `024-github` (read-only survey), `032-change-review` (confirmation) and `045-dev-system` (run admission) remain to be proved jointly. A1, A4–A11 and remaining admission details require further models and implementation; live and rendered checks remain separate evidence.
+
 - A1. `hobkin/test/cli-work-review-threads.test.mjs` › "the survey reads each waiting hobkin PR's threads and reviews in one read-only call" and › "a failed read keeps the last answer and files nothing"
 - A2. `hobkin/test/cli-work-review-threads.test.mjs` › "only write access starts a round, and others, bots and hobkin's own replies are listed and never sent"
 - A3. `hobkin/test/cli-work-ship.test.mjs` › "review feedback files one round per set of comments, after a conflict's rebase, never beside a round that runs or waits" and › "a thread after three unresolved rounds starts no more"
