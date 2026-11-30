@@ -11,6 +11,31 @@ import { repository } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
 
+test('Boolean rule scope follows the model across global saves, overrides, clearing and refusals', t => {
+  const { root } = workspace(t);
+  let global = true;
+  const own = { api: null, web: null };
+  const compare = observed => assert.deepEqual(observed, [global, own.api ?? global, own.web ?? global]);
+  const actual = () => [null, 'api', 'web'].map(slug => rulesOf(root, slug).testsPass);
+  compare(actual());
+  for (const slug of ['api', 'web']) {
+    for (const value of [false, true]) {
+      setYoloRules(root, slug, { testsPass: value });
+      own[slug] = value;
+      compare(actual());
+      global = !value;
+      setYoloRules(root, null, { testsPass: global });
+      compare(actual());
+      assert.throws(() => setYoloRules(root, slug, { testsPass: 'invalid' }));
+      compare(actual());
+      setYoloRules(root, slug, { same: ['testsPass'] });
+      own[slug] = null;
+      compare(actual());
+    }
+  }
+  assert.throws(() => compare([global, !global, global]), assert.AssertionError);
+});
+
 function workspace(t, projects = ['api', 'web']) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-rules-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));

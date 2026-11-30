@@ -115,6 +115,8 @@ Group 3, "Ratings":
 
 ## Proof
 
+- A3 (Boolean-rule scope component): `_specs/tla/settings/YoloRuleScope.tla` and `_specs/tla/settings/YoloRuleScope.cfg` model two existing projects, one representative valid Boolean setting, clearing and rejected writes. `Isolation` and `Inherit` prove project independence and inheritance; `PreserveType` preserves the value domain. This assumes serialized writes and existing non-goal projects; other value types, concurrent persistence, host admission and the visible override control are not modeled. The neighboring 049 merge gate still needs a joint proof against effective rules.
+
 - A1. In hobkin, `test/cli-yolo-rules-defaults.test.mjs` › "with no rule set, each case of whyItAsks gives the answer it gave before, one case for each rule in the audit's table"
 - A2. In hobkin, `test/cli-yolo-rules.test.mjs` › "each setting takes its range and refuses what is outside it in plain words, writes nothing when one value is refused, refuses a name it does not know and takes none where the table allows it"
 - A3. In hobkin, `test/cli-yolo-rules.test.mjs` › "a setting for one project changes that project only, and clearing it returns the project to the rest"
