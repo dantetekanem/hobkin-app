@@ -70,7 +70,7 @@ export interface Preparing {
 const STEP_WORDS: Record<string, string> = {
   triage: 'Sort the changed files',
   'map-search': 'Find every changed definition',
-  'map-proof': "Run the project's tests",
+  'map-proof': "Run the project's tests and model checks",
   'risk-floor': 'Rate each definition',
   'risk-model': 'Review and reorganize the map',
   shape: 'Group the definitions into units',

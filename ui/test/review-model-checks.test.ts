@@ -38,10 +38,16 @@ const slice = (...runs: ProofRunSummary[]): ProofsState => ({ runs })
 const file = (path: string, status: ReviewFile['status'] = 'added'): ReviewFile => ({ id: path, path, status, binary: false, additions: 1, deletions: 0, summarized: false })
 const node = (path: string): Pick<ReviewNode, 'anchors' | 'subtitle'> => ({ subtitle: path, anchors: [{ fileId: path, side: 'added', startLine: 1, endLine: 2, hash: 'x' }] })
 
-test("a review's change is a hobkin change at the head it was reviewed at, and a pull request has none", () => {
+test("a review's change is a hobkin change at the head it was reviewed at, and a pull request is read at its head", () => {
   assert.deepEqual(reviewedChange({ id: 'change:hobkin-client:7fcf07', change: { head: HEAD } }), change)
-  assert.equal(reviewedChange({ id: 'pr:hobkin-sample/storefront/482', change: { head: HEAD } }), null)
+  assert.deepEqual(reviewedChange({ id: 'pr:hobkin-sample/storefront/482', change: { head: HEAD } }), { head: HEAD })
   assert.equal(reviewedChange({ id: 'sample', change: { head: HEAD } }), null)
+})
+
+test('a PR row opens its recorded run even after it leaves the proof slice', () => {
+  const recorded = [{ spec: SPEC, result: 'holds' as const, run: 'used', states: 3, unfired: [] }]
+  assert.equal(reviewModelRows(slice(run()), { head: HEAD }, [SPEC], recorded)[0]?.run, 'used')
+  assert.equal(modelLines(null, { head: HEAD }, [SPEC], recorded)[0]?.text, 'TLC: holds in 3 states')
 })
 
 test('a model is a .tla spec, or the spec a tla folder’s .cfg configures, and no other file', () => {
@@ -75,7 +81,7 @@ test('a model node says what TLC said at the reviewed head, and opens that run',
 test('a check of another commit or item never speaks for the reviewed head', () => {
   const older = run({ id: 'older', head: '0d3c53d99913e333731649d0904f54309cdd6b04' })
   const elsewhere = run({ id: 'elsewhere', item: 'ffff' })
-  assert.deepEqual(modelLines(slice(older, elsewhere), change, [SPEC]), [{ spec: SPEC, run: null, text: 'TLC: not checked at this commit', tone: 'warn' }])
+  assert.deepEqual(modelLines(slice(older, elsewhere), change, [SPEC]), [{ spec: SPEC, run: older.id, text: 'TLC: checked at an older commit', tone: 'quiet' }])
   assert.deepEqual(modelLines(null, change, [SPEC])[0]?.text, 'TLC: not checked at this commit')
   // A short head is the same commit.
   assert.equal(modelLines(slice(run({ head: 'bad8d2a' })), change, [SPEC])[0]?.text, 'TLC: holds in 7 states')

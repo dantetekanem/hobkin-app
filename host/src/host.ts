@@ -496,6 +496,13 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   }
   // The integrations: each folder under `integrations/`, found now that what they read is there (spec 064).
   const loadedIntegrations = (integrationHost = await IntegrationHost.load({
+    reviews: {
+      prepare: (id, flags) => reviews.prepare(id, { refresh: flags?.refresh, changeReview: flags?.changeReview, byAgent: true }),
+      stop: (id, reason) => reviews.stop(id, undefined, reason),
+      status: (id) => reviews.status(id),
+      list: () => reviews.list(),
+      onChange: (listener) => reviews.subscribe(listener),
+    },
     integrations: options.integrationFolder,
     live,
     ...(options.reviewGh ? { gh: options.reviewGh } : {}),

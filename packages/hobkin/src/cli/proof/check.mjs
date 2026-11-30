@@ -628,13 +628,13 @@ const MAIN = fileURLToPath(new URL('../main.mjs', import.meta.url));
  * record is written by the proof process, and answers at once with the run's id. A relative spec or cfg is read from
  * `root`, else from the project's folder.
  */
-export function checkProof({ home, spec, cfg, project, item, head, root, env = process.env }) {
+export function checkProof({ home, spec, cfg, project, item, head, root, minutes, env = process.env }) {
   const base = root ?? (project ? readProject(home, project)?.path : undefined);
   const id = newRunId(spec);
-  const flags = { '--cfg': cfg, '--project': project, '--item': item, '--head': head, '--root': base };
+  const flags = { '--cfg': cfg, '--project': project, '--item': item, '--head': head, '--root': base, '--minutes': minutes };
   const args = [MAIN, 'proof', 'check', spec, '--home', home, '--id', id];
   for (const [flag, value] of Object.entries(flags)) {
-    if (value) args.push(flag, value);
+    if (value != null) args.push(flag, String(value));
   }
 
   const child = spawn(process.execPath, args, {

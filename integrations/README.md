@@ -155,6 +155,7 @@ export default echo
 | `id` | The folder's name. |
 | `live` | True on the user's own app. False on a scripted host for development and tests: show sample data there and never reach a real service unless asked. |
 | `gh` | gh, GitHub's command line tool, when this host may run it (a live host, or a scripted one started with `--github`). |
+| `reviews` | Change Review, when provided by the host: `prepare(id, flags?)`, `stop(id, reason?)`, `status(id)`, `list()`, and optional `onChange(listener)` returning an unsubscribe function. |
 | `options` | What a test handed this integration (`integrationOptions[id]` on the host). Empty otherwise. Take your fakes from it. |
 | `log(line)` | One line in the host's log, prefixed with the id. Never log a secret. |
 | `changed()` | Call it when your state changes. The host then calls `state()` again and sends the result if it differs. |

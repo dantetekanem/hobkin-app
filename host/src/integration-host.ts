@@ -45,6 +45,7 @@ export interface IntegrationHostOptions {
   integrations?: string | readonly IntegrationModule[]
   live: boolean
   gh?: GhCall
+  reviews?: HostContext['reviews']
   /** What a test hands each integration, by id. */
   integrationOptions?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   log?: (line: string) => void
@@ -211,6 +212,7 @@ export class IntegrationHost {
         const context: HostContext = {
           id,
           live: options.live,
+          ...(options.reviews ? { reviews: options.reviews } : {}),
           ...(options.gh ? { gh: options.gh } : {}),
           options: Object.freeze({ ...options.integrationOptions?.[id] }),
           log: say,

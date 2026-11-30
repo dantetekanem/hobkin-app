@@ -484,6 +484,20 @@ export const GRAPH_RULES = 3
 
 /** Every review the host has prepared or is preparing, and what to do with them. */
 export class Reviews {
+  private readonly listeners = new Set<() => void>()
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  notify(): void {
+    this.options.onChange?.()
+    for (const listener of this.listeners) {
+      try { listener() } catch (error) { this.options.log?.(`Review listener failed: ${error}`) }
+    }
+  }
+
   private readonly statuses = new Map<string, ReviewStatus>()
   private readonly queue: Job[] = []
   private readonly running = new Map<string, Promise<void>>()
@@ -567,7 +581,7 @@ export class Reviews {
     if (next.phase == null) delete next.startedAt
     this.statuses.set(id, next)
     this.changedAt.set(id, at)
-    this.options.onChange?.()
+    this.notify()
   }
 
   /** Adds a line to what the review's preparation did, keeping the latest. */
@@ -700,7 +714,7 @@ export class Reviews {
       this.options.log?.(`Review ${id}: hobkin did not ${step.do === 'send' ? 'send an agent back to make it safe' : 'leave it to you'}: ${messageOf(error)}`)
       return 'later'
     }
-    this.options.onChange?.()
+    this.notify()
     return 'done'
   }
 
@@ -863,7 +877,7 @@ export class Reviews {
         }
       }
     }
-    if (retired) this.options.onChange?.()
+    if (retired) this.notify()
   }
 
   /** Where a finished change stands after a yes, as hobkin's records say. Null for a pull request, or when nothing was said yet. */
@@ -1016,7 +1030,7 @@ export class Reviews {
         if (head !== known.head) this.set(id, { head }, at)
       } else if (this.lookedHead.get(id) !== head) {
         this.lookedHead.set(id, head)
-        this.options.onChange?.()
+        this.notify()
       }
       const start = await source.start?.(target, head)
       if (start) this.keepStart(id, head, start)
@@ -1033,7 +1047,7 @@ export class Reviews {
     const stale = drawn != null && drawn !== start
     this.lookedStart.set(id, { head, start, stale })
     if (stale) this.watched.delete(id)
-    this.options.onChange?.()
+    this.notify()
   }
 
   /** Refresh checks the actual head before applying a previous merge order or the unchanged-review prompt. */
@@ -1393,7 +1407,7 @@ export class Reviews {
     } finally {
       this.sweeping = false
     }
-    if (gone) this.options.onChange?.()
+    if (gone) this.notify()
   }
 
   /** The pull requests with a review standing that nothing has marked closed yet, as the host asks GitHub about them. */
@@ -1406,7 +1420,7 @@ export class Reviews {
     if (this.options.store.landedAt(target)) return
     this.options.store.saveLanded(target, new Date(this.now()).toISOString())
     this.retire(reviewIdOf(target), target)
-    this.options.onChange?.()
+    this.notify()
   }
 
   skipForMerge(id: string, head: string): ReviewStatus {
@@ -1414,7 +1428,7 @@ export class Reviews {
     const target = this.target(id)
     if (!this.mergeOrdered(target, head)) this.options.store.saveExplicitMergeHead(target, head)
     try { this.stop(id, head) } catch { /* No review was running at that commit. */ }
-    this.options.onChange?.()
+    this.notify()
     return this.status(id)
   }
 
@@ -1423,14 +1437,14 @@ export class Reviews {
    * one under way finishes its map and starts no change review, and a change review is stopped where it is, its tests
    * with it. Whatever was ready before stays as it was. Refused when nothing of it is running.
    */
-  stop(id: string, head?: string): ReviewStatus {
+  stop(id: string, head?: string, reason?: string): ReviewStatus {
     const target = this.target(id)
     let stopped = false
     const waiting = this.queue.findIndex((job) => reviewIdOf(job.target) === id && (!head || (job.head ?? this.statuses.get(id)?.head) === head))
     if (waiting >= 0) {
       this.queue.splice(waiting, 1)
       this.asked.delete(id)
-      this.say(id, 'Stopped before it started, as you asked.')
+      this.say(id, reason ? `Stopped: ${reason}` : 'Stopped before it started, as you asked.')
       this.set(id, { state: this.options.store.newest(target) ? 'ready' : 'idle', phase: null })
       stopped = true
     }
@@ -1439,9 +1453,9 @@ export class Reviews {
       this.halted.add(id)
       stopped = true
     }
-    if (this.options.assessments?.stop(target, undefined, head)) stopped = true
+    if (this.options.assessments?.stop(target, reason, head)) stopped = true
     if (!stopped) throw new Unavailable('This review is not running, so there is nothing to stop.')
-    this.options.onChange?.()
+    this.notify()
     return this.status(id)
   }
 
@@ -1457,7 +1471,7 @@ export class Reviews {
     // What it is watched at stays, so the background does not build it again until its change moves.
     for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs]) kept.delete(id)
     this.asked.delete(id)
-    this.options.onChange?.()
+    this.notify()
     return { id, removed: true }
   }
 
@@ -2019,7 +2033,7 @@ export class Reviews {
       // A named host merges in its own time: the merge waits, with what the host does, until the host has closed it.
       if (waiting != null) {
         this.options.store.saveMergeAsked(target, { at, state: 'waiting', message: waiting, confirm })
-        this.options.onChange?.()
+        this.notify()
         return done
       }
       const waits = this.landingOf(target)?.state === 'refreshing'
@@ -2030,7 +2044,7 @@ export class Reviews {
         this.options.store.saveLanded(target, at)
         if (this.closedOn(target)) this.retire(id, target)
       }
-      this.options.onChange?.()
+      this.notify()
       return done
     } catch (error) {
       // What was never sent, because it was not what the user was shown, is no merge they asked for.
@@ -2038,7 +2052,7 @@ export class Reviews {
         this.options.store.saveMergeAsked(target, { at, state: 'failed', why: messageOf(error) })
         // It is not merged, whatever was recorded before, so it is listed, at the top, with why.
         this.options.store.saveLanded(target, null)
-        this.options.onChange?.()
+        this.notify()
       }
       throw error
     }
@@ -2194,7 +2208,7 @@ export class Reviews {
       if (pull) this.merged(id)
       this.options.store.saveLanded(target, new Date(this.now()).toISOString())
       if (target.kind === 'pull') this.retire(id, target)
-      this.options.onChange?.()
+      this.notify()
     }
     let said = closed ?? 'Removed.'
     if (target.kind === 'pull' && pull && branch) {
