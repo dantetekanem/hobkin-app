@@ -141,6 +141,26 @@ test('N opens the popup alone, once, outside fields; Command+Enter adds', () => 
   assert.equal(addsFromKey({ key: 'Enter', metaKey: false, ctrlKey: false }), false)
 })
 
+test('keyboard openings conform to the bounded input ownership model', () => {
+  const observations: boolean[] = []
+  const allowed: boolean[] = []
+  for (const key of ['n', 'w']) {
+    for (const modified of [false, true]) {
+      for (const repeat of [false, true]) {
+        for (const handled of [false, true]) {
+          for (const typing of [false, true]) {
+            observations.push(opensNewProject({ key, metaKey: modified, ctrlKey: false, altKey: false, repeat, handled, typing }))
+            allowed.push(key === 'n' && !modified && !repeat && !handled && !typing)
+          }
+        }
+      }
+    }
+  }
+  const check = (trace: boolean[]) => assert.deepEqual(trace, allowed)
+  check(observations)
+  assert.throws(() => check(observations.map((value, index) => index === 1 ? true : value)), { name: 'AssertionError' })
+})
+
 test('the keyboard goes to the project’s row on Work and its card on YOLO mode', () => {
   assert.equal(rowAfterAdd('work', 'app'), '[data-world-project="app"]')
   assert.equal(rowAfterAdd('yolo', 'app'), '[data-yolo-project="app"]')
