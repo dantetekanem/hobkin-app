@@ -65,6 +65,8 @@ The user, 2026-11-23: "the review is not connecting dots, i dont see what is the
 
 ## Proof
 
+- A8 (per-definition limit only): `_specs/tla/review/ReviewCoverBudget.tla` and `_specs/tla/review/ReviewCoverBudget.cfg` model successful admissions in `shared/review/draft.ts` (`addTestsFromBefore`). `JoinFirst` and `JoinSecond` preserve `Bound` by `Preservation`; eligibility and successful node resolution are assumed. The two-definition bound does not establish the review-wide twelve-node cap, ordering, deduplication, or joint graph invariants. The graph's appearance requires separate rendered evidence. Neighbor: `_specs/006-review-graph/spec.md` (joint graph boundary still unproved).
+
 - A1. `packages/change-review/test/zones.test.ts` › "a Rails path is a layer and the subject its file names, singular, with its namespace", › "a path of this repository is its part of the app and the folder it is about", › "a test takes the subject of the code it mirrors, in a test layer" and › "the same path gives the same zone, and a label is never a path"
 - A2. `packages/change-review/test/pipeline.test.ts` › "every part says where it runs from, or why nothing was looked for, and names its zone"; `packages/change-review/test/origins.test.ts` › "each way in a real pack names at a call site is an origin: a handler by its key, a route by its verbs and path, a listener, a task"
 - A3. `packages/change-review/test/pipeline.test.ts` › "every part says where it runs from, or why nothing was looked for, and names its zone"; `shared/test/review-lifecycle.test.ts` › "changed code only tests call says so, in its reason and its words"
