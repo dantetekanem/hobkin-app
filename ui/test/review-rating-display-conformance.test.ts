@@ -17,9 +17,15 @@ test('every bounded rating display observation matches ReviewRatingDisplay', () 
           scores: { safety: { score: 5, evidence: 'Measured risk.' } },
           ...(carried ? { atOtherCommit: 'Carried from another commit.' } : {}),
         } : null
-        const line = scoresLine({ yours, head: 'b'.repeat(40), underWay: false })
-        assert.ok(allowed(present, mismatch, carried, line.older))
-        assert.equal(line.state === 'older', line.older)
+        for (const underWay of [false, true]) {
+          const line = scoresLine({ yours, head: 'b'.repeat(40), underWay })
+
+          assert.ok(allowed(present, mismatch, carried, line.older))
+          assert.equal(line.state === 'older', line.older)
+          assert.equal(line.items.length > 0, present)
+          assert.equal(line.quiet === null, present)
+          if (!present) assert.equal(line.state, underWay ? 'pending' : 'unrated')
+        }
       }
     }
   }
