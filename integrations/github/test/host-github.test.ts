@@ -301,6 +301,26 @@ test('gh runs only the fixed read, and how it ends becomes the connection', asyn
   assert.equal(connected(partial).lists.pulls.length, 1)
 })
 
+test('recognized synthetic secrets are absent from error state and log', async () => {
+  const compare = (observed: string, secret: boolean) => {
+    assert.match(observed, /offline/)
+    assert.equal(observed.includes(TOKEN), false)
+    if (secret) assert.match(observed, /\[hidden\]/)
+  }
+  for (const stderr of ['ordinary offline error', `offline: ${TOKEN}`]) {
+    const logs: string[] = []
+    const github = new GitHub({ source: ghSource(async () => ({ kind: 'failed', code: 1, stdout: '', stderr })), onChange: () => {}, log: line => logs.push(line) })
+    try {
+      const state = await github.refresh()
+      const observed = [state.error, ...logs].join(' ')
+      compare(observed, stderr.includes(TOKEN))
+    } finally {
+      github.close()
+    }
+  }
+  assert.throws(() => compare(`offline: ${TOKEN}`, true), 'leaking a recognized secret is incompatible')
+})
+
 test('nothing shaped like a token reaches what gh said', async () => {
   const stderr = `HTTP 403: token ${TOKEN} has no access, Authorization: Bearer ${TOKEN}`
 
