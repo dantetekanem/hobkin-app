@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — 2026-11-30
+
+- Press ⌘Y to search agent conversations alongside your main chat history.
+- The desktop host can load commands from an external integration folder after you review its contents. If those contents change, the folder needs a new review.
+
 ## 0.2.9 — 2026-11-29
 
 - hobkin shows a **Tip** above the message input when one fits what you are doing, from 30 so far. A Tip stays for 30 seconds, and ⌘K search finds it again.
