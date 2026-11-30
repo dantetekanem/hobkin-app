@@ -181,6 +181,25 @@ test('the news a steered message carries is heard once the model reads it, and t
   assert.deepEqual(sessionsIn(said(2)), []);
 });
 
+test('memory news survives a queued message taken back and is acknowledged only on read', async t => {
+  const { keptPrompt } = await import('../src/cli/prompt-parts.mjs');
+  const h = await appHome(t);
+  let version = 'v1';
+  const keeper = keptPrompt({ memories: () => ({ index: version, entries: [{ name: 'reading', description: version, version }] }) });
+  keeper.memories();
+  h.app.runtime.main.promptNews = () => keeper.news();
+  await h.app.send('Start');
+  version = 'v2';
+  await h.app.send('Correction');
+  assert.match(h.pi.queue[0], /reading: v2/);
+  assert.ok(keeper.news(), 'queued is not read');
+  assert.deepEqual(await h.app.interrupt(), ['Correction']);
+  assert.ok(keeper.news(), 'taken back leaves news');
+  await h.app.send('Try again');
+  assert.match(h.pi.prompts.at(-1), /reading: v2/);
+  assert.equal(keeper.news(), null);
+});
+
 test('words kept for the window come back oldest first, each once, until they are forgotten', t => {
   const { root } = home(t);
   assert.deepEqual(readUnread(root), []);
