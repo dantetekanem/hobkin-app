@@ -90,6 +90,20 @@ test('a language it does not know shows as plain text', async () => {
   assert.equal(languageOf('Makefile'), null)
 })
 
+test('highlight delivery follows ReviewHighlightChunks prefix traces', async () => {
+  const code = Array.from({ length: 5 }, (_, index) => `const n${index} = ${index}`).join('\n')
+  async function prefixTrace(language: string | null) {
+    const trace = [0]
+    for await (const part of highlightInChunks(code, language, 2)) {
+      assert.equal(part.from, trace.at(-1), 'each part starts at the end of the previous one')
+      trace.push(part.from + part.lines.length)
+    }
+    return trace
+  }
+  assert.deepEqual(await prefixTrace('typescript'), [0, 2, 4, 5])
+  assert.deepEqual(await prefixTrace(null), [0, 5])
+})
+
 test('a long file comes in parts that add up to the same tokens', async () => {
   const long = Array.from({ length: 90 }, (_, index) => `export const value${index} = \`line ${index}\n  still ${index}\` // ${index}`).join('\n')
   const whole = await highlightCode(long, 'typescript')

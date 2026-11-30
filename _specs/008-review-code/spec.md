@@ -80,6 +80,28 @@ The story movement boundary with [007-review-story](../007-review-story/spec.md)
 
 `_specs/tla/review/ReviewGrammarCache.tla` and `_specs/tla/review/ReviewGrammarCache.cfg` model the promise cache in `languages.ts` (`loadGrammar`). `First`, `Repeat` and `Unknown` represent first requests, repeated requests and requests for null or ordinary unsupported language names. `InitialCache` and `PreserveCache` show that only requested supported keys are recorded and these keys are retained. The model abstracts two supported languages and the request cache, not asynchronous worker delivery, promise failure, inherited object property names, grammar-internal dependencies or actual network traffic. The focused highlighting tests check promise identity, distinct requests, unknown-language fallback and the loaded-language list. A5's existing token test checks both theme colors in one pass; mounted theme switching, network and bundle size remain empirical checks. This cache belongs to the code display and does not change story state.
 
+### Formal highlight delivery (A9)
+
+`_specs/tla/review/ReviewHighlightChunks.tla` and `_specs/tla/review/ReviewHighlightChunks.cfg` model the contiguous prefix delivered by `highlightWith` in `highlight-core.ts`. `NextChunk` corresponds to the generator's loop and `Plain` to its no-grammar branch. `InitialPrefix` and `PreservePrefix` prove bounds and monotonic delivery for a five-line file with two-line chunks. Assume a successfully completed request, positive chunk size, and that the tokenizer returns one output line per source line. The check "highlight delivery follows ReviewHighlightChunks prefix traces" compares both paths against real output offsets and lengths. It does not prove virtual-list behavior or performance.
+
+### Coverage map
+
+| Criterion | Logical evidence | Separate empirical evidence still needed |
+| --- | --- | --- |
+| A1 | `ReviewCodeSelection.Navigate`, `PreserveSelection`; Enter test | Double-click, spring timing and camera containment |
+| A2 | Conversation is outside the panel's modeled state | Mounted conversation interaction |
+| A3 | Pure diff-row test: line numbers, markers and changed words; no transition | Rendered tint and emphasis |
+| A4 | `ReviewDiffGap.Expand`, `Whole`, `RevealSafety`; context and trace tests | Mounted controls |
+| A5 | Pure token test: both theme colors from one pass; no transition modeled | Mounted theme switch without a request |
+| A6 | `ReviewGrammarCache.First`, `Repeat`, `Unknown`, `PreserveCache` | Network and gzipped bundle size |
+| A7 | `ReviewCodeSelection.Close`, `PreserveSelection`; Escape test | Restored camera framing |
+| A8 | `ReviewPanelShare.Resize`, `Restore`, `PreserveShare` | Drag, camera movement and actual restart |
+| A9 | `ReviewHighlightChunks.NextChunk`, `Plain`, `PreservePrefix` | First paint and frame rate |
+| A10 | Pure diff-row classification test; no transition | Rendered added/deleted/renamed/binary states |
+| A11 | No transition modeled | Reduced-motion fade and absence of travel |
+
+No model proves the rendering requirements. The passive tests establish logical output and bounded history only; the joint camera invariant remains unresolved.
+
 ## Steps
 
 - [ ] S1 (A5, A6). The highlighter: core build, JavaScript engine, lazy grammars, both themes as variables, in a worker.
