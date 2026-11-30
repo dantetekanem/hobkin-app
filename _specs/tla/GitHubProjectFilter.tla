@@ -9,7 +9,10 @@ Repo == [r \in Rows |-> IF r = "r3" THEN "elsewhere" ELSE "api"]
 \* words: A row is included exactly when All or its normalized repository is selected.
 Projection(tab) == {r \in Rows : tab = All \/ Repo[r] = tab}
 
-Projects == {"api", "elsewhere"}
+Projects == {"api", "elsewhere", "quiet"}
+
+\* words: All is shown only when at least one eligible project exists; empty projects still have a tab.
+Tabs(a) == IF a = {} THEN {} ELSE {All} \cup a
 
 \* words: A remembered project that is unavailable falls back to All.
 Effective(w, a) == IF w \in a THEN w ELSE All
@@ -49,4 +52,19 @@ THEOREM Preservation == Inv /\ Next => Inv'
 <1>2. Inv /\ Availability => Inv'
   BY SMT DEF Inv, Availability, Effective, Projection
 <1> QED BY <1>1, <1>2 DEF Next
+
+\* words: The eligible quiet project retains its tab despite having no matching issues.
+THEOREM QuietTab == Inv /\ "quiet" \in available =>
+  /\ "quiet" \in Tabs(available) /\ Projection("quiet") = {}
+BY SMT DEF Inv, Tabs, Projection, Repo, Rows, All
+
+\* words: Without eligible projects there are no tabs and every row is visible.
+THEOREM NoTabs == Inv /\ available = {} => /\ Tabs(available) = {} /\ visible = Rows
+<1>1. Inv /\ available = {} => selected = All
+  BY SMT DEF Inv, Effective
+<1>2. Projection(All) = Rows
+  BY SMT DEF Projection
+<1>3. Inv /\ available = {} => Tabs(available) = {}
+  BY SMT DEF Tabs
+<1> QED BY <1>1, <1>2, <1>3 DEF Inv
 ====

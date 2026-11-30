@@ -120,11 +120,15 @@ test('project availability preserves the remembered projection or falls back to 
     { ...elsewhere, number: 2, repo: 'hobkin-sample/api' },
     elsewhere,
   ] }
-  const candidates = [project('api', { repo: 'hobkin-sample/api' }), project('elsewhere', { repo: elsewhere.repo })]
-  for (const wanted of [null, 'api', 'elsewhere']) {
-    for (const available of [candidates, [candidates[0]!], [], [candidates[1]!], candidates]) {
-      const tab = chosenTab(projectTabs(available, source), wanted)
-      const expected = available.some(project => project.slug === wanted) ? wanted === 'api' ? [1, 2] : [3] : [1, 2, 3]
+  const candidates = [project('api', { repo: 'hobkin-sample/api' }), project('elsewhere', { repo: elsewhere.repo }), project('quiet', { repo: 'hobkin-sample/quiet' })]
+  for (const wanted of [null, 'api', 'elsewhere', 'quiet']) {
+    for (let subset = 0; subset < 8; subset++) {
+      const available = candidates.filter((_, index) => (subset & (1 << index)) !== 0)
+      const tabs = projectTabs(available, source)
+      assert.deepEqual(tabs.map(tab => tab.slug), available.length ? [null, ...available.map(project => project.slug)] : [])
+      if (available.some(project => project.slug === 'quiet')) assert.equal(tabs.find(tab => tab.slug === 'quiet')?.count, 0)
+      const tab = chosenTab(tabs, wanted)
+      const expected = available.some(project => project.slug === wanted) ? wanted === 'api' ? [1, 2] : wanted === 'quiet' ? [] : [3] : [1, 2, 3]
       assert.deepEqual(pageIn(source, tab).issues.map(issue => issue.number), expected)
     }
   }
