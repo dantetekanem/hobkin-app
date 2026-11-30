@@ -62,6 +62,12 @@ Double-clicking a node shows its code. A panel rises from the bottom to 30% of t
 - A10. `ui/test/diff-rows.test.ts` › "handles added, deleted, renamed and binary files"
 - A11. check: reduced motion on, open and close the panel.
 
+### Formal panel selection model
+
+`_specs/tla/review/ReviewCodeSelection.tla` and `_specs/tla/review/ReviewCodeSelection.cfg` model the graph panel's selection ownership. `Navigate` abstracts opening and following a different code target (session.ts `openCode` and `apply`); `Pick` abstracts UI selection of a line on that target (`selectLines`); `Close` abstracts closing (`closeCode`). `InitialSelection` and `PreserveSelection` establish that selection is empty or belongs to the displayed target, including on close (A7, part of A1). The two abstract targets stand for distinct graph nodes, not every tab or file. The UI must supply a selection for the displayed target; the store setter alone does not enforce this assumption. The model assumes a fresh session and does not cover restore, tab changes or arbitrary setter calls.
+
+The story movement boundary with [007-review-story](../007-review-story/spec.md) is represented only by a change of target; joint preservation of story focus, camera and panel state remains unproved. A2, A3–A6 and A8–A11 are outside this model; rendering, timing, grammar requests, bundle size, persistence and reduced motion require separate evidence. The existing manual checks remain necessary.
+
 ## Steps
 
 - [ ] S1 (A5, A6). The highlighter: core build, JavaScript engine, lazy grammars, both themes as variables, in a worker.
