@@ -48,6 +48,18 @@ test('with no host a part shows its sample, made once; with a host its slice, el
   assert.deepEqual(sliceOf('sketch', state(), true), { lines: -1 })
 })
 
+test('slice trace drops stale values on reset and rejects a retained-value transition', () => {
+  setWindowParts([part])
+  const sent = applyHostMessage(initialHostState, message({ slices: { sketch: { lines: 9 } } }))
+  const kept = applyHostMessage(sent, message({ slices: { other: 1 } }))
+  const reset = applyHostMessage(kept, message({ reset: true }))
+  const trace = [sliceOf('sketch', sent, false), sliceOf('sketch', sent, true),
+    sliceOf('sketch', kept, true), sliceOf('sketch', reset, true)]
+  const allowed = [{ lines: 3 }, { lines: 9 }, { lines: 9 }, { lines: -1 }]
+  assert.deepEqual(trace, allowed)
+  assert.throws(() => assert.deepEqual([...trace.slice(0, 3), sliceOf('sketch', kept, true)], allowed))
+})
+
 test('a folder that fails to load is left out and the others stay', async () => {
   const logged: string[] = []
   const loaded = await loadWindowParts(

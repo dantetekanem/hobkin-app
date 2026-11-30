@@ -64,6 +64,8 @@ Today only hobkin's main conversation gets a tool from the host (`client`, throu
 
 ## Proof
 
+Partial formal model (A3, slice reset): [`IntegrationSlice.tla`](../tla/IntegrationSlice.tla) and [`IntegrationSlice.cfg`](../tla/IntegrationSlice.cfg). Keep, Replace and Reset abstract `slicesAfter`; Connection abstracts the host flag used by `sliceOf`. InitialSafety, StepSafety and ResetSafety cover display provenance and removal of a stale slice on reset. Assumes a registered part and non-null slice values; payload contents and transport accuracy are abstracted. Shares the connection-source rule with [023-integrations](../023-integrations/spec.md), whose IntegrationDisplay model uses the same live flag; joint proof remains outstanding. Other criteria and native window evidence remain unverified by this model.
+
 - A1. check: a `git archive` copy with `integrations/github/` deleted: typecheck, `vite build`, the host and window tests, a scripted host started on a scratch home.
 - A2. `integrations/github/test/*` (the 024 tests, moved).
 - A3. `host/test/integration-host.test.ts`, `ui/test/integration-parts.test.ts`, on a test integration.
