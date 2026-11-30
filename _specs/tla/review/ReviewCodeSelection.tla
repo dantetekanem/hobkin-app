@@ -1,6 +1,6 @@
 ---- MODULE ReviewCodeSelection ----
-\* models: ui/src/features/review/state/session.ts, ui/src/features/review/code/CodePanel.tsx
-EXTENDS TLC
+\* models: ui/src/features/review/state/session.ts, ui/src/features/review/code/CodePanel.tsx, shared/review/notes.ts
+EXTENDS TLAPS
 VARIABLES code, selection
 vars == <<code, selection>>
 Files == {"A", "B"}
@@ -19,6 +19,19 @@ Close == /\ code # "closed" /\ code' = "closed" /\ selection' = "none"
 Next == Navigate \/ Pick \/ Close
 \* words: Selected lines belong only to the visible code file.
 VisibleSelection == selection = "none" \/ selection = code
+\* words: A newly projected note has a line target only when the current panel has a selection; other target kinds are abstracted by none.
+NoteLine == IF selection = "none" THEN "none" ELSE selection
+\* words: A line target belongs to the visible file and cannot survive closing or navigating to another file without a new selection.
+JointSafety == /\ VisibleSelection
+               /\ (NoteLine # "none" => code \in Files /\ NoteLine = code)
+\* words: The panel stays in the finite domain and a selection is either absent or on an open file.
+Safe == /\ code \in (Files \cup {"closed"})
+        /\ selection \in (Files \cup {"none"})
+        /\ JointSafety
 \* words: The small panel model starts closed and follows these transitions.
 Spec == Init /\ [][Next]_vars
+THEOREM InitiallySafe == Init => Safe
+BY DEF Init, Safe, JointSafety, VisibleSelection, NoteLine, Files
+THEOREM PreserveJoint == Safe /\ [Next]_vars => Safe'
+BY DEF Safe, JointSafety, VisibleSelection, NoteLine, Files, Next, Navigate, Pick, Close, vars
 ====
