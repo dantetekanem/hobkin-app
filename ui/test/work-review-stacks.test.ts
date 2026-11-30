@@ -6,6 +6,7 @@ import { learnCodeHosts } from '#shared/review/ids.ts'
 import type { ReviewListItem } from '#shared/review/status.ts'
 import { rowsOf, type ReviewRow } from '../src/features/work/ai-reviews.ts'
 import { orderRows } from '../src/features/work/review-list.ts'
+import { sortStory, waitingRows } from '../src/features/work/review-story.ts'
 import { entriesOf, oneRowPerLayer, placeLookup, projectEntries, projectLookup, rowsIn, stackHeading, stackLookupOf } from '../src/features/work/review-stacks.ts'
 
 const at = '2026-11-24T12:00:00Z'
@@ -22,6 +23,21 @@ const changeReview = (layer: number, over: Partial<ReviewListItem> = {}) => item
 const pullReview = (layer: number, over: Partial<ReviewListItem> = {}) => item(`pr:dantetekanem/rpsleague/${195 + layer}`, { kind: 'pull', project: 'dantetekanem/rpsleague', head: head(layer), ...over })
 const rows = (reviews: ReviewListItem[]): ReviewRow[] => rowsOf({ reviews })
 const placeOf = placeLookup(changes)
+
+test('story and list agree on distinct stack layers for every duplicate-row combination', () => {
+  const candidates = [changeReview(1), pullReview(1), changeReview(2), pullReview(2)]
+  const matches = (deduplicate: typeof oneRowPerLayer) => Array.from({ length: 16 }, (_, mask) => mask).every((mask) => {
+    const input = rows(candidates.filter((_, index) => (mask & (1 << index)) !== 0))
+    const expected = [1, 2].filter((layer) => (mask & (3 << (2 * (layer - 1)))) !== 0)
+    const unique = deduplicate(input, placeOf)
+    const story = sortStory(waitingRows(unique), stackLookupOf(placeOf))
+    const layers = story.map((row) => placeOf(row)?.layer)
+    return layers.join(',') === expected.join(',') && unique.length === expected.length
+  })
+
+  assert.equal(matches(oneRowPerLayer), true)
+  assert.equal(matches((input) => [...input]), false)
+})
 
 test('a change review and its pull request review are one row, the pull request, with the change review grades when it has none', () => {
   const list = rows([changeReview(2, { needs }), pullReview(2), changeReview(3)])
