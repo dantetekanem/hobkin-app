@@ -137,6 +137,20 @@ test('file receipts stay on the file, not every named case', () => {
   assert.equal(named?.shows, undefined)
 })
 
+test('named case receipts match local evidence regardless of aggregate file success', () => {
+  const path = 'test/helpers/posts.test.js'
+  const name = 'repeated mentions are one lookup'
+  for (const filePass of [false, true]) for (const localPass of [false, true]) for (const localFail of [false, true]) {
+    const baseline = run('baseline', [path], filePass ? [] : [path])
+    const runs: TestRun[] = [baseline]
+    if (localPass) runs.push({ ...baseline, cases: [{ path, name, status: 'passed' }] })
+    if (localFail) runs.push({ ...baseline, cases: [{ path, name, status: 'failed' }] })
+    const named = nodeTestsOf(input({ runs })).find((entry) => entry.path === path && entry.symbol === name)
+    const expected = localFail ? 'failed' : localPass ? 'passed' : 'not-run'
+    assert.equal(named?.at_head, expected)
+  }
+})
+
 test('named cases use local failures, not unknown or sibling failure locations', () => {
   const path = 'test/helpers/posts.test.js'
   const named = (line?: number) => nodeTestsOf(input({ runs: [
