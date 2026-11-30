@@ -114,7 +114,44 @@ Partial split-stack display model: [`GitHubStackLists.tla`](../tla/GitHubStackLi
 
 Partial list coverage model: [`GitHubListCoverage.tla`](../tla/GitHubListCoverage.tla), [`GitHubListCoverage.cfg`](../tla/GitHubListCoverage.cfg). A10's incomplete-result flag maps to Observe, Preservation and CompleteList, assuming a numeric reported total and raw returned count. The parser comparator in `integrations/github/test/host-github.test.ts` checks all twelve count combinations even when rows are filtered out as closed. The rendered empty and truncation words and the actual fifty-row query limit remain separate evidence.
 
-Remaining evidence by criterion: A1–A3, A6–A7, A12–A15 and A24–A25 need separate host-side conformance and are not established by the passive display models; A8–A9, A18–A19 and A23 need native keyboard, motion or link checks; A10–A11 and A17 need rendered state coverage; A20–A22 need full counts, history and persistence; A26 and A28–A30 need general stack graph and presentation coverage. A18's pull-request behavior also differs from the current `GitHubScreen.tsx` entry comment (pull requests open in Review, issues open on GitHub), consistent with [032-change-review](../032-change-review/spec.md) A17. Do not treat the older universal link claim as established.
+### Criterion coverage and evidence limits
+
+The models above are bounded specifications, not proofs of the whole implementation. The table maps every active criterion to the current formal or executable evidence and identifies what still needs separate verification. An empirical check is not a theorem; a contradictory criterion is not a passing one.
+
+| Criterion | Model or current executable evidence | Remaining evidence |
+|---|---|---|
+| A1 | GitHubIssueMembership Observe/SharedIssue; GitHubReviewStatus ObserveReview/ObserveChecks; injected parser tests in `integrations/github/test/host-github.test.ts` | Real query transport, arbitrary payloads and all row fields |
+| A2 | GitHubConnectionDisplay Observe/ConnectedData | Real program discovery and rendered connection states |
+| A3 | Injected fixed-read test in `host-github.test.ts` | Integration-wide read-only wording conflicts with current separate issue commands; do not certify it |
+| A4 | GitHubReadCache Start/Join/NoSecondStart | Actual host scheduling |
+| A5 | GitHubReadCache Fail/Preservation, GitHubConnectionDisplay Observe | Real network errors and displayed wording |
+| A6 | GitHubSourceSelection Select/Preservation and mocked host-part test | CLI mode wiring on a real host |
+| A7 | `integrations/github/test/host-part.test.ts` confirms old `github.open` is absent | Current `system.open` boundary and updated link criterion |
+| A8 | InputOwnership GitHubCanvas/GitHubCanvasSafety | Local focus, Enter, refresh, Escape and native event delivery |
+| A9 | Sample-source and movement decisions | Native stagger, refresh motion and Still behavior |
+| A10 | GitHubListCoverage Observe/CompleteList | Rendered empty/truncation words and real fifty-row limit |
+| A11 | IntegrationSlice Safety/StepSafety and GitHubSourceSelection | Actual connection card and MCP separation in rendered window |
+| A12 | GitHubSlicePublication Update/Reset/EqualUpdate | Socket delivery under real connection changes |
+| A13 | GitHubErrorDisplay Observe/Preservation; synthetic state/log test | Arbitrary recognition and all wire paths |
+| A14 | GitHubReadCache Hide/Expire; GitHubRefreshGate Tick/ClosedNoTick; fake-clock tests | Real timing and concurrent transport |
+| A15 | GitHubConnectionDisplay Observe; injected duration test | Actual process termination and real elapsed time |
+| A16 | IntegrationSlice Keep/Replace/Reset; HostReconnect GitHubReset; GitHubSlicePublication Preservation | Actual native reconnect |
+| A17 | GitHubConnectionDisplay and GitHubReviewStatus projections | Rendered page, account/time and all three groups |
+| A18 | Current `GitHubScreen.tsx` routes pulls into Review, consistent with [032-change-review](../032-change-review/spec.md) A17 | Older universal GitHub link claim conflicts; current navigation and browser behavior unverified |
+| A19 | GitHub card source and screen registry | Native navigation and initial focus |
+| A20 | GitHubProjectFilter QuietTab/NoTabs; `integrations/github/test/window-projects.test.ts` | General count identity, Work ordering and rendering |
+| A21 | GitHubProjectFilter Select/Preservation | All list types, reviewed-history truncation and rendered counts |
+| A22 | GitHubProjectFilter Availability; GitHubVisitState Restore/Fresh | Actual process reload and multi-entry native history |
+| A23 | InputOwnership GitHubCanvasSafety | Actual local keyboard selection, focus and motion |
+| A24 | GitHubProjectOrigin First/Repeat/Ineligible | Real git invocation and arbitrary origin forms |
+| A25 | GitHubBranchProjection Observe/NoForkHead | Real query transport |
+| A26 | GitHubStackGraph Observe/NoUngroundedEdge; `integrations/github/test/pull-stacks.test.ts` | General branch matching, shared representation and arbitrary graph sizes |
+| A27 | GitHubIssueOrder Choose, GitHubStackOrder Choose, GitHubVisitState Restore/Fresh | Ties, other reviewed list ordering and native control layout |
+| A28 | GitHubStackOrder Choose/Preservation | Larger stacks and joint project scoping |
+| A29 | GitHubStackLists Observe/Preservation | Larger split stacks, expansion, accessibility and native motion |
+| A30 | Sample fixture checked by `integrations/github/test/window-page-order.test.ts` | Static sample content needs no state-machine theorem; rendered sample remains unverified |
+
+The original A3, A7 and A18 wording cannot be certified without reconciling it with the newer behavior. Native UI and real transport evidence cannot be inferred from these models or synthetic tests.
 
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
