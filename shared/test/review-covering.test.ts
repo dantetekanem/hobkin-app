@@ -79,6 +79,26 @@ test('at most 3 unchanged tests join for a changed definition and 12 for a revie
   const perDefinition = new Map<string, string[]>()
   for (const node of before) for (const id of node.covers ?? []) perDefinition.set(id, [...(perDefinition.get(id) ?? []), node.subtitle!])
   assert.ok([...perDefinition.values()].every((paths) => paths.length <= 3))
+  // Replay admissions from the real graph against the model's count transitions.
+  const replay = (nodes: readonly ReviewNode[]) => {
+    const admitted = new Set<string>()
+    const counts = new Map<string, number>()
+    for (const node of nodes) {
+      for (const id of node.covers ?? []) {
+        const count = counts.get(id) ?? 0
+        assert.ok(count < 3, 'definition budget exhausted')
+        if (!admitted.has(node.id)) {
+          assert.ok(admitted.size < 12, 'review budget exhausted')
+          admitted.add(node.id)
+        }
+        counts.set(id, count + 1)
+      }
+    }
+  }
+  replay(before)
+  const target = [...perDefinition].find(([, paths]) => paths.length === 3)?.[0]
+  assert.ok(target)
+  assert.throws(() => replay([...before, { ...before[0]!, covers: [target] }]), /definition budget exhausted/)
   // Every definition gets its request test first, before any definition gets a third test.
   assert.equal(before.filter((node) => node.subtitle!.startsWith('test/e2e/')).length, 6)
 })
