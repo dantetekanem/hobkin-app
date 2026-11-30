@@ -26,6 +26,19 @@ const { useRoutines } = await import('../src/features/routines/store.ts')
 const { hostStore } = await import('../src/lib/host/client.ts')
 const { applyHostMessage } = await import('../src/lib/host/state.ts')
 
+test('LocationRestore accepts saved screens and rejects incompatible restoration', () => {
+  const inputs = [{ screen: 'home' }, { screen: 'reports' }, { screen: 'invalid' }, null]
+  const expected = ['home', 'reports', null, null]
+  const check = (restore: typeof readSpot) => {
+    for (const first of inputs) for (const [index, input] of inputs.entries()) {
+      restore(JSON.stringify(first))
+      assert.equal(restore(JSON.stringify(input))?.screen ?? null, expected[index])
+    }
+  }
+  check(readSpot)
+  assert.throws(() => check(() => readSpot('{"screen":"home"}')), assert.AssertionError)
+})
+
 const settled = () => new Promise<void>((resolve) => queueMicrotask(resolve))
 const report = { id: 'local:recap:1', title: 'Morning recap', body: 'Useful: A finding.', outcome: 'completed', at: '2026-11-10T08:00:00Z' }
 
