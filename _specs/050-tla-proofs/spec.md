@@ -182,6 +182,8 @@ Every view keeps its controls still when the content changes: fixed heights, cla
 
 ## Proof
 
+A9 partial display coverage: [`ProofStepWindow.tla`](../tla/review/ProofStepWindow.tla) and [`ProofStepWindow.cfg`](../tla/review/ProofStepWindow.cfg) model the six-position step bar through `Select`, with initial, selection and stutter safety theorems. The bounded model assumes a nonempty trace of up to eight positions and valid selections. `ui/test/proof-step-window-conformance.test.ts` compares bounded selections with the implementation and rejects a stationary window when the selected position leaves it. This is a local display projection, not a shared work or review transition; native layout, graph grouping and other A9 claims remain separate evidence.
+
 Partial formal coverage: [`ProofVerdict.tla`](../tla/review/ProofVerdict.tla) and [`ProofVerdict.cfg`](../tla/review/ProofVerdict.cfg) model A11's aggregate verdict through `Receive`, `Safety`, and its initial, receive and stutter theorems. The abstraction assumes the final toolbox messages have already been parsed and collapses their obligations into empty, all proved or incomplete. Individual obligation labels can still say proved after a nonzero exit; only the aggregate verdict is gated. The executable comparison in `cli-proof-tlaps.test.mjs` checks that gate, not the external prover's soundness.
 
 Remaining: A1–A10 and A12–A24, including the joint run-record/review/landing invariants with [011](../011-work/spec.md), [032](../032-change-review/spec.md) and [049](../049-yolo-mode/spec.md), require separate models and coverage. Process termination, event rate, install integrity and live/visual behavior (A7–A10, A12, A16, A22) require empirical checks; this model cannot establish them.
