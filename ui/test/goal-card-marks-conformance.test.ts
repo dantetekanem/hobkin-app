@@ -7,11 +7,12 @@ const marks = [undefined, 'kept', 'dropped'] as const
 
 function compare(rejectSixth = true) {
   for (let encoding = 0; encoding < 3 ** ids.length; encoding++) {
-    const picks: CardPicks = { marks: {}, changes: {} }
+    const chosen: Record<string, 'kept' | 'dropped'> = {}
     ids.forEach((id, index) => {
       const mark = marks[Math.floor(encoding / 3 ** index) % 3]
-      if (mark) picks.marks[id] = mark
+      if (mark) chosen[id] = mark
     })
+    const picks: CardPicks = { marks: chosen, changes: {} }
     const kept = ids.filter(id => picks.marks[id] === 'kept')
     if (kept.length === 6) continue
     for (const id of ids) {
