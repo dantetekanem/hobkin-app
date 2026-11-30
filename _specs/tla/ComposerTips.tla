@@ -234,4 +234,51 @@ BY ObservationPreservesLiveCard, ContextPreservesLiveCard, AttentionPreservesLiv
 \* words: Every displayed card in a modeled history is valid.
 THEOREM LiveCardHistory == Spec => []LiveCardValid
 BY LiveCardInit, LiveCardStep, PTL DEF Spec
+
+\* words: An observed winner has a catalog lesson.
+THEOREM CatalogWinner == \A raw,n : Pool(raw) # {} => Winner(Pool(raw),n) \in Lessons
+BY WinnerInPool DEF Pool
+
+\* words: An observation preserves all state types.
+THEOREM TypedObserve ==
+  \A s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw \cup {"unknown"} :
+    TypeOK /\ Observe(s,k,raw,n) => TypeOK'
+BY CatalogWinner DEF TypeOK, Observe, Cards, Tokens
+
+\* words: Attention changes preserve all state types.
+THEOREM TypedAttention == TypeOK /\ Attention => TypeOK'
+BY DEF TypeOK, Attention
+
+\* words: A switch advances a naturally bounded scope and resets local state.
+THEOREM TypedSwitch == LastScope \in Nat /\ TypeOK /\ SwitchHome => TypeOK'
+BY DEF TypeOK, SwitchHome, Scopes
+
+\* words: Context and independent-use updates preserve all state types.
+THEOREM TypedContext == \A next \in SUBSET Lessons : TypeOK /\ Context(next) => TypeOK'
+BY DEF TypeOK, Context
+THEOREM TypedIndependent == \A l \in Lessons : TypeOK /\ IndependentUse(l) => TypeOK'
+BY DEF TypeOK, IndependentUse
+
+\* words: Deadline callbacks preserve state types.
+THEOREM TypedDeadline == \A t \in Tokens : TypeOK /\ Deadline(t) => TypeOK'
+BY DEF TypeOK, Deadline
+
+\* words: A dismissal retains the typed presentation and catalog effect fields.
+THEOREM TypedDismissal == \A t \in Tokens : TypeOK /\ Choose(t) => TypeOK'
+BY DEF TypeOK, Choose, Catalog
+
+\* words: Natural scope bounds and typed state are sufficient for type preservation on each step.
+THEOREM TypedStep == LastScope \in Nat /\ TypeOK /\ [Next]_vars => TypeOK'
+BY TypedObserve, TypedAttention, TypedSwitch, TypedContext, TypedIndependent, TypedDeadline,
+   TypedDismissal DEF Next, vars, TypeOK
+
+\* words: The entire history stays typed for positive natural scope bounds.
+THEOREM TypedHistory == [](LastScope \in Nat /\ LastScope >= 1) /\ Spec => []TypeOK
+BY TypedInit, TypedStep, PTL DEF Spec
+
+\* words: The type induction discharges the history rules' typed-state assumption.
+THEOREM TypedHistoryRules ==
+  [](LastScope \in Nat /\ LastScope >= 1) /\ Spec =>
+    DecisionsNotRewound /\ IndependentEvidenceOnly
+BY TypedHistory, SpentHistory, IndependentEvidenceHistory
 ====
