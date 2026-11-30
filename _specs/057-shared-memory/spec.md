@@ -62,6 +62,8 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A11 and A14 (page totals only): `_specs/tla/continuity/MemoryPageCounts.tla` and `_specs/tla/continuity/MemoryPageCounts.cfg` model `countsOf` in `ui/src/features/memory/groups.ts`. `CountConsistent` preserves the separate current, past and unconfirmed totals for a fixed collection of two entries; age and confirmation flags are supplied by the caller. The existing `ui/test/memory-groups.test.ts` tests cover the totals. This is a read-only page projection, not a proof of storage or confirmation transitions. The persistence boundary in [014-continuity](../014-continuity/spec.md) is not established by this model.
+
 - A16 (quotation display only): `_specs/tla/continuity/MemoryQuotation.tla` and `_specs/tla/continuity/MemoryQuotation.cfg` model `saidWords` in `ui/src/features/memory/groups.ts`. `DisplaySafe` restricts quotations to Chat and window source labels with words present. This assumes the host supplied accurate source labels; it does not prove provenance at the host boundary, concurrent adds, or stale drafts. The neighboring 014-continuity boundary is not yet composed. The existing quotation test in `ui/test/memory-groups.test.ts` checks the display rule; `ui/test/memory-quotation-conformance.test.ts` compares all 12 modeled inputs to the real display function and rejects a deliberately incompatible display. Native rendering remains separate.
 
 - A1. In hobkin, `test/cli-memories.test.mjs` › "an add is refused for a name in use, for a near double naming the other, for what looks like a secret, and for bad fields" and › "every change is undone each way, and an undo is refused once the memory changed since"
