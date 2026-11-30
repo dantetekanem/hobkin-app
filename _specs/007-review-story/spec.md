@@ -77,7 +77,7 @@ Bounded proof coverage and remaining evidence:
 | A1 | Visit/StartSafe/PreserveSafe: valid seen step; focus levels tested separately; blur wording conflicts with Decisions. |
 | A2 | Travel geometry tests; pulse timing needs native measurement, no action theorem. |
 | A3 | Camera geometry tests, not rendered bounds over all layouts. |
-| A4 | Reveal-once test; revealed sets not modeled. |
+| A4 | Arrive/PreserveSafe in `_specs/tla/review/ReviewStoryReveal.tla` (`_specs/tla/review/ReviewStoryReveal.cfg`) prove no item draws twice in a fixed three-item universe; actual drawing direction and rendering remain separate. |
 | A5 | Camera card placement test; actual width and text rendering unverified. |
 | A6 | Visit permits direct jumps; pager tests counts and current/seen markers; hover unverified. |
 | A7 | Native continuous movement timing unverified. |
@@ -87,7 +87,7 @@ Bounded proof coverage and remaining evidence:
 | A11 | Native reduced-motion rendering unverified. |
 | A12 | Camera covered-area geometry tests; pointer/focus rendering unverified. |
 | A13 | Folding ranges not modeled. |
-| A14 | Visit covers final jump; digit parsing tests, timing and actual camera motion not modeled. |
+| A14 | Visit covers final jump; First/Second/Timeout and PreserveSafe in `_specs/tla/review/ReviewStoryDigits.tla` (`_specs/tla/review/ReviewStoryDigits.cfg`) prove bounded destinations and no jump while waiting. Nine and twelve step stories abstract the time window as event ordering; timing and camera movement remain empirical. |
 | A15 | Finder matching tests; highlight and Enter rendering path not modeled. |
 | A16 | History tests; history stack not modeled. |
 | A17 | Return covers detour return only; full Escape priority not modeled. |
