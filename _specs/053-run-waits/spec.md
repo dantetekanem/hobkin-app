@@ -62,6 +62,12 @@ An agent in a session hobkin runs can say "carry on at 7:30" or "carry on in 30 
 - A9. `test/cli-run-waits.test.mjs` › "a waiting run shows in the snapshot as waiting, with until when and why"
 - A10. check: read the "Waiting" section of `src/prompts/background.md` and the `asked` text in `src/cli/work/deploys.mjs` and `src/cli/work/yolo-pass.mjs`.
 
+### Retained-wait safety checkpoint
+
+Model: `../tla/sessions/RetainedRunWait.tla`, runnable configuration `../tla/sessions/RetainedRunWait.cfg`. This is the remaining receipt lifecycle, not a claim that new sessions can request a clock wait. A1/A9 receipt portion maps to Wait and Safe; A2/A3 admission maps to Environment and Resume; A5 maps to Stop and Terminal. InitSafe and StepSafe establish the report-count invariant for one ordinary nonquiet session with atomic receipt updates; capacity and clock readiness are abstract inputs. Crash recovery, session-file identity, exact note/count, process exit, snapshot fields and first-tick ordering require implementation evidence, not these theorems.
+
+The behavior changed after this spec: [072-jobs-live-until-done](../072-jobs-live-until-done/spec.md) removes clock waits from offered tools and keeps live jobs alive; [056-agent-schedules](../056-agent-schedules/spec.md) shares admission and wake boundaries. The joint lifecycle invariant remains unproved. The existing `cli-run-waits.test.mjs` explicitly verifies that even eligible requests are no longer given the wait extension. A1/A7/A10 therefore cannot be treated as fully conforming to this older contract. A4/A6/A8 and detailed A9 are not modeled here. Existing focused tests exercise retained waiting outcomes using scripted harnesses; these are not proof of availability in real Pi sessions.
+
 ## Steps
 
 - [x] S1 (A6). The `hobkin_wait` extension and the host's answer to it: the bounds, the time asked for and the words.
