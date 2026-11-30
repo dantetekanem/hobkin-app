@@ -22,7 +22,28 @@ node scripts/integration-source.ts https://github.com/OWNER/REPO/tree/FULL_40_CH
 
 Each command prints a **temporary folder for review**. Neither runs the integration, installs dependencies, nor enables it. A GitHub integration at the repository root uses `/tree/FULL_40_CHARACTER_COMMIT` with no subfolder. The folder (or repository) name must match the manifest id. Hidden entries and `node_modules` are skipped; links, special files and Git submodules aren't supported. GitHub sources require Git and read access.
 
-Read the copy first, including its imports, hooks and workflows. The host will execute trusted integrations with its own permissions; checking the manifest is not a sandbox. **Only if you trust this copy**, move the printed folder into the checkout's `integrations/` as a new `integrations/<id>/`. Do not overwrite an existing integration. Restart the host and rebuild the window to pick it up. To undo, move the folder back out and repeat the restart and build. The running desktop app does not load a path or URL directly, and upstream changes do not update the copy.
+### Register a reviewed host integration without copying it into hobkin-app
+
+Run one of these instead to print both a review folder and a proposed registration. It does not enable anything:
+
+```sh
+node scripts/integration-source.ts --review /absolute/path/to/echo
+node scripts/integration-source.ts --review https://github.com/OWNER/REPO/tree/FULL_40_CHARACTER_COMMIT/examples/echo
+```
+
+1. Inspect the printed `review` folder, including the manifest, imports, hooks and workflows. Its `sha256` identifies **that copy**, not whatever the upstream folder might contain later. Only approve code you trust with the host's full permissions. The digest is not a sandbox or a publisher signature.
+2. For a local project, `registration.folder` already points to the original folder. For GitHub, move the reviewed copy to an owner-controlled permanent location **outside** hobkin-app and Hobkin's data folder. Keep its final folder name (the manifest id), change `registration.folder` to its absolute path and keep the printed digest unchanged. No network fetch happens at startup.
+3. Quit the old desktop host. In the shell that starts the new one, set `HOBKIN_REVIEWED_INTEGRATIONS` to a JSON array of the approved `registration` objects, not the entire review output. For example, substituting your actual path and the 64-character digest:
+
+   ```sh
+   export HOBKIN_REVIEWED_INTEGRATIONS='[{"folder":"/absolute/path/to/echo","sha256":"PASTE_REVIEWED_DIGEST"}]'
+   pnpm tauri dev
+   ```
+
+   For a packaged app **built with this loader**, launch its `hobkin.app/Contents/MacOS/hobkin` executable from that shell instead. Opening the app from Finder does not pick up a Terminal export. This is a per-launch setting, not a remote registration command.
+4. The host loads the verified files from a private runtime copy. An edit does not change an already running command or workflow. At the next start, a missing folder or digest mismatch leaves that integration out and logs why. To update, repeat the review and replace its registration yourself. To disable, remove its entry (or unset the variable) and restart. A running host deletes its private copies on normal close.
+
+External registration supports `integration.ts`, ESM host code, relative helpers, and workflows. Use `screens: []`, host commands only, and no `window.tsx`: custom window code still needs the bundled integration route. The host loads no packages from the external project. Use `#shared/*`, `#host/*`, Node built-ins or packages the host already ships. Do not rely on executable file modes. Registration allows up to 64 MiB and 8192 included entries per folder; dotfiles and `node_modules` are neither copied nor executed as part of the integration tree.
 
 ## The folder
 

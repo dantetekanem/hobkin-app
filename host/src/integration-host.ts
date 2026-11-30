@@ -8,6 +8,7 @@ import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
 import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
+import { reviewedFolders, type ReviewedFolder } from './reviewed-source.ts'
 import type { GhCall } from './review/gh.ts'
 import type { WorkApp } from './work.ts'
 
@@ -93,7 +94,7 @@ function manifestProblem(manifest: unknown): string | null {
 const isFolder = (path: string, name: string): boolean => !name.startsWith('.') && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
 /** Imports each folder's `integration.ts`, and its `host.ts` when it has one. A folder that cannot be loaded is logged and left out. */
-async function modulesIn(folder: string, log: (line: string) => void): Promise<IntegrationModule[]> {
+async function modulesIn(folder: string, log: (line: string) => void, hostOnly = false): Promise<IntegrationModule[]> {
   if (!existsSync(folder)) return []
   const found: IntegrationModule[] = []
   for (const name of readdirSync(folder).sort()) {
@@ -103,6 +104,7 @@ async function modulesIn(folder: string, log: (line: string) => void): Promise<I
       const manifestFile = join(path, 'integration.ts')
       if (!existsSync(manifestFile)) throw Error('it has no integration.ts')
       const manifest = ((await import(pathToFileURL(manifestFile).href)) as { default?: IntegrationManifest }).default as IntegrationManifest
+      if (hostOnly && (manifest.screens.length || Object.values(manifest.commands).some(command => command.runs === 'view'))) throw Error('External folders can only register host commands, not screens or view commands.')
       const hostFile = join(path, 'host.ts')
       let host: HostPartFactory | undefined
       if (existsSync(hostFile)) {
@@ -166,7 +168,10 @@ export class IntegrationHost {
   private readonly running: Running[]
   private readonly options: IntegrationHostOptions
 
-  private constructor(running: Running[], options: IntegrationHostOptions) {
+  private readonly reviewed: ReviewedFolder[]
+
+  private constructor(running: Running[], options: IntegrationHostOptions, reviewed: ReviewedFolder[]) {
+    this.reviewed = reviewed
     this.running = running
     this.options = options
   }
@@ -176,6 +181,10 @@ export class IntegrationHost {
     const log = options.log ?? (() => {})
     const given = options.integrations ?? INTEGRATIONS_FOLDER
     const modules = typeof given === 'string' ? await modulesIn(given, log) : [...given].sort((left, right) => left.folder.localeCompare(right.folder))
+    // Only the normal desktop loader consults the owner's launch setting. Injected test folders stay isolated.
+    const setting = options.integrations === undefined && process.env.HOBKIN_REVIEWED_INTEGRATIONS
+    const reviewed = setting ? reviewedFolders(setting, new Set(existsSync(INTEGRATIONS_FOLDER) ? readdirSync(INTEGRATIONS_FOLDER) : []), log) : []
+    for (const { drops } of reviewed) modules.push(...await modulesIn(drops, log, true))
     const running: Running[] = []
     for (const { folder, manifest, host, workflows } of modules) {
       try {
@@ -216,7 +225,7 @@ export class IntegrationHost {
         log(`The integration ${folder} is left out: ${message(error)}`)
       }
     }
-    return new IntegrationHost(running, options)
+    return new IntegrationHost(running, options, reviewed)
   }
 
   /** The ids of the integrations that loaded, in order. */
@@ -449,6 +458,7 @@ export class IntegrationHost {
   close(): void {
     this.tell((part) => part.close?.(), 'close failed')
     for (const { manifest } of this.running) unregisterIntegration(manifest)
+    for (const folder of this.reviewed.splice(0)) folder.close()
   }
 
   /** Calls a hook on each part. What it throws, or what a promise it returns rejects with, is logged and changes nothing. */

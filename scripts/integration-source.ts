@@ -4,7 +4,7 @@ import { cpSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
-const skipped = (name: string) => name.startsWith('.') || name === 'node_modules'
+import { omittedFromReview as skipped, reviewedDigest } from '../host/src/reviewed-source.ts'
 const githubTree = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/tree\/([a-f0-9]{40})(?:\/([\w./-]+))?\/?$/
 
 function copyFolder(source: string, destination: string) {
@@ -46,7 +46,7 @@ function copyGitTree(scratch: string, repository: string, commit: string, subfol
 }
 
 function prepare(source?: string) {
-  if (!source || process.argv.length !== 3) throw Error('Give one local integration folder or a GitHub tree URL pinned to a full commit.')
+  if (!source) throw Error('Give one local integration folder or a GitHub tree URL pinned to a full commit.')
   const remote = source.includes('://')
   const match = source.match(githubTree)
   if (remote && !match) throw Error('Use https://github.com/OWNER/REPO/tree/FULL_COMMIT[/folder], pinned to the 40-character commit.')
@@ -67,7 +67,20 @@ function prepare(source?: string) {
   }
 }
 
-try { console.log(prepare(process.argv[2])) } catch (error) {
+try {
+  const args = process.argv.slice(2)
+  const review = args[0] === '--review'
+  if (review) args.shift()
+  const source = args.length === 1 ? args[0] : undefined
+  if (!source) throw Error('Give one local integration folder or pinned GitHub tree URL, optionally after --review.')
+  const folder = prepare(source)
+  if (!review) console.log(folder)
+  else {
+    try {
+      console.log(JSON.stringify({ review: folder, registration: { folder: source.startsWith('https://') ? folder : resolve(source), sha256: reviewedDigest(folder) } }))
+    } catch (error) { rmSync(dirname(folder), { recursive: true, force: true }); throw error }
+  }
+} catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
   process.exitCode = 1
 }
