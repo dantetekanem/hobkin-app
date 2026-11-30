@@ -108,6 +108,22 @@ test('waiting membership matches the bounded row projection and rejects failed r
   assert.equal(matches((rows) => rows.filter((row) => !row.merge)), false)
 })
 
+test('navigation matches every bounded availability mask and rejects skipping an available row', () => {
+  const queue = ['a', 'b', 'c']
+  const matches = (advance: typeof advanceStory) => queue.every((_, at) => {
+    return Array.from({ length: 8 }, (_, mask) => mask).every((mask) => {
+      const gone = (id: string) => (mask & (1 << queue.indexOf(id))) !== 0
+      const expected = queue.findIndex((id, index) => index > at && !gone(id))
+      const next = advance({ ids: queue, at }, gone)
+      if (expected === -1) return next === null
+      return next?.at === expected && next.ids === queue
+    })
+  })
+
+  assert.equal(matches(advanceStory), true)
+  assert.equal(matches(() => null), false)
+})
+
 test('the story walks the queue, skips a review that is gone, and ends after the last', () => {
   const story = startStory(['a', 'b', 'c', 'd'])!
   assert.equal(storyPlace(story), '1 of 4')
