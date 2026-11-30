@@ -21,15 +21,19 @@ Change == /\ disk' \in {"plain", "repo", "missing", "file", "known", "namesake"}
 \* words: The host rechecks the folder and forwards only a currently available one.
 Add == /\ checked' = disk /\ called' = Available(disk) /\ UNCHANGED <<disk, seen>>
 
-\* words: A request can be replayed even if the client has an outdated result.
-Next == Look \/ Change \/ Add
+\* code: ui/src/features/work/new-project.ts:111
+\* words: The window submits after an available observation, but the host still checks the current disk category.
+Submit == Available(seen) /\ Add
+
+\* words: A request can arrive directly or from the form even if the client has an outdated result.
+Next == Look \/ Change \/ Add \/ Submit
 
 \* words: A forwarded request has a recorded available category at its check, regardless of later changes.
 Safety == called => Available(checked)
 
 \* words: Every transition preserves that relationship.
 THEOREM PreserveSafety == Safety /\ Next => Safety'
-BY SMT DEF Safety, Next, Look, Change, Add, Available
+BY SMT DEF Safety, Next, Look, Change, Add, Submit, Available
 
 \* words: The initial observation has not forwarded an add.
 THEOREM InitialNoCall == Init => ~called
@@ -46,4 +50,7 @@ BY SMT DEF Add, Available
 \* words: A forwarded add always had a current available folder at the check.
 THEOREM ForwardSafe == Add /\ called' => Available(disk)
 BY SMT DEF Add, Available
+\* words: The form and host together never forward a request for a folder that became unavailable after the lookup.
+THEOREM JointRevalidation == Submit /\ ~Available(disk) => ~called'
+BY SMT DEF Submit, Add, Available
 ====
