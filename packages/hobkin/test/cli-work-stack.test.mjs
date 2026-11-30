@@ -72,6 +72,25 @@ test('finished branches built one on the other are layers of one stack, counted 
   assert.deepEqual([one, two, three].map(item => row(h, item).gap), ['land', 'stacked', 'stacked']);
 });
 
+test('stack landing traces match the bounded prefix model and reject an incompatible transition', async t => {
+  const h = workspace(t);
+  const items = chain(h);
+  for (let landed = 0; landed < items.length; landed++) {
+    await survey(h);
+    const observed = items.map(item => read(h, item).state === 'merged');
+    const expected = items.map((_, index) => index < landed);
+    assert.deepEqual(observed, expected);
+    if (landed + 1 < items.length) {
+      await assert.rejects(mergeItem(h.root, 'api', items[landed + 1].id, { now: NOW }));
+      assert.deepEqual(items.map(item => read(h, item).state === 'merged'), expected);
+      const incompatible = expected.with(landed + 1, true);
+      assert.throws(() => assert.deepEqual(observed, incompatible), { name: 'AssertionError' });
+    }
+    await mergeItem(h.root, 'api', items[landed].id, { now: NOW });
+  }
+  assert.deepEqual(items.map(item => read(h, item).state), ['merged', 'merged', 'merged']);
+});
+
 test('every layer of a stack is among the finished branches the window is sent, each with its place', async t => {
   const h = workspace(t);
   const [one, two, three] = chain(h);
