@@ -81,7 +81,7 @@ An agent's canvas shows its work as it happens, in a form a person can follow at
 - A5. `shared/test/activity-blocks.test.ts` › "a running command keeps a tail of twelve lines"
 - A6. `shared/test/activity-blocks.test.ts` › "thinking is hidden except when long or important"
 - A7. `shared/test/activity-blocks.test.ts` › "reads and searches in a row are one group"
-- A8. `ui/test/activity-pin.test.ts` › "stays on the newest block until the user scrolls away"
+- A8. Reused shared passive scroll model `_specs/tla/ChatFollow.tla` and `_specs/tla/ChatFollow.cfg` (see [003-chat](../003-chat/spec.md)): Hold, Layout, Resume and ReadingSurvivesLayout map to `ui/src/features/agent-activity/follow.ts`. `ui/test/agent-follow-model.test.ts` checks a read-up, growth and return-to-newest trace with a stand-in scroller, rejecting resumption caused by layout. Assumes correctly classified events; Layout here means the resize callback, not an incidental scroll event arriving at the end. Native scrolling and performance remain empirical. `ui/test/activity-pin.test.ts` › "stays on the newest block until the user scrolls away"
 - A9. check: walk a scripted run with Up, Down, Right, Left and End.
 - A10. check: load the 2,000 block sample and read the frame-time overlay.
 - A11. check: let a scripted run finish and open blocks from its middle.

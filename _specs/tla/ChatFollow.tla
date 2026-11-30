@@ -1,18 +1,21 @@
 ---- MODULE ChatFollow ----
-\* models: ui/src/features/chat/follow.ts
+\* models: ui/src/features/chat/follow.ts, ui/src/features/agent-activity/follow.ts
 EXTENDS TLAPS
 VARIABLE following
 vars == <<following>>
 \* words: The conversation starts following the newest message.
 Init == following = TRUE
 \* code: ui/src/features/chat/follow.ts:37
+\* Agent transcript projection: ui/src/features/agent-activity/follow.ts:99
 \* words: An explicit read-up or unfolding a row stops following.
 Hold == following' = FALSE
 \* code: ui/src/features/chat/follow.ts:46
+\* Agent explicit resume: ui/src/features/agent-activity/follow.ts:163
 \* words: An explicit jump or downward scroll to the end resumes following.
 Resume == following' = TRUE
 \* code: ui/src/features/chat/follow.ts:53
-\* words: Layout movement alone, without a drag or downward move to the end, preserves following.
+\* code: ui/src/features/agent-activity/follow.ts:127
+\* words: Layout callback alone, without a drag or downward move to the end, preserves following.
 Layout == UNCHANGED following
 \* words: Settling an unfolded row follows precisely when its end is visible.
 Settle == \E atEnd \in BOOLEAN: following' = atEnd
@@ -31,4 +34,7 @@ THEOREM HoldStops == Hold => following' = FALSE
 BY DEF Hold
 THEOREM ResumeFollows == Resume => following' = TRUE
 BY DEF Resume
+\* words: While reading above the newest row, layout changes alone cannot resume following.
+THEOREM ReadingSurvivesLayout == ~following /\ Layout => ~following'
+BY DEF Layout
 ====
