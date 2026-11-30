@@ -1,4 +1,4 @@
-import { useStore } from '@xyflow/react'
+import { useNodesStore } from '@xyflow/react'
 import { motion, useMotionValueEvent } from 'motion/react'
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { NODE_SIZE } from '#shared/review/layout.ts'
@@ -51,7 +51,7 @@ export function BesideCard({ place, label, tone, children }: { place: BesidePlac
   const reduced = useReduced()
   const frame = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
-  const at = useStore(
+  const at = useNodesStore(
     useCallback(
       (flow) => {
         const point = flow.nodeLookup.get(place.node)?.internals.positionAbsolute
