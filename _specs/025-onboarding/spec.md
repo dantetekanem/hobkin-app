@@ -153,6 +153,8 @@ On 2026-11-14 the questions half moved to `044-goal-first-setup`, on the user's 
 
 ## Proof
 
+Partial formal model for A31 and A52 target balance: [`ChoiceBalance.tla`](../tla/setup/ChoiceBalance.tla) and [`ChoiceBalance.cfg`](../tla/setup/ChoiceBalance.cfg). Observe abstracts bounded pointer target pulls in hundredths; InitialBalance and ObservedBalance preserve equal and opposite size and light changes and the target limits. The projection is passive and has no shared state with neighboring specs. The spring's transient values, keyboard focus, still mode, rendered brightness and actual pointer geometry need separate evidence; `Choices.tsx` supplies spring values, not just target pulls. `ui/test/onboarding-choice-balance.test.ts` compares the pure projection to the finite model and rejects an inverted size transition.
+
 Partial formal model for A5: [`OnboardingGate.tla`](../tla/OnboardingGate.tla) and [`OnboardingGate.cfg`](../tla/OnboardingGate.cfg). Observe abstracts Pi and account observations (004-signin); Skip models the guarded story transition. Safe preserves readiness at exit, assuming observations are atomic and frozen after exit. It does not prove that a provider remains connected later. Other criteria, joint invariants and visual checks remain separate obligations.
 
 - A1. `ui/test/onboarding.test.ts` › "the setup shows on the first run, and not once it has been seen"
