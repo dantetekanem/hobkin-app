@@ -13,6 +13,16 @@ function context(overrides: Partial<KeyContext> = {}): KeyContext {
   return { zone: 'input', messageEmpty: true, screens: MENU, screen: 'work', inOverlay: false, veilOpen: false, asking: false, outOfMenu: [], ...overrides }
 }
 
+test('GitHub canvas navigation keys remain local rather than moving the frame', () => {
+  for (const messageEmpty of [true, false]) {
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'ArrowDown', 'ArrowUp']) {
+      const actual = resolveKey({ key }, context({ zone: 'canvas', screen: 'github', messageEmpty }))
+      assert.equal(actual, null)
+    }
+  }
+  assert.throws(() => assert.equal({ do: 'focus-agents' }, null), 'a frame move on a local canvas key is incompatible')
+})
+
 test('numbered screens follow the menu rows currently visible', () => {
   const MAIN = ['home', 'reports', 'routines', 'actions', 'work'] as const
   assert.deepEqual(walkScreens({ screen: 'work', reviewOpen: false, outOfMenu: [] }), [...MAIN, 'github'])
