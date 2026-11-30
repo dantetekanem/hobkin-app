@@ -79,6 +79,19 @@ test('issue membership follows the assigned and authored union model', () => {
   }
 })
 
+test('list coverage indicator follows raw returned and reported counts', () => {
+  for (let received = 0; received <= 2; received++) {
+    for (let total = 0; total <= 3; total++) {
+      const nodes = Array.from({ length: received }, (_, index) => pullNode(index + 1, { state: 'CLOSED' }))
+      const read = connected(readAnswer(answer({ pulls: nodes, counts: { pulls: total } })))
+      assert.deepEqual(read.lists.pulls, [])
+      const compare = (observed: boolean) => assert.equal(observed, total > received)
+      compare(read.lists.more.pulls)
+      assert.throws(() => compare(!(total > received)), 'the opposite coverage indication is incompatible')
+    }
+  }
+})
+
 test('reads the three lists from one gh answer', () => {
   const stdout = answer({
     // A node GitHub left empty, and one it hid, stand among the real ones.
