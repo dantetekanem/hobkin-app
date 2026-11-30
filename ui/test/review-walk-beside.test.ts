@@ -28,6 +28,21 @@ test('a step with no node of its own is told beside the node of the step before 
   assert.equal(offPath(review, leaveFocus(review, bare)), true, 'leaving it for the whole graph is off the path')
 })
 
+test('display focus agrees with every bounded StoryBesideProjection input', () => {
+  const check = (project: typeof besideOf) => {
+    for (const left of [[], [first!], [second!]]) {
+      for (const right of [[], [first!], [second!]]) {
+        const input = { story: [opening, walk('left', left), walk('right', right)] }
+        assert.deepEqual(project(input, 0), [])
+        assert.deepEqual(project(input, 1), left.length ? left : right)
+        assert.deepEqual(project(input, 2), right.length ? right : left)
+      }
+    }
+  }
+  check(besideOf)
+  assert.throws(() => check((input, index) => input.story[index]?.focus ?? []), assert.AssertionError)
+})
+
 test('with no step before it that has a node, the step after it lends its node', () => {
   const early = { ...review, story: [opening, walk('w2', []), walk('w3', [second!]), closing] }
   assert.deepEqual(besideOf(early, 1), [second])
