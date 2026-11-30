@@ -87,6 +87,8 @@ The user, 2026-11-23: "outdate reviews are becoming a problem. we should not acc
 
 ## Proof
 
+- A13 (rating age label only): `_specs/tla/review/ReviewRatingDisplay.tla` and `_specs/tla/review/ReviewRatingDisplay.cfg` map `Show` to `scoresLine` and prove `InitSafe` and `ShowSafe`. The model assumes the supplied rating and commit identities are accurate; it does not prove the producer, scheduling, or rendered presentation. `ui/test/review-rating-display-conformance.test.ts` compares eight bounded observations and rejects a false current label.
+
 - A11 (safety cap only): `_specs/tla/review/ReviewRatingCaps.tla` and `_specs/tla/review/ReviewRatingCaps.cfg` model the `capNeeds` safety rating from a valid integer answer and measured high-risk fact. `Rate` maps to `capsOf` and `heldTo`; `InitSafe` and `RateSafe` establish the upper bound. `packages/change-review/test/review-rating-caps-conformance.test.ts` checks all twenty bounded input states against `capNeeds` and rejects an incompatible uncapped high-risk result. The model assumes the measured fact is correct; it does not check other ratings, input validation, scheduling, display, or shared boundaries (including 049 YOLO scores).
 
 - A1. `host/test/review-turns.test.ts` › "of twenty finished changes of one project the background builds only the first three in Work's order, and every other row says how many are ahead", › "on a first look at twenty old changes three are built: the one that waited longest and the first two in Work's order", › "four P0 changes: three are built and the fourth waits its turn first in line" and › "after a merge only the next change in line is built"
