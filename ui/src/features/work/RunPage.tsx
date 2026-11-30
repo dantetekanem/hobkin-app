@@ -19,7 +19,7 @@ import { withRuns, type RunsRow } from '@/features/schedules/runs.ts'
 import { ScheduleRunsItem } from '@/features/schedules/ScheduleRuns.tsx'
 import { useScheduleRuns } from '@/features/schedules/use-schedule-runs.ts'
 import { bubbleHeight, EarlierSteps, StepItem, StepJob, stepHeight } from '@/features/agent-activity/StepView.tsx'
-import { lastStepTime, useAgentActivity, type AgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
+import { lastStepTime, useAgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
 import type { FollowStart } from '@/features/agent-activity/follow.ts'
 import { useFollow } from '@/features/agent-activity/use-follow.ts'
 import { useWindowedList, WindowedRows } from '@/features/agent-activity/windowed-list.tsx'
@@ -35,7 +35,7 @@ import { useNow } from '@/features/chat/use-now.ts'
 import { PageHeader, PartFrame } from '@/features/hobkins/PageHeader.tsx'
 import { SubagentActivity } from '@/features/teams/SubagentActivity.tsx'
 import { openNavigator, useHasSubagents } from '@/features/teams/use-activity.ts'
-import { Pulse } from '@/features/pulse/Pulse.tsx'
+import { Pulse, usePulse } from '@/features/pulse/Pulse.tsx'
 import { agentsFrom } from '@/lib/host/frame.ts'
 import { runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
@@ -239,8 +239,8 @@ function ExchangeSteps({ agentId, hue, question, waiting, idle }: ExchangeProps)
                 ),
               )}
             </StepJob.Provider>
-            {/* It goes in the same moment the next step arrives. */}
-            {thinking ? <Thinking key="thinking" activity={activity} run={agentId} /> : <AgentWaits key="waits" agentId={agentId} />}
+            {/* That it thinks is said by the line over the talk box (`ThinkingLine`), not by a row here. */}
+            {thinking ? null : <AgentWaits key="waits" agentId={agentId} />}
           </Arrivals>
         </ShowStamps>
         {empty ? <li className="self-center text-[13px] text-muted-foreground">No steps yet. They draw here as it works.</li> : null}
@@ -377,8 +377,8 @@ function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangePro
             <WindowedRows list={list} draw={draw} />
           </StepJob.Provider>
           <Arrivals>
-            {/* It goes in the same moment the next step arrives. */}
-            {thinking ? <Thinking key="thinking" activity={activity} run={agentId} /> : <AgentWaits key="waits" agentId={agentId} />}
+            {/* That it thinks is said by the line over the talk box (`ThinkingLine`), not by a row here. */}
+            {thinking ? null : <AgentWaits key="waits" agentId={agentId} />}
           </Arrivals>
         </ShowStamps>
         {empty ? <li className="self-center text-[13px] text-muted-foreground">No steps yet. They draw here as it works.</li> : null}
@@ -412,32 +412,34 @@ function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangePro
 }
 
 /**
- * Between steps the agent is thinking. hobkin keeps none of its thinking, so the page only says so, and for how
- * long, counted from its last step (021 A6). While the host sends the run's pulse, its working line says it instead.
+ * Between steps the agent is thinking. hobkin keeps none of its thinking, so the page only says so, and for how long,
+ * counted from its last step (021 A6). While the host sends the run's pulse, its working line says it instead, for the
+ * whole turn. It stands just above the talk box, under what waits for the turn, and keeps its room while the run works,
+ * so the conversation does not move as it comes and goes (the user, 2026-11-29: "thinking should be always above the
+ * input, steer needs to go over that").
  */
-function Thinking({ activity, run }: { activity: AgentActivity | null; run: string }) {
-  const arrival = useArrival()
+function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: boolean; idle: boolean }) {
+  const activity = useAgentActivity(agentId)
+  const pulse = usePulse(agentId)
+  const thinking = activity !== null && !waiting && !idle && pauseOf(activity.entries, { ended: activity.ended }) === 'thinking'
   // Worked out again only when the steps change, not when the run ends or the clock ticks.
   const entries = activity?.entries
   const timeOf = activity?.timeOf
   const since = useMemo(() => (entries && timeOf ? lastStepTime(entries, timeOf) : undefined), [entries, timeOf])
-  const now = useNow(since !== undefined, 1000)
+  const now = useNow(thinking && since !== undefined, 1000)
   const seconds = since === undefined ? 0 : Math.max(0, Math.round((now - since) / 1000))
+  const lasted = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`
+  const says = pulse !== null || thinking
+
   return (
-    // It waits a moment before it shows, so a quick step after the last one does not flash it.
-    <li data-arrive="late" className={cn('pl-2.5 text-[13px] text-muted-foreground tabular-nums', arrival)}>
-      {/* It is now, so its place in the times' column is empty. */}
-      <Stamped line="note">
-        <span className="flex items-center gap-2">
+    <p role="status" className="flex h-[26px] min-w-0 items-center gap-2 pb-1.5 pl-4 text-[13px] text-muted-foreground tabular-nums">
+      {says ? (
+        <>
           <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-          <Pulse
-            run={run}
-            fallback={<>Thinking{seconds >= 2 ? ` · ${seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`}` : ''}</>}
-            className="min-w-0 truncate"
-          />
-        </span>
-      </Stamped>
-    </li>
+          <Pulse run={agentId} fallback={<>Thinking{seconds >= 2 ? ` · ${lasted}` : ''}</>} className="min-w-0 truncate" />
+        </>
+      ) : null}
+    </p>
   )
 }
 
@@ -461,7 +463,18 @@ function Said({ note }: { note: AgentNote }) {
 export function RunTalk({ agentId, split }: { agentId: string; split: boolean }) {
   const { agent, finished } = useRun(agentId)
   if (!agent) return null
-  return <TalkInput agentId={agentId} split={split} name={agent.title} hue={agent.hue} mood={agent.mood} answering={Boolean(agent.asks) && !finished} finished={finished} />
+  return (
+    <TalkInput
+      agentId={agentId}
+      split={split}
+      name={agent.title}
+      hue={agent.hue}
+      mood={agent.mood}
+      answering={Boolean(agent.asks) && !finished}
+      idle={agent.idle !== undefined && !finished}
+      finished={finished}
+    />
+  )
 }
 
 /**
@@ -471,7 +484,7 @@ export function RunTalk({ agentId, split }: { agentId: string; split: boolean })
  */
 const TalkInput = memo(TalkBox)
 
-function TalkBox({ agentId, split, name, hue, mood, answering, finished }: { agentId: string; split: boolean; name: string; hue: number; mood: Mood; answering: boolean; finished: boolean }) {
+function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }: { agentId: string; split: boolean; name: string; hue: number; mood: Mood; answering: boolean; idle: boolean; finished: boolean }) {
   const sendNote = useAgentThreads((threads) => threads.send)
   const live = useHasHost()
   const images = useAgentImageInput(agentId, !finished)
@@ -559,6 +572,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, finished }: { age
     <div className="shrink-0 px-[10%] pt-2 pb-2">
       {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
       <QueuedRows rows={rows} className="pl-4" />
+      {controls.working && !answering && !idle ? <ThinkingLine agentId={agentId} waiting={answering} idle={idle} /> : null}
       <form
         ref={box}
         className={cn(
