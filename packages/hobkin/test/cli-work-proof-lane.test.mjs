@@ -643,6 +643,18 @@ test('a draft pull request of proof work is made ready once its models pass, and
   assert.equal(itemOf(h, work).state, 'merged');
 });
 
+test('where a branch\'s required checks cannot be listed, a pull request of proof work merges on its host\'s own clean state, whatever YOLO mode\'s setting', async t => {
+  const h = workspace(t);
+  const work = await proofPull(h);
+  work.host.protection = null;
+
+  const { merged, waiting } = await pass(h, { ...tools(), gh: work.host.gh });
+
+  assert.deepEqual(waiting, []);
+  assert.equal(merged.length, 1);
+  assert.equal(work.host.merges().length, 1);
+});
+
 test('a pull request of proof work whose host checks have not passed, or whose model fails, is never asked to merge', async t => {
   const pending = workspace(t);
   const waits = await proofPull(pending);

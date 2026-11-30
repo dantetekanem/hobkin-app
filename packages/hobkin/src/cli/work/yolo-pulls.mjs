@@ -341,8 +341,10 @@ export const pullNoted = (item, unit) => (item.yoloPull && item.yoloPull.head ==
  * Merges one change's own pull request on the code host by the user's own path, pinned to the commit its review scored, and answers the merge
  * commit the default branch got there (null when the host did not say it) with the pull request, or null when it did not merge, with why noted
  * on its item. `user` reads the signed-in user once a pass. `route` is whose word merged it: YOLO mode's, or the verified proof lane's.
+ * `mayRely` says whether a merge may stand on the host's own state where the checks its branch requires cannot be listed: the project's
+ * setting for YOLO mode, which then waits a pass saying so, and yes at once for the proof lane, which checked the change itself.
  */
-export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', now }) {
+export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', mayRely = null, now }) {
   // A merge asked for at this commit that did not happen is not asked for again until the pull request moves, or a day after a refusal.
   if (askedAlready(item, unit.sha, now)) return null;
   const project = readProject(root, row.slug);
@@ -353,11 +355,11 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'y
     return null;
   }
   const relied = held?.relied ?? null;
-  if (relied && !rulesOf(root, row.slug).mergeWhenChecksUnlisted) {
+  if (relied && !(mayRely ?? rulesOf(root, row.slug).mergeWhenChecksUnlisted)) {
     noteWhy(root, row.slug, item, unit.sha, UNLISTED_OFF, now);
     return null;
   }
-  if (relied && !(item.yoloPull?.head === unit.sha && item.yoloPull.why === UNLISTED_WAIT)) {
+  if (relied && mayRely === null && !(item.yoloPull?.head === unit.sha && item.yoloPull.why === UNLISTED_WAIT)) {
     noteWhy(root, row.slug, item, unit.sha, UNLISTED_WAIT, now);
     return null;
   }

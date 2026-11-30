@@ -502,7 +502,9 @@ async function landPullWork(root, { project, item, unit }, { check, gh, user, no
   }
 
   const row = { slug: project.slug, item: item.id };
-  const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', now });
+  // Where the checks its branch requires cannot be listed, the host's own state is enough here: every check at the commit passed, the
+  // host calls it clean, and hobkin checked the change itself. That is no setting of YOLO mode's.
+  const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', mayRely: true, now });
   if (!merged) {
     const noted = readItems(root, project.slug).find(({ id }) => id === item.id)?.yoloPull?.why;
     return { why: noted ?? 'its host did not merge its pull request' };
