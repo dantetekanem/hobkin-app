@@ -4,8 +4,7 @@
  * stops the turn and sends at once as a turn of its own. With no turn running both send as Enter does. Enter in an empty
  * input continues a turn the user stopped. Alt+Up brings what waits for the turn back into the input.
  *
- * Command+Enter is the frame's, Shift+Enter adds a line, and Shift+Control+Enter is the prompt editor's, so each is left
- * alone. Alt+Up with nothing waiting keeps its Mac meaning.
+ * Command+Enter submits a ready draft. Shift+Enter adds a line, and Shift+Control+Enter is the prompt editor's. Alt+Up with nothing waiting keeps its Mac meaning.
  */
 
 export interface ComposerKeyPress {
@@ -33,7 +32,11 @@ export interface ComposerKeyContext {
 export type ComposerKeyAction = { do: 'send' | 'follow-up' | 'interrupt' | 'continue' | 'dequeue' | 'nothing' }
 
 export function composerKey(press: ComposerKeyPress, context: ComposerKeyContext): ComposerKeyAction | null {
-  if (press.meta || press.shift) return null
+  if (press.shift) return null
+  if (press.meta) {
+    if (press.key !== 'Enter' || press.ctrl || press.alt) return null
+    return { do: context.canSend ? 'send' : 'nothing' }
+  }
   const modifier = modifierOf(press)
 
   if (press.key === 'ArrowUp') return modifier === 'alt' && context.queued ? { do: 'dequeue' } : null
