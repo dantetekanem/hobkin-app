@@ -281,4 +281,50 @@ THEOREM TypedHistoryRules ==
   [](LastScope \in Nat /\ LastScope >= 1) /\ Spec =>
     DecisionsNotRewound /\ IndependentEvidenceOnly
 BY TypedHistory, SpentHistory, IndependentEvidenceHistory
+
+\* words: A fresh observation's candidate must belong to its evidence and to the catalog.
+THEOREM CandidateInEvidence ==
+  \A raw,n : Pool(raw) # {} => Winner(Pool(raw),n) \in raw \intersect Lessons
+BY WinnerInPool DEF Pool
+
+\* words: A nomination changes the tie-break only when it is itself evidenced.
+THEOREM NominationInPool == \A raw,n : n \in Pool(raw) => Winner(Pool(raw),n) = n
+BY DEF Winner
+
+\* words: Observations satisfy the batch consumption, attention and evidence rules.
+THEOREM AdmissionStep ==
+  \A s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw \cup {"unknown"} :
+    Observe(s,k,raw,n) =>
+      /\ (Fresh(s,k) => k \in spent')
+      /\ ((busy \/ card # None \/ ~Fresh(s,k)) => card' = card)
+      /\ ((card' # card) => (card'.lesson \in raw \intersect Lessons /\
+                             (n \in Pool(raw) => card'.lesson = n)))
+BY FreshSpent, CandidateInEvidence, NominationInPool DEF Observe
+
+\* words: Every observation in a modeled history satisfies the admission rule.
+THEOREM AdmissionHistory == Spec => Admission
+BY AdmissionStep, PTL DEF Spec, Admission
+
+\* words: A quiet fresh opportunity with evidence actually admits a card.
+THEOREM QuietAdmissionStep ==
+  None \notin Cards =>
+    \A s \in Scopes, k \in Keys, raw \in SUBSET Raw, n \in Raw \cup {"unknown"} :
+      Fresh(s,k) /\ ~busy /\ card = None /\ Pool(raw) # {} /\ Observe(s,k,raw,n)
+        => card' # None
+BY CatalogWinner DEF Observe, Cards, Tokens
+
+\* words: Quiet admission holds through histories when the empty sentinel cannot be a card.
+THEOREM QuietAdmissionHistory == [](None \notin Cards) /\ Spec => QuietAdmission
+BY QuietAdmissionStep, PTL DEF Spec, QuietAdmission
+
+\* words: Stale callbacks cannot change the current presentation or request a new effect.
+THEOREM StaleCallbacksStep ==
+  \A t \in Tokens :
+    ((IF card = None THEN TRUE ELSE t # card.token) /\ (Deadline(t) \/ Choose(t)))
+      => UNCHANGED <<card,effect>>
+BY DEF Deadline, Choose, Matches
+
+\* words: The stale-callback guard holds throughout every modeled history.
+THEOREM StaleCallbacksHistory == Spec => StaleCallbacksIgnored
+BY StaleCallbacksStep, PTL DEF Spec, StaleCallbacksIgnored
 ====
