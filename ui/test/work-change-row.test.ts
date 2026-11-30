@@ -40,6 +40,20 @@ test('Space opens and closes the row, Enter opens it in Review, and a key meant 
   assert.equal(rowKey({ key: 'a', onRow: true }), null)
 })
 
+test('row key traces preserve expansion when controls own the keyboard', () => {
+  const trace = [
+    { key: ' ', onRow: true },
+    { key: 'Enter', onRow: false },
+    { key: 'Enter', onRow: true },
+    { key: ' ', onRow: false },
+    { key: ' ', onRow: true },
+  ]
+  const expected = ['toggle', null, 'review', null, 'toggle']
+  const matches = (dispatch: typeof rowKey) => trace.every((input, index) => dispatch(input) === expected[index])
+  assert.equal(matches(rowKey), true)
+  assert.equal(matches((input) => rowKey({ ...input, onRow: true })), false)
+})
+
 test('a row says how long ago its change was written, in the largest whole unit, and nothing when it has no readable time', () => {
   const now = Date.parse('2026-11-24T20:00:00.000Z')
   const ago = (ms: number) => whenWords(new Date(now - ms).toISOString(), now)
