@@ -67,6 +67,23 @@ test('with no way in it says why: in the review\'s words, in an older review\'s,
   for (const title of ['render_body', 'GET /posts/:id', 'links a handle with dots and dashes']) assert.equal(trailOf(pull, idOf(title)), null, title)
 })
 
+test('display selects the host trail before fallback evidence, otherwise shows a reason', () => {
+  const id = idOf('link_user_tags')
+  const hostChain = ['c8', 'c7', 'c1']
+  for (const host of [false, true]) for (const fallback of [false, true]) {
+    const review = withLifecycle(pull, id, (lifecycle) => host
+      ? { ...older(lifecycle), origin: { kind: 'exceptions-app', label: 'A failing request', exact: true, chain: hostChain } }
+      : older(lifecycle))
+    const input = fallback ? review : { ...review, edges: [] }
+    const trail = trailOf(input, id)!
+    const expected = host ? 'host' : fallback ? 'fallback' : 'reason'
+    const actual = trail.origin === null ? 'reason' : trail.origin.label === 'A failing request' ? 'host' : 'fallback'
+    assert.equal(actual, expected)
+    if (host) assert.deepEqual(trail.chain, hostChain)
+    if (expected === 'reason') assert.ok(trail.why && trail.chain.length === 0)
+  }
+})
+
 test('a way in says what kind it is in plain words', () => {
   assert.deepEqual(['route', 'controller', 'exceptions-app', 'job', 'command', 'task', 'listener', 'load'].map(originWords), ['Request', 'Request', 'Failed request', 'Job', 'Command', 'Task', 'Listener', 'On load'])
   assert.equal(originWords('schedule'), 'Schedule', 'a kind the window does not know reads as its name')
