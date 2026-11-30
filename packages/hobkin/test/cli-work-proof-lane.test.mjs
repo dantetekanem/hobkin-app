@@ -601,10 +601,11 @@ test('a run that leaves proof work on its branch has it checked and landed befor
 });
 
 /** Proof work hobkin opened a pull request for, as the code host a test plays has it, surveyed. */
-async function proofPull(h) {
+async function proofPull(h, { draft = false } = {}) {
   const branch = 'hobkin/model-the-schedule';
   const head = branchWith(h.checkouts.api, branch, proofFiles());
   const host = codeHost({ number: 7, branch, head });
+  host.view.isDraft = draft;
   const { id } = fileItem(h.root, 'api', { key: 'pull', kind: 'improvement', title: 'Model the schedule', brief: 'Prove the spec.' }, NOW);
   updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'The model holds.' }, NOW);
   await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: join(h.base, 'no-reviews') });
@@ -625,6 +626,21 @@ test('proof work waiting on its own pull request is checked at its head and merg
   const item = itemOf(h, work);
   assert.equal(item.state, 'merged');
   assert.equal(item.landed.route, 'proof');
+});
+
+test('a draft pull request of proof work is made ready once its models pass, and one whose model fails stays a draft', async t => {
+  const h = workspace(t);
+  const work = await proofPull(h, { draft: true });
+  const readied = () => work.host.calls.filter(args => args[0] === 'pr' && args[1] === 'ready');
+
+  const failed = await pass(h, { ...tools({ outcome: 'broken', broken: 'Safe' }), gh: work.host.gh });
+  assert.deepEqual(failed.merged, []);
+  assert.deepEqual(readied(), [], 'a draft whose model fails is left as its run left it');
+
+  const { merged } = await pass(h, { ...tools(), gh: work.host.gh, explicit: true });
+  assert.deepEqual(readied(), [['pr', 'ready', work.host.url]]);
+  assert.equal(merged.length, 1);
+  assert.equal(itemOf(h, work).state, 'merged');
 });
 
 test('a pull request of proof work whose host checks have not passed, or whose model fails, is never asked to merge', async t => {

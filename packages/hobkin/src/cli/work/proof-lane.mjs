@@ -494,6 +494,13 @@ async function landPullWork(root, { project, item, unit }, { check, gh, user, no
   const checked = await verify({ root, project, item, repo, candidate: unit.sha, changed: itsModels, check, test: async () => null });
   if (checked.why) return checked;
 
+  // A draft is its run's word that more was to come. Its models passed hobkin's own check, so it is made ready, as the user's own merge
+  // order makes one, and its host still has the last word on its checks.
+  if (unit.draft) {
+    const refused = await gh(['pr', 'ready', unit.url], repo).then(() => null, error => firstLine(error.stderr || error.message));
+    if (refused) return { why: `its pull request is a draft, and its host would not make it ready: ${refused}` };
+  }
+
   const row = { slug: project.slug, item: item.id };
   const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', now });
   if (!merged) {

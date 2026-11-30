@@ -79,6 +79,10 @@ export function codeHost({ number, branch, head }) {
       if (args[2] !== url) return JSON.stringify({ ...host.view, url: args[2] });
       return JSON.stringify(host.merged ? { ...host.view, state: 'MERGED', mergedAt: new Date(NOW).toISOString(), mergeCommit: { oid: MERGE_COMMIT } } : host.view);
     }
+    if (group === 'pr' && verb === 'ready') {
+      host.view.isDraft = false;
+      return '';
+    }
     if (group === 'pr' && verb === 'checks') {
       if (host.checksError) throw host.checksError;
       return JSON.stringify(host.required);
