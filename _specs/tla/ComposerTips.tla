@@ -143,4 +143,25 @@ BY DEF Observe
 THEOREM ContextNeverIntroduces ==
   \A next : Context(next) => card' = None \/ card' = card
 BY DEF Context
+
+\* words: A new visible card must come from a previously unspent observation.
+THEOREM NoRotationStep ==
+  [Next]_vars /\ card' # None /\ card' # card =>
+    card = None /\ scope' = scope /\ card'.token[2] \in spent' \ spent
+BY DEF Next, Observe, Fresh, Attention, SwitchHome, Context, IndependentUse,
+       Deadline, Choose, Matches, vars
+
+\* words: Within one home generation, a spent observation cannot become fresh again.
+THEOREM SpentMonotonicStep ==
+  TypeOK /\ [Next]_vars /\ scope' = scope => spent \subseteq spent'
+BY DEF TypeOK, Scopes, Next, Observe, Attention, SwitchHome, Context, IndependentUse,
+       Deadline, Choose, vars
+
+\* words: The step rule prevents rotation for the entire modeled presentation history.
+THEOREM NoRotationHistory == Spec => NoRotation
+BY NoRotationStep, PTL DEF Spec, NoRotation
+
+\* words: In typed histories, consumed observations cannot become fresh again in the same home generation.
+THEOREM SpentHistory == Spec /\ []TypeOK => DecisionsNotRewound
+BY SpentMonotonicStep, PTL DEF Spec, DecisionsNotRewound
 ====
