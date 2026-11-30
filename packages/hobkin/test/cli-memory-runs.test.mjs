@@ -239,13 +239,16 @@ test("a run that gets hobkin's memory leaves out the Pi memory extension, so it 
   });
   mkdirSync(join(agentDir, 'extensions/pi-memory'), { recursive: true });
   writeFileSync(join(agentDir, 'extensions/pi-memory/index.ts'), 'export default function () {}\n');
+  mkdirSync(join(agentDir, 'extensions/pi-scheduler'), { recursive: true });
+  writeFileSync(join(agentDir, 'extensions/pi-scheduler/index.ts'), 'export default function () {}\n');
   writeFileSync(join(agentDir, 'extensions/own.ts'), 'export default function () {}\n');
   const started = [];
   const run = namingExtensions(async request => { started.push(request.extensions); });
   await run(job(t, { memories: 'run' }));
-  await run(job(t, { memories: 'keeper', purpose: 'durable' }));
+  await run(job(t, { memories: 'keeper', purpose: 'durable', schedules: true }));
   await run(job(t));
-  const [given, keeper, other] = started;
+  await run(job(t, { schedules: true }));
+  const [given, keeper, other, scheduled] = started;
   const compare = (extensions, sharedMemory) => {
     assert.equal(extensions.some(path => path.includes('pi-memory')), !sharedMemory);
     assert.equal(extensions.some(path => path.endsWith('own.ts')), true, 'the user\'s own extensions stay');
@@ -253,7 +256,14 @@ test("a run that gets hobkin's memory leaves out the Pi memory extension, so it 
   compare(given, true);
   compare(keeper, true);
   compare(other, false);
+  compare(scheduled, false);
+  const compareSchedule = (extensions, sharedSchedule) => assert.equal(extensions.some(path => path.includes('pi-scheduler')), !sharedSchedule);
+  compareSchedule(given, false);
+  compareSchedule(keeper, true);
+  compareSchedule(other, false);
+  compareSchedule(scheduled, true);
   assert.throws(() => compare(other, true), 'the comparator rejects two memory sources');
+  assert.throws(() => compareSchedule(other, true), 'the comparator rejects two scheduler sources');
 });
 
 test('a routine, a Work run or a session run that gets no memories is told nothing about them, and one that does is told in its request', async t => {

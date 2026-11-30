@@ -62,6 +62,8 @@ The user, 2026-11-23: "hobkin needs a custom memory system to remember things th
 
 ## Proof
 
+- A9 and [056-agent-schedules](../056-agent-schedules/spec.md) A7 (shared resource selection): `_specs/tla/continuity/MemoryScheduleChoice.tla` and `_specs/tla/continuity/MemoryScheduleChoice.cfg` reuse `MemoryExtensionChoice` and compose memory and scheduler choices in the same ordinary Pi harness. `SelectJoint` establishes that neither supplied resource selects its duplicate extension, and the other enabled extension remains. Assumes normal discovery and the three fixture extensions installed and enabled. The focused selection test in `packages/hobkin/test/cli-memory-runs.test.mjs` checks all four combinations and rejects duplicate selections; the neighboring schedule test checks its separate tool contract. Managed launchers and actual loaded resources require separate evidence.
+
 - A15 (classified input refusal): `_specs/tla/continuity/MemoryValidation.tla` and `_specs/tla/continuity/MemoryValidation.cfg` model successful validation or refusal of a new entry in an otherwise empty store. `AttemptSafe` establishes that an input already classified as a secret is not stored. This is not a proof of classification accuracy, scrub behavior, or other doors; it assumes correct classification, valid non-secret fields and a fresh store for each observation. `packages/hobkin/test/memory-validation-conformance.test.mjs` checks an invented refused input and a normal sentence on real temporary storage, rejecting an incompatible persisted result. Wider policy and [013-hobkin-access](../013-hobkin-access/spec.md) boundaries remain open.
 
 - A8 (ordinary reader visibility): `_specs/tla/continuity/MemoryVisibility.tla` and `_specs/tla/continuity/MemoryVisibility.cfg` model the defensive rule that restricted entries do not appear in ordinary run index or recall views. `ObserveSafe` establishes the rule in the abstraction. Assumes one readable memory with known classification and a normal run reader; it does not prove end-to-end authorization, filesystem isolation, or other reader paths in [013-hobkin-access](../013-hobkin-access/spec.md). `packages/hobkin/test/memory-visibility-conformance.test.mjs` verifies the two views with invented data and rejects an incompatible disclosure in the comparator.
@@ -86,7 +88,7 @@ The following is partial coverage, not a certification of every acceptance crite
 | A6 | MemorySuggestion: `StepSafe`, `Reuse` | Run/helper index delivery, authorization and full suggestion provenance |
 | A7 | MemoryInbox: `StepSafe`, `NoRepeat` | Outside session provenance, repeated saves and run suggestion boundary |
 | A8 | MemoryVisibility: `ObserveSafe` | End-to-end reader authorization and all delivery paths |
-| A9 | MemoryExtensionChoice: `SelectSafe` | Scheduler joint selection and managed harness behavior |
+| A9 | MemoryExtensionChoice: `SelectSafe`; MemoryScheduleChoice: `SelectJoint` | Managed harness behavior and actual loaded resources |
 | A10 | MemoryNowVersion: `ReplaceSafe`; MemorySaveGate: `SaveSafe` | Sender authorization, backup and complete command contract |
 | A11 | MemoryPageCounts: `CountConsistent`; MemorySearch: `SearchAgreement`; MemoryDraftWarning: `DisplayCorrect` | Full row lifecycle and native geometry |
 | A12 | MemoryLineUndo: `NextOnce` | Old host compatibility and actual native display |
