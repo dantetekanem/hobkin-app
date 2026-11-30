@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createElement, useState, type RefObject } from 'react'
-import { settlePlays, useMoodPlay, type Play } from '../src/avatar/mood-play.ts'
+import { playsOnChange, settlePlays, useMoodPlay, type Play } from '../src/avatar/mood-play.ts'
 import { mountCounting } from './render-count.ts'
 
 interface StandIn {
@@ -29,6 +29,22 @@ function animation(said: string[], { name, playState, currentTime }: StandIn): P
     },
   }
 }
+
+test('MoodPresentation agrees for every pair of displayed moods', () => {
+  const moods = [
+    'idle', 'hello', 'listening', 'thinking', 'searching', 'working',
+    'focused', 'happy', 'celebrating', 'love', 'wink', 'surprised',
+    'confused', 'sad', 'grumpy', 'error', 'dizzy', 'sleepy',
+  ]
+  const family = ['thinking', 'working', 'searching']
+
+  for (const before of moods) {
+    for (const after of moods) {
+      const expected = before !== after && !(family.includes(before) && family.includes(after))
+      assert.equal(playsOnChange(before, after), expected, `${before} to ${after}`)
+    }
+  }
+})
 
 test('a face that mounts in a mood rests: each play of the mood is over at once, and the greeting still plays', () => {
   const said: string[] = []
