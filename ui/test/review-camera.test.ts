@@ -60,10 +60,11 @@ test('frames a step inside the uncovered area, its card beside its node', async 
             if (height) assert.ok(shot.card && inside(shot.card, area), `${where}: its card is in the frame too`)
             // The card is beside its node, never on a node of the focus.
             if (shot.card) for (const rect of focus) assert.equal(overlap(shot.card, toScreen(rect, shot.camera, area)), false, `${where}: the card lies on the focus`)
-            if (shot.whole) for (const rect of focus) assert.ok(inside(toScreen(rect, shot.camera, area), area), `${where}: every focus node is in the frame`)
+            assert.equal(shot.whole, true)
+            for (const rect of focus) assert.ok(inside(toScreen(rect, shot.camera, area), area), `${where}: every focus node is in the frame`)
             assert.ok(shot.camera.zoom > 0 && shot.camera.zoom <= FRAME.maxZoom, 'it never zooms past a little over full size to fill the room')
-            // The cards are never shown smaller than they read, however the focus is wired or spread.
-            if (roomy(area)) assert.ok(shot.camera.zoom >= FRAME.reading - 1e-9, `${where}: framed at ${shot.camera.zoom}`)
+            // A single focus still prefers reading size when there is room.
+            if (focus.length === 1 && roomy(area)) assert.ok(shot.camera.zoom >= FRAME.reading - 1e-9, `${where}: framed at ${shot.camera.zoom}`)
             shots += 1
           }
         }
@@ -172,7 +173,7 @@ test("the frame takes in the focus's caller and its card of tests only when they
   assert.ok(one.camera.zoom >= FRAME.reading - 1e-9)
 })
 
-test('a focus spread too far to read keeps its card, its node and the nearest of the rest', () => {
+test('a widely spread focus fits every node even below reading size', () => {
   // The steps panel open on a canvas of a common size: 692 by 704 points are left.
   const area = uncoveredArea({ width: 988, height: 840 }, { top: TOP, bottom: RAIL, left: 296 })
   const first = { x: 0, y: 0, width: 288, height: 136 }
@@ -180,16 +181,28 @@ test('a focus spread too far to read keeps its card, its node and the nearest of
   const far = { x: 2100, y: 1400, width: 288, height: 120 }
   const shot = frameStep({ focus: [first, far, next], area, card: { width: CARD, height: 200 } })
 
-  assert.equal(shot.whole, false)
-  assert.ok(shot.camera.zoom >= FRAME.reading - 1e-9, 'the camera does not pull back to take in the far one')
-  const told = [first, far, next][shot.card!.anchor]!
-  assert.notEqual(told, far)
-  for (const rect of [first, next]) assert.ok(inside(toScreen(rect, shot.camera, area), area), 'the card\'s node and its neighbor in the same column')
-  assert.ok(inside(shot.card!, area))
-  assert.equal(inside(toScreen(far, shot.camera, area), area), false)
+  assert.equal(shot.whole, true)
+  assert.ok(shot.camera.zoom < FRAME.reading)
+  for (const rect of [first, far, next]) assert.ok(inside(toScreen(rect, shot.camera, area), area))
+  if (shot.card) assert.ok(inside(shot.card, area))
 
   // The same focus without the far node fits, and is shown whole.
   assert.equal(frameStep({ focus: [first, next], area, card: { width: CARD, height: 200 } }).whole, true)
+})
+
+test('story and panel changes preserve the settled ReviewStoryPanelFit containment trace', () => {
+  const canvas = { width: 1000, height: 1000 }
+  const compact = [{ x: 0, y: 0, width: 200, height: 200 }]
+  const spread = [...compact, { x: 2400, y: 2400, width: 200, height: 200 }]
+  const trace = [[compact, 0], [spread, 0], [spread, 300], [spread, 700], [compact, 700], [compact, 0]] as const
+  const frames = trace.map(([focus, panel]) => {
+    const area = storyDock(uncoveredArea(canvas, { top: TOP, bottom: RAIL + panel })).graph
+    return { focus, area, camera: frameStep({ focus, area }).camera }
+  })
+  const allowed = ({ focus, area, camera }: typeof frames[number]) =>
+    camera.zoom > 0 && focus.every((rect) => inside(toScreen(rect, camera, area), area))
+  assert.ok(frames.every(allowed))
+  assert.equal(allowed({ ...frames[3]!, camera: frames[0]!.camera }), false, 'stale framing cannot satisfy a moved focus with the panel open')
 })
 
 test('looking at a node in view moves nothing, and one out of view comes in by the least pan', () => {
@@ -272,7 +285,9 @@ test('the opening and first walk keep the entry node centered beside the dock th
   const nodes = new Map([['helper', { ...entry, x: -2000 }], ['handler', entry]])
   const story = [{ focus: [] }, { focus: ['handler', 'helper'] }, { focus: ['helper'] }]
   const opening = entryCamera(story, 0, nodes, area)!
-  const firstWalk = entryCamera(story, 1, nodes, area)!
+  assert.equal(entryCamera(story, 1, nodes, area), null, 'multi-node first walk uses normal framing')
+  const singleStory = [{ focus: [] }, { focus: ['handler'] }]
+  const firstWalk = entryCamera(singleStory, 1, nodes, area)!
 
   assert.equal(opening.zoom, 0.5)
   assert.ok(firstWalk.zoom > opening.zoom)

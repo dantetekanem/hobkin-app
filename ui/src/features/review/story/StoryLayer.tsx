@@ -101,19 +101,20 @@ export function StoryLayer({ canvas, panelHeight, units, ask = null, resume = nu
   // With the code panel open, it explains the unit beside its code, and the card keeps only the step's name.
   const brief = beside && codeOpen
   const canOpenCode = own.some((id) => (nodeOf.get(id)?.anchors.length ?? 0) > 0)
-  const last = useRef<number | null>(null)
+  const last = useRef<{ move: number; panelHeight: number } | null>(null)
 
   useLayoutEffect(() => {
     if (canvas.width < 2 || canvas.height < 2) return
-    // Only a move moves the camera: nothing else that changes here frames anything again.
-    if (last.current === move.key) return
+    // A step or a change in available code-panel height re-frames the focus.
+    if (last.current?.move === move.key && last.current.panelHeight === panelHeight) return
     const first = last.current == null
-    last.current = move.key
+    const panelOnly = last.current?.move === move.key
+    last.current = { move: move.key, panelHeight }
     const rectOf = new Map<string, Rect>(view.nodes.map((node) => [node.id, nodeRect(node.kind, node.position)]))
     const told = focus.filter((id) => rectOf.has(id))
     const graphArea = content ? dock.graph : area
     let target: Camera | null = null
-    const framing = framingOf({ first, kind: move.kind, focus: told.length })
+    const framing = framingOf({ first, kind: panelOnly ? 'step' : move.kind, focus: told.length })
     const entry = content?.kind === 'step' ? entryCamera(view.story, content.index, rectOf, area) : null
     if (entry) {
       target = entry
@@ -142,7 +143,7 @@ export function StoryLayer({ canvas, panelHeight, units, ask = null, resume = nu
     if (target) {
       if (first || reduced) {
         rig.goTo(target, { cut: true })
-      } else if (move.kind === 'step' || move.kind === 'jump') {
+      } else if (!panelOnly && (move.kind === 'step' || move.kind === 'jump')) {
         const edge = move.travel ? view.edges.find((entry) => entry.id === move.travel!.wire) : undefined
         const ends = edge ? wireEnds(edge, view.nodes, view.flow) : null
         rig.goTo(target, { ride: ends && move.travel ? { curve: wireCurve(ends.source, ends.target, view.flow), reversed: move.travel.reversed } : null })
@@ -150,7 +151,7 @@ export function StoryLayer({ canvas, panelHeight, units, ask = null, resume = nu
         rig.goTo(target)
       }
     }
-  }, [area, canvas.height, canvas.width, content, dock, focus, move, nodeOf, reduced, resume, rig, view])
+  }, [area, canvas.height, canvas.width, content, dock, focus, move, nodeOf, panelHeight, reduced, resume, rig, view])
 
   return (
     <>

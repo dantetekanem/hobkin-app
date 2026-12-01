@@ -60,10 +60,7 @@ export const FRAME = {
   gap: 20,
   /** The focus is shown at most a little over its real size, close enough to read (the user's 1.2, 2026-11-12). */
   maxZoom: 1.2,
-  /**
-   * The least a focus is framed at, so its cards read: two nodes side by side fit at it with the steps panel open. A focus
-   * spread wider is not pulled back for: the node its step is told on stays in the frame, with the nearest of the rest.
-   */
+  /** Preferred reading size; framing every focus node takes precedence. */
   reading: 0.9,
   /** The least of a card that is worth showing. A shorter area hides the text. */
   minCardHeight: 120,
@@ -112,7 +109,7 @@ function overlapArea(a: Rect, b: Rect): number {
   return Math.max(0, sharedWidth) * Math.max(0, sharedHeight)
 }
 /** The margin kept at the edges of the uncovered area, less in a small one. */
-const marginOf = (area: Rect) => clamp(Math.min(area.width, area.height) * 0.08, 4, FRAME.margin)
+const marginOf = (area: Rect) => Math.min(clamp(Math.min(area.width, area.height) * 0.08, 4, FRAME.margin), Math.min(area.width, area.height) / 4)
 
 // ───────────────────────────── When the camera moves ─────────────────────────────
 
@@ -251,7 +248,7 @@ export interface StepFrame {
   camera: Camera
   /** The card beside its node, in canvas pixels under that camera, with the focus node it is beside. Null without a card. */
   card: (Beside & { anchor: number }) | null
-  /** Every focus node is in the frame. Not so for a focus spread too far to read: then the card's node is, with the nearest of the rest that fit. */
+  /** Every focus node is in the frame. */
   whole: boolean
 }
 
@@ -301,22 +298,7 @@ export function frameStep({ focus, others = [], along = [], area, card = null, m
   const zooms = readingZooms(Math.max(reading, maxZoom), reading)
   // The closest zoom where the whole focus and its card fit and the card covers least; nearer zooms win a tie.
   let chosen = zooms.map((zoom) => optionAt(zoom, all)).reduce((best, option) => (cheaper(option.cost, best.cost) ? option : best))
-  let whole = true
-  if (!chosen.fits && focus.length > 1) {
-    // Too spread to read: the card's node stays with its card, and the rest come along, nearest first, while they fit.
-    const told = chosen.anchor
-    const middle = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
-    const apartFrom = (index: number) => Math.hypot(middle(focus[index]!).x - middle(focus[told]!).x, middle(focus[index]!).y - middle(focus[told]!).y)
-    let kept = [told]
-    chosen = optionAt(reading, kept)
-    for (const index of all.filter((entry) => entry !== told).sort((a, b) => apartFrom(a) - apartFrom(b))) {
-      const trial = optionAt(reading, [...kept, index])
-      if (!trial.fits || trial.cost[0]! > 0) continue
-      kept = trial.kept
-      chosen = trial
-    }
-    whole = kept.length === focus.length
-  }
+  const whole = true
   // A narrow room that holds no card beside the step at a reading size: a little smaller, down to 0.6, rather than a
   // card over another card. The closest zoom where the card covers none wins, else the closest where it fits.
   const narrow = full != null && room.width < Math.max(...focus.map((rect) => rect.width)) * reading + BESIDE_GAP + full.width
@@ -326,25 +308,28 @@ export function frameStep({ focus, others = [], along = [], area, card = null, m
     const clear = fitting.find((option) => option.cost[2] === 0) ?? fitting[0]
     if (clear) {
       chosen = clear
-      whole = clear.kept.length === focus.length
     }
   }
   // A short room: the card gives up height, down to the least worth showing, and scrolls, so it fits under or over its
-  // node. Then the card's node alone, with its card. Then, as under a tall code panel, smaller than reads until it fits.
+  // node. Then zoom below reading size without dropping any focus node.
   const least = full ? Math.min(FRAME.minCardHeight, full.height) : 0
   const shortened = (kept: readonly number[], zoom: number) => {
     const tallest = Math.max(...kept.map((index) => focus[index]!.height)) * zoom
     return full ? { ...full, height: Math.min(full.height, Math.max(least, room.height - tallest - BESIDE_GAP)) } : null
   }
-  const tries: [readonly number[], number][] = [[chosen.kept, reading], [[chosen.anchor], reading]]
-  for (let zoom = reading * 0.9; zoom > 0.02; zoom *= 0.9) tries.push([[chosen.anchor], zoom])
+  const tries: [readonly number[], number][] = [[all, reading]]
+  for (let zoom = reading * 0.9; zoom > 0.000001; zoom *= 0.9) tries.push([all, zoom])
   for (const [kept, zoom] of tries) {
     if (chosen.fits) break
     const trial = optionAt(zoom, kept, shortened(kept, zoom))
     if (trial.fits && trial.cost[0]! <= chosen.cost[0]!) {
       chosen = trial
-      whole = kept.length === focus.length
     }
+  }
+
+  if (!chosen.fits) {
+    const box = boundsOf(focus)
+    chosen = optionAt(Math.min(reading, room.width / Math.max(1, box.width), room.height / Math.max(1, box.height)), all, null)
   }
 
   // The focus framed whole at a reading size takes in its caller and its tests, each while all of it still reads, the
@@ -421,10 +406,12 @@ export function overviewCamera(graph: readonly Rect[]): Camera {
 export function entryCamera(story: readonly { focus: readonly string[] }[], index: number, nodes: ReadonlyMap<string, Rect>, area: Rect): Camera | null {
   const first = story.findIndex((step) => step.focus.some((id) => nodes.has(id)))
   if (first < 0 || (index !== 0 && index !== first)) return null
-  const id = story[first]!.focus.find((id) => nodes.has(id))!
+  const drawn = story[first]!.focus.filter((id) => nodes.has(id))
+  if (index === first && drawn.length > 1) return null
+  const id = drawn[0]!
   const node = nodes.get(id)!
   const graph = storyDock(area).graph
-  const zoom = index === 0 ? 0.5 : frameStep({ focus: [node], area: graph }).camera.zoom
+  const zoom = frameStep({ focus: [node], area: graph, maxZoom: index === 0 ? 0.5 : FRAME.maxZoom, reading: index === 0 ? 0.5 : FRAME.reading }).camera.zoom
   return { x: node.x + node.width / 2, y: node.y + node.height / 2, offsetX: (graph.width - area.width) / 2, zoom }
 }
 
