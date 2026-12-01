@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3 — 2026-11-30
+
+- When a review action fails, the sidebar agent receives the request and the reason. Once it accepts the handoff, the review closes and focus returns.
+- Tool calls show their target and running status without opening their output. Expand a command group to read its commands in one card.
+- The context meter shows a segmented usage bar on hover, with a marker for automatic compaction and short counts such as `643.7k / 1M`.
+- Agent pages show the tier, model and thinking effort. Finished replies list changed files and line counts.
+- Themes can customize fonts, spacing, corners, buttons and images as well as colors.
+
 ## 0.3.2 — 2026-11-30
 
 - A durable hobkin's page, and the page of any agent hobkin started, show how full its context is beside End, as Pi's footer does: `45.2%/272k (auto)`. It turns amber past 70% and red past 90%, and its card says when and how that agent compacts by itself.
