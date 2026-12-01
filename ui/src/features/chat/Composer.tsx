@@ -285,7 +285,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   {...(list ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': listId, 'aria-autocomplete': 'list' as const } : {})}
                   aria-activedescendant={list && list.selected !== null ? slashRowId(listId, list.selected) : undefined}
                   className={cn(
-                    'scroll-quiet min-h-8 flex-1 resize-none self-center bg-transparent py-1 pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
+                    'scroll-quiet min-h-8 flex-1 resize-none self-center bg-transparent pt-[7px] pb-px pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
                     !ready && 'cursor-default',
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}
