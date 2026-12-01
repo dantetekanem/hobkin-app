@@ -43,22 +43,19 @@ test('the collapsed card totals the task diff; expanded rows distinguish added, 
   }
 })
 
-test('the edit and its commit follow-up show the recorded +1 −1 even with a path-only manifest', () => {
+test('a finished group shows its edit counts once, not on the following commit receipt', () => {
   const path = files[0]!
   const text = reply('local')
   const edit = { n: 1, run: 'one', asked: 'Fix the alignment', reply: text }
   const commit = { n: 2, run: 'two', asked: 'commit', reply: text }
   const activity = { entries: [{ id: 'edit', kind: 'tool', name: 'edit', state: 'completed', input: JSON.stringify({ path: `/work/shop/${path}`, edits: [{ oldText: 'before', newText: 'after' }] }) }], seenAt: () => undefined } as const
-  const turns = [edit, commit]
-  for (const turn of turns) {
-    const summary = taskFilesForTurn(turn, turns, { one: activity })!
-    assert.deepEqual(summary.files[0]?.lines, { added: 1, removed: 1 })
-    assert.equal(summary.files[1]?.lines, null)
-    const html = renderToStaticMarkup(createElement(TaskFiles, { summary, current: true, request: async () => {} }))
-    assert.match(html.split('</button>')[0]!, /1 line added, 1 line removed/)
+  const summary = taskFilesForTurn(edit, { one: activity })!
+  assert.deepEqual(summary.files[0]?.lines, { added: 1, removed: 1 })
+  for (const asked of ['commit', 'Commit and push for only the task edits in the Files changed summary of turn 1. Verify the project.']) {
+    const receipt = taskFilesForTurn({ ...commit, asked }, {})!
+    assert.equal(receipt.text, 'Updated the importer.')
+    assert.equal(receipt.files.length, 0)
   }
-  const fresh = { ...commit, asked: 'Make a different change' }
-  assert.equal(taskFilesForTurn(fresh, [edit, fresh], { one: activity })?.files[0]?.lines, null)
 })
 
 test('binary files and unmeasured counts do not become zero-line changes', () => {

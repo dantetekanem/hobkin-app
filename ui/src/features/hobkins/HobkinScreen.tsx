@@ -539,7 +539,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
                   <StepItem step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
                 </StepJob.Provider>
               ) : row.kind === 'answer' ? (
-                <Answer key={row.key} id={id} turn={row.turn} turns={turns} finished={finished} at={row.at} />
+                <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} />
               ) : row.kind === 'schedule' ? (
                 <ScheduleRunsItem key={row.key} row={row} />
               ) : null,
@@ -651,11 +651,11 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
           <StepItem step={row.step} timeOf={row.run === run && timeOf ? timeOf : timeOfTurn(row.run)} ended={row.ended} />
         </StepJob.Provider>
       ) : row.kind === 'answer' ? (
-        <Answer id={id} turn={row.turn} turns={turns} finished={finished} at={row.at} />
+        <Answer id={id} turn={row.turn} finished={finished} at={row.at} />
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : null,
-    [id, run, job, live, timeOf, turns, finished],
+    [id, run, job, live, timeOf, finished],
   )
 
   return (
@@ -742,9 +742,9 @@ function whyOf(turn: ShownTurn): string | null {
 }
 
 /** A finished turn's answer, or why it has none, timed by when the turn ended. */
-function Answer({ id, turn, turns, finished, at }: { id: string; turn: ShownTurn; turns: readonly ShownTurn[]; finished: Readonly<Record<string, TurnActivity>>; at: number | null }) {
+function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finished: Readonly<Record<string, TurnActivity>>; at: number | null }) {
   const arrival = useArrival()
-  const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, turns, finished) : null, [turn, turns, finished])
+  const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, finished) : null, [turn, finished])
   const canSend = (state: ReturnType<typeof hostStore.getState>) => state.link === 'open' && state.snapshot.hobkins?.some(h => h.id === id && h.state === 'waiting' && h.turns === turn.n) === true
   const current = useHost(canSend)
   const request = async (action: 'pr' | 'push') => {
@@ -762,7 +762,7 @@ function Answer({ id, turn, turns, finished, at }: { id: string; turn: ShownTurn
             <MessageText text={summary?.text ?? turn.reply} role="assistant" />
           </div>
         ) : null}
-        {summary ? <TaskFiles summary={summary} current={current} request={request} /> : null}
+        {summary?.files.length ? <TaskFiles summary={summary} current={current} request={request} /> : null}
         {why ? <p className={cn('text-[13px] leading-snug', wentWrong ? 'text-bad-fg' : 'text-muted-foreground', turn.reply && 'mt-1.5')}>{why}</p> : null}
       </Stamped>
     </li>

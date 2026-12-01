@@ -59,20 +59,15 @@ export function taskFilesOf(reply: string): Summary | null {
 type FileTurn = Pick<HobkinTurn, 'reply' | 'asked' | 'n' | 'run'>
 
 /** Old replies list paths only. Use the same completed edits and diff counts as the activity row, never today's checkout. */
-export function taskFilesForTurn(turn: FileTurn, turns: readonly FileTurn[], finished: Readonly<Record<string, TurnActivity>>) {
+export function taskFilesForTurn(turn: FileTurn, finished: Readonly<Record<string, TurnActivity>>) {
   const summary = taskFilesOf(turn.reply ?? '')
-  if (!summary || summary.files.every(file => file.lines !== null)) return summary
+  if (!summary) return null
+  // Earlier agents attached the same manifest to shipping receipts. Keep the reply text but not a second card.
+  const shippingOnly = /^(?:commit(?: and push)?|push|open a pull request)(?:[.!]?$| for only the task edits in the Files changed summary of turn \d+\.)/i
+  if (shippingOnly.test(turn.asked.trim())) return { ...summary, files: [] }
 
-  let activity = finished[turn.run]
-  if (!activity?.entries.some(entry => familyOf(entry.name) === 'change') && /^(?:commit(?: and push)?|push|open a pull request)[.!]?$/i.test(turn.asked.trim())) {
-    const previous = turns.find(other => other.n === turn.n - 1)
-    const prior = taskFilesOf(previous?.reply ?? '')
-    if (previous && prior?.project === summary.project && prior.branch === summary.branch) {
-      activity = finished[previous.run]
-      for (const file of summary.files) file.lines ??= prior.files.find(other => other.path === file.path)?.lines ?? null
-    }
-  }
-  if (!activity) return summary
+  const activity = finished[turn.run]
+  if (!activity || summary.files.every(file => file.lines !== null)) return summary
 
   const byPath = new Map<string, ActivityEntry[]>()
   for (const entry of activity.entries) {
