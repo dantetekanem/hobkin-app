@@ -13,6 +13,7 @@ import { diffsOf, placesOf, type Part, type Place } from './change-parts.ts'
 import { ChangeDiff } from './ChangeDiff.tsx'
 import { CodeText, MoreButton } from './CodeText.tsx'
 import { BOX } from './boxes.ts'
+import { CacheMissRow } from './CacheMissRow.tsx'
 import { CodemodeCall } from './CodemodeCall.tsx'
 import { useKeptReport, type KeptReport } from './kept-report.ts'
 import { codemodeOf, codemodeText, codemodeWarning, codemodeWords, type CodemodeWords } from './codemode.ts'
@@ -126,6 +127,7 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
     case 'codemode':
       return <CodemodeStep step={step} timeOf={timeOf} />
     case 'notice':
+      if (step.key.startsWith('cache-miss:')) return <CacheMissRow className="-mx-2.5">{step.text}</CacheMissRow>
       return <p className="text-[13px] text-muted-foreground">{step.text}</p>
     case 'says':
       return <Says text={step.text} ended={ended} />

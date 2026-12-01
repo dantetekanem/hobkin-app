@@ -5,6 +5,7 @@ import { shellFields } from '#shared/protocol/snapshot.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { CacheMissRow } from '@/features/agent-activity/CacheMissRow.tsx'
 import { tellUnfold } from '@/features/agent-activity/unfold.ts'
 import { MemoryLine } from '@/features/memory/MemoryLine.tsx'
 import { ScheduleRuns } from '@/features/schedules/ScheduleRuns.tsx'
@@ -300,6 +301,14 @@ const TONE_NAME: Record<NoticeEntry['tone'], string> = {
 function Notice({ entry }: { entry: NoticeEntry }) {
   const quiet = entry.tone === 'quiet'
   const { review } = entry
+  if (/^notice:[^:]+:cache-miss:/.test(entry.key)) {
+    return (
+      <>
+        <CacheMissRow className="flex-1">{entry.text}{entry.count > 1 && ` ×${entry.count}`}</CacheMissRow>
+        {entry.at !== null && <Clock at={entry.at} />}
+      </>
+    )
+  }
   if (entry.digest) return <DigestNotice entry={entry} digest={entry.digest} />
   return (
     <>
