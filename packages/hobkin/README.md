@@ -14,7 +14,7 @@ This folder is hobkin's runtime. The hobkin-client host loads it as the `hobkin`
 
 ## Run the tests
 
-The runtime is a pnpm project of its own. Use pnpm 11.12.0, the version pinned in `package.json`. Use the exact Node version in `engines.node` for the CLI, host and tests. From the checkout root, `mise install` installs the pinned tools; `mise exec -- node -v` shows the active runtime.
+The runtime is a pnpm project of its own. From this folder, check `node -v` against `engines.node` and `pnpm -v` against `packageManager` in `package.json`. The CLI, host and tests use that exact Node version. If either version differs, follow the [Mac install guide](../../README.md#install) to put the pinned tools on `PATH`.
 
 Point `HOBKIN_HOME` at a temporary folder, so no test can reach your real `~/.hobkin`:
 
