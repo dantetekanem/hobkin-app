@@ -66,6 +66,14 @@ test('a work item is judged by where its PR ended up, and by nothing else', () =
   assert.equal(judgeItem(item({ state: 'branch', pr: null, closedPr: pr }), undefined, now), 'closed', 'still seen after the survey moves it back to its branch');
   assert.equal(judgeItem(item({ state: 'open', attempts: 2 }), undefined, now), 'stuck', 'nothing stops it, and it is still worth learning from');
   assert.equal(judgeItem(item({ state: 'open', attempts: 1 }), undefined, now), null);
+  const checkpoint = { misses: 2, proof: 'Partial checks passed.', lastError: 'More checks needed.' };
+  const retry = (record, changes) => judgeItem(item({ state: 'open', attempts: 2, lastError: checkpoint.lastError,
+    workCheckpoint: { ...checkpoint, record }, ...changes }), undefined, now);
+  assert.equal(retry('waiting'), 'waiting');
+  assert.equal(retry('recorded'), 'checkpoint');
+  assert.equal(retry('unchanged'), 'stuck');
+  assert.equal(retry('missing'), 'stuck');
+  assert.equal(retry('recorded', { attempts: 4, lastError: 'Runner crashed.' }), 'stuck', 'later failures supersede the old checkpoint');
   assert.equal(judgeItem(item(), { state: 'OPEN' }, now), 'unmerged', 'open for weeks');
   assert.equal(judgeItem(item({ at: day(39) }), { state: 'OPEN' }, now), null, 'open for a day');
   assert.equal(judgeItem(item(), undefined, now), null, 'nobody could ask GitHub');

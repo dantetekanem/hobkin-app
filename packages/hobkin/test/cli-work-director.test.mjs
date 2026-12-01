@@ -1558,6 +1558,53 @@ test('new acceptance evidence at the same head continues the same owner until ev
   assert.deepEqual(offered, []);
 });
 
+test('a resumed owner can record its missing check results once, without counting its final message as evidence', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  const criteria = ['Verify all models.', 'Verify shared boundaries.'];
+  updateItem(h.root, 'api', id, { brief: `Acceptance:\n- ${criteria.join('\n- ')}`, proof: 'One model passed.', left: criteria.join(' '),
+    workCheckpoint: { proof: 'One model passed.', resume: true, misses: 1, notices: [] } });
+  h.runtime.ownedLifecycle = { snapshot: () => [] };
+  h.agent = async (request, { continueWork }) => {
+    const finish = () => continueWork('All 20 models passed.');
+    const mode = readMode(h.root);
+    writeMode(h.root, { dailyTokens: 1 });
+    assert.equal(await finish(), null);
+    writeMode(h.root, { dailyTokens: mode.dailyTokens });
+    assert.match(await finish(), /record.*work\.commands\.item/i);
+    assert.equal(await finish(), null, 'at most one reminder');
+    assert.equal(readItems(h.root, 'api')[0].proof, 'One model passed.');
+    const head = git(request.cwd, 'rev-parse', 'HEAD');
+    await reportItem(h, { id, state: 'open', proof: '20 exact-head receipts.', left: criteria[1], acceptance: { head, checks: [
+      { criterion: criteria[0], status: 'passed', evidence: '20 receipts' }, { criterion: criteria[1], status: 'pending' },
+    ] } });
+    assert.match(await finish(), /next authorized check/);
+  };
+  await h.tick();
+  const [item] = readItems(h.root, 'api');
+  assert.equal(item.proof, '20 exact-head receipts.');
+  assert.equal(item.left, criteria[1]);
+  assert.equal(Object.values(h.runtime.data.runs).find(run => run.work?.item === id).status, 'incomplete');
+});
+
+test('a new finding at the same head is reported instead of a generic no-progress notice', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  h.agent = async request => {
+    const head = git(request.cwd, 'rev-parse', 'HEAD');
+    updateItem(h.root, 'api', id, { workCheckpoint: { head, proof: 'Five checks passed.', misses: 1, notices: [] } });
+    await reportItem(h, { id, state: 'open', proof: 'Failed-start check lost an update.', left: 'Runtime repair outside scope.',
+      finding: { key: 'failed-start', message: 'A failed start consumes an unread update.' } });
+  };
+  await h.tick();
+  const { result } = Object.values(h.runtime.data.runs).find(run => run.work?.item === id);
+  assert.equal(result.status, 'incomplete');
+  assert.equal(result.workCheckpoint.held, true);
+  assert.match(result.text, /A failed start consumes an unread update/);
+});
+
 test('a passive check plan for an item without a checklist advances once per recorded step', async t => {
   const h = fixture(t);
   await readyToDo(h);

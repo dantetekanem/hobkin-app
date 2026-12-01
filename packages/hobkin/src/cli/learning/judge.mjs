@@ -1,7 +1,7 @@
 import { inconclusive, scheduleDefinition, stalled } from '../checks.mjs';
 import { answeredUntil } from '../holds.mjs';
 import { reportTriage } from '../reports.mjs';
-import { doableKinds, runnableStates } from '../work/store.mjs';
+import { doableKinds } from '../work/store.mjs';
 import { clearedAt } from './store.mjs';
 
 const DAY_MS = 86400000;
@@ -29,9 +29,19 @@ export function judgeRun(run, { read, asked, rejected, since }, now) {
   return finished >= since && now - finished >= READ_GRACE_MS ? { is: 'unread' } : null;
 }
 
-// A work run's report stays out of Chat, so only whether it finished says anything. Its worth shows in what it filed.
+// Older receipts preserve evidence but not why the run stopped. Don't infer failure from a checkpoint alone.
+function checkpointVerdict(checkpoint) {
+  if (checkpoint?.record === 'unchanged') return 'unchanged';
+  if (checkpoint?.record === 'waiting') return 'waiting';
+  if (checkpoint?.proof && checkpoint.record !== 'missing') return 'checkpoint';
+  return null;
+}
+
+// A work run's worth shows in what it filed.
 const judgeLane = run => {
   if (inconclusive(run)) return null;
+  const checkpoint = run.status === 'incomplete' && checkpointVerdict(run.result?.workCheckpoint);
+  if (checkpoint) return { is: checkpoint };
   return stalled(run) ? stallOf(run) : { is: 'done' };
 };
 
@@ -39,8 +49,15 @@ const REPEATED_FAILURE = 2;
 
 /** An item's worth is where it ended up. Hobkin never merges, so a merge is the user's yes. */
 export function judgeItem(item, pullRequest, now) {
-  // Nothing stops an item any more, so one that keeps failing is what `stuck` now means.
-  if (runnableStates.includes(item.state) && item.attempts >= REPEATED_FAILURE) return 'stuck';
+  if (['open', 'doing'].includes(item.state)) {
+    // Work copies checkpoint misses into attempts. They are not process failures.
+    const checkpoint = item.workCheckpoint;
+    if (checkpoint && item.attempts === checkpoint.misses && item.lastError === checkpoint.lastError) {
+      const verdict = checkpointVerdict(checkpoint);
+      if (verdict && verdict !== 'unchanged') return verdict;
+    }
+    if (item.attempts >= REPEATED_FAILURE) return 'stuck';
+  }
   if (item.state === 'stuck') return 'stuck';
   if (item.state === 'declined') return 'closed';
   if (item.state === 'merged') return 'merged';

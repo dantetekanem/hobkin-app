@@ -263,6 +263,26 @@ test('a check that keeps coming and going is never held, so learning is what not
   assert.match(h.learner.takePost().content, /blocked 5 of the last 9, over 5 days\. Rethink it\?/);
 });
 
+test('documented incomplete Work outcomes displace old failures without teaching that ten items are stuck', async t => {
+  const h = home(t);
+  chooseProject(h.root, '/repos/api');
+  const runs = [];
+  for (let n = 0; n < 13; n++) {
+    const at = start + n * DAY;
+    const { id } = fileItem(h.root, 'api', { key: `k${n}`, kind: 'improvement', title: 'Check the candidate', brief: 'Verify every criterion.' }, at);
+    const checkpoint = n < 3 ? null : { held: true, misses: 2, proof: 'Partial checks only.', lastError: 'Native check remains.' };
+    updateItem(h.root, 'api', id, { attempts: 2, lastError: checkpoint?.lastError ?? 'Process failed.', workCheckpoint: checkpoint }, at);
+    runs.push({ id, scheduleId: 'work.api.do', work: { slug: 'api', item: id }, finishedAt: day(n),
+      status: checkpoint ? 'incomplete' : 'failed', result: { workCheckpoint: checkpoint } });
+  }
+  h.settle(runs);
+  await h.learner.asking;
+  const state = learningState(h.root);
+  assert.deepEqual(state.lessons, []);
+  assert.equal(state.judged.runs, 20, 'both the lane and item windows include the latest ten outcomes');
+  assert.equal(h.learner.takePost(), null);
+});
+
 test('a work scope has no hold, so a plan never stands in the way of its proposals', async t => {
   const h = home(t);
   chooseProject(h.root, '/repos/api');

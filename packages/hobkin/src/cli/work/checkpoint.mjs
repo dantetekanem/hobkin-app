@@ -17,6 +17,12 @@ function checkProgress(item, head, before) {
   return { advanced: passed.size > previous.length, passed: [...passed], ...(plan.length ? { plan } : {}) };
 }
 
+function checkpointRecord({ waiting, reported, repeated }) {
+  if (waiting) return 'waiting';
+  if (!reported) return 'missing';
+  return repeated ? 'unchanged' : 'recorded';
+}
+
 // A clean process exit says nothing about whether the assigned item finished. Read its own
 // record before the runtime admits the receipt, edits a report, or notifies any readers.
 export async function admitWorkResult(root, { slug, item: id, cwd }, result) {
@@ -37,13 +43,20 @@ export async function admitWorkResult(root, { slug, item: id, cwd }, result) {
   const finding = reported ? item.finding : null;
   // A real decision already has its own card. A run can report a new finding without
   // turning the rest of its assignment into a success. Otherwise keep progress on the item.
-  let key = finding?.key ? `finding:${finding.key}` : null;
-  if (held) key = decision || blocker ? null : 'hold:no-progress';
+  const findingKey = finding?.key ? `finding:${finding.key}` : null;
+  const newFinding = findingKey && !seen.includes(findingKey);
+  let key = null;
+  if (!decision && !blocker) {
+    if (newFinding) key = findingKey;
+    else if (held) key = 'hold:no-progress';
+  }
   const quiet = !key || seen.includes(key);
+  const record = checkpointRecord({ waiting: decision || item?.blockedOn, reported, repeated: !newFinding && !advanced && item?.proof === before?.proof });
   const lastError = String(item?.left || result.text || 'The run ended without recording an outcome.').trim().split('\n')[0].slice(0, 500);
-  const message = held ? `No new evidence for ${item?.title ?? id}. Review the last checkpoint before retrying: ${lastError}` : finding?.message;
+  const reason = record === 'recorded' ? 'Checks recorded; acceptance is still incomplete' : 'No new evidence';
+  const message = newFinding ? finding.message : `${reason} for ${item?.title ?? id}. Review the last checkpoint before retrying: ${lastError}`;
   const workCheckpoint = {
-    quiet, held, resume: !held, misses, lastError,
+    record, quiet, held, resume: !held, misses, lastError,
     ...(blocker && !decision ? { blockedOn: blocker } : {}),
     ...(before?.lastBaseCheck ? { lastBaseCheck: before.lastBaseCheck } : {}),
     ...checks,

@@ -1146,6 +1146,7 @@ export class WorkDirector {
     if (inbox) this.runner.inboxes.set(id, inbox);
     const runIn = async (place, signal) => {
       const here = place.cwd;
+      let askedForRecord = false;
       const schedule = { id: scheduleId, title, prompt: instructions, cwd: here, harness: 'pi', model, context: [] };
       // Only the latest finished run of this schedule is wanted: the committed document is read with no copy, and only that run is copied.
       const { runs } = await (this.runtime.document?.() ?? this.runtime.state());
@@ -1174,6 +1175,10 @@ export class WorkDirector {
       }, {
         ...(lane === 'do' && { continueWork: async text => {
           const { workCheckpoint } = await admitWorkResult(this.root, entry, { status: 'completed', text });
+          if (workCheckpoint?.record === 'missing' && !askedForRecord && !signal.aborted && this.canSpendAgain(entry, 'doing')) {
+            askedForRecord = true;
+            return 'Record the checks already performed in work.commands.item before finishing. Keep unverified criteria open. Do not repeat checks or start new work in this turn.';
+          }
           if (!workCheckpoint?.resume || workCheckpoint.misses || !workCheckpoint.quiet || signal.aborted
             || !this.canSpendAgain(entry, 'open')) return null;
           updateItem(this.root, slug, item, { state: 'doing', attempts: 0, workCheckpoint }, this.now());
