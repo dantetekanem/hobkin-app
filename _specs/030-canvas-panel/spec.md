@@ -42,8 +42,11 @@ When hobkin has something to show, such as an app it is testing or a page it is 
 - A8. Under Still movement, the panel fades and does not travel.
 
 ## Proof
-- Formal model: [CanvasPanel.tla](../tla/canvas/CanvasPanel.tla), [TLC configuration](../tla/canvas/CanvasPanel.cfg). A1/A2 map to Show, Close and Reject; A3 to Connect. A4 maps to OwnOrigin and Safe. InitiallySafe and StepSafe establish the invariant for completed operations.
-- Assumptions: one owner, correct URL classification, atomic delivery at operation completion; no in-flight transport, titles, revisions or persistence modeled. The host/window boundary ([002-host](../002-host/spec.md)) is represented by the snapshot equality invariant, not a separate transport model. The drawing, native browser and board boundaries ([035](../035-canvas-drawings/spec.md), [036](../036-canvas-browser/spec.md), [040](../040-canvas-board/spec.md)) still need joint checks. A4 and A7 apply to the iframe fallback, not the native browser. A7 timeout/error and A8 movement need separate rendered evidence.
+
+Formal model: [CanvasPanel.tla](../tla/canvas/CanvasPanel.tla), [TLC configuration](../tla/canvas/CanvasPanel.cfg). A1/A2 map to Show, Close and Reject; A3 to Connect. A4 maps to OwnOrigin and Safe. InitiallySafe and StepSafe establish the invariant for completed operations.
+
+Assumptions: one owner, correct URL classification, atomic delivery at operation completion; no in-flight transport, titles, revisions or persistence modeled. The host/window boundary ([002-host](../002-host/spec.md)) is represented by the snapshot equality invariant, not a separate transport model. The drawing, native browser and board boundaries ([035](../035-canvas-drawings/spec.md), [036](../036-canvas-browser/spec.md), [040](../040-canvas-board/spec.md)) still need joint checks. A4 and A7 apply to the iframe fallback, not the native browser. A7 timeout/error and A8 movement need separate rendered evidence.
+
 - A1. `host/test/canvas.test.ts` › "only http and https pages with a host and no sign-in open"
 - A2. `host/test/canvas.test.ts` › "hobkin opens and closes the canvas through the client tool"
 - A3. `host/test/canvas.test.ts` › "the host tells the window when the canvas opens and closes"

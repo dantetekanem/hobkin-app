@@ -64,7 +64,9 @@ A canvas that shows a web page is a real browser pane. The page loads in a nativ
 - A11. A page in the pane cannot run the shell's commands nor Tauri's: calling `browser_close` or `notice_send` from it is refused. (Native patch needed.)
 
 ## Proof
-- A3 (sampled visibility guard): [BrowserVisibility.tla](../tla/canvas/BrowserVisibility.tla), [TLC configuration](../tla/canvas/BrowserVisibility.cfg). `Layout` models the sampled coverage and available area; `Close` ends the instance. `VisibilitySafety` and `VisibilityPreserved` establish the abstract request guard, not native rendering or asynchronous shell completion. Assumes coverage samples accurately represent the cover; the nine-point limitation below remains. Native checks remain necessary for A7–A11. The panel lifecycle in 030, drawing selection in 035 and keyboard ownership in 019/040 remain shared boundaries requiring joint verification.
+
+A3 (sampled visibility guard): [BrowserVisibility.tla](../tla/canvas/BrowserVisibility.tla), [TLC configuration](../tla/canvas/BrowserVisibility.cfg). `Layout` models the sampled coverage and available area; `Close` ends the instance. `VisibilitySafety` and `VisibilityPreserved` establish the abstract request guard, not native rendering or asynchronous shell completion. Assumes coverage samples accurately represent the cover; the nine-point limitation below remains. Native checks remain necessary for A7–A11. The panel lifecycle in 030, drawing selection in 035 and keyboard ownership in 019/040 remain shared boundaries requiring joint verification.
+
 - A1. `ui/test/canvas-browser.test.ts` › "a typed address becomes a page, and words are not searched"
 - A2. `ui/test/canvas-browser.test.ts` › "the bar shows the page as it is: its address, its title, loading, and whether it can go back or forward"
 - A3. `ui/test/canvas-browser.test.ts` › "the native view shows only over an open page panel that nothing covers" and "anything over a part of the page area covers it"

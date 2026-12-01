@@ -40,7 +40,7 @@ On the page of an agent that runs on Claude Code, a message that starts with `/`
 
 ## Proof
 
-- Partial A1 (passive list presentation only): `_specs/tla/keyboard/ClaudeInfoLabels.tla` and `.cfg`; `ui/test/claude-info-list.test.ts` checks reserved labels, metadata and empty input. The model abstracts labels, not discovery, routing or native rendering.
+Partial A1 (passive list presentation only): `_specs/tla/keyboard/ClaudeInfoLabels.tla` and `.cfg`; `ui/test/claude-info-list.test.ts` checks reserved labels, metadata and empty input. The model abstracts labels, not discovery, routing or native rendering.
 
 - A1. `host/test/claude-code-commands.test.ts` › "Claude Code's commands are read from its initialize answer, without the left-out ones, and kept for the folder"; `host/test/slash-agents.test.ts` › "a Claude Code agent's page lists Claude Code's commands for its folder"; check: `/` on a live Claude Code hobkin's page.
 - A2. `host/test/claude-code-commands.test.ts` › "an info command runs in a process of its own that resumes the session without saving to it"; `host/test/slash-agents.test.ts` › "an info command shows Claude Code's answer, and a turn starts for none"; check: `/usage` and `/context` on a live Claude Code hobkin's page, and the session file's checksum before and after.

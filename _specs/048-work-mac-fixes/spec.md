@@ -38,17 +38,17 @@ The fixes the user made on their work Mac, which stayed uncommitted there, are r
 
 ## Proof
 
-- A1. Per entry, the commits in Steps; each commit names its tests.
+- A1. Per entry, the commits in Steps; each commit names its tests. Entry 20: [`GroupDisclosure.tla`](../tla/routines/GroupDisclosure.tla) and [`GroupDisclosure.cfg`](../tla/routines/GroupDisclosure.cfg) model `Choose` and `Refresh`; `InitialSafety` and `StepSafety` preserve explicit disclosure across visible activity changes. The model assumes one mounted group and a Boolean activity projection. The [six-state comparator](../../ui/test/routines-groups.test.ts) rejects ignoring an explicit choice. Shared boundary: [010-routines](../010-routines/spec.md); persisted reload, keyboard focus and native restart require separate evidence. Entry 44: [`WorkMacNewest.tla`](../tla/WorkMacNewest.tla) and [`WorkMacNewest.cfg`](../tla/WorkMacNewest.cfg) model held-row counts near the forty-row boundary. `More` and `Append` preserve `Safe` (`InitialSafety`, `StepSafety`). Assumes a growing held list and no saved-page fetch or conversation switch. UI rendering, diff work and responsiveness require empirical evidence (A2). Shared rendering boundary: [021-agent-rendering](../021-agent-rendering/spec.md); joint proof remains outstanding. The bounded trace test in [`agent-newest.test.ts`](../../ui/test/agent-newest.test.ts) compares `drawMore` and `newestOf` with all nine reachable held-row states and rejects a press that fails to expand the budget.
 - A2. The performance commits' bodies.
-- A3. hobkin ef6d989 (the canvas skill) and client dcf4d4b (the client tool and the canvas commands); check: ask a durable hobkin for a plan without asking for a drawing; its canvas stays closed.
+- A3. hobkin ef6d989 (the canvas skill) and client dcf4d4b (the client tool and the canvas commands); check: ask a durable hobkin for a plan without asking for a drawing; its canvas stays closed. [040-canvas-board](../040-canvas-board/spec.md) shares canvas ownership. The canvas prompt requests consent, but `runCanvasCommand` checks ownership rather than explicit drawing intent. A prompt test is not evidence that an unsolicited drawing is impossible.
 - A4. `pnpm typecheck`; each commit's focused tests.
-- A1, entry 20: [`GroupDisclosure.tla`](../tla/routines/GroupDisclosure.tla) and [`GroupDisclosure.cfg`](../tla/routines/GroupDisclosure.cfg) model `Choose` and `Refresh`; `InitialSafety` and `StepSafety` preserve explicit disclosure across visible activity changes. The model assumes one mounted group and a Boolean activity projection. The [six-state comparator](../../ui/test/routines-groups.test.ts) rejects ignoring an explicit choice. Shared boundary: [010-routines](../010-routines/spec.md); persisted reload, keyboard focus and native restart require separate evidence.
+
 
 ### Partial formal evidence
 
-- A1, entry 44: [`WorkMacNewest.tla`](../tla/WorkMacNewest.tla) and [`WorkMacNewest.cfg`](../tla/WorkMacNewest.cfg) model held-row counts near the forty-row boundary. `More` and `Append` preserve `Safe` (`InitialSafety`, `StepSafety`). Assumes a growing held list and no saved-page fetch or conversation switch. UI rendering, diff work and responsiveness require empirical evidence (A2). Shared rendering boundary: [021-agent-rendering](../021-agent-rendering/spec.md); joint proof remains outstanding. The bounded trace test in [`agent-newest.test.ts`](../../ui/test/agent-newest.test.ts) compares `drawMore` and `newestOf` with all nine reachable held-row states and rejects a press that fails to expand the budget.
-- A3: [040-canvas-board](../040-canvas-board/spec.md) shares canvas ownership. The canvas prompt requests consent, but `runCanvasCommand` checks ownership rather than explicit drawing intent. A prompt test is not evidence that an unsolicited drawing is impossible.
-- A4 and the other entry checks remain separate implementation evidence.
+
+
+A4 and the other entry checks remain separate implementation evidence.
 
 ## Steps
 

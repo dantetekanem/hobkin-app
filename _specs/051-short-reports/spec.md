@@ -78,9 +78,12 @@ Settings has a Short reports switch, off until the user turns it on. While it is
 
 ### Bounded formal checkpoint (A5)
 
-- Model: [`ShortReportDeletion.tla`](../tla/reports/ShortReportDeletion.tla) and [`ShortReportDeletion.cfg`](../tla/reports/ShortReportDeletion.cfg). Ask, Accept, Discard and Delete model a single eligible report. InitiallySafe and Preserved establish the shared deletion invariant with [012-reports-actions](../012-reports-actions/spec.md): once deleted, no stored short version remains, including after a late answer. This assumes successful synchronous filesystem operations in a single process, no ID reuse and an initially absent short version. Cross-process deletion and inventory filtering are not covered.
-- `packages/hobkin/test/cli-short-reports.test.mjs`: deletion while a short answer is pending preserves the model invariant; the model rejects a late answer resurrecting a deleted summary. Existing deletion test covers deletion after saving.
-- Partial coverage only: A1–A4 admission, model selection, answer validation and queue serialization need expanded models, including [017-model-tiers](../017-model-tiers/spec.md); A6 needs the settings transaction boundary with [020-settings](../020-settings/spec.md); A7–A8 need reader/wire models. Fact fidelity beyond fixed tokens, actual fast-tier output, reading time and stable native layout need empirical evidence. The runtime carries existing summaries while disabled and does not reread the switch during drain, so full A1 conformance is uncertain.
+Model: [`ShortReportDeletion.tla`](../tla/reports/ShortReportDeletion.tla) and [`ShortReportDeletion.cfg`](../tla/reports/ShortReportDeletion.cfg). Ask, Accept, Discard and Delete model a single eligible report. InitiallySafe and Preserved establish the shared deletion invariant with [012-reports-actions](../012-reports-actions/spec.md): once deleted, no stored short version remains, including after a late answer. This assumes successful synchronous filesystem operations in a single process, no ID reuse and an initially absent short version. Cross-process deletion and inventory filtering are not covered.
+
+`packages/hobkin/test/cli-short-reports.test.mjs`: deletion while a short answer is pending preserves the model invariant; the model rejects a late answer resurrecting a deleted summary. Existing deletion test covers deletion after saving.
+
+Partial coverage only: A1–A4 admission, model selection, answer validation and queue serialization need expanded models, including [017-model-tiers](../017-model-tiers/spec.md); A6 needs the settings transaction boundary with [020-settings](../020-settings/spec.md); A7–A8 need reader/wire models. Fact fidelity beyond fixed tokens, actual fast-tier output, reading time and stable native layout need empirical evidence. The runtime carries existing summaries while disabled and does not reread the switch during drain, so full A1 conformance is uncertain.
+
 
 ## Steps
 

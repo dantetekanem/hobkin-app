@@ -72,7 +72,7 @@ An agent's canvas shows its work as it happens, in a form a person can follow at
 
 ## Proof
 
-- Partial formal model for A12: `_specs/tla/activity/BlockVisibility.tla` with `_specs/tla/activity/BlockVisibility.cfg`. Settings, Click, Toggle and Arrive represent the precedence rules in `ui/src/features/agent-activity/blocks.ts`. The initialization and preservation theorems establish visibility under those rules. This abstracts one representative block and the generation counter into current/stale; it assumes atomic events and a current default supplied by [020-settings](../020-settings/spec.md). It does not prove settings migration, cross-block behavior, persistence, rendering or the other criteria. The joint settings boundary and the review diff and Work activity boundaries remain to be checked.
+Partial formal model for A12: `_specs/tla/activity/BlockVisibility.tla` with `_specs/tla/activity/BlockVisibility.cfg`. Settings, Click, Toggle and Arrive represent the precedence rules in `ui/src/features/agent-activity/blocks.ts`. The initialization and preservation theorems establish visibility under those rules. This abstracts one representative block and the generation counter into current/stale; it assumes atomic events and a current default supplied by [020-settings](../020-settings/spec.md). It does not prove settings migration, cross-block behavior, persistence, rendering or the other criteria. The joint settings boundary and the review diff and Work activity boundaries remain to be checked.
 
 - A1. check: watch a scripted run that edits a TypeScript file.
 - A2. `shared/test/activity-blocks.test.ts` › "edits to one file in a row are one change, and another file starts a new one"

@@ -127,8 +127,6 @@ A security review of this folder on 2026-11-25 found the first of these for real
 
 ## Proof
 
-- A13 (status-message projection only): `_specs/tla/BrowserStatusDisplay.tla` and `_specs/tla/BrowserStatusDisplay.cfg`. `Observe` abstracts arbitrary host readings (five states, optional message); `InitialSafety` and `StepSafety` establish that progress and failure messages cannot both appear or persist in an unrelated state. This does not model engine operations, integration source selection (023/065), Home (031), or native rendering; joint boundaries and empirical checks remain open.
-
 - A1. `integrations/browser/test/host-engine.test.ts` › "a chain stops at its first failing step and keeps what ran before it"
 - A2. `integrations/browser/test/host-engine.test.ts` › "a target is a ref, a css selector, or words that match exactly one element"
 - A3. `integrations/browser/test/host-engine.test.ts` › "open takes only http and https addresses, with a host and no sign-in, and asks the engine nothing otherwise"
@@ -141,6 +139,8 @@ A security review of this folder on 2026-11-25 found the first of these for real
 - A10. `integrations/browser/test/host-part.test.ts` › "closing a browser takes it out of the state: by the agent itself, by the window for one agent, or for all"
 - A11. `integrations/browser/test/host-wiring.test.ts` › "the host takes the folder as it is, and offers agents one tool named browser_run"
 - A12. check: `HOBKIN_BROWSER_LIVE=1 node --test integrations/browser/live/*.test.ts`, with agent-browser and Chrome for Testing on this Mac. It opens a real headless Chrome on pages it serves itself.
+A13 (status-message projection only): `_specs/tla/BrowserStatusDisplay.tla` and `_specs/tla/BrowserStatusDisplay.cfg`. `Observe` abstracts arbitrary host readings (five states, optional message); `InitialSafety` and `StepSafety` establish that progress and failure messages cannot both appear or persist in an unrelated state. This does not model engine operations, integration source selection (023/065), Home (031), or native rendering; joint boundaries and empirical checks remain open.
+
 - A13. `integrations/browser/test/window-model.test.ts` › "each engine state has its pill and its line under the name"
 - A14. `integrations/browser/test/home.test.ts` › "a missing engine has a quiet tile and one thing that needs the user: a row and its card, going to the card with the Install button"
 - A15. check: `git status --short` lists `integrations/browser/` and this spec and nothing else of this work, and `rg "integrations/browser" host shared ui` finds nothing.
