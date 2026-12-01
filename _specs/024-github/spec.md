@@ -12,17 +12,17 @@
 
 ## Outcome
 
-GitHub is the first integration that reads real data. It connects through gh, GitHub's command line tool, with the login gh already has, so connecting takes nothing in the app. A page under Pages, Pages › GitHub, shows the pull requests waiting for the user's review, the user's own open pull requests with where each one's review and checks stand, and the user's open issues. Each row opens its page on github.com. A row of project tabs narrows the whole page to one project hobkin works on, a choice of Newest or Oldest orders it, and a stack of pull requests shows as one stack. The Integrations screen shows GitHub as connected through gh, as which account, with a way to open the page.
+GitHub is the first integration that reads real data. It connects through gh, GitHub's command line tool, with the login gh already has, so connecting takes nothing in the app. A page under Pages, Pages › GitHub, shows the pull requests waiting for the user's review, the user's own open pull requests with where each one's review and checks stand, and the user's open issues. Pull request rows open Review; issue links open their page on github.com. A row of project tabs narrows the whole page to one project hobkin works on, a choice of Newest or Oldest orders it, and a stack of pull requests shows as one stack. The Integrations screen shows GitHub as connected through gh, as which account, with a way to open the page.
 
 ## Decisions
 
-- The host runs gh as a program of its own with execFile, never through a shell, with a 20 second limit. It runs one command only: `gh api graphql --hostname github.com` with one fixed query (`host/src/github-gh.ts`). The query only reads. The host never runs `gh auth token` and never sees a token. gh keeps its own.
+- The refresh reader runs gh as a program of its own with execFile, never through a shell, with a 20 second limit. For refresh it runs one command only: `gh api graphql --hostname github.com` with one fixed query (`host/src/github-gh.ts`). The query only reads. The host never runs `gh auth token` and never sees a token. gh keeps its own.
 - One query reads everything: the account (`viewer`) and four GitHub searches, each for the 50 most recently updated: `is:pr is:open review-requested:@me`, `is:pr is:open author:@me`, `is:issue is:open assignee:@me` and `is:issue is:open author:@me`, all with `archived:false`. An issue that is both assigned to the user and opened by them is listed once.
 - Review state: GitHub's review decision when a review is required, otherwise the latest review of each reviewer (changes asked for outweigh an approval), otherwise waiting when a review is asked for, otherwise none. Checks state: the status rollup of the last commit, as passing, failing, pending or none.
 - The connection is not known yet, gh missing, gh not signed in, or connected as a login. gh's exit code 4 and an HTTP 401 mean not signed in. The host looks for gh on the PATH, then in Homebrew's folders, because an app opened from the Finder has a short PATH.
 - The host keeps what it read last and sends it as the `github` slice of the state messages, whole, when any of it changed and with every reset. It reads when it starts, on `github.refresh`, and every minute while a UI is connected. A pull request or an issue the host itself saw merge or close leaves the lists at once and stays out while GitHub's search catches up, and GitHub is read again right away and ten seconds later. Each item's own state is believed over the list it came in. A refresh during a read joins that read, so there is never more than one at a time. A failed read keeps the lists and says what went wrong in plain words. Anything shaped like a token is taken out of what gh says before it reaches the state or the log.
 - The scripted host shows made-up data and never runs gh. `--github` makes it read the real GitHub through gh, read only. A `--live` host always reads the real GitHub. A host started in a test reads made-up data unless the test hands it a source of its own.
-- A row is a link. In a browser tab it opens its page as any link does. The Mac window's web view opens no window for a link, and the shell has no opener, so there the host opens it: `github.open` runs `open <url>` with execFile, only for an address that starts with `https://github.com/`. Nothing opens a browser unless the host's entry hands it an opener. The app does. A test never does.
+- A pull request row opens Review on ordinary activation, as in [032-change-review](../032-change-review/spec.md) A17. External links use the core link boundary in [027-links-and-files](../027-links-and-files/spec.md): `system.open` replaces `github.open` (see [065-integration-drops](../065-integration-drops/spec.md)). A Mac host without an opener opens nothing.
 - The page sits under Pages, as Integrations sits under Settings: the menu's second row reads Pages › GitHub, and Escape goes back up to Pages. Keys: Up and Down walk the rows and Refresh, Enter opens a row, and `r` reads again. Left and Right change the page's tab, project tab or order that has the keyboard, and Tab is the frame's.
 - Rows land one after another as the page arrives, and a row that a refresh brings rises in on its own. With Movement set to Still, or following a Mac that asks for less, nothing travels and only fades remain.
 - In Integrations, GitHub is a full integration, apart from the MCP servers (023-integrations). Its card says how gh stands and as which account, what the page holds, has a button that opens the GitHub page, and holds the setting that shows GitHub in the menu. GitHub is not in the MCP catalog; a GitHub MCP server the user configured shows with their own servers.
@@ -37,7 +37,7 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 
 ## Out of scope
 
-- Writing to GitHub: commenting, reviewing, merging, closing. This version only reads.
+- Writing to GitHub during refresh. Separate issue commands and review actions are governed by their own specifications.
 - GitHub Enterprise and hosts other than github.com.
 - Signing gh in from the app. The page names the command to run in Terminal.
 - Notifications, and filters on the page other than the project tabs.
@@ -47,11 +47,11 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 
 - A1. One gh call reads the account, the open pull requests waiting for the user's review, the user's own open pull requests, each with its review state, checks state and whether it is a draft, and the open issues assigned to the user or opened by them. Each row has its repository, number, title, labels, when it was last updated and its address.
 - A2. With gh missing, the connection reads gh missing. With gh installed and not signed in, or with a sign-in GitHub refuses, it reads not signed in.
-- A3. The host runs only `gh api graphql --hostname github.com` with its fixed read query: never `gh auth token`, and never a write.
+- A3. Each refresh runs only `gh api graphql --hostname github.com` with its fixed read query: never `gh auth token`, and never a write. Separate issue commands are not refreshes.
 - A4. A refresh while a read is under way starts no second read.
 - A5. A read that fails, such as one that finds no network, keeps what was read before and shows gh's reason in plain words.
 - A6. The scripted host shows sample data and never runs gh. With `--github` it reads through gh.
-- A7. The host opens a page only when asked, and only an address that starts with `https://github.com/`.
+- A7. External links use the core `system.open` command, not `github.open`; the host opens only a requested address allowed by the core link policy (027 A1). A host without an opener opens nothing.
 - A8. The page works with the keyboard alone: Up and Down reach every row and Refresh, Enter opens a row, `r` refreshes, and Escape goes back to Pages.
 - A9. Rows land one after another as the page arrives, and a row that a refresh brings rises in by itself. With Movement set to Still nothing travels.
 - A10. A group with nothing in it shows a line of its own, and a group that holds only the most recent 50 says that GitHub has more.
@@ -62,7 +62,7 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 - A15. A gh that hangs is stopped after 20 seconds, and the read fails with that reason.
 - A16. The window keeps the GitHub slice between messages, and drops it when a host that does not read GitHub starts over.
 - A17. While gh is signed in, the page shows the account, when it last read, and the three groups, with each of the user's own pull requests showing its review and checks state. While gh is missing or not signed in, it says which and names the command to run in Terminal.
-- A18. A row opens its page on github.com: in the system browser from the Mac window, and in a new tab from a browser tab.
+- A18. Ordinary activation of a pull request row opens Review. Issue links open their GitHub page through the core link policy in the Mac window and as links in a browser tab.
 - A19. In Integrations, GitHub's card has a button that opens the GitHub page, with the keyboard on its first row.
 - A20. The page has a row of project tabs: All, then one for each project hobkin works on whose repository is on GitHub, in the Work screen's order, each with how many open pull requests and issues it holds. A project with nothing open keeps its tab with 0. With no such project the row does not show.
 - A21. A project's tab narrows every list on the page, under Pull requests and under Issues, to what is in that project's repository, matched by `owner/name` in any case; All shows everything again, what is in no project included. The title, the page tabs' counts and the group headings follow it, and a tab with nothing of the project's says so in one line.
@@ -104,7 +104,7 @@ Partial error redaction model: [`GitHubErrorDisplay.tla`](../tla/GitHubErrorDisp
 
 A12 publication and A16 receiver share the host/window slice boundary in [`GitHubSlicePublication.tla`](../tla/GitHubSlicePublication.tla) and [`GitHubSlicePublication.cfg`](../tla/GitHubSlicePublication.cfg). Update and Reset preserve the joint held/source equality, EqualUpdate excludes sending identical observations. Assumes ordered delivery, no in-flight loss and slice removal only on a new-host reset; wire transport remains empirical. `host/test/state-sync.test.ts` compares the actual publisher and window reducer through full, unchanged, changed and absent-reset observations and rejects retained stale data. This refines the passive slice rules of [065-integration-drops](../065-integration-drops/spec.md) and [002-host](../002-host/spec.md).
 
-Partial source-selection model: [`GitHubSourceSelection.tla`](../tla/GitHubSourceSelection.tla), [`GitHubSourceSelection.cfg`](../tla/GitHubSourceSelection.cfg). A6 maps to Select and Preservation for fixture availability and reader availability. The mocked host-part test in `integrations/github/test/host-part.test.ts` checks all four combinations without launching gh; CLI option wiring and live host configuration are separate evidence. The same test file explicitly establishes that `github.open` no longer exists, with links delegated to `system.open`; A7's original command wording and A3's original integration-wide read-only wording no longer describe the current integration (which also has separately authorized issue commands). The fixed refresh read itself is still checked by the injected read tests; do not certify the integration as universally read-only.
+Partial source-selection model: [`GitHubSourceSelection.tla`](../tla/GitHubSourceSelection.tla), [`GitHubSourceSelection.cfg`](../tla/GitHubSourceSelection.cfg). A6 maps to Select and Preservation for fixture availability and reader availability. The mocked host-part test in `integrations/github/test/host-part.test.ts` checks all four combinations without launching gh; CLI option wiring and live host configuration are separate evidence. The same test file explicitly establishes that `github.open` no longer exists, with links delegated to `system.open`; A7 shares the core link boundary with [027-links-and-files](../027-links-and-files/spec.md) A1 and A7. A3 applies only to refresh, checked by the injected fixed-read test; the separate issue commands are not covered by this proof.
 
 Partial visit state model: [`GitHubVisitState.tla`](../tla/GitHubVisitState.tla), [`GitHubVisitState.cfg`](../tla/GitHubVisitState.cfg). A22 and A27's persistence map to Choose, Leave, Restore, Fresh, Preservation and RestoredChoice for one remembered visit; multi-entry history and actual process reload are not modeled. `ui/test/location.test.ts` checks that the page's three controls survive history travel and rejects a reset to defaults on restoration. The fresh-visit default and saved location are exercised in the same suite; the rendered keyboard path is separate.
 
@@ -122,11 +122,11 @@ The models above are bounded specifications, not proofs of the whole implementat
 |---|---|---|
 | A1 | GitHubIssueMembership Observe/SharedIssue; GitHubReviewStatus ObserveReview/ObserveChecks; injected parser tests in `integrations/github/test/host-github.test.ts` | Real query transport, arbitrary payloads and all row fields |
 | A2 | GitHubConnectionDisplay Observe/ConnectedData | Real program discovery and rendered connection states |
-| A3 | Injected fixed-read test in `host-github.test.ts` | Integration-wide read-only wording conflicts with current separate issue commands; do not certify it |
+| A3 | Injected fixed-read test in `host-github.test.ts` | Actual refresh transport; separate issue commands outside scope |
 | A4 | GitHubReadCache Start/Join/NoSecondStart | Actual host scheduling |
 | A5 | GitHubReadCache Fail/Preservation, GitHubConnectionDisplay Observe | Real network errors and displayed wording |
 | A6 | GitHubSourceSelection Select/Preservation and mocked host-part test | CLI mode wiring on a real host |
-| A7 | `integrations/github/test/host-part.test.ts` confirms old `github.open` is absent | Current `system.open` boundary and updated link criterion |
+| A7 | `integrations/github/test/host-part.test.ts` confirms old `github.open` is absent; `host/test/open.test.ts` checks core opener policy | Joint model and native link delivery |
 | A8 | InputOwnership GitHubCanvas/GitHubCanvasSafety | Local focus, Enter, refresh, Escape and native event delivery |
 | A9 | Sample-source and movement decisions | Native stagger, refresh motion and Still behavior |
 | A10 | GitHubListCoverage Observe/CompleteList | Rendered empty/truncation words and real fifty-row limit |
@@ -137,7 +137,7 @@ The models above are bounded specifications, not proofs of the whole implementat
 | A15 | GitHubConnectionDisplay Observe; injected duration test | Actual process termination and real elapsed time |
 | A16 | IntegrationSlice Keep/Replace/Reset; HostReconnect GitHubReset; GitHubSlicePublication Preservation | Actual native reconnect |
 | A17 | GitHubConnectionDisplay and GitHubReviewStatus projections | Rendered page, account/time and all three groups |
-| A18 | Current `GitHubScreen.tsx` routes pulls into Review, consistent with [032-change-review](../032-change-review/spec.md) A17 | Older universal GitHub link claim conflicts; current navigation and browser behavior unverified |
+| A18 | `integrations/github/window/rows.tsx` routes ordinary pull activation into Review, consistent with [032-change-review](../032-change-review/spec.md) A17 | Joint navigation model and native browser behavior unverified |
 | A19 | GitHub card source and screen registry | Native navigation and initial focus |
 | A20 | GitHubProjectFilter QuietTab/NoTabs; `integrations/github/test/window-projects.test.ts` | General count identity, Work ordering and rendering |
 | A21 | GitHubProjectFilter Select/Preservation | All list types, reviewed-history truncation and rendered counts |
@@ -151,7 +151,7 @@ The models above are bounded specifications, not proofs of the whole implementat
 | A29 | GitHubStackLists Observe/Preservation | Larger split stacks, expansion, accessibility and native motion |
 | A30 | Sample fixture checked by `integrations/github/test/window-page-order.test.ts` | Static sample content needs no state-machine theorem; rendered sample remains unverified |
 
-The original A3, A7 and A18 wording cannot be certified without reconciling it with the newer behavior. Native UI and real transport evidence cannot be inferred from these models or synthetic tests.
+A3, A7 and A18 now target current behavior. Native UI and real transport evidence cannot be inferred from these models or synthetic tests.
 
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
@@ -159,7 +159,7 @@ The original A3, A7 and A18 wording cannot be certified without reconciling it w
 - A4. `host/test/github.test.ts` › "there is never more than one read at a time"
 - A5. `host/test/github.test.ts` › "a failed read keeps what was read before and says what went wrong"
 - A6. `host/test/github-host.test.ts` › "the scripted host shows sample GitHub data, and gh runs only with --github"
-- A7. `host/test/github-host.test.ts` › "a refresh answers with the slice, and only pages on github.com open"
+- A7. `host/test/open.test.ts` › "system.open opens only what the opener is handed, and refuses other addresses"; `integrations/github/test/host-part.test.ts` checks the old command is absent
 - A8. check: open Pages › GitHub and use it with Up, Down, Enter, `r` and Escape only, in light and dark.
 - A9. check: open the page on the scripted host and press `r` twice (every second sample read brings one more review request), then again with Movement set to Still.
 - A10. check: a group with nothing in it, such as Waiting for your review on a quiet day, shows its line.
@@ -170,7 +170,7 @@ The original A3, A7 and A18 wording cannot be certified without reconciling it w
 - A15. `host/test/github.test.ts` › "gh runs as its own program, with a time limit"
 - A16. `ui/test/github.test.ts` › "the GitHub slice comes with state messages, and a reset without it means the host does not read GitHub"
 - A17. check: open Pages › GitHub on a host started with `--github`, then look at the page with gh missing and with gh signed out.
-- A18. check: press Enter on a row in the Mac window and in a browser tab.
+- A18. check: activate a pull request row into Review and an issue link into GitHub in the Mac window and in a browser tab.
 - A19. check: in Integrations, press Enter on Open GitHub in GitHub's card.
 - A20. `ui/test/github-projects.test.ts` › "the tabs are All, then each project hobkin works on, by its repository on GitHub, each with how many open pull requests and issues it holds" and "with no project hobkin works on that is on GitHub there are no tabs, so the row does not show"
 - A21. `ui/test/github-projects.test.ts` › "a project's tab narrows every list to its repository, whatever the case, and All shows everything again" and "the others the AI reviewed are the most recent of the tab’s own, so a busy project does not crowd out a quiet one"; check: open Pages › GitHub on the sample, choose a project, then one with nothing open, in light and dark.
