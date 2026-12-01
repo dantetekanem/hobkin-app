@@ -190,7 +190,7 @@ function EditCard({ swatch, onRename, onRemove }: { swatch: ThemeSwatch; onRenam
   )
 }
 
-/** A small window in the theme's own colors: its background, a card with a heading and a line of muted text, and the accent. */
+/** A small window in the theme's own colors, face and corners: its background, a card with a heading and a line of muted text, and the accent. */
 function Swatch({ swatch }: { swatch: ThemeSwatch }) {
   const { palette } = swatch
   return (
@@ -204,9 +204,14 @@ function Swatch({ swatch }: { swatch: ThemeSwatch }) {
     >
       <span
         className="absolute inset-y-2.5 right-3 left-2.5 flex flex-col justify-center gap-1.5 rounded-lg px-2"
-        style={{ backgroundColor: palette.surface, ...(swatch.border ? { boxShadow: `inset 0 0 0 1px ${swatch.border}` } : {}) }}
+        style={{
+          backgroundColor: palette.surface,
+          ...(swatch.border ? { boxShadow: `inset 0 0 0 1px ${swatch.border}` } : {}),
+          // The card is small, so its corners are too.
+          ...(swatch.corner !== undefined ? { borderRadius: Math.round(swatch.corner * 0.6) } : {}),
+        }}
       >
-        <span className="font-heading text-[13px] leading-none font-semibold tracking-[-0.02em]" style={{ color: palette.text }}>
+        <span className="font-heading text-[13px] leading-none font-semibold tracking-[-0.02em]" style={{ color: palette.text, ...(swatch.font ? { fontFamily: swatch.font } : {}) }}>
           Aa
         </span>
         <span className="flex items-center gap-1.5">

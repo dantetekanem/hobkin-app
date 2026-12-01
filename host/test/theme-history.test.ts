@@ -5,7 +5,7 @@ import {
   NO_THEMES,
   decodeThemeHistory,
   encodeThemeHistory,
-  findColors,
+  findTheme,
   forgetTheme,
   keepTheme,
   keptThemes,
@@ -99,8 +99,8 @@ test('the history survives a round trip through its file, and a damaged entry is
   const kept = keepTheme(keepTheme(NO_THEMES, { palette: DRACULA }, { id: id(1), at: at(13), name: 'Dracula' }).history, { palette: BURGER, border: '#d9c7a3' }, { id: id(2), at: at(14), name: null, asked: 'a burger joint' })
   const history = photoTheme(kept.history, id(1), 'milky-way')
   assert.deepEqual(decodeThemeHistory(encodeThemeHistory(history)), history)
-  assert.equal(findColors(history, { palette: BURGER, border: '#d9c7a3' })?.id, id(2))
-  assert.equal(findColors(history, { palette: BURGER }), undefined)
+  assert.equal(findTheme(history, { palette: BURGER, border: '#d9c7a3' })?.id, id(2))
+  assert.equal(findTheme(history, { palette: BURGER }), undefined)
 
   const file = JSON.parse(encodeThemeHistory(history)) as { themes: Record<string, unknown>[] }
   file.themes.push(

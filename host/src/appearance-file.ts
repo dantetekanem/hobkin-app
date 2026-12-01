@@ -1,10 +1,35 @@
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { THEME_IMAGE_ID } from '#shared/protocol/theme-style.ts'
 import { decodeAppearanceStyle, encodeAppearanceStyle } from './appearance-style.ts'
+import { readForViewer } from './files.ts'
 
-/** Twelve kept themes with long names and the user's words fit with room to spare. */
-const THEMES_MAX_BYTES = 32768
+/** Twelve kept themes, each with a style holding its most part CSS, fit with room to spare. */
+const THEMES_MAX_BYTES = 524288
+/** The style of the theme on now: its part CSS at most and the rest. */
+const STYLE_MAX_BYTES = 65536
+/** The largest image a theme keeps (084-theme-styles). */
+export const THEME_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+/** The images a theme keeps, by type, and the extension each is kept under. SVG is refused: it can carry script. */
+export const THEME_IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif' } as const
+export type ThemeImageType = keyof typeof THEME_IMAGE_TYPES
+const IMAGE_ID = new RegExp(THEME_IMAGE_ID)
+const IMAGE_FILE = /^([0-9a-f]{16})\.(png|jpg|gif|webp|avif)$/
+
+/**
+ * An image file the user named for a theme, read as the file viewer reads one: a regular file, known as an image by its
+ * bytes, never by its name. Only the kinds a theme keeps, at most `THEME_IMAGE_MAX_BYTES`.
+ */
+export async function readThemeImage(path: string): Promise<{ type: ThemeImageType; bytes: Buffer }> {
+  const content = await readForViewer(path, { maxImageBytes: THEME_IMAGE_MAX_BYTES })
+  if (content.kind !== 'image' || !Object.hasOwn(THEME_IMAGE_TYPES, content.type)) {
+    throw new Error(`${path} is not a PNG, JPEG, GIF, WebP or AVIF image, so a theme cannot use it.`)
+  }
+  // The viewer answers a data URL; the theme keeps the bytes it holds.
+  const base64 = content.url.slice(content.url.indexOf(',') + 1)
+  return { type: content.type as ThemeImageType, bytes: Buffer.from(base64, 'base64') }
+}
 
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -21,12 +46,15 @@ function argumentsFor(value: unknown, keys: string[]): Record<string, unknown> {
 export class AppearanceFile {
   private readonly directory: string
   private readonly path: string
+  /** The rest of the look of the theme on now (084-theme-styles), beside its colors in `custom.css`. */
+  private readonly stylePath: string
   private readonly resolvedRoot: string
   constructor(resolvedRoot: string) {
     this.resolvedRoot = resolvedRoot
     if (!isAbsolute(resolvedRoot)) throw new Error('An admitted absolute data root is required.')
     this.directory = join(resolvedRoot, 'client')
     this.path = join(this.directory, 'custom.css')
+    this.stylePath = join(this.directory, 'custom-style.json')
   }
 
   private checkDirectory(create = false): boolean {
@@ -59,6 +87,91 @@ export class AppearanceFile {
     this.replaceArtifact(join(this.directory, 'custom-photo'), `${id ?? 'none'}\n`)
   }
 
+  /** The style of the theme on now, as its file holds it, or null when it has none. */
+  readThemeStyle(): string | null {
+    return this.readArtifact(this.stylePath, STYLE_MAX_BYTES)
+  }
+
+  /** Saves the style of the theme on now, or removes it when the theme has none. */
+  replaceThemeStyle(content: string | null): void {
+    if (content === null) {
+      if (!this.checkDirectory()) return
+      try { unlinkSync(this.stylePath) }
+      catch (error) { if (!missing(error)) throw error }
+      return
+    }
+    if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > STYLE_MAX_BYTES) {
+      throw new Error(`A theme's style must be text of at most ${STYLE_MAX_BYTES} bytes.`)
+    }
+    this.replaceArtifact(this.stylePath, content)
+  }
+
+  /** Keeps an image's bytes under a hash of them, and answers its id. The same bytes again are the same image. */
+  writeImage(bytes: Uint8Array, type: ThemeImageType): string {
+    if (!Object.hasOwn(THEME_IMAGE_TYPES, type) || bytes.length > THEME_IMAGE_MAX_BYTES) {
+      throw new Error('Only a PNG, JPEG, GIF, WebP or AVIF image of at most 8 MB is kept.')
+    }
+    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    // Writing it again marks it new, so the hour an unused image is kept starts again.
+    this.replaceArtifact(join(this.imageDirectory(true), `${id}.${THEME_IMAGE_TYPES[type]}`), bytes)
+    return id
+  }
+
+  /** A kept image's bytes and type, or null when there is none by that id. */
+  readImage(id: string): { type: ThemeImageType; bytes: Buffer } | null {
+    if (!IMAGE_ID.test(id)) throw new Error('A theme image id is 16 lowercase hex digits.')
+    const directory = this.imageDirectory(false)
+    if (!directory) return null
+    for (const [type, extension] of Object.entries(THEME_IMAGE_TYPES) as [ThemeImageType, string][]) {
+      const bytes = this.readBytes(join(directory, `${id}.${extension}`), THEME_IMAGE_MAX_BYTES)
+      if (bytes) return { type, bytes }
+    }
+    return null
+  }
+
+  /** Whether an image is kept by this id. */
+  hasImage(id: string): boolean {
+    return this.listImages().some((image) => image.id === id)
+  }
+
+  /** The kept images, by id, with when each was last written. */
+  listImages(): { id: string; at: number }[] {
+    const directory = this.imageDirectory(false)
+    if (!directory) return []
+    return readdirSync(directory).flatMap((name) => {
+      const id = IMAGE_FILE.exec(name)?.[1]
+      if (!id) return []
+      const stat = lstatSync(join(directory, name))
+      return stat.isFile() ? [{ id, at: stat.mtimeMs }] : []
+    })
+  }
+
+  removeImage(id: string): void {
+    if (!IMAGE_ID.test(id)) throw new Error('A theme image id is 16 lowercase hex digits.')
+    const directory = this.imageDirectory(false)
+    if (!directory) return
+    for (const extension of Object.values(THEME_IMAGE_TYPES)) {
+      try { unlinkSync(join(directory, `${id}.${extension}`)) }
+      catch (error) { if (!missing(error)) throw error }
+    }
+  }
+
+  /** `client/theme-images`, a regular directory of its own. Made when `create` is set; otherwise null when it is not there. */
+  private imageDirectory(create: true): string
+  private imageDirectory(create: false): string | null
+  private imageDirectory(create: boolean): string | null {
+    if (!this.checkDirectory(create)) return null
+    const directory = join(this.directory, 'theme-images')
+    try {
+      if (!lstatSync(directory).isDirectory()) throw new Error('Theme images must be in a regular directory.')
+    } catch (error) {
+      if (!missing(error)) throw error
+      if (!create) return null
+      mkdirSync(directory, { mode: 0o700 })
+    }
+    return directory
+  }
+
   /** The kept custom themes (`theme-history.ts`) as their file holds them, or null before there are any. */
   readThemes(): string | null {
     return this.readArtifact(join(this.directory, 'themes.json'), THEMES_MAX_BYTES)
@@ -72,6 +185,10 @@ export class AppearanceFile {
   }
 
   private readArtifact(path: string, maxBytes: number): string | null {
+    return this.readBytes(path, maxBytes)?.toString('utf8') ?? null
+  }
+
+  private readBytes(path: string, maxBytes: number): Buffer | null {
     if (!this.checkDirectory()) return null
     let fd: number
     try {
@@ -94,15 +211,17 @@ export class AppearanceFile {
         size += count
       }
       if (size > maxBytes) throw new Error(`Theme artifact exceeds ${maxBytes} bytes.`)
-      return bytes.subarray(0, size).toString('utf8')
+      return bytes.subarray(0, size)
     } finally { closeSync(fd) }
   }
 
-  /** Removes the saved custom style, so a restart does not bring it back. Nothing to do when there is none. */
+  /** Removes the saved custom theme, its colors and its style, so a restart does not bring it back. Nothing to do when there is none. */
   remove(): void {
     if (!this.checkDirectory()) return
-    try { unlinkSync(this.path) }
-    catch (error) { if (!missing(error)) throw error }
+    for (const path of [this.path, this.stylePath]) {
+      try { unlinkSync(path) }
+      catch (error) { if (!missing(error)) throw error }
+    }
   }
 
   replace(args: unknown): string {
@@ -112,7 +231,7 @@ export class AppearanceFile {
     return canonical
   }
 
-  private replaceArtifact(path: string, content: string): void {
+  private replaceArtifact(path: string, content: string | Uint8Array): void {
     this.checkDirectory(true)
     try {
       const stat = lstatSync(path)
@@ -121,7 +240,8 @@ export class AppearanceFile {
     const temporary = join(this.directory, `.custom-${randomUUID()}.tmp`)
     const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
     try {
-      writeFileSync(fd, content, 'utf8')
+      if (typeof content === 'string') writeFileSync(fd, content, 'utf8')
+      else writeFileSync(fd, content)
       fsyncSync(fd)
       closeSync(fd)
     } catch (error) {

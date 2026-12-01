@@ -1,4 +1,5 @@
 import { type AppearanceRequest, type Palette, adjustedPalette, asBackground, borderColors, contrast, luminance } from '#shared/protocol/appearance.ts'
+import { asThemeStyle } from '#shared/protocol/theme-style.ts'
 
 export { PALETTE_KEYS, adjustedPalette, asBackground, backgroundImageCss, contrast, paletteProblems, readablePalette, type Background, type Palette } from '#shared/protocol/appearance.ts'
 
@@ -99,13 +100,14 @@ export function activeThemeLabel(active: ActiveTheme, systemTheme: 'light' | 'da
  * The settings a base theme (Light, Dark or Follow the Mac) leaves behind. Choosing one drops the custom palette, its
  * backdrop and its name, so a restart keeps the base theme the user picked instead of bringing the custom one back.
  */
-export const BASE_THEME_SETTINGS = { palette: null, background: null, themeName: null, border: undefined, borderStrong: undefined, customTheme: false } as const
+export const BASE_THEME_SETTINGS = { palette: null, background: null, themeName: null, border: undefined, borderStrong: undefined, themeStyle: null, customTheme: false } as const
 
 /**
  * What changes when hobkin's theme arrives: the palette to show (its text nudged until it reads, its vibe kept), the
- * backdrop, and the id so the same theme is not applied twice. Null when it was applied already or it is not a palette.
+ * backdrop, its style checked again here (084-theme-styles), and the id so the same theme is not applied twice. Null
+ * when it was applied already or it is not a palette.
  */
-export function receiveAppearance(state: { appearanceId: number }, { id, name, palette, border, borderStrong, background, use }: AppearanceRequest) {
+export function receiveAppearance(state: { appearanceId: number }, { id, name, palette, border, borderStrong, background, use, style }: AppearanceRequest) {
   // A built-in theme keeps the saved custom colors, so choosing Custom again brings them back.
   if (use) return id <= state.appearanceId ? null : { customTheme: false, appearanceId: id, requestedTheme: use }
   const adjusted = adjustedPalette(palette)
@@ -117,6 +119,7 @@ export function receiveAppearance(state: { appearanceId: number }, { id, name, p
     border: borders.border,
     borderStrong: borders.borderStrong,
     background: asBackground(background),
+    themeStyle: asThemeStyle(style, adjusted),
     themeName: name?.trim() || null,
     customTheme: true,
     appearanceId: id,

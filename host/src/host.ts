@@ -80,6 +80,7 @@ import { autoresearchHandlers, autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
 import { appearanceRequest, loadHostAppearance } from './appearance-host.ts'
+import { readThemeImage } from './appearance-file.ts'
 import { appearanceSession } from './appearance-session.ts'
 import * as canvasStore from 'hobkin/src/cli/canvas.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
@@ -881,7 +882,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       nudge.draft(text)
       return done
     },
-    'appearance.set': ({ palette, name, asked }) => appearance.set(palette, name, asked),
+    'appearance.set': ({ palette, name, asked, style }) => appearance.set(palette, name, asked, style),
+    'appearance.image': async ({ path }) => appearance.keepImage(await readThemeImage(path)),
+    'appearance.image-data': ({ id }) => appearance.imageData(id),
+    'appearance.guide': () => appearance.guide(),
     'appearance.themes': () => appearance.kept(),
     'appearance.pick': ({ id }) => appearance.pick(id),
     'appearance.rename': ({ id, name }) => appearance.rename(id, name),

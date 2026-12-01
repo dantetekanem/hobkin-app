@@ -1,5 +1,7 @@
 import { borderColors, readablePalette, type Palette } from '#shared/protocol/appearance.ts'
 import type { KeptTheme, KeptThemes } from '#shared/protocol/theme-history.ts'
+import { asThemeStyle } from '#shared/protocol/theme-style.ts'
+import { fontStack } from '#shared/protocol/theme-values.ts'
 
 /** The kept custom themes as Settings shows them (020-settings). The host keeps them; these rules only read. */
 
@@ -18,6 +20,10 @@ export interface ThemeSwatch {
   at: string
   palette: Palette
   border?: string
+  /** Its heading face, as a checked CSS font list, when its style has one (084-theme-styles). */
+  font?: string
+  /** Its corner radius in px, when its style sets one. */
+  corner?: number
   photo: boolean
   on: boolean
 }
@@ -33,6 +39,9 @@ export function themeSwatches(kept: KeptThemes | null | undefined, customOn: boo
     const borders = borderColors({ border: theme.border, borderStrong: theme.borderStrong })
     if (!palette || !borders) return []
     const title = theme.name ?? theme.asked ?? 'Custom theme'
+    const style = asThemeStyle(theme.style, palette)
+    const face = style?.type?.headingFont ?? style?.type?.font
+    const font = face ? fontStack(face, 'system-ui, sans-serif') : null
     return [{
       id: theme.id,
       title,
@@ -40,6 +49,8 @@ export function themeSwatches(kept: KeptThemes | null | undefined, customOn: boo
       at: theme.at,
       palette,
       ...(borders.border ? { border: borders.border } : {}),
+      ...(font ? { font } : {}),
+      ...(style?.shape?.radius !== undefined ? { corner: style.shape.radius } : {}),
       photo: theme.photo === 'milky-way',
       on: customOn && kept!.showing && kept!.worn === theme.id,
     }]

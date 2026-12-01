@@ -1,4 +1,5 @@
 import type { BorderColors, Palette } from './appearance.ts'
+import type { ThemeStyle } from './theme-style.ts'
 
 /**
  * The custom themes the app keeps (020-settings). Every theme hobkin makes joins the list, newest first, so the user
@@ -24,6 +25,8 @@ export interface KeptTheme extends BorderColors {
   palette: Palette
   /** The bundled photo behind this theme, when one was chosen for it. */
   photo?: 'milky-way'
+  /** Its look beyond its colors, when it has one (084-theme-styles). */
+  style?: ThemeStyle
   /** When it was made, as an ISO date. */
   at: string
 }

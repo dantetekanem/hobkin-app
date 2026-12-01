@@ -247,6 +247,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
           <div className="relative col-start-2 row-start-4 min-w-0">
             <SlashPanel list={list} id={listId} onReach={reachCommand} onChoose={(index) => (reachCommand(index), slashKey('Enter'))} />
             <form
+              data-part="composer"
               className={cn(
                 'rounded-[24px] border bg-card py-1.5 pr-1.5 pl-1.5 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring',
                 // A quiet line at rest, so the frame does not outrank the words in it. The ring's color says it has the keyboard.

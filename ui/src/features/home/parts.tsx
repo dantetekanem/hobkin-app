@@ -52,7 +52,7 @@ export function Go({ action, className }: { action: HomeAction; className?: stri
 /** One of Home's cards: its title, what it says on the right, and what it holds. Every widget on the board is one. */
 export function Section({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className={cn('flex h-full min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-5 py-[18px]', className)}>
+    <section aria-label={title} data-part="card" className={cn('flex h-full min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-5 py-[18px]', className)}>
       <header className="flex min-w-0 items-center justify-between gap-3">
         <h2 className="shrink-0 text-base font-semibold">{title}</h2>
         {aside}

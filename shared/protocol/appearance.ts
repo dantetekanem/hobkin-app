@@ -1,3 +1,5 @@
+import type { ThemeStyle } from './theme-style.ts'
+
 /**
  * The custom theme's five colors and the rule that keeps their text readable. Shared so the host refuses an unreadable
  * theme from hobkin with the same words the window would (#50), and so hobkin can retry.
@@ -45,6 +47,8 @@ export interface AppearanceRequest extends BorderColors {
   palette: Palette
   /** A backdrop behind the window, or absent for the flat palette background. */
   background?: Background
+  /** The theme's look beyond its colors (084-theme-styles): fonts, corners, lines, buttons, effects, backdrop, part CSS. */
+  style?: ThemeStyle
 }
 
 /** Reading text needs 4.5 to 1 (WCAG AA). */
@@ -108,13 +112,13 @@ export function readablePalette(value: unknown): Palette | null {
 }
 
 /** A #rrggbb color as its three 0–255 channels. */
-function channels(hex: string): [number, number, number] {
+export function channels(hex: string): [number, number, number] {
   const int = Number.parseInt(hex.slice(1), 16)
   return [int >> 16, (int >> 8) & 255, int & 255]
 }
 
 /** A #rrggbb color `share` of the way from `from` to `to`, in sRGB. */
-function mix(from: string, to: string, share: number): string {
+export function mix(from: string, to: string, share: number): string {
   const [a, b] = [channels(from), channels(to)]
   const hex = a
     .map((value, index) => {
@@ -130,7 +134,7 @@ function mix(from: string, to: string, share: number): string {
  * returned untouched; otherwise it is blended toward white or black, whichever reaches 4.5 to 1 with the smallest
  * change. If nothing reaches it (a background between the two), the blend that comes closest wins, so text never vanishes.
  */
-function readableInk(fore: string, backs: string[]): string {
+export function readableInk(fore: string, backs: string[]): string {
   const lowest = (color: string) => Math.min(...backs.map((back) => contrast(color, back)))
   if (lowest(fore) >= READABLE) return fore
   let best = { color: fore, score: lowest(fore) }

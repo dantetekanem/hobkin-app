@@ -48,6 +48,9 @@ function Button({
   return (
     <ButtonPrimitive
       data-slot="button"
+      // A theme's CSS names buttons by their variant and size (084-theme-styles).
+      data-variant={variant ?? "default"}
+      data-size={size ?? "default"}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

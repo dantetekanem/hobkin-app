@@ -237,6 +237,9 @@ function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
       {entry.text ? (
         <div
           aria-busy={entry.state === 'writing' || undefined}
+          // A theme's CSS names a message's text by whose it is (084-theme-styles).
+          data-part="message"
+          data-role={mine ? 'user' : 'hobkin'}
           className={cn(
             // Numbers in a sentence are set as text. The page's own line up for its lists and counters.
             'min-w-0 text-[15px] leading-relaxed break-words proportional-nums',
