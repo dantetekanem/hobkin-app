@@ -38,14 +38,14 @@ Or do it yourself:
    cd hobkin-app
    ```
 
-2. Check the tools in the shell you'll use to start hobkin. The checkout's `package.json` pins Bun (`engines.bun` and `packageManager`). If the versions match, skip installation. On a managed Mac, use your company's software catalog or ask IT for the pinned versions. You don't need mise or Homebrew.
+2. Check the tools in the shell you'll use to start hobkin. The checkout's `package.json` pins Bun (`engines.bun` and `packageManager`). If the versions match, skip installation. On a managed Mac, use your company's software catalog or ask IT for the pinned versions. The commands below use the tools on your `PATH`.
 
    | Tool | Check | If you install it yourself |
    | --- | --- | --- |
    | Bun | `bun --version` | Use the matching macOS release from https://github.com/oven-sh/bun/releases. |
    | Rust and Cargo | `rustc -V` and `cargo -V` | Follow https://rustup.rs and open a new shell in the checkout. |
 
-   If you already use mise, `mise install` is optional. Once the version checks pass, run `bun run bootstrap`.
+   Once `bun --version` matches `engines.bun` and both Rust commands work, run `bun run bootstrap`.
 
    `bootstrap` installs hobkin's runtime in `packages/hobkin` first, then the app, each from its lockfile.
 
@@ -57,7 +57,7 @@ Or do it yourself:
 
    The first start builds the Mac shell, which takes a few minutes.
 
-4. Follow the setup. The first time the app opens, hobkin checks this Mac and offers to install what's missing: its own copy of Node, Pi and the Pi packages its agents use, each when you press Install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
+4. Follow the setup. Hobkin includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
 
 ### Updates
 
