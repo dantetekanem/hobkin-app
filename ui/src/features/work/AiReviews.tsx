@@ -45,7 +45,7 @@ import type { ReviewListView } from './use-review-list.ts'
  * list's rows change or the order does.
  * One that is ready or stopped can be run again from its row: the review is built once more at the change's commit.
  * One that is waiting or running can be stopped from its row, alone: several run at a time.
- * Under it: Make it a stack (spec 060) on a change above 300 lines, and where the row has them, Remove, and Remove and delete branch. A review of an older commit says Rebuild where the others say Review again.
+ * Under it: Make it a stack (spec 060) regardless of change size, and where the row has them, Remove, and Remove and delete branch. A review of an older commit says Rebuild where the others say Review again.
  */
 export function AiReviews({ live, reviews, priorityOf }: {
   live: boolean

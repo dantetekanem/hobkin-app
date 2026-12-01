@@ -11,8 +11,8 @@ Init == /\ lines = 0 /\ merged = FALSE
 \* words: The panel offers the button only for a known large unmerged change.
 PanelOffers == ~merged /\ lines > 300
 \* code: ui/src/features/review/stack-start.ts:41
-\* words: The list only knows the size, so merged status does not affect its visibility rule.
-RowOffers == lines > 300
+\* words: The list does not know merged status and offers the menu action at every size.
+RowOffers == TRUE
 \* words: A change can be seen with any representative size or merged status.
 Refresh == /\ lines' \in Sizes /\ merged' \in BOOLEAN
 \* words: A refresh replaces the displayed facts.
@@ -28,7 +28,7 @@ BY SMT DEF Next, Refresh, Safety
 \* words: A visible panel button implies a visible row button and an unmerged change.
 THEOREM PanelImpliesRow == PanelOffers => RowOffers /\ ~merged
 BY SMT DEF PanelOffers, RowOffers
-\* words: Neither surface offers a button at or below the threshold.
-THEOREM SmallHidden == Safety /\ lines <= 300 => ~PanelOffers /\ ~RowOffers
+\* words: Small changes retain the menu action without the prominent panel button.
+THEOREM SmallMenuOnly == Safety /\ lines <= 300 => ~PanelOffers /\ RowOffers
 BY SMT DEF Safety, Sizes, PanelOffers, RowOffers
 ====

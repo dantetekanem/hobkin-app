@@ -27,9 +27,9 @@ test('the button is there only on a change above 300 changed lines that has not 
   assert.equal(stackButton({ ...input, lines: 1586, merged: true, busy: true }).busy, false)
 })
 
-test('a row offers the stack only when it knows the change is above 300 lines', () => {
-  assert.equal(rowOffersStack({}), false, 'a row with no size offers none')
-  assert.equal(rowOffersStack({ lines: 300 }), false)
+test('a review row offers the stack even when its size is small or unknown', () => {
+  assert.equal(rowOffersStack({}), true)
+  assert.equal(rowOffersStack({ lines: 300 }), true)
   assert.equal(rowOffersStack({ lines: 301 }), true)
 })
 
@@ -37,7 +37,7 @@ test('model snapshots cover the current size gate on both surfaces', () => {
   for (const lines of [0, 299, 300, 301]) {
     for (const merged of [false, true]) {
       const observed = [stackButton({ lines, merged, busy: false }).shown, rowOffersStack({ lines })]
-      const expected = [!merged && lines > 300, lines > 300]
+      const expected = [!merged && lines > 300, true]
       assert.deepEqual(observed, expected)
       const incompatible = [!expected[0], expected[1]]
       assert.throws(() => assert.deepEqual(observed, incompatible), { name: 'AssertionError' })

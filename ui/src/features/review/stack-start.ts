@@ -5,7 +5,7 @@
  */
 import { createStore } from 'zustand/vanilla'
 
-/** Only a change above this many changed lines (additions plus deletions) is offered a stack. */
+/** Changes above this size get a prominent stack button. */
 export const BIG_CHANGE_LINES = 300
 
 /** What the host answers: the hobkin it started, or the one already there for this change (`already`, nothing new started). */
@@ -41,8 +41,8 @@ export function stackButton({ merged, busy, lines }: StackButtonInput): StackBut
   return { shown: true, busy, tooltip }
 }
 
-/** A row of the AI Reviews list offers a stack only when it knows its change is above `BIG_CHANGE_LINES`. */
-export const rowOffersStack = ({ lines }: { lines?: number }) => stackButton({ merged: false, busy: false, lines: lines ?? 0 }).shown
+/** A review row offers a stack regardless of size; the host refuses merged changes when the row cannot tell. */
+export const rowOffersStack = ({ merged }: { lines?: number; merged?: boolean }) => !merged
 
 /** Shift+S: puts the keyboard on the button wherever the review draws it. Nothing happens, and false comes back, when it has none. */
 export function focusStackButton(root: { querySelector(selector: string): { focus(options?: { preventScroll: boolean }): void } | null } | null): boolean {
