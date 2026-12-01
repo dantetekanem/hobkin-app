@@ -1,3 +1,5 @@
+import { modelsView } from './models.mjs';
+import { taskView } from './tasks.mjs';
 import { autonomyView } from '../autonomy.mjs';
 import { userDay } from '../desk.mjs';
 import { AWAY_GAP_MS, localDay, readEvents } from '../events.mjs';
@@ -257,6 +259,8 @@ function outward(events) {
  * first, with `{ root, since, now }`, and returns facts only. A new view is one more entry here.
  */
 export const TELEMETRY_VIEWS = {
+  models: { line: 'dispatches by model and effort, observed responses, median and p90 latency, and accepted window messages by source', view: modelsView },
+  tasks: { line: 'work items updated in the window, time from filing to closure, and success rate among evidenced outcomes only', view: taskView },
   questions: { line: 'questions filed per day by source, how each ended, the median time to answer, whether the user was away when each came, repeats, and those answered without asking', view: questions },
   interruptions: { line: 'Chat notices per day by source and tone, how many were digests and how many came outside them, how many came in each local hour, and what the desk held, let through and digested by level', view: interruptions },
   presence: { line: 'when the user was first on each day, each return after 15 minutes or more away, and the minutes on in each local hour', view: presence },
@@ -278,6 +282,8 @@ export function telemetryHelp(defaultDays) {
 export function telemetryView(root, name, { days, now = Date.now() }) {
   if (!Object.hasOwn(TELEMETRY_VIEWS, name)) throw Error(VIEW_USAGE);
   const since = now - days * DAY_MS;
-  const facts = TELEMETRY_VIEWS[name].view(readEvents(root, { since }), { root, since, now });
+  // A task updated this week can have runs in earlier months.
+  const events = readEvents(root, { since: name === 'tasks' ? 0 : since });
+  const facts = TELEMETRY_VIEWS[name].view(events, { root, since, now });
   return { view: name, days, since: new Date(since).toISOString(), ...facts };
 }

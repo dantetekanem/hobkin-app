@@ -56,6 +56,14 @@ A Pi provider extension can supply models and sign-in that `models.json` cannot 
 
 The model picker and the main Pi session then register that provider through Pi. They do not turn on its other tools, commands or hooks. The host reads the choice when it next starts. Sign in through Pi as usual, and remove the entry to undo it. A configured launcher stays in charge of its own providers. Only choose provider code you trust.
 
+## Build on your local telemetry
+
+`hobkin telemetry models --days 7` prints JSON grouped by model and effort. Compare dispatch counts, observed model responses, and median and p90 milliseconds to first output and dispatch end. Each timing has its own sample count. A missing model or effort stays `null`.
+
+`hobkin telemetry tasks --days 7` lists Work items updated in the window. `elapsedMs` runs from filing (or refiling) to closure, including waiting between runs. An outstanding deploy has no end time. `evidence` distinguishes a live deploy, a proof merge, passed acceptance checks on a no-change task, and a deployment regression. `successRate` is successes divided by known outcomes, or `null` without evidence; unknowns are reported separately. A finished run or an ordinary merge alone isn't proof of success.
+
+`activity` counts linked runs, model dispatches and window messages across the item's retained history, not just the selected days. Messages count accepted sends from the window, including steering, not model responses or automated wakes. A chat without a run or report link isn't assigned to a Work item. Message recording starts with the updated host; zero observed is not proof that an older task needed no messages. The event log keeps the newest six month files. Neither view needs uploads or includes conversation text.
+
 ## What leaves your machine
 
 Your chats, reports, memory and event history stay on your machine. Three kinds of data leave it.

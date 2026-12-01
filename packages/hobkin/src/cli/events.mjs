@@ -56,7 +56,7 @@ export function recordPresence(root, { lastSeenAt, seenAt }) {
   return facts;
 }
 
-const runFacts = ({ id, kind, work, scheduleId }) => ({ id, kind, lane: work?.lane, routine: scheduleId, project: work?.slug, item: work?.item });
+const runFacts = ({ id, kind, work, scheduleId, harnessId }) => ({ id, kind, ...(work?.item && harnessId ? { harnessId } : {}), lane: work?.lane, routine: scheduleId, project: work?.slug, item: work?.item });
 
 // A limit is the provider saying stop, which says nothing about hobkin, and a routine's failure has only its error to show it. `undefined` leaves the fact out.
 function hitLimit({ status, result, error }) {

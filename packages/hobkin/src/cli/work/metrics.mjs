@@ -118,7 +118,7 @@ const writtenBefore = (line, since) => line.startsWith(AT_OPENING)
  * A JSON-lines file's records, oldest first. A line that does not parse costs that line, and is named in `gaps`. With
  * `since`, a line that opens with a time before it is left unparsed, since nothing in it can count.
  */
-function readRecords(file, label, gaps, { since = null } = {}) {
+export function readRecords(file, label, gaps, { since = null } = {}) {
   const text = readText(file, label, gaps);
   if (text === null) return [];
 

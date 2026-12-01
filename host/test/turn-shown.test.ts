@@ -54,6 +54,13 @@ test('a send passes the time the user sent it on to hobkin unchanged, and leaves
   assert.deepEqual(await client.run('conversation.send', { text: 'Plan the week', sentAt: 1763114400000 }), { id: 'run-1', queued: false })
   await client.run('conversation.send', { text: 'And skip Friday' })
 
+  await client.command('conversation.send', {})
+  const messages = events(host.root).filter(({ type }) => type === 'user_message_sent')
+  assert.deepEqual(messages.map(({ at: _at, ...facts }) => facts), [
+    { type: 'user_message_sent', source: 'main', id: 'run-1' },
+    { type: 'user_message_sent', source: 'main', id: 'run-2' },
+  ])
+
   assert.deepEqual(calls, [
     ['Plan the week', undefined, [], { sentAt: 1763114400000 }],
     ['And skip Friday', undefined, []],

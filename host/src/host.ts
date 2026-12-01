@@ -11,7 +11,7 @@ import type { StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/r
 import type { HobkinApplication } from 'hobkin/src/cli/application.mjs'
 import { APP_ORIGIN, createToken, DEV_UI_ORIGIN } from './access.ts'
 import { systemMetrics } from './system-metrics.ts'
-import { usageFacts } from './usage-facts.ts'
+import { usageFacts, windowMessageFacts } from './usage-facts.ts'
 import { Backups, type Archiver } from './backup.ts'
 import { agentImages, Attachments } from './attachments.ts'
 import { appStateHandlers } from './app-state.ts'
@@ -1034,7 +1034,13 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return socket.close(CLOSE.badMessage, 'Not JSON')
     }
     if (message?.type === 'command' && typeof message.id === 'string' && typeof message.name === 'string') {
-      send(socket, { type: 'result', id: message.id, ...(await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, loadedIntegrations.hooks('window'), log)) })
+      const outcome = await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, loadedIntegrations.hooks('window'), log)
+      if (outcome.ok && owner.app) {
+        // Observe the window boundary, not the handler: agents and scheduled wakes call those handlers too.
+        const facts = windowMessageFacts(message.name, message.args, outcome.value)
+        if (facts) recordEvent(owner.app.runtime.directory, 'user_message_sent', facts)
+      }
+      send(socket, { type: 'result', id: message.id, ...outcome })
     } else if (message?.type === 'presence') {
       const back = message.focused === true && !user.focused
       Object.assign(user, { focused: message.focused === true, typing: message.typing === true })

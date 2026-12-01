@@ -8,6 +8,19 @@ import { MAIN } from './history.ts'
 
 const run = promisify(execFile)
 
+/** Only successful window sends enter here. Keep the link to the run or report, never the message or attachment. */
+export function windowMessageFacts(command: string, args: unknown, result: unknown) {
+  const sent = args as { report?: string; run?: string } | null
+  const receipt = result as { id?: string; run?: string } | null
+  switch (command) {
+    case 'conversation.send': return { source: 'main', id: receipt?.id, ...(sent?.report ? { report: sent.report } : {}) }
+    case 'agent.say': return { source: 'agent', id: sent?.run }
+    case 'hobkin.start': // A new empty conversation has no first message.
+    case 'hobkin.say': return receipt?.run ? { source: 'durable', id: receipt.run } : null
+    default: return null
+  }
+}
+
 /** `du -sk` output: "123456\t/path" in kilobytes, as bytes. */
 export function parseDu(output: string): number | null {
   const kilobytes = Number(/^\s*(\d+)/.exec(output)?.[1])

@@ -9,6 +9,8 @@ import { recordMemoryUse } from '../src/cli/memory-use.mjs';
 import { main } from '../src/cli/main.mjs';
 import { telemetryView, TELEMETRY_VIEWS } from '../src/cli/telemetry/views.mjs';
 
+import { appendEvent, paths } from '../src/cli/work/store.mjs';
+
 const MINUTE_MS = 60000;
 const HOUR_MS = 60 * MINUTE_MS;
 
@@ -232,6 +234,47 @@ test('hobkin telemetry <view> prints the view as JSON for its days and changes n
   assert.equal(await main(['telemetry', 'interruptions', '--home', root], printed()), 0);
   assert.equal(await main(['telemetry', 'presence', '--home', root], printed()), 0);
   assert.deepEqual(readdirSync(root, { recursive: true }), before);
+});
+
+test('tasks: filed-to-outcome time spans runs; only evidenced outcomes enter the rate', t => {
+  const root = dataRoot(t);
+  appendEvent(join(root, 'work', 'projects.jsonl'), { slug: 'site' });
+  const file = paths(root, 'site').items;
+  const filedAt = NOW - 4 * 86400000;
+  for (const id of ['a', 'b', 'c', 'd']) appendEvent(file, { id, state: 'open', key: id, at: iso(filedAt), title: 'private' });
+  const patch = (id, change) => appendEvent(file, { id, updatedAt: iso(NOW - MINUTE_MS), ...change });
+  patch('a', { state: 'merged', deploy: { state: 'live', at: iso(NOW - MINUTE_MS) } });
+  patch('b', { state: 'done' });
+  patch('c', { state: 'merged', deploy: { state: 'regressed', at: iso(NOW - MINUTE_MS) } });
+  patch('d', { state: 'merged', deploy: { state: 'waiting' } });
+  patch('a', { updatedAt: iso(NOW), note: 'private' });
+  appendEvent(file, { id: 'checked', key: 'checked', at: iso(filedAt), state: 'open', brief: 'Acceptance:\n- Balance agrees' });
+  patch('checked', { state: 'done', acceptance: { checks: [{ criterion: 'Balance agrees', status: 'passed', evidence: 'private receipt' }] } });
+  const result = telemetryView(root, 'tasks', { days: 1, now: NOW });
+  assert.equal(result.tasks.length, 5);
+  assert.deepEqual(result.outcomes, { succeeded: 2, failed: 1, unknown: 2, successRate: 2 / 3 });
+  assert.equal(result.tasks.find(task => task.item === 'a').elapsedMs, NOW - MINUTE_MS - filedAt);
+  assert.equal(result.tasks.find(task => task.item === 'd').elapsedMs, null);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+});
+
+test('models and tasks count distinct dispatches, including a linked helper, independently of human messages', t => {
+  const root = dataRoot(t);
+  appendEvent(join(root, 'work', 'projects.jsonl'), { slug: 'site' });
+  appendEvent(paths(root, 'site').items, { id: 'a', key: 'a', state: 'open', at: iso(NOW - HOUR_MS) });
+  const record = (type, facts) => recordEvent(root, type, facts, NOW);
+  record('run_started', { id: 'work:site:do:outer', harnessId: 'r', project: 'site', item: 'a' });
+  for (const runId of ['r', 'r', 'helper']) record('run_performance', { runId, sessionId: 's', model: 'm', effort: 'high', responses: 2, dispatchElapsedMs: 100, ...(runId === 'helper' ? { ownedHelper: { rootId: 'r' } } : {}) });
+  record('user_message_sent', { source: 'agent', id: 'work:site:do:outer' });
+  record('user_message_sent', { source: 'main', id: 'other' });
+  const view = name => telemetryView(root, name, { days: 1, now: NOW });
+  const [model] = view('models').models;
+  assert.deepEqual([model.model, model.effort, model.dispatches, model.observedResponses, model.elapsedMs.p90], ['m', 'high', 2, 4, 100]);
+  assert.deepEqual(view('models').windowMessages, { agent: 1, main: 1 });
+  const [task] = view('tasks').tasks;
+  assert.deepEqual(task.activity.models, [model]);
+  assert.equal(task.activity.windowMessages, 1);
+  assert.equal(task.activity.runs, 1);
 });
 
 test('hobkin telemetry help lists each view in one line', async t => {
