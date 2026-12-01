@@ -7,8 +7,10 @@
  * At rest nothing moves (spec 052). While one of its schedules runs or is due, the light breathes by its opacity alone;
  * under Still, and when the Mac asks for less motion, it holds still, lit.
  */
-.schedule-ring[data-schedules] {
+.schedule-ring {
   position: relative;
+}
+.schedule-ring[data-schedules] {
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--hb-sun) 35%, transparent);
 }
 .schedule-ring[data-schedules]::before {
