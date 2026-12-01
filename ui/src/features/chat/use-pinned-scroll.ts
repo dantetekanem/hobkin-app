@@ -89,7 +89,7 @@ export function usePinnedScroll(): PinnedScroll {
     observer.observe(list)
     observer.observe(element)
 
-    // A row the user opens or closes in place, such as a digest (`tellUnfold`), is read where it is: the view holds while
+    // A row the user opens or closes in place, such as a schedule run (`tellUnfold`), is read where it is: the view holds while
     // it changes height, and follows again only if the end is still in view. The way down is offered only then, so it
     // does not flash while a row closes at the end.
     let settling: ReturnType<typeof setTimeout> | undefined

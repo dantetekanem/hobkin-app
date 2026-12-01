@@ -23,6 +23,7 @@ const AFTER_INTEGRATIONS = [
   { id: 'proof', label: 'Proof run', icon: Sigma, contextual: true },
   { id: 'agent', label: 'Agent', icon: Bot, contextual: true },
   { id: 'mind', label: "Hobkin's mind", icon: Brain, contextual: true },
+  { id: 'digest', label: 'Digest', icon: Inbox, contextual: true },
   { id: 'review', label: 'Review', icon: Waypoints, contextual: true },
   { id: 'settings', label: 'Settings', icon: Settings2, contextual: true },
   { id: 'integrations', label: 'Integrations', icon: Plug, contextual: true },

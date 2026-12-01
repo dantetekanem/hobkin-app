@@ -32,7 +32,7 @@ export type FollowEvent =
   | { type: 'scroll'; top: number; scrollHeight: number; clientHeight: number }
   /** The user asked for the newest message. */
   | { type: 'jump' }
-  /** The user opens or closes a row in place, such as a digest: the view holds while it changes height. */
+  /** The user opens or closes a row in place: the view holds while it changes height. */
   | { type: 'unfold' }
   /** A moment after a row opened or closed, where the view is now. */
   | { type: 'settle'; top: number; scrollHeight: number; clientHeight: number }

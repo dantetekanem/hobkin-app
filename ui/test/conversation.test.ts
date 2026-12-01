@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import type { HostMessage } from '#shared/protocol/messages.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import type { TurnEvent } from '#shared/protocol/turn.ts'
 import { buildConversation, type Entry } from '../src/features/chat/conversation.ts'
+import { readDigest, reportsByNotice } from '../src/features/chat/digest.ts'
+import type { Report } from '../src/features/reports/report.ts'
 import { applyHostMessage, initialHostState, type HostState } from '../src/lib/host/state.ts'
 import { storedBesideLive } from '../src/lib/host/live.ts'
 
@@ -266,11 +269,30 @@ test('a digest is one row: its point, what hobkin says to move, and each line it
     point: 'Digest: 1 for today, 2 that can wait.',
     notes: ['Today is too full: about 7 of 8 hours (91%). To make room, move your 17:00 block.'],
     lines: [
-      { text: 'The change review of "Round the total" in shop is ready.', level: 'P1', review: 'change:shop:4c9e21' },
-      { text: 'Memory tidy-desk added.', level: 'P2', memory: { change: 'chg-1', name: 'tidy-desk', did: 'added' } },
-      { text: 'Morning recap finished.', level: 'P2' },
+      { id: 'notice:client:review-ready:a', text: 'The change review of "Round the total" in shop is ready.', level: 'P1', review: 'change:shop:4c9e21' },
+      { id: 'notice:memory:b', text: 'Memory tidy-desk added.', level: 'P2', memory: { change: 'chg-1', name: 'tidy-desk', did: 'added' } },
+      { id: 'notice:routine:c', text: 'Morning recap finished.', level: 'P2' },
     ],
   })
+})
+
+test('a digest report links only to the exact report available for its original notice', () => {
+  const report = (id: string): Report => ({ id, title: 'Morning recap', body: 'Same words', outcome: 'completed' })
+  const routine = report('morning/2026-11-09T14:00:00Z')
+  const session = report('session:finished-session')
+  const other = report('morning/2026-11-09T15:00:00Z')
+  // The producer hashes the run ID, not its title, date, or report content.
+  const hashed = `notice:report:${createHash('sha256').update(routine.id).digest('hex')}`
+  const message = { content: 'Digest', digest: { items: [
+    { id: hashed, content: 'Morning recap finished.' },
+    { id: 'notice:session:finished-session', content: 'Morning recap finished.' },
+    { id: 'notice:client:other', content: 'Morning recap finished.' },
+    { id: 'notice:report:' + routine.id, content: 'Morning recap finished.' },
+  ] } }
+  const lines = readDigest(message)!.lines
+  const index = reportsByNotice([other, routine, session])
+  assert.deepEqual(lines.map(line => index.get(line.id!)), [routine, session, undefined, undefined])
+  assert.equal(reportsByNotice([other]).get(hashed), undefined)
 })
 
 test('two digests with the same words stay two rows, and a host that sends no digest shows its lines as before', () => {

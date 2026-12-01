@@ -60,7 +60,7 @@ const MOVABLE = [
 const iso = time => new Date(time).toISOString();
 const sourceOf = ({ id }) => String(id ?? '').split(':')[1] ?? '';
 // One line whatever was written, so nothing in it can pass for a line of its own.
-const flat = text => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, LONGEST_LINE);
+const flat = (text, limit = LONGEST_LINE) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, limit);
 // Ready reviews get a sidebar link immediately, without raising their interruption level.
 const readyReview = notice => notice?.review && notice.id?.startsWith('notice:client:review-ready:');
 const withoutDeskFacts = ({ blocksWork, asked, ...notice }) => notice;
@@ -210,7 +210,7 @@ export function digestMessage(held, { now, room = null }) {
     digest: {
       levels,
       items: items.map(({ id, level, notice }) => ({
-        id, level, content: flat(notice.content), ...(notice.memory ? { memory: notice.memory } : {}), ...(notice.review ? { review: notice.review } : {}),
+        id, level, content: flat(notice.content, 2048), ...(notice.memory ? { memory: notice.memory } : {}), ...(notice.review ? { review: notice.review } : {}),
       })),
     },
     at,

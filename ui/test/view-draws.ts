@@ -107,8 +107,15 @@ class Node {
   removeAttribute(name: string) {
     delete this.attributes[name]
   }
-  addEventListener() {}
+  private bubbleClick?: (event: object) => void
+  addEventListener(type: string, listener: (event: object) => void, capture = false) {
+    if (type === 'click' && !capture) this.bubbleClick = listener
+  }
   removeEventListener() {}
+  click() {
+    const event = { type: 'click', button: 0, target: this }
+    for (let node: Node | null = this; node; node = node.parentNode) node.bubbleClick?.(event)
+  }
 }
 
 /**

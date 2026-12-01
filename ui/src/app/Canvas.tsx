@@ -2,6 +2,7 @@ import { AnimatePresence, animate, motion, useMotionValue, type MotionValue, typ
 import { Suspense, useLayoutEffect, useRef, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { spring, stagger, tween } from '@/lib/motion.ts'
 import { HomeScreen } from '@/features/home/HomeScreen.tsx'
+import { DigestScreen } from '@/features/chat/DigestScreen.tsx'
 import { ReportsScreen } from '@/features/reports/ReportsScreen.tsx'
 import { RoutinesScreen } from '@/features/routines/RoutinesScreen.tsx'
 import { SettingsScreen } from '@/features/settings/SettingsScreen.tsx'
@@ -66,6 +67,7 @@ const SCREEN_VIEWS: Record<CoreScreenId, ComponentType> = {
   proof: ProofScreen,
   routines: RoutinesScreen,
   reports: ReportsScreen,
+  digest: DigestScreen,
   actions: ActionsScreen,
   integrations: IntegrationsScreen,
   skills: SkillsScreen,

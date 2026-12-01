@@ -224,7 +224,7 @@ export function keyboardHomeFor(screen: ScreenId): 'canvas' | 'input' {
   return screen === 'agent' ? 'canvas' : 'input'
 }
 
-const OPEN_FOR_NOW: readonly ScreenId[] = ['agent', 'review', 'settings', 'integrations', 'skills', 'extensions', 'memory', 'world', 'yolo', 'ludicrous', 'project', 'proof']
+const OPEN_FOR_NOW: readonly ScreenId[] = ['digest', 'agent', 'review', 'settings', 'integrations', 'skills', 'extensions', 'memory', 'world', 'yolo', 'ludicrous', 'project', 'proof']
 
 /**
  * A review, Settings, Integrations, Work's World, YOLO mode, a project's page and a proof run are open only for now,

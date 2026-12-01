@@ -1,5 +1,7 @@
 import { readMemoryNote, type MemoryNote } from '#shared/protocol/memory.ts'
 import type { ChatMessage, NoticeLevel } from '#shared/protocol/snapshot.ts'
+import { sha256 } from '#shared/review/sha256.ts'
+import type { Report } from '../reports/report.ts'
 
 /**
  * What hobkin's desk (075-chief-of-staff S3, S4) puts on a Chat line, read without trust: a line's level, and a digest,
@@ -13,11 +15,13 @@ export const levelOf = (value: unknown): NoticeLevel | null => (LEVELS.includes(
 
 /** One line a digest holds, with its level and what the user can do from it. */
 export interface DigestLine {
+  /** The original notice's identity, not the digest's. */
+  id?: string
   text: string
   level: NoticeLevel | null
   /** The review it is about, which the line offers to open. */
   review?: string
-  /** The memory an agent changed, which the line offers to See and Undo. */
+  /** The memory an agent changed, which the page can open by name. */
   memory?: MemoryNote
 }
 
@@ -31,15 +35,26 @@ export interface Digest {
 
 function lineOf(item: unknown): DigestLine | null {
   if (!item || typeof item !== 'object') return null
-  const { content, level, review, memory } = item as Record<string, unknown>
+  const { id, content, level, review, memory } = item as Record<string, unknown>
   if (typeof content !== 'string' || !content.trim()) return null
   const note = readMemoryNote(memory)
   return {
+    ...(typeof id === 'string' && id ? { id } : {}),
     text: content.trim(),
     level: levelOf(level),
     ...(typeof review === 'string' && review ? { review } : {}),
     ...(note ? { memory: note } : {}),
   }
+}
+
+/** Resolve only producer IDs: run notices hash the run ID; session notices prefix the session report ID. */
+export function reportsByNotice(reports: readonly Report[]): Map<string, Report> {
+  const byNotice = new Map<string, Report>()
+  for (const report of reports) {
+    byNotice.set(`notice:report:${sha256(report.id)}`, report)
+    if (report.id.startsWith('session:')) byNotice.set(`notice:${report.id}`, report)
+  }
+  return byNotice
 }
 
 /** The digest a message is, or null when it is none, or holds no line this window can read: then it shows as any notice. */
