@@ -246,6 +246,16 @@ export function StateMark({ state, time, exitCode, warning }: { state: CallState
   )
 }
 
+export function LineCounts({ added, removed }: { added: number; removed: number }) {
+  const description = `${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} ${removed === 1 ? 'line' : 'lines'} removed`
+  return (
+    <span className="shrink-0 font-mono text-[11px] tabular-nums" title={description}>
+      <span className="sr-only">{description}</span>
+      <span aria-hidden="true" className="text-ok-fg">+{added}</span> <span aria-hidden="true" className="text-bad-fg">−{removed}</span>
+    </span>
+  )
+}
+
 /** A count in a row. A new one takes the old one's place at once. */
 function Count({ value }: { value: number }) {
   return <span className="tabular-nums">{value}</span>
@@ -497,11 +507,7 @@ function ChangeBlock({ id, change }: { id: string; change: Change }) {
       <FoldRow icon={FilePenLine} open={shown} onToggle={places.length ? block.toggle : undefined} failed={change.state === 'failed'}>
         <span className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : verb}</span>
         <FilePath path={change.path} className="font-mono text-[12px]" />
-        {additions || deletions ? (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
-            <span className="text-ok-fg">+{additions}</span> <span className="text-bad-fg">−{deletions}</span>
-          </span>
-        ) : null}
+        {additions || deletions ? <LineCounts added={additions} removed={deletions} /> : null}
         {change.calls > 1 ? <span className="shrink-0 text-[11px] text-muted-foreground">{change.calls} edits</span> : null}
       </FoldRow>
       {shown ? <ChangeDiffs places={places} unfold={unfold} /> : null}

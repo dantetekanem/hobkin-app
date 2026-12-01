@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { readViews } from './view-draws.ts'
+
+readViews({})
+const { taskFilesOf, taskFilesForTurn, TaskFiles } = await import('../src/features/hobkins/TaskFiles.tsx')
+const files = Array.from({ length: 11 }, (_, n) => `src/file-${n}.ts`)
+const reply = (action: string) => 'Updated the importer.\n\n```hobkin-files\n' + JSON.stringify({ project: 'shop', branch: 'import', action, files: [...files, files[0]] }) + '\n```'
+
+test('a completed task shows its eleven distinct files and only its project action', () => {
+  for (const [route, button] of [['pr', 'Open a Pull Request'], ['push', 'Commit and push'], ['local', null]] as const) {
+    const summary = taskFilesOf(reply(route))!
+    assert.equal(summary.text, 'Updated the importer.')
+    const show = (current: boolean) => renderToStaticMarkup(createElement(TaskFiles, { summary, current, request: async () => {} }))
+    const html = show(true)
+    assert.match(html, /11 files changed/)
+    for (const path of files) assert.ok(html.includes(path))
+    assert.equal((html.match(/Open a Pull Request|Commit and push/g) ?? []).length, button ? 1 : 0)
+    if (button) assert.ok(html.includes(button))
+    assert.doesNotMatch(show(false), /Open a Pull Request|Commit and push/)
+  }
+})
+
+function card(stats: Record<string, unknown>) {
+  const manifest = { project: 'shop', branch: 'import', action: 'local', files: [...Object.keys(stats), Object.keys(stats)[0]], stats }
+  const summary = taskFilesOf('```hobkin-files\n' + JSON.stringify(manifest) + '\n```')!
+  return renderToStaticMarkup(createElement(TaskFiles, { summary, current: true, request: async () => {} }))
+}
+
+test('the collapsed card totals the task diff; expanded rows distinguish added, modified, deleted and renamed files', () => {
+  const html = card({
+    'new.ts': { status: 'added', added: 9, removed: 0 },
+    'app.ts': { status: 'modified', added: 2, removed: 3 },
+    'old.ts': { status: 'deleted', added: 0, removed: 8 },
+    'now.ts': { status: 'renamed', from: 'then.ts', added: 0, removed: 0 },
+  })
+  assert.match(html.split('</button>')[0]!, /aria-expanded="false".*4 files changed.*11 lines added, 11 lines removed/)
+  for (const [status, path, counts] of [['Added', 'new.ts', '9 lines added, 0 lines removed'], ['Modified', 'app.ts', '2 lines added, 3 lines removed'], ['Deleted', 'old.ts', '0 lines added, 8 lines removed'], ['Renamed', 'then.ts', '0 lines added, 0 lines removed']]) {
+    const row = html.split('<li ').map(part => part.split('</li>')[0]!).find(part => part.includes(path!))
+    assert.ok(row?.includes(status!) && row.includes(counts!))
+  }
+})
+
+test('the edit and its commit follow-up show the recorded +1 −1 even with a path-only manifest', () => {
+  const path = files[0]!
+  const text = reply('local')
+  const edit = { n: 1, run: 'one', asked: 'Fix the alignment', reply: text }
+  const commit = { n: 2, run: 'two', asked: 'commit', reply: text }
+  const activity = { entries: [{ id: 'edit', kind: 'tool', name: 'edit', state: 'completed', input: JSON.stringify({ path: `/work/shop/${path}`, edits: [{ oldText: 'before', newText: 'after' }] }) }], seenAt: () => undefined } as const
+  const turns = [edit, commit]
+  for (const turn of turns) {
+    const summary = taskFilesForTurn(turn, turns, { one: activity })!
+    assert.deepEqual(summary.files[0]?.lines, { added: 1, removed: 1 })
+    assert.equal(summary.files[1]?.lines, null)
+    const html = renderToStaticMarkup(createElement(TaskFiles, { summary, current: true, request: async () => {} }))
+    assert.match(html.split('</button>')[0]!, /1 line added, 1 line removed/)
+  }
+  const fresh = { ...commit, asked: 'Make a different change' }
+  assert.equal(taskFilesForTurn(fresh, [edit, fresh], { one: activity })?.files[0]?.lines, null)
+})
+
+test('binary files and unmeasured counts do not become zero-line changes', () => {
+  const html = card({ 'logo.png': { status: 'added', binary: true }, 'mixed.ts': { status: 'modified', added: -1, removed: 8 } })
+  assert.match(html, /Binary/)
+  assert.match(html, /Line counts unavailable/)
+  assert.doesNotMatch(html, /0 lines added/)
+})
+
+test('ordinary replies and malformed handoffs stay plain replies', () => {
+  for (const text of ['No files changed.', reply('pr') + '\nMore text', reply('deploy'), reply('push').replace('src/file-0.ts', '../private')]) assert.equal(taskFilesOf(text), null)
+})

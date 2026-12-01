@@ -72,6 +72,7 @@ import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type T
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
 import { hobkinLine } from './rules.ts'
+import { TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
 import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
@@ -538,7 +539,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
                   <StepItem step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
                 </StepJob.Provider>
               ) : row.kind === 'answer' ? (
-                <Answer key={row.key} turn={row.turn} at={row.at} />
+                <Answer key={row.key} id={id} turn={row.turn} turns={turns} finished={finished} at={row.at} />
               ) : row.kind === 'schedule' ? (
                 <ScheduleRunsItem key={row.key} row={row} />
               ) : null,
@@ -650,11 +651,11 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
           <StepItem step={row.step} timeOf={row.run === run && timeOf ? timeOf : timeOfTurn(row.run)} ended={row.ended} />
         </StepJob.Provider>
       ) : row.kind === 'answer' ? (
-        <Answer turn={row.turn} at={row.at} />
+        <Answer id={id} turn={row.turn} turns={turns} finished={finished} at={row.at} />
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : null,
-    [run, job, live, timeOf],
+    [id, run, job, live, timeOf, turns, finished],
   )
 
   return (
@@ -741,8 +742,16 @@ function whyOf(turn: ShownTurn): string | null {
 }
 
 /** A finished turn's answer, or why it has none, timed by when the turn ended. */
-function Answer({ turn, at }: { turn: ShownTurn; at: number | null }) {
+function Answer({ id, turn, turns, finished, at }: { id: string; turn: ShownTurn; turns: readonly ShownTurn[]; finished: Readonly<Record<string, TurnActivity>>; at: number | null }) {
   const arrival = useArrival()
+  const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, turns, finished) : null, [turn, turns, finished])
+  const canSend = (state: ReturnType<typeof hostStore.getState>) => state.link === 'open' && state.snapshot.hobkins?.some(h => h.id === id && h.state === 'waiting' && h.turns === turn.n) === true
+  const current = useHost(canSend)
+  const request = async (action: 'pr' | 'push') => {
+    if (!canSend(hostStore.getState())) throw new Error('This task is no longer the latest reply.')
+    const verb = action === 'pr' ? 'Open a Pull Request' : 'Commit and push'
+    await runCommand('hobkin.say', { id, text: `${verb} for only the task edits in the Files changed summary of turn ${turn.n}. Verify the project, branch, remote, and exact edits still match that task. Exclude unrelated staged and unstaged changes and outgoing commits. If you cannot isolate them, stop. Do not force-push, merge, or deploy.`, noteId: crypto.randomUUID() })
+  }
   const why = whyOf(turn)
   const wentWrong = turn.status === 'failed' || turn.status === 'interrupted'
   return (
@@ -750,9 +759,10 @@ function Answer({ turn, at }: { turn: ShownTurn; at: number | null }) {
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {turn.reply ? (
           <div className="max-w-[92%] text-[15px] leading-relaxed break-words">
-            <MessageText text={turn.reply} role="assistant" />
+            <MessageText text={summary?.text ?? turn.reply} role="assistant" />
           </div>
         ) : null}
+        {summary ? <TaskFiles summary={summary} current={current} request={request} /> : null}
         {why ? <p className={cn('text-[13px] leading-snug', wentWrong ? 'text-bad-fg' : 'text-muted-foreground', turn.reply && 'mt-1.5')}>{why}</p> : null}
       </Stamped>
     </li>
