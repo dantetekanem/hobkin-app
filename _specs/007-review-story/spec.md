@@ -76,7 +76,7 @@ Bounded proof coverage and remaining evidence:
 | --- | --- |
 | A1 | Visit/StartSafe/PreserveSafe: valid seen step; focus levels tested separately; blur wording conflicts with Decisions. |
 | A2 | Travel geometry tests; pulse timing needs native measurement, no action theorem. |
-| A3 | Camera geometry tests, not rendered bounds over all layouts. |
+| A3 | Joint `ReviewStoryPanelFit` model (`_specs/tla/review/ReviewStoryPanelFit.tla`, `_specs/tla/review/ReviewStoryPanelFit.cfg`) extends navigation and composes saved panel share from [008-review-code](../008-review-code/spec.md); `FrameFits`, `Initial`, `Preserve` establish settled containment for bounded extents and shares. Geometry and session traces check this projection, not rendered bounds over all layouts. |
 | A4 | Arrive/PreserveSafe in `_specs/tla/review/ReviewStoryReveal.tla` (`_specs/tla/review/ReviewStoryReveal.cfg`) prove no item draws twice in a fixed three-item universe; actual drawing direction and rendering remain separate. |
 | A5 | Camera card placement test; actual width and text rendering unverified. |
 | A6 | Visit permits direct jumps; pager tests counts and current/seen markers; hover unverified. |

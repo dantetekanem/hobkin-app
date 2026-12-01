@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Review } from '#shared/review/types.ts'
+import { nodeRect } from '#shared/review/layout.ts'
+import { frameStep, storyDock, toScreen, uncoveredArea } from '../src/features/review/story/camera.ts'
 import { escapeReview } from '../src/features/review/entry.ts'
 import { pressKey } from '../src/features/review/keys.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
@@ -91,6 +93,41 @@ test('graph code selection follows ReviewCodeSelection traces', () => {
   compare(trace)
   const stale = trace.map((state, index) => index === 3 ? { ...state, selection: 'A' } : state)
   assert.throws(() => compare(stale), { code: 'ERR_ASSERTION' })
+})
+
+test('story visits and panel changes preserve the joint navigation, share and frame invariant', () => {
+  const storage = memoryStorage()
+  const memory = createReviewMemory(storage)
+  const session = createSession(sample, memory)
+  const canvas = { width: 1000, height: 1000 }
+  const observe = () => {
+    const state = session.getState()
+    const share = memory.getState().panelShare ?? 0.3
+    const restored = createReviewMemory(storage).getState().panelShare ?? 0.3
+    const area = storyDock(uncoveredArea(canvas, { top: 76, bottom: 60 + (state.code ? share * canvas.height : 0) })).graph
+    const focus = state.focus.map((id) => state.nodeOf.get(id)!).map((node) => nodeRect(node.kind, node.position))
+    return { step: state.story.step, seen: state.story.seen.includes(state.view.story[state.story.step]!.id), share, restored, open: state.code != null, area, focus, camera: frameStep({ focus, area }).camera }
+  }
+  session.getState().goTo(3)
+  const trace = [observe()]
+  press(session, 'Enter')
+  trace.push(observe())
+  memory.getState().setPanelShare(0.7)
+  trace.push(observe())
+  session.getState().goTo(5)
+  trace.push(observe())
+  session.getState().closeCode()
+  trace.push(observe())
+
+  assert.deepEqual(trace.map(({ step, share, open }) => [step, share, open]), [[3, 0.3, false], [3, 0.3, true], [3, 0.7, true], [5, 0.7, true], [5, 0.7, false]])
+  const allowed = ({ seen, share, restored, area, focus, camera }: typeof trace[number]) => {
+    return seen && share >= 0.2 && share <= 0.7 && restored === share && focus.every((rect) => {
+      const box = toScreen(rect, camera, area)
+      return box.x >= area.x - 0.5 && box.y >= area.y - 0.5 && box.x + box.width <= area.x + area.width + 0.5 && box.y + box.height <= area.y + area.height + 0.5
+    })
+  }
+  assert.ok(trace.every(allowed))
+  assert.equal(allowed({ ...trace[3]!, restored: 0.3 }), false, 'stale saved share violates the joint invariant')
 })
 
 test('a move while the code is open keeps the reviewer where they went once Enter closes it, and Escape still closes it as before', () => {
