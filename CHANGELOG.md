@@ -3,6 +3,7 @@
 ## 0.3.3 — 2026-11-30
 
 - When a review action fails, the sidebar agent receives the request and the reason. Once it accepts the handoff, the review closes and focus returns.
+- An explicit merge now distinguishes a branch with no required checks from one whose checks cannot be verified. It still checks the confirmed commit and refuses to merge when required evidence is missing.
 - Tool calls show their target and running status without opening their output. Expand a command group to read its commands in one card.
 - The context meter shows a segmented usage bar on hover, with a marker for automatic compaction and short counts such as `643.7k / 1M`.
 - Agent pages show the tier, model and thinking effort. Finished replies list changed files and line counts.
