@@ -113,10 +113,13 @@ When planned work is too big for one easy review, hobkin splits it into a stack 
 
 ### Bounded formal checkpoint
 
-- Model: `_specs/tla/work/StackLanding.tla`; configuration: `_specs/tla/work/StackLanding.cfg`.
-- Partial A6: `Merge` and `Refuse` model local landing and refusal on a fixed linear chain of finished branches with a fresh survey. `InitialSafety`, `PreserveSafety` and `NoSkip` establish the bounded landed prefix and one-step progress. The executable trace in `packages/hobkin/test/cli-work-stack.test.mjs` compares actual merges and refusals to that prefix and checks an incompatible observation. PR, offer, review and line-count paths are not part of this proof.
-- Shared boundary with `060-make-it-a-stack`: that spec's ancestry-based finished-layer ordering supplies the fixed chain assumption; its bottom-first landing rule agrees with this model. This is not a joint proof of survey freshness, arbitrary ancestry or review/merge authorization. Dependencies `011-work`, `024-github`, `032-change-review` and `045-dev-system` still need joint invariants.
-- Conformance gap: runtime `stacks.mjs` infers layers from `heldBy`, not persisted parent links, and supports branching ancestry (see the stack test's final case). `060-make-it-a-stack` explicitly adopts inferred stacks and refuses publishing an upper layer, unlike A4 here. A1–A5 and A7–A13 require further evidence or spec reconciliation; A10 also needs the specified still render. No live GitHub operation was attempted.
+Model: `_specs/tla/work/StackLanding.tla`; configuration: `_specs/tla/work/StackLanding.cfg`.
+
+Partial A6: `Merge` and `Refuse` model local landing and refusal on a fixed linear chain of finished branches with a fresh survey. `InitialSafety`, `PreserveSafety` and `NoSkip` establish the bounded landed prefix and one-step progress. The executable trace in `packages/hobkin/test/cli-work-stack.test.mjs` compares actual merges and refusals to that prefix and checks an incompatible observation. PR, offer, review and line-count paths are not part of this proof.
+
+Shared boundary with `060-make-it-a-stack`: that spec's ancestry-based finished-layer ordering supplies the fixed chain assumption; its bottom-first landing rule agrees with this model. This is not a joint proof of survey freshness, arbitrary ancestry or review/merge authorization. Dependencies `011-work`, `024-github`, `032-change-review` and `045-dev-system` still need joint invariants.
+
+Conformance gap: runtime `stacks.mjs` infers layers from `heldBy`, not persisted parent links, and supports branching ancestry (see the stack test's final case). `060-make-it-a-stack` explicitly adopts inferred stacks and refuses publishing an upper layer, unlike A4 here. A1–A5 and A7–A13 require further evidence or spec reconciliation; A10 also needs the specified still render. No live GitHub operation was attempted.
 
 
 - A1. `hobkin/test/cli-work-plan.test.mjs` › "a plan of more than five layers, or a refactor or mechanical layer after the change of behaviour, is refused and named"

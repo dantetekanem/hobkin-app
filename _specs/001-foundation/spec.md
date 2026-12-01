@@ -59,7 +59,7 @@ The app opens in a Mac window and in a browser tab and shows its full frame on s
 
 - A1. check: run both commands. The same frame appears in the browser and in the window.
 - A2. check: in the browser, click each menu item in both directions and watch the canvas only.
-- A5. check: `pnpm check:contrast` prints every pair with its ratio and exits 0. Toggle the theme, reload, and the theme holds.
+- A5. check: `pnpm check:contrast` prints every pair with its ratio and exits 0. Toggle the theme, reload, and the theme holds. Contrast is empirical; the contrast script checks declared pairs, not rendered combinations.
 - A6. check: open the avatar gallery at `/#/dev/avatar`, step through the 18 moods, move the pointer, then turn on reduced motion.
 - A7. check: drag the divider to both limits, reload.
 - A8. check: turn on reduced motion in System Settings and repeat A2 and A9.
@@ -69,12 +69,11 @@ The app opens in a Mac window and in a browser tab and shows its full frame on s
 - A13. check: measure the canvas against the window in both themes. The gaps at the top, right and bottom are zero.
 - A14. check: switch theme with the header button and from Settings, and watch the reveal.
 - A15. check: `rg -n "1040" ui/src` finds the number only in `tokens.css` and in sample data; the built style sheet holds `--page-width` and the three rules that read it (2026-11-23). Not seen in a window.
-- A16. `ui/test/screen-boundary.test.ts` › "a screen that fails once on what was mounted is drawn afresh by itself, and never shows a failure" and › "a screen that fails again at once says what went wrong and where, and Try again draws it once it can"; `ui/test/screen-recovery.test.ts` › "a screen that fails to draw is drawn afresh by itself, and only one that fails again at once shows what went wrong" and › "the failure names the parts it came through, innermost first, in this window and in a browser"
+- A16. `ui/test/screen-boundary.test.ts` › "a screen that fails once on what was mounted is drawn afresh by itself, and never shows a failure" and › "a screen that fails again at once says what went wrong and where, and Try again draws it once it can"; `ui/test/screen-recovery.test.ts` › "a screen that fails to draw is drawn afresh by itself, and only one that fails again at once shows what went wrong" and › "the failure names the parts it came through, innermost first, in this window and in a browser". Partial formal evidence: [ScreenRecovery.tla](../tla/foundation/ScreenRecovery.tla) and [ScreenRecovery.cfg](../tla/foundation/ScreenRecovery.cfg) model first failure, repeated failure, expiry and reset. `InitSafe`, `StepSafe`, `FreshDraw` and `RepeatedDraw` cover error visibility, assuming ordinary render failures and monotone time. Module loading errors, actual remounts and failure details require separate implementation evidence.
 
-### Formal evidence (partial)
+### Remaining evidence
 
-- A16: [ScreenRecovery.tla](../tla/foundation/ScreenRecovery.tla) and [ScreenRecovery.cfg](../tla/foundation/ScreenRecovery.cfg) model first failure, repeated failure, expiry and reset. `InitSafe`, `StepSafe`, `FreshDraw` and `RepeatedDraw` cover error visibility, assuming ordinary render failures and monotone time. Module loading errors, actual remounts and failure details require separate implementation evidence.
-- A5 contrast is empirical; the contrast script checks declared pairs, not rendered combinations. A1, A2, A6–A10, A12–A15 and theme persistence in A5 still require implementation or rendered evidence. Shared boundaries with host (002), work (011) and keyboard (019) remain to be modeled jointly.
+A1, A2, A6–A10, A12–A15 and theme persistence in A5 still require implementation or rendered evidence. Shared boundaries with host (002), work (011) and keyboard (019) remain to be modeled jointly.
 
 ## Steps
 
