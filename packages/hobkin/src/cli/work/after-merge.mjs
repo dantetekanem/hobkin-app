@@ -156,6 +156,6 @@ export async function afterMerges(root, { now = Date.now(), gh = defaultGh, hand
     followed.push({ slug: project.slug, id: item.id, title: item.title, ...came, ...(deploy ? { deploy: deploy.state } : {}) });
   }
   await askToDeploy(root, now);
-  if (handOff) handDeploys(root, handOff, now);
+  if (handOff) await handDeploys(root, handOff, now);
   return [...followed, ...await closeLiveIssues(root, { gh, now })];
 }

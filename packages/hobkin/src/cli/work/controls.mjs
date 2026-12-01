@@ -569,7 +569,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   const { offer } = weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {};
   const target = await landBranch({ repo, base, branch, tip, expectedHead: head, message: `Merge: ${title}`, checked: checked?.target ?? null })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
-  const landing = { ...facts, route, read, readMs, spot: Boolean(offer?.spot) };
+  const landing = { ...facts, base: tip, route, read, readMs, spot: Boolean(offer?.spot) };
   const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now, part });
   const reviewed = readMs > 0 ? { reviewMinutes: readMs / 60000 } : {};
   noteOutcome(root, codeBranchClass(project.slug), { clean: true, ...reviewed }, now);

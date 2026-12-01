@@ -1,10 +1,11 @@
 import { postClientNotice } from '../client-notices.mjs';
-import { answerDecision, fileDecision, latestAnswer, openDecisions } from '../decisions.mjs';
+import { fileDecision, latestAnswer, openDecisions, recordedDecision, settleDecision } from '../decisions.mjs';
+import { unchangedSince, withVersions } from '../file-version.mjs';
 import { findProject, nameOf } from './names.mjs';
 import { paths, readItems, readProjects, updateItem } from './store.mjs';
 import { checkBrief, checkChoice, preDeployCheck } from './pre-deploy-check.mjs';
-import { defaultBranch } from './tree.mjs';
-import { landingTip, SHIP_KIND } from './unmerged.mjs';
+import { deployCandidate } from './deploy-candidate.mjs';
+import { SHIP_KIND } from './unmerged.mjs';
 import { readinessOf } from './yolo.mjs';
 
 /**
@@ -70,10 +71,12 @@ function groupLines(items) {
   return more > 0 ? [...lines, `And ${changes(more)} more.`] : lines;
 }
 
-async function candidate(root, project) {
-  const repo = project.path ?? paths(root, project.slug).clone;
-  return { repo, commit: await landingTip(repo, await defaultBranch(repo)) };
-}
+const repoOf = (root, project) => project.path ?? paths(root, project.slug).clone;
+const snapshot = (root, slug) => withVersions(() => readItems(root, slug));
+const awaitingFollowUp = item => item.state === 'merged' && item.afterMerge === 'due' && !item.deploy && item.kind !== SHIP_KIND && item.landed?.route !== 'proof';
+const canPropose = all => !all.some(item => item.deploy?.state === 'deploying' || awaitingFollowUp(item));
+const waiting = all => newestFirst(all.filter(item => item.state === 'merged' && TO_DEPLOY.includes(item.deploy?.state)));
+const idsOf = items => items.map(({ id }) => id);
 
 const lastLive = items => items.map(item => item.deploy).filter(deploy => deploy?.state === 'live')
   .toSorted((a, b) => b.at.localeCompare(a.at))[0]?.commit ?? null;
@@ -85,59 +88,64 @@ function deployAsk(project, items, { path }, check) {
     key: deployKey(project.slug),
     from: 'Work mode',
     question: [
-      `${name} has ${changes(items.length)} merged since its last deploy, newest first.`,
-      ...(check ? [`Optional local check at ${check.commit.slice(0, SHORT_SHA)}: ${check.summary}`] : []),
+      `Deploy revision ${check.commit} on ${name}? ${changes(items.length)} merged since its last deploy, newest first.`,
+      `Optional local check at ${check.commit.slice(0, SHORT_SHA)}: ${check.summary}`,
       ...groupLines(items),
       `Deploy now hands the deploy to the main agent: ${path} It checks it live, watches the monitoring for ${AFTER_DEPLOY_MINUTES} minutes, and then closes their issues. Not now keeps them open.`,
     ].join('\n'),
     tldr: `Deploy now? ${changes(items.length)} merged on ${name}`,
-    choices: [{ value: 'later', label: 'Not now' }, ...(check ? [checkChoice(check.mode)] : []), { value: 'deploy', label: 'Deploy now' }],
+    choices: [{ value: 'later', label: 'Not now' }, checkChoice(check.mode), { value: 'deploy', label: 'Deploy now' }],
     recommended: 'deploy',
     why: 'Merged work is done once it is live and watched.',
-    answerTo: { kind: KEY, slug: project.slug, check, items: items.map(({ id }) => id) },
+    answerTo: { kind: KEY, slug: project.slug, commit: check.commit, check, items: idsOf(items) },
   };
 }
 
-const sameList = (first = [], second = []) => first.length === second.length && first.every((id, index) => id === second[index]);
+const sameList = (first, second) => Array.isArray(first) && first.length === second.length && first.every((id, index) => id === second[index]);
+const matchesProposal = (proposal, items, commit, live) => Boolean(commit && proposal?.commit === commit && proposal.check?.commit === commit
+  && proposal.check.baseline === live && sameList(proposal.items, idsOf(items)));
 
 // The user already answered for every change merged since: a later answer than theirs comes only with a merge they have not seen.
 const answeredFor = (root, slug, fresh) => {
   const decision = latestAnswer(root, deployKey(slug));
-  if (choseCheck(decision?.answer)) return false; // A check did not answer the deploy question.
+  if (!['later', 'typed'].includes(decision?.answer)) return false;
   const answered = decision?.answerTo?.items ?? [];
   return fresh.every(({ id }) => answered.includes(id));
 };
 
 /**
  * One "Deploy now?" a project, filed when a merge waits for a deploy, and brought up to date while it is open as more merges land, rather than
- * filed again. A question with nothing new to deploy, or on a project that no longer deploys, is retired. After "Not now" it comes back only
- * with a merge the user has not been asked about. It writes only when the list changes, so a pass that finds nothing new writes nothing.
+ * left beside an obsolete approval. A question without a verifiable candidate is retired. After "Not now" it comes back only
+ * with a merge the user has not been asked about.
  */
 export async function askToDeploy(root, now = Date.now()) {
   const open = new Map(openDecisions(root).filter(({ answerTo }) => answerTo?.kind === KEY).map(decision => [decision.answerTo.slug, decision]));
   for (const project of readProjects(root)) {
     const asked = open.get(project.slug);
-    const all = readItems(root, project.slug);
-    const items = newestFirst(all.filter(item => item.state === 'merged' && TO_DEPLOY.includes(item.deploy?.state)));
+    const { value: all, versions } = snapshot(root, project.slug);
+    const items = waiting(all);
     const fresh = items.filter(({ deploy }) => deploy.state === 'waiting');
-    const known = asked ? 'check' in asked.answerTo && sameList(asked.answerTo.items, items.map(({ id }) => id)) : answeredFor(root, project.slug, fresh);
-    if (fresh.length && known) continue;
+    if (!asked && (!fresh.length || answeredFor(root, project.slug, fresh))) continue;
 
-    const path = fresh.length ? deployPathOf(root, project.slug) : null;
-    if (path) {
-      const { repo, commit } = await candidate(root, project);
-      const check = await preDeployCheck(repo, project.slug, commit, lastLive(all));
-      fileDecision(root, deployAsk(project, items, path, check), now);
-    } else if (asked) answerDecision(root, asked.id, 'later', now);
+    const path = fresh.length && canPropose(all) && deployPathOf(root, project.slug);
+    const repo = repoOf(root, project);
+    const live = lastLive(all);
+    const commit = path && await deployCandidate(repo, items, live);
+    if (matchesProposal(asked?.answerTo, items, commit, live)) continue;
+    const check = commit && await preDeployCheck(repo, project.slug, commit, live);
+    const current = openDecisions(root).find(card => card.key === deployKey(project.slug));
+    if (current?.id !== asked?.id || !unchangedSince(versions)) continue;
+    // Answers name only the decision ID. Never reuse it for a different scope, even with the same item IDs.
+    if (asked) settleDecision(root, asked.id, 'The deploy proposal no longer matches the verified changes.', now);
+    if (check) fileDecision(root, deployAsk(project, items, path, check), now);
   }
 }
 
-/** Marks the changes a yes covers as deploying at the default branch's tip, and answers that commit. */
-async function markDeploying(root, project, going, { handedAt, now }) {
-  const { commit } = await candidate(root, project);
-  if (!commit) throw Error(`${nameOf(project)} has no default branch to deploy, so nothing was handed on.`);
-  for (const item of going) updateItem(root, project.slug, item.id, { deploy: { state: 'deploying', by: 'yes', commit, at: timeAt(now), handedAt } }, now);
-  return commit;
+/** Record the verified revision without consulting a moving ref again. */
+function markDeploying(root, project, going, commit, { handedAt, now, approval }) {
+  const deploy = { state: 'deploying', by: 'yes', commit, at: timeAt(now), handedAt };
+  if (approval) deploy.approval = approval;
+  for (const item of going) updateItem(root, project.slug, item.id, { deploy }, now);
 }
 
 function assertDeploys(root, project) {
@@ -147,47 +155,52 @@ function assertDeploys(root, project) {
 }
 
 /**
- * The user's answer to "Deploy now?". A yes marks exactly the changes it listed that still wait, at the default branch's tip, and the next pass
+ * The user's answer to "Deploy now?". A yes pins the verified list to the revision the user saw, and the next pass
  * after merges hands that deploy to the main agent. Not now leaves them waiting, with their issues open.
  */
-export async function answerDeploy(root, value, { slug, items: listedIds = [], check }, now = Date.now()) {
+export async function answerDeploy(root, value, { id, answerTo }, now = Date.now()) {
+  const { slug, check } = answerTo;
   const project = findProject(root, slug);
   const name = nameOf(project);
+  if (value !== 'deploy' && !choseCheck(value)) {
+    return { ok: true, message: `The changes on ${name} stay merged and waiting for a deploy, and their issues stay open. hobkin asks again once more merges land.` };
+  }
+  const { value: all, versions } = snapshot(root, slug);
+  const going = waiting(all);
+  const live = lastLive(all);
+  const commit = await deployCandidate(repoOf(root, project), going, live);
+  const valid = canPropose(all) && matchesProposal(answerTo, going, commit, live)
+    && unchangedSince(versions) && openDecisions(root).some(card => card.id === id);
   if (choseCheck(value)) {
-    const { commit } = await candidate(root, project);
-    const all = readItems(root, slug);
-    if (!check || checkChoice(check.mode).value !== value || commit !== check.commit || lastLive(all) !== check.baseline
-        || !all.some(item => listedIds.includes(item.id) && TO_DEPLOY.includes(item.deploy?.state))) {
+    if (!valid || checkChoice(check.mode).value !== value) {
       return { ok: true, message: 'Candidate or baseline changed. No check started. The next deploy proposal uses the current revision.' };
     }
     return { ok: true, handOffText: checkBrief(name, check), message: 'Only the local check goes to Chat. Deployment remains a separate decision.' };
   }
-  if (value !== 'deploy') {
-    return { ok: true, message: `The changes on ${name} stay merged and waiting for a deploy, and their issues stay open. hobkin asks again once more merges land.` };
-  }
+  if (!valid) throw Error('This deploy proposal no longer matches the verified changes, so nothing was handed on. Wait for a fresh proposal.');
   assertDeploys(root, project);
-  const going = readItems(root, slug).filter(item => listedIds.includes(item.id) && TO_DEPLOY.includes(item.deploy?.state));
-  if (!going.length) return { ok: true, unavailable: true, message: `Nothing listed on ${name} still waits for a deploy, so nothing was handed on.` };
-
-  const commit = await markDeploying(root, project, going, { handedAt: null, now });
+  markDeploying(root, project, going, commit, { handedAt: null, now, approval: id });
   return { ok: true, message: `The main agent deploys ${changes(going.length)} on ${name} at ${commit.slice(0, SHORT_SHA)} next. Their issues close once it is verified live.` };
 }
 
 /**
  * `hobkin work deploy <project>`, for the main agent when the user's own ask in Chat covers the deploy: everything that waits for one there,
- * including a merge the pass after merges has not followed yet, at the default branch's tip. It answers the open "Deploy now?" the same way, and
+ * including a merge the pass after merges has not followed yet, at their verified revision. It retires the open question and
  * prints the job itself, since the main agent is the one asking. Only ever on the user's word.
  */
 export async function deployNow(root, reference, now = Date.now()) {
   const project = findProject(root, reference);
   const path = assertDeploys(root, project);
   for (const item of readItems(root, project.slug).filter(({ state, afterMerge }) => state === 'merged' && afterMerge === 'due')) awaitDeploy(root, project, item, now);
-  const going = readItems(root, project.slug).filter(item => item.state === 'merged' && TO_DEPLOY.includes(item.deploy?.state));
+  const { value: all, versions } = snapshot(root, project.slug);
+  const going = waiting(all);
   if (!going.length) throw Error(`Nothing on ${nameOf(project)} waits for a deploy, so nothing was handed on.`);
 
-  const commit = await markDeploying(root, project, going, { handedAt: timeAt(now), now });
+  const commit = await deployCandidate(repoOf(root, project), going, lastLive(all));
+  if (!commit || !canPropose(all) || !unchangedSince(versions)) throw Error(`Cannot verify the listed merges on ${nameOf(project)}, so nothing was handed on.`);
+  markDeploying(root, project, going, commit, { handedAt: timeAt(now), now });
   const asked = openDecisions(root).find(({ answerTo }) => answerTo?.kind === KEY && answerTo.slug === project.slug);
-  if (asked) answerDecision(root, asked.id, 'deploy', now);
+  if (asked) settleDecision(root, asked.id, 'The deploy was requested separately in Chat.', now);
   const handOff = deployJob(project, commit, going, path);
   return { ok: true, message: `Deploy ${changes(going.length)} on ${nameOf(project)} at ${commit.slice(0, SHORT_SHA)}: hand the job in handOff to one session. Their issues close once its reading says it held.`, handOff };
 }
@@ -202,6 +215,7 @@ function deployJob(project, commit, items, { path, back }) {
     title: `Deploy ${changes(items.length)} on ${nameOf(project)}`,
     asked: `The user said yes to deploying what merged on ${nameOf(project)} since its last deploy: ${titles.join(', ')}. `
       + `Deploy the default branch at exactly ${commit}, pushing it first if the deploy needs it there, by the project's recorded path: ${path} Its way back: ${back} `
+      + 'If the route cannot deploy that exact revision without moving the branch backwards or shipping additional commits, stop for a fresh proposal. '
       + 'Prove it live with the live revision, a real health check and a check that these changes work there, and deploy nothing else. '
       + `Then watch its monitoring for ${AFTER_DEPLOY_MINUTES} minutes and record what it showed: pipe `
       + '{ "live": "the live revision and what showed the changes working", "minutes": 30, "errors": { "regressed": false, "saw": "one line" }, '
@@ -214,12 +228,26 @@ function deployJob(project, commit, items, { path, back }) {
 }
 
 /** Each deploy the user said yes to goes to the main agent once, in one job for the commit it pins. */
-export function handDeploys(root, handOff, now = Date.now()) {
+export async function handDeploys(root, handOff, now = Date.now()) {
   for (const project of readProjects(root)) {
     const unhanded = readItems(root, project.slug).filter(({ deploy }) => deploy?.state === 'deploying' && deploy.by === 'yes' && !deploy.handedAt);
     const path = unhanded.length ? deployPathOf(root, project.slug) : null;
     if (!path) continue;
-    for (const [commit, items] of Map.groupBy(unhanded, ({ deploy }) => deploy.commit)) {
+    for (const [approval, items] of Map.groupBy(unhanded, ({ deploy }) => deploy.approval)) {
+      const { commit } = items[0].deploy;
+      const decision = approval && recordedDecision(root, approval);
+      if (decision && !decision.answer) continue; // The answer is still being recorded.
+      const { value: all, versions } = snapshot(root, project.slug);
+      const live = lastLive(all);
+      const receiptMatches = decision?.answer === 'deploy' && decision.answerTo.slug === project.slug
+        && matchesProposal(decision.answerTo, newestFirst(items), commit, live) && items.every(item => item.deploy.commit === commit);
+      const verified = receiptMatches && await deployCandidate(repoOf(root, project), items, live) === commit;
+      if (!unchangedSince(versions)) continue;
+      if (!verified) {
+        // Legacy or incomplete handoff: return it for a new decision, never infer permission.
+        for (const item of items) updateItem(root, project.slug, item.id, { deploy: { state: 'waiting', at: timeAt(now) } }, now);
+        continue;
+      }
       handOff(deployJob(project, commit, items, path));
       for (const item of items) updateItem(root, project.slug, item.id, { deploy: { ...item.deploy, handedAt: timeAt(now) } }, now);
     }

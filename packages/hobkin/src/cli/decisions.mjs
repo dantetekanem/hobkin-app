@@ -324,6 +324,9 @@ export function settleDecision(root, id, evidence, now = Date.now()) {
 /** The main agent is helping with it, so it stays open and says since when. */
 export const handDecision = (root, id, now = Date.now()) => append(root, { id, handedAt: new Date(now).toISOString() });
 
+/** The original approval and its answer, for work handed on after the decision closes. */
+export const recordedDecision = (root, id) => readAll(root).find(entry => entry.id === id);
+
 /** One open decision, or a clear refusal: an answer from a stale screen must not reach the wrong question. */
 export function findOpenDecision(root, id) {
   const decision = openDecisions(root).find(entry => entry.id === id);
