@@ -38,6 +38,10 @@ function seat(t: TestContext, { viewer = 'dev', base = 'main', others = [] as La
     const path = args.find((arg) => arg === 'user' || arg.startsWith('repos/'))!
     const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
     if (args[0] === 'pr' && args[1] === 'checks') return done([])
+    if (args[1] === 'view') return done({ headRefOid: sample.change.head, headRefName: 'top', baseRefName: base, statusCheckRollup: [], mergeStateStatus: 'CLEAN' })
+    if (path === `repos/acme/shop/branches/${base}`) return done({ name: base, protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } })
+    if (path === `repos/acme/shop/rules/branches/${base}`) return done([[]])
+    if (args.includes('graphql')) return done({ data: { repository: { pullRequest: { isMergeQueueEnabled: false, isInMergeQueue: false } } } })
     const list = (key: 'head' | 'base', branch: string) => done(all.filter((pull) => pull[key] === branch).map(({ number, head, base }) => ({ number, head: { ref: head, repo: { full_name: 'acme/shop' } }, base: { ref: base } })))
     if (path === 'user') return done({ login: viewer })
     if (path === 'repos/acme/shop') return done({ default_branch: 'main', allow_squash_merge: true })

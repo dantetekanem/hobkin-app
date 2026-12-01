@@ -604,15 +604,6 @@ test('what the user does from a card is said in Chat as a system line, and it st
   }
 });
 
-/** gh as a host that merges what it is asked to: the merge ends well, and a read after it says merged, with its merge commit. */
-const MERGED_VIEW = JSON.stringify({ state: 'MERGED', mergedAt: '2026-06-01T12:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } });
-// Its open PRs, one for each row these tests make, so an item's own address is the one open on its branch.
-const OPEN_PRS = JSON.stringify([0, 1, 2, 3].map(number => ({ url: `https://example.com/pull/${number}` })));
-const mergingHost = async ([, verb]) => {
-  if (verb === 'list') return OPEN_PRS;
-  return verb === 'view' ? MERGED_VIEW : '';
-};
-
 test('a PR merged from its card leaves Decisions at once, and Chat says which one with its link', async t => {
   const h = fixture(t);
   pile(h.root, 1, repository(h.root, 'api'));
@@ -844,15 +835,15 @@ test('the main agent hears ten things the user did at a time, and the rest with 
 
 test('a group answered at once says each row in Chat and one line that sums it up, and the main agent hears each row once', async t => {
   const h = fixture(t);
-  pile(h.root, 3);
+  pile(h.root, 3, repository(h.root, 'api'));
+  const hosts = [0, 1, 2].map(index => codeHost({ number: index + 1, branch: `hobkin/${index}`, head: String(index + 1).repeat(40) }));
+  hosts[1].mergeError = Object.assign(Error('failed'), { stderr: 'Head branch was modified.' });
   const rows = readItems(h.root, 'api').map(({ id }, index) => {
-    updateItem(h.root, 'api', id, { state: 'pr', pr: `https://example.com/pull/${index}` });
-    return { slug: 'api', item: id, head: `abc${index}`, how: 'mergePr' };
+    const { url, view } = hosts[index];
+    updateItem(h.root, 'api', id, { state: 'pr', pr: url });
+    return { slug: 'api', item: id, head: view.headRefOid, how: 'mergePr' };
   });
-  const gh = async ([, verb, url]) => {
-    if (verb === 'merge' && url.endsWith('/1')) throw Object.assign(Error('failed'), { stderr: 'Head branch was modified.' });
-    return mergingHost([, verb]);
-  };
+  const gh = args => (hosts.find(host => args.includes(host.url) || args.includes(host.view.headRefName)) ?? hosts[0]).gh(args);
   const app = await h.openApp();
   try {
     await app.workAction('group', rows, { gh });

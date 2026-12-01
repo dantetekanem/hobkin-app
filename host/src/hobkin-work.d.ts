@@ -130,6 +130,10 @@ declare module 'hobkin/src/cli/work/reads.mjs' {
   export function heldByItsGrade(entry: { safety?: { grade: string; stale?: boolean } | null }): boolean
 }
 
+declare module 'hobkin/src/cli/work/yolo-pulls.mjs' {
+  export function explicitPullHolds(options: { gh: (args: string[]) => Promise<string>; address: string; head: string; view: { headRefOid: string; headRefName: string; baseRefName: string; statusCheckRollup: unknown[]; mergeStateStatus: string } }): Promise<string | null>
+}
+
 declare module 'hobkin/src/cli/work/yolo.mjs' {
   /**
    * The user's word on YOLO mode, which no `hobkin work` command changes. A value left out keeps what it was. Turning

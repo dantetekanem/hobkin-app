@@ -28,6 +28,7 @@ import { askForChanges, closingComment, pullReviewPost, saysNothing, type PullRe
 import { Unavailable } from '../commands.ts'
 import { LOG_LINES, pendingSteps, type Assessments } from './assessment.ts'
 import { ghText, type GhCall } from './gh.ts'
+import { explicitPullHolds } from 'hobkin/src/cli/work/yolo-pulls.mjs'
 import type { MergePlan, Moved } from './landing.ts'
 import { fixBrief } from '../../../packages/change-review/src/fix.ts'
 import { riskShown, riskStep, type RiskWork } from './risk-fix.ts'
@@ -2113,8 +2114,8 @@ export class Reviews {
         const pullPath = `repos/${target.owner}/${target.repo}/pulls/${target.number}`
         const url = `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
         const readHead = async () => {
-          const pull = JSON.parse(await api({ path: pullPath })) as { state?: string; draft?: boolean; head?: { sha?: string } }
-          if (pull.state !== 'open' || pull.head?.sha !== merge.head) throw new Unavailable(`${name} is not open at the confirmed commit ${merge.head.slice(0, 7)}.`)
+          const pull = JSON.parse(await api({ path: pullPath })) as { state?: string; draft?: boolean; base?: { ref?: string }; head?: { sha?: string } }
+          if (pull.state !== 'open' || pull.base?.ref !== merge.base || pull.head?.sha !== merge.head) throw new Unavailable(`${name} is not open at the confirmed commit ${merge.head.slice(0, 7)}.`)
           return pull
         }
         if ((await readHead()).draft) {
@@ -2122,15 +2123,16 @@ export class Reviews {
           await ghText(this.options.gh, ['pr', 'ready', url])
         }
         if (!this.options.gh) throw new Unavailable('GitHub required checks cannot be verified.')
-        const checks = await this.options.gh(['pr', 'checks', url, '--required', '--json', 'name,bucket'])
-        if (checks.kind === 'done' || checks.kind === 'failed') {
-          if (!(checks.kind === 'failed' && /no required checks/i.test(checks.stderr))) {
-            const listed = JSON.parse(checks.stdout || 'null') as { name?: string; bucket?: string }[] | null
-            if (!Array.isArray(listed)) throw new Unavailable('GitHub required checks cannot be verified.')
-            const waiting = listed.filter((check) => check.bucket !== 'pass')
-            if (waiting.length) throw new Unavailable(`Required checks have not passed: ${waiting.map((check) => check.name).join(', ')}.`)
-          }
-        } else throw new Unavailable('GitHub required checks cannot be verified.')
+        const gh = this.options.gh
+        const read = async (args: string[]) => {
+          const result = await gh(args)
+          if (result.kind === 'done') return result.stdout
+          throw Object.assign(new Unavailable('GitHub required checks cannot be verified.'), result)
+        }
+        const view = JSON.parse(await read(['pr', 'view', url, '--json', 'headRefOid,headRefName,baseRefName,statusCheckRollup,mergeStateStatus']))
+        if (view.baseRefName !== merge.base) throw new Unavailable('The confirmed base branch has changed.')
+        const held = await explicitPullHolds({ gh: read, address: url, head: merge.head, view })
+        if (held) throw new Unavailable(held)
         if ((await readHead()).draft) throw new Unavailable('GitHub still reports this pull request as a draft.')
         // A merge that failed after its review went is tried again with that same yes: the review does not go twice.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null

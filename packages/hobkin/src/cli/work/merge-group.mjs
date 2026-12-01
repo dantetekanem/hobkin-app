@@ -1,4 +1,4 @@
-import { mergeItem, mergePullRequest, reply, toldOf } from './controls.mjs';
+import { mergeExplicit, mergeItem, reply, toldOf } from './controls.mjs';
 import { shownTitle } from './groups.mjs';
 import { nameOf } from './names.mjs';
 import { refreshThenMerge } from './refresh.mjs';
@@ -12,7 +12,7 @@ const failedWords = { merge: 'did not merge', mergePr: 'did not merge', refreshM
 const plural = (amount, one, many) => (amount === 1 ? one : many);
 
 function carryOut(root, { slug, item, how, head = null, read = 'none', readMs = 0 }, { now, gh }) {
-  if (how === 'mergePr') return mergePullRequest(root, slug, item, { head, gh, now });
+  if (how === 'mergePr') return mergeExplicit(root, slug, item, { head, requirePr: true, gh, now });
   if (how === 'refreshMerge') return refreshThenMerge(root, slug, item, { read, readMs, now });
   return mergeItem(root, slug, item, { route: 'group', head, read, readMs, now });
 }

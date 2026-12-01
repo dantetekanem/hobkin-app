@@ -97,11 +97,18 @@ const checkName = check => check.name || check.context || 'a check';
  * The checks GitHub's branch protection requires, each with its bucket, or [] when none is required, or null when they cannot be read. `gh`
  * ends with an error when a check failed or waits, and still prints them.
  */
-async function requiredChecks(gh, url, repo) {
+async function requiredChecks(gh, url, repo, explicitView) {
   try {
     const listed = parsed(await gh(['pr', 'checks', url, '--required', '--json', 'name,bucket'], repo));
     return Array.isArray(listed) ? listed : null;
   } catch (error) {
+    if (explicitView) {
+      if (error.code !== 1 || error.killed || error.signal || error.stdout?.trim()) return null;
+      const branch = `on the '${explicitView.headRefName}' branch`;
+      const message = error.stderr?.trim();
+      if (message === `no required checks reported ${branch}`) return [];
+      return message === `no checks reported ${branch}` && explicitView.statusCheckRollup.length === 0 ? [] : null;
+    }
     const listed = parsed(error.stdout);
     if (Array.isArray(listed)) return listed;
     return /no required checks/i.test(`${error.stderr ?? ''} ${error.message ?? ''}`) ? [] : null;
@@ -114,22 +121,50 @@ function repositoryOf(url) {
   return found ? { host: found[1], owner: found[2], name: found[3] } : null;
 }
 
+// These rules do not add check contexts or a merge queue. GitHub still enforces them at merge time.
+const nativeRules = new Set(['creation', 'deletion', 'update', 'non_fast_forward', 'required_linear_history', 'required_signatures', 'pull_request', 'required_deployments', 'commit_message_pattern', 'commit_author_email_pattern', 'committer_email_pattern', 'branch_name_pattern']);
+const planUnavailable = Symbol('rules unavailable on this plan');
+const validCheck = (check, app) => typeof check?.context === 'string' && check.context.trim() &&
+  (check[app] == null || check[app] === -1 || (Number.isSafeInteger(check[app]) && check[app] > 0));
+
 /**
  * What the default branch asks of a merge, by its branch protection and by every page of its rulesets, read with the user's own access: the
  * names of the checks it requires, and whether it merges through a queue. Null when either cannot be read. gh pr checks --required leaves out a
  * required check that never reported, so these are read apart.
  */
-async function branchRules(gh, url, base, repo) {
+async function branchRules(gh, url, base, repo, explicit = false) {
   const where = repositoryOf(url);
   if (!where) return null;
-  const api = (path, pages = []) => gh(['api', '--hostname', where.host, ...pages, path], repo).then(parsed, () => null);
+  const api = (path, pages = []) => gh(['api', '--hostname', where.host, ...pages, path], repo).then(parsed);
+  const branchName = explicit ? encodeURIComponent(base) : base;
   const [branch, paged] = await Promise.all([
-    api(`repos/${where.owner}/${where.name}/branches/${base}`),
-    api(`repos/${where.owner}/${where.name}/rules/branches/${base}`, ['--paginate', '--slurp']),
+    api(`repos/${where.owner}/${where.name}/branches/${branchName}`).catch(() => null),
+    api(`repos/${where.owner}/${where.name}/rules/branches/${branchName}`, ['--paginate', '--slurp']).catch(error => {
+      // gh --slurp wraps the REST error body in one page. Access denied, rate limits and partial pages are not plan evidence.
+      const pages = parsed(error.stdout);
+      const denial = Array.isArray(pages) && pages.length === 1 && pages[0];
+      return explicit && error.code === 1 && !error.signal && !error.killed && denial?.status === '403' &&
+        denial.message === 'Upgrade to GitHub Pro or make this repository public to enable this feature.' ? planUnavailable : null;
+    }),
   ]);
-  if (!branch?.name || !Array.isArray(paged)) return null;
-  const rules = paged.flat();
+  if (!branch?.name) return null;
   const protection = branch.protection?.required_status_checks ?? {};
+  const off = branch.protected === false && branch.protection?.enabled === false && protection.enforcement_level === 'off' &&
+    Array.isArray(protection.contexts) && !protection.contexts.length && Array.isArray(protection.checks) && !protection.checks.length;
+  const pages = paged === planUnavailable && off ? [[]] : paged;
+  if (!Array.isArray(pages) || (explicit && (!pages.length || !pages.every(Array.isArray)))) return null;
+  const rules = pages.flat();
+  if (explicit) {
+    if (branch.name !== base || (!off && (branch.protected !== true || branch.protection?.enabled === false))) return null;
+    if (off && rules.length) return null;
+    if (!Array.isArray(protection.contexts) || !protection.contexts.every(name => typeof name === 'string' && name) ||
+        !Array.isArray(protection.checks) || !protection.checks.every(check => validCheck(check, 'app_id'))) return null;
+    for (const rule of rules) {
+      if (nativeRules.has(rule?.type) || rule?.type === 'merge_queue') continue;
+      const checks = rule?.parameters?.required_status_checks;
+      if (rule?.type !== 'required_status_checks' || !Array.isArray(checks) || !checks.length || !checks.every(check => validCheck(check, 'integration_id'))) return null;
+    }
+  }
   const protectedNames = [...(protection.contexts ?? []), ...(protection.checks ?? []).map(({ context }) => context)];
   const ruleChecks = rules
     .filter(({ type }) => type === 'required_status_checks')
@@ -141,6 +176,7 @@ async function branchRules(gh, url, base, repo) {
     ...ruleChecks.map(({ context, integration_id: app }) => ({ name: context, app })),
   ].filter(({ name, app }) => name && Number.isInteger(app) && app > 0);
   return {
+    off,
     names: [...new Set([...protectedNames, ...ruleNames].filter(Boolean))],
     pinned,
     queue: rules.some(({ type }) => type === 'merge_queue'),
@@ -173,14 +209,14 @@ const MERGE_QUEUE_QUERY = 'query($owner:String!,$name:String!,$number:Int!){repo
  * Whether the pull request's own base branch merges through a queue, as the pull request itself says, or null when that cannot be read. gh pr
  * merge on such a branch queues the pull request, or turns auto-merge on, and gh has no way to take it out of the queue again.
  */
-async function mergeQueueOf(gh, url, repo) {
+async function mergeQueueOf(gh, url, repo, explicit = false) {
   const where = repositoryOf(url);
   if (!where) return null;
   const number = String(url).split('/').at(-1);
   const fields = ['-f', `query=${MERGE_QUEUE_QUERY}`, '-F', `owner=${where.owner}`, '-F', `name=${where.name}`, '-F', `number=${number}`];
   const answer = await gh(['api', '--hostname', where.host, 'graphql', ...fields], repo).then(parsed, () => null);
   const pull = answer?.data?.repository?.pullRequest;
-  if (typeof pull?.isMergeQueueEnabled !== 'boolean') return null;
+  if (typeof pull?.isMergeQueueEnabled !== 'boolean' || (explicit && (answer.errors || typeof pull.isInMergeQueue !== 'boolean'))) return null;
   return pull.isMergeQueueEnabled || pull.isInMergeQueue === true;
 }
 
@@ -211,12 +247,18 @@ function notPassed(rollup, required, listed) {
 
 // An explicit order skips native scoring, not the host's required checks or protection.
 export async function explicitPullHolds({ gh, repo, view, address, head }) {
-  const rollup = Array.isArray(view.statusCheckRollup) ? view.statusCheckRollup : [];
+  const rollup = view.statusCheckRollup;
+  if (view.headRefOid !== head || !view.baseRefName || !view.headRefName || !Array.isArray(rollup)) return 'its head or checks could not be read';
   const [rules, required, queue] = await Promise.all([
-    branchRules(gh, address, view.baseRefName, repo), requiredChecks(gh, address, repo), mergeQueueOf(gh, address, repo),
+    branchRules(gh, address, view.baseRefName, repo, true), requiredChecks(gh, address, repo, view), mergeQueueOf(gh, address, repo, true),
   ]);
   if (!rules || !required || queue === null) return 'its required checks or branch protection could not be read';
   if (queue || rules.queue) return 'its branch merges through a queue';
+  const waiting = required.filter(check => typeof check?.name !== 'string' || !check.name.trim() || check.bucket !== 'pass');
+  if (waiting.length) return `Required checks have not passed: ${waiting.map(check => check?.name || 'unknown').join(', ')}`;
+  if (rules.off && (required.length || view.mergeStateStatus !== 'CLEAN')) return 'its host and branch protection disagree or are not clean';
+  const missing = rules.names.filter(name => !required.some(check => check.name === name));
+  if (missing.length) return `required checks were not reported: ${missing.join(', ')}`;
   const fromApps = await pinnedNotPassed(gh, address, head, rules.pinned, repo);
   if (!fromApps) return 'its required checks could not be read';
   const failing = [...new Set([...notPassed(rollup, required, rules.names), ...fromApps])];

@@ -33,6 +33,39 @@ test('explicit CLI merge lands an ungraded PR on its host at the named commit', 
   assert.equal(state(), 'merged');
 });
 
+test('no checks reported needs matching branch, plan and queue evidence before the confirmed PR merges', async t => {
+  const { host, head, merge } = fixture(t);
+  host.view.statusCheckRollup = [];
+  host.checksError = Object.assign(Error('gh'), { code: 1, stdout: '', stderr: `no checks reported on the '${host.view.headRefName}' branch` });
+  const summary = { name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } };
+  const denied = { message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.', status: '403' };
+  const probe = (branch, rules) => async args => {
+    if (args.at(-1).endsWith('/branches/main')) {
+      if (!args.includes('--slurp')) return JSON.stringify(branch);
+      throw Object.assign(Error('gh'), { code: 1, stdout: JSON.stringify([rules]), stderr: `gh: ${rules.message} (HTTP 403)` });
+    }
+    return host.gh(args);
+  };
+  for (const [branch, rules] of [[summary, { ...denied, message: 'Resource not accessible' }], [{ ...summary, protected: true }, denied], [{ ...summary, name: 'old' }, denied], [{ ...summary, protection: {} }, denied]]) {
+    await assert.rejects(merge(head, probe(branch, rules)), /could not be read/);
+  }
+  host.graphqlError = true;
+  await assert.rejects(merge(head, probe(summary, denied)), /could not be read/);
+  host.graphqlError = false;
+  assert.deepEqual(host.merges(), []);
+  await merge(head, probe(summary, denied));
+  assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
+});
+
+test('unrecognized branch rules and unreadable check app pins hold even a green PR', async t => {
+  const { host, head, merge } = fixture(t);
+  for (const rule of [{ type: 'new_required_gate' }, { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'test', integration_id: 'unreadable' }] } }]) {
+    const gh = args => args.at(-1).endsWith('/rules/branches/main') ? Promise.resolve(JSON.stringify([[rule]])) : host.gh(args);
+    await assert.rejects(merge(head, gh), /could not be read/);
+    assert.deepEqual(host.merges(), []);
+  }
+});
+
 test('explicit CLI merge refuses a moved head or unfinished checks', async t => {
   const { host, merge, state } = fixture(t);
   await assert.rejects(merge('a'.repeat(40)), /moved/);

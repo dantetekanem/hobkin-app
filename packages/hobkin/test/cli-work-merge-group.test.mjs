@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
 import { mergeGroup } from '../src/cli/work/merge-group.mjs';
 import { chooseProject, fileItem, readItems, updateItem, writeMode } from '../src/cli/work/store.mjs';
+import { codeHost } from './helpers/code-host.mjs';
 import { branched, commit, git, repository } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -38,21 +39,22 @@ test('one yes merges every row in turn, here or on its host, each at the commit 
   const h = workspace(t);
   const one = finished(h, 'Work one');
   const two = finished(h, 'Work two');
-  const three = { ...finished(h, 'Work three', { state: 'pr', pr: 'https://example.com/pull/3' }), how: 'mergePr' };
-  const asked = [];
-  // A host that merges what it is asked to, and says so with the merge commit when read after.
-  const gh = async args => {
-    asked.push(args);
-    if (args[1] === 'list') return JSON.stringify([{ url: 'https://example.com/pull/3' }]);
-    return args[1] === 'view' ? JSON.stringify({ state: 'MERGED', mergedAt: '2026-06-01T12:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } }) : '';
-  };
+  const three = { ...finished(h, 'Work three'), how: 'mergePr' };
+  const host = codeHost({ number: 3, branch: branchOf('Work three'), head: three.head });
+  const { gh } = host;
+  updateItem(h.root, 'api', three.item, { state: 'pr', pr: host.url }, NOW);
+  host.view.statusCheckRollup = [];
+  const blocked = await mergeGroup(h.root, [three], { gh, now: NOW });
+  assert.match(blocked.told[0].line, /test \(missing\)/);
+  assert.deepEqual(host.merges(), []);
+  host.view.statusCheckRollup = [{ name: 'test', conclusion: 'SUCCESS' }];
 
   const answer = await mergeGroup(h.root, [one, two, three], { gh, now: NOW });
 
   assert.deepEqual([one, two, three].map(row => itemOf(h, row).state), ['merged', 'merged', 'merged']);
   assert.deepEqual([itemOf(h, one).landed.route, itemOf(h, two).landed.route], ['group', 'group']);
   assert.match(git(h.checkout, 'log', '-1', '--format=%s', 'main'), /Merge: Work two/);
-  assert.deepEqual(asked.find(args => args[1] === 'merge'), ['pr', 'merge', 'https://example.com/pull/3', '--merge', '--match-head-commit', three.head]);
+  assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', three.head]]);
   assert.deepEqual(answer.walked, [
     { action: 'merge', slug: 'api', item: one.item },
     { action: 'merge', slug: 'api', item: two.item },

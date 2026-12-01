@@ -327,6 +327,7 @@ function pullSeat(
     /** Whose its review recorded it is: the user's own unless a test says otherwise, null for a review from before that. */
     owner = { author: 'dev', mine: true } as PullOwner | null,
     unreviewed = false,
+    rulesDenied = false,
   } = {},
 ) {
   const id = 'pr:acme/shop/482'
@@ -342,7 +343,15 @@ function pullSeat(
   const listed = (numbers: number[]) => ({ kind: 'done' as const, stdout: JSON.stringify(numbers.map((number) => ({ number }))) })
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
     calls.push({ args, input })
-    if (args[0] === 'pr' && args[1] === 'checks') return { kind: 'done', stdout: JSON.stringify(github.checks) }
+    const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
+    if (args[1] === 'view') return done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, statusCheckRollup: [], mergeStateStatus: 'CLEAN' })
+    if (args.at(-1) === 'repos/acme/shop/branches/main') return done({ name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } })
+    if (args.at(-1) === 'repos/acme/shop/rules/branches/main') {
+      const message = 'Upgrade to GitHub Pro or make this repository public to enable this feature.'
+      return { kind: 'failed', code: 1, stdout: JSON.stringify([{ status: '403', message: rulesDenied ? 'Resource not accessible' : message }]), stderr: 'gh: HTTP 403' }
+    }
+    if (args.includes('graphql') && args.some(arg => arg.includes('isMergeQueueEnabled'))) return done({ data: { repository: { pullRequest: { isMergeQueueEnabled: false, isInMergeQueue: false } } } })
+    if (args[0] === 'pr' && args[1] === 'checks') return github.checks.length ? done(github.checks) : { kind: 'failed', code: 1, stdout: '', stderr: `no checks reported on the '${headRef}' branch` }
     if (args[0] === 'pr' && args[1] === 'ready') { github.draft = false; return { kind: 'done', stdout: '' } }
     const path = args.find((arg) => arg === 'user' || arg === 'graphql' || arg.startsWith('repos/'))
     if (path === 'user') return { kind: 'done', stdout: JSON.stringify({ login: viewer }) }
@@ -410,6 +419,13 @@ test('an explicit merge needs no prepared graph, and suppresses native preparati
   await merging
   assert.equal(sent().length, 1)
   assert.equal(JSON.parse(sent()[0]!.input!).sha, sample.change.head)
+})
+
+test('an ordinary rules permission failure never posts the approval or merge', async (t) => {
+  const { id, reviews, sent } = pullSeat(t, { rulesDenied: true })
+  const preview = await reviews.preview(id, 'approve-merge', '')
+  await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /could not be read|cannot be verified/)
+  assert.deepEqual(sent(), [])
 })
 
 test('the exact merge order does not suppress a newer head', async (t) => {
