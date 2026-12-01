@@ -73,6 +73,29 @@ function drawn(open: boolean) {
   return { html, ...calls }
 }
 
+test('a sparsity call stays folded through updates and completion, and previews output when opened', () => {
+  said.openByDefault = { other: false }
+  const input = JSON.stringify({ cwd: '/project', target: 'ui/theme.ts:120', max_depth: 3, vicinity_check: 20 })
+  const call: ActivityEntry = { id: 'tool:collect', kind: 'tool', name: 'sparsity_collect', input, state: 'running' }
+  const draw = (...entries: ActivityEntry[]) => renderToStaticMarkup(createElement(StepItem, { step: stepsOf(entries)[0]!, timeOf: () => undefined, ended: false }))
+  const start = draw(call)
+  assert.match(start, /ui\/theme\.ts:120/)
+  assert.match(start, /depth 3/)
+  assert.match(start, /vicinity 20/)
+  assert.match(start, /running/i)
+  const partial = { ...call, output: 'Reading the anchor' }
+  assert.doesNotMatch(draw(partial), /Reading the anchor/)
+  assert.doesNotMatch(draw({ id: 'tool:outer', kind: 'tool', name: 'codemode', state: 'running' }, { ...partial, parent: 'tool:outer' }), /Reading the anchor/)
+  const output = Array.from({ length: 40 }, (_, index) => `anchor line ${index + 1}`).join('\n')
+  const completed = { ...call, output, state: 'completed' } as const
+  assert.doesNotMatch(draw(completed), /anchor line 1</)
+  said.openByDefault = { other: true }
+  const done = draw(completed)
+  assert.match(done, /anchor line 1</)
+  assert.doesNotMatch(done, /anchor line 40</)
+  assert.match(done, /Show all 40 lines/)
+})
+
 test('a closed change is one row that says what changed, and builds no diff, no rows and no colors', () => {
   const closed = drawn(false)
   assert.match(closed.html, /Edited/)

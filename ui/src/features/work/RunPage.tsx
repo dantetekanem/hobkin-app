@@ -35,7 +35,7 @@ import { imagesLine, QueuedRows, SendButton } from '@/features/chat/TalkControls
 import { useNow } from '@/features/chat/use-now.ts'
 import { PageHeader, PartFrame } from '@/features/hobkins/PageHeader.tsx'
 import { SubagentActivity } from '@/features/teams/SubagentActivity.tsx'
-import { openNavigator, useHasSubagents } from '@/features/teams/use-activity.ts'
+import { openNavigator } from '@/features/teams/use-activity.ts'
 import { Pulse, usePulse } from '@/features/pulse/Pulse.tsx'
 import { agentsFrom } from '@/lib/host/frame.ts'
 import { runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
@@ -90,8 +90,6 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
   const status = useStopResult(agentId)
   const hue = agent?.hue ?? 0
   const mood = finished ? 'idle' : (agent?.mood ?? 'idle')
-  const standing = finished ? 'finished' : waiting ? 'waiting for you' : agent?.doing
-  const line = agent ? `${agent.project} · ${standing} · ${agent.tier}` : null
   // How full its context is: live while it works, and as it was when it ended or went to wait (083-context-meter).
   const live = useHost((state) => contextsOf(state.snapshot)[agentId])
   const last = useHost((state) => state.snapshot.runs?.find(({ id }) => id === agentId)?.context)
@@ -111,12 +109,12 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
           )
         }
         title={agent?.title ?? 'This agent has finished'}
-        line={line}
+        agent={agent}
         end={agent && !finished ? { ready: canEnd, why: RUN_END } : null}
         status={status}
         context={context}
       />
-      {agent ? <AgentLines agentId={agentId} hue={hue} className="mx-[10%]" /> : null}
+      {agent ? <AgentLines agentId={agentId} hue={hue} className="mx-[var(--page-gutter,10%)]" /> : null}
       <Exchange agentId={agentId} hue={hue} question={question} waiting={waiting} idle={idle} />
     </PartFrame>
   )
@@ -221,7 +219,7 @@ function ExchangeSteps({ agentId, hue, question, waiting, idle }: ExchangeProps)
     <div
       ref={scroll.scroller}
       onScroll={scroll.onScroll}
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
+      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
     >
       <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="What the agent has done" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
         {question ? (
@@ -374,7 +372,7 @@ function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangePro
       ref={scroll.scroller}
       onScroll={scroll.onScroll}
       // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] [overflow-anchor:none] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
+      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [overflow-anchor:none] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
     >
       <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="What the agent has done" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
         <ShowStamps>
@@ -438,7 +436,7 @@ function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: bo
   const says = pulse !== null || thinking
 
   return (
-    <p role="status" className="flex h-[26px] min-w-0 items-center gap-2 pb-1.5 pl-4 text-[13px] text-muted-foreground tabular-nums">
+    <p role="status" className="mb-[6px] flex h-[26px] min-w-0 items-center gap-2 pb-1.5 text-[13px] text-muted-foreground tabular-nums">
       {says ? (
         <>
           <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
@@ -453,9 +451,9 @@ function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: bo
 function Said({ note }: { note: AgentNote }) {
   const arrival = useArrival()
   return (
-    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 px-2.5 outline-none [contain:content]', arrival)}>
+    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none [contain:content]', arrival)}>
       <Stamped at={note.at} line="bubble">
-        <div className="ml-auto w-fit max-w-[72%] rounded-2xl rounded-br-md bg-secondary px-3.5 py-2 text-left text-[15px] leading-relaxed whitespace-pre-wrap group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
+        <div className="relative ml-auto w-fit max-w-[72%] rounded-2xl rounded-br-md bg-secondary px-3.5 py-2 has-[[data-delivery-check]]:pr-7 text-left text-[15px] leading-relaxed break-words whitespace-pre-wrap group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
           {note.images ? <SentImages attachments={note.images} /> : null}
           {note.text}
           <DeliveryMark delivery={note.delivery} why={note.why} />
@@ -494,7 +492,6 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
   const sendNote = useAgentThreads((threads) => threads.send)
   const live = useHasHost()
   const images = useAgentImageInput(agentId, !finished)
-  const withAgents = useHasSubagents(agentId)
   const [draft, setDraft] = useAgentDraft(agentId)
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
@@ -575,7 +572,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
   const label = finished ? `${name} has finished` : answering ? `Reply to ${name}` : `Message ${name}`
 
   return (
-    <div className="shrink-0 px-[10%] pt-2 pb-2">
+    <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">
       {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
       <QueuedRows rows={rows} className="pl-4" />
       {controls.working && !answering && !idle ? <ThinkingLine agentId={agentId} waiting={answering} idle={idle} /> : null}
@@ -628,7 +625,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
             rows={1}
             placeholder={images.dropping ? 'Drop the image to attach it' : label}
             aria-label={label}
-            className="field-sizing-content max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent py-1.5 text-[15px] leading-snug outline-none placeholder:text-muted-foreground"
+            className="field-sizing-content max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent pt-[9px] pb-[3px] text-[15px] leading-snug outline-none placeholder:text-muted-foreground"
           />
           <SendButton
             turnRunning={controls.working}
@@ -643,27 +640,23 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
       </form>
       {/* Its agents and what each is doing, under the input as pi-extended-teams draws them (046). */}
       <SubagentActivity agentId={agentId} hue={hue} name={name} />
-      {/* Always there, so the box does not move when words come and go, except under the agents' rows: an empty line
-          there was only a gap at the page's foot (the user, 2026-11-27). Its schedules are a line under its header (056). */}
-      <div className={cn('relative flex items-start gap-3 px-3', !withAgents && 'mt-1 min-h-6')}>
-        <div className="min-w-0 flex-1 text-[11px] leading-4 [&:not(:empty)]:py-1">
-          {problem || images.problem ? (
-            <p role="alert" className="text-bad-fg">
-              {problem ?? images.problem}
-            </p>
-          ) : controls.stopArmed ? (
-            <p role="status" className="text-muted-foreground">
-              <Kbd>esc</Kbd> again to stop, or <Kbd>⌃C</Kbd>
-            </p>
-          ) : said ? (
-            <p role="status" className="text-muted-foreground">
-              {said}
-            </p>
-          ) : finished ? (
-            // Only what the user cannot tell by looking: the keys are in the key list, not under every input.
-            <p className="text-muted-foreground">It has finished, so nothing more reaches it.</p>
-          ) : null}
-        </div>
+      <div className="px-3 py-1 text-[11px] leading-4 empty:hidden">
+        {problem || images.problem ? (
+          <p role="alert" className="text-bad-fg">
+            {problem ?? images.problem}
+          </p>
+        ) : controls.stopArmed ? (
+          <p role="status" className="text-muted-foreground">
+            <Kbd>esc</Kbd> again to stop, or <Kbd>⌃C</Kbd>
+          </p>
+        ) : said ? (
+          <p role="status" className="text-muted-foreground">
+            {said}
+          </p>
+        ) : finished ? (
+          // Only what the user cannot tell by looking: the keys are in the key list, not under every input.
+          <p className="text-muted-foreground">It has finished, so nothing more reaches it.</p>
+        ) : null}
       </div>
       {/* Control+Option+P here opens the full prompt on this box's message, sent as the box sends it. */}
       <AgentPromptEditor

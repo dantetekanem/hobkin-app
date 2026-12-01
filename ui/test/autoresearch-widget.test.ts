@@ -16,7 +16,9 @@ test('the widget shows what pi-autoresearch shows above the editor for each stat
   const on = view()
   assert.deepEqual(widgetFace(on, null, waiting), { kind: 'dashboard', log: on.log, running: null }, 'on with runs, even while the hobkin waits')
   assert.deepEqual(widgetFace(on, running, working), { kind: 'dashboard', log: on.log, running })
-  assert.deepEqual(widgetFace(view({ phase: 'paused' }), null, waiting), { kind: 'paused' })
+  const paused = view({ phase: 'paused' })
+  assert.deepEqual(widgetFace(paused, running, working), { kind: 'paused', log: paused.log }, 'paused runs remain inspectable without showing a stale running experiment')
+  assert.deepEqual(widgetFace(view({ phase: 'paused', log: parseLog(header) }), null, waiting), { kind: 'paused', log: null }, 'no empty table before the first result')
   assert.deepEqual(widgetFace(view({ phase: 'off' }), null, waiting), { kind: 'none' }, 'off shows nothing, as in Pi')
 
   // A session with no run yet: named once init_experiment wrote its header, and running its first benchmark.

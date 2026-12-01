@@ -20,7 +20,7 @@ export interface RunningExperiment {
 
 export type WidgetFace =
   | { kind: 'none' }
-  | { kind: 'paused' }
+  | { kind: 'paused'; log: SessionLog | null }
   /** On with no run logged yet: named once `init_experiment` wrote the session's header. */
   | { kind: 'awaiting'; name: string | null }
   /** On, running the first benchmark. */
@@ -36,14 +36,14 @@ export type WidgetFace =
 export function widgetFace(view: AutoresearchView | null, running: RunningExperiment | null, hobkin: Pick<HobkinSummary, 'state' | 'mode'>): WidgetFace {
   if (!view) return hobkin.mode === 'autoresearch' && hobkin.state === 'working' ? { kind: 'awaiting', name: null } : { kind: 'none' }
   if (view.phase === 'off') return { kind: 'none' }
-  if (view.phase === 'paused') return { kind: 'paused' }
+  if (view.phase === 'paused') return { kind: 'paused', log: view.log?.runs.length ? view.log : null }
   if (view.log?.runs.length) return { kind: 'dashboard', log: view.log, running }
   const name = view.log?.name ?? null
   return running ? { kind: 'starting', name, command: running.command } : { kind: 'awaiting', name }
 }
 
 /** pi-autoresearch's own words for a widget without a table, in its colors: a plain line, or the running one. */
-export function widgetLine(face: Exclude<WidgetFace, { kind: 'none' | 'dashboard' }>): Line {
+export function widgetLine(face: { kind: 'paused' } | Extract<WidgetFace, { kind: 'awaiting' | 'starting' }>): Line {
   if (face.kind === 'paused') return [span('text', '🔬 autoresearch paused — /autoresearch resume to continue')]
   if (face.kind === 'starting') {
     return [

@@ -56,8 +56,9 @@ export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: 
   const opened = useAutoresearchPanel((state) => state.opened === id)
   const setShowing = useAutoresearchPanel((state) => state.setShowing)
   // `/autoresearch dashboard` typed on the page opens the table while one shows (HobkinScreen's talk box).
-  const showsTable = face.kind === 'dashboard'
-  useTipOccasion('compare-runs', connected && showsTable && face.log.runs.length >= 2 && id)
+  const log = face.kind === 'dashboard' || face.kind === 'paused' ? face.log : null
+  const showsTable = log !== null
+  useTipOccasion('compare-runs', connected && log !== null && log.runs.length >= 2 && id)
   useEffect(() => {
     setShowing(id, showsTable)
     return () => setShowing(id, false)
@@ -69,16 +70,12 @@ export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: 
       aria-label="Autoresearch"
       className="mx-[var(--page-gutter,10%)] mb-2 shrink-0 rounded-2xl border border-border bg-surface px-4 py-2.5 font-mono text-[12px] leading-[1.6]"
     >
-      <WidgetBody id={id} face={face} opened={opened} />
+      {face.kind === 'paused' && <Paused id={id} />}
+      {(face.kind === 'awaiting' || face.kind === 'starting') && <LineText line={widgetLine(face)} className="block truncate" />}
+      {log && <Dashboard id={id} log={log} running={face.kind === 'dashboard' ? face.running : null} opened={opened} />}
       {view?.problem ? <p className="mt-1 text-bad-fg">{view.problem}</p> : null}
     </section>
   )
-}
-
-function WidgetBody({ id, face, opened }: { id: string; face: Exclude<WidgetFace, { kind: 'none' }>; opened: boolean }) {
-  if (face.kind === 'dashboard') return <Dashboard id={id} log={face.log} running={face.running} opened={opened} />
-  if (face.kind === 'paused') return <Paused id={id} />
-  return <LineText line={widgetLine(face)} className="block truncate" />
 }
 
 function Paused({ id }: { id: string }) {

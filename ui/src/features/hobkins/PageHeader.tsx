@@ -1,6 +1,8 @@
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { AgentContext } from '#shared/protocol/context.ts'
+import { AgentModelLine } from '@/app/AgentModelChoice.tsx'
+import type { RunningAgent } from '@/app/running-agents.ts'
 import { AGENT_PAGE_TOP } from '@/app/screen-layout.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -66,9 +68,7 @@ interface PageHeaderProps {
   title: string
   /** A durable hobkin is renamed in place: the name is a button that opens a field. Its own command, which throws when refused. */
   rename?: { max: number; send: (title: string) => Promise<void> }
-  /** Under the name: where it works, what it runs on and how it stands. */
-  line: string | null
-  lineTitle?: string
+  agent?: RunningAgent
   /** End is drawn while the agent is there to end; `false` draws it off, as for a run the host cannot force stop now. */
   end: { ready: boolean; why: string } | null
   /** What the last stop of its turn did, in the host's words. */
@@ -84,7 +84,7 @@ interface PageHeaderProps {
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.
  */
-export function PageHeader({ agentId, split, face, title, rename, line, lineTitle, end, status = null, context = null }: PageHeaderProps) {
+export function PageHeader({ agentId, split, face, title, rename, agent, end, status = null, context = null }: PageHeaderProps) {
   const still = useStill()
   const top = split ? 56 : AGENT_PAGE_TOP
   const [naming, setNaming] = useState<string | null>(null)
@@ -188,15 +188,15 @@ export function PageHeader({ agentId, split, face, title, rename, line, lineTitl
               )}
             </h2>
           )}
-          {line ? (
-            <p className="truncate text-[13px] text-muted-foreground" title={lineTitle}>
-              {line}
+          {agent ? (
+            <p className="truncate text-[13px] text-muted-foreground">
+              <AgentModelLine agent={agent} />
             </p>
           ) : null}
         </div>
         <ContextMeter context={context} />
         {end && !asking ? (
-          <Button data-end-agent={agentId} variant="ghost" size="sm" disabled={!end.ready} onClick={pressEnd}>
+          <Button data-end-agent={agentId} variant="ghost" size="sm" className="-mr-2.5" disabled={!end.ready} onClick={pressEnd}>
             End <Kbd>⌃X</Kbd>
           </Button>
         ) : null}

@@ -52,7 +52,8 @@ export function CopyButton({ text, className }: { text: string; className?: stri
   )
 }
 
-const BOX = 'mb-3 rounded-xl last:mb-0'
+const BOX = 'mb-3 w-full min-w-0 max-w-full rounded-xl pb-3 last:mb-0'
+const BODY = 'max-h-[10lh] overflow-y-auto px-3 whitespace-pre-wrap [overflow-wrap:anywhere]'
 const HEADER = 'flex h-7 items-center justify-end pr-1 pt-1'
 
 /** The `pre` of Markdown: a `copy` fence as text in a quiet box, any other fence as code, each with the Copy button above its text. */
@@ -63,7 +64,7 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
       'div',
       { className: `${BOX} bg-surface-2 text-[14px] leading-[1.6]` },
       createElement('div', { className: HEADER }, createElement(CopyButton, { text })),
-      createElement('div', { className: 'px-3 pb-3 whitespace-pre-wrap break-words' }, text),
+      createElement('div', { className: BODY }, text),
     )
   }
   return createElement(
@@ -74,7 +75,7 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
       'pre',
       {
         ...props,
-        className: 'overflow-x-auto px-3 pb-3 font-mono text-[13px] leading-[1.7] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[13px]',
+        className: `${BODY} font-mono text-[13px] leading-[1.7] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[13px]`,
       },
       children,
     ),

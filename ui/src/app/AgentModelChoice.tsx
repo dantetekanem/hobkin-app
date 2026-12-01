@@ -75,6 +75,15 @@ export const AgentModelPill = memo(function AgentModelPill({ agent }: { agent: R
   return <ModelChoicePopover agent={agent} target={offer.target} runs={runs} models={models} words={words} shown={shown} full={full} />
 })
 
+/** The page header uses the same tier, model and effort as the dock's picker. */
+export function AgentModelLine({ agent }: { agent: RunningAgent }) {
+  const { tier, current } = useAgentRuns(agent)
+  const models = useModelChoices()
+  const name = modelWords(current.model, choicesFor(agent, models))
+  const binding = name && (current.effort ? `${name}/${current.effort}` : name)
+  return [tier ? tierWords(tier) : 'Custom', binding ?? 'Model not reported'].join(' - ')
+}
+
 /** The pill's hover: the whole `provider/id`, and its level when known. */
 function fullName({ model, effort }: AgentModel): string {
   if (!model) return 'The model is not reported'

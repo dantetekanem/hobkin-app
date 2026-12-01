@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { checkArguments } from '#shared/commands/registry.ts'
 import type { ModelChoice } from '#shared/tiers/tiers.ts'
 import { LEAD_FOLLOWS, type TiersView } from '../src/features/tiers/host-tiers.ts'
-import { autoresearchCommand, engineOf, engineOffers, hobkinLine, shownChoice, startArgs, type EngineChoice } from '../src/features/hobkins/rules.ts'
+import { autoresearchCommand, engineOf, engineOffers, shownChoice, startArgs, type EngineChoice } from '../src/features/hobkins/rules.ts'
 import { choiceOnTab } from '../src/features/hobkins/sheet-keyboard.ts'
 
 const models: ModelChoice[] = [
@@ -66,10 +66,4 @@ test('Tab on Start cycles the Autoresearch tier and keeps Autoresearch chosen', 
   assert.deepEqual(choiceOnTab(tab, { kind: 'tier', tier: 'mid' }), { kind: 'tier', tier: 'high' })
   assert.deepEqual(choiceOnTab(tab, { kind: 'claude' }), { kind: 'tier', tier: 'fast' })
   assert.equal(choiceOnTab({ ...tab, key: 'Enter' }, { kind: 'autoresearch', tier: 'mid' }), null)
-})
-
-test('the page names an Autoresearch hobkin by its mode and its tier', () => {
-  const hobkin = { cwd: '/Users/someone/code/sort', engine: { kind: 'tier', tier: 'high' }, state: 'working', mode: 'autoresearch' } as const
-  assert.equal(hobkinLine(hobkin, models), 'sort · Autoresearch · High · working')
-  assert.equal(hobkinLine({ ...hobkin, mode: undefined }, models), 'sort · High · working')
 })

@@ -25,7 +25,7 @@ An agent's canvas shows its work as it happens, in a form a person can follow at
   | --- | --- | --- |
   | Says | The agent's own text | Markdown, as in the conversation |
   | Code change | Each file edit or write | A diff with the review's diff component: path, added and removed lines, syntax colors, three lines of context with expansion. One box per file: the places it changed follow each other, with a quiet band where lines were left out, as Pi's code previews draw an edit (the user, 2026-11-13) |
-  | Shell group | Shell commands in a row | Only the newest command stays out of the fold: its command line, its state and time, and a live tail of its output once opened. The ones before it fold into one row, "4 commands", which opens to the list |
+  | Shell group | Shell commands in a row | Successful commands fold into one expandable row. Running commands, failures, stopped commands and proof checks stay visible |
   | Read group | File reads and searches in a row | One row, such as "read 6 files, searched twice", which opens to the list |
   | Thinking | Thinking | Hidden. See below |
   | Result | The run's final report | Markdown, with the branch and the proof it names |
@@ -54,7 +54,7 @@ An agent's canvas shows its work as it happens, in a form a person can follow at
 
 - A1. A file edit appears within 1 second as one row: its verb, its path, `+N −M`, and `K edits` when more than one. Pressing the row, or Control+O, opens the diff with syntax colors, old and new line numbers, and added and removed lines tinted; while it is closed nothing of its diff is worked out (the user, 2026-11-23: "One line: 'Edited path +3 −1' on one row; the diff is drawn only when you press it"). Until Settings' default for code changes is closed, a change still arrives open.
 - A2. Three edits to one file in a row are one row whose counts are the file's change so far. An edit to another file between them starts a new row.
-- A3. After five shell commands in a row, the canvas shows one folded row for the first four and the fifth open. When a sixth starts, the fifth joins the folded row at once, and the sixth arrives open, fading in as it moves up (2026-11-23).
+- A3. Five successful shell commands in a row show as “5 commands”. A sixth stays visible while running and joins that row as soon as it succeeds.
 - A4. A command that exits with a failure stays out of the fold with its exit code after later commands run, and the folded row counts only the ones that passed.
 - A5. A running command shows its last lines as they arrive, never more than 12, with its elapsed time. Opening it shows all of its output.
 - A6. No thinking text appears on the canvas, except one short line when the agent has thought for more than 20 seconds with nothing else to show, or when the thought states a blocker, a question for the user, or a change of plan.
@@ -76,7 +76,7 @@ An agent's canvas shows its work as it happens, in a form a person can follow at
 
 - A1. check: watch a scripted run that edits a TypeScript file.
 - A2. `shared/test/activity-blocks.test.ts` › "edits to one file in a row are one change, and another file starts a new one"
-- A3. `shared/test/activity-blocks.test.ts` › "commands in a row fold into one group with the newest open"
+- A3. `ui/test/agent-activity.test.ts` › "completed commands fold together, including the last one"
 - A4. `shared/test/activity-blocks.test.ts` › "a failed command stays out of the fold"
 - A5. `shared/test/activity-blocks.test.ts` › "a running command keeps a tail of twelve lines"
 - A6. `shared/test/activity-blocks.test.ts` › "thinking is hidden except when long or important"

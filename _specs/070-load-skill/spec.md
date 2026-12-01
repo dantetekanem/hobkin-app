@@ -12,7 +12,7 @@
 
 ## Outcome
 
-hobkin's agents load a skill with a `load_skill` tool, by its name, instead of reading its `SKILL.md` with the read tool. An agent's page shows the skills it loaded as one line in the row with tasks, helpers and teams: "3 loaded skills". Hovering it, or focusing it with the keyboard, lists their names.
+hobkin's agents load a skill with a `load_skill` tool, by its name, instead of reading its `SKILL.md` with the read tool. An agent's page shows the skills it loaded as one line in the row with tasks, helpers and teams: "Using 3 skills". Hovering it, or focusing it with the keyboard, lists their names.
 
 The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just reading), which will also display as "x loaded skills" like tasks do, and hovering will just list the name of all skills."
 
@@ -33,7 +33,7 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 ### On the page
 
 - The line sits in the same row as tasks, helpers and teams, at the left, as wide as its words, and does not glow: a load is over at once.
-- It shows only once a skill has been loaded. It says "1 loaded skill" or "3 loaded skills".
+- It shows only once a skill has been loaded. It says "Using 1 skill" or "Using 3 skills". Only the number changes color: pale yellow at one, orange at three, red at ten or more.
 - Hover or keyboard focus lists every loaded skill's name in the order they were loaded. Nothing opens on a click.
 - The calls it counts are not drawn again as rows in the transcript, as task calls are not.
 
@@ -47,7 +47,7 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 - A1. `load_skill` answers a known skill's instructions and folder, refuses an unknown name with the names it can load, and is offered to every Pi agent hobkin runs.
 - A2. The prompts that told agents to read a skill name `load_skill`.
 - A3. The window counts each skill once from `load_skill`, `SKILL.md` reads and Claude Code's `Skill`, in the order first loaded, and counts no failed load.
-- A4. The line says "1 loaded skill" or "N loaded skills", shows only once one is loaded, lists the names on hover and on focus, and moves nothing in its row when it appears or grows.
+- A4. The line says "Using 1 skill" or "Using N skills", shows only once one is loaded, lists the names on hover and on focus, and moves nothing in its row when it appears or grows.
 - A5. The counted calls are not drawn as transcript rows.
 
 ## Steps

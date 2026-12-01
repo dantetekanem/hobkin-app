@@ -1,6 +1,6 @@
 import { Files } from 'lucide-react'
 import { useState } from 'react'
-import { FoldRow, LineCounts } from '@/features/agent-activity/StepView.tsx'
+import { ACTIVITY_FRAME, FoldRow, LineCounts } from '@/features/agent-activity/StepView.tsx'
 import { familyOf, pathOf, stepsOf } from '../agent-activity/steps.ts'
 import { placesOf } from '../agent-activity/change-parts.ts'
 import type { TurnActivity } from './conversation.ts'
@@ -109,14 +109,14 @@ export function TaskFiles({ summary, current, request }: { summary: Summary; cur
     }
   }
   return (
-    <section aria-label="Task changes" className="my-2">
-      <div className="aa-glow -mx-2.5 flex flex-col gap-1.5 rounded-xl bg-[color-mix(in_oklab,var(--hb-code)_4%,transparent)] px-2.5 [--aa-glow:var(--hb-code)]">
-        <FoldRow icon={Files} open={open} onToggle={() => setOpen(!open)}>
+    <section aria-label="Task changes" className="mt-6 mb-2">
+      <div className={`${ACTIVITY_FRAME} flex flex-col gap-1.5`}>
+        <FoldRow inFrame icon={Files} open={open} onToggle={() => setOpen(!open)}>
           <span className="shrink-0 font-medium">{`${files.length} ${files.length === 1 ? 'file' : 'files'} changed`}</span>
           {measured.length ? <><LineCounts {...totals} />{incomplete && ' (partial)'}</> : null}
           <span className="min-w-0 truncate text-[12px] text-muted-foreground">· {project} · {branch}</span>
         </FoldRow>
-        <div hidden={!open} className="pb-2.5 pl-[22px]">
+        <div hidden={!open} className="pr-2.5 pb-2.5 pl-[32px]">
           {!measured.length && <p className="text-xs text-muted-foreground">{incomplete ? 'Line counts unavailable' : 'Binary files'}</p>}
           <ul className="max-h-72 overflow-auto font-mono text-xs">
             {files.map(({ path, status, from, lines }) => (

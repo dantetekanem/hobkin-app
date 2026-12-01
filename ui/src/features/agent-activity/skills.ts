@@ -72,6 +72,3 @@ export function sameSkills(left: readonly string[], right: readonly string[]): b
   if (left === right) return true
   return left.length === right.length && left.every((name, index) => name === right[index])
 }
-
-/** The line's words: "1 loaded skill", "3 loaded skills". */
-export const skillsCount = (count: number): string => (count === 1 ? '1 loaded skill' : `${count} loaded skills`)

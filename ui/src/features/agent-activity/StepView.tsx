@@ -1,5 +1,5 @@
 import { Braces, Check, ChevronRight, FilePenLine, FileText, FolderOpen, Globe, MessageSquareText, Search, SquareTerminal, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
-import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { FilePath } from '@/components/FilePath.tsx'
 import { GrowingMarkdown } from '@/features/chat/markdown.ts'
@@ -40,7 +40,7 @@ const DONE_LINES = 6
 type TimeOf = (id: string) => EntryTime | undefined
 
 /** How wide a row's own words stand in a list `width` pixels wide: less the row's inset and the times' column beside it. */
-export const rowTextWidth = (width: number) => Math.max(0, width - 106)
+export const rowTextWidth = (width: number) => Math.max(0, width - 92)
 
 /**
  * How tall a step not drawn yet is guessed to be in a windowed list `width` pixels wide (windowed-list.tsx): what it
@@ -79,10 +79,8 @@ export const StepItem = memo(
         data-step={step.kind}
         data-step-key={step.key}
         tabIndex={-1}
-        // Every step shares one inset, so text, rows and boxes start on one line. The step paints only inside itself
-        // (contain), and the inset leaves room for a glyph's edge and for a row's hover to bleed into.
         className={cn(
-          'w-full min-w-0 rounded-[18px] px-2.5 text-left outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+          'w-full min-w-0 rounded-[18px] text-left outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
           arrival,
         )}
       >
@@ -201,7 +199,7 @@ function Says({ text, ended }: { text: string; ended: boolean }) {
     return () => clearTimeout(timer)
   }, [said])
   return (
-    <div className="max-w-[92%] text-[15px] leading-relaxed break-words">
+    <div className={TRANSCRIPT_PROSE}>
       <GrowingMarkdown text={text} whole={ended || said.still} />
     </div>
   )
@@ -261,8 +259,15 @@ function Count({ value }: { value: number }) {
   return <span className="tabular-nums">{value}</span>
 }
 
-/** The row a group folds into. It opens to the list with Enter or a click. A schedule's wake on an agent's page is one too (`ScheduleWake.tsx`). */
-export function FoldRow({ icon: Icon, open, onToggle, children, failed = false }: { icon: LucideIcon; open: boolean; onToggle?: (press: MouseEvent<HTMLButtonElement>) => void; children: ReactNode; failed?: boolean }) {
+/** Optical inset from the card edge for live and saved replies. */
+export const TRANSCRIPT_PROSE = 'ml-[3px] max-w-[92%] text-[15px] leading-relaxed break-words'
+
+/** Codemode's inset ring and tint, shared by transcript cards. */
+export const ACTIVITY_FRAME = 'aa-card aa-glow rounded-xl bg-[color-mix(in_oklab,var(--hb-code)_4%,transparent)] [--aa-glow:var(--hb-code)]'
+const ROW = 'flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[13px]'
+
+/** The row a group folds into. A surrounding card can supply its frame. */
+export function FoldRow({ icon: Icon, open, onToggle, children, failed = false, inFrame = false }: { inFrame?: boolean; icon: LucideIcon; open: boolean; onToggle?: (press: MouseEvent<HTMLButtonElement>) => void; children: ReactNode; failed?: boolean }) {
   const content = (
     <>
       <Icon className={cn('size-3.5 shrink-0', failed ? 'text-bad-fg' : 'text-muted-foreground')} aria-hidden="true" />
@@ -270,8 +275,7 @@ export function FoldRow({ icon: Icon, open, onToggle, children, failed = false }
       {onToggle ? <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]', open && 'rotate-90')} aria-hidden="true" /> : null}
     </>
   )
-  // Its icon sits on the steps' line, and its hover reaches out into their inset.
-  const look = '-mx-2.5 flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[13px]'
+  const look = cn(ROW, !inFrame && ACTIVITY_FRAME)
   if (!onToggle) return <div className={look}>{content}</div>
   return (
     <button type="button" data-step-toggle aria-expanded={open} onClick={onToggle} className={cn(look, 'transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1')}>
@@ -294,22 +298,17 @@ function Opened({ children }: { children: ReactNode[] }) {
   )
 }
 
-/**
- * Commands in a row (021 A3, A4). The newest stays out of the fold, with any still running and any that failed. The
- * ones that passed before it fold into one row that opens to the list. When a new command starts, the one before it
- * goes into that row at once and the count goes up, and the new one arrives as a step does.
- */
+/** Each successful command joins the expandable count as soon as it finishes (021 A3, A4). */
 function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[]; timeOf: TimeOf }) {
   const { open, toggle } = useBlock('shell', id)
   const { folded, open: shown } = foldOf(commands)
   return (
     <div className="flex flex-col gap-1.5">
       {folded.length ? (
-        <>
-          {/* A column, so the row stretches across it as it did without its time. */}
+        <div className={cn(ACTIVITY_FRAME, 'flex flex-col')}>
           <div className="relative flex flex-col">
             <RowStamp at={folded[0]!.at} line="row" />
-            <FoldRow icon={SquareTerminal} open={open} onToggle={toggle}>
+            <FoldRow inFrame icon={SquareTerminal} open={open} onToggle={toggle}>
               <span className="shrink-0 font-medium">
                 <Count value={folded.length} /> {folded.length === 1 ? 'command' : 'commands'}
               </span>
@@ -317,7 +316,7 @@ function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[];
             </FoldRow>
           </div>
           {open ? <Opened>{folded.map((command) => <CommandCard key={command.id} command={command} time={timeOf(command.id)} />)}</Opened> : null}
-        </>
+        </div>
       ) : null}
       <div className="relative flex flex-col gap-1.5">
         <Arrivals>
@@ -433,32 +432,28 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
   return (
     <div
       ref={box}
-      className={cn(
-        'relative min-w-0 rounded-2xl bg-code-bg text-code-text',
-        // A hairline, so the card stands off a canvas of nearly its own color. A failed one's hairline is red all round.
-        command.state === 'failed' ? 'shadow-[inset_0_0_0_1px_var(--hb-bad)]' : 'shadow-[inset_0_0_0_1px_var(--hb-border)]',
-      )}
+      {...liveIf(command.state === 'running')}
+      className={cn(ACTIVITY_FRAME, 'min-w-0')}
     >
-      <RowStamp at={command.at} line="card" />
+      <RowStamp at={command.at} line="row" />
       <button
         type="button"
         data-step-toggle
         aria-expanded={shown}
         onClick={toggleShown}
-        className="flex w-full min-w-0 items-start gap-2 px-3.5 py-2 text-left"
+        className={cn(ROW, 'w-full items-start transition-colors hover:bg-tone-1')}
       >
-        <span className="font-mono text-[13px] leading-[1.7] opacity-50" aria-hidden="true">
-          $
+        <SquareTerminal className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <code className="min-w-0 flex-1 font-mono text-[13px] break-words whitespace-pre-wrap">{all || !more ? command.command : `${lines[0]} …`}</code>
+        <span className="shrink-0">
+          {command.lookup ? <span className="text-[11px] text-muted-foreground">{command.lookup} · exit {command.exitCode}</span> : <StateMark state={command.state} time={time} exitCode={command.exitCode} />}
         </span>
-        <code className="min-w-0 flex-1 font-mono text-[13px] leading-[1.7] break-words whitespace-pre-wrap">{all || !more ? command.command : `${lines[0]} …`}</code>
-        <span className="pt-[3px]">
-          <StateMark state={command.state} time={time} exitCode={command.exitCode} />
-        </span>
+        <ChevronRight aria-hidden="true" className={cn('mt-[3px] size-3.5 shrink-0 text-muted-foreground', shown && 'rotate-90')} />
       </button>
       {shown && whole.text !== null ? (
         // The whole output, read from the run's saved session, opens two hundred lines a press as a big read does.
         <div className="px-3.5 pb-2.5">
-          <CodeText text={whole.text} language={null} label={`Output of ${lines[0]}`} />
+          <CodeText unframed text={whole.text} language={null} label={`Output of ${lines[0]}`} />
         </div>
       ) : shown && (tail.lines.length || command.failure) ? (
         <div className="px-3.5 pb-2.5">
@@ -468,7 +463,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
               <pre className="font-mono text-[12px] leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap opacity-75">{tail.lines.join('\n')}</pre>
             </div>
           ) : null}
-          {command.failure ? <p className="mt-1 font-mono text-[12px] text-bad-fg">{command.failure}</p> : null}
+          {command.failure ? <p className={cn('mt-1 font-mono text-[12px]', command.lookup ? 'text-muted-foreground' : 'text-bad-fg')}>{command.failure}</p> : null}
           {tail.hidden || all || whole.length !== null ? (
             <p className="mt-1.5 flex items-center gap-1">
               {tail.hidden || all ? <MoreButton open={all} count={tail.lines.length + tail.hidden} onToggle={toggle} /> : null}
@@ -503,8 +498,8 @@ function ChangeBlock({ id, change }: { id: string; change: Change }) {
   const verb = change.whole !== null ? 'Wrote' : 'Edited'
   const shown = block.open && places.length > 0
   return (
-    <div ref={unfold.box} className="flex min-w-0 flex-col gap-1.5">
-      <FoldRow icon={FilePenLine} open={shown} onToggle={places.length ? block.toggle : undefined} failed={change.state === 'failed'}>
+    <div ref={unfold.box} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col gap-1.5')}>
+      <FoldRow inFrame icon={FilePenLine} open={shown} onToggle={places.length ? block.toggle : undefined} failed={change.state === 'failed'}>
         <span className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : verb}</span>
         <FilePath path={change.path} className="font-mono text-[12px]" />
         {additions || deletions ? <LineCounts added={additions} removed={deletions} /> : null}
@@ -599,10 +594,10 @@ function ReadText({ look, className }: { look: Look; className: string }) {
   return (
     <div className={className}>
       {whole.text !== null ? (
-        <CodeText text={whole.text} language={languageOf(look.what)} from={look.from} label={`What ${look.what} holds`} />
+        <CodeText unframed text={whole.text} language={languageOf(look.what)} from={look.from} label={`What ${look.what} holds`} />
       ) : (
         <>
-          <CodeText text={look.text} language={languageOf(look.what)} from={look.from} label={`What ${look.what} holds`} note={look.notice} />
+          <CodeText unframed text={look.text} language={languageOf(look.what)} from={look.from} label={`What ${look.what} holds`} note={look.notice} />
           <CutNote whole={whole} />
         </>
       )}
@@ -646,8 +641,8 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   const latest = looks.at(-1)!
   if (looks.length === 1) {
     return (
-      <div className="flex flex-col gap-1">
-        <FoldRow icon={LOOK_ICON[latest.kind]} open={open && Boolean(latest.text)} onToggle={latest.text ? toggle : undefined} failed={failed > 0}>
+      <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
+        <FoldRow inFrame icon={LOOK_ICON[latest.kind]} open={open && Boolean(latest.text)} onToggle={latest.text ? toggle : undefined} failed={failed > 0}>
           <LookLine look={latest} />
         </FoldRow>
         {open ? <ReadText look={latest} className="" /> : null}
@@ -655,8 +650,8 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
     )
   }
   return (
-    <div className="flex flex-col gap-1">
-      <FoldRow icon={LOOK_ICON[latest.kind]} open={open} onToggle={toggle}>
+    <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
+      <FoldRow inFrame icon={LOOK_ICON[latest.kind]} open={open} onToggle={toggle}>
         <span className="shrink-0 font-medium">{looksSummary(looks)}</span>
         {failed ? <span className="shrink-0 text-[12px] text-bad-fg">{failed === 1 ? '1 failed' : `${failed} failed`}</span> : null}
         {latest.state === 'running' ? <RunningLook look={latest} /> : null}
@@ -690,35 +685,32 @@ function RunningLook({ look }: { look: Look }) {
   )
 }
 
-/** A tool the canvas has no words of its own for: its name, what it was given, and its output on request. */
+/** A live tool card uses the partial output already in the feed, never a simulated progress log. */
 function OtherTool({ id, name, summary, state, output, failure }: { id: string; name: string; summary: string; state: CallState; output: string; failure?: string }) {
   const whole = useWhole(id)
+  const running = state === 'running'
   const block = useBlock('other', id)
   const opens = Boolean(output.trim()) && !failure
   const open = opens && block.open
   return (
-    <div className="flex flex-col gap-1">
-      <FoldRow icon={Wrench} open={open} onToggle={opens ? block.toggle : undefined} failed={state === 'failed'}>
-        <span className="shrink-0 font-medium">{state === 'running' ? 'Using' : 'Used'}</span>
-        <code className="shrink-0 font-mono text-[12px]">{name}</code>
-        {summary ? <span className="truncate text-[12px] text-muted-foreground">{summary}</span> : null}
+    <div {...liveIf(running)} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col')}>
+      <FoldRow inFrame icon={Wrench} open={open} onToggle={opens ? block.toggle : undefined} failed={state === 'failed'}>
+        <code className="shrink-0 font-mono text-[13px] font-semibold text-[var(--hb-code)]">{name}</code>
+        {summary ? <code className="truncate text-[12px]" title={summary}>{summary}</code> : null}
         <span className="ml-auto">
           <StateMark state={state} />
         </span>
       </FoldRow>
       {failure ? <p className="pl-[22px] text-[12px] break-words whitespace-pre-wrap text-bad-fg">{failure}</p> : null}
       {open ? (
-        <>
-          <CodeText text={whole.text ?? output} language={null} label={`Output of ${name}`} />
+        <div className="pb-2">
+          <CodeText unframed text={whole.text ?? output} most={8} language={null} label={`Output of ${name}`} />
           <CutNote whole={whole} />
-        </>
+        </div>
       ) : null}
     </div>
   )
 }
-
-/** A codemode block's own color: its frame's ring, its glow while it runs, and its faint ground. */
-const CODEMODE_COLOR = { '--aa-glow': 'var(--hb-code)' } as CSSProperties
 
 /**
  * A codemode script, in a frame of its own color that glows while it runs: one row with how it stands and how many tool
@@ -727,16 +719,16 @@ const CODEMODE_COLOR = { '--aa-glow': 'var(--hb-code)' } as CSSProperties
  * while it is closed.
  */
 function CodemodeStep({ step, timeOf }: { step: Extract<Step, { kind: 'codemode' }>; timeOf: TimeOf }) {
-  const { open, toggle } = useBlock('other', step.key)
   const { entries, state, calls } = step
+  const { open, toggle } = useBlock('other', step.key)
   const entry = entries[0]!
   const { words, warning } = useMemo(() => {
     const model = codemodeOf(entries[0]!, state === 'stopped', entries.slice(1))
     return { words: codemodeWords(model), warning: codemodeWarning(model) }
   }, [entries, state])
   return (
-    <div {...liveIf(state === 'running')} style={CODEMODE_COLOR} className="aa-glow -mx-2.5 flex flex-col gap-1.5 rounded-xl bg-[color-mix(in_oklab,var(--hb-code)_4%,transparent)] px-2.5">
-      <FoldRow icon={Braces} open={open} onToggle={toggle} failed={state === 'failed'}>
+    <div {...liveIf(state === 'running')} className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1.5')}>
+      <FoldRow inFrame icon={Braces} open={open} onToggle={toggle} failed={state === 'failed'}>
         <span className="shrink-0 font-medium">{state === 'running' ? 'Running' : 'Ran'}</span>
         <code className="shrink-0 font-mono text-[12px]">codemode</code>
         <CodemodeLine words={words} />
@@ -745,9 +737,9 @@ function CodemodeStep({ step, timeOf }: { step: Extract<Step, { kind: 'codemode'
         </span>
       </FoldRow>
       {open ? (
-        <div className="flex flex-col gap-2 pb-2.5">
+        <div className="flex flex-col gap-2 pr-2.5 pb-2.5">
           {calls.length ? <ScriptCalls calls={calls} timeOf={timeOf} /> : null}
-          <CodemodeCall entry={entry} ended={state === 'stopped'} calls={entries.slice(1)} />
+          <CodemodeCall unframed entry={entry} ended={state === 'stopped'} calls={entries.slice(1)} />
         </div>
       ) : null}
     </div>

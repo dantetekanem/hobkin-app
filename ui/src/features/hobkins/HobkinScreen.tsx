@@ -23,7 +23,7 @@ import { useScheduleRuns } from '@/features/schedules/use-schedule-runs.ts'
 import { earlierRow, NEWEST_STEPS, useNewest, withEarlier } from '@/features/agent-activity/newest.ts'
 import { mayHaveOlder, useOlderSteps } from '@/features/agent-activity/older-steps.ts'
 import { useReadingPlace } from '@/features/agent-activity/reading-place.ts'
-import { bubbleHeight, EarlierSteps, rowTextWidth, StepItem, StepJob, stepHeight } from '@/features/agent-activity/StepView.tsx'
+import { bubbleHeight, EarlierSteps, rowTextWidth, StepItem, StepJob, stepHeight, TRANSCRIPT_PROSE } from '@/features/agent-activity/StepView.tsx'
 import { useAgentActivity, useStepsMood, type AgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
 import type { FollowStart } from '@/features/agent-activity/follow.ts'
 import { useFollow } from '@/features/agent-activity/use-follow.ts'
@@ -34,7 +34,7 @@ import { AttachmentTray, SentImages } from '@/features/chat/AttachmentTray.tsx'
 import type { Attachment } from '@/features/chat/draft.ts'
 import { MessageText } from '@/features/chat/markdown.ts'
 import { Pulse } from '@/features/pulse/Pulse.tsx'
-import { useModelChoices } from '@/features/tiers/models.ts'
+import { useAgent } from '@/app/running-agents.ts'
 import { focusNewestStep, upToAgents, walkSteps } from '@/features/work/agent-keys.ts'
 import { RunPart, RunTalk } from '@/features/work/RunPage.tsx'
 import { StopAsk, useStopResult } from '@/features/work/StopAsk.tsx'
@@ -66,12 +66,11 @@ import {
 } from './conversation.ts'
 import { AgentPromptEditor } from '@/features/chat/PromptEditor.tsx'
 import { SubagentActivity } from '@/features/teams/SubagentActivity.tsx'
-import { openNavigator, useHasSubagents } from '@/features/teams/use-activity.ts'
+import { openNavigator } from '@/features/teams/use-activity.ts'
 import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/chat/TalkControls.tsx'
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
-import { hobkinLine } from './rules.ts'
 import { TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
@@ -389,9 +388,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** What End says it does to a durable hobkin, after the question. */
 const HOBKIN_END = 'Its turn stops and it leaves the list. Its conversation stays on disk.'
 
-/** The hobkin's header: its face, its name, renamed in place, its folder, what it runs on and whether it works. */
+/** The hobkin's header: its face, its name, renamed in place, and what it runs on. */
 function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean }) {
-  const models = useModelChoices()
+  const agent = useAgent(hobkinAgentId(id))
   const onClaudeCode = useOnClaudeCode(id, hobkin)
   const warning = useNewHobkin((store) => store.started?.id === id ? store.started.warning : null)
   const status = useStopResult(hobkin?.run ?? null) ?? warning
@@ -402,7 +401,6 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
     }
     return { max: HOBKIN_TITLE_MAX, send }
   }, [id])
-  const line = hobkin ? hobkinLine(hobkin, models) : null
   // How full its context is: its turn's while one runs, else its last turn's (083-context-meter).
   const live = useHost((state) => (hobkin?.run ? contextsOf(state.snapshot)[hobkin.run] : undefined))
   const context = currentContext(live, hobkin?.context)
@@ -420,8 +418,7 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       }
       title={title}
       rename={hobkin ? rename : undefined}
-      line={line}
-      lineTitle={hobkin?.cwd}
+      agent={agent}
       end={hobkin ? { ready: true, why: HOBKIN_END } : null}
       status={status}
       context={context}
@@ -711,17 +708,16 @@ const STEP = 'rounded-[18px] outline-none [contain:content] focus-visible:[box-s
 function Said({ text, images, at, delivery, from = null }: { text: string; images?: readonly Attachment[]; at: number | null; delivery: Delivery | null; from?: string | null }) {
   const arrival = useArrival()
   return (
-    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 px-2.5 outline-none [contain:content]', arrival)}>
+    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none [contain:content]', arrival)}>
       <Stamped at={at} line={from ? 'from' : 'bubble'}>
         <div
           className={cn(
-            'w-fit max-w-[72%] rounded-2xl px-3.5 py-2 text-left text-[15px] leading-relaxed break-words group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+            'relative w-fit max-w-[72%] rounded-2xl px-3.5 py-2 has-[[data-delivery-check]]:pr-7 text-left text-[15px] leading-relaxed break-words group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
             from ? 'rounded-bl-md border border-border' : 'ml-auto rounded-br-md bg-secondary',
           )}
         >
           {from ? <p className="mb-1 text-[11px] leading-normal text-muted-foreground">From {from}</p> : null}
           {images ? <SentImages attachments={images} /> : null}
-          {/* Its own box, so the last paragraph keeps no space under it above the mark. */}
           <div>
             <MessageText text={text} role="user" />
           </div>
@@ -755,10 +751,10 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
   const why = whyOf(turn)
   const wentWrong = turn.status === 'failed' || turn.status === 'interrupted'
   return (
-    <li data-step="says" tabIndex={-1} className={cn('w-full min-w-0 px-2.5 text-left', STEP, arrival)}>
+    <li data-step="says" tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP, arrival)}>
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {turn.reply ? (
-          <div className="max-w-[92%] text-[15px] leading-relaxed break-words">
+          <div className={TRANSCRIPT_PROSE}>
             <MessageText text={summary?.text ?? turn.reply} role="assistant" />
           </div>
         ) : null}
@@ -776,7 +772,7 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
  */
 function WorkingLine({ run }: { run: string | null }) {
   return (
-    <p role="status" className="flex min-w-0 items-center gap-2 pb-1.5 pl-4 text-[13px] text-muted-foreground">
+    <p role="status" className="mb-[6px] flex min-w-0 items-center gap-2 pb-1.5 text-[13px] text-muted-foreground">
       <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
       <Pulse run={run} fallback="Thinking" className="min-w-0 truncate" />
     </p>
@@ -805,7 +801,6 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   // Images pasted or dropped on the box go with the words, as in the main input.
   const agent = hobkinAgentId(id)
   const images = useAgentImageInput(agent, true)
-  const withAgents = useHasSubagents(agent)
   const [draft, setDraft] = useAgentDraft(agent)
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
@@ -976,7 +971,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
             aria-label={label}
             // In the split the page is the chat's width, where a hobkin's long name would wrap the placeholder out of sight.
             className={cn(
-              'field-sizing-content max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent py-1.5 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
+              'field-sizing-content max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent pt-[9px] pb-[3px] text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
               split && 'placeholder:truncate',
             )}
           />
@@ -993,29 +988,25 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
       </form>
       {/* Its agents and what each is doing, under the box as pi-extended-teams draws them (SubagentActivity, 046). */}
       <SubagentActivity agentId={agent} owner={id} hue={hueOf(id)} name={name} />
-      {/* Always there, so the box does not move when words come and go, except under the agents' rows: an empty line
-          there was only a gap at the page's foot (the user, 2026-11-27). Its schedules are a line under its header (056). */}
-      <div className={cn('relative flex items-start gap-3 px-3', !withAgents && 'mt-1 min-h-6')}>
-        <div className="min-w-0 flex-1 text-[11px] leading-4 [&:not(:empty)]:py-1">
-          {problem || images.problem ? (
-            <p role="alert" className="text-bad-fg">
-              {problem ?? images.problem}
-            </p>
-          ) : controls.stopArmed ? (
-            <p role="status" className="text-muted-foreground">
-              <Kbd>esc</Kbd> again to stop, or <Kbd>⌃C</Kbd>
-            </p>
-          ) : said ? (
-            <p role="status" className="text-muted-foreground">
-              {said}
-            </p>
-          ) : controls.stopped && connected ? (
-            // The turn the user stopped is the last thing above the box, so it goes on from here.
-            <ContinueButton className="-my-1" onContinue={() => void send(CONTINUE_WORDS)} />
-          ) : connected ? null : (
-            <p className="text-muted-foreground">hobkin is not connected, so nothing can be sent.</p>
-          )}
-        </div>
+      <div className="px-3 py-1 text-[11px] leading-4 empty:hidden">
+        {problem || images.problem ? (
+          <p role="alert" className="text-bad-fg">
+            {problem ?? images.problem}
+          </p>
+        ) : controls.stopArmed ? (
+          <p role="status" className="text-muted-foreground">
+            <Kbd>esc</Kbd> again to stop, or <Kbd>⌃C</Kbd>
+          </p>
+        ) : said ? (
+          <p role="status" className="text-muted-foreground">
+            {said}
+          </p>
+        ) : controls.stopped && connected ? (
+          // The turn the user stopped is the last thing above the box, so it goes on from here.
+          <ContinueButton className="-my-1" onContinue={() => void send(CONTINUE_WORDS)} />
+        ) : connected ? null : (
+          <p className="text-muted-foreground">hobkin is not connected, so nothing can be sent.</p>
+        )}
       </div>
       {/* Control+Option+P here opens the full prompt on this box's message, sent as the box sends it. */}
       <AgentPromptEditor

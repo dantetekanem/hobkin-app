@@ -15,6 +15,23 @@ const tool = (id: string, name: string, args: object, state: ActivityEntry['stat
 const bash = (id: string, command: string, state: ActivityEntry['state'] = 'completed', output = '') => tool(id, 'bash', { command }, state, output)
 const edit = (id: string, path: string, oldText: string, newText: string, state: ActivityEntry['state'] = 'completed') =>
   tool(id, 'edit', { path, edits: [{ oldText, newText }] }, state, state === 'failed' ? `Could not find the exact text in ${path}.` : `Successfully replaced 1 block(s) in ${path}.`)
+test('ordinary search misses are quiet; a broken lookup or failed test remains a failure', () => {
+  const cases = [
+    ["rg 'x|y' src", 1, '', 'No matches'],
+    ["cd ~/repo && git show --stat abcd && rg 'x' src | head -10 && rg 'y' pkg && git diff --stat", 1, 'commit abcd\nsrc:1:x', 'Lookup stopped'],
+    ['rg missing bad-path', 2, 'rg: No such file or directory', undefined],
+    ['cd /missing && rg x', 1, 'bash: cd: /missing: No such file or directory', undefined],
+    ['rg x && node --test', 1, 'FAIL', undefined],
+    ['cd ~/repo && node --test ui/test/review-foot.test.ts', 1, '', undefined],
+  ] as const
+  for (const [line, code, output, expected] of cases) {
+    const entry = bash('s', line, 'failed', `${output}\n\nCommand exited with code ${code}`)
+    const [step] = stepsOf([entry])
+    assert.equal(step?.kind === 'shell' && step.commands[0]?.lookup, expected, line)
+    assert.equal(doingNow([entry])?.failed === true, !expected, line)
+  }
+})
+
 const kinds = (steps: readonly Step[]) => steps.map((step) => step.kind)
 
 test('the agent\'s own words are steps of their own, and a text not begun yet is not', () => {
@@ -73,15 +90,15 @@ test('Pi\'s older edit shapes are read too', () => {
   assert.deepEqual(text.change.hunks, [{ oldText: 'two', newText: 'three' }])
 })
 
-test('commands in a row fold into one group with the newest open', () => {
+test('completed commands fold together, including the last one', () => {
   const five = ['pnpm install', 'pnpm lint', 'pnpm typecheck', 'pnpm build', 'pnpm test'].map((command, index) => bash(`${index}`, command))
   const [group] = stepsOf(five)
   assert.ok(group?.kind === 'shell')
   const { folded, open } = foldOf(group.commands)
-  assert.deepEqual(folded.map((command) => command.command), ['pnpm install', 'pnpm lint', 'pnpm typecheck', 'pnpm build'])
-  assert.deepEqual(open.map((command) => command.command), ['pnpm test'])
+  assert.deepEqual(folded, group.commands)
+  assert.deepEqual(open, [])
 
-  // A sixth starts: the fifth joins the fold, and the sixth is open.
+  // A sixth starts: the five that passed stay grouped while the sixth is running.
   const [six] = stepsOf([...five, bash('5', 'pnpm test auth', 'running')])
   assert.ok(six?.kind === 'shell')
   assert.equal(six.key, group.key, 'the group stays the same block')
@@ -118,8 +135,8 @@ test('a failed command stays out of the fold, with its exit code and its last li
   ])
   assert.ok(group?.kind === 'shell')
   const { folded, open } = foldOf(group.commands)
-  assert.deepEqual(folded.map((command) => command.command), ['pnpm install', 'pnpm lint'], 'the fold counts only the ones that passed')
-  assert.deepEqual(open.map((command) => command.command), ['pnpm test', 'pnpm build'])
+  assert.deepEqual(folded.map((command) => command.command), ['pnpm install', 'pnpm lint', 'pnpm build'], 'the fold counts only the ones that passed')
+  assert.deepEqual(open.map((command) => command.command), ['pnpm test'])
   const failed = open[0]!
   assert.equal(failed.exitCode, 1)
   assert.equal(failed.failure, 'Command exited with code 1')

@@ -1,19 +1,54 @@
 import { Gauge } from 'lucide-react'
-import { contextCard, contextMeter, type AgentContext, type ContextTone } from '#shared/protocol/context.ts'
+import { useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
+import { compactionLimit, contextFill, contextMeter, formatTokens, type AgentContext, type ContextTone } from '#shared/protocol/context.ts'
 import { cn } from '@/lib/utils.ts'
 
 const TONE: Record<ContextTone, string> = { plain: 'text-muted-foreground', warn: 'text-warn-fg', bad: 'text-bad-fg' }
+const FILL: Record<ContextTone, string> = { plain: 'bg-primary', warn: 'bg-warn-fg', bad: 'bg-bad-fg' }
+const TRAIL = 'absolute inset-0 origin-left motion-safe:transition-transform motion-safe:delay-100 motion-safe:duration-200 motion-safe:ease-out'
 
-/**
- * How full the agent's context is, beside End (`083-context-meter`), as Pi's footer writes it: `45.2%/272k (auto)`, a
- * warning past 70% and trouble past 90%. Its card, on hover or focus, says what the context holds and how the agent's
- * engine compacts it by itself. Nothing without a reading.
- */
+/** Keep the last position while the count is unknown, so the next reading moves from the real high-water mark. */
+function UsageBar({ fill, tone, limit }: { fill: number | null; tone: ContextTone; limit: number | null }) {
+  const [last, setLast] = useState(fill)
+  if (fill !== null && fill !== last) setLast(fill)
+  const position = fill ?? last ?? 0
+  const transform = `scaleX(${position})`
+  return (
+    <span aria-hidden="true" className="relative block h-2 w-full rounded-full bg-border">
+      <span className={cn('absolute inset-0 overflow-hidden rounded-full', fill === null && 'invisible')}>
+        {/* The delayed edge shows space just freed. On a gain, the bright leading strip settles into the meter color. */}
+        <span className={cn(TRAIL, 'bg-ok-fg/60')} style={{ transform }} />
+        <span className="absolute inset-0 bg-foreground/75" style={{ clipPath: `inset(0 ${(1 - position) * 100}% 0 0)` }}>
+          <span className={cn(TRAIL, FILL[tone])} style={{ transform }} />
+        </span>
+      </span>
+      <span className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%_-_1px),var(--popover)_calc(10%_-_1px)_10%)]" />
+      {fill !== null && fill > 0 && (
+        <span
+          className="pointer-events-none absolute inset-y-px w-0.5 -translate-x-full rounded-full bg-white shadow-[0_0_2px_white,0_0_5px_var(--primary)]"
+          style={{ left: `${fill * 100}%` }}
+        >
+          <i className="context-spark -rotate-[32deg]" />
+          <i className="context-spark rotate-[28deg] [--flight:720ms]" />
+          <i className="context-spark -rotate-[124deg] [--flight:890ms]" />
+        </span>
+      )}
+      {limit !== null && (
+        <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded-full bg-orange-500 ring-1 ring-popover" style={{ left: `${limit * 100}%` }} />
+      )}
+    </span>
+  )
+}
+
 export function ContextMeter({ context }: { context: AgentContext | null }) {
   const meter = contextMeter(context)
   if (!context || !meter) return null
-  const card = contextCard(context)
+  const fill = contextFill(context)
+  const limit = compactionLimit(context)
+  const reading = fill !== null && context.tokens !== null && context.window !== null
+    ? `${formatTokens(context.tokens)} / ${formatTokens(context.window)} tokens`
+    : context.compacting ? 'Compacting…' : 'Context usage not yet available'
   return (
     <Tooltip>
       <TooltipTrigger
@@ -27,15 +62,16 @@ export function ContextMeter({ context }: { context: AgentContext | null }) {
             )}
           />
         }
-        aria-label={`Context ${meter.text}. ${card.held} ${card.how}`}
+        aria-label={`Context ${meter.text}`}
       >
         <Gauge aria-hidden="true" className="size-3.5" />
         {meter.text}
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="end" sideOffset={6} className="max-w-xs text-left leading-snug whitespace-normal">
-        <span className="flex flex-col gap-1.5">
-          <span>{card.held}</span>
-          <span className="opacity-80">{card.how}</span>
+      <TooltipContent side="bottom" align="end" sideOffset={6}>
+        <span className="flex w-48 flex-col gap-1.5 py-0.5 tabular-nums">
+          <span>{reading}</span>
+          <UsageBar fill={fill} tone={meter.tone} limit={limit} />
+          {limit !== null && <span className="sr-only">Auto-compaction threshold: {context.compactAt?.toLocaleString()} tokens.</span>}
         </span>
       </TooltipContent>
     </Tooltip>

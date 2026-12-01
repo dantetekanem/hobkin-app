@@ -27,6 +27,8 @@ export interface Command {
   /** Pi's closing status line for a command that failed: "Command exited with code 1", "Command timed out after 30 seconds". */
   failure?: string
   exitCode?: number
+  /** Neutral display for a search miss; the actual shell status is kept. */
+  lookup?: 'No matches' | 'Lookup stopped'
   /** When hobkin saw the call made (`ActivityEntry.at`). */
   at?: number
 }
@@ -199,6 +201,24 @@ function failureOf(entry: ActivityEntry): string | undefined {
 // How Pi's shell tools close what a failed command printed (`dist/core/tools/bash.js`).
 const STATUS = /(?:^|\n\n)(Command (?:exited with code (\d+)|timed out after [\d.]+ seconds|aborted|terminated without an exit code))\s*$/
 
+/** An exit of 1 means no match for rg/grep. A lookup chain has only one exit code, not one per command. */
+function lookupExit(command: string, output: string): Command['lookup'] {
+  if (/[\r\n]/.test(command) || /^(?:.*\b(?:error|fatal):|(?:.*\b(?:bash|sh|zsh|cd|git|rg|grep|head)): )/im.test(output)) return
+  // Remove literal arguments before checking shell operators. Anything outside these simple lookups stays a failure.
+  const plain = command.replace(/'[^']*'|"[^"$`\\]*"/g, 'ARG')
+  const parts = plain.split(/&&|\|/).map((part) => part.trim())
+  if (!parts.every((part) => /^[\w./~:= @+-]+$/.test(part))) return
+  const search = /^(?:rg|grep)\s/
+  if (!parts.some((part) => search.test(part))) return
+  const lookupPart = (part: string) =>
+    search.test(part) ||
+    /^cd [\w./~-]+$/.test(part) ||
+    /^head -(?:n )?\d+$/.test(part) ||
+    (/^git (?:show|diff)\b.* --stat\b/.test(part) && !/ --(?:exit-code|quiet)\b/.test(part))
+  if (!parts.every(lookupPart)) return
+  return parts.length === 1 ? 'No matches' : 'Lookup stopped'
+}
+
 export function commandOf(entry: ActivityEntry, ended: boolean): Command {
   const args = argsOf(entry)
   const state = stateOf(entry, ended)
@@ -213,7 +233,9 @@ export function commandOf(entry: ActivityEntry, ended: boolean): Command {
   }
   // Pi's words for a command that printed nothing.
   if (output.trim() === '(no output)') output = ''
-  return { id: entry.id, command: firstText(args, 'command', 'cmd', 'script', 'value') ?? '', state, output, ...(failure ? { failure } : {}), ...(exitCode === undefined ? {} : { exitCode }), ...timed(entry) }
+  const command = firstText(args, 'command', 'cmd', 'script', 'value') ?? ''
+  const lookup = exitCode === 1 ? lookupExit(command, output) : undefined
+  return { id: entry.id, command, state, output, ...(lookup ? { lookup } : {}), ...(failure ? { failure } : {}), ...(exitCode === undefined ? {} : { exitCode }), ...timed(entry) }
 }
 
 /** The places an edit call changes, in every shape Pi's edit tool takes: `edits`, as a list, one object or JSON text, and the older `oldText` and `newText`. */
@@ -308,9 +330,15 @@ function readText(output: string): { text: string; notice?: string } {
   return notice ? { text: output.slice(0, notice.index), notice: notice[1]! } : { text: output }
 }
 
-/** The first thing a tool was given, for a tool the canvas has no words of its own for. */
+/** The subject of a tool call, falling back to its first text argument. */
 export function summaryOf(entry: ActivityEntry, cwd?: string): string {
   const args = argsOf(entry)
+  if (entry.name === 'sparsity_collect' && typeof args.target === 'string') {
+    return [shortPath(args.target, cwd),
+      typeof args.max_depth === 'number' && `depth ${args.max_depth}`,
+      typeof args.vicinity_check === 'number' && `vicinity ${args.vicinity_check}`,
+    ].filter(Boolean).join(' · ')
+  }
   const first = Object.values(args).find((value) => typeof value === 'string' && value.trim()) as string | undefined
   const line = first ? shortPath(firstLine(first), cwd) : ''
   return line.length > 80 ? `${line.slice(0, 79)}…` : line
@@ -606,12 +634,12 @@ export function sameStep(left: Step, right: Step): boolean {
 }
 
 /**
- * Which commands of a group stay open: the newest, any that is still running, failed or stopped, and every
+ * Which commands of a group stay open: any that is still running, failed or stopped, and every
  * `hobkin proof check`, which draws as the run it started (050-tla-proofs). The rest fold into one row.
  */
 export function foldOf(commands: readonly Command[]): { folded: Command[]; open: Command[] } {
-  const isOpen = (command: Command, index: number) => index === commands.length - 1 || command.state !== 'done' || proofCheckOf(command.command) !== null
-  return { folded: commands.filter((command, index) => !isOpen(command, index)), open: commands.filter(isOpen) }
+  const isOpen = (command: Command) => command.state !== 'done' || proofCheckOf(command.command) !== null
+  return { folded: commands.filter((command) => !isOpen(command)), open: commands.filter(isOpen) }
 }
 
 /** The last lines of a text, and how many lines are above them. */
@@ -701,7 +729,9 @@ export function doingNow(entries: readonly ActivityEntry[], options: ReadOptions
   const lead = writes ? (state === 'running' ? 'Writing' : 'Wrote') : state === 'running' ? running : done
 
   if (state === 'failed') {
-    const exitCode = family === 'shell' ? commandOf(entry, false).exitCode : undefined
+    const command = family === 'shell' ? commandOf(entry, false) : undefined
+    if (command?.lookup) return { lead: command.lookup, subject, ...drawn, note: 'exit code 1' }
+    const exitCode = command?.exitCode
     return { lead: writes ? 'Could not write' : failed, subject, ...drawn, failed: true, ...(exitCode === undefined ? {} : { note: `exit code ${exitCode}` }) }
   }
   if (state === 'stopped') return { lead: 'Stopped', subject, ...drawn }

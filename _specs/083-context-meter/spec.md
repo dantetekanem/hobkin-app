@@ -12,7 +12,7 @@
 
 ## Outcome
 
-A durable hobkin's page and the page of an agent hobkin started show how full the agent's context is, beside End, the way Pi's footer does: `45.2%/272k (auto)`. It grows as the agent works, warns as the window fills, says when the agent compacts, and a card on it tells how that agent's engine compacts by itself.
+A durable hobkin's page and the page of an agent hobkin started show how full the agent's context is, beside End, the way Pi's footer does: `45.2%/272k`. It grows as the agent works, warns as the window fills, says when the agent compacts, and its original gauge and reading open a usage bar on hover or keyboard focus.
 
 ## Decisions
 
@@ -22,15 +22,12 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 
 ### What the meter says
 
-- It mirrors Pi's footer (`FooterComponent` in pi-coding-agent 1.6.0): the share of the model's window the context holds, to one decimal, then `/`, the window in Pi's token format (`formatTokens`: `812`, `1.2k`, `272k`, `1.0M`), then ` (auto)` while the engine compacts by itself. `45.2%/272k (auto)`.
-- After a compaction the share is unknown until the next reply, and it reads `?/272k (auto)`, as Pi's does.
+- It mirrors Pi's footer (`FooterComponent` in pi-coding-agent 1.6.0): the share of the model's window the context holds, then `/` and the window size. Percentages and compact token counts show at most one decimal, never a trailing `.0` (`812`, `1.2k`, `272k`, `1M`). The hover uses the same units: `643.7k / 1M tokens`. `45.2%/272k`. An orange line inside the hover bar marks the automatic compaction threshold if the engine reports it and auto-compaction is enabled.
+- After a compaction the share is unknown until the next reply, and it reads `?/272k`, as Pi's does.
 - While the agent compacts it reads `Compacting…`.
-- Without a window yet (Claude Code gives its window when a turn ends), it reads the tokens alone: `123k (auto)`. A durable hobkin's turn shows its last turn's window until then, when both are the same engine's.
+- Without a window yet (Claude Code gives its window when a turn ends), it reads the tokens alone: `123k`. A durable hobkin's turn shows its last turn's window until then, when both are the same engine's.
 - Its tone is Pi's: plain up to 70%, a warning above 70% and trouble above 90%.
-- Its card, on hover or focus, says how many tokens the context holds of the window, and how auto compaction works for that agent's engine:
-  - Pi compacts once the context holds more than its window less its reserve (`compaction.reserveTokens`, 16,384 by default), between model calls: the model summarizes the older conversation and the newest `keepRecentTokens` (20,000 by default) stay as they are. A reply the model refuses as too long compacts it too, and the turn tries once more.
-  - Claude Code compacts by itself as its window fills: it summarizes the conversation so far and carries on from the summary.
-  - With auto compaction off, the card says so and where it is turned on.
+- The bar fills as tokens are used and falls when compaction frees space. A trailing edge shows the change; reduced motion shows the reading immediately. The header keeps its gauge and text; its hover or focus card shows the usage bar instead of the explanation.
 
 ### Where it comes from
 
@@ -55,8 +52,8 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - A1. A Pi run's reading is Pi's own `contextUsage`: at its turn's start, after each reply and after each compaction, with `compacting` while one runs, `auto` from Pi's state, and `compactAt` and `keepRecent` from Pi's compaction settings. Its result keeps the last reading. A stats answer for another session, or none, changes nothing and fails nothing.
 - A2. A Claude Code run's reading has the latest reply's tokens, the window from the turn's result for its model, `compacting` from a `compacting` status until the compaction boundary, unknown tokens after the boundary until the next reply, and `auto` from Claude Code's setting. Its result keeps the last reading.
 - A3. While a run works, the snapshot carries its reading under `contexts`, by run id, and none once it no longer runs. A finished or waiting run's row carries its last reading as `context`, and a durable hobkin's summary carries its last turn's.
-- A4. A reading reads as Pi's footer: `45.2%/272k (auto)`, `?/272k (auto)` after a compaction, `Compacting…`, `123k (auto)` with no window, plain to 70%, a warning above 70% and trouble above 90%. Its card says the tokens held of the window and how its engine compacts by itself, or that it does not.
-- A5. A durable hobkin's page and a run's page show the meter left of End, and its card on hover or focus. With no reading the header is as it was.
+- A4. A reading reads as Pi's footer: `45.2%/272k`, `?/272k` after a compaction, `Compacting…`, `123k` with no window, plain to 70%, a warning above 70% and trouble above 90%. The bar shows the fraction used, capped at full. An unknown count does not show a measured fill.
+- A5. A durable hobkin's page and a run's page show the meter left of End, and its bar only inside the hover or focus card. With no reading the header is as it was.
 
 ## Proof
 
@@ -72,4 +69,4 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - [x] S2 (A1). Pi's reading in the runtime and the Pi harness. Each turn now asks Pi for its stats at its start and after each reply, so the kept-process tests count reads in a row as one.
 - [x] S3 (A2). Claude Code's reading in its stream and harness.
 - [x] S4 (A3). The runtime keeps and publishes readings, and runs and durable hobkins keep their last.
-- [ ] S5 (A5). The meter and its card in the page header. Built and seen as a still render; the live window shows it once hobkin restarts and loads the new runtime.
+- [ ] S5 (A5). Check the usage bar and its hover and focus treatment in the live page header.

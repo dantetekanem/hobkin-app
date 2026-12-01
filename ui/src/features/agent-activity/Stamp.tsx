@@ -34,12 +34,7 @@ export function Stamped({ at, line, className, children }: { at?: number | strin
   return (
     <div className={cn('aa-stamped', className)} data-aa-line={line}>
       <span className="aa-stamp text-muted-foreground">
-        {/* Every shape the time can take, unseen, so the column is as wide on every row. */}
-        {STAMP_SHAPES.map((shape) => (
-          <span key={shape} className="invisible" aria-hidden="true">
-            {shape}
-          </span>
-        ))}
+        <StampWidth />
         {stamp ? <StampTime stamp={stamp} /> : null}
       </span>
       <div className="min-w-0">{children}</div>
@@ -57,9 +52,15 @@ export function RowStamp({ at, line }: { at?: number; line: StampLine }) {
   if (!useContext(Shown) || !stamp) return null
   return (
     <span className="aa-row-stamp text-muted-foreground" data-aa-line={line}>
+      <StampWidth />
       <StampTime stamp={stamp} />
     </span>
   )
+}
+
+/** Give absolute row stamps the same left edge as the grid's timestamp column. */
+function StampWidth() {
+  return STAMP_SHAPES.map((shape) => <span key={shape} className="invisible" aria-hidden="true">{shape}</span>)
 }
 
 function StampTime({ stamp }: { stamp: Stamp }) {

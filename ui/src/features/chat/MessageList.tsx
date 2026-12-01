@@ -81,7 +81,7 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
         // What scrolls up under the header fades over the padding at the top, so no line is cut flat.
         className="scroll-quiet h-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 [mask-image:linear-gradient(to_bottom,transparent,black_16px)]"
       >
-        <ol ref={scroll.content} className="mx-auto flex max-w-[640px] flex-col gap-5 pb-2">
+        <ol ref={scroll.content} className="mx-auto flex max-w-[640px] flex-col gap-5 pb-2 pl-[6px]">
           {label ? (
             <li className="flex justify-center">
               <span className="eyebrow rounded-full bg-surface-2 px-2.5 py-1">{label}</span>

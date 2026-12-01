@@ -75,8 +75,8 @@ test("the page's eyebrow and title come from work mode", () => {
 test("an agent's proof check never folds away with the commands that passed before it", () => {
   const ran = (id: string, command: string): Command => ({ id, command, state: 'done', output: '' })
   const { folded, open } = foldOf([ran('a', 'pnpm test'), ran('b', 'hobkin proof check _specs/tla/WorkItem.tla'), ran('c', 'git status'), ran('d', 'git diff')])
-  assert.deepEqual(folded.map(({ id }) => id), ['a', 'c'])
-  assert.deepEqual(open.map(({ id }) => id), ['b', 'd'])
+  assert.deepEqual(folded.map(({ id }) => id), ['a', 'c', 'd'])
+  assert.deepEqual(open.map(({ id }) => id), ['b'])
 })
 
 const holds: ModelFact = { spec: '_specs/tla/WorkItem.tla', state: 'holds', run: 'run-main', line: 'TLC: 4 of 4 hold in 48,211 states · at 3f1a9c2' }

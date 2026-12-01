@@ -1,9 +1,8 @@
 import type { CommandArgs } from '#shared/commands/registry.ts'
 import { CLAUDE_MODELS, type ClaudeCodeSettings, type ClaudeModel } from '#shared/protocol/claude-code.ts'
-import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort, type HobkinEngine, type HobkinSummary } from '#shared/protocol/hobkins.ts'
+import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort, type HobkinEngine } from '#shared/protocol/hobkins.ts'
 import { TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { ClaudeTier, ClaudeTiers } from '#shared/tiers/claude-code.ts'
-import { folderName } from '../../lib/host/frame.ts'
 import { effectiveTier, type TiersView } from '../tiers/host-tiers.ts'
 
 /**
@@ -243,13 +242,4 @@ export function engineLabel(engine: HobkinEngine, models: readonly ModelChoice[]
   const listed = models.find(({ id }) => id === engine.model)
   const name = listed?.name ?? engine.model.slice(engine.model.indexOf('/') + 1)
   return `${name} · ${engine.effort}`
-}
-
-/** Whether it is at work on a turn, or waiting for the next message. */
-export const stateLabel = (state: 'working' | 'waiting'): string => (state === 'working' ? 'working' : 'waiting')
-
-/** The line under a durable hobkin's name: its folder, its mode when it has one, what it runs on, and how it stands. */
-export function hobkinLine(hobkin: Pick<HobkinSummary, 'cwd' | 'engine' | 'state' | 'mode'>, models: readonly ModelChoice[] = []): string {
-  const mode = hobkin.mode === 'autoresearch' ? ['Autoresearch'] : []
-  return [folderName(hobkin.cwd), ...mode, engineLabel(hobkin.engine, models), stateLabel(hobkin.state)].join(' · ')
 }

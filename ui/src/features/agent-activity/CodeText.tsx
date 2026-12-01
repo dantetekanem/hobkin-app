@@ -68,7 +68,7 @@ export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0 }
  * `most` lines and opens in place to more, a big one two hundred lines a press. Only the lines shown are highlighted,
  * so a closed preview costs its few lines.
  */
-export function CodeText({ text, language, from, label, note, most = PREVIEW_LINES }: { text: string; language: string | null; from?: number; label: string; note?: string; most?: number }) {
+export function CodeText({ text, language, from, label, note, most = PREVIEW_LINES, unframed = false }: { unframed?: boolean; text: string; language: string | null; from?: number; label: string; note?: string; most?: number }) {
   const { open, presses, toggle, more, box } = useUnfold<HTMLDivElement>()
   const textLines = useMemo(() => linesOf(text), [text])
   const { shown: [count = 0], foldable, left, next } = previewOf([textLines.length], presses, most)
@@ -76,7 +76,7 @@ export function CodeText({ text, language, from, label, note, most = PREVIEW_LIN
   // Opened, the lines drawn are highlighted. Until they are, the first lines keep the colors they had.
   const all = useHighlighted(open && foldable ? coloredUpTo(text, count) : null, language)
   return (
-    <div ref={box} className="min-w-0 overflow-hidden rounded-xl bg-code-bg text-code-text shadow-[inset_0_0_0_1px_var(--hb-border)]">
+    <div ref={box} className={cn('min-w-0 overflow-hidden', !unframed && 'rounded-xl bg-code-bg text-code-text shadow-[inset_0_0_0_1px_var(--hb-border)]')}>
       <div role="region" aria-label={label} {...{ [BOX]: '' }} className="aa-box scroll-quiet py-1.5 font-mono text-[12px] leading-[1.6]">
         {textLines.slice(0, count).map((line, index) => {
           const source = all.lines[index] ? all : head

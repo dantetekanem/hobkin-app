@@ -6,6 +6,34 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Staggered filings from the context bar's live edge, only while its tooltip is visible. */
+@media (prefers-reduced-motion: no-preference) {
+  .context-spark {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+  }
+  .context-spark::after {
+    content: "";
+    display: block;
+    width: 3px;
+    height: 1px;
+    border-radius: 100%;
+    background: white;
+    box-shadow: 0 0 2px white;
+    animation: context-spark-flight var(--flight, 570ms) linear infinite;
+    animation-delay: calc(var(--flight, 570ms) * -0.7);
+  }
+}
+
+@keyframes context-spark-flight {
+  0% { opacity: 0; transform: translateX(0) scaleX(.4); }
+  12% { opacity: 1; transform: translateX(1px) scaleX(1); }
+  58%, 100% { opacity: 0; transform: translateX(10px) scaleX(.25); }
+}
+
 @theme inline {
   --font-sans: var(--font-text), system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-heading: "Space Grotesk Variable", system-ui, sans-serif;

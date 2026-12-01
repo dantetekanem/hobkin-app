@@ -18,8 +18,8 @@ import { foldWords, runName, runWords, type RunSchedule, type RunsRow, type RunT
 
 const TONE: Record<RunTone, string> = { ok: 'text-ok-fg', bad: 'text-bad-fg', quiet: '' }
 
-/** The row's look, as a step's folded row: its icon on the steps' line, and its hover out into their inset. */
-const ROW = '-mx-2.5 flex w-[calc(100%+1.25rem)] min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[13px] text-muted-foreground'
+/** The row's look, as a step's folded row: its hover stays within the content column. */
+const ROW = 'flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[13px] text-muted-foreground'
 
 /** A row of the conversation for runs, on an agent's page: in the times' column at its newest run. */
 export function ScheduleRunsItem({ row }: { row: RunsRow }) {
@@ -28,7 +28,7 @@ export function ScheduleRunsItem({ row }: { row: RunsRow }) {
     <li
       data-step="schedule"
       tabIndex={-1}
-      className={cn('w-full min-w-0 rounded-[18px] px-2.5 text-left outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]', arrival)}
+      className={cn('w-full min-w-0 rounded-[18px] text-left outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]', arrival)}
     >
       <Stamped at={row.at} line="row">
         <ScheduleRuns row={row} />

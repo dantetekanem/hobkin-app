@@ -6,6 +6,14 @@
 .aa-diff {
   position: relative;
 }
+.aa-card .aa-card {
+  background: transparent;
+  box-shadow: none;
+}
+.aa-card .aa-card::before,
+.aa-card .aa-diff::after {
+  display: none;
+}
 .aa-diff::after {
   content: '';
   position: absolute;
@@ -192,13 +200,13 @@
 
 /*
  * A row with its time in a column at its left (Stamp.tsx). The column is as wide as the widest time on every row, so
- * the times read straight down the page and the rows' own words start on one line. Every time is set flush to the
- * column's right edge, beside the row it belongs to.
+ * the times read straight down the page and the rows' own words start on one line. The column starts at the composer's left edge.
  */
 .aa-stamped {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 14px;
+  --aa-stamp-gap: 20px;
+  column-gap: var(--aa-stamp-gap);
   align-items: start;
 }
 
@@ -242,11 +250,13 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.aa-stamp {
+.aa-stamp,
+.aa-row-stamp {
   display: grid;
-  justify-items: end;
+  justify-items: start;
 }
-.aa-stamp > * {
+.aa-stamp > *,
+.aa-row-stamp > * {
   grid-area: 1 / 1;
 }
 /*
@@ -256,13 +266,13 @@
 .aa-row-stamp {
   position: absolute;
   top: 0;
-  right: calc(100% + 14px + var(--aa-indent, 0px));
+  right: calc(100% + var(--aa-stamp-gap) + var(--aa-indent, 0px));
 }
 .aa-stamp time,
 .aa-row-stamp time {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
 }
 /* The day, under the time, for a row from another day. */
 .aa-stamp-date {

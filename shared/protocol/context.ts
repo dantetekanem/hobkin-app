@@ -1,6 +1,6 @@
 /**
  * How full an agent's context is (`083-context-meter`), read the way Pi's footer reads it: the share of the model's
- * window the conversation holds, the window, and `(auto)` while the engine compacts by itself. hobkin's runtime reads it
+ * window the conversation holds and the size of that window. hobkin's runtime reads it
  * from the agent's engine. The snapshot carries working runs' readings under `contexts`, by run id, and a finished run's
  * row and a durable hobkin's summary carry their last as `context`. A host from before sends none.
  */
@@ -25,18 +25,12 @@ export interface AgentContext {
 
 export type ContextTone = 'plain' | 'warn' | 'bad'
 
-const ENGINE: Record<AgentContext['engine'], string> = { pi: 'Pi', claude: 'Claude Code' }
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
-/** Pi's `formatTokens`, as its footer writes a count: `812`, `1.2k`, `46k`, `1.2M`, `12M`. */
+/** Use lowercase k for thousands and M for millions. */
 export function formatTokens(count: number): string {
-  if (count < 1000) return count.toString()
-  if (count < 10_000) return `${(count / 1000).toFixed(1)}k`
-  if (count < 1_000_000) return `${Math.round(count / 1000)}k`
-  if (count < 10_000_000) return `${(count / 1_000_000).toFixed(1)}M`
-  return `${Math.round(count / 1_000_000)}M`
+  return compact.format(count).replace('K', 'k')
 }
-
-const words = (count: number) => count.toLocaleString('en-US')
 
 /** The share of the window in percent, or null when the tokens or the window are unknown. */
 function shareOf({ tokens, window }: AgentContext): number | null {
@@ -50,55 +44,34 @@ function toneOf(share: number | null): ContextTone {
 }
 
 /**
- * The meter as Pi's footer writes it, with its tones: `45.2%/272k (auto)`, `?/272k (auto)` after a compaction, the
+ * The meter as Pi's footer writes it, with its tones: `45.2%/272k`, `?/272k` after a compaction, the
  * tokens alone with no window yet, and `Compacting…` while one runs. Null when there is nothing to say.
  */
 export function contextMeter(context: AgentContext | null | undefined): { text: string; tone: ContextTone } | null {
   if (!context) return null
   if (context.compacting) return { text: 'Compacting…', tone: 'plain' }
 
-  const auto = context.auto === true ? ' (auto)' : ''
   if (context.window === null) {
     if (context.tokens === null) return null
-    return { text: `${formatTokens(context.tokens)}${auto}`, tone: 'plain' }
+    return { text: formatTokens(context.tokens), tone: 'plain' }
   }
 
   const share = shareOf(context)
-  const shown = share === null ? '?' : `${share.toFixed(1)}%`
-  return { text: `${shown}/${formatTokens(context.window)}${auto}`, tone: toneOf(share) }
+  const shown = share === null ? '?' : `${Number(share.toFixed(1))}%`
+  return { text: `${shown}/${formatTokens(context.window)}`, tone: toneOf(share) }
 }
 
-/** What the context holds, in words. */
-function heldWords(context: AgentContext): string {
-  if (context.compacting) return 'Compacting now: the model is writing a summary of the older messages.'
-  if (context.tokens === null) {
-    const ofWindow = context.window === null ? '' : `, of a ${words(context.window)}-token window`
-    return `Compacted. The count comes back with its next reply${ofWindow}.`
-  }
-  if (context.window === null) return `${words(context.tokens)} tokens in its context. ${ENGINE[context.engine]} gives its window when its turn ends.`
-  return `${words(context.tokens)} of ${words(context.window)} tokens in its context.`
+/** Position of the automatic compaction threshold, when the engine supplies one. */
+export function compactionLimit({ auto, compactAt, window }: AgentContext): number | null {
+  if (!auto || !window || compactAt === undefined || !(compactAt > 0 && compactAt <= window)) return null
+  return compactAt / window
 }
 
-/** How the engine compacts by itself, in words. */
-function howWords(context: AgentContext): string {
-  if (context.auto === null) return `${ENGINE[context.engine]} does not say whether it compacts by itself.`
-  if (context.engine === 'claude') {
-    return context.auto
-      ? 'Claude Code compacts it by itself as its window fills: it writes a summary of the conversation so far and carries on from it.'
-      : "Claude Code's auto-compact is off in its /config, so the conversation grows until the model refuses it."
-  }
-  if (!context.auto) return "Pi's auto compaction is off in its settings, so the conversation grows until the model refuses it."
-  const { compactAt, keepRecent, window } = context
-  const when = compactAt !== undefined && window !== null
-    ? `once it holds more than ${words(compactAt)} tokens, ${words(window - compactAt)} short of the window`
-    : 'as it nears the window'
-  const kept = keepRecent === undefined ? 'the newest ones' : `the newest ${words(keepRecent)} tokens`
-  return `Pi compacts it by itself ${when}. Between model calls the model writes a summary of the older messages, and ${kept} stay word for word. If the model refuses a request as too long, Pi compacts and tries once more.`
-}
-
-/** The meter's card: how much the context holds, and how its engine compacts it by itself. */
-export function contextCard(context: AgentContext): { held: string; how: string } {
-  return { held: heldWords(context), how: howWords(context) }
+/** Fraction of the bar occupied by tokens. Unknown is different from empty. */
+export function contextFill(context: AgentContext): number | null {
+  const used = shareOf(context)
+  if (context.compacting || used === null) return null
+  return Math.max(0, Math.min(1, used / 100))
 }
 
 /**

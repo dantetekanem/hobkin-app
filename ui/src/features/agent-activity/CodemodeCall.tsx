@@ -17,10 +17,10 @@ function CallsNote({ operations }: { operations: readonly unknown[] | undefined 
  * Script result is aggregate output, not a result for any one operation. `calls` are the entries of the tool calls the
  * script made, which its block draws as steps; the list here is then only what the script reported that has none.
  */
-export function CodemodeCall({ entry, ended = false, correlation, calls }: { entry: ActivityEntry; ended?: boolean; correlation?: SavedCodemode['correlation']; calls?: readonly ActivityEntry[] }) {
+export function CodemodeCall({ entry, ended = false, correlation, calls, unframed = false }: { unframed?: boolean; entry: ActivityEntry; ended?: boolean; correlation?: SavedCodemode['correlation']; calls?: readonly ActivityEntry[] }) {
   const { open, toggle, box } = useUnfold<HTMLDivElement>()
   const model = codemodeOf(entry, ended, calls)
-  return <div ref={box} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-card px-4 py-3 shadow-[inset_0_0_0_1px_var(--hb-border)]">
+  return <div ref={box} className={`flex min-w-0 flex-col gap-3 px-4 py-3 ${unframed ? '' : 'rounded-2xl bg-card shadow-[inset_0_0_0_1px_var(--hb-border)]'}`}>
     <button type="button" data-step-toggle aria-expanded={open} onClick={toggle} className="flex min-w-0 items-center justify-between gap-3 text-left text-[13px]">
       <span className="font-mono font-medium">codemode</span><span className={model.state === 'failed' || model.state === 'stopped' ? 'text-bad-fg' : 'text-muted-foreground'}>Script · {model.state === 'done' ? 'completed' : model.state}</span>
       <span className="text-xs text-muted-foreground">{open ? 'Hide source / raw' : 'Source / raw'}</span>
@@ -35,11 +35,11 @@ export function CodemodeCall({ entry, ended = false, correlation, calls }: { ent
     </ol> : null}
     <CallsNote operations={model.listed} />
     <div className="flex min-w-0 flex-col gap-1"><span className="eyebrow">Script result · aggregate</span>
-      {model.output ? <CodeText text={model.output} language={null} label="Received aggregate script output" most={4} /> : <p className="text-xs text-muted-foreground">{model.state === 'running' ? 'No script output yet.' : 'No script output received.'}</p>}
+      {model.output ? <CodeText unframed text={model.output} language={null} label="Received aggregate script output" most={4} /> : <p className="text-xs text-muted-foreground">{model.state === 'running' ? 'No script output yet.' : 'No script output received.'}</p>}
     </div>
     {open ? <>
-      <span className="eyebrow">Script source</span><CodeText text={model.source} language="javascript" label="Codemode script source" />
-      <span className="eyebrow">Received raw fields</span><CodeText text={JSON.stringify(entry, null, 2)} language="json" label="Received codemode activity fields" />
+      <span className="eyebrow">Script source</span><CodeText unframed text={model.source} language="javascript" label="Codemode script source" />
+      <span className="eyebrow">Received raw fields</span><CodeText unframed text={JSON.stringify(entry, null, 2)} language="json" label="Received codemode activity fields" />
       {model.metadata?.fullOutputPath ? <p className="break-all text-xs text-muted-foreground">Upstream full output path (not opened): {model.metadata.fullOutputPath}</p> : null}
     </> : null}
   </div>
