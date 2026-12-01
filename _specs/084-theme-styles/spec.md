@@ -63,8 +63,7 @@
 
 ## Proof
 
-- A1. check: in the running app, ask "Build a theme: an old green terminal". The window shows A1's list.
-- A1. `shared/test/theme-style.test.ts` › "a terminal style draws square, mono, dashed and bracketed"
+- A1. `shared/test/theme-style.test.ts` › "a terminal style draws square, mono, dashed and bracketed"; check: in the running app, ask "Build a theme: an old green terminal". The window shows A1's list.
 - A2. `shared/test/theme-style.test.ts` › "no style draws nothing"; `ui/test/css-scale.test.ts` › "the defaults keep every value as it was"
 - A3. `shared/test/theme-style.test.ts` › "a style the schema does not take is refused in words", "a style is refused with every problem at once" and "a style that would leave nothing to read is refused"
 - A4. `shared/test/theme-style.test.ts` › "part css is rewritten from what was understood" and "part css refuses what could hide, cover, move or relabel"
@@ -75,7 +74,7 @@
 
 ## Steps
 
-- [x] S1 (all). This spec.
+- [x] S1 (A1, A2, A3, A4, A5, A6, A7, A8). This spec.
 - [x] S2 (A3, A4, A5). Shared: the schema and checks, part CSS, the stylesheet and the image veil.
 - [x] S3 (A5, A6, A7). Host: style and images in `Appearance`, its files and kept themes; `appearance.set` style, `appearance.image`, `appearance.image-data`, `appearance.guide`; the client tool's words.
 - [x] S4 (A1, A2, A8). Window: the stylesheet, the image, the settings it keeps; build-step knobs for corners and lines; parts marked on buttons, composer, messages and cards; Settings' words.
