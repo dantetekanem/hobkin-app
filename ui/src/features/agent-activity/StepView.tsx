@@ -127,7 +127,7 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
     case 'codemode':
       return <CodemodeStep step={step} timeOf={timeOf} />
     case 'notice':
-      if (step.key.startsWith('cache-miss:')) return <CacheMissRow className="-mx-2.5">{step.text}</CacheMissRow>
+      if (step.key.startsWith('cache-miss:')) return <CacheMissRow>{step.text}</CacheMissRow>
       return <p className="text-[13px] text-muted-foreground">{step.text}</p>
     case 'says':
       return <Says text={step.text} ended={ended} />
