@@ -48,5 +48,10 @@ test('the search runs agentic-search for the symbol and says why when it cannot'
   assert.deepEqual(await searchEntryTests({ cwd: garbled.dir, symbol: 'x', program: garbled.program }), { ok: false, reason: 'the search gave no readable answer.' })
   const slow = fakeProgram(t, `setTimeout(() => {}, 30000)`)
   assert.deepEqual(await searchEntryTests({ cwd: slow.dir, symbol: 'x', program: slow.program, timeoutMs: 300 }), { ok: false, reason: 'the search took longer than 0.3 seconds.' })
-  assert.deepEqual(await searchEntryTests({ cwd: slow.dir, symbol: 'x', program: join(slow.dir, 'missing') }), { ok: false, reason: `agentic-search could not start: spawn ${join(slow.dir, 'missing')} ENOENT` })
+  const missing = await searchEntryTests({ cwd: slow.dir, symbol: 'x', program: join(slow.dir, 'missing') })
+  assert.equal(missing.ok, false)
+  if (!missing.ok) {
+    assert.match(missing.reason, /^agentic-search could not start: .*ENOENT/)
+    assert.ok(missing.reason.includes(join(slow.dir, 'missing')))
+  }
 })

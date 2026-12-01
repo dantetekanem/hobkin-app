@@ -2345,7 +2345,8 @@ export class HobkinApplication {
   }
 
   /** Work agents are Pi jobs of this process, so they stop with it, and their items carry on from their branches on the next start. */
-  close() {
+  close({ beforeUnlock } = {}) {
+    if (beforeUnlock && this.closing) return Promise.reject(Error('The application is already closing; no records were replaced.'));
     if (!this.closing) {
       if (this.openedAt) recordEvent(this.runtime.directory, 'app_closed', { ms: this.now() - this.openedAt });
       this.closing = (async () => {
@@ -2357,6 +2358,7 @@ export class HobkinApplication {
         this.deletionWatcher?.close();
         this.tellWatcher?.close();
         this.teamsAgents?.close();
+        let drained = false;
         try {
           // The dashboard has just cancelled any open question, and a quit must not reach the agent as an answer.
           const children = this.runtime.ownedLifecycle?.close();
@@ -2371,8 +2373,9 @@ export class HobkinApplication {
           this.pastedImages?.clear();
           await this.refreshing;
           if (this.runner) await this.refresh();
+          drained = true;
         } finally {
-          await this.runtime.close();
+          await this.runtime.close(drained ? { beforeUnlock } : undefined);
         }
       })();
     }

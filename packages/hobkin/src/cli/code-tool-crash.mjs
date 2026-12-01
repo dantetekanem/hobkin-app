@@ -7,7 +7,7 @@ import { inspect } from 'node:util';
  * (`Execution.finish` in Pi's `execute-*.js` chunk), and that abort reason can escape uncaught, which ends Pi with exit 1
  * after the script's result was already in hand. Pi 1.5.2 and 1.6.0 both do this.
  */
-const ABORTED_BY_FINISH = /at AbortController\.abort \([^\n]*\n\s+at Execution\.finish \([^\n]*\/execute-[\w-]+\.js:/;
+const ABORTED_BY_FINISH = /at AbortController\.abort \([^\n]*\n\s+at Execution\.finish \([^\n]*\/execute-[\w-]+\.js:|^abort@\[native code\]\nfinish@[^\n]+\/execute-[\w-]+\.js:/m;
 
 /** Whether an error is exactly that abort: an AbortError made by `Execution.finish` aborting its controller. */
 export const isCodeToolAbort = error => error?.name === 'AbortError' && ABORTED_BY_FINISH.test(String(error?.stack ?? ''));
@@ -26,15 +26,22 @@ const GUARDED = Symbol.for('hobkin.code-tool-abort-guard');
 export function guardCodeToolAbort(target = process) {
   if (target[GUARDED]) return false;
   target[GUARDED] = true;
-  target.on('uncaughtException', error => {
+  const handle = (error, event) => {
     if (isCodeToolAbort(error)) {
       target.stderr.write("hobkin: Pi's code tool threw its own abort after a script finished; ignored so the run goes on.\n");
       return;
     }
-    if (target.listenerCount('uncaughtException') > 1) return;
-    target.stderr.write(`${inspect(error)}\n`);
+    if (target.listenerCount(event) > 1) return;
+    if (event === 'unhandledRejection') {
+      target.emit('uncaughtException', error, event);
+      return;
+    }
+    target.stderr.write(`${error?.name === 'AbortError' ? `${error.name}: ${error.message}\n` : ''}${inspect(error)}\n`);
     target.exit(1);
-  });
+  };
+  target.on('uncaughtException', error => handle(error, 'uncaughtException'));
+  // Bun does not forward unhandled rejections to uncaughtException as Node does.
+  if (process.versions.bun) target.on('unhandledRejection', error => handle(error, 'unhandledRejection'));
   return true;
 }
 
@@ -45,7 +52,7 @@ export default function codeToolGuard() {
 
 /** Whether a run's error says its Pi exited on that abort, from the stack Pi printed (`rpc-process.mjs` keeps its tail). */
 export const crashedInCodeTool = error => /exited before completion/.test(error ?? '')
-  && /This operation was aborted/.test(error) && ABORTED_BY_FINISH.test(error);
+  && /Th(?:is|e) operation was aborted/.test(error) && ABORTED_BY_FINISH.test(error);
 
 const RESTART_NOTE = 'Your previous attempt at this task stopped because Pi crashed in its code tool, and hobkin restarted you on the same session. Carry on from where you stopped and finish the task.';
 

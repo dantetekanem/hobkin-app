@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
-import { resolve } from 'node:path'
+
 import { after, mock, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+
 import type { Nudge } from '#shared/protocol/nudge.ts'
 import type { HostState } from '../src/lib/host/state.ts'
 
 // nudge.ts reaches other features through the `@/` alias, which node does not know on its own.
-const aliasHooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (!specifier.startsWith('@/')) return nextResolve(specifier, context)
-    return nextResolve(pathToFileURL(resolve(import.meta.dirname, '../src', specifier.slice(2))).href, context)
-  },
-})
-after(() => aliasHooks.deregister())
+
 
 // The location store keeps a clock; hold it still while the modules load.
 mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })

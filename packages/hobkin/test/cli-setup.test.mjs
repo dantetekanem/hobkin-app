@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { piCommand } from '../src/cli/launcher.mjs';
 import { initialize } from '../src/cli/config.mjs';
 import { failureLine, main } from '../src/cli/main.mjs';
 import { askWith, formatSetup, ghState, gitState, setupChecks, setupGuide } from '../src/cli/setup.mjs';
@@ -10,7 +11,7 @@ import { askWith, formatSetup, ghState, gitState, setupChecks, setupGuide } from
 const { engines, peerDependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const piPackage = '@earendil-works/pi-coding-agent';
 const pinned = peerDependencies[piPackage];
-const requiredNode = engines.node;
+const requiredBun = engines.bun;
 
 const modelTable = [
   'provider    model           context  max-out  thinking  images',
@@ -35,7 +36,8 @@ const broken = Object.assign(Error('Command failed'), { code: 1 });
 function fakeTools(changes = {}) {
   const calls = [];
   const exec = async (command, args) => {
-    const call = [command, ...args].join(' ');
+    const bundled = piCommand(undefined, []);
+    const call = command === bundled.command && args[0] === bundled.args[0] ? ['pi', ...args.slice(1)].join(' ') : [command, ...args].join(' ');
     calls.push(call);
     const answer = { ...installed, ...changes }[call];
     if (answer instanceof Error) throw answer;
@@ -73,7 +75,7 @@ const proofToolsAre = ({ java = java21, jar = '/home/.hobkin/tools/tla/tla2tools
 const ownGit = { which: name => `/usr/local/bin/${name}` };
 
 async function checks(root, { tools, ...options } = {}) {
-  const rows = await setupChecks(root, { exec: fakeTools(tools).exec, nodeVersion: requiredNode, piSdkVersion: pinned, proofTools: proofToolsAre(), ...ownGit, ...options });
+  const rows = await setupChecks(root, { exec: fakeTools(tools).exec, bunVersion: requiredBun, piSdkVersion: pinned, proofTools: proofToolsAre(), ...ownGit, ...options });
   return Object.fromEntries(rows.map(row => [row.name, row]));
 }
 
@@ -95,7 +97,7 @@ test('a ready machine reads as ok, and setup only asks tools about themselves', 
   const { exec, calls } = fakeTools();
   const rows = await setupChecks(root, {
     exec,
-    nodeVersion: requiredNode,
+    bunVersion: requiredBun,
     piSdkVersion: pinned,
     proofTools: proofToolsAre(),
     ...ownGit,
@@ -125,14 +127,13 @@ test('Pi: missing, on the pinned version, or on another version', async t => {
 
   const notThere = (await checks(root, { tools: { 'pi --version': absent } })).Pi;
   assert.equal(notThere.state, 'missing');
-  assert.ok(notThere.fix.includes(`npm install -g --ignore-scripts ${piPackage}@${pinned}`));
+  assert.match(notThere.fix, /bun run bootstrap/);
 
   for (const other of ['0.9.0', '99.0.0']) {
     const wrong = (await checks(root, { tools: { 'pi --version': `${other}\n` } })).Pi;
     assert.equal(wrong.state, 'missing');
     assert.ok(wrong.detail.includes(other) && wrong.detail.includes(pinned));
-    assert.ok(wrong.fix.includes(`${piPackage}@${pinned}`), 'names the exact version to install');
-    assert.match(wrong.fix, /pi update/, 'warns that Pi\'s own update leaves the pin');
+    assert.match(wrong.fix, /bun run bootstrap/);
     assert.match(wrong.fix, /launcher/, 'says how to run a patched Pi');
   }
 });
@@ -150,7 +151,7 @@ test('Pi: Hobkin\'s own copy must match too, because the main chat runs on it', 
   const row = (await checks(home(t), { piSdkVersion: '0.9.0' })).Pi;
   assert.equal(row.state, 'missing');
   assert.ok(row.detail.includes('0.9.0'));
-  assert.match(row.fix, /pnpm install/);
+  assert.match(row.fix, /bun run bootstrap/);
   assert.equal((await checks(home(t), { piSdkVersion: null })).Pi.state, 'missing');
 });
 
@@ -174,13 +175,13 @@ test('Pi: a launcher starts every Pi, so it is asked and its own copy does not c
   assert.ok(gone.detail.includes('my-pi-launcher'));
 });
 
-test('Node setup accepts only the runtime pinned in engines', async t => {
+test('Bun setup accepts only the runtime pinned in engines', async t => {
   const root = home(t);
-  assert.equal((await checks(root, { nodeVersion: engines.node })).Node.state, 'ok');
-  for (const version of ['22.19.0', '99.0.0', engines.node + '-rc.1']) {
-    const row = (await checks(root, { nodeVersion: version })).Node;
+  assert.equal((await checks(root, { bunVersion: engines.bun })).Bun.state, 'ok');
+  for (const version of ['22.19.0', '99.0.0', engines.bun + '-rc.1']) {
+    const row = (await checks(root, { bunVersion: version })).Bun;
     assert.equal(row.state, 'missing', version);
-    assert.ok(row.detail.includes(version) && row.detail.includes(engines.node));
+    assert.ok(row.detail.includes(version) && row.detail.includes(engines.bun));
   }
 });
 
@@ -198,7 +199,7 @@ test('git: Apple\'s /usr/bin/git is never run, so a Mac without the command line
   const tools = '/Library/Developer/CommandLineTools';
   const gitOf = async answers => {
     const { exec, calls } = fakeTools(answers);
-    const rows = await setupChecks(root, { exec, nodeVersion: requiredNode, piSdkVersion: pinned, proofTools: proofToolsAre(), ...appleGit });
+    const rows = await setupChecks(root, { exec, bunVersion: requiredBun, piSdkVersion: pinned, proofTools: proofToolsAre(), ...appleGit });
     return { row: rows.find(row => row.name === 'git'), calls };
   };
 
@@ -221,7 +222,7 @@ test('git: Apple\'s /usr/bin/git is never run, so a Mac without the command line
 
   // Elsewhere /usr/bin/git is git itself.
   const { exec, calls } = fakeTools();
-  await setupChecks(root, { exec, nodeVersion: requiredNode, piSdkVersion: pinned, proofTools: proofToolsAre(), which: () => '/usr/bin/git', platform: 'linux' });
+  await setupChecks(root, { exec, bunVersion: requiredBun, piSdkVersion: pinned, proofTools: proofToolsAre(), which: () => '/usr/bin/git', platform: 'linux' });
   assert.ok(calls.includes('git --version'));
   assert.ok(!calls.includes('xcode-select -p'));
 });
@@ -244,7 +245,7 @@ test('the hobkin command: agents need it on their path', async t => {
   assert.equal((await checks(root)).hobkin.state, 'ok');
   const row = (await checks(root, { tools: { 'hobkin --help': absent } })).hobkin;
   assert.equal(row.state, 'missing');
-  assert.match(row.fix, /pnpm add -g \./);
+  assert.match(row.fix, /bun link/);
 });
 
 test('gh: signed in, signed out or not installed, and it says other hosts work without it', async t => {
@@ -346,7 +347,7 @@ test('qmd is optional: search works with it and agents read files without it', a
   assert.equal((await checks(root)).qmd.state, 'ok');
   const row = (await checks(root, { tools: { 'qmd --version': absent } })).qmd;
   assert.equal(row.state, 'optional');
-  assert.match(row.fix, /npm install -g @tobilu\/qmd/);
+  assert.match(row.fix, /bun add -g @tobilu\/qmd/);
 });
 
 test('tlc is optional: it needs Java and the pinned jar, and setup says how to get each', async t => {
@@ -369,7 +370,7 @@ test('tlc is optional: it needs Java and the pinned jar, and setup says how to g
 });
 
 test('a tool that is missing or broken never throws', async t => {
-  const everyRow = ['Pi', 'Node', 'git', 'hobkin', 'gh', 'Chat model', 'Checks model', 'Routines', 'qmd', 'tlc'];
+  const everyRow = ['Pi', 'Bun', 'git', 'hobkin', 'gh', 'Chat model', 'Checks model', 'Routines', 'qmd', 'tlc'];
 
   for (const answer of [absent, broken]) {
     const rows = await checks(home(t), { tools: everyToolIs(answer) });

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import fs, { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { readOnce } from './one-read.mjs';
@@ -62,7 +62,7 @@ export const readRuns = root => readOnce(`runs:${root}`, () => {
   const folder = join(root, 'proofs');
   if (!existsSync(folder)) return [];
 
-  const ids = readdirSync(folder, { withFileTypes: true })
+  const ids = fs.readdirSync(folder, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name);
   const runs = ids.map(id => readResult(folder, id)).filter(Boolean);

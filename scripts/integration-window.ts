@@ -12,6 +12,7 @@ const root = resolve(import.meta.dirname, '..')
 const output = await build({
   root, configFile: false, envDir: false, publicDir: false,
   css: { postcss: { plugins: [] } },
+  oxc: { jsx: { development: false } },
   define: { 'process.env.NODE_ENV': '"production"' },
   resolve: { dedupe: ['react', 'react-dom'], alias: { '#shared': join(root, 'shared') } },
   plugins: [{

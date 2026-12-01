@@ -2,12 +2,9 @@ import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { registerHooks } from 'node:module';
+import { mock as modules } from 'bun:test';
 // Replace the SDK before any production import; only the pure tool declaration is needed.
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === '@earendil-works/pi-coding-agent') return { url: 'data:text/javascript,export const defineTool = value => value;', shortCircuit: true };
-  return next(specifier, context);
-} });
+modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value }));
 
 for (const name of ['spawn', 'exec', 'execFile', 'fork', 'spawnSync', 'execSync', 'execFileSync']) mock.method(childProcess, name, () => { throw Error('Real process forbidden'); });
 syncBuiltinESMExports();
@@ -319,8 +316,9 @@ test('theme root binds one nondelegating child and routes only exact current bri
   const child = root.request({ action: 'spawn', name: 'theme', allowHelpers: false }); await tick();
   assert.throws(() => root.request({ action: 'spawn', name: 'second', allowHelpers: false }));
   assert.equal(f.children.length, 1); const wire = f.children[0], args = wire.options.args;
-  assert.deepEqual(args, ['--mode', 'rpc', '--no-session', '--model', 'test/model', '--thinking', 'medium', '--no-builtin-tools', '--no-context-files', '--no-extensions', '--extension', new URL('../src/cli/owned-agent-extension.mjs', import.meta.url).pathname, '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--tools', 'custom_style', '--exclude-tools', 'mcp__*']);
-  assert.equal(wire.options.env.HOBKIN_OWNED_HELPERS, '0'); assert.equal(wire.options.command, 'pi');
+  assert.match(args[0], /\/dist\/bundle\/cli\.js$/);
+  assert.deepEqual(args.slice(1), ['--mode', 'rpc', '--no-session', '--model', 'test/model', '--thinking', 'medium', '--no-builtin-tools', '--no-context-files', '--no-extensions', '--extension', new URL('../src/cli/owned-agent-extension.mjs', import.meta.url).pathname, '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--tools', 'custom_style', '--exclude-tools', 'mcp__*']);
+  assert.equal(wire.options.env.HOBKIN_OWNED_HELPERS, '0'); assert.equal(wire.options.command, process.execPath);
   const envelope = { op: 'tool', name: 'custom_style', id: 'call', params: { op: 'read' } };
   const send = async (request = envelope, extra = {}) => {
     wire.emit({ type: 'extension_ui_request', method: 'input', id: 'bridge', title: 'hobkin/bridge', placeholder: JSON.stringify(request), ...extra });

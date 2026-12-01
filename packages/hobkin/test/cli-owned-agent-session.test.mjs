@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { registerHooks } from 'node:module';
+import { mock as modules } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 // Replace the SDK before any production import; only the pure tool declaration is needed.
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === '@earendil-works/pi-coding-agent') return { url: 'data:text/javascript,export const defineTool = value => value;', shortCircuit: true };
-  return next(specifier, context);
-} });
+modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value }));
 
 for (const name of ['spawn', 'exec', 'execFile', 'fork', 'spawnSync', 'execSync', 'execFileSync']) mock.method(childProcess, name, () => { throw Error('Real process forbidden'); });
 syncBuiltinESMExports();

@@ -35,32 +35,31 @@ test('a simulated new Mac never runs on the real hobkin home', () => {
   assert.throws(() => simulatedNewMac({ root: '/somewhere/.hobkin', real: true }), /real hobkin home/)
 })
 
-test('a new Mac has nothing: no Node, Pi, packages, git, gh, TLA+ tools or qmd, and no model', async (t) => {
+test('a new Mac has bundled Bun and Pi, but no packages, developer tools or model', async (t) => {
   const client = await newMac(t)
 
   const pi = await client.run<PiSetup>('setup.pi')
-  assert.equal(pi.installed, false)
-  assert.equal(pi.canInstall, false, 'no npm')
-  assert.equal(pi.node?.found, false)
-  assert.equal(pi.canInstallNode, true)
+  assert.equal(pi.installed, true)
+  assert.equal(pi.matches, true)
+  assert.equal(pi.bunVersion, process.versions.bun)
   const installedPackages = pi.packages.filter(({ installed }) => installed)
   assert.deepEqual(installedPackages, [])
 
   const needs = await client.run<SetupNeeds>('setup.needs')
   const foundNeeds = needs.needs.filter(({ found }) => found)
-  assert.deepEqual(foundNeeds, [])
+  assert.deepEqual(foundNeeds.map(need => need.id), ['bun', 'pi'])
   assert.equal(needs.needs.find(({ id }) => id === 'git')?.problem, 'Needs the command line tools')
-  // Every fix is a press: hobkin's own Node brings npm, and npm brings Pi, its packages and qmd.
+  // Bun and Pi are ready before the first press.
   assert.deepEqual(fixes(needs), {
-    node: 'install node',
-    pi: 'install node',
+    bun: undefined,
+    pi: undefined,
     'sign-in': 'sign-in',
     git: 'install-program',
     gh: 'install-program',
-    ...Object.fromEntries(PACKAGES.map((name) => [`package:${name}`, 'install node'])),
+    ...Object.fromEntries(PACKAGES.map((name) => [`package:${name}`, 'install-package'])),
     tla: 'install proof-tools',
-    'agentic-search': 'install node',
-    qmd: 'install node',
+    'agentic-search': 'install-package',
+    qmd: 'install-program',
   })
 
   const { status } = await client.run<{ status: ClaudeCodeStatus }>('claude-code.read')
@@ -74,25 +73,18 @@ test('an install takes a moment, and only the read after it finds what it brough
   const client = await newMac(t, { ms: 300 })
 
   const started = Date.now()
-  const installing = client.run<PiSetup>('setup.install-node')
-  assert.equal((await client.run<PiSetup>('setup.pi')).node?.found, false, 'not yet')
-
-  const after = await installing
+  const installed = (pi: PiSetup) => pi.packages.find(p => p.name === PACKAGES[0])?.installed
+  const installing = client.run<PiSetup>('setup.install-package', { name: PACKAGES[0] })
+  assert.equal(installed(await client.run<PiSetup>('setup.pi')), false)
+  assert.equal(installed(await installing), true)
   assert.ok(Date.now() - started >= 300, 'it waited')
-  assert.equal(after.node?.found, true)
-  assert.equal(after.canInstall, true, 'npm came with it')
-  assert.equal((await client.run<PiSetup>('setup.pi')).node?.found, true, 'Look again finds it')
+  assert.equal(installed(await client.run<PiSetup>('setup.pi')), true)
 })
 
 test('press by press, the review brings everything, in the order a real Mac needs it', async (t) => {
   const client = await newMac(t)
 
-  const early = await client.command('setup.install-pi')
-  assert.equal(early.ok, false)
-  assert.match(early.ok ? '' : early.error.message, /npm is not on this Mac/)
 
-  await client.run('setup.install-node')
-  await client.run('setup.install-pi')
   for (const name of PACKAGES) await client.run('setup.install-package', { name })
   assert.deepEqual(await client.run('setup.install-proof-tools'), { ok: true, message: 'The TLA+ tools are ready.' })
   for (const name of ['git', 'gh', 'qmd']) await client.run('setup.install-program', { name })

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
+import fs, { existsSync, lstatSync, readdirSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parseCompatibility } from './legacy-schedules.mjs';
 import { writePrivate } from './reports.mjs';
@@ -165,7 +165,7 @@ export function changeSchedule(root, id, change, now = new Date()) {
     unlinkSync(schedule.path);
     return { id: schedule.id, deleted: true };
   }
-  const [, front, body] = readFileSync(schedule.path, 'utf8').match(frontMatter);
+  const [, front, body] = fs.readFileSync(schedule.path, 'utf8').match(frontMatter);
   const metadata = JSON.parse(front);
   if ('at' in change) delete metadata.window;
   if ('window' in change) delete metadata.at;
@@ -216,7 +216,7 @@ function parseRoutine(path, cadence) {
     const stat = lstatSync(path);
     if (!stat.isFile()) throw Error('routine must be a regular file, not a symlink');
     if (stat.size > (cadence === 'compatibility' ? 1048576 : 65536)) throw Error('routine is too large');
-    const source = readFileSync(path, 'utf8');
+    const source = fs.readFileSync(path, 'utf8');
     const schedule = cadence === 'compatibility' ? parseCompatibility(source, path) : parseSchedule(source, cadence, path);
     return { schedule };
   } catch (error) {

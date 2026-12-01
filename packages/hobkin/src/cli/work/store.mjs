@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
@@ -112,7 +112,7 @@ export const itemTree = (root, slug, item) => join(paths(root, slug).trees, work
 
 export function readJson(file, fallback) {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'));
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
     return fallback;
   }
@@ -138,7 +138,7 @@ const parseLines = text => text.split('\n').flatMap(entry => {
 
 function parseEvents(file) {
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
-  return parseLines(readFileSync(file, 'utf8'));
+  return parseLines(fs.readFileSync(file, 'utf8'));
 }
 
 // Work's own logs are read on every tick and change far less often, so each is parsed once per version, frozen. A run's session is not one of them.

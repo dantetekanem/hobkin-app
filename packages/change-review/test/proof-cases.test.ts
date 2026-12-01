@@ -1,3 +1,4 @@
+import { proofNode } from '../src/node-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -77,7 +78,7 @@ test("node's own report gives each case of a test file run alone its result, and
     { path: 'test/cart.test.js', name: 'cart > broken', status: 'failed' },
     { path: 'test/cart.test.js', name: 'cart > later', status: 'skipped' },
   ])
-  assert.equal(run?.command, `${process.execPath} --test test/cart.test.js`, 'the command is the one to type, without the review’s report')
+  assert.equal(run?.command, `${proofNode()!} --test test/cart.test.js`, 'the command is the one to type, without the review’s report')
   assert.deepEqual(run?.failed_at, [{ path: 'test/cart.test.js', line: 5 }], 'the printed output is what it was')
   assert.equal(git('status', '--porcelain'), '')
   assert.deepEqual(readdirSync(temporary), [], 'the report is removed once it is read')

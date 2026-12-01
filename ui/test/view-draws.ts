@@ -1,11 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { createRequire, registerHooks } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { mock } from 'bun:test'
 import { act, createElement, type ReactNode } from 'react'
 
-const { transformSync } = (await import(createRequire(import.meta.resolve('vite')).resolve('rolldown/experimental'))) as {
-  transformSync: (file: string, source: string, options: object) => { code: string }
-}
+
 
 /**
  * Modules a test stands in for, each by a path under ui/src (`features/home/Sections.tsx`) or a package name
@@ -13,33 +9,11 @@ const { transformSync } = (await import(createRequire(import.meta.resolve('vite'
  */
 export type StandIns = Record<string, Record<string, unknown>>
 
-const holder = globalThis as { __standIns?: StandIns }
-
-/** What a stand-in module says: each export is the test's own value. */
-const standInSource = (key: string, exports: Record<string, unknown>) =>
-  Object.keys(exports).map((name) => `export const ${name} = globalThis.__standIns[${JSON.stringify(key)}][${JSON.stringify(name)}]`).join('\n')
-
-/**
- * Lets a test import the app's views: `@/` points at ui/src, as Vite resolves it, TSX is read once Vite's own
- * transformer has turned it into JavaScript, style sheets are nothing, and each module in `standIns` is the test's
- * stand-in. Call it before importing the app.
- */
+/** Register only the test doubles. Bun reads the normal TSX and tsconfig aliases directly. */
 export function readViews(standIns: StandIns = {}): void {
-  holder.__standIns = standIns
-  const standInFor = (specifier: string, url: string) => Object.keys(standIns).find((key) => specifier === key || url.endsWith(`/ui/src/${key}`))
-  registerHooks({
-    resolve: (specifier, context, next) => {
-      const resolved = next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context)
-      const key = standInFor(specifier, resolved.url)
-      return key ? { url: `data:text/javascript,${encodeURIComponent(standInSource(key, standIns[key]!))}`, shortCircuit: true } : resolved
-    },
-    load: (url, context, next) => {
-      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
-      if (!url.endsWith('.tsx')) return next(url, context)
-      const file = fileURLToPath(url)
-      return { format: 'module', source: transformSync(file, readFileSync(file, 'utf8'), { jsx: { runtime: 'automatic' } }).code, shortCircuit: true }
-    },
-  })
+  for (const [key, exports] of Object.entries(standIns)) {
+    mock.module(/\.[jt]sx?$/.test(key) ? `@/${key}` : key, () => exports)
+  }
 }
 
 /** A stand-in that draws nothing and counts its draws in `draws` under `name`. */

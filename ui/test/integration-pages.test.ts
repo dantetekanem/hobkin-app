@@ -1,3 +1,4 @@
+import './session-storage.ts'
 import assert from 'node:assert/strict'
 import { after, mock, test } from 'node:test'
 import { withFixturePart } from './integration-fixture.ts'

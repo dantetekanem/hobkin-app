@@ -13,12 +13,12 @@ Check where the copy stands with git before you change anything: its branch, its
 
 Bring the copy up to {{branch}} on origin, then install its packages.
 
-- When the copy is on {{branch}} with nothing of its own, fast-forward it and install in one command, so the install is done before anything restarts: `git fetch origin {{branch}} && git merge --ff-only origin/{{branch}} && pnpm run bootstrap`.
+- When the copy is on {{branch}} with nothing of its own, fast-forward it and install in one command, so the install is done before anything restarts: `git fetch origin {{branch}} && git merge --ff-only origin/{{branch}} && bun run bootstrap`.
 - When {{branch}} has commits that origin does not have, merge origin's {{branch}} into it and install. Never rebase. When the merge conflicts, stop and ask the user here.
 - When the copy is on another branch or has uncommitted changes, ask the user here before you touch it. Offer to commit the changes on a branch of their own and switch to {{branch}}, or to leave the copy as it is.
 - When the install fails, read why, and fix what is missing from the copy's setup, such as a tool the README names. Never change a lockfile or package.json to get it through.
 
-If the update changes anything under `src-tauri`, `pnpm tauri dev` rebuilds the app and restarts it about a minute after the merge. That ends this turn and the other agents running in hobkin. So run the merge and the install together, and write your report right after.
+If the update changes anything under `src-tauri`, `bun run tauri dev` rebuilds the app and restarts it about a minute after the merge. That ends this turn and the other agents running in hobkin. So run the merge and the install together, and write your report right after.
 
 ## What you never do
 

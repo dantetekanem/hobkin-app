@@ -184,7 +184,8 @@ for (const disposition of ['started', 'queued', 'handled', undefined]) {
 
 test('harness argv keeps job identity controls and prompt text off the command line', t => {
   const pi = buildInvocation(request(t));
-  assert.equal(pi.command, 'pi');
+  assert.equal(pi.command, process.execPath);
+  assert.match(pi.args[0], /\/cli\.js$/);
   assertOrdinaryPiDefaults(pi.args);
   assert.ok(!pi.args.includes('--model'));
   assert.equal(pi.args[pi.args.indexOf('--thinking') + 1], 'medium');
@@ -744,7 +745,8 @@ test('a goal\'s work run reads its own prompt in place of the code prompt, and n
 test('a work run keeps normal Pi permissions, tools and both sets of directions', async t => {
   for (const [purpose, heading] of [['work-discover', /find the user's projects/], ['work-look', /look at a project/], ['work-do', /finish one item/]]) {
     const input = { ...request(t), purpose };
-    const { args } = buildInvocation(input);
+    const { args: [entry, ...args] } = buildInvocation(input);
+    assert.match(entry, /\/cli\.js$/);
 
     assertOrdinaryPiDefaults(args);
     const systemPrompts = args.flatMap((arg, index) => arg === '--append-system-prompt' ? [args[index + 1]] : []);

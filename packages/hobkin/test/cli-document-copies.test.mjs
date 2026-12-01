@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import { WorkDirector } from '../src/cli/work/director.mjs';
 // A real application on a temporary home with the fake main chat, as cli-rebuild.test.mjs opens one. Its clock does not tick.
 async function open(t, { learning = false } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-copies-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';
@@ -43,7 +44,7 @@ test('with learning on, a tick with nothing new reads no runs, and a run that fi
 // The runtime alone, as cli-state-copy.test.mjs opens it, so no refresh of an application reads the document meanwhile.
 async function runtimeOnly(t) {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-copies-runtime-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const runtime = await HobkinRuntime.open(root, initialize(root, { cwd: root }), {
     createMain: async () => { throw Error('This test opens no main session.'); },
   });
@@ -107,7 +108,7 @@ test('looking for hobkins to title reads no runs while none is still named by it
 
 test('a run in the user\'s folder stops on the next look once the folder leaves its branch, and a rebase or a worktree reads right', async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-copies-folder-')));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  removeAfterTests(base);
   const repo = repository(base, 'api');
   git(repo, 'switch', '-qc', 'hobkin/one');
   const tree = join(base, 'tree');

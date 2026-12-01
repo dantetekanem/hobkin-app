@@ -22,6 +22,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { HobkinApplication } from 'hobkin/src/cli/application.mjs'
 import { initialize, setTelemetryUpload } from 'hobkin/src/cli/config.mjs'
+import { builtInReply } from '../../../host/src/scripted.ts'
 import { DEV_UI_ORIGIN } from '../../../host/src/access.ts'
 import { startHost, type RunningHost } from '../../../host/src/host.ts'
 import { descendants, machineCpu, therm, type Running } from './processes.ts'
@@ -150,7 +151,7 @@ async function until(check: () => boolean, what: string, ms = 60_000) {
   }
 }
 
-interface Counts { type: 'counts'; messages: number; bytes: number; states: number; largest: number; firstState: number; p50: number; p99: number }
+interface Counts { type: 'counts'; messages: number; bytes: number; states: number; largest: number; firstState: number; p50: number; p99: number; requests: Record<string, number | null> }
 
 /** The fake window, connected once its first state came, and the jobs it watches. */
 function startWindow(host: RunningHost) {
@@ -205,7 +206,9 @@ async function openHost(root: string) {
   mkdirSync(BACKUPS, { recursive: true })
   // No automatic backup during the lab.
   writeFileSync(join(BACKUPS, 'config.json'), JSON.stringify({ enabled: false, cadence: 'daily', limit: 1 }))
-  const host = opened.host = await startHost({ root, port: 0, origins: [DEV_UI_ORIGIN], backupsDir: BACKUPS, log: (line: string) => log(`host: ${line}`) })
+  // Keep the same seeded messages, without spending minutes animating their words before measurement.
+  const scripted = SEED ? { reply: (call: Parameters<typeof builtInReply>[0]) => ({ ...builtInReply(call), chunkMs: 0 }) } : undefined
+  const host = opened.host = await startHost({ root, scripted, port: 0, origins: [DEV_UI_ORIGIN], backupsDir: BACKUPS, log: (line: string) => log(`host: ${line}`) })
   if (host.port === 5188) throw Error('The lab host must never take the live port.')
   await until(() => Boolean(app?.runtime?.main) && app.snapshot?.connection === 'connected', 'hobkin to open')
   return host
@@ -400,6 +403,8 @@ async function measured() {
 
   const delay = monitorEventLoopDelay({ resolution: 10 })
   const elu0 = performance.eventLoopUtilization()
+  const treePids = [process.pid, ...descendants(process.pid).map(child => child.pid)]
+  const treeStart = usageOf(treePids)
   const t0 = performance.now()
   const samples: Sample[] = [sample(t0)]
   await window?.read(true)
@@ -447,6 +452,7 @@ async function measured() {
   clearInterval(driver)
   clearInterval(guard)
   clearInterval(sampler)
+  const treeEnd = usageOf(treePids)
   const atEnd = usageOf(pis)
   if (REAL_PI) machine.thermAfter = therm()
   delay.disable()
@@ -469,6 +475,8 @@ async function measured() {
     cpuUserPerWall: (last.cpuUser - first.cpuUser) / wall,
     eventLoopUtilization: elu.utilization,
     loopDelayMs: { p99: delay.percentile(99) / 1e6, max: delay.max / 1e6 },
+    processTree: { cores: cpuShare(treeStart, treeEnd, wall), rssEndMiB: treeEnd.reduce((sum, p) => sum + p.rssKB, 0) / 1024, processes: treeEnd.length },
+    requests: socket?.requests,
     eventsPerSecond: delta.events / wall,
     publishesPerSecond: delta.onChange / wall,
     activityPublishesPerSecond: delta.publishActivity / wall,

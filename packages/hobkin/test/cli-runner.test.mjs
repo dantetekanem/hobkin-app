@@ -1121,7 +1121,7 @@ test('real durable receipts and ordinary reports survive reopening without rerun
       calls++;
       return {
         status: 'completed',
-        text: 'Nothing new',
+        text: 'Useful: the nightly backup restored 42 records.',
         cost: null,
       };
     },
@@ -1143,8 +1143,8 @@ test('real durable receipts and ordinary reports survive reopening without rerun
     await runtime.idle();
     const snapshot = await runner.snapshot();
     assert.equal(calls, 1);
-    assert.equal(snapshot.runs[0].result.text, 'Nothing new');
-    assert.equal(snapshot.reports[0].text, 'Nothing new');
+    assert.equal(snapshot.runs[0].result.text, 'Useful: the nightly backup restored 42 records.');
+    assert.equal(snapshot.reports[0].text, 'Useful: the nightly backup restored 42 records.');
     assert.equal(snapshot.runs[0].status, 'completed');
     await runner.stop();
   } finally {

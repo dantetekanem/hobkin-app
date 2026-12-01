@@ -4,6 +4,12 @@
  */
 import { CHIPS, type Chip } from './feed.ts'
 
+export function assertLockedSubset(pinned: Record<string, unknown>, reduced: Record<string, unknown>): void {
+  for (const [name, entry] of Object.entries(reduced)) {
+    if (JSON.stringify(pinned[name]) !== JSON.stringify(entry)) throw Error(`Stage changed the locked resolution of ${name}.`)
+  }
+}
+
 /** What one source file asks for at run time. */
 export interface References {
   /** Modules it imports, statically or with a literal `import()`. */
@@ -19,7 +25,7 @@ export interface References {
 // An import clause holds only names, braces, commas, `*` and `as`, so the clause before `from` is limited to those
 // characters. That keeps a match from running across ordinary code into a later string.
 const STATIC = /^[ \t]*(?:import|export)\s+(?!type\s)(?:[\w\s{},*$]*?\bfrom\s*)?(['"])([^'"\n]+)\1/gm
-// `typeof import('x')` is a type, which Node's type stripping erases, so it loads nothing.
+// `typeof import('x')` is a type, which Bun's type stripping erases, so it loads nothing.
 const DYNAMIC = /(?<!typeof\s*)\bimport\(\s*(['"])([^'"\n]+)\1\s*\)/g
 const URL_CALL = /new URL\(\s*([^()]*?)\s*,\s*import\.meta\.url\s*\)/g
 const RESOLVE_CALL = /import\.meta\.resolve\(\s*([^()]*?)\s*\)/g
@@ -141,7 +147,7 @@ export function undeclaredPackages(packages: Iterable<string>, root: Pick<RootPa
   return [...packages].filter((name) => !(name in (root.dependencies ?? {})))
 }
 
-/** The staged app's package.json: the fields Node reads at run time, and the host's own imports pinned to what is installed. */
+/** The staged app's package.json: the fields Bun reads at run time, and the host's own imports pinned to what is installed. */
 export function appPackage(root: RootPackage, versions: Readonly<Record<string, string>>): AppPackage {
   const dependencies = Object.fromEntries(Object.entries(versions).sort(([left], [right]) => left.localeCompare(right)))
   return {
@@ -170,12 +176,12 @@ export interface StageArguments {
   runtime: StagedFrom | null
   /** The Mac chip the stage is for. Native modules for any other platform or chip are left out. */
   chip: Chip
-  /** The official Node binary to carry, or null for the one the hobkin checkout downloaded. */
-  node: string | null
+  /** The official Bun binary to carry, or null for the one the hobkin checkout downloaded. */
+  bun: string | null
 }
 
 export const STAGE_USAGE =
-  'Usage: node scripts/package/stage.ts [--time <ISO time>] [--client <dir> --client-commit <sha>] [--runtime <dir> --runtime-commit <sha>] [--chip aarch64|x86_64] [--node <official node binary>]'
+  'Usage: bun scripts/package/stage.ts [--time <ISO time>] [--client <dir> --client-commit <sha>] [--runtime <dir> --runtime-commit <sha>] [--chip aarch64|x86_64] [--bun <official Bun binary>]'
 
 /**
  * The stage's arguments. A folder and its commit come together: a folder made by `git archive` has no history to
@@ -186,7 +192,7 @@ export function stageArguments(args: readonly string[]): StageArguments {
   const rest = [...args]
   while (rest.length) {
     const flag = rest.shift()!
-    if (!['--time', '--client', '--client-commit', '--runtime', '--runtime-commit', '--chip', '--node'].includes(flag)) throw Error(`Unknown option: ${flag}\n${STAGE_USAGE}`)
+    if (!['--time', '--client', '--client-commit', '--runtime', '--runtime-commit', '--chip', '--bun'].includes(flag)) throw Error(`Unknown option: ${flag}\n${STAGE_USAGE}`)
     const value = rest.shift()
     if (!value || value.startsWith('--')) throw Error(`${flag} needs a value.\n${STAGE_USAGE}`)
     values.set(flag, value)
@@ -207,7 +213,7 @@ export function stageArguments(args: readonly string[]): StageArguments {
     client: source('client'),
     runtime: source('runtime'),
     chip: chip as Chip,
-    node: values.get('--node') ?? null,
+    bun: values.get('--bun') ?? null,
   }
 }
 
@@ -225,7 +231,7 @@ export interface PackageManifest {
   createdAt: string
   app: { name: string; version: string } & StagedCommit
   runtime: { name: string; version: string } & StagedCommit
-  node: { version: string }
+  bun: { version: string }
   /** The Mac chip the package runs on. */
   chip: Chip
   /** Bytes in each top-level folder of the package. */
@@ -243,25 +249,25 @@ export function packageManifest(input: Omit<PackageManifest, 'format'>): Package
     createdAt: input.createdAt,
     app: { name: input.app.name, version: input.app.version, ...stagedCommit(input.app) },
     runtime: { name: input.runtime.name, version: input.runtime.version, ...stagedCommit(input.runtime) },
-    node: { version: input.node.version },
+    bun: { version: input.bun.version },
     chip: input.chip,
     sizes,
   }
 }
 
-/** What `file`, `otool -L` and `codesign -dv --verbose=2` printed for a Node binary. */
-export interface NodeBinaryFacts {
+/** What `file`, `otool -L` and `codesign -dv --verbose=2` printed for a Bun binary. */
+export interface BunBinaryFacts {
   file: string
   libraries: string
   signature: string
 }
 
-// The Node.js project's Apple Developer ID team, as its release binaries are signed.
-const NODE_TEAM = 'HX7739G8FX'
+// The Bun project's Apple Developer ID team, as its release binaries are signed.
+const BUN_TEAM = '7FRXF46ZSN'
 const SYSTEM_LIBRARY = /^(\/usr\/lib\/|\/System\/)/
 
-/** Why a Node binary cannot be carried in the app, or nothing when it is a standalone official build for the chip. */
-export function nodeBinaryProblems({ file, libraries, signature }: NodeBinaryFacts, chip: Chip): string[] {
+/** Why a Bun binary cannot be carried in the app, or nothing when it is a standalone official build for the chip. */
+export function bunBinaryProblems({ file, libraries, signature }: BunBinaryFacts, chip: Chip): string[] {
   const problems: string[] = []
   const arch = chip === 'aarch64' ? 'arm64' : 'x86_64'
   if (!new RegExp(`Mach-O 64-bit executable ${arch}$`).test(file.trim())) problems.push(`it is not an ${arch} executable: ${file.trim()}`)
@@ -272,8 +278,8 @@ export function nodeBinaryProblems({ file, libraries, signature }: NodeBinaryFac
     .map((line) => line.trim().split(' (')[0]!)
     .filter((library) => library && !SYSTEM_LIBRARY.test(library))
   if (outside.length) problems.push(`it loads libraries outside macOS: ${outside.join(', ')}`)
-  const official = signature.includes('Authority=Developer ID Application: Node.js Foundation') && signature.includes(`TeamIdentifier=${NODE_TEAM}`)
-  if (!official) problems.push("it is not signed with the Node.js project's Developer ID")
+  const official = signature.includes('Authority=Developer ID Application: Jarred Sumner') && signature.includes(`TeamIdentifier=${BUN_TEAM}`)
+  if (!official) problems.push("it is not signed with the Bun project's Developer ID")
   return problems
 }
 

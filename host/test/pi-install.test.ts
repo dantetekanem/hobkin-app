@@ -7,7 +7,7 @@ import type { PiSetup } from '#shared/protocol/setup.ts'
 import { PI_PACKAGES } from '#shared/setup/pi-packages.ts'
 import { agentPrompt } from '#shared/setup/agent-prompt.ts'
 import { createClientTool } from '../src/client-tool.ts'
-import { findProgram, installPackage, installPi, piAgentFolder, piSetup, piSetupHandlers, pinnedPi, programPlaces, refuseInstall, type PiRun } from '../src/pi/install.ts'
+import { bundledPiSetup, findProgram, installPackage, installPi, piAgentFolder, piSetup, piSetupHandlers, pinnedPi, programPlaces, refuseInstall, type PiRun } from '../src/pi/install.ts'
 import { nodeBuild } from '../src/pi/node.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
@@ -21,6 +21,18 @@ const fakeRun = (answers: Record<string, Answer>, calls: Call[] = []): PiRun => 
   if ('error' in answer) done(answer.error, answer.stdout ?? '', answer.stderr ?? '')
   else done(null, answer.stdout, answer.stderr ?? '')
 }
+
+test('the desktop reads the bundled Pi with Bun, independently of shell-installed tools', async () => {
+  const calls: Call[] = []
+  const state = await bundledPiSetup({ run: (file, args, options, done) => {
+    calls.push({ program: file, args: [...args], timeout: options.timeout, path: options.env.PATH ?? '' })
+    done(null, args.at(-1) === '--version' ? pinnedPi() : '', '')
+  } })
+  assert.equal(state.version, pinnedPi())
+  assert.equal(state.bunVersion, process.versions.bun)
+  assert.equal(state.canInstall, false)
+  assert.ok(calls.every(call => call.program === process.execPath && call.args[0]?.endsWith('/cli.js')))
+})
 
 const PI = '/fake.invalid/bin/pi'
 const NPM = '/fake.invalid/bin/npm'
@@ -56,6 +68,7 @@ test('pi and npm are found on the PATH, then where pnpm, npm and Homebrew put th
   assert.equal(findProgram('npm', { path: '', home: folder }), npmGlobal)
   assert.equal(findProgram('npm', { path: '', home: folder, places: [] }), null)
   assert.deepEqual(programPlaces('/Users/someone'), [
+    '/Users/someone/.bun/bin',
     '/Users/someone/Library/pnpm',
     '/Users/someone/.npm-global/bin',
     '/opt/homebrew/bin',

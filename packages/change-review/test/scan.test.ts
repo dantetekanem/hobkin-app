@@ -190,7 +190,12 @@ test('runScan answers why when the scan fails, writes no pack, or takes too long
   assert.deepEqual(await runScan({ cwd: slow.dir, base: 'a', head: 'b', program: slow.program, timeoutMs: 500 }), { ok: false, reason: 'the scan took longer than 0.5 seconds.' })
   assert.ok(Date.now() - started < 5_000)
 
-  assert.deepEqual(await runScan({ cwd: slow.dir, base: 'a', head: 'b', program: join(slow.dir, 'missing') }), { ok: false, reason: `agentic-search could not start: spawn ${join(slow.dir, 'missing')} ENOENT` })
+  const missing = await runScan({ cwd: slow.dir, base: 'a', head: 'b', program: join(slow.dir, 'missing') })
+  assert.equal(missing.ok, false)
+  if (!missing.ok) {
+    assert.match(missing.reason, /^agentic-search could not start: .*ENOENT/)
+    assert.ok(missing.reason.includes(join(slow.dir, 'missing')))
+  }
 })
 
 test("a scan that agentic-search refuses for a newer option, by name, runs once more without it; any other refusal stops it with the tool's words", async (t) => {

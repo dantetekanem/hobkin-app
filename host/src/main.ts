@@ -1,4 +1,4 @@
-import 'hobkin/src/cli/node-runtime.mjs'
+import 'hobkin/src/cli/bun-runtime.mjs'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { DEV_PORT } from './access.ts'
@@ -8,10 +8,9 @@ import { startHost } from './host.ts'
 import { chooseFolder } from './folder-pick.ts'
 import { openFileInSystem, openInSystem } from './open.ts'
 import { watchParent } from './parent-watch.ts'
-import { findProgram, installPackage, installPi, piAgentFolder } from './pi/install.ts'
+import { installPackage, piAgentFolder } from './pi/install.ts'
 import { configLauncher } from './setup-launcher.ts'
 import { refreshPath } from './pi/login-path.ts'
-import { addOwnNode, installNode, nodeBin } from './pi/node.ts'
 import { setupProofTools } from './setup-proof.ts'
 import { openInBrowser } from './signin.ts'
 import { findGh, spawnGh } from './review/gh.ts'
@@ -71,10 +70,7 @@ async function main(args: readonly string[]): Promise<void> {
     console.log('The model is scripted: a message sent here gets a scripted reply, and both stay in the real conversation.')
   }
 
-  // A Node hobkin installed for itself on an earlier run goes on the PATH before anything starts, so its npm, the Pi
-  // that npm installed, and everything hobkin starts find them.
-  if (options.live) addOwnNode(home.root)
-  // And so does a gh hobkin installed for itself, for Change Review and everything else hobkin starts.
+  // Include a gh hobkin installed for itself, for Change Review and everything else hobkin starts.
   if (options.live) addOwnGh(home.root)
 
   // A scripted sign-in has no page to approve on, so nothing is ever opened in the browser for it.
@@ -99,13 +95,9 @@ async function main(args: readonly string[]): Promise<void> {
     pickFolder: () => chooseFolder(),
     ...scripted,
     // Installing Pi or a Pi package changes the Mac outside the app: only a live host may, on the user's word in the window.
-    // A live host may also install a Node of hobkin's own for a Mac without npm, and asks the login shell for its PATH
-    // again when the setup finds no Pi or no npm.
     ...(options.live
       ? {
-          installPi: () => installPi({ ownNode: nodeBin(home.root) }),
-          installPiPackage: (name: string) => installPackage(name, { agentDir: piAgentFolder, ownNode: nodeBin(home.root), launcher: () => configLauncher(home.root) }),
-          installNode: () => installNode({ root: home.root }),
+          installPiPackage: (name: string) => installPackage(name, { agentDir: piAgentFolder, launcher: () => configLauncher(home.root) }),
           refreshPath: () => refreshPath(),
           // The first-run setup sets up the TLA+ tools by default, through hobkin's own proof setup (050-tla-proofs).
           installProofTools: (root: string) => setupProofTools(root),
@@ -117,7 +109,7 @@ async function main(args: readonly string[]): Promise<void> {
               return { finished: true }
             },
             claude: () => installClaude(),
-            qmd: () => installQmd({ findNpm: () => findProgram('npm', { ownNode: nodeBin(home.root) }) }),
+            qmd: () => installQmd(),
           },
           programSignIns: new ProgramSignIns({ find: (name) => (name === 'gh' ? findGh() : findClaude()) }),
         }

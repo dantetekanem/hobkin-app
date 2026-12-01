@@ -1,31 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire, registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { SAMPLE_RUNS } from '../src/features/proofs/sample.ts'
 
-// The app's `@/` imports point at ui/src, as Vite resolves them. Components are TSX, which Node reads once Vite's own
-// transformer has turned it into JavaScript. Style sheets are nothing here, and the theme is light: the window's theme
-// module reads the page as it loads.
-const { transformSync } = (await import(createRequire(import.meta.resolve('vite')).resolve('rolldown/experimental'))) as {
-  transformSync: (file: string, source: string, options: object) => { code: string }
-}
-const THEME = 'data:text/javascript,export const useTheme = () => "light"'
-registerHooks({
-  resolve: (specifier, context, next) => {
-    if (specifier === '@/app/theme.ts') return { url: THEME, shortCircuit: true }
-    return next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context)
-  },
-  load: (url, context, next) => {
-    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
-    if (!url.endsWith('.tsx')) return next(url, context)
-    const file = fileURLToPath(url)
-    return { format: 'module', source: transformSync(file, readFileSync(file, 'utf8'), { jsx: { runtime: 'automatic' } }).code, shortCircuit: true }
-  },
-})
+mock.module('@/app/theme.ts', () => ({ useTheme: () => 'light' }))
 const { MathView } = await import('../src/features/proofs/math/MathView.tsx')
 const { GraphView } = await import('../src/features/proofs/graph/GraphView.tsx')
 

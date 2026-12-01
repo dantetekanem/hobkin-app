@@ -37,6 +37,8 @@ export const piVersionPasses = (version: string | null): boolean => {
 
 /** Pi on this Mac. Checks, agents and work mode start the `pi` program, so they need it installed. */
 export interface PiSetup {
+  /** Present when the host supplies both Bun and Pi. Older hosts report their external Node installation. */
+  bunVersion?: string
   /** A `pi` program was found. */
   installed: boolean
   /** Its version, such as "1.5.0". Null when there is none or it did not say. */

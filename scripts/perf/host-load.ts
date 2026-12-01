@@ -2,7 +2,7 @@
  * What the Node host spends with N agents writing at once (spec 052, A11): its share of a core, publishes a second,
  * milliseconds per publish and socket bytes a second.
  *
- * Run from the repo root: node scripts/perf/host-load.ts --agents 100 --history 500 --seconds 60
+ * Run from the repo root: bun scripts/perf/host-load.ts --agents 100 --history 500 --seconds 60
  *   --agents N      work agents streaming at once (1)
  *   --history K     past cycles each agent has already worked, a message and a tool call each (0)
  *   --seconds S     the measured window (60)

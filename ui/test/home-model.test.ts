@@ -342,7 +342,7 @@ test('Projects uses only chosen state and exact work provenance without declarin
 })
 
 test('day strip uses local midnight across DST and only actual scheduled observations', () => {
-  const previous = process.env.TZ
+  const previous = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   process.env.TZ = 'America/New_York'
   try {
     const localNow = new Date(2026, 2, 8, 12).getTime()
@@ -369,8 +369,7 @@ test('day strip uses local midnight across DST and only actual scheduled observa
       25 * 3600000,
     )
   } finally {
-    if (previous === undefined) delete process.env.TZ
-    else process.env.TZ = previous
+    process.env.TZ = previous
   }
 })
 

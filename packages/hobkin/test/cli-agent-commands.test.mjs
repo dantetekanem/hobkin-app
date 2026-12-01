@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
@@ -28,7 +29,7 @@ async function until(check, ms = 5000) {
 }
 const folder = t => {
   const path = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-commands-')));
-  t.after(() => rmSync(path, { recursive: true, force: true }));
+  removeAfterTests(path);
   return path;
 };
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { registerHooks } from 'node:module'
+
 import { HostConnection } from '../src/lib/host/connection.ts'
 import type { HostMessage } from '#shared/protocol/messages.ts'
 import type { ModelsState, ProviderAccess } from '#shared/protocol/models.ts'
@@ -95,43 +95,38 @@ test('model loss keeps Stop and agent canvases available without allowing a mess
 })
 
 test('Stop dispatches without a model and reports a disconnected refusal', { timeout: 2000 }, async (t) => {
-  const aliases = registerHooks({ resolve(specifier, context, next) {
-    return next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context)
-  } })
-  try {
-    const { useChat } = await import('../src/features/chat/chat-store.ts')
-    const { hostStore } = await import('../src/lib/host/client.ts')
-    hostStore.setState(
-      {
-        ...initialHostState,
-        home: '/isolated',
-        link: 'open',
-        owner: { state: 'live', limits: { images: 4, imageBytes: 1 } },
-        models: { ...MODELS, models: [] },
-        signIn: { status: 'signed-out' },
-        snapshot: { busy: true, stopControls: { ...stopControls, home: '/isolated' } },
-      },
-      true,
-    )
-    const calls: string[] = []
-    t.mock.method(HostConnection.prototype, 'command', async (name: string, args: unknown) => {
-      calls.push(name)
-      if (hostStore.getState().link !== 'open') throw Error('Disconnected')
-      return { ...(args as object), stop: { status: 'unknown' }, closure: { status: 'unsupported' }, descendants: { status: 'unknown', agents: [], cleanupScope: 'none', detachedCleanup: 'unknown' }, queueRecovery: { status: 'unknown' } }
-    })
-    useChat.setState({ problem: null })
-    assert.equal(availabilityOf(hostStore.getState()).ready, false)
-    assert.equal(availability.canStopConversation(hostStore.getState()), true)
-    useChat.getState().stop()
-    await new Promise<void>((done) => setImmediate(done))
-    assert.deepEqual(calls, ['execution.stop'])
-    assert.equal(useChat.getState().problem, null)
-    hostStore.setState({ link: 'lost' })
-    useChat.getState().stop()
-    await new Promise<void>((done) => setImmediate(done))
-    assert.equal(useChat.getState().problem, 'Not stopped: No live conversation control.')
-    assert.deepEqual(calls, ['execution.stop'])
-  } finally { aliases.deregister() }
+  const { useChat } = await import('../src/features/chat/chat-store.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  hostStore.setState(
+    {
+      ...initialHostState,
+      home: '/isolated',
+      link: 'open',
+      owner: { state: 'live', limits: { images: 4, imageBytes: 1 } },
+      models: { ...MODELS, models: [] },
+      signIn: { status: 'signed-out' },
+      snapshot: { busy: true, stopControls: { ...stopControls, home: '/isolated' } },
+    },
+    true,
+  )
+  const calls: string[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: string, args: unknown) => {
+    calls.push(name)
+    if (hostStore.getState().link !== 'open') throw Error('Disconnected')
+    return { ...(args as object), stop: { status: 'unknown' }, closure: { status: 'unsupported' }, descendants: { status: 'unknown', agents: [], cleanupScope: 'none', detachedCleanup: 'unknown' }, queueRecovery: { status: 'unknown' } }
+  })
+  useChat.setState({ problem: null })
+  assert.equal(availabilityOf(hostStore.getState()).ready, false)
+  assert.equal(availability.canStopConversation(hostStore.getState()), true)
+  useChat.getState().stop()
+  await new Promise<void>((done) => setImmediate(done))
+  assert.deepEqual(calls, ['execution.stop'])
+  assert.equal(useChat.getState().problem, null)
+  hostStore.setState({ link: 'lost' })
+  useChat.getState().stop()
+  await new Promise<void>((done) => setImmediate(done))
+  assert.equal(useChat.getState().problem, 'Not stopped: No live conversation control.')
+  assert.deepEqual(calls, ['execution.stop'])
 })
 
 test('the conversation waits for a model, whichever provider it comes from', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import type { RunSummary, WireSnapshot } from '../../shared/protocol/snapshot.ts'
 import { listedAgents } from '../src/features/hobkins/list.ts'
@@ -11,7 +11,7 @@ import { agentsFrom, idleWords } from '../src/lib/host/frame.ts'
 // `running` and marks it `idle`, with when its turn ended.
 
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } } })
 const { agentCounts, atRest, othersCount, waitingRowWords } = await import('../src/app/running-agents.ts')
 

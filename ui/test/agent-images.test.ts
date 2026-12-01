@@ -1,19 +1,14 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
-import { resolve } from 'node:path'
+
+
 import { after, test, type TestContext } from 'node:test'
-import { pathToFileURL } from 'node:url'
+
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import { HostConnection } from '../src/lib/host/connection.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 import { initialHostState } from '../src/lib/host/state.ts'
 
-const aliasHooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (!specifier.startsWith('@/')) return nextResolve(specifier, context)
-    return nextResolve(pathToFileURL(resolve(import.meta.dirname, '../src', specifier.slice(2))).href, context)
-  },
-})
+
 const previousFileReader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader')
 Object.defineProperty(globalThis, 'FileReader', { configurable: true, value: class {
   result: string | null = null
@@ -23,7 +18,7 @@ Object.defineProperty(globalThis, 'FileReader', { configurable: true, value: cla
 after(() => {
   if (previousFileReader) Object.defineProperty(globalThis, 'FileReader', previousFileReader)
   else Reflect.deleteProperty(globalThis, 'FileReader')
-  aliasHooks.deregister()
+
 })
 const { imagesReady, useAgentImages } = await import('../src/features/work/agent-images.ts')
 const { useAgentThreads } = await import('../src/features/work/agent-threads.ts')

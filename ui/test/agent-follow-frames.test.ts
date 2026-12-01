@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { mock, test } from 'node:test'
 
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 
 const { createElement, useState } = await import('react')
 

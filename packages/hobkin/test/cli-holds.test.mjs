@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ const clock = () => new Date('2026-01-02T12:00:00Z');
 
 function home(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-holds-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';

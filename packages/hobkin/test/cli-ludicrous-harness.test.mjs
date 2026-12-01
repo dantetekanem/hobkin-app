@@ -24,8 +24,9 @@ function folder(t) {
 }
 
 test('a Ludicrous Pi loads only its skills, and MCP servers only when the plan names them', () => {
-  const { command, args } = ludicrousInvocation(asked());
-  assert.equal(command, 'pi');
+  const { command, args: [entry, ...args] } = ludicrousInvocation(asked());
+  assert.equal(command, process.execPath);
+  assert.match(entry, /\/cli\.js$/);
   assert.deepEqual(args.slice(0, 3), ['--print', '--mode', 'text']);
   // Discovery is off for extensions, so only the named one loads, load_skill, and Pi's MCP support is off: no server of the user's.
   assert.equal(args.filter(arg => arg === '--no-extensions').length, 1);

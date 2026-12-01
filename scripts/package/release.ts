@@ -7,7 +7,7 @@ import { CHIPS, FEED, releaseCommand, releaseNames, REPOSITORY, shellLine, updat
  * Gathers what `build.ts` made for each chip into `dist/release/`, under the names the files are published with,
  * and writes the updater's feed beside them. Run it after the builds:
  *
- *   node scripts/package/release.ts "What changed in this version."
+ *   bun scripts/package/release.ts "What changed in this version."
  *
  * `build.ts` copies a chip's DMG, updater archive and signature to `dist/built/<chip>/` only once they are signed,
  * notarized, stapled and checked, so nothing else can reach a release. A chip that was not built is left out, and

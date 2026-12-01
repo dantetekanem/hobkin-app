@@ -25,23 +25,23 @@ const probe = `
     assert.equal(readMode(root).enabled, false);
     assert.equal(readItems(root, 'recovery').find(item => item.key === marker)?.title, marker);
     assert.equal((await runtime.state()).runs[marker]?.result?.text, marker);
-    console.log(JSON.stringify({ marker, node: process.version }));
+    console.log(JSON.stringify({ marker, runtime: process.versions.bun ? 'bun' : 'node' }));
   } finally { await runtime.close(); }
 `;
 
 /** Guest only. Owner has already bound and exported both commits and installed each tree's frozen dependencies. */
-export async function rehearseCheckoutPair({ scratch, candidate, prior, env, node = process.execPath }) {
+export async function rehearseCheckoutPair({ scratch, candidate, prior, env, candidateRuntime, priorRuntime }) {
   const active = join(scratch, 'active');
   const records = join(scratch, 'recovery-home');
   await mkdir(records);
   const marker = randomUUID();
-  for (const [action, tree] of [['seed', candidate], ['recover', prior]]) {
+  for (const [action, tree, runtime] of [['seed', candidate, candidateRuntime], ['recover', prior, priorRuntime]]) {
     await rename(tree, active);
     try {
-      const { stdout } = await exec(node, ['--input-type=module', '-e', probe, action, records, marker], {
+      const { stdout } = await exec(runtime, ['--input-type=module', '-e', probe, action, records, marker], {
         cwd: active, env, timeout: 60000, maxBuffer: 1024 * 1024,
       });
-      assert.deepEqual(JSON.parse(stdout.trim()), { marker, node: process.version });
+      assert.deepEqual(JSON.parse(stdout.trim()), { marker, runtime: runtime.endsWith('/bun') ? 'bun' : 'node' });
     } finally { await rename(active, tree); }
   }
 }

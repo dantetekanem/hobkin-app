@@ -1,7 +1,7 @@
 /**
  * Builds the Mac app for one chip from one commit, signed with a Developer ID, notarized and stapled:
  *
- *   node scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder, dist/build by default>]
+ *   bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder, dist/build by default>]
  *
  * From the environment, never printed:
  *   APPLE_SIGNING_IDENTITY        "Developer ID Application: <name> (<team id>)", or - for an ad hoc proof run
@@ -29,8 +29,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { checksumOf, nodeBuild } from '../../host/src/pi/node.ts'
-import { nodeArch } from './binaries.ts'
+
 import { CHIPS, type Chip } from './feed.ts'
 import { describeSignature, signatureSummary } from './sign.ts'
 import { notarizationVerdict, notarytoolCredentials, releaseSigning, signatureProblems, type NotaryAuth, type ReleaseSigning } from './signing.ts'
@@ -38,7 +37,7 @@ import { isInside, machOFilesUnder } from './tree.ts'
 import { updaterSignatureProblems } from './updater-signature.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
-const USAGE = 'Usage: node scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder>]'
+const USAGE = 'Usage: bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder>]'
 const NOTARY_VARS = ['APPLE_API_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY_PATH', 'APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID']
 const SECRET_VARS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD']
 const OPEN_MS = 90_000
@@ -109,40 +108,34 @@ function exportCommit(commit: string, work: string): string {
   return source
 }
 
-/** The official Node the commit's hobkin pins, for the chip, downloaded once and checked against nodejs.org's SHASUMS256.txt. */
-async function officialNode(source: string, chip: Chip, work: string): Promise<string> {
-  const manifest = JSON.parse(readFileSync(join(source, 'packages', 'hobkin', 'package.json'), 'utf8')) as { devEngines?: { runtime?: { version?: string } } }
-  const version = manifest.devEngines?.runtime?.version
-  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) throw new Stop("packages/hobkin/package.json pins no exact Node version in devEngines.runtime.version.")
-  const build = nodeBuild(version, 'darwin', nodeArch(chip))!
-  const folder = join(work, 'node', `v${version}-darwin-${nodeArch(chip)}`)
-  const node = join(folder, 'bin', 'node')
-  if (existsSync(node)) return node
-
-  console.log(`\n== Node ${version} for ${chip}, from ${build.url}`)
+/** Download the pinned official Bun archive. Stage also checks the Developer ID, architecture and version. */
+async function officialBun(source: string, chip: Chip, work: string): Promise<string> {
+  const { engines } = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
+  const version = engines?.bun
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) throw new Stop('Expected an exact Bun pin.')
+  const name = 'bun-darwin-' + (chip === 'aarch64' ? 'aarch64' : 'x64')
+  const folder = join(work, 'bun', version, name)
+  const binary = join(folder, 'bun')
+  if (existsSync(binary)) return binary
   const fetched = async (url: string) => {
-    const answer = await fetch(url, { signal: AbortSignal.timeout(10 * 60_000) })
-    if (!answer.ok) throw new Stop(`nodejs.org answered ${answer.status} for ${url}.`)
-    return answer
+    const response = await fetch(url, { signal: AbortSignal.timeout(600_000) })
+    if (!response.ok) throw new Stop(`HTTP ${response.status} fetching ${url}`)
+    return response
   }
-  const expected = checksumOf(await (await fetched(build.sums)).text(), build.file)
-  if (!expected) throw new Stop(`nodejs.org's SHASUMS256.txt lists no ${build.file}.`)
-  const archive = Buffer.from(await (await fetched(build.url)).arrayBuffer())
-  const actual = createHash('sha256').update(archive).digest('hex')
-  if (actual !== expected) throw new Stop(`${build.file} does not match its checksum in SHASUMS256.txt.`)
-  console.log(`  sha256 ${actual} matches SHASUMS256.txt`)
-
-  mkdirSync(join(work, 'node'), { recursive: true })
-  const unpacking = mkdtempSync(join(work, 'node', 'unpacking-'))
+  const registry = `https://registry.npmjs.org/@oven/${name}`
+  const { dist } = await (await fetched(`${registry}/${version}`)).json() as { dist: { integrity: string } }
+  const archive = Buffer.from(await (await fetched(`${registry}/-/${name}-${version}.tgz`)).arrayBuffer())
+  if ('sha512-' + createHash('sha512').update(archive).digest('base64') !== dist.integrity) throw new Stop('Bun tarball integrity mismatch.')
+  mkdirSync(folder, { recursive: true })
+  const temp = mkdtempSync(join(folder, 'unpack-'))
   try {
-    writeFileSync(join(unpacking, build.file), archive)
-    run('tar', '/usr/bin/tar', ['-xzf', join(unpacking, build.file), '-C', unpacking, '--strip-components', '1', `${build.file.replace(/\.tar\.gz$/, '')}/bin/node`])
-    mkdirSync(join(folder, 'bin'), { recursive: true })
-    renameSync(join(unpacking, 'bin', 'node'), node)
+    writeFileSync(join(temp, 'bun.tgz'), archive)
+    run('tar', '/usr/bin/tar', ['-xzf', join(temp, 'bun.tgz'), '-C', temp, 'package/bin/bun'])
+    renameSync(join(temp, 'package/bin/bun'), binary)
   } finally {
-    rmSync(unpacking, { recursive: true, force: true })
+    rmSync(temp, { recursive: true, force: true })
   }
-  return node
+  return binary
 }
 
 /** The environment without any secret: what every step but `tauri build` gets. */
@@ -237,7 +230,7 @@ const answers = (port: number) =>
   })
 
 /**
- * Opens the built app on a throwaway HOME, hobkin home and Pi folder, and waits for the host it starts: on the Node in
+ * Opens the built app on a throwaway HOME, hobkin home and Pi folder, and waits for the host it starts: on the Bun in
  * the app, listening on a port of its own. Then quits the app and waits for the host to go with it.
  */
 async function openApp(app: string): Promise<void> {
@@ -245,7 +238,7 @@ async function openApp(app: string): Promise<void> {
   const trial = mkdtempSync(join(tmpdir(), 'hobkin-open-check-'))
   const [user, home, pi] = ['user', 'home', 'pi'].map((name) => join(trial, name))
   for (const folder of [user, home, pi]) mkdirSync(folder)
-  const carried = join(app, 'Contents', 'Resources', 'node', 'bin', 'node')
+  const carried = join(app, 'Contents', 'Resources', 'bun', 'bin', 'bun')
   const child = spawn(join(app, 'Contents', 'MacOS', 'hobkin'), [], {
     env: { HOME: user, CFFIXED_USER_HOME: user, HOBKIN_CLIENT_HOME: home, PI_CODING_AGENT_DIR: pi, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
     stdio: 'ignore',
@@ -265,7 +258,7 @@ async function openApp(app: string): Promise<void> {
     }
     if (!host) throw new Stop(`The app started no host on its throwaway home within ${OPEN_MS / 1000} seconds.`)
     const command = spawnSync('ps', ['-o', 'command=', '-p', String(host.pid)], { encoding: 'utf8' }).stdout.trim()
-    if (!command.startsWith(`${carried} host/src/main.ts`)) throw new Stop(`The app's host runs ${command}, not the Node in the app.`)
+    if (!command.startsWith(`${carried} host/src/main.ts`)) throw new Stop(`The app's host runs ${command}, not the Bun in the app.`)
     console.log(`  host pid ${host.pid} on port ${host.port}: ${command.replaceAll(app, '<app>').replaceAll(trial, '<trial>')}`)
   } finally {
     child.kill('SIGTERM')
@@ -329,15 +322,17 @@ async function build(args: readonly string[]): Promise<void> {
 
   const source = exportCommit(commit, work)
   const plain = { cwd: source, env: withoutSecrets() }
-  step('install the commit\'s packages from the store', 'pnpm', ['install', '--offline', '--frozen-lockfile', '--trust-lockfile', '--ignore-scripts'], plain)
-  const node = await officialNode(source, chip, work)
+  for (const cwd of [join(source, 'packages/hobkin'), source]) {
+    step('install frozen Bun packages', process.execPath, ['install', '--offline', '--frozen-lockfile', '--ignore-scripts'], { ...plain, cwd })
+  }
+  const bun = await officialBun(source, chip, work)
   const scripts = join(source, 'scripts', 'package')
-  step('stage', process.execPath, [join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--node', node], plain)
+  step('stage', process.execPath, [join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--bun', bun], plain)
   step('sign the staged Mach-O files', process.execPath, [join(scripts, 'sign.ts')], plain)
   step('check the stage runs alone', process.execPath, [join(scripts, 'check.ts')], plain)
   // An earlier build's files are never taken for this one's.
   rmSync(join(work, 'target', triple, 'release', 'bundle'), { recursive: true, force: true })
-  step('tauri build', join(source, 'node_modules', '.bin', 'tauri'), ['build', '--config', 'scripts/package/tauri.release.conf.json', '--target', triple], { cwd: source, env: tauriEnvironment(signing, work) })
+  step('tauri build', process.execPath, ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', 'scripts/package/tauri.release.conf.json', '--target', triple], { cwd: source, env: tauriEnvironment(signing, work) })
 
   const bundle = bundleOf(work, triple, chip)
   checkSignatures(bundle.app, signing.identity!)

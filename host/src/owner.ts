@@ -1,7 +1,7 @@
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { HobkinApplication, HobkinSnapshot, MainSession, MainSessionOptions, MainStartup, OpenOptions, PiSessionEvent } from 'hobkin/src/cli/application.mjs'
 import type { Decision } from 'hobkin/src/cli/decisions.mjs'
@@ -122,6 +122,7 @@ export class HomeOwner {
   private readonly options: OwnerOptions
   private timer: NodeJS.Timeout | undefined
   private opening: Promise<void> | null = null
+  private restoring = false
   private closed = false
   private stopped = false
   private lifecycle = {}
@@ -376,7 +377,7 @@ export class HomeOwner {
    * It is safe to ask again whenever something changed that could let hobkin open. The owner state says how it went.
    */
   start(): void {
-    if (this.closed || this.stopped || this.app || this.opening || this.held || (this.startup.child && !this.startup.runtime?.closed)) return
+    if (this.closed || this.restoring || this.stopped || this.app || this.opening || this.held || (this.startup.child && !this.startup.runtime?.closed)) return
     if (this.startup.cleanupSettled) this.startup = this.newStartup()
     void this.attempt()
   }
@@ -539,7 +540,7 @@ export class HomeOwner {
   }
 
   private retryLater() {
-    if (this.closed || this.stopped) return
+    if (this.closed || this.restoring || this.stopped) return
     this.held = true
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
@@ -547,7 +548,7 @@ export class HomeOwner {
       // Looking at the lock is cheap. Opening is tried only once the lock looks free, and hobkin has the last word.
       const look = async () => {
         if (await this.lockIsHeld()) return this.retryLater()
-        if (this.closed || this.stopped) return
+        if (this.closed || this.restoring || this.stopped) return
         this.held = false
         await this.attempt()
       }
@@ -636,6 +637,52 @@ export class HomeOwner {
     await app?.close()
     this.startup.cleanupSettled = true
     this.start()
+  }
+
+  /** Keep the runtime lock across the final SQLite checkpoint and the restore. */
+  async restore(content: string, replace: () => void, busy: () => boolean): Promise<void> {
+    const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
+    const { lockHome } = await import('hobkin/src/cli/home-lock.mjs')
+    if (this.closed || this.restoring) throw Error('The host is closing or restoring.')
+    this.restoring = true
+    clearTimeout(this.timer)
+    try {
+      await this.opening
+      if (this.closed || busy()) throw Error('Restore once the home is quiet.')
+      const root = resolveDataRoot(this.options.root)
+      if (relative(this.options.root, root) !== relative(content, resolveDataRoot(content))) {
+        throw Error('That backup belongs to a different migration state. No records were replaced.')
+      }
+      const app = this.app
+      if (app && app.runtime.directory !== root) throw Error('The active home changed. Restart before restoring.')
+      this.app = null
+      this.main = null
+      this.snapshot = null
+      this.state = { state: 'failed', message: 'Restoring this home. Restart the host when the restore finishes.' }
+      if (app) await app.close({ beforeUnlock: () => {
+        if (this.closed) throw Error('The host stopped before the records were replaced.')
+        if (app.runtime.fault) throw app.runtime.fault
+        replace()
+      } })
+      else {
+        const directory = join(root, 'runtime')
+        mkdirSync(directory, { recursive: true, mode: 0o700 })
+        let compromised: Error | undefined
+        const unlock = await lockHome(directory, { onCompromised: (error: Error) => { compromised = error } })
+        try {
+          if (this.closed) throw Error('The host stopped before the records were replaced.')
+          if (compromised) throw compromised
+          replace()
+        } finally { await unlock() }
+      }
+    } catch (error) {
+      if (!existsSync(`${this.options.root}.replaced`)) {
+        this.restoring = false
+        this.held = false
+        this.start()
+      }
+      throw error
+    }
   }
 
   /** Stops hobkin and releases the home. A turn that is running ends as interrupted. */

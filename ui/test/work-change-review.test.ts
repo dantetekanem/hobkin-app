@@ -1,30 +1,11 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { test } from 'node:test'
 import type { AssessmentStatus } from '../../shared/review/assessment.ts'
 import { IDLE_STATUS } from '../../shared/review/status.ts'
 import { reviewBadge, saysHigh } from '../src/features/work/review-badge.ts'
 
 // Keep the hook's state across renders and commit effects separately, without a browser.
-const hookRuntime = `data:text/javascript,${encodeURIComponent(`
-  let state, ref, deps, effect, cleanup
-  export function useState() { return [state, value => { state = value }] }
-  export function useRef(initial) { return ref ??= { current: initial } }
-  export function useCallback(callback) { return callback }
-  export function useEffect(run, next) {
-    if (deps && next.every((value, i) => Object.is(value, deps[i]))) return
-    deps = next
-    effect = run
-  }
-  export function commit() { cleanup?.(); cleanup = effect() }
-  export function unmount() { cleanup?.() }
-`)}`
-const host = `data:text/javascript,${encodeURIComponent(`
-  let respond
-  export function setResponder(run) { respond = run }
-  export function runCommand(...args) { return respond(...args) }
-  export function useHost(select) { return select({ home: '/test' }) }
-`)}`
 
 const ID = 'change:storefront:d2c4e8'
 const A = 'a'.repeat(40)
@@ -37,18 +18,27 @@ const answered = () => new Promise((resolve) => setImmediate(resolve))
 
 /** The hook with React and the host replaced, so its renders and effects run one by one in the test. */
 async function loadHook(t: { after(run: () => void): void }) {
-  const hooks = registerHooks({ resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/use-change-review.ts')) {
-      if (specifier === 'react') return next(hookRuntime, context)
-      if (specifier === '@/lib/host/index.ts') return next(host, context)
-    }
-    return next(specifier, context)
-  } })
-  t.after(() => hooks.deregister())
+  let state: unknown, ref: { current: unknown } | undefined, deps: unknown[] | undefined
+  let effect: () => (() => void), cleanup: (() => void) | undefined
+  let respond: (...args: unknown[]) => unknown
+  mock.module('react', () => ({
+    useState: () => [state, (value: unknown) => { state = value }],
+    useRef: (initial: unknown) => ref ??= { current: initial },
+    useCallback: (callback: unknown) => callback,
+    useEffect: (run: typeof effect, next: unknown[]) => {
+      if (deps && next.every((value, i) => Object.is(value, deps![i]))) return
+      deps = next
+      effect = run
+    },
+  }))
+  mock.module('@/lib/host/index.ts', () => ({
+    runCommand: (...args: unknown[]) => respond(...args),
+    useHost: (select: (v: { home: string }) => unknown) => select({ home: '/test' }),
+  }))
   const { useChangeReview } = await import('../src/features/work/use-change-review.ts')
-  const { commit, unmount } = await import(hookRuntime)
-  const { setResponder } = await import(host)
-  t.after(unmount)
+  const setResponder = (run: typeof respond) => { respond = run }
+  const commit = () => { cleanup?.(); cleanup = effect() }
+  t.after(() => { cleanup?.(); mock.restore() })
   return { useChangeReview, commit, setResponder }
 }
 

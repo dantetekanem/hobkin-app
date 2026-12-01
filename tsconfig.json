@@ -16,7 +16,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["node", "vite/client"],
+    "types": ["node", "bun-types/test", "vite/client"],
     "paths": {
       "@/*": ["./ui/src/*"]
     }

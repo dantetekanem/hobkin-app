@@ -1,6 +1,6 @@
 /**
  * Checks the palette in ui/src/styles/tokens.css against WCAG contrast, for both themes.
- * Run with `pnpm check:contrast`. Exits 1 when a pair falls short.
+ * Run with `bun run check:contrast`. Exits 1 when a pair falls short.
  *
  * Text needs 4.5 to 1. Large text and interface glyphs (icons, outlines, the focus ring) need 3 to 1.
  */

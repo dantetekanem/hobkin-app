@@ -211,6 +211,7 @@ function piInstall(pi: PiSetup | null): SetupFix | null {
 /** qmd, which npm installs: on a press through the npm found, or with no npm, hobkin's own Node first where it has one. */
 function qmdInstall(pi: PiSetup | null, lines: Lines, presses: Presses): SetupFix {
   const line = (npm: string) => `${npm} install -g --ignore-scripts @tobilu/qmd@${QMD_VERSION}`
+  if (pi?.bunVersion) return installOr(presses, 'qmd', SAYS.qmd, line('bun'))
   if (lines.npm) return installOr(presses, 'qmd', SAYS.qmd, line(lines.npm))
   if (pi?.canInstallNode) return { kind: 'install', what: 'node' }
   return command(line('npm'))
@@ -344,7 +345,7 @@ export async function readSetupNeeds({
   ])
 
   const needs = [
-    nodeNeed(pi, lines),
+    pi?.bunVersion ? found({ id: 'bun', group: 'run', name: 'Bun', neededBy: 'Hobkin and Pi run on it' }, pi.bunVersion) : nodeNeed(pi, lines),
     piNeed(pi),
     signInNeed(models),
     git,

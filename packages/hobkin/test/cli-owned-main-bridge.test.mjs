@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { fakePiRpc, hobkinTools } from './helpers/fake-rpc-pi.mjs';
 const toolName = 'owned_agent';
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-owned-main-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root });
   config.main = { cwd: root, model: 'fixture/local', effort: 'medium' };
   return { root, config };

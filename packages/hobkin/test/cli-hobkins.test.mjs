@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -29,7 +30,7 @@ const SUMMARY_KEYS = ['createdAt', 'cwd', 'engine', 'id', 'last', 'run', 'state'
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-durable-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';
@@ -218,7 +219,7 @@ test('a started hobkin runs its first turn and then waits', async t => {
 
 test('a hobkin\'s index of memories counts as that hobkin\'s use, never the main chat\'s', t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-durable-memories-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   addMemory(root, { name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true }, { by: { kind: 'main' }, source: { kind: 'chat' } });
   const index = new Hobkins({ root }).keptMemories({ id: 'a1b2c3d4', engine: { kind: 'tier', tier: 'mid' } }).memories();
   assert.match(index, /partner-name/);

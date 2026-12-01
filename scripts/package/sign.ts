@@ -1,11 +1,11 @@
 /**
  * Signs every Mach-O file in a staged package before the Tauri build seals it into the app:
  *
- *   APPLE_SIGNING_IDENTITY=<Developer ID Application identity, or - for ad hoc> node scripts/package/sign.ts [<package folder, dist/package by default>]
+ *   APPLE_SIGNING_IDENTITY=<Developer ID Application identity, or - for ad hoc> bun scripts/package/sign.ts [<package folder, dist/package by default>]
  *
  * Tauri signs the app's own executable and the bundle, and leaves its resources as they are. Notarization rejects an
  * app that holds any Mach-O file without a Developer ID signature, the hardened runtime and a secure timestamp, so the
- * carried Node and the native modules are signed here first. Node gets the entitlements for its chip, which replace
+ * carried Bun and the native modules are signed here first. Bun gets the entitlements for its chip, which replace
  * the ones its own release asks for (`get-task-allow` among them, which notarization rejects). Native modules get
  * none: only an executable's entitlements count. Each file is verified and described afterwards.
  */
@@ -17,10 +17,10 @@ import type { Chip } from './feed.ts'
 import { codesignArguments, signatureProblems } from './signing.ts'
 import { machOFilesUnder } from './tree.ts'
 
-const NODE = 'node/bin/node'
+const BUN = 'bun/bin/bun'
 
-/** The entitlements file the carried Node is signed with on a chip. */
-export const nodeEntitlements = (chip: Chip) => join(import.meta.dirname, `node-${nodeArch(chip)}.entitlements.plist`)
+/** The entitlements file the carried Bun is signed with on a chip. */
+export const bunEntitlements = (chip: Chip) => join(import.meta.dirname, `bun-${nodeArch(chip)}.entitlements.plist`)
 
 function codesign(args: readonly string[]): { status: number | null; output: string } {
   const result = spawnSync('codesign', args, { encoding: 'utf8' })
@@ -52,12 +52,12 @@ export function signPackage(root: string, identity: string): SignedFile[] {
   const { chip } = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')) as { chip?: Chip }
   if (!chip) throw Error(`${root}/manifest.json names no chip. Stage it again with this version of stage.ts.`)
   const files = machOFilesUnder(root)
-  if (!files.includes(NODE)) throw Error(`${root} has no ${NODE} to sign.`)
+  if (!files.includes(BUN)) throw Error(`${root} has no ${BUN} to sign.`)
   const problems: string[] = []
   const signed: SignedFile[] = []
   for (const path of files) {
     const file = join(root, path)
-    const made = codesign([...codesignArguments(identity, path === NODE ? nodeEntitlements(chip) : null), file])
+    const made = codesign([...codesignArguments(identity, path === BUN ? bunEntitlements(chip) : null), file])
     if (made.status !== 0) {
       problems.push(`${path} could not be signed: ${made.output.trim()}`)
       continue

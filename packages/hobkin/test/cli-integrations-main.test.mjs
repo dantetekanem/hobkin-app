@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
@@ -34,7 +35,7 @@ async function until(condition, message = 'condition') {
 /** The main conversation behind a launcher, on an in-memory Pi, as `cli-rpc-session.test.mjs` starts it. */
 async function launched(t, integrations) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-integrations-main-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main = { cwd: root, model: 'fixture/local', effort: 'medium' };
   config.launcher = { command: ['my-pi-launcher', 'pi'], env: {}, managedExtensions: true };
@@ -86,7 +87,7 @@ test('without the option the main conversation starts as it did: no extension, n
 /** The bootstrap a parent hands its main session child, for `runMainSessionChild`. */
 function bootstrap(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-integrations-child-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   mkdirSync(join(root, 'sessions'));
   const file = join(root, 'sessions', 'main.jsonl');
   writeFileSync(file, `${JSON.stringify({ type: 'session', version: 3, id: 'saved', cwd: root })}\n`);
@@ -119,7 +120,7 @@ test('the main session child hands the offer in its environment to the conversat
 async function conversation(t, rpcBridge) {
   const { openConversation } = await import('../src/cli/pi-session.mjs');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-integrations-sdk-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root });
   config.main = { cwd: root, effort: 'medium' };
   let loaderOptions, sessionOptions;

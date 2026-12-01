@@ -373,7 +373,7 @@ export async function runTestFile({ repo, tree, path, head }) {
   for (const at of withFoldersAbove(folder)) linkInstalls(repo, tree, at);
 
   const pinned = join(repo, 'node_modules', '.bin', 'node');
-  const node = existsSync(pinned) ? pinned : process.execPath;
+  const node = existsSync(pinned) ? pinned : 'node';
   const file = folder ? path.slice(folder.length + 1) : path;
   try {
     const { stdout } = await run(node, ['--test', '--test-reporter=tap', file], { cwd: join(tree, folder), timeout: TEST_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: testEnv() });

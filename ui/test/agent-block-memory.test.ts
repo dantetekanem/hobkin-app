@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { beforeEach, test } from 'node:test'
 
 // Settings are kept in the window's storage, which is empty here. `@/` points at ui/src, as Vite resolves it.
 const storage = { getItem: () => null, setItem() {}, removeItem() {} }
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: storage, addEventListener() {}, removeEventListener() {} } })
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 
 const { createElement, useState } = await import('react')
 const { mountCounting } = await import('./render-count.ts')

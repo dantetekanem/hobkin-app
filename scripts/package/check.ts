@@ -1,12 +1,12 @@
 /**
  * Proves that a staged package runs on its own, as a Mac app would run it:
  *
- *   node scripts/package/check.ts [--trace] [<package folder, dist/package by default>]
+ *   bun scripts/package/check.ts [--trace] [<package folder, dist/package by default>]
  *
  * It fails on a link that leaves the staged tree or a /Users path in the host's own staged files. Then it copies the
- * package to a temporary folder outside the repository, since Node looks for packages in every folder above the code
+ * package to a temporary folder outside the repository, since Bun looks for packages in every folder above the code
  * and a copy inside the repository would quietly borrow its node_modules. The copy is made read only, as an app on a
- * disk image or a translocated app is. The staged Node starts the staged host there with only HOME and a short PATH,
+ * disk image or a translocated app is. The staged Bun starts the staged host there with only HOME and a short PATH,
  * the way Finder starts an app, on a fresh home and a free port. It passes when the host says it is listening and
  * its host.json names a pid, a port and a token. The host is stopped with SIGTERM and every temporary folder removed.
  *
@@ -31,13 +31,13 @@ const SETTLE_MS = 5_000
 const STOP_MS = 15_000
 
 /**
- * The scripted host may never load what only a live host uses, so the copy's Node also loads it directly, the way
+ * The scripted host may never load what only a live host uses, so the copy's Bun also loads it directly, the way
  * the host finds it: Pi's SDK and its unexported files through `host/src/pi.ts`, hobkin's application, and pi-tui's
  * native helper, found from hobkin's package.json as `pi.ts` finds Pi. Loading the helper reads no clipboard.
  */
 const LOAD_PROBE = `
 import { readFileSync } from 'node:fs'
-import { findPackageJSON } from 'node:module'
+
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const app = process.cwd()
@@ -45,8 +45,8 @@ const pi = await import(pathToFileURL(join(app, 'host/src/pi.ts')).href)
 const [agent, ai] = await Promise.all([pi.loadPiCodingAgent(), pi.loadPiAi()])
 const [pick, defaults, keys] = await Promise.all([pi.loadPiModelPick(), pi.loadPiDefaultModels(), pi.loadPiKeyVariables()])
 const mcp = await import(pi.piCodingAgentFile('./extensions/mcp/config.js'))
-const tuiManifest = findPackageJSON('@earendil-works/pi-tui', pathToFileURL(join(app, 'node_modules/hobkin/package.json')))
-const tui = await import(pathToFileURL(join(dirname(tuiManifest), JSON.parse(readFileSync(tuiManifest, 'utf8')).main)).href)
+const tuiEntry = import.meta.resolve('@earendil-works/pi-tui', pathToFileURL(join(app, 'node_modules/hobkin/package.json')).href)
+const tui = await import(tuiEntry)
 const application = await import(pathToFileURL(join(app, 'node_modules/hobkin/src/cli/application.mjs')).href)
 console.log(JSON.stringify({
   piCodingAgent: typeof agent.createAgentSession === 'function',
@@ -58,13 +58,13 @@ console.log(JSON.stringify({
   nativeHelper: typeof tui.getNativeClipboard()?.getText === 'function',
   hobkinApplication: typeof application.HobkinApplication === 'function',
   piFrom: fileURLToPath(pi.piCodingAgentFile('./index.js')),
-  piTuiFrom: tuiManifest,
+  piTuiFrom: fileURLToPath(tuiEntry),
 }))
 `
 
 /** Loads what a live host would load, in the copy, with the same short environment. */
 function loadProbe(copy: string, user: string): string[] {
-  const result = spawnSync(join(copy, 'node', 'bin', 'node'), ['--input-type=module', '-e', LOAD_PROBE], {
+  const result = spawnSync(join(copy, 'bun', 'bin', 'bun'), ['--no-install', '-e', LOAD_PROBE], {
     cwd: join(copy, 'app'),
     env: { HOME: user, PATH: SHORT_PATH },
     encoding: 'utf8',
@@ -91,7 +91,7 @@ function leaks(root: string): string[] {
   return files.flatMap((file) => leakedUserPaths(readFileSync(file, 'utf8')).map((found) => `${relative(root, file)} names ${found}`))
 }
 
-/** Folders above the copy that hold node_modules, which Node would search for any package the copy lacks. */
+/** Folders above the copy that hold node_modules, which Bun would search for any package the copy lacks. */
 function borrowable(copy: string): string[] {
   const found: string[] = []
   for (let folder = dirname(copy); folder !== dirname(folder); folder = dirname(folder)) {
@@ -131,9 +131,9 @@ interface Started {
 
 function startHost(copy: string, user: string, home: string, traceArgs: string[]): Started {
   const environment: Record<string, string> = { HOME: user, PATH: SHORT_PATH }
-  // Children the host starts with its own Node are traced too.
+  // Children the host starts with its own Bun are traced too.
   if (traceArgs.length) environment.NODE_OPTIONS = traceArgs.join(' ')
-  const child = spawn(join(copy, 'node', 'bin', 'node'), ['host/src/main.ts', '--home', home, '--port', '0'], {
+  const child = spawn(join(copy, 'bun', 'bin', 'bun'), ['host/src/main.ts', '--home', home, '--port', '0'], {
     cwd: join(copy, 'app'),
     env: environment,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -213,8 +213,8 @@ async function check(args: readonly string[]): Promise<boolean> {
   const trace = args.includes('--trace')
   const named = args.find((arg) => !arg.startsWith('--'))
   const root = resolve(named ?? join(REPO, 'dist', 'package'))
-  for (const part of ['app/host/src/main.ts', 'node/bin/node', 'manifest.json']) {
-    if (!existsSync(join(root, part))) throw Error(`${root} has no ${part}. Run node scripts/package/stage.ts first.`)
+  for (const part of ['app/host/src/main.ts', 'bun/bin/bun', 'manifest.json']) {
+    if (!existsSync(join(root, part))) throw Error(`${root} has no ${part}. Run bun scripts/package/stage.ts first.`)
   }
   const failures: string[] = []
   failures.push(...linksLeaving(root).map((link) => `a link leaves the staged tree: ${link}`))
@@ -227,7 +227,7 @@ async function check(args: readonly string[]): Promise<boolean> {
   const log = join(temporary, 'trace.log')
   try {
     if (isInside(REPO, temporary)) throw Error(`The temporary folder ${temporary} is inside the repository, so the check would prove nothing.`)
-    failures.push(...borrowable(copy).map((folder) => `Node could borrow packages from ${folder}, above the copy`))
+    failures.push(...borrowable(copy).map((folder) => `Bun could borrow packages from ${folder}, above the copy`))
 
     cpSync(root, copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
     setWritable(copy, false)
@@ -241,10 +241,10 @@ async function check(args: readonly string[]): Promise<boolean> {
     }
 
     type Part = { version: string; commit: string; source: string }
-    const manifest = JSON.parse(readFileSync(join(copy, 'manifest.json'), 'utf8')) as { app: Part; runtime: Part; node: { version: string } }
+    const manifest = JSON.parse(readFileSync(join(copy, 'manifest.json'), 'utf8')) as { app: Part; runtime: Part; bun: { version: string } }
     const at = ({ version, commit, source }: Part) => `${version} at ${commit.slice(0, 12)} (${source})`
-    console.log(`Checking a copy of ${relative(REPO, root) || root}: app ${at(manifest.app)}, hobkin ${at(manifest.runtime)}, Node ${manifest.node.version}.`)
-    console.log(`  env -i HOME=<temp>/user PATH=${SHORT_PATH} <copy>/node/bin/node host/src/main.ts --home <temp>/user/hobkin-home --port 0  (cwd <copy>/app, read only)`)
+    console.log(`Checking a copy of ${relative(REPO, root) || root}: app ${at(manifest.app)}, hobkin ${at(manifest.runtime)}, Bun ${manifest.bun.version}.`)
+    console.log(`  env -i HOME=<temp>/user PATH=${SHORT_PATH} <copy>/bun/bin/bun host/src/main.ts --home <temp>/user/hobkin-home --port 0  (cwd <copy>/app, read only)`)
 
     const host = startHost(copy, user, home, traceArgs)
     const notListening = await untilListening(host)

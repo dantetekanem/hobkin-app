@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { registerHooks, syncBuiltinESMExports } from 'node:module'
+import { syncBuiltinESMExports } from 'node:module'
+import { guardImports } from '../../packages/hobkin/test/helpers/guarded-imports.mjs'
 import childProcess from 'node:child_process'
 import net from 'node:net'
 import http from 'node:http'
@@ -24,18 +25,16 @@ syncBuiltinESMExports()
 const captures: Record<string, unknown>[] = []
 const sdkOptions: Record<string, unknown>[] = []
 Object.assign(globalThis, { bridgeCaptures: captures, bridgeSdk: sdkOptions })
-const fake = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
-registerHooks({ load(url, context, next) {
-  if (url.endsWith('/host/src/pi.ts')) return fake(`
+guardImports(/pi-coding-agent|resource-loader|model-runtime|\/host\/src\/pi\.ts$|\/hobkin\/src\/cli\/pi-session\.mjs$/, (url: string) => {
+  if (url.endsWith('/host/src/pi.ts')) return `
     export const loadPiCodingAgent = () => { globalThis.bridgeSdk.push({ operation: 'SDK loader' }); throw Error('parent SDK startup'); };
     export const loadPiAi = () => { throw Error('real model') };
-    export const loadPiModelPick = loadPiCodingAgent;`)
-  if (url.endsWith('/hobkin/src/cli/pi-session.mjs')) return fake(`export async function openPiSession(options, deps) {
+    export const loadPiModelPick = loadPiCodingAgent;`
+  if (url.endsWith('/hobkin/src/cli/pi-session.mjs')) return `export async function openPiSession(options, deps) {
     globalThis.bridgeCaptures.push(deps);
-    return { subscribe() {} }; }`)
-  if (/pi-coding-agent|resource-loader|model-runtime/.test(url)) throw Error(`Real SDK import: ${url}`)
-  return next(url, context)
-} })
+    return { subscribe() {} }; }`
+  return null
+})
 const { createClientTool } = await import('../src/client-tool.ts')
 const { HomeOwner } = await import('../src/owner.ts')
 

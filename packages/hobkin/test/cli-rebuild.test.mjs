@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,7 @@ import { fakePi } from './helpers/pi-session.mjs';
 // A real application on a temporary home with the fake main chat, as cli-application.test.mjs opens one. Its clock does not tick.
 async function open(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-rebuild-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';

@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, realpathSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -15,7 +16,7 @@ const base = { id: 'gifts', title: 'Gift reminders', enabled: true, enabledAt: s
 const source = fields => `---\n${JSON.stringify(fields)}\n---\nRemind me about the named occasion.\n`;
 function home(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'annual-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = { ...initialize(root, { cwd: root }), initializedAt: start };
   const dir = join(root, 'routines/annual');
   mkdirSync(dir, { recursive: true });

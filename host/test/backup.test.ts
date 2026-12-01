@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import fs, { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -333,7 +332,6 @@ function renames(t: TestContext, fails: (n: number) => boolean, check: (from: st
   const asked: [string, string][] = []
   const stop = () => {
     fs.renameSync = real
-    syncBuiltinESMExports()
   }
   fs.renameSync = ((from: string, to: string) => {
     check(from)
@@ -341,7 +339,6 @@ function renames(t: TestContext, fails: (n: number) => boolean, check: (from: st
     if (fails(asked.length)) throw Object.assign(Error(`EIO: i/o error, rename '${from}'`), { code: 'EIO' })
     real(from, to)
   }) as typeof fs.renameSync
-  syncBuiltinESMExports()
   t.after(stop)
   return { asked, stop }
 }
@@ -690,20 +687,44 @@ test('a backup takes each SQLite store whole even when a checkpoint falls while 
   assert.deepEqual(rowsIn(join(held, 'hobkin.sqlite')), { rows: 1000, integrity: 'ok' })
 })
 
-test('a restore never pairs the restored store with the write-ahead log of the one hobkin has open', async (t) => {
+test('a restore waits for its writer to close before swapping the SQLite records', async (t) => {
   const { source, directory } = home(t)
   const { live, write } = liveStore(t, source)
-  // As in a real home, `runtime/` holds something backups leave out, so it stays and its files are swapped one by one.
-  mkdirSync(join(source, 'runtime/.qmd'))
   const entry = await backupNow(source, directory, AT)
-  assert.deepEqual(archived(join(directory, entry.name)).filter((name) => name.startsWith('home/runtime/') && !name.endsWith('/')), ['home/runtime/hobkin.sqlite'])
-  // hobkin goes on writing after the backup, and is still open while the restore runs.
+  const archive = join(directory, entry.name)
+  const database = join(source, 'runtime/hobkin.sqlite')
   write(50)
-  await restoreBackup(join(directory, entry.name), source)
-  // Then it closes, as hobkin's store closes when the host restarts.
-  live.exec('PRAGMA wal_checkpoint(TRUNCATE)')
-  live.close()
-  assert.deepEqual(rowsIn(join(source, 'runtime/hobkin.sqlite')), { rows: 1000, integrity: 'ok' })
+
+  await assert.rejects(restoreBackup(archive, source, { beforeReplace: async () => { throw Error('Writer still active') } }), /Writer still active/)
+  assert.deepEqual(rowsIn(database), { rows: 1050, integrity: 'ok' })
+  await restoreBackup(archive, source, { beforeReplace: async () => { live.close() } })
+  assert.deepEqual(rowsIn(database), { rows: 1000, integrity: 'ok' })
+})
+
+test('the desktop restores a live WAL backup and reopens the archived data, not the old writer’s log', async t => {
+  const base = temporaryDirectory(t)
+  const root = join(base, 'home')
+  const backupsDir = join(base, 'backups')
+  const host = await hostFor(t, { root, backupsDir })
+  const client = await Client.connect(host)
+  await client.live()
+  const file = join(root, 'runtime/hobkin.sqlite')
+  const write = (sql: string) => {
+    const db = new DatabaseSync(file)
+    try { db.exec(sql) } finally { db.close() }
+  }
+  write('CREATE TABLE t(n); INSERT INTO t VALUES(1)')
+  const { backups: [archive] } = await client.run<{ backups: { name: string }[] }>('backup.now', {})
+  assert.deepEqual(archived(join(backupsDir, archive!.name)).filter(name => name.startsWith('home/runtime/hobkin.sqlite')), ['home/runtime/hobkin.sqlite'])
+  write('INSERT INTO t VALUES(2)')
+  try {
+    await client.run('backup.restore', { name: archive!.name, confirm: true })
+  } finally { client.close(); await host.close() }
+  const reopened = await Client.connect(await hostFor(t, { root, backupsDir }))
+  try {
+    await reopened.live()
+    assert.deepEqual(rowsIn(file), { rows: 1, integrity: 'ok' })
+  } finally { reopened.close() }
 })
 
 test('a name zip cannot take, and a file it cannot read, are said, and a restore leaves both where they are', async (t) => {

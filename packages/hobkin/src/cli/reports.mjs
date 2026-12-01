@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { crashedInCodeTool } from './code-tool-crash.mjs';
@@ -231,7 +231,7 @@ export function readShortReport(root, id) {
     const file = shortReportPath(root, id);
     const stat = statOrMissing(file);
     if (!stat || !stat.isFile() || (stat.mode & 0o077) || stat.size > MOST_SHORT_BYTES) return null;
-    return readFileSync(file, 'utf8');
+    return fs.readFileSync(file, 'utf8');
   } catch {
     return null;
   }
@@ -263,7 +263,7 @@ export function readReport(root, id, fallback) {
   if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 16777216) throw Error('Saved report must be a private bounded regular file.');
   const kept = readBodies.get(file);
   if (kept && kept.ino === stat.ino && kept.size === stat.size && kept.mtimeMs === stat.mtimeMs) return kept.body;
-  const body = readFileSync(file, 'utf8');
+  const body = fs.readFileSync(file, 'utf8');
   keepBody(file, stat, body);
   return body;
 }
@@ -282,7 +282,7 @@ export function deletedReportIds(root) {
   const stat = statOrMissing(file);
   if (!stat) return new Set();
   if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 16777216) throw Error('Deleted reports must be a private bounded regular file.');
-  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (saved?.version !== 1 || !Array.isArray(saved.ids) || saved.ids.some(id => typeof id !== 'string' || !id)) {
     throw Error('Invalid deleted report list.');
   }

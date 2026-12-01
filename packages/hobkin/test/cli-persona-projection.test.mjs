@@ -7,7 +7,9 @@ import childProcess from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
+import { guardImports } from './helpers/guarded-imports.mjs';
 
 const blocked = () => { throw Error('Unexpected process, network or SDK operation'); };
 for (const key of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) childProcess[key] = blocked;
@@ -16,12 +18,8 @@ net.connect = net.createConnection = blocked;
 net.Socket.prototype.connect = blocked;
 globalThis.fetch = blocked;
 syncBuiltinESMExports();
-registerHooks({ resolve(specifier, context, next) {
-  if (specifier === '@earendil-works/pi-coding-agent') return { shortCircuit: true,
-    url: 'data:text/javascript,export const defineTool = value => value; export const stripFrontmatter = text => text;' };
-  if (specifier.includes('pi-coding-agent/')) throw Error('Unexpected SDK subpath');
-  return next(specifier, context);
-} });
+guardImports(/\/pi-coding-agent\//, () => null);
+modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value, stripFrontmatter: text => text }));
 const { initialize, atomicJson, setPersona } = await import('../src/cli/config.mjs');
 const { HobkinApplication, readLocalView } = await import('../src/cli/application.mjs');
 

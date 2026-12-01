@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test, mock, after } from 'node:test';
 import childProcess from 'node:child_process';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,16 +12,10 @@ for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execF
 mock.method(process, 'kill', refuse);
 mock.method(globalThis, 'fetch', refuse);
 syncBuiltinESMExports();
-const sdkStub = `data:text/javascript,${encodeURIComponent(`
-  const refuse = () => { throw Error('Real SDK execution forbidden'); };
-  export const defineTool = refuse, createAgentSession = refuse, ModelRuntime = { create: refuse };
-  export const stripFrontmatter = text => text;
-  export class DefaultResourceLoader { reload() { refuse(); } }
-`)}`;
-const sdkGuard = registerHooks({ resolve(specifier, context, next) {
-  return specifier === '@earendil-works/pi-coding-agent' ? { url: sdkStub, shortCircuit: true } : next(specifier, context);
-} });
-after(() => sdkGuard.deregister());
+modules.module('@earendil-works/pi-coding-agent', () => ({
+  defineTool: refuse, createAgentSession: refuse, ModelRuntime: { create: refuse }, stripFrontmatter: text => text,
+  DefaultResourceLoader: class { reload() { refuse(); } },
+}));
 const { HobkinRuntime } = await import('../src/cli/runtime.mjs');
 const { PiRpcSession } = await import('../src/cli/rpc-session.mjs');
 const { HobkinApplication } = await import('../src/cli/application.mjs');

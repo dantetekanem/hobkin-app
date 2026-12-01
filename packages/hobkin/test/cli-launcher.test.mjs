@@ -97,13 +97,18 @@ test('configuration carries a validated launcher through save and load and rejec
   assert.throws(() => validateConfig({ ...config, launcher: { command: ['my-pi-launcher'], env: { EXAMPLE_API_KEY: 'x' } } }), /not a credential/);
 });
 
-test('without a launcher a job still starts bare pi with the offline environment', async t => {
-  assert.deepEqual(piCommand(undefined, ['--mode', 'rpc']), { command: 'pi', args: ['--mode', 'rpc'] });
+test('without a launcher a job runs the pinned Pi on the parent runtime with the offline environment', async t => {
+  const invocation = piCommand(undefined, ['--mode', 'rpc']);
+  assert.equal(invocation.command, process.execPath);
+  assert.match(invocation.args[0], /pi-coding-agent\/dist\/bundle\/cli\.js$/);
+  assert.deepEqual(invocation.args.slice(1), ['--mode', 'rpc']);
   const calls = [];
   await runHarness(request(t), { spawnProcess: fake(rpc(finished), calls) });
-  assert.equal(calls[0].command, 'pi');
-  assert.equal(calls[0].args[0], '--mode');
-  assert.deepEqual(beyondInherited(calls[0].options.env), { set: { PI_OFFLINE: '1', PI_TELEMETRY: '0', ...AGENTS_ENVIRONMENT }, dropped: [] });
+  assert.equal(calls[0].command, invocation.command);
+  assert.deepEqual(calls[0].args.slice(0, 2), [invocation.args[0], '--mode']);
+  assert.equal(calls[0].options.env.PI_OFFLINE, '1');
+  assert.equal(calls[0].options.env.PI_TELEMETRY, '0');
+  assert.deepEqual(beyondInherited(calls[0].options.env), beyondInherited({ ...process.env, PI_OFFLINE: '1', PI_TELEMETRY: '0', ...AGENTS_ENVIRONMENT }));
 });
 
 test('with a launcher every job spawns its command first, with its environment and no shell', async t => {

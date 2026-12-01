@@ -61,19 +61,19 @@ export async function installClaude({ fetch: fetcher = realFetch, run = realRun,
 
 export interface QmdInstallOptions {
   /** Finds npm: the one the Pi setup finds, which is hobkin's own on a Mac that had none. */
-  findNpm: () => string | null
+  findNpm?: () => string | null
   run?: PiRun
   version?: string
 }
 
 /** Installs the qmd version hobkin was tried with, globally, with the npm found, as Pi is installed. */
-export async function installQmd({ findNpm, run = realRun, version = QMD_VERSION }: QmdInstallOptions): Promise<ProgramInstalled> {
-  const npm = findNpm()
+export async function installQmd({ findNpm, run = realRun, version = QMD_VERSION }: QmdInstallOptions = {}): Promise<ProgramInstalled> {
+  const npm = findNpm ? findNpm() : process.execPath
   if (!npm) throw new Unavailable('npm is not on this Mac, so qmd cannot be installed from here. Install Node first.')
   // npm, and the qmd it installs, start `node` from the PATH, so the Node beside npm comes first.
   const env = { ...process.env, PATH: [dirname(npm), process.env.PATH ?? ''].filter(Boolean).join(delimiter) }
   const installed = await ran(run, npm, ['install', '-g', '--ignore-scripts', `${QMD_PACKAGE}@${version}`], INSTALL_MS, env)
-  if (installed.error) throw failure('npm could not install qmd.', installed, INSTALL_MS)
+  if (installed.error) throw failure(`${findNpm ? 'npm' : 'Bun'} could not install qmd.`, installed, INSTALL_MS)
   return { finished: true }
 }
 

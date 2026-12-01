@@ -7,6 +7,7 @@
  * proof refuses a checkout that is not exactly the change. No coverage tooling, clone or sandbox.
  */
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { proofNode } from './node-runtime.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { minitestCases, reportArgs, reportCases, writesFile, type CaseReport, type Receipt } from './case-reports.ts'
@@ -133,7 +134,7 @@ function packageRunbook(cwd: string): Runbook | null {
     const words = script.trim().split(/\s+/)
     if (!/^bun\s+test(?:\s+--(?:timeout\s+\d+|bail))*$/.test(script.trim())) return null
     const folders = [...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute), join(homedir(), '.bun/bin'), '/opt/homebrew/bin', '/usr/local/bin']
-    const bun = folders.map((folder) => join(folder, 'bun')).find((path) => {
+    const bun = process.versions.bun ? process.execPath : folders.map((folder) => join(folder, 'bun')).find((path) => {
       try {
         accessSync(path, constants.X_OK)
         return statSync(path).isFile()
@@ -145,9 +146,11 @@ function packageRunbook(cwd: string): Runbook | null {
   }
   const dependencies = { ...object(pkg.dependencies), ...object(pkg.devDependencies) }
   const bin = (name: string) => join(cwd, 'node_modules', '.bin', name)
-  // The node that runs this package runs node --test too: an app opened from the Finder may have no node on PATH.
+  // A project's Node runner must still be Node when the host runs on Bun.
   if (/\bnode\b[^&|;]*\s--test\b/.test(script)) {
-    return runbook([process.execPath, '--test'], SCRIPT_TEST_FILES, 'the test script in package.json runs node --test', { runner: 'node' })
+    const node = proofNode()
+    if (!node) return null
+    return runbook([node, '--test'], SCRIPT_TEST_FILES, 'the test script in package.json runs node --test', { runner: 'node' })
   }
   const vitest = existsSync(bin('vitest')) ? runbook([bin('vitest'), 'run'], SCRIPT_TEST_FILES, 'vitest, from package.json', { runner: 'vitest', lines: vitestGivesLines(cwd) }) : null
   const jest = existsSync(bin('jest')) ? runbook([bin('jest'), '--runTestsByPath'], SCRIPT_TEST_FILES, 'jest, from package.json') : null
@@ -665,7 +668,9 @@ process.stdin.on('end', () => {
 `
 
 async function scriptsParse(typescript: boolean, texts: string[]): Promise<boolean[] | null> {
-  const run = await runProgram(process.execPath, ['--experimental-vm-modules', '--no-warnings', '-e', SCRIPT_CHECK], {
+  const node = proofNode()
+  if (!node) return null
+  const run = await runProgram(node, ['--experimental-vm-modules', '--no-warnings', '-e', SCRIPT_CHECK], {
     cwd: tmpdir(),
     env: { PATH: process.env.PATH ?? '' },
     timeoutMs: CHECK_TIMEOUT_MS,

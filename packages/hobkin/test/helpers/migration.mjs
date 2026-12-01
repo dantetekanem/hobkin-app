@@ -1,4 +1,5 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { removeAfterTests } from './fixture-home.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inventoryLegacy, sha256 } from '../../src/cli/migration/inventory.mjs';
@@ -75,9 +76,9 @@ export async function migrationFixture(t, { malformed = false, failpoint, mutate
     opened.push(journal);
     return journal;
   };
+  removeAfterTests(directory);
   t.after(async () => {
     for (const journal of opened) await journal.close();
-    rmSync(directory, { recursive: true, force: true });
   });
   const journal = await open(failpoint);
   const sessions = [pinSession(selection.sessionFile), ...(extra ? [pinSession(extra.sessionFile)] : [])];

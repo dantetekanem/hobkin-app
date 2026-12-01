@@ -14,25 +14,25 @@ This folder is hobkin's runtime. The hobkin-client host loads it as the `hobkin`
 
 ## Run the tests
 
-The runtime is a pnpm project of its own. From this folder, check `node -v` against `engines.node` and `pnpm -v` against `packageManager` in `package.json`. The CLI, host and tests use that exact Node version. If either version differs, follow the [Mac install guide](../../README.md#install) to put the pinned tools on `PATH`.
+The runtime has its own Bun lockfile. Check `bun --version` against `engines.bun` in this folder’s `package.json`. If they differ, follow the [Mac install guide](../../README.md#install).
 
 Point `HOBKIN_HOME` at a temporary folder, so no test can reach your real `~/.hobkin`:
 
 ```sh
 cd packages/hobkin
-pnpm install
-HOBKIN_HOME=$(mktemp -d) pnpm test:cli
-HOBKIN_HOME=$(mktemp -d) pnpm test:migration
-HOBKIN_HOME=$(mktemp -d) node --test test/cli-main.test.mjs
+bun install --frozen-lockfile
+HOBKIN_HOME=$(mktemp -d) bun run test:cli
+HOBKIN_HOME=$(mktemp -d) bun run test:migration
+HOBKIN_HOME=$(mktemp -d) bun test test/cli-main.test.mjs
 ```
 
 The last line runs one file.
 
-When qmd is installed, the CLI suite tests it too. The tests use temporary private indexes and do not load embedding models. qmd's native addons must support the development runtime (Node 26, ABI 147).
+When qmd is installed, the CLI suite tests it too. The tests use temporary private indexes and do not load embedding models. qmd's native addons must support the runtime that launches qmd.
 
-`qmd --version` does not load qmd's database addon, so it can work while indexing fails. In that case, run `pnpm exec qmd --index probe status` here, with both `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` set to temporary folders. If qmd does not work with this runtime, install a version that does. Do not skip these tests.
+`qmd --version` does not load qmd's database addon, so it can work while indexing fails. In that case, run `qmd --index probe status` here, with both `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` set to temporary folders. If qmd does not work with this runtime, install a version that does. Do not skip these tests.
 
-`pnpm-workspace.yaml` turns off the optional build scripts it lists. Dependency preflight checks still run.
+An empty `trustedDependencies` list prevents install scripts from dependencies from running. Dependency preflight checks still run.
 
 ## Start Pi through a launcher
 

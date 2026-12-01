@@ -1,23 +1,14 @@
-import { readFileSync, realpathSync } from 'node:fs'
-import { findPackageJSON } from 'node:module'
-import { dirname, join } from 'node:path'
+import { realpathSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
  * Pi is installed inside hobkin, not in the client. The host imports the copy hobkin itself loads,
  * because a second copy would be a second model runtime with its own idea of who is signed in.
  */
-const hobkinManifest = realpathSync(fileURLToPath(import.meta.resolve('hobkin/package.json')))
+const hobkinManifest = pathToFileURL(realpathSync(fileURLToPath(import.meta.resolve('hobkin/package.json')))).href
 
 function entryOf(name: string): string {
-  const manifestPath = findPackageJSON(name, pathToFileURL(hobkinManifest))
-  if (!manifestPath) throw Error(`hobkin does not have ${name} installed.`)
-
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { exports?: { '.'?: { import?: string } }; main?: string }
-  const entry = manifest.exports?.['.']?.import ?? manifest.main
-  if (!entry) throw Error(`${name} has no entry the host can import.`)
-  // The real path, so this is the same module instance hobkin's own imports resolve to.
-  return pathToFileURL(realpathSync(join(dirname(manifestPath), entry))).href
+  return import.meta.resolve(name, hobkinManifest)
 }
 
 /** A provider as Pi's catalog has it. Only the fields the host reads. */
@@ -83,7 +74,7 @@ export interface PiAuthInteraction {
 export interface PiCodingAgent {
   ModelRuntime: { create(options?: Record<string, unknown>): Promise<PiModelRuntime> }
   SettingsManager: {
-    create(cwd: string, agentDir: string): { getOrCreateDeviceId(): string }
+    create(cwd: string, agentDir: string): { getOrCreateDeviceId(): string; getNpmCommand(): string[] | undefined; setNpmCommand(command: string[]): void; flush(): Promise<void> }
     inMemory(settings: Record<string, unknown>): unknown
   }
   createAgentSession(options: Record<string, unknown> & { customTools?: unknown[] }): Promise<{ session: PiAgentSession }>

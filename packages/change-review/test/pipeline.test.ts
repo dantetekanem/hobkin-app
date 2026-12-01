@@ -1,3 +1,4 @@
+import { proofNode } from '../src/node-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -1049,7 +1050,7 @@ test('runs the surviving test file at a candidate reference without crediting th
     { 'src/enemy.js': 'class Enemy {}' },
   )
   const scan = scanWith([], [{ symbol: 'Enemy.actions', path: 'src/enemy.js', oldLine: 1, references: [{ path: testPath, line: 3, text: 'const actions = []', resolution: 'static_candidate' }] }])
-  const result = await reviewChange({ cwd: repo, base, head, out, scan: scanning(scan), runbook: { command: [process.execPath, '--test'] } })
+  const result = await reviewChange({ cwd: repo, base, head, out, scan: scanning(scan), runbook: { command: [proofNode()!, '--test'] } })
   const node = result.graph.nodes.find((part) => part.symbol === 'Enemy.actions')!
   assert.deepEqual(node.runs.map((run) => [run.kind, run.tests, run.exit_code]), [['baseline', [testPath], 0]])
   assert.equal(node.facts.proof.value, 'not-applicable')

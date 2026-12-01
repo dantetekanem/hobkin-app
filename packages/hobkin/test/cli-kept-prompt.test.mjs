@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ async function until(condition, message = 'condition') {
 
 async function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-kept-prompt-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main = { cwd: root, model: 'fixture/local', effort: 'medium' };
   config.launcher = launcher;
@@ -104,7 +105,7 @@ test('a message carries the note ahead of the words, the chat shows only the wor
   const { HobkinApplication } = await import('../src/cli/application.mjs');
   const { fakePi } = await import('./helpers/pi-session.mjs');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-kept-note-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';

@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { HobkinRuntime } from '../src/cli/runtime.mjs';
 
 async function open(t) {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-state-copy-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const runtime = await HobkinRuntime.open(root, initialize(root, { cwd: root }), {
     createMain: async () => { throw Error('This test opens no main session.'); },
   });

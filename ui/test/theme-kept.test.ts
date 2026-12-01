@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { test } from 'node:test'
 import { createStore } from 'zustand/vanilla'
 import type { HostState } from '../src/lib/host/state.ts'
@@ -34,15 +34,7 @@ test('choosing Custom after a built-in theme puts the last kept theme back on, t
     __keptHost: hostStore,
     __keptRan: ran,
   })
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === '@/lib/host/client.ts') {
-        return { url: 'data:text/javascript,export const hostStore = globalThis.__keptHost; export async function runCommand(name, args) { globalThis.__keptRan.push([name, args]); return { ok: true } }', shortCircuit: true }
-      }
-      if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}`, import.meta.url).href, context)
-      return next(specifier, context)
-    },
-  })
+  mock.module('@/lib/host/client.ts', () => ({ hostStore, runCommand: async (name: string, args: unknown) => { ran.push([name, args]); return { ok: true } } }))
   try {
     const { setThemeChoice } = await import('../src/app/theme.ts')
     const burger = { background: '#fff0d3', surface: '#fffaed', text: '#482b1b', muted: '#785b43', accent: '#b93224' }
@@ -74,6 +66,6 @@ test('choosing Custom after a built-in theme puts the last kept theme back on, t
     assert.deepEqual(ran, [])
     assert.ok(properties.has('--hb-custom-bg'))
   } finally {
-    hooks.deregister()
+    mock.restore()
   }
 })

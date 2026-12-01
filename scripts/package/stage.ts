@@ -1,23 +1,22 @@
 /**
  * Stages what the host needs to run inside the Mac app into dist/package/, from scratch each time:
  *
- *   node scripts/package/stage.ts [--time <ISO time>] [--client <dir> --client-commit <sha>] [--runtime <dir> --runtime-commit <sha>]
- *                                 [--chip aarch64|x86_64] [--node <official node binary>]
+ *   bun scripts/package/stage.ts [--time <ISO time>] [--client <dir> --client-commit <sha>] [--runtime <dir> --runtime-commit <sha>]
+ *                                 [--chip aarch64|x86_64] [--bun <official Bun binary>]
  *
  *   app/             the host's files, found by following its imports from host/src/main.ts, a package.json for
  *                    them, and node_modules: the host's own packages, and hobkin with its own node_modules (Pi).
  *                    Prebuilt native modules for another platform or the other Mac chip are left out.
- *   node/bin/node    the official Node binary for the chip: `--node`, or the one the hobkin checkout downloaded
+ *   bun/bin/bun    the official Bun binary for the chip: `--bun`, or the one the hobkin checkout downloaded
  *   manifest.json    what went in, from which commits, and how big each part is
  *
  * By default the client's files come from this repository's working tree and hobkin's from the checkout
  * `node_modules/hobkin` links to. `--client` and `--runtime` name folders made with `git archive`, so a release is
- * staged from committed states while others edit the working trees. What is not a tracked source file still comes
- * from the real checkouts: see `realSources` in the report this prints.
+ * staged from committed states while others edit the working trees. Both lockfiles come from those same revisions.
  *
  * The Tauri build copies dist/package into the app as resources. `sign.ts` signs its Mach-O files, and `check.ts`
- * proves that a copy of it runs alone. Packages come from the pnpm store with --offline, so staging never reaches the
- * network: an Intel Node is downloaded beforehand (`build.ts`) and named with `--node`.
+ * proves that a copy of it runs alone. Packages come from the Bun store with --offline, so staging never reaches the
+ * network: an Intel Bun is downloaded beforehand (`build.ts`) and named with `--bun`.
  */
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -29,12 +28,13 @@ import {
   classifyTarget,
   integrationEntries,
   mapImport,
-  nodeBinaryProblems,
+  bunBinaryProblems,
   packageManifest,
   packageNameOf,
   referencesIn,
   stageArguments,
   undeclaredPackages,
+  assertLockedSubset,
   type RootPackage,
   type StagedCommit,
   type StagedFrom,
@@ -48,15 +48,15 @@ const OUT = join(REPO, 'dist', 'package')
 const APP = join(OUT, 'app')
 const MODULES = join(APP, 'node_modules')
 const RUNTIME_OUT = join(MODULES, 'hobkin')
-const NODE_OUT = join(OUT, 'node', 'bin', 'node')
+const BUN_OUT = join(OUT, 'bun', 'bin', 'bun')
 /** The host's entry. Every other file it loads is found from here. */
 const ENTRY = 'host/src/main.ts'
 /** What hobkin's code needs from its checkout: its code, and the package.json it reads its version and pins from. */
 const RUNTIME_PARTS = ['src', 'package.json']
-/** What pnpm needs to install hobkin's packages. hobkin's repository ignores its lockfile, so an archive of it has none. */
-const RUNTIME_INSTALL_FILES = ['pnpm-lock.yaml', 'pnpm-workspace.yaml']
-/** What pnpm leaves in node_modules for itself. Nothing reads it at run time, and `.bin` holds links. */
-const PNPM_BOOKKEEPING = ['.bin', '.pnpm', '.modules.yaml', '.package-map.json', '.pnpm-workspace-state-v1.json']
+type PackageLock = { packages: Record<string, unknown> }
+declare const Bun: { JSONC: { parse(text: string): PackageLock } }
+/** What Bun leaves in node_modules for itself. Nothing reads it at run time, and `.bin` holds links. */
+const BUN_BOOKKEEPING = ['.bin', '.bun']
 
 const readJson = <Value>(path: string): Value => JSON.parse(readFileSync(path, 'utf8')) as Value
 const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
@@ -76,7 +76,7 @@ function fromFile(file: string, specifier: string): string {
   return joined === '.' || joined === './' ? '' : joined
 }
 
-/** The package.json Node reads for a file's module type and `#` imports: the nearest one above it in the client. */
+/** The package.json Bun reads for a file's module type and `#` imports: the nearest one above it in the client. */
 function nearestManifest(client: string, file: string): string {
   for (let folder = posix.dirname(file); folder !== '.'; folder = posix.dirname(folder)) {
     if (isFile(join(client, folder, 'package.json'))) return `${folder}/package.json`
@@ -127,7 +127,7 @@ function hostFiles(client: string, runtime: string): HostFiles {
       continue
     }
     const manifest = nearestManifest(client, file)
-    // The root package.json is written by the stage. A nested one is staged as it is, since Node reads it for this file.
+    // The root package.json is written by the stage. A nested one is staged as it is, since Bun reads it for this file.
     if (manifest !== 'package.json') files.add(manifest)
     if (!/\.(ts|mts|mjs|js)$/.test(file)) continue
 
@@ -148,7 +148,13 @@ function hostFiles(client: string, runtime: string): HostFiles {
       else if (target.kind === 'problem') problems.push(`${file} reads ${url}, but ${target.why}`)
     }
     for (const specifier of references.resolved) bare(specifier, file)
-    for (const call of references.computed) problems.push(`${file} computes a path the stage cannot follow: ${call}`)
+    for (const call of references.computed) {
+      // Pi's entries are resolved inside the separately frozen runtime tree. Reviewed integrations
+      // may resolve dependencies already in the staged host, never additional checkout packages.
+      if (file === 'host/src/pi.ts' && call === 'name, hobkinManifest') continue
+      if (file === 'host/src/reviewed-imports.ts' && call === 'name') continue
+      problems.push(`${file} computes a path the stage cannot follow: ${call}`)
+    }
   }
   if (problems.length) throw Error(`The host's files could not all be accounted for:\n- ${problems.join('\n- ')}`)
   return { files: [...files].sort(), packages: [...packages].sort() }
@@ -166,19 +172,26 @@ function moveFolder(from: string, to: string): void {
 }
 
 /**
- * Installs a node_modules tree in a temporary folder outside the repository, so pnpm never sees the repository's own
+ * Installs a node_modules tree in a temporary folder outside the repository, so Bun never sees the repository's own
  * workspace, then moves it into place. The hoisted linker makes a plain tree of folders, not links into the store.
  */
-function installTree(target: string, files: Readonly<Record<string, string>>, lockfile: '--frozen-lockfile' | '--no-frozen-lockfile', what: string): void {
+function installTree(target: string, files: Readonly<Record<string, string>>, frozen: boolean, what: string): void {
   const temporary = mkdtempSync(join(tmpdir(), 'hobkin-stage-'))
   try {
     for (const [name, text] of Object.entries(files)) writeFileSync(join(temporary, name), text)
     try {
-      // The lockfile is the committed one whose packages are already in the store. pnpm's supply-chain check would
+      // The lockfile is the committed one whose packages are already in the store. Bun's supply-chain check would
       // read registry metadata the offline cache does not keep, so the stage trusts the lockfile instead.
-      run('pnpm', ['install', '--prod', lockfile, '--offline', '--trust-lockfile', '--ignore-scripts', '--config.node-linker=hoisted'], { cwd: temporary })
+      const flags = ['--offline', '--ignore-scripts', '--linker=hoisted']
+      if (!frozen) {
+        run(process.execPath, ['install', '--lockfile-only', ...flags], { cwd: temporary })
+        const original = Bun.JSONC.parse(files['bun.lock']!)
+        const reduced = Bun.JSONC.parse(readFileSync(join(temporary, 'bun.lock'), 'utf8'))
+        assertLockedSubset(original.packages, reduced.packages)
+      }
+      run(process.execPath, ['install', '--production', '--frozen-lockfile', ...flags], { cwd: temporary })
     } catch (error) {
-      throw Error(`pnpm could not install ${what} from the store offline. Nothing was fetched from the network.\n${(error as Error).message}`)
+      throw Error(`Bun could not install ${what} from the store offline. Nothing was fetched from the network.\n${(error as Error).message}`)
     }
     moveFolder(join(temporary, 'node_modules'), target)
   } finally {
@@ -186,9 +199,9 @@ function installTree(target: string, files: Readonly<Record<string, string>>, lo
   }
 }
 
-/** Removes what pnpm keeps for itself: the bookkeeping at the top, and every `.bin` folder of links below. */
+/** Removes what Bun keeps for itself: the bookkeeping at the top, and every `.bin` folder of links below. */
 function dropBookkeeping(modules: string): void {
-  for (const name of PNPM_BOOKKEEPING) rmSync(join(modules, name), { recursive: true, force: true })
+  for (const name of BUN_BOOKKEEPING) rmSync(join(modules, name), { recursive: true, force: true })
   const bins = [...entriesUnder(modules)].filter(({ path, stat }) => stat.isDirectory() && basename(path) === '.bin').map(({ path }) => path)
   for (const bin of bins) rmSync(bin, { recursive: true, force: true })
 }
@@ -203,9 +216,9 @@ const versionIn = (folder: string): string => readJson<{ version: string }>(join
 function stageHostPackages(client: string, root: RootPackage, packages: readonly string[]): Record<string, string> {
   const undeclared = undeclaredPackages(packages, root)
   if (undeclared.length) throw Error(`The host imports ${undeclared.join(', ')}, which package.json does not list, so nothing pins a version.`)
-  // The client's own specifiers and lockfile, so pnpm keeps the versions it resolved for the client.
+  // The client's own specifiers and lockfile, so Bun keeps the versions it resolved for the client.
   const manifest = { name: root.name, version: root.version, private: true, type: root.type, dependencies: Object.fromEntries(packages.map((name) => [name, root.dependencies![name]])) }
-  installTree(MODULES, { 'package.json': JSON.stringify(manifest, null, 2), 'pnpm-lock.yaml': readFileSync(join(client, 'pnpm-lock.yaml'), 'utf8') }, '--no-frozen-lockfile', "the host's packages")
+  installTree(MODULES, { 'package.json': JSON.stringify(manifest, null, 2), 'bun.lock': readFileSync(join(client, 'bun.lock'), 'utf8') }, false, "the host's packages")
   const staged = Object.fromEntries(packages.map((name) => [name, versionIn(join(MODULES, name))]))
   for (const [name, version] of Object.entries(staged)) {
     const installed = join(REPO, 'node_modules', name)
@@ -218,26 +231,13 @@ function stageHostPackages(client: string, root: RootPackage, packages: readonly
   return staged
 }
 
-/** Where each file pnpm needs for hobkin's packages comes from: the given folder when it has it, the real checkout otherwise. */
-function runtimeInstallSources(runtime: string, realRuntime: string): Record<string, string> {
-  const sources: Record<string, string> = { 'package.json': join(runtime, 'package.json') }
-  for (const name of RUNTIME_INSTALL_FILES) {
-    const own = join(runtime, name)
-    const real = join(realRuntime, name)
-    if (isFile(own)) sources[name] = own
-    else if (isFile(real)) sources[name] = real
-  }
-  if (!sources['pnpm-lock.yaml']) throw Error(`Neither ${runtime} nor ${realRuntime} has a pnpm-lock.yaml, so hobkin's packages cannot be installed as resolved.`)
-  return sources
-}
-
 /** hobkin's files, and its packages at the versions its lockfile resolves, Pi among them. */
-function stageRuntime(runtime: string, installSources: Readonly<Record<string, string>>, realRuntime: string): { version: string; packages: Record<string, string> } {
+function stageRuntime(runtime: string, realRuntime: string): { version: string; packages: Record<string, string> } {
   for (const part of RUNTIME_PARTS) {
     cpSync(join(runtime, part), join(RUNTIME_OUT, part), { recursive: true, filter: (source) => basename(source) !== '.DS_Store' })
   }
-  const files = Object.fromEntries(Object.entries(installSources).map(([name, path]) => [name, readFileSync(path, 'utf8')]))
-  installTree(join(RUNTIME_OUT, 'node_modules'), files, '--frozen-lockfile', "hobkin's packages")
+  const files = { 'package.json': readFileSync(join(runtime, 'package.json'), 'utf8'), 'bun.lock': readFileSync(join(runtime, 'bun.lock'), 'utf8') }
+  installTree(join(RUNTIME_OUT, 'node_modules'), files, true, "hobkin's packages")
 
   const manifest = readJson<{ version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }>(join(runtime, 'package.json'))
   const wanted = { ...manifest.dependencies, ...manifest.peerDependencies }
@@ -293,10 +293,10 @@ function stageNativeCode(chip: Chip): NativeCode {
   return code
 }
 
-/** The official Node binary for the chip, copied alone, once it proves to be a standalone official build. */
-function stageNode(source: string, chip: Chip): string {
+/** The official Bun binary for the chip, copied alone, once it proves to be a standalone official build. */
+function stageBun(source: string, chip: Chip): string {
   const signature = spawnSync('codesign', ['-dv', '--verbose=2', source], { encoding: 'utf8' })
-  const problems = nodeBinaryProblems(
+  const problems = bunBinaryProblems(
     {
       file: run('file', [source]).stdout,
       libraries: run('otool', ['-L', source]).stdout,
@@ -305,12 +305,12 @@ function stageNode(source: string, chip: Chip): string {
     },
     chip,
   )
-  if (problems.length) throw Error(`The Node binary ${source} cannot be carried in the app:\n- ${problems.join('\n- ')}`)
-  mkdirSync(dirname(NODE_OUT), { recursive: true })
-  copyFileSync(source, NODE_OUT)
-  chmodSync(NODE_OUT, 0o755)
-  run('codesign', ['--verify', '--strict', NODE_OUT])
-  return run(NODE_OUT, ['--version']).stdout.trim().replace(/^v/, '')
+  if (problems.length) throw Error(`The Bun binary ${source} cannot be carried in the app:\n- ${problems.join('\n- ')}`)
+  mkdirSync(dirname(BUN_OUT), { recursive: true })
+  copyFileSync(source, BUN_OUT)
+  chmodSync(BUN_OUT, 0o755)
+  run('codesign', ['--verify', '--strict', BUN_OUT])
+  return run(BUN_OUT, ['--version']).stdout.trim().replace(/^v/, '')
 }
 
 /** The commit a part was staged from: the one the caller named for an archive, or the checkout's own and how far it has moved. */
@@ -341,10 +341,9 @@ function stage(args: readonly string[]): void {
   const options = stageArguments(args)
   const createdAt = options.time ?? new Date().toISOString()
   const realRuntime = realpathSync(join(REPO, 'node_modules', 'hobkin'))
-  const client = sourceFolder(options.client, REPO, ['package.json', 'pnpm-lock.yaml', ENTRY], '--client')
-  const runtime = sourceFolder(options.runtime, realRuntime, RUNTIME_PARTS, '--runtime')
-  const installSources = runtimeInstallSources(runtime, realRuntime)
-  const nodeSource = realpathSync(options.node ?? join(realRuntime, 'node_modules', 'node', 'bin', 'node'))
+  const client = sourceFolder(options.client, REPO, ['package.json', 'bun.lock', ENTRY], '--client')
+  const runtime = sourceFolder(options.runtime, realRuntime, [...RUNTIME_PARTS, 'bun.lock'], '--runtime')
+  const bunSource = realpathSync(options.bun ?? process.execPath)
   const appCommit = stagedCommit(REPO, options.client)
   const runtimeCommit = stagedCommit(realRuntime, options.runtime)
 
@@ -358,7 +357,7 @@ function stage(args: readonly string[]): void {
     copyFileSync(join(client, file), join(APP, file))
   }
   const hostVersions = stageHostPackages(client, root, packages)
-  const hobkin = stageRuntime(runtime, installSources, realRuntime)
+  const hobkin = stageRuntime(runtime, realRuntime)
   writeFileSync(join(APP, 'package.json'), `${JSON.stringify(appPackage(root, { ...hostVersions, hobkin: hobkin.version }), null, 2)}\n`)
 
   dropBookkeeping(MODULES)
@@ -367,13 +366,14 @@ function stage(args: readonly string[]): void {
   if (links.length) throw Error(`The staged tree still holds links:\n- ${links.join('\n- ')}`)
   const natives = stageNativeCode(options.chip)
 
-  const nodeVersion = stageNode(nodeSource, options.chip)
-  const sizes = { app: bytesUnder(APP), node: bytesUnder(join(OUT, 'node')) }
+  const bunVersion = stageBun(bunSource, options.chip)
+  if (bunVersion !== root.engines?.bun) throw Error(`Expected Bun ${root.engines?.bun}, got ${bunVersion}.`)
+  const sizes = { app: bytesUnder(APP), bun: bytesUnder(join(OUT, 'bun')) }
   const manifest = packageManifest({
     createdAt,
     app: { name: root.name, version: root.version, ...appCommit },
     runtime: { name: 'hobkin', version: hobkin.version, ...runtimeCommit },
-    node: { version: nodeVersion },
+    bun: { version: bunVersion },
     chip: options.chip,
     sizes,
   })
@@ -387,18 +387,17 @@ function stage(args: readonly string[]): void {
     ['host packages', modules - runtimeAll, Object.entries(hostVersions).map(([name, version]) => `${name}@${version}`).join(' ')],
     ['hobkin code', runtimeAll - runtimeModules, ''],
     ['hobkin packages', runtimeModules, Object.entries(hobkin.packages).map(([name, version]) => `${name}@${version}`).join(' ')],
-    ['node', sizes.node, ''],
-    ['total', sizes.app + sizes.node, ''],
+    ['bun', sizes.bun, ''],
+    ['total', sizes.app + sizes.bun, ''],
   ]
-  console.log(`Staged ${relative(REPO, OUT)} for ${root.name} ${root.version} on ${options.chip} at ${shortCommit(manifest.app)}, hobkin ${hobkin.version} at ${shortCommit(manifest.runtime)}, Node ${nodeVersion}.`)
+  console.log(`Staged ${relative(REPO, OUT)} for ${root.name} ${root.version} on ${options.chip} at ${shortCommit(manifest.app)}, hobkin ${hobkin.version} at ${shortCommit(manifest.runtime)}, Bun ${bunVersion}.`)
   for (const [name, bytes, detail] of parts) console.log(`  ${name.padEnd(24)} ${megabytes(bytes).padStart(9)}  ${detail}`.trimEnd())
-  console.log(`  Mach-O files for ${options.chip}: node/bin/node${natives.kept.map((path) => `, app/${path}`).join('')}`)
+  console.log(`  Mach-O files for ${options.chip}: bun/bin/bun${natives.kept.map((path) => `, app/${path}`).join('')}`)
   console.log(`  left out, for another platform or chip: ${natives.dropped.map((path) => `app/${path}`).join(', ') || 'nothing'}`)
   if (natives.unplaced.length) console.warn(`warning: machine code for another platform outside a platform folder, kept: ${natives.unplaced.join(', ')}`)
   console.log(`  client files from ${client}`)
   console.log(`  hobkin files from ${runtime}`)
-  console.log(`  hobkin install files: ${Object.entries(installSources).map(([name, path]) => `${name} from ${dirname(path)}`).join(', ')}`)
-  console.log(`  node from ${nodeSource}`)
+  console.log(`  Bun from ${bunSource}`)
 }
 
 if (import.meta.main) {

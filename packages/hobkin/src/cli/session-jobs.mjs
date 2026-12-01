@@ -24,7 +24,7 @@ export function takeSessionRequests(root, capacity = Infinity) {
   if (!existsSync(folder)) return [];
   const handoffs = join(root, 'runtime', 'handoffs');
   let places = capacity;
-  return readdirSync(folder).filter(file => file.endsWith('.json')).flatMap(file => {
+  return readdirSync(folder).filter(file => file.endsWith('.json')).sort().flatMap(file => {
     let request = null;
     try {
       request = JSON.parse(readFileSync(join(folder, file), 'utf8'));

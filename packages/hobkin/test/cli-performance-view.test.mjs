@@ -1,22 +1,17 @@
 import test, { mock } from 'node:test';
 import childProcess from 'node:child_process';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
 const forbidden = () => { throw Error('Performance fixture forbids SDK/process/network/signals'); };
 for (const key of ['spawn', 'exec', 'execFile', 'fork', 'spawnSync', 'execSync', 'execFileSync']) mock.method(childProcess, key, forbidden);
 mock.method(process, 'kill', forbidden);
 mock.method(globalThis, 'fetch', forbidden);
 syncBuiltinESMExports();
-const sdk = 'data:text/javascript,' + encodeURIComponent(`
-  export const defineTool = tool => tool;
-  export const stripFrontmatter = text => text;
-  const no = () => { throw Error('SDK/resources forbidden'); };
-  export { no as createAgentSession, no as DefaultResourceLoader, no as SessionManager,
-    no as ModelRuntime, no as SettingsManager, no as getAgentDir,
-    no as getMarkdownTheme, no as getSelectListTheme, no as initTheme };
-`);
-registerHooks({ resolve(specifier, context, next) {
-  return specifier === '@earendil-works/pi-coding-agent' ? { url: sdk, shortCircuit: true } : next(specifier, context);
-} });
+modules.module('@earendil-works/pi-coding-agent', () => ({
+  defineTool: tool => tool, stripFrontmatter: text => text,
+  createAgentSession: forbidden, DefaultResourceLoader: forbidden, SessionManager: forbidden, ModelRuntime: forbidden,
+  SettingsManager: forbidden, getAgentDir: forbidden, getMarkdownTheme: forbidden, getSelectListTheme: forbidden, initTheme: forbidden,
+}));
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

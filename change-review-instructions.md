@@ -200,8 +200,8 @@ Run these from the repository's root. Each test run has a timeout, so no process
 ```sh
 node --test --test-timeout=60000 host/test/review-agent.test.ts host/test/review-reviewer-tools.test.ts host/test/review-reviewer-resources.test.ts host/test/review-hobkin.test.ts host/test/change-review-host.test.ts
 node --test --test-timeout=60000 "packages/change-review/test/**/*.test.ts"
-pnpm typecheck
-pnpm exec tsc -p packages/change-review/tsconfig.json --noEmit
+bun run typecheck
+bun --bun tsc -p packages/change-review/tsconfig.json --noEmit
 ```
 
 On 2026-11-13, before any of this work, the focused review tests passed 55 of 55: review-agent, change-review-host and review-hobkin in the host, and the engine's model, blind and pipeline tests. Run nothing broader without the user's word.

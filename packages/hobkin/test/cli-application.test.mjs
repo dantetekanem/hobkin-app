@@ -1,5 +1,6 @@
 import childProcess from 'node:child_process';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
 import { mock } from 'node:test';
 if (process.env.HOBKIN_ACTIVITY_TEST_ONLY === '1') {
   const forbidden = () => { throw Error('Activity fixture forbids SDK/resources/process/network/signals'); };
@@ -7,22 +8,21 @@ if (process.env.HOBKIN_ACTIVITY_TEST_ONLY === '1') {
   mock.method(process, 'kill', forbidden);
   mock.method(globalThis, 'fetch', forbidden);
   syncBuiltinESMExports();
-  const sdk = 'data:text/javascript,' + encodeURIComponent(`
-    export const defineTool = tool => tool;
-    const no = () => { throw Error('SDK/resources forbidden'); };
-    export {
-      no as createAgentSession, no as DefaultResourceLoader, no as SessionManager,
-      no as ModelRuntime, no as SettingsManager, no as getAgentDir,
-      no as getMarkdownTheme, no as getSelectListTheme, no as initTheme,
-    };
-  `);
-  registerHooks({ resolve(specifier, context, next) { return specifier === '@earendil-works/pi-coding-agent' ? { url: sdk, shortCircuit: true } : next(specifier, context); } });
+  modules.module('@earendil-works/pi-coding-agent', () => ({
+    defineTool: tool => tool, stripFrontmatter: text => text,
+    createAgentSession: forbidden, DefaultResourceLoader: forbidden, SessionManager: forbidden, ModelRuntime: forbidden,
+    SettingsManager: forbidden, getAgentDir: forbidden, getMarkdownTheme: forbidden, getSelectListTheme: forbidden, initTheme: forbidden,
+  }));
 }
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+
+// A live SQLite connection must close before removing its database and WAL.
+const homes = new Set();
+after(() => { for (const folder of homes) rmSync(folder, { recursive: true, force: true }); });
 const { initialize, atomicJson, loadConfig, setLearning } = await import('../src/cli/config.mjs');
 const { HobkinApplication, readLocalView } = await import('../src/cli/application.mjs');
 const { HobkinRuntime, IMAGE_ROOM_BYTES, MAIN_BUSY } = await import('../src/cli/runtime.mjs');
@@ -46,7 +46,7 @@ const { listTemplates } = await import('../src/cli/routine-templates.mjs');
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-app-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  homes.add(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';
@@ -1048,6 +1048,7 @@ test('scheduled ticks and sessions reserve two ordinary places independently of 
     runHarness: async () => { if (++calls === 2) ready.resolve(); return gate.promise; } });
   t.after(() => { gate.resolve({ status: 'completed', text: 'Done.' }); return app.close(); });
   await app.runner.tick();
+  await app.runner.serialize(() => {}); // Drain the initial tick's queued session admission before submitting fixtures.
   writeMode(h.root, { enabled: true, agents: 1 });
   const work = app.runner.startTracked({ id: 'work:fixture', kind: 'background', work: { lane: 'do' } }, () => gate.promise).work;
   const schedule = { id: 'check', title: 'Check', at: '09:00', timezone: 'UTC', cwd: h.root,
@@ -1060,7 +1061,7 @@ test('scheduled ticks and sessions reserve two ordinary places independently of 
   await Promise.all([tick, ready.promise]);
   await app.runner.serialize(() => {});
   assert.equal(calls, 2, 'one scheduled check and one session start');
-  assert.equal(app.runner.jobs.size, 3, 'Work retains its separate place');
+  assert.equal(app.runner.jobs.size, 3, `Work retains its separate place: ${[...app.runner.jobs.keys()]}`);
   assert.equal(app.runner.scheduledJobCount(await app.runtime.state()), 2, 'Work agents does not cap ordinary sessions');
   assert.deepEqual(readdirSync(join(h.root, 'runtime/session-requests')), [`${sessions[1].name}.json`]);
   gate.resolve({ status: 'completed', text: 'Done.' });
@@ -1098,6 +1099,7 @@ for (const enabled of [false, true]) {
       } });
     t.after(() => { gates.forEach(gate => gate.resolve({ status: 'interrupted', text: '' })); return app.close(); });
     await app.runner.tick();
+    await app.runner.serialize(() => {});
     writeMode(h.root, { enabled });
     const schedule = { id: 'check', title: 'Check', at: '09:00', timezone: 'UTC', cwd: h.root,
       context: [], enabled: true, harness: 'pi', model: 'fixture/check', effort: 'medium' };
@@ -1417,7 +1419,7 @@ test('confirmed Stop recovers missing notices on open without reviving heard or 
 
 test('owned-publication application publishes terminal and unknown descendants after parent feed release', async t => {
   const root = mkdtempSync(join(tmpdir(), 'owned-publication-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  homes.add(root);
   const config = initialize(root, { cwd: root });
   const runtime = new HobkinRuntime(root, config, { ownedLifecycle: { snapshot: () => [
     { id: 'child', parentId: 'job', rootId: 'job', depth: 1, name: 'same', status: 'completed' },
@@ -2136,7 +2138,7 @@ test('an answer that cannot reach its item stays open, and a stale one is refuse
 /** A real repository with one finished branch, and a decision offering to land it. */
 function offered(h, t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-offered-')));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  homes.add(base);
   const checkout = repository(base, 'api');
   branched(checkout, 'hobkin/fix', 'feature.txt', 'feature\n');
   chooseProject(h.root, checkout, 'important');
@@ -2258,8 +2260,9 @@ test('a decision that answers a read opens the row whatever else it says', async
 
 test('a full chat compacts itself when nothing needs it, and leaves it alone when it is not full', async t => {
   const h = fixture(t);
-  const app = await h.openApp();
+  const app = await h.openApp({ intervalMs: 60000 });
   try {
+    await app.runner.tick(); // Finish the automatic startup check before driving the two explicit checks.
     let compactions = 0;
     app.runtime.main.compact = async () => { compactions += 1; };
     const usage = percent => { app.runtime.main.getContextUsage = () => ({ percent, tokens: 1, contextWindow: 100 }); };
@@ -2769,7 +2772,7 @@ test('a message counts its turn from when the user sent it, when told when that 
 
 test("a run's teams agents travel in teamsAgents, never in jobChildren", async t => {
   const root = mkdtempSync(join(tmpdir(), 'teams-publication-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  homes.add(root);
   const config = initialize(root, { cwd: root });
   const runtime = new HobkinRuntime(root, config, { ownedLifecycle: { snapshot: () => [] } });
   const { TeamsAgents } = await import('../src/cli/teams-agents.mjs');

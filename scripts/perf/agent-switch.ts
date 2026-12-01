@@ -18,7 +18,7 @@
  * the agents list and the chat's stand-ins. Nothing is laid out or painted, so these are floors under the window's
  * own times. Run from the repository root:
  *
- *   NODE_ENV=production node scripts/perf/agent-switch.ts [--hobkins 2] [--turns 300] [--runs 2] [--calls 2400] [--rounds 5] [--open] [--feeds read|held] [--windowed] [--profile] [--trace]
+ *   NODE_ENV=production bun scripts/perf/agent-switch.ts [--hobkins 2] [--turns 300] [--runs 2] [--calls 2400] [--rounds 5] [--open] [--feeds read|held] [--windowed] [--profile] [--trace]
  *
  * `--windowed` sets the switch `hobkin:windowed-steps` on (the window's default is off), so the transcript draws only the rows
  * in view and a view's height around them (`windowed-list.tsx`); without it the switch is set off and every row is drawn. A windowed list draws nothing in a view of no height,
@@ -28,10 +28,11 @@
  * `--open` opens every tool block, as Control+O does (they arrive closed by default); Shiki stays off the main thread,
  * as in the window, so it is not timed. `--feeds held` has the host hold each finished turn's feed, sent as watch
  * resets, in place of `activity.before` reads from the saved session. `--trace` prints each phase of each switch with
- * the rows it left drawn. Without NODE_ENV=production it measures React's development build, as `pnpm tauri dev` runs
+ * the rows it left drawn. Without NODE_ENV=production it measures React's development build, as `bun run tauri dev` runs
  * it (without React Refresh).
  */
 import { mock } from 'node:test'
+import { mock as modules } from 'bun:test'
 
 const flags = process.argv.slice(2)
 function flag(name: string, fallback: string): string {
@@ -94,79 +95,12 @@ const markdown = { chars: 0 }
 const rendered: Record<string, number> = {}
 /** The rows each conversation drew last, by its name (`useNewest`), for `--trace`. */
 const drawn = new Map<string, readonly { key?: string; kind?: string }[]>()
-Object.assign(globalThis, {
-  __agentSwitch: {
-    timed,
-    drawn,
-    rendered: (id: string, _phase: string, took: number) => void (rendered[id] = (rendered[id] ?? 0) + took),
-    markdown: (props: { children?: unknown }, render: () => unknown) => {
-      markdown.chars += typeof props.children === 'string' ? props.children.length : 0
-      return timed('markdown', render)
-    },
-  },
-})
-
 // Timers and Date follow a made-up clock, and the clock Motion animates by runs a frame ahead at each frame, so a
 // second of fading out is a second to the code however long it ran. The times measured are real.
 const START = Date.UTC(2026, 10, 26, 12)
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START })
 let ahead = 0
 performance.now = () => realNow() + ahead
-
-// Stand-ins that time the window's own functions, in place of their modules wherever those are imported.
-const ui = (path: string) => new URL(`../../ui/src/${path}`, import.meta.url).href
-const stand = (source: string) => `data:text/javascript,${encodeURIComponent(source)}`
-const CONVERSATION = ui('features/hobkins/conversation.ts')
-const STEPS = ui('features/agent-activity/steps.ts')
-const NEWEST = ui('features/agent-activity/newest.ts')
-const HEADER = ui('features/hobkins/PageHeader.tsx')
-const LINES = ui('features/agent-activity/AgentLines.tsx')
-/** A stand-in that draws `name` from `url` inside a Profiler called `id`. */
-const profiled = (url: string, name: string, id: string) =>
-  stand(`
-    import { createElement, Profiler } from ${JSON.stringify(import.meta.resolve('react'))}
-    import * as real from ${JSON.stringify(`${url}?real`)}
-    export * from ${JSON.stringify(`${url}?real`)}
-    const { rendered } = globalThis.__agentSwitch
-    export function ${name}(props) { return createElement(Profiler, { id: ${JSON.stringify(id)}, onRender: rendered }, createElement(real.${name}, props)) }
-  `)
-const MARKDOWN = import.meta.resolve('react-markdown')
-const { loadWindowModules } = await import('./window/load.ts')
-loadWindowModules({
-  swap: {
-    [CONVERSATION]: stand(`
-      import * as real from ${JSON.stringify(`${CONVERSATION}?real`)}
-      export * from ${JSON.stringify(`${CONVERSATION}?real`)}
-      const { timed } = globalThis.__agentSwitch
-      export const pageTurns = (...args) => timed('rows: pageTurns', () => real.pageTurns(...args))
-      export const pageRows = (...args) => timed('rows: pageRows', () => real.pageRows(...args))
-    `),
-    [STEPS]: stand(`
-      import * as real from ${JSON.stringify(`${STEPS}?real`)}
-      export * from ${JSON.stringify(`${STEPS}?real`)}
-      const { timed } = globalThis.__agentSwitch
-      export const exchangeOf = (...args) => timed('rows: exchangeOf', () => real.exchangeOf(...args))
-    `),
-    [NEWEST]: stand(`
-      import * as real from ${JSON.stringify(`${NEWEST}?real`)}
-      export * from ${JSON.stringify(`${NEWEST}?real`)}
-      const kept = globalThis.__agentSwitch.drawn
-      export function useNewest(name, items) {
-        const newest = real.useNewest(name, items)
-        kept.set(name, newest.shown)
-        return newest
-      }
-    `),
-    [HEADER]: profiled(HEADER, 'PageHeader', 'header and face'),
-    [LINES]: profiled(LINES, 'AgentLines', 'lines'),
-    [MARKDOWN]: stand(`
-      import Real from ${JSON.stringify(`${MARKDOWN}?real`)}
-      export * from ${JSON.stringify(`${MARKDOWN}?real`)}
-      const { markdown } = globalThis.__agentSwitch
-      export default function Markdown(props) { return markdown(props, () => Real(props)) }
-    `),
-  },
-})
 
 // React tells a devtools hook about every commit, in its production build too, which is how commits are counted here.
 let commits = 0
@@ -182,6 +116,39 @@ Object.assign(globalThis, {
 })
 // The highlighter's worker answers nothing: Shiki works off the window's thread, and lines draw plain until it answers.
 Object.assign(globalThis, { Worker: class { addEventListener() {} postMessage() {} terminate() {} } })
+
+// Capture the original functions before patching their live module exports.
+const React = await import('react')
+const conversationPath = '../../ui/src/features/hobkins/conversation.ts'
+const { pageRows, pageTurns } = await import('../../ui/src/features/hobkins/conversation.ts')
+modules.module(conversationPath, () => ({
+  pageRows: (...args: Parameters<typeof pageRows>) => timed('rows: pageRows', () => pageRows(...args)),
+  pageTurns: (...args: Parameters<typeof pageTurns>) => timed('rows: pageTurns', () => pageTurns(...args)),
+}))
+const { exchangeOf } = await import('../../ui/src/features/agent-activity/steps.ts')
+modules.module('../../ui/src/features/agent-activity/steps.ts', () => ({
+  exchangeOf: (...args: Parameters<typeof exchangeOf>) => timed('rows: exchangeOf', () => exchangeOf(...args)),
+}))
+const { useNewest } = await import('../../ui/src/features/agent-activity/newest.ts')
+modules.module('../../ui/src/features/agent-activity/newest.ts', () => ({
+  useNewest: (...args: Parameters<typeof useNewest>) => {
+    const newest = useNewest(...args)
+    drawn.set(args[0], newest.shown as readonly { key?: string; kind?: string }[])
+    return newest
+  },
+}))
+const onRender: import('react').ProfilerOnRenderCallback = (id, _phase, took) => { rendered[id] = (rendered[id] ?? 0) + took }
+const profilePart = <P extends object>(id: string, part: import('react').ComponentType<P>) =>
+  (props: P) => React.createElement(React.Profiler, { id, onRender }, React.createElement(part, props))
+const { PageHeader } = await import('../../ui/src/features/hobkins/PageHeader.tsx')
+modules.module('../../ui/src/features/hobkins/PageHeader.tsx', () => ({ PageHeader: profilePart('header and face', PageHeader) }))
+const { AgentLines } = await import('../../ui/src/features/agent-activity/AgentLines.tsx')
+modules.module('../../ui/src/features/agent-activity/AgentLines.tsx', () => ({ AgentLines: profilePart('lines', AgentLines) }))
+const { default: Markdown } = await import('react-markdown')
+modules.module('react-markdown', () => ({ default: (props: Parameters<typeof Markdown>[0]) => {
+  markdown.chars += typeof props.children === 'string' ? props.children.length : 0
+  return timed('markdown', () => Markdown(props))
+} }))
 
 const { HostConnection } = await import('../../ui/src/lib/host/connection.ts')
 mock.method(HostConnection.prototype, 'start', () => {})
@@ -205,7 +172,6 @@ const { hobkinAgentId } = await import('../../shared/protocol/hobkins.ts')
 // React times each Profiler's render only in its development build, and in production in its profiling build.
 const { createRoot } = (await import(process.env.NODE_ENV === 'production' && PROFILE ? 'react-dom/profiling' : 'react-dom/client')) as typeof import('react-dom/client')
 const { createElement, Fragment, isValidElement, Profiler } = await import('react')
-const { rendered: onRender } = (globalThis as unknown as { __agentSwitch: { rendered: (id: string, phase: string, took: number) => void } }).__agentSwitch
 const tree = (id: string, ...children: Parameters<typeof createElement>[2][]) => createElement(Profiler, { key: id, id, onRender }, ...children)
 
 // The made-up host. Agents visited only to warm the code come first: the first switch in a fresh window is its own row.

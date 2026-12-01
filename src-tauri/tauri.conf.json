@@ -4,9 +4,9 @@
   "version": "../package.json",
   "identifier": "dev.hobkin.client",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "bun run dev",
     "devUrl": "http://127.0.0.1:5187",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "bun run build",
     "frontendDist": "../dist/ui"
   },
   "app": {

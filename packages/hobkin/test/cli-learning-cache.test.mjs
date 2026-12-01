@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +32,7 @@ const blocks = text => (text.match(/<hobkin-learning>\\n\{/g) ?? []).length;
 /** Real Pi and real extensions in this process, with a scripted model that keeps exactly what each call would send. */
 async function openRealChat(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-learning-cache-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const agentDir = join(root, 'agent');
   mkdirSync(agentDir);
   isolatePiHome(t, agentDir);

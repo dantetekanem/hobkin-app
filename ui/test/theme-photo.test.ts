@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { test } from 'node:test'
 import { createStore } from 'zustand/vanilla'
 import type { HostState } from '../src/lib/host/state.ts'
@@ -32,15 +32,7 @@ test('photo CSS clears on off, every built-in choice and root changes, and resto
     },
     __photoHost: hostStore,
   })
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === '@/lib/host/client.ts') {
-        return { url: 'data:text/javascript,export const hostStore = globalThis.__photoHost; export async function runCommand() { return {ok:true} }', shortCircuit: true }
-      }
-      if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}`, import.meta.url).href, context)
-      return next(specifier, context)
-    },
-  })
+  mock.module('@/lib/host/client.ts', () => ({ hostStore, runCommand: async () => ({ ok: true }) }))
   try {
     const { setThemeChoice } = await import('../src/app/theme.ts')
     const palette = { background: '#080c1b', surface: '#151b30', text: '#f1f3ff', muted: '#b2bbd5', accent: '#b89af5' }
@@ -70,6 +62,6 @@ test('photo CSS clears on off, every built-in choice and root changes, and resto
     assert.equal(properties.has('--hb-bg-image'), false)
     assert.equal(root.dataset.photo, undefined)
   } finally {
-    hooks.deregister()
+    mock.restore()
   }
 })

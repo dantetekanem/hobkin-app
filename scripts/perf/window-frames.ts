@@ -4,14 +4,13 @@
  * `window/probes.ts`), with animation frames every 16.7 ms on a made-up clock, and prints the script time and React
  * commits per message. No page is drawn, so the times are a floor. Run from the repository root:
  *
- *   NODE_ENV=production node scripts/perf/window-frames.ts [--agents 100] [--frames 200] [--entries 60] [--screen home|agent] [--rows list|own]
+ *   NODE_ENV=production bun scripts/perf/window-frames.ts [--agents 100] [--frames 200] [--entries 60] [--screen home|agent] [--rows list|own]
  *
  * `--frames` is how many messages are timed, after 40 that warm up. `--entries` is how many steps each agent holds.
  * `--rows` is how a dock row reads its words; it defaults to what `ui/src/app/AgentsDock.tsx` does now. Without
  * NODE_ENV=production it measures React's development build.
  */
 import { readFileSync } from 'node:fs'
-import { registerHooks } from 'node:module'
 import { mock } from 'node:test'
 
 const flags = process.argv.slice(2)
@@ -35,10 +34,6 @@ if (ROWS !== 'list' && ROWS !== 'own') throw new Error('--rows is list or own.')
 const WARM_UP = 40
 const MESSAGE_MS = 25
 const FRAME_MS = 1000 / 60
-
-// The app's `@/` imports point at ui/src, as Vite resolves them.
-const SOURCE = new URL('../../ui/src/', import.meta.url).href
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? SOURCE + specifier.slice(2) : specifier, context) })
 
 // What the window's modules read of a page, and animation frames that run when the replay says a frame is due.
 const storage = new Map<string, string>()

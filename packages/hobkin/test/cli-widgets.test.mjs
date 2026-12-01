@@ -143,20 +143,20 @@ test("a command's output becomes its widget's view", () => {
   for (const [output, why] of wrong) assert.throws(() => bodyOf(output), why, output);
 });
 
-test('a command runs in hobkin\'s home on the Node hobkin runs on, without hobkin\'s tokens', async () => {
+test('a command runs in hobkin\'s home on the Bun hobkin runs on, without hobkin\'s tokens', async () => {
   const root = temp();
-  // A version manager's older Node first on the PATH, as agents' shells on the user's Mac have it.
+  // A version manager's older Bun first on the PATH, as agents' shells on the user's Mac have it.
   const older = join(root, 'older');
   mkdirSync(older);
-  writeFileSync(join(older, 'node'), '#!/bin/sh\necho v22.0.0\n', { mode: 0o755 });
+  writeFileSync(join(older, 'bun'), '#!/bin/sh\necho v22.0.0\n', { mode: 0o755 });
   const env = { ...process.env, PATH: `${older}${delimiter}${process.env.PATH}`, HOBKIN_TURN: 'secret' };
 
   const where = await runWidget(root, command({ run: 'printf "%s\\n%s" "$HOBKIN_HOME" "$(pwd -P)"' }), { env });
-  const node = await runWidget(root, command({ run: 'node --version' }), { env });
+  const bun = await runWidget(root, command({ run: 'bun --version' }), { env });
   const tokens = await runWidget(root, command({ run: 'echo "${HOBKIN_TURN:-none}"' }), { env });
 
   assert.deepEqual(where.body, { view: 'text', text: `${root}\n${realpathSync(root)}` }, 'in hobkin\'s home, with HOBKIN_HOME set');
-  assert.deepEqual(node.body, { view: 'text', text: process.version }, 'node is the one hobkin runs on, never the older one first on the PATH');
+  assert.deepEqual(bun.body, { view: 'text', text: process.versions.bun }, 'bun is the one hobkin runs on, never the older one first on the PATH');
   assert.deepEqual(tokens.body, { view: 'text', text: 'none' });
 });
 

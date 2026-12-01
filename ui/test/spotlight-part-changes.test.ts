@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import { createElement } from 'react'
 import type { SpotlightTarget } from '../src/app/spotlight-entries.ts'
 import { setWindowParts } from '../src/integration/registry.ts'
 import { mountCounting } from './render-count.ts'
 
-registerHooks({ resolve(specifier, context, nextResolve) {
-  return specifier.startsWith('@/') ? nextResolve(new URL(`../src/${specifier.slice(2)}`, import.meta.url).href, context) : nextResolve(specifier, context)
-} })
+
 const timers = ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)!] as const)
 for (const [key] of timers) Object.defineProperty(globalThis, key, { configurable: true, value: () => 0 })
 const { useSpotlightTargets } = await import('../src/app/spotlight-entries.ts')

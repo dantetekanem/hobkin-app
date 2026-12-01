@@ -32,8 +32,9 @@ export async function guestChecks({ projectPath, tree, head, version, configs })
   const inputs = join(dirname(tree), 'inputs');
   await mkdir(inputs);
   await exec('/usr/bin/tar', ['-cf', join(inputs, 'candidate.tar'), '-C', tree, '.']);
-  await copyFile(process.execPath, join(inputs, 'node'));
-  await copyFile(await realpath(join(homedir(), '.local/share/mise/installs/bun/latest/bin/bun')), join(inputs, 'bun'));
+  await copyFile(process.execPath, join(inputs, 'bun'));
+  // The review suite also checks repositories whose own tests require Node's permission model.
+  await copyFile('/opt/homebrew/bin/node', join(inputs, 'node'));
   const toolsHome = join(homedir(), '.hobkin');
   if (createHash('sha256').update(await readFile(jarPath(toolsHome))).digest('hex') !== TLA2TOOLS.sha256) throw Error('Invalid TLC checksum.');
   await copyFile(jarPath(toolsHome), join(inputs, 'tlc.jar'));
@@ -65,20 +66,21 @@ export async function guestChecks({ projectPath, tree, head, version, configs })
       try { await run(['exec', name, '/bin/test', '-r', '/Volumes/My Shared Files/inputs/candidate.tar'], 5000); break; }
       catch { await delay(1000); }
     }
-    await sh(`mkdir -p /tmp/check/{tools,home/.bun/bin,tmp,tree}; cd '/Volumes/My Shared Files/inputs'; cp node bun /tmp/check/tools; ln -s /tmp/check/tools/bun /tmp/check/home/.bun/bin/bun; tar -xf candidate.tar -C /tmp/check/tree; tar -xf qmd.tgz -C /tmp/check; ln -s /tmp/check/qmd/bin/qmd /tmp/check/tools/qmd; mkdir -p /tmp/check/scheduler/node_modules/croner; tar -xf scheduler.tgz -C /tmp/check/scheduler --strip-components=1; tar -xf croner.tgz -C /tmp/check/scheduler/node_modules/croner --strip-components=1; ${activate} test "$(node --version)" = '${version}'`);
+    await sh(`mkdir -p /tmp/check/{tools,home/.bun/bin,tmp,tree}; cd '/Volumes/My Shared Files/inputs'; cp node bun /tmp/check/tools; mkdir -p /usr/local/bin; ln -sf /tmp/check/tools/node /usr/local/bin/node; ln -s /tmp/check/tools/bun /tmp/check/home/.bun/bin/bun; tar -xf candidate.tar -C /tmp/check/tree; tar -xf qmd.tgz -C /tmp/check; ln -s /tmp/check/qmd/bin/qmd /tmp/check/tools/qmd; mkdir -p /tmp/check/scheduler/node_modules/croner; tar -xf scheduler.tgz -C /tmp/check/scheduler --strip-components=1; tar -xf croner.tgz -C /tmp/check/scheduler/node_modules/croner --strip-components=1; ${activate} test "$(bun --version)" = '${version}'`);
     const results = [];
-    for (const [label, dir, globs] of [
-      ['app', '.', ['shared/test/**/*.test.ts', 'host/test/**/*.test.ts', 'ui/test/**/*.test.ts', 'integrations/*/test/**/*.test.ts']],
-      ['review', 'packages/change-review', ['test/**/*.test.ts']], ['cli', 'packages/hobkin', ['test/**/*.test.mjs']],
+    for (const [label, dir, files] of [
+      ['app', '.', './shared/test ./host/test ./ui/test ./integrations/*/test'],
+      ['review', 'packages/change-review', './test'],
+      ['cli', 'packages/hobkin', 'test/cli-*.test.mjs test/migration*.test.mjs'],
     ]) {
-      const { stdout } = await sh(`${activate} cd /tmp/check/tree/${dir}; node --test --test-concurrency=4 --test-reporter=spec ${globs.map(g => `'${g}'`).join(' ')}`);
-      const count = /^ℹ tests (\d+)$/m.exec(stdout)?.[1];
-      if (!Number(count) || !/^ℹ fail 0$/m.test(stdout) || !/^ℹ cancelled 0$/m.test(stdout)) throw Error(`Incomplete ${label} suite`);
-      const skipped = Number(/^ℹ skipped (\d+)$/m.exec(stdout)?.[1]);
-      const optionalBrowser = label === 'app' ? ['agent follow distinguishes reading from layout changes and opens at newest', 'custom requests go to main hobkin through the chat and preserve drafts; host palettes apply live, once'] : [];
-      const expected = optionalBrowser.filter(title => stdout.split('\n').some(line => line.startsWith(`﹣ ${title} (`) && line.endsWith('# SKIP')));
-      if (skipped !== expected.length || !/^ℹ todo 0$/m.test(stdout)) throw Error(`${label}: required checks were skipped.`);
-      results.push(`${label}: ${count - skipped} passed` + (skipped ? ` (${skipped} opt-in browser tests not run)` : ''));
+      const { stdout } = await sh(`${activate} cd /tmp/check/tree/${dir}; bun test --timeout 30000 --parallel=4 ${files} 2>&1`);
+      const tail = /\n (\d+) pass\n(?: (\d+) skip\n)? 0 fail\nRan (\d+) tests across \d+ files?\./.exec(stdout);
+      if (!tail || !Number(tail[1]) || Number(tail[1]) + Number(tail[2] ?? 0) !== Number(tail[3])) throw Error(`Incomplete ${label} suite`);
+      const skipped = Number(tail[2] ?? 0);
+      const optional = label === 'app' ? ['agent follow distinguishes reading from layout changes and opens at newest', 'custom requests go to main hobkin through the chat and preserve drafts; host palettes apply live, once'] : [];
+      const expected = optional.filter(title => stdout.split('\n').includes(`(skip) ${title}`));
+      if (skipped !== expected.length || stdout.includes('(todo)')) throw Error(`${label}: required checks were skipped.`);
+      results.push(`${label}: ${tail[1]} passed` + (skipped ? ` (${skipped} opt-in browser tests not run)` : ''));
     }
     for (const cfg of configs) {
       if (!/^_specs\/(?:[\w-]+\/)*[\w-]+\.cfg$/.test(cfg)) throw Error('Invalid model configuration.');

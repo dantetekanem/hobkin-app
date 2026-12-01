@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  assertLockedSubset,
   appPackage,
   classifyTarget,
   integrationEntries,
   leakedUserPaths,
   mapImport,
-  nodeBinaryProblems,
+  bunBinaryProblems,
   packageManifest,
   packageNameOf,
   referencesIn,
   stageArguments,
   undeclaredPackages,
 } from '../../scripts/package/rules.ts'
+
+test('reduced host dependencies retain every locked package including transitive integrity', () => {
+  const pinned = { ws: ['ws@1', 'sha512-first'], 'ws/helper': ['helper@2', 'sha512-second'] }
+  assertLockedSubset(pinned, { ws: pinned.ws })
+  assert.throws(() => assertLockedSubset(pinned, { ...pinned, 'ws/helper': ['helper@2', 'changed'] }), /ws\/helper/)
+})
 
 test('finds what a source file loads, and leaves out what type stripping erases', () => {
   const source = [
@@ -100,30 +107,30 @@ test('the manifest says what went in and for which chip, and takes its time from
     createdAt: '2026-11-13T22:00:00.000Z',
     app: { name: 'hobkin-client', version: '0.1.19', commit: '39edb41', source: 'archive', uncommittedFiles: null },
     runtime: { name: 'hobkin', version: '0.1.6', commit: 'e8cdbc1', source: 'checkout', uncommittedFiles: 33 },
-    node: { version: '26.3.1' },
+    bun: { version: '26.3.1' },
     chip: 'x86_64',
-    sizes: { node: 144511152, app: 2000 },
+    sizes: { bun: 144511152, app: 2000 },
   })
   assert.deepEqual(manifest, {
     format: 1,
     createdAt: '2026-11-13T22:00:00.000Z',
     app: { name: 'hobkin-client', version: '0.1.19', commit: '39edb41', source: 'archive', uncommittedFiles: null },
     runtime: { name: 'hobkin', version: '0.1.6', commit: 'e8cdbc1', source: 'checkout', uncommittedFiles: 33 },
-    node: { version: '26.3.1' },
+    bun: { version: '26.3.1' },
     chip: 'x86_64',
-    sizes: { app: 2000, node: 144511152 },
+    sizes: { app: 2000, bun: 144511152 },
   })
   assert.throws(() => packageManifest({ ...manifest, createdAt: 'yesterday' }), /createdAt/)
 })
 
 test('a folder to stage from comes with the commit it holds', () => {
-  assert.deepEqual(stageArguments([]), { time: null, client: null, runtime: null, chip: 'aarch64', node: null })
+  assert.deepEqual(stageArguments([]), { time: null, client: null, runtime: null, chip: 'aarch64', bun: null })
   assert.deepEqual(stageArguments(['--runtime', '/tmp/hobkin-at', '--runtime-commit', 'e8cdbc1', '--time', '2026-11-13T22:00:00Z']), {
     time: '2026-11-13T22:00:00.000Z',
     client: null,
     runtime: { dir: '/tmp/hobkin-at', commit: 'e8cdbc1' },
     chip: 'aarch64',
-    node: null,
+    bun: null,
   })
   assert.throws(() => stageArguments(['--client', '/tmp/client-at']), /--client and --client-commit go together/)
   assert.throws(() => stageArguments(['--client-commit', '39edb41']), /--client and --client-commit go together/)
@@ -132,13 +139,13 @@ test('a folder to stage from comes with the commit it holds', () => {
   assert.throws(() => stageArguments(['--check']), /Unknown option/)
 })
 
-test('a stage is for one Mac chip, and can carry a Node the caller downloaded for it', () => {
-  assert.deepEqual(stageArguments(['--chip', 'x86_64', '--node', '/tmp/node-x64/bin/node']), {
+test('a stage is for one Mac chip, and can carry a Bun the caller downloaded for it', () => {
+  assert.deepEqual(stageArguments(['--chip', 'x86_64', '--bun', '/tmp/bun-x64/bin/bun']), {
     time: null,
     client: null,
     runtime: null,
     chip: 'x86_64',
-    node: '/tmp/node-x64/bin/node',
+    bun: '/tmp/bun-x64/bin/bun',
   })
   assert.throws(() => stageArguments(['--chip', 'x64']), /--chip is aarch64 or x86_64/)
 })
@@ -151,18 +158,18 @@ const OFFICIAL = {
     '\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)',
     '\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)',
   ].join('\n'),
-  signature: ['Authority=Developer ID Application: Node.js Foundation (HX7739G8FX)', 'Authority=Apple Root CA', 'TeamIdentifier=HX7739G8FX'].join('\n'),
+  signature: ['Authority=Developer ID Application: Jarred Sumner (7FRXF46ZSN)', 'Authority=Apple Root CA', 'TeamIdentifier=7FRXF46ZSN'].join('\n'),
 }
 
-test("accepts only a standalone official Node for the stage's chip", () => {
-  assert.deepEqual(nodeBinaryProblems(OFFICIAL, 'aarch64'), [])
+test("accepts only a standalone official Bun for the stage's chip", () => {
+  assert.deepEqual(bunBinaryProblems(OFFICIAL, 'aarch64'), [])
   const intel = { ...OFFICIAL, file: '/x/node: Mach-O 64-bit executable x86_64' }
-  assert.deepEqual(nodeBinaryProblems(intel, 'x86_64'), [])
-  assert.match(nodeBinaryProblems(intel, 'aarch64').join('\n'), /not an arm64 executable/)
-  assert.match(nodeBinaryProblems(OFFICIAL, 'x86_64').join('\n'), /not an x86_64 executable/)
+  assert.deepEqual(bunBinaryProblems(intel, 'x86_64'), [])
+  assert.match(bunBinaryProblems(intel, 'aarch64').join('\n'), /not an arm64 executable/)
+  assert.match(bunBinaryProblems(OFFICIAL, 'x86_64').join('\n'), /not an x86_64 executable/)
   const homebrew = { ...OFFICIAL, libraries: `${OFFICIAL.libraries}\n\t/opt/homebrew/opt/icu4c/lib/libicui18n.77.dylib (compatibility version 77.0.0)` }
-  assert.match(nodeBinaryProblems(homebrew, 'aarch64').join('\n'), /\/opt\/homebrew/)
-  assert.equal(nodeBinaryProblems({ ...OFFICIAL, signature: 'Signature=adhoc\nTeamIdentifier=not set' }, 'aarch64').length, 1)
+  assert.match(bunBinaryProblems(homebrew, 'aarch64').join('\n'), /\/opt\/homebrew/)
+  assert.equal(bunBinaryProblems({ ...OFFICIAL, signature: 'Signature=adhoc\nTeamIdentifier=not set' }, 'aarch64').length, 1)
 })
 
 test('finds a user folder in a staged file, but not a placeholder one', () => {

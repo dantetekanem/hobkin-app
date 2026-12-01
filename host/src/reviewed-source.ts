@@ -1,11 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { isBuiltin, registerHooks } from 'node:module'
-import { pathToFileURL } from 'node:url'
+import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
-import { REPOSITORY_ROOT } from './home.ts'
+import { linkReviewedImports } from './reviewed-imports.ts'
 
 // The desktop filesystem may be case-insensitive; don't let an alternate spelling become a dependency tree.
 export const omittedFromReview = (name: string) => name.startsWith('.') || name.toLowerCase() === 'node_modules'
@@ -49,24 +47,6 @@ export function reviewedDigest(folder: string, copy?: string): string {
   return hash.digest('hex')
 }
 
-// This is dependency resolution, not a sandbox. Reviewed code has the host's OS permissions.
-function resolveFromCopy(copy: string) {
-  const prefix = pathToFileURL(realpathSync(copy) + '/').href
-  return registerHooks({ resolve(name, context, next) {
-    if (!context.parentURL?.startsWith(prefix) || isBuiltin(name)) return next(name, context)
-    if (name.startsWith('./') || name.startsWith('../')) {
-      const resolved = next(name, context)
-      if (resolved.url.startsWith(prefix)) return resolved
-    } else if (name.startsWith('#shared/') || name.startsWith('#host/')) {
-      return next(name, { ...context, parentURL: import.meta.url })
-    } else {
-      const pkg = name.match(/^((?:@[\w.-]+\/)?[\w-][\w.-]*)(?:\/|$)/)?.[1]
-      if (pkg && existsSync(join(REPOSITORY_ROOT, 'node_modules', pkg))) return next(name, { ...context, parentURL: import.meta.url })
-    }
-    throw Error(`Unsupported import from a reviewed folder: ${name}`)
-  } })
-}
-
 export interface ReviewedFolder { drops: string; screens: boolean; close(): void }
 
 /** An owner preference, not a project file. No app command can write it or approve new bytes. */
@@ -106,12 +86,11 @@ export function reviewedFolders(setting: string, reserved: Set<string>, log: (li
       if (reviewedDigest(entry.folder, copy) !== entry.sha256) throw Error(`${id} changed. Review a fresh copy before registering it again.`)
       if (existsSync(join(copy, 'window.tsx')) && entry.screens !== true) throw Error(`${id} has a window part; explicitly register its reviewed screens.`)
       writeFileSync(join(scratch, 'package.json'), '{"type":"module"}')
-      const hooks = resolveFromCopy(copy)
+      linkReviewedImports(copy)
       const root = scratch
       result.push({
         drops, screens: entry.screens === true,
         close() {
-          hooks.deregister()
           rmSync(root, { recursive: true, force: true })
         },
       })

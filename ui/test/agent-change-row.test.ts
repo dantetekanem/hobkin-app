@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire, registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
@@ -13,54 +12,20 @@ const ignore = () => {}
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: storage, addEventListener: ignore, removeEventListener: ignore } })
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
 
-// The agent's page reads the review's diffs and its code's colors through modules counted here: each diff, each set of
-// rows and each ask for colors. `@/` points at ui/src as Vite resolves it. Components are TSX, which Node reads once
-// Vite's own transformer has turned it into JavaScript, and style sheets are nothing.
-const { transformSync } = (await import(createRequire(import.meta.resolve('vite')).resolve('rolldown/experimental'))) as {
-  transformSync: (file: string, source: string, options: object) => { code: string }
-}
-const DIFF_ROWS = new URL('../src/features/review/code/diff-rows.ts', import.meta.url).href
-const COLORS = new URL('../src/features/agent-activity/use-colors.ts', import.meta.url).href
-const counted = (source: string) => `data:text/javascript,${encodeURIComponent(source)}`
-const COUNTED_ROWS = counted(`
-  import * as real from ${JSON.stringify(DIFF_ROWS)}
-  export * from ${JSON.stringify(DIFF_ROWS)}
-  export const calls = { diffOf: 0, unifiedRows: 0, colors: 0 }
-  export function diffOf(...args) { calls.diffOf += 1; return real.diffOf(...args) }
-  export function unifiedRows(...args) { calls.unifiedRows += 1; return real.unifiedRows(...args) }
-`)
-const COUNTED_COLORS = counted(`
-  import * as real from ${JSON.stringify(COLORS)}
-  import { calls } from ${JSON.stringify(COUNTED_ROWS)}
-  export * from ${JSON.stringify(COLORS)}
-  export function useColors(...args) { calls.colors += 1; return real.useColors(...args) }
-`)
-// A draw on the server reads a store's first state, so the blocks read Settings as each test says them.
-const SETTINGS = new URL('../src/features/settings/store.ts', import.meta.url).href
-const SAID_SETTINGS = counted(`
-  import { useSettings as real } from ${JSON.stringify(SETTINGS)}
-  export * from ${JSON.stringify(SETTINGS)}
-  export const said = { openByDefault: {} }
-  export const useSettings = (select) => select({ ...real.getState(), ...said })
-`)
-registerHooks({
-  resolve: (specifier, context, next) => {
-    if (specifier === '@/features/review/code/diff-rows.ts') return { url: COUNTED_ROWS, shortCircuit: true }
-    if (specifier === './use-colors.ts' && context.parentURL?.includes('/features/agent-activity/')) return { url: COUNTED_COLORS, shortCircuit: true }
-    if (specifier === '../settings/store.ts' && context.parentURL?.endsWith('/features/agent-activity/blocks.ts')) return { url: SAID_SETTINGS, shortCircuit: true }
-    return next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context)
-  },
-  load: (url, context, next) => {
-    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
-    if (!url.endsWith('.tsx')) return next(url, context)
-    const file = fileURLToPath(url)
-    return { format: 'module', source: transformSync(file, readFileSync(file, 'utf8'), { jsx: { runtime: 'automatic' } }).code, shortCircuit: true }
-  },
-})
-const { calls } = (await import(COUNTED_ROWS)) as { calls: { diffOf: number; unifiedRows: number; colors: number } }
+const calls = { diffOf: 0, unifiedRows: 0, colors: 0 }
+const { diffOf: originalDiff, unifiedRows } = await import('../src/features/review/code/diff-rows.ts')
+const diffOf: typeof originalDiff = (...args) => { calls.diffOf++; return originalDiff(...args) }
+mock.module('@/features/review/code/diff-rows.ts', () => ({
+  diffOf, unifiedRows: (...args: Parameters<typeof unifiedRows>) => { calls.unifiedRows++; return unifiedRows(...args) },
+}))
+const { useColors } = await import('../src/features/agent-activity/use-colors.ts')
+mock.module('@/features/agent-activity/use-colors.ts', () => ({ useColors: (...args: Parameters<typeof useColors>) => { calls.colors++; return useColors(...args) } }))
+const { useSettings } = await import('../src/features/settings/store.ts')
+const said = { openByDefault: {} as Record<string, boolean> }
+mock.module('@/features/settings/store.ts', () => ({ useSettings: Object.assign((select: (s: object) => unknown) => select({ ...useSettings.getState(), ...said }), useSettings) }))
 const { stepsOf } = await import('../src/features/agent-activity/steps.ts')
 const { StepItem } = await import('../src/features/agent-activity/StepView.tsx')
-const { said } = (await import(SAID_SETTINGS)) as { said: { openByDefault: Record<string, boolean> } }
+
 
 const edit = (id: string, oldText: string, newText: string): ActivityEntry => ({ id: `tool:${id}`, kind: 'tool', name: 'edit', state: 'completed', input: JSON.stringify({ path: 'src/a.ts', edits: [{ oldText, newText }] }) })
 const [step] = stepsOf([edit('1', 'const a = 1\nconst b = 2', 'const a = 3\nconst b = 2\nconst c = 4'), edit('2', 'return x', 'return y')])

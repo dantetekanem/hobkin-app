@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exec, execFileSync } from 'node:child_process';
@@ -27,7 +28,7 @@ const noteOf = text => text.match(/^(?:<hobkin-work>\n.*\n<\/hobkin-work>\n\n)?<
 
 function fixture(t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-learning-flow-')));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  removeAfterTests(base);
   const root = join(base, 'home');
   mkdirSync(root);
   const config = initialize(root, { cwd: base });
@@ -406,7 +407,7 @@ test('clearing every lesson takes them back from the main agent on its next mess
   await hobkin.settled(() => told.length === 2);
 
   assert.deepEqual(JSON.parse(noteOf(told[1])), { learning: [] });
-  assert.match(hobkin.chat(), /second/);
+  await hobkin.until(/second/);
 });
 
 test('a held check gets one plan from the main agent, and learning asks nothing about it on top', async t => {

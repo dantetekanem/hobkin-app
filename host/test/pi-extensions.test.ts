@@ -16,6 +16,8 @@ const packageNamed = (state: ExtensionsState, name: string): PiPackage => {
   return found
 }
 
+const globalFolderRead = (args: string[]) => ['root -g', 'pm bin -g'].includes(args.join(' '))
+
 const switches = (entries: readonly ExtensionEntry[]) => entries.map(({ name, on }) => [name, on])
 
 /** A folder of extensions as the test's settings name it, and an extension in Pi's own extensions folder. */
@@ -81,7 +83,7 @@ test("lists Pi's packages, their extensions and the ones built into Pi", async (
   )
   assert.equal(existsSync(join(agentDir, 'npm', 'node_modules', 'pi-missing')), false, 'a missing package is not installed')
   assert.deepEqual(
-    npm.calls().filter(([command]) => command !== 'root'),
+    npm.calls().filter(args => !globalFolderRead(args)),
     [],
     'listing asks npm nothing but where its global folder is',
   )
@@ -161,7 +163,7 @@ test("updates come from Pi's own check, and nothing is installed", { timeout: 30
     ],
   )
   // Only reading: npm was asked for versions and its global folder, never to install, and git fetched nothing.
-  for (const [command] of npm.calls()) assert.ok(command === 'view' || command === 'root', `npm ${command} is a read`)
+  for (const args of npm.calls()) assert.ok(args[0] === 'view' || globalFolderRead(args), `${args.join(' ')} is a read`)
   assert.deepEqual(
     npm.calls().filter(([command]) => command === 'view').map(([, spec]) => spec).toSorted(),
     ['pi-current', 'pi-fake'],

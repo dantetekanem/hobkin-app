@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
-import { resolve } from 'node:path'
+
+
 import { after, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+
 import type { CommandName } from '#shared/commands/registry.ts'
 import type { ClientMessage, HelloMessage } from '#shared/protocol/messages.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
@@ -13,16 +13,11 @@ import { hostStore, reportShown } from '../src/lib/host/client.ts'
 import type { LiveTurn } from '../src/lib/host/live.ts'
 import { applyHostMessage, applyLink, initialHostState, sentAtArg } from '../src/lib/host/state.ts'
 
-const aliasHooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (!specifier.startsWith('@/')) return nextResolve(specifier, context)
-    return nextResolve(pathToFileURL(resolve(import.meta.dirname, '../src', specifier.slice(2))).href, context)
-  },
-})
+
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } } })
 after(() => {
   Reflect.deleteProperty(globalThis, 'window')
-  aliasHooks.deregister()
+
 })
 const { useChat } = await import('../src/features/chat/chat-store.ts')
 const { emptyDraft } = await import('../src/features/chat/draft.ts')

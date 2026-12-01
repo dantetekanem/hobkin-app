@@ -1,3 +1,8 @@
+import { fileURLToPath } from 'node:url';
+
+// The installed peer exports its bundled RPC entry next to its CLI. Use the same pinned copy as the SDK.
+const piCli = () => fileURLToPath(new URL('./cli.js', import.meta.resolve('@earendil-works/pi-coding-agent/rpc-entry')));
+
 const controls = /[\x00-\x1f\x7f-\x9f]/;
 const plain = value => typeof value === 'string' && value.trim() !== '' && !controls.test(value);
 // A launcher supplies Pi's credentials itself; Hobkin neither reads nor stores them.
@@ -29,7 +34,7 @@ export function piCommand(launcher, args) {
   validateLauncher(launcher);
   return launcher
     ? { command: launcher.command[0], args: [...launcher.command.slice(1), ...args] }
-    : { command: 'pi', args };
+    : { command: process.execPath, args: [piCli(), ...args] };
 }
 
 // A launcher owns Pi's environment, so Hobkin adds only launcher.env and leaves network and telemetry defaults to it.

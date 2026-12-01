@@ -50,7 +50,7 @@ for (const escape of ['listener', 'rejection']) {
     const pi = piProcess(t, [], crash(codeTool(t), escape));
 
     assert.equal(pi.status, 1);
-    assert.match(pi.stderr, /This operation was aborted/);
+    assert.match(pi.stderr, /Th(?:is|e) operation was aborted/);
     assert.doesNotMatch(pi.stdout, /still running/);
   });
 
@@ -90,7 +90,7 @@ test('with the guard, every other uncaught error still ends Pi with its stack, a
   // An abort of any other controller is not Pi's code tool finishing.
   const otherAbort = piProcess(t, ['code-tool-crash.mjs'], 'const controller = new AbortController(); controller.abort(); Promise.reject(controller.signal.reason);');
   assert.equal(otherAbort.status, 1);
-  assert.match(otherAbort.stderr, /This operation was aborted/);
+  assert.match(otherAbort.stderr, /Th(?:is|e) operation was aborted/);
 });
 
 test('with another handler of its own in Pi, the guard leaves every other error to it', { timeout: 15000 }, t => {

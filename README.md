@@ -18,11 +18,11 @@ You can let a coding agent such as Claude Code or Codex do the steps below. Past
 Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and start it.
 1. Check for Apple's Command Line Tools with `xcode-select -p`. If missing, run `xcode-select --install`
    and wait for me to finish the installer. Clone the repository and enter the checkout.
-2. Read the required Node and pnpm versions from `engines.node` and `packageManager` in package.json.
-   Check `node -v`, `pnpm -v`, `rustc -V` and `cargo -V` in this shell. Use the tools already on PATH
+2. Read the required Bun version from `engines.bun` in package.json.
+   Check `bun --version`, `rustc -V` and `cargo -V` in this shell. Use the tools already on PATH
    if they match. For anything missing or the wrong version, use an approved installer or ask me for
-   the managed package. Don't install a version manager. Once the checks pass, run `pnpm run bootstrap`.
-3. Run `pnpm tauri dev` in the foreground in the current shell. The first build takes a few minutes.
+   the managed package. Don't install a version manager. Once the checks pass, run `bun run bootstrap`.
+3. Run `bun run tauri dev` in the foreground in the current shell. The first build takes a few minutes.
    Don't open or copy Terminal, add anything to the Dock, create a launcher, or run hobkin in the background.
    If you can't keep a foreground command attached, stop and give me the command to run myself.
 4. When the hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.
@@ -38,22 +38,21 @@ Or do it yourself:
    cd hobkin-app
    ```
 
-2. Check the tools in the shell you'll use to start hobkin. The checkout's `package.json` pins Node (`engines.node`) and pnpm (`packageManager`). If the versions match, skip installation. On a managed Mac, use your company's software catalog or ask IT for the pinned versions. You don't need mise or Homebrew.
+2. Check the tools in the shell you'll use to start hobkin. The checkout's `package.json` pins Bun (`engines.bun` and `packageManager`). If the versions match, skip installation. On a managed Mac, use your company's software catalog or ask IT for the pinned versions. You don't need mise or Homebrew.
 
    | Tool | Check | If you install it yourself |
    | --- | --- | --- |
-   | Node | `node -v` | Choose the pinned release's macOS installer from https://nodejs.org/dist/. |
-   | pnpm | `pnpm -v` | With the pinned Node active, run `npm install -g "$(node -p 'require("./package.json").packageManager')"` from the checkout. |
+   | Bun | `bun --version` | Use the matching macOS release from https://github.com/oven-sh/bun/releases. |
    | Rust and Cargo | `rustc -V` and `cargo -V` | Follow https://rustup.rs and open a new shell in the checkout. |
 
-   If you already use mise, `mise install` is an optional shortcut for Node and pnpm. Once the version checks pass, run `pnpm run bootstrap`.
+   If you already use mise, `mise install` is optional. Once the version checks pass, run `bun run bootstrap`.
 
    `bootstrap` installs hobkin's runtime in `packages/hobkin` first, then the app, each from its lockfile.
 
 3. Start the app in the foreground from that same shell:
 
    ```sh
-   pnpm tauri dev
+   bun run tauri dev
    ```
 
    The first start builds the Mac shell, which takes a few minutes.
@@ -144,9 +143,9 @@ The runtime's README has the details, in [what leaves your machine](packages/hob
 
 ## How it's built
 
-hobkin has three parts: a Tauri 2 window, a React 19 interface, and a Node host that runs hobkin's runtime from `packages/hobkin`. Every feature has a spec in [`_specs/`](_specs) that says what it must do and which tests prove it.
+hobkin has three parts: a Tauri 2 window, a React 19 interface, and a Bun host that runs hobkin's runtime from `packages/hobkin`. Every feature has a spec in [`_specs/`](_specs) that says what it must do and which tests prove it.
 
-Run the tests with `pnpm test` and check the types with `pnpm typecheck`.
+Run the tests with `bun run test` and check the types with `bun run typecheck`.
 
 ## License
 

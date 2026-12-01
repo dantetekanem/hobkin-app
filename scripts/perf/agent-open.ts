@@ -3,7 +3,7 @@
  * request and message a page open sends, its time in the host, its bytes and how many a page open makes, for a durable
  * hobkin's page and a busy run's page; and what the host sends while the page watches a busy run or a working turn.
  *
- * Run from the repo root: node scripts/perf/agent-open.ts
+ * Run from the repo root: bun scripts/perf/agent-open.ts
  *   --turns N        hobkin A's turns, each 5 to 30 tool calls and a long Markdown answer (300)
  *   --b-turns N      hobkin B's, the one switched to (40)
  *   --runs N         finished background runs with reports, as `host-load.ts` seeds (700)

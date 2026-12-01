@@ -22,7 +22,7 @@ function freshHome(t) {
   const home = mkdtempSync(join(tmpdir(), 'hobkin-first-run-'));
   const original = { HOME: process.env.HOME, HOBKIN_HOME: process.env.HOBKIN_HOME };
   process.env.HOME = home;
-  delete process.env.HOBKIN_HOME;
+  process.env.HOBKIN_HOME = join(home, '.hobkin');
   t.after(() => {
     for (const [key, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[key];

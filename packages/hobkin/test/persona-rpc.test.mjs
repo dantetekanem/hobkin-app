@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, mock, test } from 'node:test';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
+import { guardImports } from './helpers/guarded-imports.mjs';
 import childProcess from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,15 +13,12 @@ for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execF
 mock.method(globalThis, 'fetch', refuse);
 syncBuiltinESMExports();
 // Replace SDK and transport BEFORE importing the dependency graph; no resource loader can initialize.
-const hooks = registerHooks({ resolve(specifier, context, next) {
-  let source;
-  if (specifier === '@earendil-works/pi-coding-agent') source = 'export const defineTool = value => value; export const stripFrontmatter = text => text;';
-  else if (specifier === '@earendil-works/pi-ai') source = 'export const clampThinkingLevel = () => { throw Error("Model API forbidden"); }; export const getSupportedThinkingLevels = clampThinkingLevel;';
-  else if (specifier.endsWith('/rpc-process.mjs')) source = 'export const startRpcProcess = options => globalThis[Symbol.for("persona-rpc-transport")](options);';
-  else if (specifier.startsWith('@earendil-works/')) throw Error(`Forbidden dependency: ${specifier}`);
-  return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
-} });
-after(() => { hooks.deregister(); mock.restoreAll(); syncBuiltinESMExports(); delete globalThis[Symbol.for('persona-rpc-transport')]; });
+guardImports(/\/node_modules\/@earendil-works\//, () => null);
+modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value, stripFrontmatter: text => text }));
+const clampThinkingLevel = () => { throw Error("Model API forbidden"); };
+modules.module('@earendil-works/pi-ai', () => ({ clampThinkingLevel, getSupportedThinkingLevels: clampThinkingLevel }));
+modules.module('../src/cli/rpc-process.mjs', () => ({ startRpcProcess: options => globalThis[Symbol.for('persona-rpc-transport')](options) }));
+after(() => { modules.restore(); mock.restoreAll(); syncBuiltinESMExports(); delete globalThis[Symbol.for('persona-rpc-transport')]; });
 const { default: hobkin } = await import('../src/cli/hobkin-extension.mjs');
 const { PiRpcSession, openRpcSession } = await import('../src/cli/rpc-session.mjs');
 const { BRIDGE } = await import('../src/cli/bridge.mjs');

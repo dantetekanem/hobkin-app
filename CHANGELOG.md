@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 — 2026-12-01
+
+- The Mac app carries Bun 1.4.5 and Pi. Contributors use the same Bun version to install dependencies, run the tests, and build the app. Existing homes keep their SQLite data.
+
 ## 0.3.4 — 2026-12-01
 
 - Telemetry no longer counts earlier turns again when a session continues. Historical reports use per-run estimates and flag missing or partial costs without rewriting the logs.

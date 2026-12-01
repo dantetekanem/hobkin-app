@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ const QUESTION = {
 
 function fixture(t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-hold-flow-')));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  removeAfterTests(base);
   isolatePiHome(t, join(base, 'agent'));
   const root = join(base, 'home');
   mkdirSync(root);

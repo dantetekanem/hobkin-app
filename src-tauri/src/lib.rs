@@ -15,6 +15,7 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 mod backdrop;
 mod browser;
+mod bun_runtime;
 #[cfg(target_os = "macos")]
 mod composer_shortcut;
 mod host_file;
@@ -80,46 +81,13 @@ fn stop_leftover(pid: u32) {
     gone(Duration::from_secs(3));
 }
 
-/// The oldest Node the host runs on (the user asked for a much newer Node). A version manager may put an older one first on the PATH.
-const NODE_MAJOR: u32 = 26;
-
-/// A Node binary's major version, by asking it.
-fn node_major(node: &Path) -> Option<u32> {
-    let output = Command::new(node).arg("--version").output().ok()?;
-    let version = String::from_utf8(output.stdout).ok()?;
-    version.trim().trim_start_matches('v').split('.').next()?.parse().ok()
-}
-
-/// Node for the host: the first one new enough, from the PATH when the app starts from a terminal, then Homebrew's
-/// when it starts from Finder. With none new enough, the first one found, so the host still starts.
-fn node() -> PathBuf {
-    let on_path: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).map(|dir| dir.join("node")).filter(|candidate| candidate.is_file()).collect())
-        .unwrap_or_default();
-    let homebrew = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].iter().map(PathBuf::from).filter(|candidate| candidate.is_file());
-    let candidates: Vec<PathBuf> = on_path.into_iter().chain(homebrew).collect();
-    candidates
-        .iter()
-        .find(|candidate| node_major(candidate).is_some_and(|major| major >= NODE_MAJOR))
-        .or_else(|| candidates.first())
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("node"))
-}
-
-/// The Node a release build carries in its resources, when it carries one.
-fn bundled_node(resources: &Path) -> Option<PathBuf> {
-    Some(resources.join("node").join("bin").join("node")).filter(|node| node.is_file())
-}
-
-/// Where the host's code is and the Node it runs on. A development build runs the repository it was built from. A
-/// release build runs the copy in its own resources, `app`, on the Node it carries there, or on one the Mac has.
-fn host_place(app: &AppHandle) -> (PathBuf, PathBuf) {
+/// A dev shell runs the worktree; the installed app runs only its own staged code and Bun.
+fn host_place(app: &AppHandle) -> Option<(PathBuf, PathBuf)> {
     if cfg!(debug_assertions) {
-        return (repo_root(), node());
+        return Some((repo_root(), bun_runtime::development()?));
     }
-    let resources = app.path().resource_dir().unwrap_or_default();
-    let node = bundled_node(&resources).unwrap_or_else(node);
-    (resources.join("app"), node)
+    let resources = app.path().resource_dir().ok()?;
+    Some((resources.join("app"), bun_runtime::bundled(&resources)?))
 }
 
 /// What the host is started with. A development build's host serves the development UI on its fixed port. A release
@@ -136,16 +104,6 @@ fn host_arguments(release: bool, parent: u32, home: Option<&Path>) -> Vec<OsStri
         arguments.extend(["--home".into(), home.into()]);
     }
     arguments
-}
-
-/// The line host.log gets when the host could not be started at all. Without it, a host that never started looks like a
-/// window that never connects.
-fn spawn_failure(node: &Path, code: &Path, error: &std::io::Error) -> String {
-    if node == Path::new("node") {
-        format!("hobkin's host could not start: no Node was found ({error}).")
-    } else {
-        format!("hobkin's host could not start with {} in {}: {error}", node.display(), code.display())
-    }
 }
 
 /// The home the app opens: the user's own ~/.hobkin, the one the terminal app uses, so the app is hobkin with all
@@ -171,16 +129,20 @@ fn start_host(app: &AppHandle) -> Option<Child> {
             return None;
         }
     }
-    let (code, node) = host_place(app);
-    let mut command = Command::new(&node);
-    command.current_dir(&code).args(host_arguments(!cfg!(debug_assertions), std::process::id(), home().as_deref()));
     let mut log = app.path().app_log_dir().ok().and_then(|dir| {
         fs::create_dir_all(&dir).ok()?;
         File::create(dir.join("host.log")).ok()
     });
+    let Some((code, bun)) = host_place(app) else {
+        if let Some(file) = log.as_mut() {
+            let _ = writeln!(file, "hobkin cannot start: Bun {} is required.", bun_runtime::required());
+        }
+        return None;
+    };
+    let mut command = Command::new(&bun);
+    command.current_dir(&code).args(host_arguments(!cfg!(debug_assertions), std::process::id(), home().as_deref()));
     if !cfg!(debug_assertions) {
-        let carried = app.path().resource_dir().ok().and_then(|resources| bundled_node(&resources));
-        let host_path = login_path::for_host(carried.as_deref().and_then(Path::parent));
+        let host_path = login_path::for_host(bun.parent());
         if let Some(file) = log.as_mut() {
             let _ = writeln!(file, "{}", host_path.note());
         }
@@ -198,7 +160,7 @@ fn start_host(app: &AppHandle) -> Option<Child> {
         Ok(child) => Some(child),
         Err(error) => {
             if let Some(mut file) = log {
-                let _ = writeln!(file, "{}", spawn_failure(&node, &code, &error));
+                let _ = writeln!(file, "hobkin could not start {} in {}: {error}", bun.display(), code.display());
             }
             None
         }
@@ -464,17 +426,5 @@ mod tests {
         assert_eq!(words(host_arguments(true, 4242, None)), ["host/src/main.ts", "--live", "--parent", "4242"]);
     }
 
-    #[test]
-    fn a_release_build_runs_the_node_it_carries_only_when_it_is_there() {
-        let resources = std::env::temp_dir().join(format!("hobkin-shell-node-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&resources);
-        assert_eq!(bundled_node(&resources), None);
-        // A folder named node is not a Node to run.
-        fs::create_dir_all(resources.join("node").join("bin").join("node")).unwrap();
-        assert_eq!(bundled_node(&resources), None);
-        fs::remove_dir_all(resources.join("node").join("bin").join("node")).unwrap();
-        fs::write(resources.join("node").join("bin").join("node"), "").unwrap();
-        assert_eq!(bundled_node(&resources), Some(resources.join("node").join("bin").join("node")));
-        let _ = fs::remove_dir_all(&resources);
-    }
+
 }

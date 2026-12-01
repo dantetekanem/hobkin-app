@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, mock, test } from 'node:test'
-import { registerHooks } from 'node:module'
+
 import { shallow } from 'zustand/vanilla/shallow'
 import type { WorkState } from '../../shared/protocol/work.ts'
 import { applyHostMessage, initialHostState, type HostState } from '../src/lib/host/state.ts'
@@ -9,7 +9,7 @@ Object.defineProperty(globalThis, 'window', { configurable: true, value: {
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
 } })
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
 const { HostConnection } = await import('../src/lib/host/connection.ts')
 mock.method(HostConnection.prototype, 'start', () => { throw new Error('Connection must stay stopped') })

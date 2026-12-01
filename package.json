@@ -1,40 +1,39 @@
 {
   "name": "hobkin-client",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "license": "MIT",
   "type": "module",
   "description": "A Mac client for hobkin: the conversation on the left, its work on the right.",
-  "packageManager": "pnpm@11.12.0",
-  "engines": {
-    "node": "26.13.1"
+  "packageManager": "bun@1.4.5",
+  "trustedDependencies": [],
+  "patchedDependencies": {
+    "framer-motion@14.14.0": "patches/framer-motion@14.14.0.patch"
   },
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26.13.1",
-      "onFail": "download"
-    }
+  "engines": {
+    "bun": "1.4.5"
   },
   "imports": {
     "#shared/*": "./shared/*",
     "#host/*": "./host/src/*"
   },
   "scripts": {
-    "bootstrap": "pnpm --dir packages/hobkin install --frozen-lockfile && pnpm install --frozen-lockfile",
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test \"shared/test/**/*.test.ts\" \"host/test/**/*.test.ts\" \"ui/test/**/*.test.ts\" \"integrations/*/test/**/*.test.ts\"",
-    "test:backup:stress": "node --test host/test/backup.stress.ts",
-    "check:contrast": "node scripts/contrast.ts",
-    "tauri": "tauri",
-    "host": "node host/src/main.ts",
-    "host:dev": "node host/src/main.ts --dev",
-    "host:live": "node host/src/main.ts --dev --live"
+    "bootstrap": "bun install --cwd packages/hobkin --frozen-lockfile && bun install --frozen-lockfile && ln -sfn ../hobkin/src/cli/main.mjs node_modules/.bin/hobkin",
+    "dev": "bun --bun vite",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "typecheck": "bun --bun tsc -p tsconfig.json --noEmit",
+    "test": "bun test --timeout 30000 --parallel=4 ./shared/test ./host/test ./ui/test ./integrations/*/test",
+    "test:backup:stress": "bun test ./host/test/backup.stress.ts",
+    "check:contrast": "bun scripts/contrast.ts",
+    "tauri": "bun --bun ./node_modules/@tauri-apps/cli/tauri.js",
+    "host": "bun host/src/main.ts",
+    "host:dev": "bun host/src/main.ts --dev",
+    "host:live": "bun host/src/main.ts --dev --live"
   },
   "dependencies": {
+    "@babel/parser": "7.29.15",
+    "@babel/types": "7.29.15",
     "@base-ui/react": "^1.9.0",
     "@dagrejs/dagre": "^3.1.4",
     "@fontsource-variable/dm-sans": "^5.3.0",
@@ -67,6 +66,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.4",
+    "@types/bun": "1.4.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

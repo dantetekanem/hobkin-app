@@ -16,8 +16,8 @@ behind all of this is `_specs/065-integration-drops/spec.md`.
 From the hobkin-app checkout, give the review command a local folder or a GitHub permalink. In GitHub's file view, press `y` to replace the branch name with its commit. Use the folder containing `integration.ts`, not the file's own link:
 
 ```sh
-node scripts/integration-source.ts /path/to/echo
-node scripts/integration-source.ts https://github.com/OWNER/REPO/tree/FULL_40_CHARACTER_COMMIT/examples/echo
+bun scripts/integration-source.ts /path/to/echo
+bun scripts/integration-source.ts https://github.com/OWNER/REPO/tree/FULL_40_CHARACTER_COMMIT/examples/echo
 ```
 
 Each command prints a **temporary folder for review**. Neither runs the integration, installs dependencies, nor enables it. A GitHub integration at the repository root uses `/tree/FULL_40_CHARACTER_COMMIT` with no subfolder. The folder (or repository) name must match the manifest id. Hidden entries and `node_modules` are skipped; links, special files and Git submodules aren't supported. GitHub sources require Git and read access.
@@ -27,8 +27,8 @@ Each command prints a **temporary folder for review**. Neither runs the integrat
 Run one of these instead to print both a review folder and a proposed registration. It does not enable anything:
 
 ```sh
-node scripts/integration-source.ts --review /absolute/path/to/echo
-node scripts/integration-source.ts --review https://github.com/OWNER/REPO/tree/FULL_40_CHARACTER_COMMIT/examples/echo
+bun scripts/integration-source.ts --review /absolute/path/to/echo
+bun scripts/integration-source.ts --review https://github.com/OWNER/REPO/tree/FULL_40_CHARACTER_COMMIT/examples/echo
 ```
 
 1. Inspect the printed `review` folder, including the manifest, imports, hooks and workflows. Its `sha256` identifies **that copy**, not whatever the upstream folder might contain later. Only approve code you trust with the host's full permissions. The digest is not a sandbox or a publisher signature.
@@ -37,13 +37,13 @@ node scripts/integration-source.ts --review https://github.com/OWNER/REPO/tree/F
 
    ```sh
    export HOBKIN_REVIEWED_INTEGRATIONS='[{"folder":"/absolute/path/to/echo","sha256":"PASTE_REVIEWED_DIGEST"}]'
-   pnpm tauri dev
+   bun run tauri dev
    ```
 
    For a packaged app with this loader, launch its `hobkin.app/Contents/MacOS/hobkin` executable from that shell. To keep the same approved list across normal Mac launches instead, set the app’s `dev.hobkin.client` / `ReviewedIntegrations` user default to the JSON array as a **string** (`defaults write dev.hobkin.client ReviewedIntegrations -string '…'`). Only the real Mac desktop reads it at startup. The explicit environment setting wins, including `[]`. There is no remote registration command. To remove the saved list use `defaults delete dev.hobkin.client ReviewedIntegrations` and restart; to remove one integration, leave other entries intact.
 4. The host loads the verified files from a private runtime copy. An edit does not change an already running command or workflow. At the next start, a missing folder or digest mismatch leaves that integration out and logs why. To update, repeat the review and replace its registration yourself. To disable, remove its entry (or unset the variable) and restart. A running host deletes its private copies on normal close.
 
-For an external React screen, run `node scripts/integration-window.ts /path/to/integration` from the app checkout before reviewing the digest. Rebuild and review again after edits. The app’s Tailwind scan does not cover the external folder; use inline styles or ship compiled CSS with the screen.
+For an external React screen, run `bun scripts/integration-window.ts /path/to/integration` from the app checkout before reviewing the digest. Rebuild and review again after edits. The app’s Tailwind scan does not cover the external folder; use inline styles or ship compiled CSS with the screen.
 
 For a host-only integration use `screens: []` and omit `window.tsx`. For a custom screen, build its `reviewed-window/window.js` and optional `window.css` **before** taking the digest, inspect these assets too, and add `"screens": true` to its approved registration. On the next start, Settings → Integrations lists the host-announced screen. It opens in the existing sandbox; registering a screen does not grant microphone or unrestricted network access. External registration also supports ESM host code, relative helpers, and workflows. The host loads no packages from the external project. Use `#shared/*`, `#host/*`, Node built-ins or packages the host already ships. Do not rely on executable file modes. Registration allows up to 64 MiB and 8192 included entries per folder; dotfiles and `node_modules` are neither copied nor executed as part of the integration tree.
 
@@ -57,7 +57,7 @@ integrations/<id>/
   host.ts          the host part: state, command handlers, hooks. Optional.
   window.tsx       the window part: screens, card, Home, spotlight. Optional.
   host/ window/    your own modules, named as you like.
-  test/            your tests. `pnpm test` runs integrations/*/test/**/*.test.ts.
+  test/            your tests. `bun run test` runs integrations/*/test/**/*.test.ts.
 ```
 
 `<id>` is the folder's name. It uses lowercase letters, digits and `-`, starts with a letter, and is at most 32
@@ -477,7 +477,7 @@ reason. Show that reason on the screen where the user pressed, not in the consol
 
 ## Testing
 
-Run `pnpm -s typecheck` once before you start. Any error it shows at that point is not yours. Leave it alone, and
+Run `bun run typecheck` once before you start. Any error it shows at that point is not yours. Leave it alone, and
 judge your work only by errors that name your folder.
 
 To test the host part, build a fake context and call the part directly:
@@ -518,8 +518,8 @@ the same way (`ui/test/integration-fixture.ts`).
 Run only your files while you work:
 
 ```sh
-node --test integrations/<id>/test/*.test.ts
-pnpm -s typecheck
+bun test integrations/<id>/test/*.test.ts
+bun run typecheck
 ```
 
 Your tests must never open a browser, never reach a real service (fake it through `options`), and never touch the
@@ -536,5 +536,5 @@ user's own home (`~/.hobkin`) or Pi's folder (`~/.pi`). End every made-up addres
 - [ ] Each agent tool's description says when to use it, and its `execute` refuses bad input with words the agent can act on.
 - [ ] Hooks name only the tools they need, and a hook that guards something says `failClosed: true`.
 - [ ] A scripted host (`live: false`) shows sample data and reaches nothing real.
-- [ ] Your tests pass, and `pnpm -s typecheck` is clean.
+- [ ] Your tests pass, and `bun run typecheck` is clean.
 - [ ] With your folder moved out of `integrations/`, the app still typechecks and starts.

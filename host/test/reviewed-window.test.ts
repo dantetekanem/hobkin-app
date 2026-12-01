@@ -71,7 +71,7 @@ test('a reviewed React screen is discovered, renders its own command result, and
   const request = (target: string | URL, init?: RequestInit) => fetch(target, { ...init, headers: {origin:'null'} })
   const guest = { document: page.document, location: new URL(url), fetch: request, setTimeout, clearTimeout, queueMicrotask, console, Uint8Array, performance, HTMLIFrameElement: class {} }
   runInNewContext(script, { ...guest, window: guest, self: guest })
-  await t.waitFor(() => page.document.body.textContent.includes('A folded crane'), {timeout:3000})
+  await t.waitFor(() => assert.ok(page.document.body.textContent.includes('A folded crane')), {timeout:3000})
   const post = (body: object) => request(url, {method:'POST', body: JSON.stringify(body)})
   assert.equal((await post({name:'history.list'})).status, 403)
   assert.equal((await post({name:'paper.read',args:{unexpected:true}})).status, 400)

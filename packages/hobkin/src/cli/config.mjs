@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -33,7 +33,7 @@ export function atomicJson(file, value, { exclusive = false } = {}) {
     }
 
     if (exclusive) linkSync(temporary, file);
-    else renameSync(temporary, file);
+    else fs.renameSync(temporary, file);
   } finally {
     rmSync(temporary, { force: true });
   }

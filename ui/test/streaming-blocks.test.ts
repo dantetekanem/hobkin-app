@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import { createElement, memo, useSyncExternalStore } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { mountCounting } from './render-count.ts'
 
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 const { blocksOf, GrowingMarkdown, MessageText, sameBlock, StreamingMarkdown } = await import('../src/features/chat/markdown.ts')
 
 /** Unmounts a counted tree and takes away the page it gave React, so Motion draws on the server again. */

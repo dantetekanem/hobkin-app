@@ -1390,7 +1390,8 @@ export class HobkinRuntime {
     await Promise.all([...this.active.values()].map(item => item.completion));
   }
 
-  close() {
+  close({ beforeUnlock } = {}) {
+    if (beforeUnlock && this.closePromise) return Promise.reject(Error('The runtime is already closing; no records were replaced.'));
     if (!this.closePromise) {
       this.closing = true;
       this.closePromise = (async () => {
@@ -1406,7 +1407,8 @@ export class HobkinRuntime {
         this.unsubscribe?.();
         await closePiSession(this.main);
         await this.harness.close(context);
-        await this.release();
+        // Restore may replace SQLite only after its final checkpoint, while no other runtime can reopen it.
+        try { await beforeUnlock?.(); } finally { await this.release(); }
       })();
     }
     return this.closePromise;

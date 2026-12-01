@@ -22,7 +22,7 @@ import { ClaudeRuns } from './claude-code/runs.ts'
 import { ClaudeCodeSettingsFile } from './claude-code/settings.ts'
 import type { ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
 import type { PiSetup } from '#shared/protocol/setup.ts'
-import { piSetup, piSetupHandlers, refuseInstall } from './pi/install.ts'
+import { bundledPiSetup, piSetupHandlers, refuseInstall } from './pi/install.ts'
 import { configDeps, configLauncher, useLauncher } from './setup-launcher.ts'
 import { nodeBin } from './pi/node.ts'
 import { profileHandlers } from './profile.ts'
@@ -595,13 +595,14 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     source: root,
     directory: options.backupsDir ?? `${root}-backups`,
     archiver: options.backupArchiver,
+    withClosedStore: (content, replace) => owner.restore(content, replace, () => Boolean(owner.snapshot && busy())),
     log,
     // A restore swaps the records under hobkin, so it waits while anything runs. A hobkin that never came up runs
     // nothing, and that is when a restore is needed most.
     busy: () => (owner.snapshot && busy() ? 'hobkin is answering or something is running. Restore once it is quiet.' : null),
   })
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
-  const readPi = options.piSetup ?? (() => piSetup({ ownNode: nodeBin(root), ...(live ? { launcher: () => configLauncher(root) } : {}) }))
+  const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
   const handlers: HostHandlers = {

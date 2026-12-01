@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { hobkinAgentId, type HobkinSummary } from '#shared/protocol/hobkins.ts'
@@ -7,7 +7,7 @@ import type { StopExecutionArgs } from '#shared/commands/registry.ts'
 import { HostConnection } from '../src/lib/host/connection.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 const { pressEndOf } = await import('../src/features/work/end-agent.ts')
 const { useView } = await import('../src/app/view-store.ts')
 Object.assign(globalThis, { CSS: { escape: String }, requestAnimationFrame: () => 0, document: { querySelector: () => null, addEventListener() {}, removeEventListener() {} } })

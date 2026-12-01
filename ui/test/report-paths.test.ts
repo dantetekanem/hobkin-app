@@ -1,23 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire, registerHooks } from 'node:module'
+
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { decideLink } from '../src/features/viewer/catch.ts'
 
-// The reader's Markdown is TSX, which Node reads once Vite's own transformer has turned it into JavaScript.
-const { transformSync } = (await import(createRequire(import.meta.resolve('vite')).resolve('rolldown/experimental'))) as {
-  transformSync: (file: string, source: string, options: object) => { code: string }
-}
-registerHooks({
-  load: (url, context, next) => {
-    if (!url.endsWith('.tsx')) return next(url, context)
-    const file = fileURLToPath(url)
-    return { format: 'module', source: transformSync(file, readFileSync(file, 'utf8'), { jsx: { runtime: 'automatic' } }).code, shortCircuit: true }
-  },
-})
+
 const { ReportMarkdown } = await import('../src/features/reports/ReportMarkdown.tsx')
 
 const render = (text: string) => renderToStaticMarkup(createElement(ReportMarkdown, { text }))

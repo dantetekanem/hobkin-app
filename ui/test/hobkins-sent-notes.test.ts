@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { after, test } from 'node:test'
 import { createElement } from 'react'
 import type { HobkinConversation, HobkinSummary, HobkinTurn, KeptNote } from '../../shared/protocol/hobkins.ts'
@@ -9,7 +9,7 @@ import { mountCounting } from './render-count.ts'
 
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } } })
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 
 const { hostStore } = await import('../src/lib/host/client.ts')
 const { pageRows, pageTurns, waitsForTurn } = await import('../src/features/hobkins/conversation.ts')

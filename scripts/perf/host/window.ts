@@ -25,6 +25,11 @@ let largest = 0
 let sizes: number[] = []
 let firstState = 0
 let takesWatch = false
+const pending = new Map<string, number>()
+const roundTrips: number[] = []
+let errors = 0
+let sent = 0
+let probe: ReturnType<typeof setInterval> | undefined
 
 /** After the first state: the first jobs it holds, told to the host as watched when it takes watching. */
 function watchFirst(data: Buffer) {
@@ -41,6 +46,15 @@ socket.on('message', (data: Buffer) => {
   if (length > largest) largest = length
   sizes.push(length)
   const head = data.subarray(0, 24).toString()
+  if (head.includes('"result"')) {
+    const result = JSON.parse(data.toString())
+    const start = pending.get(result.id)
+    if (start !== undefined) {
+      pending.delete(result.id)
+      if (result.ok) roundTrips.push(performance.now() - start)
+      else errors++
+    }
+  }
   if (head.includes('"hello"')) takesWatch = (JSON.parse(data.toString()) as { watch?: boolean }).watch === true
   if (!head.includes('"state"')) return
   states++
@@ -56,10 +70,19 @@ process.on('message', (message: { type?: string; reset?: boolean }) => {
   if (message?.type === 'read') {
     const sorted = [...sizes].sort((a, b) => a - b)
     const at = (share: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))] : 0)
-    process.send?.({ type: 'counts', messages, bytes, states, largest, firstState, p50: at(0.5), p99: at(0.99) })
+    clearInterval(probe)
+    roundTrips.sort((a, b) => a - b)
+    const latency = (p: number) => roundTrips[Math.ceil(p * roundTrips.length) - 1] ?? null
+    process.send?.({ type: 'counts', messages, bytes, states, largest, firstState, p50: at(0.5), p99: at(0.99),
+      requests: { sent, answered: roundTrips.length, errors, outstanding: pending.size, p50Ms: latency(0.50), p95Ms: latency(0.95), p99Ms: latency(0.99) } })
     if (message.reset) {
       messages = bytes = states = largest = 0
       sizes = []
+      probe = setInterval(() => {
+        const id = 'probe-' + (++sent)
+        pending.set(id, performance.now())
+        socket.send(JSON.stringify({ type: 'command', id, name: 'schedule.runs', args: { kind: 'main' } }))
+      }, 100)
     }
   }
   if (message?.type === 'close') {

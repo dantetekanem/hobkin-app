@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import type { HostMessage } from '../../shared/protocol/messages.ts'
 import type { ActivityEntry } from '../../shared/protocol/activity.ts'
 import { applyHostMessage } from '../src/lib/host/state.ts'
 
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } } })
 const { hostStore } = await import('../src/lib/host/client.ts')
 const { useStartup } = await import('../src/features/work/store.ts')

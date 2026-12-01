@@ -1,11 +1,11 @@
-import { lstatSync } from 'node:fs';
+import fs from 'node:fs';
 
 /**
  * A file's version: its device, inode, size and change times. Any write to it, from this process or another, gives a new one, and so does
  * a file put in its place. Null when nothing, or no regular file, is there.
  */
 export function fileVersion(file) {
-  const stat = lstatSync(file, { throwIfNoEntry: false, bigint: true });
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false, bigint: true });
   const version = stat?.isFile() ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` : null;
   if (recorded && !recorded.has(file)) recorded.set(file, version);
   return version;
@@ -60,7 +60,7 @@ export function copyJson(value) {
  */
 export function readVersioned(kept, file, read, most = 256) {
   const version = fileVersion(file);
-  if (version === null && lstatSync(file, { throwIfNoEntry: false })) {
+  if (version === null && fs.lstatSync(file, { throwIfNoEntry: false })) {
     kept.delete(file);
     return deepFreeze(read());
   }

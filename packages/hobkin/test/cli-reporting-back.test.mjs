@@ -1,3 +1,4 @@
+import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { repository } from './helpers/work-fixture.mjs';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-back-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
   config.background.model = 'fixture/check';
@@ -51,7 +52,7 @@ const chat = view => view.messages.filter(message => message.role === 'notice');
 
 test('a session writes down its title when it starts, so the ending can say it', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-back-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
 
   const { name, report } = await startSession({ root, title: 'Land the finboard work', cwd: root, brief: 'Go.' });
 
@@ -157,7 +158,7 @@ test('the main agent hears of a finished session with the next message, once', a
 
 test('--wake goes on the record, and only for a session that ends', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-back-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  removeAfterTests(root);
   const start = options => startSession({ root, title: 'Prepare teams', cwd: root, brief: 'Go.', ...options });
 
   await start({ wake: true });
@@ -749,7 +750,7 @@ test('a stop says so in Chat once, and the main agent hears it with the next mes
 /** A real repository with one item to do and work mode on, so hobkin's own director starts an agent on it. */
 function workingOn(t, root) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-back-repo-')));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  removeAfterTests(base);
   chooseProject(root, repository(base, 'api'), 'important');
   const now = new Date().toISOString();
   mkdirSync(paths(root, 'api').directory, { recursive: true });

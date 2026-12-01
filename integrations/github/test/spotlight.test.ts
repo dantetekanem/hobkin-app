@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import test from 'node:test'
 import { sampleGitHub, type GitHubState } from '../protocol.ts'
 
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } } })
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../../../ui/src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 const { githubSpotlight } = await import('../window/spotlight.ts')
 
 const connected = (): GitHubState => ({ ...sampleGitHub(Date.now()), sample: false, connection: 'connected' })

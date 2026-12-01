@@ -8,6 +8,8 @@ import { piVersionPasses, type PiSetup } from '#shared/protocol/setup.ts'
 import { PI_PACKAGES } from '#shared/setup/pi-packages.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
 import type { Launcher } from '../launcher-models.ts'
+import { piCommand } from 'hobkin/src/cli/launcher.mjs'
+import { loadPiCodingAgent } from '../pi.ts'
 import { nodeBuild } from './node.ts'
 
 /**
@@ -28,6 +30,7 @@ const ANSI = /\x1b\[[0-9;]*m/g
  * Node the host runs on, for a host that launchd started with a short PATH.
  */
 export const programPlaces = (home: string, ownNode?: string): string[] => [
+  join(home, '.bun', 'bin'),
   join(home, 'Library', 'pnpm'),
   join(home, '.npm-global', 'bin'),
   '/opt/homebrew/bin',
@@ -205,7 +208,26 @@ async function launcherVia(launcher: PiSetupOptions['launcher']): Promise<{ file
   }
 }
 
-/** Pi on this Mac, the Node npm runs on, and the packages hobkin's agents use. It only reads, and a program that fails says nothing. */
+/** The default Pi is already installed with Hobkin. Never run a different pi or node from PATH. */
+export async function bundledPiSetup({ launcher, run = realRun, pinned = pinnedPi() }: PiSetupOptions = {}): Promise<PiSetup> {
+  const via = await launcherVia(launcher)
+  const { command, args } = piCommand(undefined, [])
+  const file = via?.file ?? command
+  const prefix = via?.prefix ?? args
+  const [versionText, list] = await Promise.all([
+    read(run, file, [...prefix, '--version'], via?.env),
+    read(run, file, [...prefix, 'list'], via?.env),
+  ])
+  const version = versionText?.match(VERSION)?.[0] ?? null
+  return {
+    installed: version !== null, version, pinned, matches: via ? piVersionPasses(version) : version === pinned, canInstall: false,
+    installCommand: via ? via.name + ' --version' : 'Reinstall Hobkin, or run bun run bootstrap in its checkout.', bunVersion: process.versions.bun!,
+    packages: PI_PACKAGES.filter(({ optional }) => !optional).map(({ name, adds }) => ({ name, adds, installed: list !== null && listed(list, name) })),
+    ...(via ? { launcher: via.name } : {}),
+  }
+}
+
+/** An older standalone installation, also used by the simulated first-run host. */
 export async function piSetup({
   ownNode,
   findPi = () => findProgram('pi', { ownNode }),
@@ -253,13 +275,21 @@ export async function installPi({ ownNode, findNpm = () => findProgram('npm', { 
 }
 
 /** Installs one of the catalog's packages through Pi, by its name, so what Pi installs never comes from the window. */
-export async function installPackage(name: string, { ownNode, findPi = () => findProgram('pi', { ownNode }), run = realRun, agentDir, launcher }: PiSetupOptions = {}): Promise<void> {
+export async function installPackage(name: string, { findPi, run = realRun, agentDir, launcher }: PiSetupOptions = {}): Promise<void> {
   const known = PI_PACKAGES.find((item) => item.name === name)
   if (!known) throw new Unavailable(`${name} is not one of the Pi packages hobkin sets up.`)
   const via = await launcherVia(launcher)
-  const pi = via ? via.file : findPi()
+  const bundled = !via && !findPi ? piCommand(undefined, []) : null
+  const pi = via?.file ?? bundled?.command ?? findPi?.()
   if (!pi) throw new Unavailable(`Pi is not installed yet, so ${name} cannot be. Install Pi first.`)
-  await install(run, pi, [...(via?.prefix ?? []), 'install', known.source], `Pi could not install ${name}.`, via?.env)
+  if (bundled && agentDir) {
+    const settings = (await loadPiCodingAgent()).SettingsManager.create(process.cwd(), agentDir())
+    if (!settings.getNpmCommand()) {
+      settings.setNpmCommand(['bun'])
+      await settings.flush()
+    }
+  }
+  await install(run, pi, [...(via?.prefix ?? bundled?.args ?? []), 'install', known.source], `Pi could not install ${name}.`, via?.env)
 
   if (!known.config || !agentDir) return
   try {
@@ -309,7 +339,7 @@ export function piSetupHandlers({
     // the login shell is asked again before the setup says so.
     'setup.pi': async () => {
       const found = await readSetup()
-      if ((found.installed && found.canInstall) || !refreshPath) return found
+      if (found.bunVersion || (found.installed && found.canInstall) || !refreshPath) return found
       const added = await refreshPath().catch(() => false)
       return added ? readSetup() : found
     },

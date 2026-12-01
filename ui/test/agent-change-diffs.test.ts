@@ -1,39 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire, registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 
-// The agent's page reads the review's diffs through `@/`, which points at ui/src as Vite resolves it. Here that module is
-// the review's own, with each diff and each set of rows it works out counted. Components are TSX, which Node reads once
-// Vite's own transformer has turned it into JavaScript, and style sheets are nothing.
-const { transformSync } = (await import(createRequire(import.meta.resolve('vite')).resolve('rolldown/experimental'))) as {
-  transformSync: (file: string, source: string, options: object) => { code: string }
-}
-const DIFF_ROWS = new URL('../src/features/review/code/diff-rows.ts', import.meta.url).href
-const COUNTED = `data:text/javascript,${encodeURIComponent(`
-  import * as real from ${JSON.stringify(DIFF_ROWS)}
-  export * from ${JSON.stringify(DIFF_ROWS)}
-  export const calls = { diffOf: 0, unifiedRows: 0 }
-  export function diffOf(...args) { calls.diffOf += 1; return real.diffOf(...args) }
-  export function unifiedRows(...args) { calls.unifiedRows += 1; return real.unifiedRows(...args) }
-`)}`
-registerHooks({
-  resolve: (specifier, context, next) => {
-    if (specifier === '@/features/review/code/diff-rows.ts') return { url: COUNTED, shortCircuit: true }
-    return next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context)
-  },
-  load: (url, context, next) => {
-    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
-    if (!url.endsWith('.tsx')) return next(url, context)
-    const file = fileURLToPath(url)
-    return { format: 'module', source: transformSync(file, readFileSync(file, 'utf8'), { jsx: { runtime: 'automatic' } }).code, shortCircuit: true }
-  },
-})
-const { calls, diffOf } = (await import(COUNTED)) as { calls: { diffOf: number; unifiedRows: number }; diffOf: typeof import('../src/features/review/code/diff-rows.ts').diffOf }
+const calls = { diffOf: 0, unifiedRows: 0 }
+const { diffOf: originalDiff, unifiedRows } = await import('../src/features/review/code/diff-rows.ts')
+const diffOf: typeof originalDiff = (...args) => { calls.diffOf++; return originalDiff(...args) }
+mock.module('@/features/review/code/diff-rows.ts', () => ({
+  diffOf, unifiedRows: (...args: Parameters<typeof unifiedRows>) => { calls.unifiedRows++; return unifiedRows(...args) },
+}))
 const { stepsOf } = await import('../src/features/agent-activity/steps.ts')
 const { diffsOf, placesOf } = await import('../src/features/agent-activity/change-parts.ts')
 const { ChangeDiff } = await import('../src/features/agent-activity/ChangeDiff.tsx')

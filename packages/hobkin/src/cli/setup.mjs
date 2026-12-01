@@ -18,13 +18,13 @@ const VERSION = /\d+\.\d+\.\d+\S*/;
 
 const { engines, peerDependencies } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const PI_VERSION = peerDependencies[PI_PACKAGE];
-const REQUIRED_NODE = engines.node;
+const REQUIRED_BUN = engines.bun;
 
-const INSTALL_PI = `Run \`npm install -g --ignore-scripts ${PI_PACKAGE}@${PI_VERSION}\`.`;
+const INSTALL_PI = 'Reinstall Hobkin, or run `bun run bootstrap` in its checkout.';
 const MATCH_PI = `${INSTALL_PI} \`pi update\` moves Pi past that version, so skip it. To run a patched Pi, point \`launcher\` in config.json at it: hobkin's runtime README explains how, under "Start Pi through a launcher".`;
 const SIGN_IN = 'Sign in to a provider. While Pi has no model it can use, hobkin\'s window shows Connect a model, with every way in. /login in `pi` is the same sign-in.';
 const GH_USE = 'Work mode uses it for GitHub PRs. A repository on another host works without it, through that host\'s own CLI, with less to read.';
-const INSTALL_QMD = 'Run `npm install -g @tobilu/qmd`. Hobkin finds it the next time it opens, and qmd downloads a 330 MB model the first time it indexes.';
+const INSTALL_QMD = 'Run `bun add -g @tobilu/qmd`. Hobkin finds it the next time it opens, and qmd downloads a 330 MB model the first time it indexes.';
 const TLC_ADDS = 'Work mode checks TLA+ models of state machines with it.';
 const INSTALL_JAVA = 'Install Java 21 from https://adoptium.net, then run `hobkin proof setup`.';
 const SETUP_TLC = `Run \`hobkin proof setup\`. It downloads tla2tools.jar ${TLA2TOOLS.version} into Hobkin's folder and checks it.`;
@@ -59,7 +59,7 @@ export const askWith = exec => async (command, args, options) => {
 /** The main chat runs on this copy, and `pi` on the PATH runs everything else, so each can drift from the pin alone. */
 function installedPiSdk() {
   try {
-    const manifest = new URL('../package.json', import.meta.resolve(PI_PACKAGE));
+    const manifest = new URL('../../package.json', import.meta.resolve(`${PI_PACKAGE}/rpc-entry`));
     return JSON.parse(readFileSync(manifest, 'utf8')).version;
   } catch {
     return null;
@@ -115,20 +115,20 @@ async function piRow(ask, launcher, sdkVersion) {
     return missing(
       'Pi',
       `\`pi\` is ${PI_VERSION}, but the copy the main chat runs on is ${sdkVersion ?? 'missing'}.`,
-      'Run `pnpm install` in the Hobkin checkout, then reopen Hobkin.',
+      'Run `bun run bootstrap` in the Hobkin checkout, then reopen Hobkin.',
     );
   }
 
   return ready('Pi', `${PI_VERSION}, the version Hobkin pins.`);
 }
 
-function nodeRow(version) {
-  if (version === REQUIRED_NODE) return ready('Node', `${version}.`);
+function bunRow(version) {
+  if (version === REQUIRED_BUN) return ready('Bun', `${version}.`);
 
   return missing(
-    'Node',
-    `${version}. Hobkin needs exactly Node ${REQUIRED_NODE}.`,
-    'Install the pinned Node with your version manager.',
+    'Bun',
+    `${version}. Hobkin needs exactly Bun ${REQUIRED_BUN}.`,
+    'Install the pinned Bun with your version manager.',
   );
 }
 
@@ -199,7 +199,7 @@ async function hobkinRow(ask) {
   return missing(
     'hobkin',
     `${why} Agents run \`hobkin\` for work mode, sessions and settings, and those commands fail without it.`,
-    'Run `pnpm add -g .` in the Hobkin checkout.',
+    'Run `bun link` in the packages/hobkin folder.',
   );
 }
 
@@ -310,7 +310,7 @@ const grouped = (rows, group) => rows.map(item => ({ ...item, group }));
 /** Reads only, so it is safe at any time, on a home that does not exist yet too. */
 export async function setupChecks(root, {
   exec = defaultExec,
-  nodeVersion = process.versions.node,
+  bunVersion = process.versions.bun,
   piSdkVersion = installedPiSdk(),
   proofTools = inspectTools,
   which = onPath,
@@ -325,7 +325,7 @@ export async function setupChecks(root, {
   const needed = await Promise.all([
     ...(home.problem ? [homeRow(root, home.problem)] : []),
     piRow(ask, launcher, piSdkVersion),
-    nodeRow(nodeVersion),
+    bunRow(bunVersion),
     gitRow(ask, { which, platform }),
     hobkinRow(ask),
     ghRow(ask),

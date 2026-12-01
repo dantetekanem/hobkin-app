@@ -10,7 +10,7 @@
     "createUpdaterArtifacts": true,
     "resources": {
       "../dist/package/app/": "app/",
-      "../dist/package/node/": "node/"
+      "../dist/package/bun/": "bun/"
     },
     "macOS": {
       "minimumSystemVersion": "13.5"

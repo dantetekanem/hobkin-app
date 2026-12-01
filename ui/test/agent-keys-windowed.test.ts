@@ -1,16 +1,10 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+import { mock } from 'bun:test'
 import { beforeEach, test } from 'node:test'
 
 // The agents list is a stand-in that counts the times the keyboard is sent to it. `@/` points at ui/src.
-const DOCK = `data:text/javascript,${encodeURIComponent('export const dock = { focused: 0 }; export function focusAgentsDock() { dock.focused += 1; return true }')}`
-registerHooks({
-  resolve: (specifier, context, next) => {
-    if (specifier === '@/app/AgentsDock.tsx') return { url: DOCK, shortCircuit: true }
-    return next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context)
-  },
-})
-const { dock } = (await import(DOCK)) as { dock: { focused: number } }
+const dock = { focused: 0 }
+mock.module('@/app/AgentsDock.tsx', () => ({ focusAgentsDock: () => { dock.focused++; return true } }))
 const { focusNewestStep, walkSteps } = await import('../src/features/work/agent-keys.ts')
 const { walkHere } = await import('../src/features/agent-activity/windowed-rows.ts')
 

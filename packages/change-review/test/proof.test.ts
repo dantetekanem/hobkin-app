@@ -1,3 +1,4 @@
+import { proofNode } from '../src/node-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -46,7 +47,7 @@ test('the runbook is how this repository runs given test files, and none when no
   }
   const commandOf = (dir: string) => detectRunbook(dir)?.command ?? null
 
-  assert.deepEqual(commandOf(layout({ 'package.json': JSON.stringify({ scripts: { test: 'node --test "test/**/*.test.ts"' } }) })), [process.execPath, '--test'])
+  assert.deepEqual(commandOf(layout({ 'package.json': JSON.stringify({ scripts: { test: 'node --test "test/**/*.test.ts"' } }) })), [proofNode()!, '--test'])
   // A fixture under test/ is not a test: run as one, a server in it would never end.
   const nodeBook = detectRunbook(layout({ 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }) }))!
   const runs = (path: string) => nodeBook.accepts.some((ending) => path.endsWith(ending))
@@ -521,7 +522,7 @@ test('a test that fails on revert proves the definition, one that still passes d
     ],
   )
   const first = result.runs[0]!
-  assert.equal(first.command, `${process.execPath} --test test/flow/rounding.test.ts test/shop.test.ts test/flow/checkout.test.ts test/broken.test.ts`)
+  assert.equal(first.command, `${proofNode()!} --test test/flow/rounding.test.ts test/shop.test.ts test/flow/checkout.test.ts test/broken.test.ts`)
   assert.ok(first.exit_code !== 0 && first.seconds > 0 && first.output_tail?.includes('test/broken.test.ts'))
   assert.ok(result.runs.every((run) => run.condition_state === 'default'))
   assert.match(result.runs.at(-1)!.output_tail ?? '', /\(stopped after 3 seconds, the time limit\)$/, 'the run that hung was stopped and says so')
@@ -612,7 +613,7 @@ test('a test the runner never ran, or one that also fails at head, proves nothin
       n2: [candidate('test/b.test.js', false, false)],
       n3: [candidate('test/c.test.js', false, false)],
     },
-    runbook: detectRunbook(dir, { command: [process.execPath, 'runner.mjs'], env: { CHANGE_REVIEW_COUNT: count } }),
+    runbook: detectRunbook(dir, { command: [proofNode()!, 'runner.mjs'], env: { CHANGE_REVIEW_COUNT: count } }),
     diffs: await gitRepo(dir).diffs(base, head),
     doublePatterns: DOUBLES,
     timeoutMs: 20_000,

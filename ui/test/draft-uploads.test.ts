@@ -1,19 +1,14 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
-import { resolve } from 'node:path'
+
+
 import { after, test, type TestContext } from 'node:test'
-import { pathToFileURL } from 'node:url'
+
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import { HostConnection } from '../src/lib/host/connection.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 import { initialHostState } from '../src/lib/host/state.ts'
 
-const aliasHooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (!specifier.startsWith('@/')) return nextResolve(specifier, context)
-    return nextResolve(pathToFileURL(resolve(import.meta.dirname, '../src', specifier.slice(2))).href, context)
-  },
-})
+
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } } })
 const previousFileReader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader')
 Object.defineProperty(globalThis, 'FileReader', { configurable: true, value: class {
@@ -26,7 +21,7 @@ after(() => {
   if (previousFileReader) Object.defineProperty(globalThis, 'FileReader', previousFileReader)
   else Reflect.deleteProperty(globalThis, 'FileReader')
   Reflect.deleteProperty(globalThis, 'window')
-  aliasHooks.deregister()
+
 })
 const { canSendDraft, useChat } = await import('../src/features/chat/chat-store.ts')
 const { emptyDraft } = await import('../src/features/chat/draft.ts')

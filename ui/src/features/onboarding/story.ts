@@ -256,6 +256,7 @@ export function piByHand(pi: PiSetup): boolean {
 
 /** What is missing, said first, then how to get Node, then the line to run. */
 export function piHandWords(pi: PiSetup): string {
+  if (pi.bunVersion) return pi.launcher ? 'Check the configured Pi launcher, then press Look again:' : 'The bundled Pi could not start. Reinstall Hobkin, then press Look again.'
   let missing = "I can't find npm on this Mac"
   if (pi.node && !pi.node.found) missing = "I can't find Node on this Mac"
   else if (pi.node?.version) missing = `I found Node ${pi.node.version} but no npm`
@@ -273,6 +274,7 @@ function piWords(pi: PiSetup | null): string[] {
   const packagesToo = "I'll add the packages my agents use too."
   const missing = piNeeds(pi)
   // Without npm hobkin says so, and offers its own Node when it can install one, or says what to do when it cannot.
+  if (pi?.bunVersion && (missing === 'pi' || missing === 'version')) return [piHandWords(pi)]
   const noNpm = pi !== null && !pi.canInstall
   const byHand = "I can't install Node for you on this Mac, so I'll show you what to do."
 

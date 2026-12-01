@@ -1,5 +1,6 @@
 import { readFile, lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { proofNode } from './node-runtime.ts'
 import { gitRepo, runProgram } from './git.ts'
 
 export interface ProofCoverageInput {
@@ -74,7 +75,9 @@ function requirements(source: string, spec: string) {
 async function passingCases(cwd: string, file: string, signal?: AbortSignal) {
   // Conformance cases only observe the checked-out implementation. Don't give them the host's environment or write access.
   const args = ['--permission', `--allow-fs-read=${cwd}`, '--experimental-test-isolation=none', '--test', '--test-reporter=tap', `./${file}`]
-  const result = await runProgram(process.execPath, args, {
+  const node = proofNode()
+  if (!node) return
+  const result = await runProgram(node, args, {
     cwd, env: { LANG: 'C' }, ...(signal ? { signal } : {}), timeoutMs: 60_000, group: true, maxBytes: 64_000,
   })
   if (!result.started || result.code !== 0 || result.timedOut || result.aborted || result.overflow || result.signal) return

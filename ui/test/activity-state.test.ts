@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import { MAIN_ACTIVITY, type ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HelloMessage, HostMessage, StateMessage } from '#shared/protocol/messages.ts'
@@ -65,7 +65,7 @@ test('steps for the main chat leave the jobs activity as it was', () => {
 
 /** The window's step times, with the host store and its listener, loaded the way the window loads them. */
 async function stepTimes() {
-  registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } } })
   const { hostStore } = await import('../src/lib/host/client.ts')
   const { entryTimeOf } = await import('../src/features/agent-activity/use-agent-activity.ts')

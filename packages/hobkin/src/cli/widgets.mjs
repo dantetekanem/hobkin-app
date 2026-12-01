@@ -123,11 +123,11 @@ export function widgetEnv(root, env = process.env) {
 const shellWord = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 
 /**
- * A widget's command as bash runs it: with the Node hobkin runs on, the latest, first on the PATH, so `hobkin` and
- * `node` in a widget never run on an older Node a version manager put first. It is set in the command because a login
+ * A widget's command as bash runs it: with the Bun hobkin runs on, first on the PATH, so `hobkin` and
+ * `bun` in a widget never run on an older Bun a version manager put first. It is set in the command because a login
  * shell's profile puts its own folders first.
  */
-export const onHobkinNode = (run, node = process.execPath) => `export PATH=${shellWord(dirname(node))}:"$PATH"\n${run}`;
+const onHobkinRuntime = run => `export PATH=${shellWord(dirname(process.execPath))}:"$PATH"\n${run}`;
 
 const lastLine = output => String(output ?? '').split('\n').map(line => line.trim()).filter(Boolean).at(-1);
 
@@ -169,7 +169,7 @@ export async function runWidget(root, widget, options = {}) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let result;
   try {
-    const command = { command: onHobkinNode(widget.run), cwd, signal: controller.signal, env: widgetEnv(root, env) };
+    const command = { command: onHobkinRuntime(widget.run), cwd, signal: controller.signal, env: widgetEnv(root, env) };
     result = await shell(command, { maxOutputBytes: OUTPUT_MOST_BYTES });
   } catch (error) {
     return ended({ error: clipped(error?.message ?? error) });

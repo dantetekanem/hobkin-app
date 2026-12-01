@@ -218,6 +218,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     /** The configuration hobkin opened with. Its runtime holds the same object, and reconnects with it. */
     config: HobkinConfig
     runtime: {
+      fault?: Error
       ownedLifecycle: OwnedLifecycle
       /** The folder the home's data is in. */
       directory: string
@@ -265,7 +266,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     toggleLearning(): Promise<{ enabled: boolean }>
     recordReportRead(read: { id: string; dwellMs: number }): void
     refresh(): Promise<HobkinSnapshot>
-    close(options?: { letFinish?: boolean }): Promise<void>
+    close(options?: { letFinish?: boolean; beforeUnlock?: () => void | Promise<void> }): Promise<void>
   }
 
 }
@@ -415,6 +416,7 @@ declare module 'hobkin/src/cli/events.mjs' {
 }
 
 declare module 'hobkin/src/cli/home-lock.mjs' {
+  export function lockHome(directory: string, options: { onCompromised(error: Error): void }): Promise<() => Promise<void>>
   /** hobkin's lock on a home is there, and the process that wrote it down as its own no longer runs. */
   export function lockHolderGone(runtimeDirectory: string): boolean
 }

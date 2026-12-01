@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,18 +17,35 @@ const profile = `(version 1)(deny default)(import "system.sb")
 
 /** Use a private store index and immutable package content; do not run a checkout's installer as the owner. */
 export async function frozenInstaller(work, tools) {
+  const bun = join(tools, 'bun');
+  const env = { CI: '1', PATH: `${tools}:/usr/bin:/bin`, HOME: join(work, 'home'), TMPDIR: join(work, 'tmp'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  await Promise.all([work, tools, env.HOME, env.TMPDIR].map(dir => mkdir(dir, { recursive: true })));
+  await copyFile(process.execPath, bun);
+  const sandbox = (args, cwd, runtime = bun, cas = tools) => exec('/usr/bin/sandbox-exec', ['-D', `WORK=${work}`, '-D', `TOOLS=${tools}`, '-D', `CAS=${cas}`, '-p', profile, runtime, ...args], { cwd, env, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
+  async function install(cwd) {
+    if (existsSync(join(cwd, 'bun.lock'))) {
+      // A private clone of the cache: the installer cannot write the owner's packages.
+      const cache = join(work, 'bun-cache');
+      if (!existsSync(cache)) await exec('/bin/cp', ['-cR', join(homedir(), '.bun/install/cache'), cache]);
+      await sandbox(['install', '--offline', '--frozen-lockfile', '--ignore-scripts', '--backend=copyfile', '--cache-dir', cache], cwd);
+      return bun;
+    }
+    // A pre-migration fallback must recover under its original runtime, not Bun renamed to node.
+    if (!existsSync(join(cwd, 'pnpm-lock.yaml'))) throw Error('No supported frozen install in this revision.');
     const node = join(tools, 'node');
-    const env = { CI: '1', PATH: `${tools}:/usr/bin:/bin`, HOME: join(work, 'home'), TMPDIR: join(work, 'tmp'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-    await Promise.all([work, tools, env.HOME, env.TMPDIR, join(work, 'store/v11')].map(dir => mkdir(dir, { recursive: true })));
-    await copyFile(process.execPath, node);
-    const installed = join(homedir(), '.local/share/mise/installs/npm-pnpm/11.12.0');
-    const pnpm = resolve(dirname(await realpath(join(installed, 'bin/pnpm'))), '..');
-    await cp(pnpm, join(tools, 'pnpm'), { recursive: true });
     const store = join(homedir(), 'Library/pnpm/store/v11');
-    await copyFile(join(store, 'index.db'), join(work, 'store/v11/index.db'));
-    await symlink(join(store, 'files'), join(work, 'store/v11/files'));
-    const sandbox = (args, cwd) => exec('/usr/bin/sandbox-exec', ['-D', `WORK=${work}`, '-D', `TOOLS=${tools}`, '-D', `CAS=${store}/files`, '-p', profile, node, ...args], { cwd, env, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
-    return { env, sandbox, install: cwd => sandbox([join(tools, 'pnpm/bin/pnpm.mjs'), 'install', '--offline', '--frozen-lockfile', '--trust-lockfile', '--no-runtime', '--ignore-scripts', '--ignore-pnpmfile', '--config.enable-global-virtual-store=false', '--config.verify-store-integrity=true', '--config.package-import-method=copy', `--store-dir=${work}/store`], cwd) };
+    if (!existsSync(node)) {
+      await copyFile('/opt/homebrew/bin/node', node);
+      const installed = join(homedir(), '.local/share/mise/installs/npm-pnpm/11.12.0');
+      await cp(resolve(dirname(await realpath(join(installed, 'bin/pnpm'))), '..'), join(tools, 'pnpm'), { recursive: true });
+      await mkdir(join(work, 'store/v11'), { recursive: true });
+      await copyFile(join(store, 'index.db'), join(work, 'store/v11/index.db'));
+      await symlink(join(store, 'files'), join(work, 'store/v11/files'));
+    }
+    await sandbox([join(tools, 'pnpm/bin/pnpm.mjs'), 'install', '--offline', '--frozen-lockfile', '--trust-lockfile', '--no-runtime', '--ignore-scripts', '--ignore-pnpmfile', '--config.enable-global-virtual-store=false', '--config.verify-store-integrity=true', '--config.package-import-method=copy', `--store-dir=${work}/store`], cwd, node, join(store, 'files'));
+    return node;
+  }
+  return { env, sandbox, install };
 }
 
 /** Rehearse the local development checkout's way back: its configured upstream default branch, never an arbitrary HEAD^. */
@@ -50,17 +68,18 @@ export async function nativeCheckoutRollback({ projectPath, head, fallback }) {
       await git('merge-base', '--is-ancestor', fallback, head);
     };
     await checkPair();
+    const runtimes = [];
     for (const [name, sha] of [['candidate', head], ['prior', fallback]]) {
       const tree = join(work, name);
       await mkdir(tree);
       const archive = join(scratch, `${name}.tar`);
       await exec('/usr/bin/git', ['archive', '--format=tar', '-o', archive, sha], { cwd: projectPath, env });
       await exec('/usr/bin/tar', ['-xf', archive, '-C', tree], { env });
-      await install(join(tree, 'packages/hobkin'));
+      runtimes.push(await install(join(tree, 'packages/hobkin')));
     }
     await copyFile(new URL('./offline-rollback.mjs', import.meta.url), join(tools, 'rollback.mjs'));
-    await sandbox(['--input-type=module', '-e', `import { rehearseCheckoutPair } from './rollback.mjs'; const scratch = process.argv[1]; await rehearseCheckoutPair({scratch, candidate:scratch+'/candidate', prior:scratch+'/prior', env:process.env});`, work], tools);
+    await sandbox(['--input-type=module', '-e', `import { rehearseCheckoutPair } from './rollback.mjs'; const [scratch, candidateRuntime, priorRuntime] = process.argv.slice(1); await rehearseCheckoutPair({scratch, candidateRuntime, priorRuntime, candidate:scratch+'/candidate', prior:scratch+'/prior', env:process.env});`, work, ...runtimes], tools);
     await checkPair();
-    return `${head} -> ${fallback}: the upstream runtime recovered candidate Work and SQLite records on ${process.version}, with Work off.`;
+    return `${head} -> ${fallback}: the upstream runtime recovered candidate Work and SQLite records with their respective runtimes and Work off.`;
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }

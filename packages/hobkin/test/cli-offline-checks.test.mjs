@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exactStableNode, verificationEnvironment, productionConfigs, successfulTlc } from '../src/cli/work/offline-checks.mjs';
+import { pinnedVerifierBun, verificationEnvironment, productionConfigs, successfulTlc } from '../src/cli/work/offline-checks.mjs';
 
-test('the newest stable Node must be the actual verifier runtime', () => {
-  const releases = [{ version: 'v27.0.0-rc.1' }, { version: 'v26.2.0' }, { version: 'v26.1.0' }];
-  assert.equal(exactStableNode(releases, 'v26.2.0'), 'v26.2.0');
-  assert.throws(() => exactStableNode(releases, 'v26.1.0'), /latest stable Node/);
-  assert.throws(() => exactStableNode(releases, 'v27.0.0-rc.1'), /latest stable Node/);
-  assert.throws(() => exactStableNode([], 'v26.2.0'), /latest stable Node/);
+test('the verifier runs the exact project-pinned Bun', () => {
+  assert.equal(pinnedVerifierBun(process.versions.bun), process.versions.bun);
+  assert.throws(() => pinnedVerifierBun('0.0.0'), /pinned Bun/);
+  assert.throws(() => pinnedVerifierBun(undefined), /pinned Bun/);
 });
 
 test('verification children receive only scratch directories and trusted executable paths', () => {

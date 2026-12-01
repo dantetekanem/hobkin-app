@@ -79,21 +79,32 @@ for (const kind of ['local', 'pinned GitHub']) {
     assert.ok(!(await discovered()).ids.includes('sample'))
     assert.equal(existsSync(marker), false)
     process.env[setting] = JSON.stringify([registration])
-    await t.test('a desktop client calls the registered command', async t => {
-      const client = await Client.connect(await hostFor(t))
-      afterTest(t, () => client.close())
+    const host = await hostFor(t)
+    const client = await Client.connect(host)
+    try {
       writeFileSync(join(registration.folder, 'value.ts'), `export const value = 'changed'`)
       assert.equal(await client.run('sample.value', {}), 'reviewed')
-    })
+    } finally { client.close(); await host.close() }
     rmSync(marker)
     const refused = await discovered()
     assert.ok(!refused.ids.includes('sample'))
     assert.match(refused.log, /changed.*review/i)
     assert.equal(existsSync(marker), false, 'refused before importing the manifest')
     process.env[setting] = JSON.stringify([review(registration.folder).registration])
-    assert.ok((await discovered()).ids.includes('sample'), 'a new explicit review admits the change')
+    const accepted = await discovered()
+    assert.ok(accepted.ids.includes('sample'), accepted.log)
   })
 }
+
+test('a reviewed host part with an unsupported import is refused before its manifest runs', async t => {
+  const { sample, marker, review } = example(t)
+  writeFileSync(join(sample, 'host.ts'), `export default async () => import('/outside-reviewed-tree.ts')`)
+  process.env[setting] = JSON.stringify([review(sample).registration])
+  const result = await discovered()
+  assert.match(result.log, /Unsupported import from a reviewed folder/)
+  assert.ok(!result.ids.includes('sample'))
+  assert.equal(existsSync(marker), false)
+})
 
 test('a changed source cannot make the desktop host copy an unbounded file', async t => {
   const { sample, marker, review } = example(t)

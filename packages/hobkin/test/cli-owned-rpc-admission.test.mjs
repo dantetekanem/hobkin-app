@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, mock, test } from 'node:test';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
+import { guardImports } from './helpers/guarded-imports.mjs';
 import childProcess from 'node:child_process';
 
 const refuse = () => { throw Error('Live SDK/process/network execution forbidden'); };
@@ -9,22 +11,13 @@ for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execF
 }
 mock.method(globalThis, 'fetch', refuse);
 syncBuiltinESMExports();
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    let source;
-    if (specifier === '@earendil-works/pi-coding-agent') source = 'export const defineTool = value => value;';
-    else if (specifier === '@earendil-works/pi-ai') {
-      source = 'export const clampThinkingLevel = () => {}; export const getSupportedThinkingLevels = clampThinkingLevel;';
-    } else if (specifier.endsWith('/rpc-process.mjs')) {
-      source = 'export const startRpcProcess = () => { throw Error("Live RPC process forbidden"); };';
-    } else if (specifier.startsWith('@earendil-works/')) {
-      throw Error(`Forbidden dependency: ${specifier}`);
-    }
-    return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
-  },
-});
+guardImports(/\/node_modules\/@earendil-works\//, () => null);
+modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value, stripFrontmatter: text => text }));
+const clampThinkingLevel = () => {  };
+modules.module('@earendil-works/pi-ai', () => ({ clampThinkingLevel, getSupportedThinkingLevels: clampThinkingLevel }));
+modules.module('../src/cli/rpc-process.mjs', () => ({ startRpcProcess: () => { throw Error('Live RPC process forbidden'); } }));
 after(() => {
-  hooks.deregister();
+  modules.restore();
   mock.restoreAll();
   syncBuiltinESMExports();
 });

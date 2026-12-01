@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import manifest from '../../../package.json' with { type: 'json' };
 import { frozenInstaller } from './offline-native.mjs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -8,10 +9,9 @@ const exec = promisify(execFile);
 const FIXED_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin';
 
 
-export function exactStableNode(releases, version) {
-  const latest = releases.find(release => /^v\d+\.\d+\.\d+$/.test(release.version))?.version;
-  if (!latest || latest !== version) throw new Error(`latest stable Node required: running ${version}, official release ${latest ?? 'unknown'}`);
-  return latest;
+export function pinnedVerifierBun(version) {
+  if (version !== manifest.engines.bun) throw Error(`Verification requires pinned Bun ${manifest.engines.bun}.`);
+  return version;
 }
 
 export function verificationEnvironment(scratch, node) {
@@ -33,12 +33,6 @@ export function successfulTlc(output) {
   return output.includes('Model checking completed. No error has been found.') && /\bFinished in\b/.test(output);
 }
 
-async function latestNode() {
-  const response = await fetch('https://nodejs.org/dist/index.json', { signal: AbortSignal.timeout(30000), redirect: 'error' });
-  if (!response.ok) throw new Error(`official Node release index unavailable (${response.status})`);
-  return exactStableNode(await response.json(), process.version);
-}
-
 async function run(command, args, cwd, env, label, timeout = 20 * 60000) {
   try {
     return await exec(command, args, { cwd, env, timeout, maxBuffer: 64 * 1024 * 1024 });
@@ -53,7 +47,7 @@ async function run(command, args, cwd, env, label, timeout = 20 * 60000) {
 export async function verifyOfflineChecks({ projectPath, head }, isolatedRunner) {
   if (!isolatedRunner) throw Error('Offline checks require an isolated verification runner.');
   if (!/^[0-9a-f]{40}$/.test(head)) throw new Error('offline verification requires an exact commit SHA');
-  const version = await latestNode();
+  const version = pinnedVerifierBun(process.versions.bun);
   const scratch = await mkdtemp('/private/tmp/hobkin-offline-checks-');
   try {
     const env = verificationEnvironment(scratch, process.execPath);

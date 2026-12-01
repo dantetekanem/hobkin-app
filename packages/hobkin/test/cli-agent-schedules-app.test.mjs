@@ -93,6 +93,8 @@ test('what the host calls never rejects: an operation on a store that cannot be 
   await app.tickAgentSchedules();
   assert.equal(app.agentSchedulesError, null, 'the next write caught up');
 
+  await app.runner.ticking;
+  await app.runner.serialize(async () => {});
   app.runner.runIndex = async () => { throw Error('The store is closed.'); };
   assert.equal(await app.agentScheduleEnvironment('any-harness', { commands: true }), null);
   assert.equal(app.agentSchedulesError, 'The store is closed.');

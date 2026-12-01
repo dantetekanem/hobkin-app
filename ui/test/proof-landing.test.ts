@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+
 import { test } from 'node:test'
 import type { ProofRunSummary } from '#shared/protocol/proofs.ts'
 import type { ModelFact } from '#shared/protocol/work.ts'
@@ -12,7 +12,7 @@ import { sampleRun, sampleSummary, type SamplePhase } from '../src/features/proo
 import { chipRuns } from '../src/features/proofs/siblings.ts'
 
 // The app's `@/` imports point at ui/src, as Vite resolves them.
-registerHooks({ resolve: (specifier, context, next) => next(specifier.startsWith('@/') ? new URL(`../src/${specifier.slice(2)}`, import.meta.url).href : specifier, context) })
+
 const { choosePart, openRunAmong } = await import('../src/features/proofs/open-run.ts')
 
 const STARTED = Date.parse('2026-11-20T14:05:00Z')

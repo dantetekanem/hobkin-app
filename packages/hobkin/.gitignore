@@ -1,8 +1,7 @@
 /*
 !/.gitignore
 !/package.json
-!/pnpm-workspace.yaml
-!/pnpm-lock.yaml
+!/bun.lock
 !/README.md
 !/LICENSE
 !/src/

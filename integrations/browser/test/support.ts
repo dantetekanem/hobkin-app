@@ -326,9 +326,9 @@ export function put(file: string, content = ''): void {
 
 /** Waits until `ready` says yes, looking again each turn of the event loop. */
 export async function until(ready: () => boolean, what: string): Promise<void> {
-  for (let turn = 0; turn < 2000; turn += 1) {
+  for (const deadline = performance.now() + 2000; performance.now() < deadline;) {
     if (ready()) return
-    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setTimeout(resolve, 5))
   }
   throw Error(`Waited for ${what}, and it never came.`)
 }

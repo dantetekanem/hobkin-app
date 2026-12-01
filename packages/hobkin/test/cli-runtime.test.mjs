@@ -1,5 +1,6 @@
 import childProcess from 'node:child_process';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock as modules } from 'bun:test';
 import { mock } from 'node:test';
 if (process.env.HOBKIN_ACTIVITY_TEST_ONLY === '1') {
   const forbidden = () => { throw Error('Activity fixture forbids SDK/resources/process/network/signals'); };
@@ -7,21 +8,20 @@ if (process.env.HOBKIN_ACTIVITY_TEST_ONLY === '1') {
   mock.method(process, 'kill', forbidden);
   mock.method(globalThis, 'fetch', forbidden);
   syncBuiltinESMExports();
-  const sdk = 'data:text/javascript,' + encodeURIComponent(`
-    export const defineTool = tool => tool;
-    const no = () => { throw Error('SDK/resources forbidden'); };
-    export {
-      no as createAgentSession, no as DefaultResourceLoader, no as SessionManager,
-      no as ModelRuntime, no as SettingsManager, no as getAgentDir,
-      no as getMarkdownTheme, no as getSelectListTheme, no as initTheme,
-    };
-  `);
-  registerHooks({ resolve(specifier, context, next) { return specifier === '@earendil-works/pi-coding-agent' ? { url: sdk, shortCircuit: true } : next(specifier, context); } });
+  modules.module('@earendil-works/pi-coding-agent', () => ({
+    defineTool: tool => tool, stripFrontmatter: text => text,
+    createAgentSession: forbidden, DefaultResourceLoader: forbidden, SessionManager: forbidden, ModelRuntime: forbidden,
+    SettingsManager: forbidden, getAgentDir: forbidden, getMarkdownTheme: forbidden, getSelectListTheme: forbidden, initTheme: forbidden,
+  }));
 }
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+
+// A live SQLite connection must close before removing its database and WAL.
+const homes = new Set();
+after(() => { for (const folder of homes) rmSync(folder, { recursive: true, force: true }); });
 import { join } from 'node:path';
 const { HobkinRuntime } = await import('../src/cli/runtime.mjs');
 const { openPiSession } = await import('../src/cli/pi-session.mjs');
@@ -33,7 +33,7 @@ const { readMemoryUse } = await import('../src/cli/memory-use.mjs');
 function home(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-runtime-')));
   const config = initialize(root, { cwd: root });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  homes.add(root);
   return { root, config };
 }
 const withCompaction = async (runtime, compact) => {
@@ -227,7 +227,7 @@ test('a runtime lists a run\'s helpers and the main chat\'s from one reading of 
 
 test('owned-publication runtime selects admitted roots and retains unknown controls after display reset', async t => {
   const root = mkdtempSync(join(tmpdir(), 'owned-runtime-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  homes.add(root);
   const rows = [{ id: 'child', rootId: 'main-root', parentId: 'main-root', depth: 1, name: 'same', status: 'unknown' }];
   const runtime = new HobkinRuntime(root, {}, { ownedLifecycle: { snapshot: () => structuredClone(rows),
     targets: () => [{ kind: 'owned', runId: 'child', rootId: 'main-root', canForce: true }] } });
@@ -253,7 +253,7 @@ test('owned-publication runtime selects admitted roots and retains unknown contr
 
 test('owned-publication runtime waits for captured parent closure before terminal display retention', async t => {
   const root = mkdtempSync(join(tmpdir(), 'owned-runtime-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  homes.add(root);
   const runtime = new HobkinRuntime(root, {}, {});
   runtime.admit = async () => true;
   runtime.finish = async () => {};

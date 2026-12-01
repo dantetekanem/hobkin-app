@@ -1,5 +1,5 @@
-#!/usr/bin/env node
-import './node-runtime.mjs';
+#!/usr/bin/env bun
+import './bun-runtime.mjs';
 import { resolve } from 'node:path';
 import { defaultRoot, initialize, legacySources, loadConfig } from './config.mjs';
 import { loadImportedHistory } from './history.mjs';

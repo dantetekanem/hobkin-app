@@ -24,7 +24,7 @@ const sources = (folder: string, ending: RegExp) =>
 /** The expressions that stand for the home itself (or its data root, the same folder unless the home was migrated). */
 const HOME = /^(?:await\s+)?(?:(?:this\.|value\.|options\.|this\.options\.|admitted\.)?(?:root|home|dataRoot|resolvedRoot)(?:\(\))?|this\.dataRoot\(\)|resolveDataRoot\([^()]*\))$/
 /** What the code joins to `home` where `home` is the user's own folder (`homedir()`), not hobkin's. */
-const THE_USERS_OWN = new Set(['.claude', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
+const THE_USERS_OWN = new Set(['.bun', '.claude', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
 /** A project's folder, as hobkin's work store names it. */
 const PROJECT = /^paths\(root, \w+\)\.directory$/
 

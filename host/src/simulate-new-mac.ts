@@ -11,8 +11,7 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 import { setFirstModels } from './first-models.ts'
 import type { HostOptions } from './host.ts'
 import type { ModelAccess } from './model-access.ts'
-import { installPackage, installPi, pinnedPi, piSetup, piSetupHandlers, type PiRun } from './pi/install.ts'
-import { nodeBin } from './pi/node.ts'
+import { installPackage, bundledPiSetup, pinnedPi, refuseInstall, piSetupHandlers, type PiRun } from './pi/install.ts'
 import { SCRIPTED_SIGN_IN_PAGE, scriptedModelAccess } from './scripted-access.ts'
 import { setupNeedsHandlers } from './setup-needs.ts'
 import { proofToolsHandlers } from './setup-proof.ts'
@@ -22,7 +21,7 @@ import { readHostTiers } from './tiers.ts'
 
 /**
  * A Mac with nothing on it, for walking the first-run setup (025-onboarding) as a new person would, on the scripted
- * host started with `--simulate-new-mac`. It has no Node with npm, no Pi and no packages, Apple's git stand-in without
+ * host started with `--simulate-new-mac`. It includes Bun and Pi but no Pi packages, Apple's git stand-in without
  * the command line tools, no gh, Claude Code, qmd or TLA+ tools, and no model connected. The setup's own readers and
  * installers run on it as they are: only the programs are pretend. Each install and sign-in takes a moment, then the
  * next read finds what it brought. The account step's first models are picked by the setup's own rule from the pretend
@@ -35,9 +34,7 @@ type Program = 'absent' | 'installed' | 'signed-in'
 
 /** What is on the pretend Mac. It starts with nothing. */
 interface Mac {
-  /** hobkin's own Node, with its npm. */
-  node: boolean
-  pi: boolean
+
   packages: Set<string>
   /** Apple's command line tools, which bring git. */
   git: boolean
@@ -54,7 +51,7 @@ const APPLE_GIT = '/usr/bin/git'
 const XCODE_SELECT = '/usr/bin/xcode-select'
 const DEVELOPER = '/Library/Developer/CommandLineTools'
 const CLAUDE_VERSION = '2.1.332'
-const PI_NPM_PACKAGE = '@earendil-works/pi-coding-agent'
+
 const QMD_NPM_PACKAGE = '@tobilu/qmd'
 const NAMES: Record<SignInProgram, string> = { gh: 'gh', claude: 'Claude Code' }
 
@@ -68,14 +65,10 @@ const versionOf = (name: string) => PI_PACKAGES.find((known) => known.name === n
 
 /** Where each program would be, or null while it is not there. hobkin's own Node keeps npm and what npm installs. */
 function finder(mac: Mac, root: string): (name: string) => string | null {
-  const own = (name: string, there: boolean) => (there ? join(nodeBin(root), name) : null)
+  const own = (name: string, there: boolean) => (there ? join(root, 'tools', 'bin', name) : null)
   return (name) => {
     switch (name) {
-      case 'node':
-      case 'npm':
-        return own(name, mac.node)
-      case 'pi':
-        return own(name, mac.pi)
+
       case 'qmd':
         return own(name, mac.qmd)
       case 'agentic-search':
@@ -126,15 +119,9 @@ function install(mac: Mac, file: string, args: readonly string[]): void {
   const program = basename(file)
   const what = rest.at(-1) ?? ''
 
-  if (program === 'npm' && verb === 'install') {
-    if (what.startsWith(`${PI_NPM_PACKAGE}@`)) {
-      mac.pi = true
-      return
-    }
-    if (what.startsWith(`${QMD_NPM_PACKAGE}@`)) {
-      mac.qmd = true
-      return
-    }
+  if (program === 'bun' && verb === 'install' && what.startsWith(`${QMD_NPM_PACKAGE}@`)) {
+    mac.qmd = true
+    return
   }
 
   if (program === 'pi' && verb === 'install') {
@@ -191,8 +178,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
   if (real) throw Error(`${root} is the real hobkin home. A simulated new Mac runs only on a new folder named with --home.`)
 
   const mac: Mac = {
-    node: false,
-    pi: false,
+
     packages: new Set(),
     git: false,
     gh: 'absent',
@@ -216,6 +202,10 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
   }
   // Pi's reads answer at once. Anything else is an install, which takes a moment.
   const run: PiRun = (file, args, _options, done) => {
+    if (file === process.execPath && args[0]?.endsWith('/cli.js')) {
+      file = 'pi'
+      args = args.slice(1)
+    }
     const words = said(mac, file, args)
     if (words !== null) return done(null, words, '')
     slowly(() => install(mac, file, args)).then(
@@ -251,13 +241,9 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
   // Every install here is pretend, so the setup may run each one, as on a live host.
   const pi = piSetupHandlers({
     live: true,
-    read: () => piSetup({ findPi: () => find('pi'), findNpm: () => find('npm'), findNode: () => find('node'), run }),
-    installPi: () => installPi({ findNpm: () => find('npm'), run }),
-    installPackage: (name) => installPackage(name, { findPi: () => find('pi'), run }),
-    installNode: () =>
-      slowly(() => {
-        mac.node = true
-      }),
+    read: () => bundledPiSetup({ run }),
+    installPi: refuseInstall,
+    installPackage: name => installPackage(name, { run }),
   })
 
   const programs: Record<SetupProgram, () => Promise<ProgramInstalled>> = {
@@ -273,7 +259,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
         mac.claude = 'installed'
         return { finished: true }
       }),
-    qmd: () => installQmd({ findNpm: () => find('npm'), run }),
+    qmd: () => installQmd({ run }),
   }
   const signingIn = new Map<SignInProgram, Promise<ProgramSignInEnd>>()
 
@@ -324,7 +310,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
       find,
       exec,
       platform: 'darwin',
-      ownNode: nodeBin(root),
+
       presses: { install: () => true, signIn: () => true },
     }),
     'setup.install-program': ({ name }) => programs[name](),

@@ -13,7 +13,7 @@ import { PI_PACKAGES } from './pi-packages.ts'
 export const PI_NODE = '22.19'
 
 /** Where `programPlaces` in the host looks after the PATH, with `~` for the home. */
-const PLACES = '~/Library/pnpm, ~/.npm-global/bin, /opt/homebrew/bin and /usr/local/bin'
+const PLACES = '~/.bun/bin, ~/Library/pnpm, ~/.npm-global/bin, /opt/homebrew/bin and /usr/local/bin'
 
 function nodeSaid({ canInstall, node }: PiSetup): string {
   const version = node?.version
@@ -31,6 +31,7 @@ const cleaned = (failure: string) =>
     .trim()
 
 export function agentPrompt(pi: PiSetup, failure: string | null): string {
+  if (pi.bunVersion) return [`Hobkin uses Bun ${pi.bunVersion} and bundled Pi ${pi.pinned}. Check the configured launcher or repair the app installation. Do not install Node or a global Pi.`, ...pi.packages.filter(entry => !entry.installed).map(entry => `Missing Pi package: ${entry.name}`), failure ? cleaned(failure) : '', 'Then press Look again in Hobkin.'].filter(Boolean).join('\n')
   const needs = [`- Node ${PI_NODE} or newer, with npm. ${nodeSaid(pi)}`]
   if (!pi.installed || !pi.matches) {
     const found = pi.installed ? `hobkin found Pi ${pi.version ?? 'that does not say its version'}.` : 'hobkin found no `pi` program.'

@@ -179,7 +179,7 @@ test('at takes a date and time in the home\'s time zone as well as a clock time,
   const friday = new Date(2026, 10, 27, 9, 0).getTime();
   const once = make({ ...plain, at: '2026-11-27T09:00' });
   assert.equal(once.nextAt, iso(friday), 'read as the home\'s own clock reads it');
-  assert.match(scheduledText(once, main), /It first fires at Fri, Nov 27, 9:00\sAM, and it ends by/);
+  assert.match(scheduledText(once, main), /It first fires at Fri, Nov 27(?:,| at) 9:00\sAM, and it ends by/);
   assert.equal(scheduleForAgent(once).nextAt, iso(friday));
   assert.equal(scheduleView(once).nextAt, iso(friday), 'the window counts down to it');
   assert.equal(make({ ...plain, every: '1d', at: '2026-11-27T09:00' }).nextAt, iso(friday), 'a repeating one starts then');

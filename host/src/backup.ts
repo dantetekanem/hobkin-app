@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEFAULT_BACKUP_CONFIG, type BackupCadence, type BackupConfig, type BackupEntry, type BackupState, type BackupStray } from '#shared/backup/types.ts'
@@ -29,7 +29,7 @@ import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEF
  * `leftOut` is the one rule for all of it. A restore never moves, deletes or rolls back any of it, and never takes it
  * from an archive.
  */
-const PROCESS_FILES = ['runtime.lock', 'client/host.json']
+const PROCESS_FILES = ['runtime.lock', 'runtime/lock-holder.json', 'client/host.json']
 const NOT_RECORDS: readonly RegExp[] = [
   // Each project's working trees, the clone hobkin makes of it when it has no folder on this Mac (their git data is in
   // it), its review checkouts and its release builds.
@@ -111,7 +111,6 @@ const OWN_IN_RUNTIME: Names = [
   'learning.json', // learning/store.mjs
   'learning-actions.jsonl', // learning/store.mjs
   'lessons.md', // learning/store.mjs
-  'lock-holder.json', // home-lock.mjs
   'memory-index.json', // memory-index.mjs
   'memory-use.jsonl', // memory-use.mjs: recalls and index builds
   'pasted', // paste-image.mjs
@@ -184,7 +183,7 @@ function beingWritten(path: string): boolean {
   return at.name.endsWith('.tmp') && [at.name.slice(0, -4), at.name.replace(/\.[\w-]+\.tmp$/, '')].some((name) => named(at.own, name))
 }
 
-const onPurpose = (path: string) => PROCESS_FILES.includes(path) || NOT_RECORDS.some((rule) => rule.test(path)) || beingWritten(path)
+const onPurpose = (path: string) => PROCESS_FILES.includes(path.replace(/^migration\/[a-f0-9-]{36}\/data\//, '')) || NOT_RECORDS.some((rule) => rule.test(path)) || beingWritten(path)
 
 /**
  * Whether a path inside the home, written with `/`, is at the home's root, in `runtime/` or in a project's folder and is
@@ -444,7 +443,7 @@ export async function backupNow(source: string, directory: string, now: number, 
     }
     const missed = [...((await archiver.create(source, partial, records.filter((path) => !theirs.has(path)))) ?? [])]
     if (stores.length) missed.push(...((await archiver.create(join(copies, basename(source)), partial, stores)) ?? []))
-    renameSync(partial, join(directory, name))
+    fs.renameSync(partial, join(directory, name))
     return { name, at, bytes: statSync(join(directory, name)).size, skipped: [...skipped, ...missed], strays: await measured(source, strays) }
   } catch (error) {
     rmSync(partial, { force: true })
@@ -454,8 +453,11 @@ export async function backupNow(source: string, directory: string, now: number, 
   }
 }
 
+type RestoreGuard = (content: string, replace: () => void) => Promise<void>
+
 export interface RestoreOptions {
   archiver?: Archiver
+  withClosedStore?: RestoreGuard
   /**
    * Runs once the archive is unpacked and checked, just before the data is replaced: the place to take a copy of what is
    * there. It returns the paths that copy could not take, and the restore leaves those where they are.
@@ -477,7 +479,7 @@ export interface RestoreOptions {
  *
  * Needs a restart of hobkin to be seen: a running hobkin still holds the old files open.
  */
-export async function restoreBackup(archive: string, dest: string, { archiver = zipArchiver, beforeReplace }: RestoreOptions = {}): Promise<void> {
+export async function restoreBackup(archive: string, dest: string, { archiver = zipArchiver, beforeReplace, withClosedStore }: RestoreOptions = {}): Promise<void> {
   if (!statSync(archive, { throwIfNoEntry: false })?.isFile()) throw Error('That backup is not there.')
   if (inside(dest, archive)) throw Error(`That backup is inside ${dest}, so restoring it would take the backups away with the records it replaces. Keep the backups outside the hobkin folder.`)
   const staging = `${dest}.restoring`
@@ -496,8 +498,12 @@ export async function restoreBackup(archive: string, dest: string, { archiver = 
     // Nothing a backup leaves out is taken from an archive, wherever it sits in it: an older backup of the whole home held working copies.
     for (const path of homeContents(content).kept) rmSync(join(content, path), { recursive: true, force: true })
     const notTaken = (await beforeReplace?.()) ?? []
-    mkdirSync(dest, { recursive: true, mode: 0o700 })
-    swapRecords(dest, content, aside, restorePlan(dest, content, notTaken))
+    const replace = () => {
+      mkdirSync(dest, { recursive: true, mode: 0o700 })
+      swapRecords(dest, content, aside, restorePlan(dest, content, notTaken))
+    }
+    if (withClosedStore) await withClosedStore(content, replace)
+    else replace()
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }
@@ -539,7 +545,7 @@ function restorePlan(dest: string, content: string, notTaken: readonly string[] 
 const moved = (from: string, to: string): boolean => {
   try {
     mkdirSync(dirname(to), { recursive: true })
-    renameSync(from, to)
+    fs.renameSync(from, to)
     return true
   } catch {
     return false
@@ -564,11 +570,11 @@ function swapRecords(dest: string, content: string, aside: string, { out, into }
   try {
     for (const path of out) {
       mkdirSync(dirname(join(aside, path)), { recursive: true })
-      renameSync(join(dest, path), join(aside, path))
+      fs.renameSync(join(dest, path), join(aside, path))
       setAside.push(path)
     }
     for (const path of into) {
-      renameSync(join(content, path), join(dest, path))
+      fs.renameSync(join(content, path), join(dest, path))
       movedIn.push(path)
     }
   } catch (error) {
@@ -616,10 +622,11 @@ export function writeBackupConfig(directory: string, config: BackupConfig): void
   mkdirSync(directory, { recursive: true })
   const temporary = `${configFile(directory)}.tmp`
   writeFileSync(temporary, JSON.stringify(config, null, 2))
-  renameSync(temporary, configFile(directory))
+  fs.renameSync(temporary, configFile(directory))
 }
 
 export interface BackupsOptions {
+  withClosedStore?: RestoreGuard
   /** The folder to back up: the hobkin home. */
   source: string
   /** Where backups and their settings are kept. Outside `source`. */
@@ -678,6 +685,7 @@ export class Backups {
   private readonly archiver: Archiver
   private readonly timer: (run: () => void, ms: number) => () => void
   private readonly log: (line: string) => void
+  private readonly withClosedStore?: RestoreGuard
   private readonly busy: () => string | null
   private working: BackupState['busy'] = null
   private failure: string | null = null
@@ -686,7 +694,8 @@ export class Backups {
   private cancel: (() => void) | null = null
   private closed = false
 
-  constructor({ source, directory, now = Date.now, archiver = zipArchiver, timer = realTimer, log = () => {}, busy = () => null }: BackupsOptions) {
+  constructor({ source, directory, now = Date.now, archiver = zipArchiver, timer = realTimer, log = () => {}, busy = () => null, withClosedStore }: BackupsOptions) {
+    this.withClosedStore = withClosedStore
     this.source = source
     this.directory = directory
     this.clock = now
@@ -767,6 +776,7 @@ export class Backups {
     await this.exclusive('restore', () =>
       restoreBackup(join(this.directory, name), this.source, {
         archiver: this.archiver,
+        withClosedStore: this.withClosedStore,
         beforeReplace: async () => {
           const made = await backupNow(this.source, this.directory, this.clock(), this.archiver, BEFORE_RESTORE)
           safety = made.name

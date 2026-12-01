@@ -202,12 +202,8 @@ test('the store loads settings saved at version 1 without losing them', async ()
       assert.equal(useSettings.getState().customTheme, true, 'equal ids from different homes do not make cache authoritative')
     } finally { stop() }
 
-    const { registerHooks } = await import('node:module')
-    const hooks = registerHooks({ resolve(specifier, context, next) {
-      if (specifier === '@/lib/host/client.ts') return { url: 'data:text/javascript,export const hostStore = {getState:()=>({home:null,epoch:0,appearance:null}),subscribe:()=>()=>{}};export const runCommand = async () => ({ok:true})', shortCircuit: true }
-      if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}`, import.meta.url).href, context)
-      return next(specifier, context)
-    } })
+    const { mock } = await import('bun:test')
+    mock.module('@/lib/host/client.ts', () => ({ hostStore: { getState: () => ({ home: null, epoch: 0, appearance: null }), subscribe: () => () => {} }, runCommand: async () => ({ ok: true }) }))
     const globals = ['document', 'matchMedia', 'localStorage'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
     const properties = new Map<string, string>()
     const classes = new Set(['dark'])
@@ -262,7 +258,7 @@ test('the store loads settings saved at version 1 without losing them', async ()
     } finally {
       useSettings.subscribe = subscribe
       for (const stop of themeSubscriptions) stop()
-      hooks.deregister()
+      mock.restore()
       for (const [key, descriptor] of globals) {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor)
         else Reflect.deleteProperty(globalThis, key)
