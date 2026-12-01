@@ -49,7 +49,7 @@ test('lists earlier main sessions', async (t) => {
   assert.equal(!outside.ok && outside.error.code, 'invalid-arguments')
 })
 
-test('history mixes main, ended agent and Claude Code conversations and opens their saved words', async (t) => {
+test('History lists main conversations and continues ended Agent and Claude Code threads', async (t) => {
   const { bin } = fakeCommands(t, ['claude'])
   const path = process.env.PATH
   process.env.PATH = `${bin}:${path}`
@@ -73,6 +73,19 @@ test('history mixes main, ended agent and Claude Code conversations and opens th
     assert.equal(opened.messages[0]?.text, row.title)
     assert.ok(opened.messages[1]?.text)
     assert.equal(row.messages, opened.messages.length)
+    const id = row.id.slice('hobkin:'.length)
+    // The scripted Pi runner returns a reply but doesn't create a session file.
+    if (row.source === 'agent') {
+      await assert.rejects(client.run('hobkin.reopen', { id }), /saved session is unavailable/)
+      mkdirSync(join(host.root, 'hobkins'), { recursive: true })
+      writeFileSync(join(host.root, 'hobkins', `${id}.jsonl`), '{"type":"session"}\n')
+    }
+    await client.run('hobkin.reopen', { id })
+    await client.until(view => view.snapshot.hobkins?.some(agent => agent.id === id && agent.turns === 1 && agent.state === 'waiting') === true, 'original agent ready for input')
+    const continued = await client.run<{ run: string }>('hobkin.say', { id, text: 'Continue this thread.' })
+    await client.until(view => view.snapshot.hobkins?.some(agent => agent.id === id && agent.turns === 2 && agent.state === 'waiting') === true, continued.run)
+    const transcript = await client.run<HistoryConversation>('history.open', { id: row.id })
+    assert.deepEqual(transcript.messages.filter(message => message.role === 'user').map(message => message.text), [row.title, 'Continue this thread.'])
   }
 })
 

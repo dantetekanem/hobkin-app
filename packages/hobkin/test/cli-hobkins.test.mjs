@@ -235,11 +235,14 @@ test('a message to a waiting hobkin starts a turn on the same conversation, and 
   answer(first, 'The orders index is missing.');
   await waitingNow(app, id);
 
+  await app.hobkins.end(id);
+  await app.hobkins.reopen(id);
   assert.deepEqual(await app.hobkins.say(id, { text: 'Add it.' }), { started: true, queued: false, run: `hobkin:${id}:2` });
   const second = await turns.nth(1);
   assert.equal(second.request.sessionFile, first.request.sessionFile, 'the same conversation reopens');
   assert.equal(second.request.prompt, 'Add it.');
   assert.notEqual(second.request.id, first.request.id);
+  await app.hobkins.reopen(id); // Selecting a working agent leaves its turn alone.
   const working = (await app.hobkins.read(id)).hobkin;
   assert.deepEqual([working.state, working.turns, working.run, working.waiting, working.last.said], ['working', 2, `hobkin:${id}:2`, null, 'The orders index is missing.']);
 
@@ -432,6 +435,8 @@ test('each engine runs a turn on its own model and thinking', async t => {
   assert.throws(() => buildInvocation({ ...onClaude.request, signal: undefined }), /Pi/, "hobkin's own harness runs only Pi");
   answer(onClaude, 'Two nits.', { sessionId: 'claude-session-1' });
   await waitingNow(app, claude.id);
+  await app.hobkins.end(claude.id);
+  await app.hobkins.reopen(claude.id);
   await app.hobkins.say(claude.id, { text: 'Fix them.' });
   const resumed = await turns.nth(4);
   assert.equal(resumed.request.resume, 'claude-session-1');
@@ -536,6 +541,7 @@ test('ending stops the turn and keeps the conversation, and a forty-ninth is ref
   const kept = [];
   for (let n = 0; n < 48; n++) kept.push(await app.hobkins.start({ text: `Job ${n}.`, cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } }));
   await assert.rejects(app.hobkins.start({ text: 'One more.', cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } }), /already 48 hobkins\. End one first\./);
+  await assert.rejects(app.hobkins.reopen(id), /already 48 hobkins/);
   assert.equal((await app.refresh()).hobkins.length, 48);
   await app.hobkins.end(kept[0].id);
   assert.match((await app.hobkins.start({ text: 'One more.', cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } })).id, /^[0-9a-f]{8}$/);

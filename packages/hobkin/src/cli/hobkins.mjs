@@ -238,6 +238,12 @@ const summaryOf = record => ({
   ...contextField(contextReading(record.context)),
 });
 
+function requireRoom(records) {
+  if (Object.values(records).filter(record => record.state !== 'ended').length >= MOST_HOBKINS) {
+    throw Error(`There are already ${MOST_HOBKINS} hobkins. End one first.`);
+  }
+}
+
 function live(state, id) {
   const record = typeof id === 'string' ? state.hobkins?.[id] : undefined;
   if (!record) throw Error('There is no hobkin with that id.');
@@ -256,6 +262,7 @@ export function hobkinSummaries(state) {
 export class Hobkins {
   // Each hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
+  closing = new Set();
   // The records as this process last wrote them. Nothing else writes them, so the wake can read them without waiting.
   records = {};
   // The messages waiting to be delivered, kept the same way.
@@ -348,7 +355,7 @@ export class Hobkins {
     this.starting();
     const createdAt = this.at();
     const record = await this.change(hobkins => {
-      if (Object.values(hobkins).filter(item => item.state !== 'ended').length >= MOST_HOBKINS) return null;
+      requireRoom(hobkins);
       let id;
       do id = randomBytes(4).toString('hex'); while (hobkins[id]);
       hobkins[id] = {
@@ -365,7 +372,6 @@ export class Hobkins {
       };
       return hobkins[id];
     });
-    if (!record) throw Error(`There are already ${MOST_HOBKINS} hobkins. End one first.`);
     if (asked) this.startTurn(record, asked);
     // The user writes its first message next, so its process starts while they do.
     else this.warm(record);
@@ -624,6 +630,36 @@ export class Hobkins {
    * the conversation file stays. Messages waiting for it go with it.
    */
   async end(id) {
+    if (this.closing.has(id)) throw Error('That hobkin is already closing.');
+    this.closing.add(id);
+    try {
+      return await this.closeRecord(id);
+    } finally {
+      this.closing.delete(id);
+    }
+  }
+
+  /** Open the saved conversation for input without replaying a prompt or disturbing a live turn. */
+  reopen(id) {
+    return this.change(records => {
+      if (this.closing.has(id)) throw Error('This conversation is still closing. Try again in a moment.');
+      const record = records[id];
+      if (!record) throw Error('There is no hobkin with that id.');
+      if (record.state === 'ended') {
+        requireRoom(records);
+        const hasSession = record.engine.kind === 'claude' ? Boolean(record.engineSession) : existsSync(record.sessionFile);
+        if (record.turns && !hasSession) {
+          throw Error('The saved session is unavailable. You can still read this conversation.');
+        }
+        record.state = 'waiting';
+        record.waiting = { since: this.at(), seen: true };
+        delete record.endedAt;
+      }
+      return { ok: true };
+    });
+  }
+
+  async closeRecord(id) {
     const { sessionFile } = live(await this.runtime.state(), id);
     const endedAt = this.at();
     const ended = await this.change((hobkins, state) => {

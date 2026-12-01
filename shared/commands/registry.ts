@@ -872,6 +872,11 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
   },
+  'hobkin.reopen': {
+    description: 'Open a durable conversation from History for further messages. Starts no turn.',
+    runs: 'host',
+    args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
+  },
   'hobkin.end': {
     description: 'End a durable hobkin: its turn in flight stops and it leaves the lists. Its conversation file stays on disk. hobkin ends one only when the user asks it to.',
     runs: 'host',
@@ -1902,6 +1907,7 @@ export interface CommandResults {
   'hobkin.subagent': { message: string }
   'hobkin.say': { started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }
   'hobkin.dequeue': { unsent: TakenBack[] }
+  'hobkin.reopen': { ok: true }
   'hobkin.end': { ok: true }
   'hobkin.rename': HobkinSummary
   'hobkin.seen': { ok: true }

@@ -30,6 +30,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     subagent?(id: string, run: string, target: { action: 'message' | 'interrupt' | 'stop'; lifecycle: string; name: string; text?: string }): Promise<{ message: string }>
     /** What waits for a working hobkin's turn, as the user typed it, taken out of Pi's queue. Absent in a runtime from before. */
     takeBack?(id: string): Promise<{ unsent: TakenBack[] }>
+    reopen?(id: string): Promise<{ ok: true }>
     end(id: string): Promise<{ ok: true }>
     rename(id: string, title: string): Promise<HobkinSummary>
     /** The hobkins named only by their first message, each with the words a better title is made from. */

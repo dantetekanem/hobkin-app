@@ -124,6 +124,10 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchM
       if (!hobkins.subagent) throw new Unavailable('Restart the app to load subagent controls.')
       return hobkins.subagent(id, run, target)
     }),
+    'hobkin.reopen': ({ id }) => ask(hobkins => {
+      if (!hobkins.reopen) throw new Unavailable('Restart the app to continue conversations from History.')
+      return hobkins.reopen(id)
+    }),
     'hobkin.end': ({ id }) => ask((hobkins) => hobkins.end(id)),
     'hobkin.dequeue': ({ id }) => ask((hobkins) => {
       if (!hobkins.takeBack) throw new Unavailable('This hobkin cannot take messages back from a hobkin yet. Restart the app to load it.')

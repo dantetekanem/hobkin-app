@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, type Transition } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { HistoryEntry } from '#shared/commands/registry.ts'
+import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { historyBadge, matchesHistory } from '@/features/chat/history-search.ts'
 import { HistoryView, type HistoryViewProps } from '@/features/chat/HistoryView.tsx'
 import { clockTime, dayLabel } from '@/features/reports/time.ts'
@@ -18,6 +19,12 @@ const BLUR = 'blur(14px)'
 const TINT = 0.72
 /** How often History lists again while it still waits for titles, in milliseconds. */
 const TITLING_EVERY = 3000
+
+const badgeColors = {
+  main: 'bg-ok/15 text-ok-fg',
+  agent: 'bg-code/15 text-code-fg',
+  claude: 'bg-warn/15 text-warn-fg',
+} satisfies Record<HistoryEntry['source'], string>
 
 // One transition drives the blur, the tint and the list, so the veil thickens exactly as the list slides in.
 // Opacity on a parent would not do: a blurred backdrop does not fade with its parent, it pops.
@@ -112,14 +119,14 @@ const SAMPLE: HistoryViewProps['conversation'] = {
 }
 
 /**
- * Main and agent conversations, newest first, read from the host's home each time History opens. Choosing one opens
- * it in place of the list. Its back arrow returns to the list at the same row.
+ * Main conversations open as transcripts. Agent and Claude Code conversations open on their own page for input.
  */
 function Conversations({ onClose }: { onClose: () => void }) {
   const live = useHasHost()
   const sample = useSessions()
   const setVeilActive = useView((view) => view.setVeilActive)
   const home = useHost((state) => state.home), epoch = useHost((state) => state.epoch)
+  const selection = useRef(0)
   const [query, setQuery] = useState('')
   const [listed, setListed] = useState<Listed[] | string | null>(null)
   const [opened, setOpened] = useState<{ home: string | null; epoch: number; row: number; chosen: Listed; conversation: HistoryViewProps['conversation']; error: string | null } | null>(null)
@@ -147,19 +154,41 @@ function Conversations({ onClose }: { onClose: () => void }) {
     load(true)
     return () => {
       gone = true
+      selection.current++
       clearTimeout(timer)
     }
   }, [live, home, epoch])
 
-  const open = (row: number, chosen: Listed) => {
+  const open = async (row: number, chosen: Listed) => {
+    const ticket = ++selection.current
     setOpened({ home, epoch, row, chosen, conversation: live ? null : SAMPLE, error: null })
     if (!live) return
     // A late answer cannot cross the selected row or the host's source generation.
     const source = hostStore.getState()
-    const settle = (change: { conversation: HistoryViewProps['conversation'] } | { error: string }) => {
+    const stillSelected = () => {
       const current = hostStore.getState()
-      if (current.home !== source.home || current.epoch !== source.epoch || current.link !== 'open') return
+      return selection.current === ticket && useView.getState().veil === 'history' && current.home === source.home && current.epoch === source.epoch && current.link === 'open'
+    }
+    const settle = (change: { conversation: HistoryViewProps['conversation'] } | { error: string }) => {
+      if (!stillSelected()) return
       setOpened((now) => (now?.chosen.id === chosen.id ? { ...now, ...change } : now))
+    }
+    const id = hobkinOfAgent(chosen.id)
+    if (id) {
+      try {
+        await runCommand('hobkin.reopen', { id })
+        if (!stillSelected()) return
+        const view = useView.getState()
+        view.closeVeil()
+        view.openAgentCanvas(chosen.id)
+        requestCanvasFocus('[data-agent-input]')
+        return
+      } catch (error) {
+        if (!stillSelected()) return
+        // An unavailable session remains readable from History.
+        const message = reason(error)
+        settle({ error: /no command named "?hobkin\.reopen/i.test(message) ? 'Restart hobkin to continue this conversation from History.' : message })
+      }
     }
     runCommand('history.open', { id: chosen.id }).then(
       (conversation) => settle({ conversation }),
@@ -169,6 +198,7 @@ function Conversations({ onClose }: { onClose: () => void }) {
 
   if (opened && opened.home === home && opened.epoch === epoch) {
     const back = () => {
+      selection.current++
       setVeilActive(opened.row)
       setOpened(null)
     }
@@ -210,7 +240,7 @@ function Conversations({ onClose }: { onClose: () => void }) {
                     {session.when} · {session.messages} messages
                   </span>
                 </span>
-                <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium">{historyBadge[session.source ?? 'main']}</span>
+                <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', badgeColors[session.source ?? 'main'])}>{historyBadge[session.source ?? 'main']}</span>
               </Row>
             ))
           )}
