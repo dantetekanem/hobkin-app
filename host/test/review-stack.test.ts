@@ -105,6 +105,25 @@ test('a merged change and a repository with no folder are refused in plain words
   assert.equal(merged.started.length + nowhere.started.length, 0)
 })
 
+test('new stack requests obey the recorded admission model for every ownership and fact combination', async () => {
+  const matchesAdmission = (merged: boolean, folder: boolean, starts: number) => starts === Number(!merged && folder)
+  for (const facts of [OWN, MINE, OTHER]) {
+    for (const merged of [false, true]) {
+      for (const landed of [false, true]) {
+        for (const folder of [false, true]) {
+          const recorded = merged || landed
+          const { seat, started } = fakeSeat({ ...facts, merged: recorded, folder: folder ? facts.folder : null })
+          const request = async () => stackHandlers(seat)['review.stack']!({ id: 'change:shop:billing' })
+          if (recorded || !folder) await assert.rejects(request)
+          else await request()
+          assert.ok(matchesAdmission(recorded, folder, started.length))
+        }
+      }
+    }
+  }
+  assert.equal(matchesAdmission(true, true, 1), false, 'a start after a recorded merge is incompatible')
+})
+
 test("only the window sends it: hobkin's own client tool neither lists nor runs it", async () => {
   const { seat, started } = fakeSeat()
   const handlers = stackHandlers(seat)
