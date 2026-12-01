@@ -102,6 +102,14 @@ test('a digest says the point first, then one line per item, those for today fir
   assert.equal(digestMessage(held.slice(0, 1), { now: local(20, 11) }).content.split('\n')[0], 'Digest: 1 that can wait.');
 });
 
+test('the saved digest page keeps the next step beyond the chat preview', () => {
+  const content = `Email follow-ups: ${'One long summary. '.repeat(20)}Next: Reply by Friday.`;
+  const line = { id: 'notice:report:a', level: 'P2', heldAt: iso(local(20, 9)), notice: { content } };
+  const message = digestMessage([line], { now: local(20, 11) });
+  assert.equal(message.digest.items[0].content, content);
+  assert.ok(!message.content.includes('Next:'), 'the text-only chat preview keeps its length limit');
+});
+
 for (const mixed of [false, true]) test(`already delivered report IDs leave the ${mixed ? 'mixed' : 'empty'} digest`, async t => {
   const h = fixture(t);
   const app = await h.openApp();

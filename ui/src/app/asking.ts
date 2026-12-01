@@ -38,11 +38,12 @@ export function agentOfQuestion(questionId: string): string | null {
   return questionId.startsWith(AGENT_QUESTION) ? questionId.slice(AGENT_QUESTION.length) : null
 }
 
-type Answered = { id: string; answer: { value: string } | { typed: string } }
+type Answered = { id: string; answer: { value: string } | { typed: string } | { answers: readonly unknown[] } }
 
 /**
  * The agents whose questions were answered between two readings of the sheet's answers, each with the
- * answer in words: the chosen choice's label, or what the user typed.
+ * answer in words: the chosen choice's label, or what the user typed. An agent asks here one plain question, so
+ * answers for questions asked in steps are never an agent's.
  */
 export function answeredAgents(
   before: readonly Answered[],
@@ -52,7 +53,7 @@ export function answeredAgents(
   const seen = new Set(before.map(({ id }) => id))
   return after.flatMap(({ id, answer }) => {
     const agentId = agentOfQuestion(id)
-    if (!agentId || seen.has(id)) return []
+    if (!agentId || seen.has(id) || 'answers' in answer) return []
     const text = 'typed' in answer ? answer.typed : (labelOf(agentId, answer.value) ?? answer.value)
     return [{ agentId, text }]
   })

@@ -80,6 +80,25 @@ test('a link from one page to another is a place on the trail, even to a menu pa
   assert.deepEqual(shown(), ['home', 'reports'])
 })
 
+test('a report reached from a historical digest goes back to that digest, even when Reports was already on the trail', () => {
+  view().openMenuScreen('reports')
+  view().openDigest('notice:digest:yesterday')
+  view().openScreen('reports')
+  view().back()
+  assert.deepEqual(shown(), ['reports', 'digest:notice:digest:yesterday'])
+  view().openDigest('notice:digest:today')
+  view().back()
+  assert.equal(view().digestId, 'notice:digest:yesterday')
+})
+
+test('opening a review from a digest preserves the return even if the review was already on the trail', () => {
+  view().openReviewFor('change:shop:1')
+  view().openDigest('notice:digest:yesterday')
+  view().openReviewFor('change:shop:1')
+  view().closeReview()
+  assert.deepEqual(shown(), ['home', 'review:change:shop:1', 'digest:notice:digest:yesterday'])
+})
+
 test('the trail never holds more than six places, and the oldest leave first', () => {
   view().openMenuScreen('work')
   view().openScreen('yolo')
@@ -139,7 +158,7 @@ test('Escape on a page open only for now goes back one place', () => {
     asking: false,
     outOfMenu: [],
   })
-  for (const screen of ['project', 'world', 'yolo', 'proof', 'review', 'agent'] as const) {
+  for (const screen of ['project', 'world', 'yolo', 'proof', 'review', 'agent', 'digest'] as const) {
     assert.deepEqual(resolveEscape(context(screen), false), { do: 'leave-screen' }, screen)
   }
 

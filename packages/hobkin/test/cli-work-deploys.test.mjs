@@ -7,12 +7,12 @@ import { Readable } from 'node:stream';
 import { carryOutAnswer } from '../src/cli/answer.mjs';
 import { clientNoticesToPost } from '../src/cli/client-notices.mjs';
 import { initialize } from '../src/cli/config.mjs';
-import { openDecisions } from '../src/cli/decisions.mjs';
+import { fileDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { afterMerges } from '../src/cli/work/after-merge.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { mergeItem, publishItem } from '../src/cli/work/controls.mjs';
 import { chooseProject, fileItem, paths, prFile, readItems, updateItem, writeMode } from '../src/cli/work/store.mjs';
-import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
+import { closeMergedPull, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { yoloPass } from '../src/cli/work/yolo-pass.mjs';
 import { prepareProjects, recordReadiness, setYolo } from '../src/cli/work/yolo.mjs';
 import { recordMachines } from '../src/cli/work/machines.mjs';
@@ -120,7 +120,8 @@ test('a merge on a project that deploys keeps its issue open and asks Deploy now
   const asks = deployAsks(h);
 
   assert.equal(asks.length, 1, 'one question a project');
-  assert.equal(asks[0].id, first.id, 'the same question, brought up to date');
+  assert.notEqual(asks[0].id, first.id, 'an old screen cannot approve a longer list');
+  await assert.rejects(carryOutAnswer(h.root, first.id, { value: 'deploy' }), /already answered/);
   assert.equal(asks[0].tldr, 'Deploy now? 3 changes merged on api');
   assert.equal(asks[0].answerTo.check.commit, tip(h));
   assert.deepEqual(asks[0].answerTo.items, [logout.id, exports.id, login.id]);
@@ -157,6 +158,8 @@ test('design hands off a local check only; a later candidate scopes replay to sh
   await choose(stillWaiting, 'deploy');
   await deployed(h, tip(h), reading());
 
+  const cart = finished(h, 'Cart rounding');
+  git(h.checkout, 'switch', '-q', cart.branch);
   mkdirSync(join(h.checkout, 'docs/pre-deploy'), { recursive: true });
   const plan = [
     { unit: 'store', name: 'Checkout', paths: ['apps/store', 'lib/cart'], minutes: 5, steps: ['Pay locally; reload the receipt.'] },
@@ -167,7 +170,9 @@ test('design hands off a local check only; a later candidate scopes replay to sh
   writeFileSync(join(h.checkout, 'lib/cart/tax'), 'new rule');
   git(h.checkout, 'add', '.');
   git(h.checkout, 'commit', '-qm', 'Design check and update shared cart');
-  const cart = await merge('Cart rounding', NOW + MINUTE);
+  git(h.checkout, 'switch', '-q', 'main');
+  await mergeItem(h.root, 'api', cart.id, { now: NOW + MINUTE });
+  await afterMerges(h.root, { now: NOW + MINUTE, gh });
   const [replay] = deployAsks(h);
   assert.match(replay.question, /Include: store: Checkout/);
   assert.match(replay.question, /Exclude: support: Tickets/);
@@ -187,12 +192,16 @@ test('a stale selection starts nothing; a saved recipe without a live baseline n
   const pass = () => afterMerges(h.root, { gh: fakeGh().gh });
   await pass();
   const [before] = deployAsks(h);
+  const recipe = finished(h, 'Add check');
+  git(h.checkout, 'switch', '-q', recipe.branch);
   mkdirSync(join(h.checkout, 'docs/pre-deploy'), { recursive: true });
   writeFileSync(join(h.checkout, 'docs/pre-deploy/api.json'), JSON.stringify({ setup: 'Use a disposable local account.', journeys: [
     { unit: 'api', name: 'Login', paths: ['login'], minutes: 2, steps: ['Sign in and reload.'] },
   ] }));
   git(h.checkout, 'add', '.');
   git(h.checkout, 'commit', '-qm', 'Add check to candidate');
+  git(h.checkout, 'switch', '-q', 'main');
+  await mergeItem(h.root, 'api', recipe.id);
   const stale = await carryOutAnswer(h.root, before.id, { value: 'design-check', deliverMain: () => assert.fail('stale handoff') });
   assert.match(stale.message, /No check started/);
   await pass();
@@ -203,6 +212,106 @@ test('a stale selection starts nothing; a saved recipe without a live baseline n
   await pass();
   assert.deepEqual(deployAsks(h), []);
   assert.equal(read(h, login).deploy.state, 'waiting');
+});
+
+test('a hosted landing stays pinned from the card through approval and handoff while both local refs lag and main later advances', async t => {
+  const h = workspace(t);
+  withOrigin(h.base, h.checkout);
+  deploysBy(h, { ready: true, how: PATH });
+  const base = tip(h);
+  const one = finished(h, 'One');
+  const two = finished(h, 'Two');
+  await mergeItem(h.root, 'api', one.id, { now: NOW });
+  git(h.checkout, 'merge', '--no-ff', '-qm', 'Merge PR', two.branch);
+  const merged = tip(h);
+  git(h.checkout, 'reset', '--hard', base);
+  closeMergedPull(h.root, 'api', read(h, two), { state: 'MERGED', mergeCommit: { oid: merged } }, NOW + 1);
+  assert.equal(git(h.checkout, 'rev-parse', 'origin/main'), base);
+  const pass = handOff => afterMerges(h.root, { gh: fakeGh().gh, handOff });
+  await pass();
+  const [card] = deployAsks(h);
+  assert.ok(card.question.includes(merged));
+  assert.equal(card.answerTo.check.commit, merged);
+  git(h.checkout, 'reset', '--hard', merged);
+  git(h.checkout, 'commit', '--allow-empty', '-qm', 'Not on the card');
+  await carryOutAnswer(h.root, card.id, { value: 'deploy' });
+  assert.deepEqual([one, two].map(item => read(h, item).deploy.commit), [merged, merged]);
+  const jobs = [];
+  await pass(job => jobs.push(job));
+  assert.deepEqual(jobs.map(job => [job.commit, job.items.map(row => row.item)]), [[merged, [two.id, one.id]]]);
+});
+
+test('a legacy card cannot approve its stale revision; unverifiable or unlisted history retires the replacement', async t => {
+  const h = workspace(t);
+  deploysBy(h, { ready: true, how: PATH });
+  const one = finished(h, 'One');
+  const base = tip(h);
+  await mergeItem(h.root, 'api', one.id, { now: NOW });
+  const pass = () => afterMerges(h.root, { gh: fakeGh().gh, handOff: () => assert.fail('unexpected deployment') });
+  await pass();
+  const [card] = deployAsks(h);
+  const legacy = { ...card.answerTo, check: { ...card.answerTo.check, commit: base } };
+  delete legacy.commit;
+  const { key, question, choices, from } = card;
+  fileDecision(h.root, { key, question, choices, from, answerTo: legacy });
+  await assert.rejects(carryOutAnswer(h.root, card.id, { value: 'deploy' }), /nothing was handed on/i);
+  await pass();
+  const [replacement] = deployAsks(h);
+  assert.notEqual(replacement.id, card.id);
+  fileDecision(h.root, { key, question, choices, from, answerTo: { ...replacement.answerTo, items: [] } });
+  await assert.rejects(carryOutAnswer(h.root, replacement.id, { value: 'deploy' }), /nothing was handed on/i);
+  git(h.checkout, 'commit', '--allow-empty', '-qm', 'Unlisted change');
+  const two = finished(h, 'Two');
+  await mergeItem(h.root, 'api', two.id, { now: NOW + 1 });
+  await pass();
+  assert.deepEqual(deployAsks(h), []);
+  await assert.rejects(runWorkCommand(h.root, ['deploy', 'api']), /nothing was handed on/i);
+  updateItem(h.root, 'api', two.id, { landed: { sha: '0'.repeat(40) } });
+  await pass();
+  assert.deepEqual(deployAsks(h), []);
+  assert.deepEqual([one, two].map(item => read(h, item).deploy.state), ['waiting', 'waiting']);
+});
+
+test('a recorded branch head merged as a side parent is not itself a default-branch revision', async t => {
+  const h = workspace(t);
+  deploysBy(h, { ready: true, how: PATH });
+  const item = finished(h, 'Local change');
+  const side = git(h.checkout, 'rev-parse', item.branch);
+  git(h.checkout, 'commit', '--allow-empty', '-qm', 'Independent main change');
+  git(h.checkout, 'merge', '--no-ff', '-qm', 'Actual merge', item.branch);
+  updateItem(h.root, 'api', item.id, { state: 'merged', landed: { sha: side }, afterMerge: 'due' });
+  await afterMerges(h.root, { gh: fakeGh().gh });
+  assert.deepEqual(deployAsks(h), []);
+});
+
+test('divergent main and origin/main do not authorize a deployment', async t => {
+  const h = workspace(t);
+  withOrigin(h.base, h.checkout);
+  deploysBy(h, { ready: true, how: PATH });
+  const one = finished(h, 'One');
+  const other = finished(h, 'Other');
+  await mergeItem(h.root, 'api', one.id, { now: NOW });
+  git(h.checkout, 'update-ref', 'refs/remotes/origin/main', git(h.checkout, 'rev-parse', other.branch));
+  await afterMerges(h.root, { gh: fakeGh().gh });
+  assert.equal(deployAsks(h).length, 0);
+});
+
+test('an unhanded legacy approval is not delivered and needs a new decision', async t => {
+  const h = workspace(t);
+  deploysBy(h, { ready: true, how: PATH });
+  const item = finished(h, 'One');
+  await mergeItem(h.root, 'api', item.id, { now: NOW });
+  updateItem(h.root, 'api', item.id, { deploy: { state: 'deploying', by: 'yes', commit: tip(h), handedAt: null } });
+  const pass = () => afterMerges(h.root, { gh: fakeGh().gh, handOff: () => assert.fail('legacy handoff') });
+  await pass();
+  assert.equal(read(h, item).deploy.state, 'waiting');
+  await pass();
+  const [fresh] = deployAsks(h);
+  assert.equal(fresh.answerTo.commit, tip(h));
+  updateItem(h.root, 'api', item.id, { landed: { sha: '0'.repeat(40) } });
+  await assert.rejects(carryOutAnswer(h.root, fresh.id, { value: 'deploy' }), /nothing was handed on/i);
+  await pass();
+  assert.deepEqual(deployAsks(h), []);
 });
 
 test('a project that does not deploy, or whose deploy path is not known, closes its issues at merge and asks nothing', async t => {

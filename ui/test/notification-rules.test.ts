@@ -30,6 +30,13 @@ const reviewNotice = (id: string, at: number, review = 'change:storefront:3fa9c1
 
 const sources = (patch: Partial<NeedSources> = {}): NeedSources => ({ question: null, items: [], hobkins: [], messages: [], now: NOW, ...patch })
 
+test('questions asked in a row are one need, which says how many more come after the first', () => {
+  const step = { question: 'Ship the fix today?', choices: [{ value: 'y', label: 'Yes' }, { value: 'n', label: 'No' }], other: true }
+  const [need] = needsOf(sources({ question: question({ from: 'Fix the flaky cache test', steps: [step, { ...step, question: 'Tag it?' }, { ...step, question: 'Tell the team?' }] }) }))
+  assert.deepEqual({ title: need!.title, body: need!.body }, { title: 'Fix the flaky cache test asks', body: 'Ship the fix today? And 2 more questions.' })
+  assert.equal(needsOf(sources({ question: question({ steps: [step] }) }))[0]!.body, 'Ship the fix today?', 'one question says only itself')
+})
+
 test('a question, a new action item, a durable hobkin waiting unseen and a fresh review ready each need the user once', () => {
   const needs = needsOf(sources({
     question: question(),

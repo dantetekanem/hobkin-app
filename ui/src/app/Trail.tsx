@@ -36,6 +36,7 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
   const trail = useView((view) => view.trail)
   const openAgent = useView((view) => view.openAgent)
   const openReview = useView((view) => view.openReview)
+  const digestId = useView((view) => view.digestId)
   const openProof = useView((view) => view.openProof)
   const project = useView((view) => view.project)
   const settingsReturn = useView((view) => view.settingsReturn)
@@ -44,8 +45,8 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
   const canvasReturn = useView((view) => view.canvasReturn)
   const outOfMenu = useSettings((settings) => settings.screensOutOfMenu)
   const shown = useMemo(
-    () => shownTrail({ screen, trail, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn }),
-    [screen, trail, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn],
+    () => shownTrail({ screen, trail, digestId, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn }),
+    [screen, trail, digestId, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn],
   )
   // The canvas names itself in the menu, and its drawing starts right under it.
   if (screen === 'canvas' && !pill) return null

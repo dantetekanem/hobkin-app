@@ -117,6 +117,43 @@ test('an answer on the sheet goes back to hobkin, by its choice or in the words 
   stop()
 })
 
+test('questions asked in a row rise as one, each with its header, choices and their descriptions, and their answers go back together', async () => {
+  const { host, sent, stop } = connected()
+  const database = {
+    question: 'Which database should the cache use?',
+    header: 'Database',
+    choices: [{ value: '1', label: 'Postgres', description: 'Already running here' }, { value: '2', label: 'Redis' }],
+    other: true,
+  }
+  const checks = {
+    question: `Which checks should run before a merge? ${'The slow ones hold the queue. '.repeat(6)}`.trim(),
+    tldr: 'Checks before a merge',
+    header: 'Checks',
+    choices: [{ value: '1', label: 'Tests' }, { value: '2', label: 'Lint' }],
+    multiple: true,
+    other: true,
+  }
+
+  host.setState({ question: { ...asked('q1'), from: 'Fix the flaky cache test', recommended: undefined, why: undefined, steps: [database, checks] } })
+
+  const [raised] = useQuestions.getState().queue.waiting
+  assert.deepEqual(raised!.steps, [database, { ...checks, question: 'Checks before a merge', tldr: checks.question }], 'a long question is headed by its short form, as a plain one is')
+
+  const answers = [{ value: '2' }, { values: ['1'], typed: 'the smoke test' }]
+  useQuestions.getState().answer('q1', { answers })
+  await tick()
+
+  assert.deepEqual(sent, [['answer', 'q1', { answers }]])
+  stop()
+})
+
+test('a question that takes only its choices says so, so the sheet offers no field for words it would refuse', () => {
+  const { host, stop } = connected()
+  host.setState({ question: { ...asked('q1'), other: false } })
+  assert.equal(useQuestions.getState().queue.waiting[0]!.other, false)
+  stop()
+})
+
 test("later, or the sheet's own wait running out, puts it off with hobkin, which keeps it in Action Items", async () => {
   const { host, sent, stop } = connected()
   host.setState({ question: asked('q1') })

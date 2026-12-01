@@ -99,9 +99,12 @@ export interface OpenQuestion {
   typed: boolean
 }
 
-/** Main hobkin's own question, as the story asks it. A routine's or another session's is left to the question sheet. */
+/**
+ * Main hobkin's own question, as the story asks it. A routine's or another session's is left to the question sheet, and so
+ * are questions asked in a row, which the story's one bubble of choices cannot answer together.
+ */
 export function followUpOf(question: PendingQuestion | null): OpenQuestion | null {
-  if (!question || question.from !== 'hobkin') return null
+  if (!question || question.from !== 'hobkin' || question.steps?.length) return null
   return {
     id: question.id,
     words: question.question.trim(),

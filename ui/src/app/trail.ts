@@ -40,6 +40,7 @@ export interface Where {
   openAgent: string | null
   openReview: string | null
   openProof: string | null
+  digestId?: string | null
   /** The project its page shows, by slug. */
   project: string | null
   settingsReturn: ScreenId | null
@@ -54,9 +55,10 @@ export interface TrailView extends Where {
 }
 
 /** The field that says what each page is about. */
-const ABOUT: Partial<Record<ScreenId, 'openAgent' | 'openReview' | 'openProof' | 'project'>> = {
+const ABOUT: Partial<Record<ScreenId, 'openAgent' | 'openReview' | 'openProof' | 'project' | 'digestId'>> = {
   agent: 'openAgent',
   review: 'openReview',
+  digest: 'digestId',
   proof: 'openProof',
   project: 'project',
 }
@@ -103,6 +105,7 @@ export function whereOf(stop: Stop, now: Where): Where {
   }
   return {
     screen: stop.screen,
+    ...(stop.screen === 'digest' ? { digestId: about } : {}),
     openAgent: open('agent', now.openAgent),
     openReview: open('review', now.openReview),
     openProof: stop.screen === 'proof' ? about : now.openProof,

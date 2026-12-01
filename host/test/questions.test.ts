@@ -61,6 +61,42 @@ test('trusted request identity stays with its open ask; independent asks stay di
   assert.equal(await second, 'wait')
 })
 
+test('questions asked in a row go up as one, and take an answer for each, every one a step takes, or none', { timeout: 1000 }, async (t) => {
+  const questions = new Questions({ onChange: () => {}, canShow: () => true, typing: () => false })
+  t.after(() => questions.close())
+  const steps = [
+    { question: 'Which database should the cache use?', header: ' Database ', choices: [{ value: '1', label: 'Postgres', description: 'Already running here' }, { value: '2', label: 'Redis', description: '' }] },
+    { question: 'Which checks should run before a merge?', header: 'Checks', choices: [{ value: '1', label: 'Tests' }, { value: '2', label: 'Lint' }], multiple: true, other: true },
+  ]
+  const asked = questions.ask({ question: steps[0]!.question, choices: steps[0]!.choices, other: true, from: 'Fix the flaky cache test', steps })
+  const shown = questions.current()!
+
+  assert.deepEqual(shown.steps, [
+    { question: 'Which database should the cache use?', header: 'Database', choices: [{ value: '1', label: 'Postgres', description: 'Already running here' }, { value: '2', label: 'Redis' }], other: false },
+    { question: 'Which checks should run before a merge?', header: 'Checks', choices: [{ value: '1', label: 'Tests' }, { value: '2', label: 'Lint' }], multiple: true, other: true },
+  ])
+  for (const refused of [
+    { value: '1' },
+    { answers: [{ value: '1' }] },
+    { answers: [{ typed: 'SQLite' }, { values: ['1'] }] },
+    { answers: [{ values: ['1'] }, { values: ['1'] }] },
+    { answers: [{ value: '1' }, { values: ['3'] }] },
+    { answers: [{ value: '1', typed: 'Postgres' }, { values: ['1'] }] },
+  ]) {
+    assert.throws(() => questions.answer(shown.id, refused), Error, JSON.stringify(refused))
+  }
+  assert.equal(questions.current()?.id, shown.id, 'a refused answer leaves the questions up')
+
+  questions.answer(shown.id, { answers: [{ value: '2' }, { values: ['1', '2'], typed: ' and the smoke test ' }] })
+  assert.deepEqual(await asked, [{ value: '2' }, { values: ['1', '2'], typed: 'and the smoke test' }])
+
+  // A plain question takes one answer, never one for each step.
+  const plain = questions.ask({ question: QUESTION, choices: CHOICES })
+  assert.throws(() => questions.answer(questions.current()!.id, { answers: [{ value: 'wait' }] }), /one answer/)
+  questions.answer(questions.current()!.id, { value: 'wait' })
+  assert.equal(await plain, 'wait')
+})
+
 test('a host that closes takes its question away as no answer, and does not put it off', async () => {
   const questions = new Questions({ onChange: () => {}, canShow: () => true, typing: () => false })
   const asked = questions.ask({ question: QUESTION, choices: CHOICES })

@@ -71,13 +71,16 @@ const timeOf = (at: ChatMessage['at']): number | null => {
   return Number.isFinite(ms) ? ms : null
 }
 
+/** Questions asked in a row are one need: the first one's heading, and how many more come after it. */
 function questionNeed(question: PendingQuestion): Need {
   const asker = question.from.trim()
+  const heading = headingOf(question.question, question.tldr).question
+  const more = (question.steps?.length ?? 1) - 1
   return {
     id: question.id,
     kind: 'question',
     title: line(!asker || asker === 'hobkin' ? 'hobkin asks' : `${asker} asks`, LONGEST_TITLE),
-    body: line(headingOf(question.question, question.tldr).question),
+    body: line(more > 0 ? `${heading} And ${more} more ${more === 1 ? 'question' : 'questions'}.` : heading),
     opens: { to: 'question' },
     reach: 'chime',
   }

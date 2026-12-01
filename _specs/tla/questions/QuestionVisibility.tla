@@ -13,7 +13,7 @@ Visible(q, c) == IF c \/ q = <<>> THEN "none" ELSE Head(q)
 Init == /\ waiting = <<>> /\ covered = FALSE /\ shown = "none"
         /\ prompt = FALSE /\ typing = FALSE /\ opened = "none" /\ peek = FALSE
 
-\* code: ui/src/features/questions/queue.ts:98, ui/src/features/questions/queue.ts:90
+\* code: ui/src/features/questions/queue.ts:126, ui/src/features/questions/queue.ts:118
 \* words: Observe visibility and whether an existing prompt or typing keeps its keyboard.
 Observe == /\ waiting' \in Queues
            /\ covered' \in BOOLEAN

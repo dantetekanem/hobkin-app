@@ -31,6 +31,7 @@ export interface Spot {
   canvasReturn: Place | null
   /** The proof run on its page. */
   openProof: string | null
+  digestId?: string | null
   report: string | null
   routine: string | null
   action: string | null
@@ -133,13 +134,14 @@ export function readSpot(text: string | null): (Spot & { home: string | null }) 
     openReview: idOr(raw.openReview), project: idOr(raw.project), trail: trail.slice(-(MOST_PLACES - 1)),
     mindReturn: placeOr(raw.mindReturn), canvasReturn: placeOr(raw.canvasReturn), report: idOr(raw.report),
     openProof: idOr(raw.openProof),
+    digestId: idOr(raw.digestId),
     routine: idOr(raw.routine), action: idOr(raw.action), pages: pagesOf(raw), home: idOr(raw.home),
   }
 }
 
 /** What a move changes: the screen, and what is open on it. Its ways back change with it. */
 export function moveKey(spot: Spot): string {
-  const open: Partial<Record<ScreenId, string | null>> = { agent: spot.openAgent, review: spot.openReview, reports: spot.report, routines: spot.routine, actions: spot.action, proof: spot.openProof, project: spot.project }
+  const open: Partial<Record<ScreenId, string | null>> = { digest: spot.digestId ?? null, agent: spot.openAgent, review: spot.openReview, reports: spot.report, routines: spot.routine, actions: spot.action, proof: spot.openProof, project: spot.project }
   return `${spot.screen}:${open[spot.screen] ?? ''}`
 }
 
@@ -190,8 +192,8 @@ export function useScreenState<State extends object>(screen: string, initial: St
 }
 
 function spotNow(): Spot {
-  const { screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof } = useView.getState()
-  return { screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, report: useReports.getState().openId, routine: useRoutines.getState().openId, ...remembered.getState() }
+  const { screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, digestId } = useView.getState()
+  return { screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, digestId, report: useReports.getState().openId, routine: useRoutines.getState().openId, ...remembered.getState() }
 }
 
 /**
@@ -199,8 +201,8 @@ function spotNow(): Spot {
  * closed meanwhile is left for the place under it by the canvas itself (`placeMove`), once the host has said so.
  */
 function show(spot: Spot, screenMotion?: ScreenMotion): void {
-  const { screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, action, pages } = spot
-  useView.setState({ screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, previewReturn: null, previewFrom: null, ...(screenMotion ? { screenMotion } : {}) })
+  const { screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, digestId, action, pages } = spot
+  useView.setState({ screen, settingsReturn, screenReturn, openAgent, openReview, project, trail, mindReturn, canvasReturn, openProof, digestId: digestId ?? null, previewReturn: null, previewFrom: null, ...(screenMotion ? { screenMotion } : {}) })
   remembered.setState({ action, pages })
 }
 

@@ -2,7 +2,7 @@
  * The questions hobkin is waiting on, and the rules for answering them or putting them off.
  * Pure, so the rules can be tested without a window. See _specs/022-questions.
  */
-import type { CardFacts } from '../../../../shared/protocol/question.ts'
+import { stepReplyProblem, type CardFacts, type QuestionStep, type StepReply } from '../../../../shared/protocol/question.ts'
 
 /** How long a question stays on screen with the user idle before it moves to Action Items. hobkin's own wait. */
 export const WAIT_MS = 30_000
@@ -10,6 +10,8 @@ export const WAIT_MS = 30_000
 export interface Choice {
   value: string
   label: string
+  /** A line more under the label, when the asker gave one. */
+  description?: string
 }
 
 /** hobkin's pick comes first (075's card), so 1 answers with it. The others keep their order. */
@@ -30,9 +32,17 @@ export interface Question extends CardFacts {
   /** The value of the choice hobkin recommends, and why. */
   recommended?: string
   why?: string
+  /** False when it takes only its choices, so the sheet offers no field for the user's own words. */
+  other?: boolean
+  /** The questions it asks in a row, this one first, answered together (`steps.ts`). Left out for a plain question. */
+  steps?: QuestionStep[]
 }
 
-export type Answer = { value: string } | { typed: string }
+/** A plain question's answer: one of its choices, or the user's own words. */
+export type PlainAnswer = { value: string } | { typed: string }
+
+/** A plain question's answer, or each answer of a question asked in steps. */
+export type Answer = PlainAnswer | { answers: StepReply[] }
 
 export interface QuestionQueue {
   /** Shown one at a time, oldest first. */
@@ -61,11 +71,29 @@ function leave(queue: QuestionQueue, id: string): QuestionQueue {
   return { ...queue, waiting: queue.waiting.filter((item) => item.id !== id), idleMs: first ? 0 : queue.idleMs }
 }
 
-/** Answers a waiting question. An unknown choice or an empty typed answer changes nothing. */
+/** Whether each step of a question asked in steps has an answer it takes, and only those. */
+function answersEach(steps: readonly QuestionStep[] | undefined, answers: readonly StepReply[]): boolean {
+  if (!steps?.length || answers.length !== steps.length) return false
+
+  return steps.every((step, index) => {
+    const reply = answers[index]
+    return reply !== undefined && stepReplyProblem(step, reply) === null
+  })
+}
+
+/**
+ * Answers a waiting question. An unknown choice or an empty typed answer changes nothing, and so does a question asked
+ * in steps without an answer it takes for each step, or a plain one given answers for steps.
+ */
 export function answer(queue: QuestionQueue, id: string, given: Answer): QuestionQueue {
   const question = queue.waiting.find((item) => item.id === id)
   if (!question) return queue
 
+  if ('answers' in given) {
+    if (!answersEach(question.steps, given.answers)) return queue
+    return { ...leave(queue, id), answered: [...queue.answered, { id, answer: given }] }
+  }
+  if (question.steps?.length) return queue
   if ('typed' in given) {
     const typed = given.typed.trim()
     if (!typed) return queue

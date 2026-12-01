@@ -97,6 +97,8 @@ interface ViewState {
   conversationWidth: number
   /** Id of the review open on the canvas, if any. */
   openReview: string | null
+  digestId: string | null
+  openDigest: (noticeId: string) => void
   /**
    * The trail (053): the places before this one, oldest first, each with what its page kept of itself. Opening a page
    * from a page puts the place left here, a way back takes it off, and the menu starts a new one. At most five, so with
@@ -217,7 +219,9 @@ function moved(view: ViewState, next: Partial<ViewState>, how: How): Partial<Vie
     arrive(to.screen)
     return { ...next, trail: [] }
   }
-  const at = how === 'push' ? -1 : view.trail.findIndex((stop) => samePlace(stop, to))
+  // Opening an item from a digest keeps that digest one step back, even when the destination is already on the trail.
+  const fromDigest = how === 'go' && view.screen === 'digest' && to.screen !== 'digest'
+  const at = how === 'push' || fromDigest ? -1 : view.trail.findIndex((stop) => samePlace(stop, to))
   if (at >= 0) {
     const keep = how === 'back' ? view.trail[at]!.keep : undefined
     arrive(to.screen, keep)
@@ -290,7 +294,7 @@ export function launchView({ screen, settingsReturn, canvasReturn, conversationW
   // A review is not reopened either, so a review that cannot be drawn can never keep the app from starting.
   return {
     // An integration's screen saved before its folder went is not one this window has.
-    screen: under === 'review' || under === 'canvas' || under === 'proof' || under === 'project' || screenIndex(under) < 0 ? 'work' : under,
+    screen: under === 'digest' || under === 'review' || under === 'canvas' || under === 'proof' || under === 'project' || screenIndex(under) < 0 ? 'work' : under,
     conversationWidth,
     openReview: null,
     openAgent: place.openAgent,
@@ -313,6 +317,7 @@ export const useView = create<ViewState>()(
       spotlight: false,
       conversationWidth: CONVERSATION_WIDTH.initial,
       openReview: null,
+      digestId: null,
       trail: [],
       project: null,
       openAgent: null,
@@ -336,6 +341,11 @@ export const useView = create<ViewState>()(
         const current = get()
         if (screen === current.screen && current.trail.length === 0) return
         set(moved(current, screen === current.screen ? {} : screenStep(current, screen), 'fresh'))
+      },
+      openDigest: (digestId) => {
+        const view = get()
+        set(moved(view, { ...screenStep(view, 'digest'), digestId }, 'go'))
+        requestCanvasFocus()
       },
       openProject: (project) => {
         const view = get()

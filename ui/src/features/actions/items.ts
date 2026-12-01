@@ -273,6 +273,8 @@ export type AnswerCommand =
  * so the mapping is tested without a window; the screen runs the command it returns.
  */
 export function answerCommand(answers: NonNullable<WaitingRow['answers']>, given: Answer): AnswerCommand {
+  // An item is one question. Answers for questions asked in steps never come from one.
+  if ('answers' in given) return { refused: 'An item takes one answer.' }
   // The user's own words are a decision's alone; every other kind takes one of its choices.
   if ('typed' in given) {
     if (answers.by === 'decision') return { name: 'decision.answer', args: { id: answers.id, typed: given.typed } }

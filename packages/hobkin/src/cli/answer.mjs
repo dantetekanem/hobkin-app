@@ -23,11 +23,12 @@ function chosen(decision, value) {
 }
 
 /** What hobkin's own questions do with a choice. Each says what came of it, or nothing. */
-function carryOutChoice(root, { answerTo }, value, now) {
+function carryOutChoice(root, decision, value, now) {
+  const { answerTo } = decision;
   if (answerTo?.kind === 'reminder' && value === 'tomorrow') return remindTomorrow(root, answerTo.id, now);
   if (answerTo?.kind === 'merge') return answerOffer(root, answerTo, value, now);
   if (answerTo?.kind === 'pair') return answerPair(root, value, answerTo.rows, now);
-  if (answerTo?.kind === 'deploy') return answerDeploy(root, value, answerTo, now);
+  if (answerTo?.kind === 'deploy') return answerDeploy(root, value, decision, now);
   if (answerTo?.kind === 'risk-check') {
     const { slug } = answerTo;
     const project = findProject(root, slug);

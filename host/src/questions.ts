@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { QuestionAnswer, QuestionRequest } from 'hobkin/src/cli/application.mjs'
 import type { Decision } from 'hobkin/src/cli/decisions.mjs'
-import { cardFacts, type CardFacts, type PendingQuestion } from '#shared/protocol/question.ts'
+import {
+  cardFacts,
+  stepReplyProblem,
+  type CardFacts,
+  type GivenReply,
+  type PendingQuestion,
+  type QuestionStep,
+  type StepChoice,
+  type StepReply,
+} from '#shared/protocol/question.ts'
 import { Unavailable } from './commands.ts'
 
 /** What hobkin knows about a filed question beyond its words. */
@@ -47,6 +56,48 @@ interface Open {
 }
 
 const GONE = 'That question is no longer open.'
+const EACH = 'Answer each of these questions, in their order.'
+
+type AskedStep = NonNullable<QuestionRequest['steps']>[number]
+
+/** A choice as the sheet shows it, without a blank description. */
+function shownChoice({ value, label, description }: StepChoice): StepChoice {
+  const more = description?.trim()
+  return more ? { value, label, description: more } : { value, label }
+}
+
+/** A step as the sheet shows it: what it says, without a blank header or summary, and whether it takes the user's own words. */
+function shownStep({ question, header, tldr, choices, multiple, other }: AskedStep): QuestionStep {
+  const name = header?.trim()
+  const summary = tldr?.trim()
+  return {
+    question,
+    ...(name ? { header: name } : {}),
+    ...(summary ? { tldr: summary } : {}),
+    choices: choices.map(shownChoice),
+    ...(multiple ? { multiple: true } : {}),
+    other: other === true,
+  }
+}
+
+/** An answer its step takes, as it goes back: the fields of its one kind, the user's own words without their spaces. */
+function tidyReply({ value, values, typed }: GivenReply): StepReply {
+  const own = typed?.trim() ?? ''
+  if (values) return own ? { values: [...values], typed: own } : { values: [...values] }
+  return value === undefined ? { typed: own } : { value }
+}
+
+/** One answer for each step, in their order, each one its step takes; otherwise it says why not. */
+function stepAnswers(steps: readonly QuestionStep[], answers: readonly GivenReply[] | undefined): StepReply[] {
+  if (!answers || answers.length !== steps.length) throw Error(EACH)
+
+  return steps.map((step, index) => {
+    const given = answers[index] ?? {}
+    const problem = stepReplyProblem(step, given)
+    if (problem) throw Error(problem)
+    return tidyReply(given)
+  })
+}
 
 /**
  * hobkin's `askQuestion`, answered through the UI. One question at a time, a question someone waits on takes the
@@ -89,6 +140,7 @@ export class Questions {
           expiresAt: waitMs === null ? null : askedAt + waitMs,
           // One that names its sender is an agent's own question, so a decision filed with the same words does not speak for it.
           ...(request.from ? {} : this.options.describe?.(request)),
+          ...(request.steps?.length ? { steps: request.steps.map(shownStep) } : {}),
         },
         whenQuiet: request.whenQuiet === true,
         finish: (answer) => {
@@ -113,9 +165,19 @@ export class Questions {
     return this.open
   }
 
-  /** The user's answer: one of the choices, or their own words where the question takes them. */
-  answer(id: string, reply: Partial<{ value: string; typed: string }>): void {
+  /**
+   * The user's answer: one of the choices, or their own words where the question takes them. Questions asked in a row
+   * take `answers`, one for each, in their order, and resolve to them together.
+   */
+  answer(id: string, reply: Partial<{ value: string; typed: string; answers: readonly GivenReply[] }>): void {
     const open = this.opened(id)
+    const { steps } = open.question
+    if (steps) {
+      if (reply.value !== undefined || reply.typed !== undefined) throw Error(EACH)
+      open.finish(stepAnswers(steps, reply.answers))
+      return
+    }
+    if (reply.answers !== undefined) throw Error('This question takes one answer, not one for each step.')
     const typed = reply.typed?.trim()
     if (Boolean(reply.value) === Boolean(typed)) throw Error('Answer with one of the choices or with your own words, not both.')
     if (typed) {

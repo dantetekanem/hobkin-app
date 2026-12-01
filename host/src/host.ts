@@ -673,8 +673,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       hobkin().moods.react({ event: 'woken' })
       return done
     },
-    'question.answer': ({ id, value, typed }) => {
-      questions.answer(id, { value, typed })
+    'question.answer': ({ id, value, typed, answers }) => {
+      questions.answer(id, { value, typed, answers })
       return done
     },
     'question.defer': ({ id }) => {
