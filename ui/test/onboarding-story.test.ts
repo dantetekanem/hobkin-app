@@ -361,6 +361,8 @@ test("only main hobkin's own question is asked in the story, and a choice withou
 
   assert.deepEqual(followUpOf(unlabeled), { id: 'ask-1', words: 'Which one?', choices: [{ value: 'a', label: 'a' }, { value: 'b', label: 'Bee' }], typed: false })
   assert.equal(followUpOf(pending({ from: 'Routine inbox-sweep' })), null, "a routine's question is left to the question sheet")
+  const step = { question: 'Which one?', choices: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], other: true }
+  assert.equal(followUpOf(pending({ steps: [step, { ...step, question: 'And then?' }] })), null, 'questions asked in a row are left to the question sheet')
   assert.equal(followUpOf(null), null)
 })
 

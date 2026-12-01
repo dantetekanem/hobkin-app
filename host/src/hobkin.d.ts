@@ -7,6 +7,7 @@ declare module 'hobkin/src/cli/application.mjs' {
   import type { ExecutionTarget, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
   import type { HobkinConversation, HobkinEngine, HobkinMode, HobkinReach, HobkinSummary } from '#shared/protocol/hobkins.ts'
   import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
+  import type { QuestionStep, StepReply } from '#shared/protocol/question.ts'
 
   /** The durable hobkins (034-durable-hobkins). A refusal is a thrown Error with a plain sentence. */
   /** How the user's message waits for an agent's turn in flight, as Pi's keys queue it: Enter, Alt+Enter, Control+Enter. */
@@ -77,10 +78,15 @@ declare module 'hobkin/src/cli/application.mjs' {
     whenQuiet?: boolean
     waitMs?: number
     inChat?: boolean
+    /** Questions asked in a row on one sheet, this one first, answered with one reply for each (022-questions). */
+    steps?: (Omit<QuestionStep, 'other'> & { other?: boolean })[]
   }
 
-  /** A choice's value, the user's own words, null for none, or undefined when it could not be asked. */
-  export type QuestionAnswer = string | { typed: string } | null | undefined
+  /**
+   * A choice's value, the user's own words, one reply for each step of questions asked in a row, null for none, or
+   * undefined when it could not be asked.
+   */
+  export type QuestionAnswer = string | { typed: string } | StepReply[] | null | undefined
 
   export interface MainSessionOptions {
     root: string

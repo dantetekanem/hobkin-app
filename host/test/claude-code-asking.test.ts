@@ -51,35 +51,60 @@ const TWO_MINUTES = 120_000
 /** A question as the sheet shows it, with how long it stays up in place of when it goes. */
 const shown = ({ id: _id, askedAt, expiresAt, ...question }: PendingQuestion) => ({ ...question, waitMs: expiresAt === null ? null : expiresAt - askedAt })
 
-test('each question goes to the sheet and the answers go back', async () => {
+test('the questions go up together, in a row on one sheet, and every answer goes back at once', async () => {
   const { questions, next, setup } = sheet()
   const reply = answerToolRequest(ASKED, setup(), new AbortController().signal)
 
-  const first = await next()
-  assert.deepEqual(shown(first), {
+  const asked = await next()
+  assert.deepEqual(shown(asked), {
     from: TITLE,
     question: 'Which database should the cache use?',
-    tldr: 'Database',
-    choices: [{ value: '1', label: 'Postgres: Already running here' }, { value: '2', label: 'Redis' }],
+    choices: [{ value: '1', label: 'Postgres' }, { value: '2', label: 'Redis' }],
     other: true,
-    waitMs: TWO_MINUTES,
+    // Two minutes for each question.
+    waitMs: 2 * TWO_MINUTES,
+    steps: [
+      {
+        question: 'Which database should the cache use?',
+        header: 'Database',
+        choices: [{ value: '1', label: 'Postgres', description: 'Already running here' }, { value: '2', label: 'Redis' }],
+        other: true,
+      },
+      {
+        question: 'Which checks should run before a merge?',
+        header: 'Checks',
+        choices: [{ value: '1', label: 'Tests', description: 'The unit tests' }, { value: '2', label: 'Lint', description: 'Style rules' }],
+        multiple: true,
+        other: true,
+      },
+    ],
   })
-  questions.answer(first.id, { value: '1' })
-
-  const second = await next(first.id)
-  assert.equal(second.question, 'Which checks should run before a merge?')
-  assert.equal(second.tldr, 'Checks · pick one, or type several')
-  assert.equal(shown(second).waitMs, TWO_MINUTES)
-  questions.answer(second.id, { typed: 'Tests, Lint' })
+  const answers = [{ value: '1' }, { values: ['1', '2'], typed: 'the smoke test' }]
+  // The answers reach the host as `question.answer`.
+  assert.deepEqual(checkArguments('question.answer', { id: asked.id, answers }), { ok: true })
+  questions.answer(asked.id, { answers })
 
   assert.deepEqual(await reply, {
     behavior: 'allow',
     updatedInput: {
       questions: ASKED.input.questions,
-      answers: { 'Which database should the cache use?': 'Postgres', 'Which checks should run before a merge?': 'Tests, Lint' },
+      answers: { 'Which database should the cache use?': 'Postgres', 'Which checks should run before a merge?': 'Tests, Lint, the smoke test' },
     },
   })
   assert.equal(questions.current(), null)
+})
+
+test("an answer in the user's own words goes back as they wrote it", async () => {
+  const { questions, next, setup } = sheet()
+  const reply = answerToolRequest(ASKED, setup(), new AbortController().signal)
+  questions.answer((await next()).id, { answers: [{ typed: 'SQLite, for now' }, { typed: 'Only the smoke test' }] })
+  assert.deepEqual(await reply, {
+    behavior: 'allow',
+    updatedInput: {
+      questions: ASKED.input.questions,
+      answers: { 'Which database should the cache use?': 'SQLite, for now', 'Which checks should run before a merge?': 'Only the smoke test' },
+    },
+  })
 })
 
 test('a question put off or unaskable lets Claude go on', async () => {
@@ -93,7 +118,7 @@ test('a question put off or unaskable lets Claude go on', async () => {
   // Nobody answers in time: it leaves the sheet as put off, so the sheet is free again and Claude goes on.
   const idle = sheet()
   const unanswered = answerToolRequest(ASKED, idle.setup(idle.questions.ask, { answerWaitMs: 20 }), new AbortController().signal)
-  assert.equal(shown(await idle.next()).waitMs, 20)
+  assert.equal(shown(await idle.next()).waitMs, 40, 'the wait for each of the two questions')
   assert.deepEqual(await unanswered, { behavior: 'deny', message: 'The user put these questions off. Go on with your best judgment and say in your report what you assumed.' })
   assert.equal(idle.questions.current(), null)
 
@@ -114,7 +139,7 @@ test('a question put off or unaskable lets Claude go on', async () => {
   const later = answerToolRequest({ ...ASKED, input: { questions: (ASKED.input.questions as unknown[]).slice(0, 1) } }, back.setup(), new AbortController().signal)
   await delay(20)
   present = true
-  back.questions.answer((await back.next()).id, { value: '2' })
+  back.questions.answer((await back.next()).id, { answers: [{ value: '2' }] })
   assert.deepEqual((await later)?.behavior, 'allow')
 
   // Claude withdrew the question, or the run stopped: it leaves the sheet and nothing goes back.
@@ -180,9 +205,9 @@ test('a choice with a long label can be picked, and its whole label goes back', 
   const reply = answerToolRequest({ tool_name: 'AskUserQuestion', tool_use_id: 'toolu_long', input: { questions: asked } }, setup(), new AbortController().signal)
 
   const question = await next()
-  const choice = question.choices.find((each) => each.label === label)!
+  const choice = question.steps![0]!.choices.find((each) => each.label === label)!
   // The pick reaches the host as `question.answer`, which takes a short value.
-  assert.deepEqual(checkArguments('question.answer', { id: question.id, value: choice.value }), { ok: true })
-  questions.answer(question.id, { value: choice.value })
+  assert.deepEqual(checkArguments('question.answer', { id: question.id, answers: [{ value: choice.value }] }), { ok: true })
+  questions.answer(question.id, { answers: [{ value: choice.value }] })
   assert.deepEqual(await reply, { behavior: 'allow', updatedInput: { questions: asked, answers: { 'Where should the cache live?': label } } })
 })

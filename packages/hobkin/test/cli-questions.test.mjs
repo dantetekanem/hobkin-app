@@ -35,6 +35,57 @@ test('question tool validates choices and returns only the exact selected answer
   }
 });
 
+const several = {
+  questions: [
+    { header: 'Schedule', question: 'What should happen?', choices: question.choices },
+    { header: 'Day', question: 'Which day should it run?', choices: [{ value: 'mon', label: 'Monday' }, { value: 'fri', label: 'Friday' }] },
+  ],
+};
+
+test('several questions go up in a row on one sheet, and every answer comes back beside its question', async () => {
+  const asked = [];
+  const tool = createQuestionTool(async request => {
+    asked.push(request);
+    return [{ value: 'enable' }, { typed: 'Every weekday' }];
+  });
+
+  const { details, content } = await tool.execute('q', several);
+
+  assert.deepEqual(asked, [{
+    question: 'What should happen?',
+    choices: question.choices,
+    other: true,
+    steps: [
+      { header: 'Schedule', question: 'What should happen?', choices: question.choices, other: true },
+      { header: 'Day', question: 'Which day should it run?', choices: several.questions[1].choices, other: true },
+    ],
+  }]);
+  assert.deepEqual(details, {
+    status: 'answered',
+    answers: [
+      { question: 'What should happen?', answer: question.choices[1] },
+      { question: 'Which day should it run?', typed: 'Every weekday' },
+    ],
+  });
+  assert.deepEqual(JSON.parse(content[0].text), details);
+
+  await assert.rejects(createQuestionTool(async () => [{ value: 'enable' }]).execute('q', several), /each/i, 'an answer short');
+  await assert.rejects(createQuestionTool(async () => 'enable').execute('q', several), /each/i, 'one answer for several');
+  await assert.rejects(createQuestionTool(async () => [{ value: 'enable' }, { value: 'sun' }]).execute('q', several), /choice/i);
+  for (const invalid of [
+    { ...several, question: 'What should happen?' },
+    { questions: [several.questions[0]] },
+    { questions: [...several.questions, ...several.questions, { ...several.questions[0], question: 'One more?' }] },
+    { questions: [{ ...several.questions[0], header: ' ' }, several.questions[1]] },
+    { questions: [several.questions[0], { ...several.questions[1], choices: [several.questions[1].choices[0]] }] },
+    { questions: [several.questions[0], { ...several.questions[0], header: 'Again' }] },
+    { question: 'What should happen?' },
+    {},
+  ]) {
+    await assert.rejects(createQuestionTool(() => { throw Error('Must not display'); }).execute('q', invalid), /Invalid question/, JSON.stringify(invalid));
+  }
+});
+
 test('the tool offers Other, and what the user types comes back as their answer', async () => {
   const asked = [];
   const ask = async request => {
@@ -105,6 +156,28 @@ test('a question the user puts off, or leaves until its time runs out, waits in 
   assert.equal(again.details.id, details.id, 'the same question put off twice is still one item');
   assert.equal(openDecisions(root).length, 1);
   assert.deepEqual(readAnswers(root), [], 'putting it off is no answer');
+});
+
+test('several questions put off each wait in Action Items, and once answered on the sheet each answer is kept and each leaves', async t => {
+  const root = home(t);
+
+  const { details } = await createQuestionTool(async () => null, root).execute('q', several);
+
+  assert.equal(details.status, 'later');
+  assert.match(details.message, /Action Items/);
+  const waiting = openDecisions(root);
+  assert.deepEqual(details.ids, waiting.map(({ id }) => id));
+  assert.deepEqual(waiting.map(({ question, choices, answerTo }) => ({ question, choices, kind: answerTo.kind })), [
+    { question: 'What should happen?', choices: question.choices, kind: 'chat' },
+    { question: 'Which day should it run?', choices: several.questions[1].choices, kind: 'chat' },
+  ]);
+
+  await createQuestionTool(async () => [{ value: 'keep' }, { value: 'fri' }], root).execute('q2', several);
+  assert.deepEqual(openDecisions(root), [], 'answered on the sheet, they do not wait in Action Items as well');
+  assert.deepEqual(readAnswers(root).map(({ at, ...kept }) => kept), [
+    { question: 'What should happen?', chose: 'Keep paused' },
+    { question: 'Which day should it run?', chose: 'Friday' },
+  ]);
 });
 
 test('a question the user stops, or one with nowhere to keep it, is no item; asked again and answered, the one waiting leaves', async t => {

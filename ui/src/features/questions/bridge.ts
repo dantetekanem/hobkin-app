@@ -1,4 +1,4 @@
-import type { PendingQuestion, QuestionReply } from '../../../../shared/protocol/question.ts'
+import type { PendingQuestion, QuestionReply, QuestionStep, StepsReply } from '../../../../shared/protocol/question.ts'
 import { headingOf } from '../actions/items.ts'
 import { pickFirst, type Answer, type Question, type QuestionQueue } from './queue.ts'
 
@@ -27,13 +27,22 @@ interface Sheet {
 export interface QuestionLinks {
   host: Watched<{ question: PendingQuestion | null }>
   sheet: Watched<Sheet>
-  answer(id: string, reply: QuestionReply): Promise<void>
+  answer(id: string, reply: QuestionReply | StepsReply): Promise<void>
   defer(id: string): Promise<void>
 }
 
-/** A question as the sheet asks it, headed the way Action Items heads it (`headingOf`), its pick first, with what its card says. */
+/** A step as the sheet asks it, headed as a plain question is. */
+function stepFromHost({ question, tldr, ...step }: QuestionStep): QuestionStep {
+  const { question: heading, summary } = headingOf(question, tldr)
+  return { ...step, question: heading, ...(summary ? { tldr: summary } : {}) }
+}
+
+/**
+ * A question as the sheet asks it, headed the way Action Items heads it (`headingOf`), its pick first, with what its card
+ * says. One that takes only its choices says so, so the sheet offers no field. One asked in steps brings them along.
+ */
 export function fromHost(pending: PendingQuestion): Question {
-  const { id, from, question, tldr, choices, recommended, why } = pending
+  const { id, from, question, tldr, choices, recommended, why, other, steps } = pending
   const { sure, reversible, defaultsAt, learn } = pending
   const { question: heading, summary } = headingOf(question, tldr)
 
@@ -49,6 +58,8 @@ export function fromHost(pending: PendingQuestion): Question {
     ...(reversible === undefined ? {} : { reversible }),
     ...(defaultsAt ? { defaultsAt } : {}),
     ...(learn ? { learn } : {}),
+    ...(other === false ? { other: false } : {}),
+    ...(steps?.length ? { steps: steps.map(stepFromHost) } : {}),
   }
 }
 

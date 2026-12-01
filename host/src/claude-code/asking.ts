@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
+import type { StepReply } from '#shared/protocol/question.ts'
 import type { Ask, AskRequest } from '../questions.ts'
 
 /**
@@ -46,7 +47,8 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
 const deny = (message: string): PermissionReply => ({ behavior: 'deny', message })
 const bounded = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text)
 
-type Asked = { answer: string | { typed: string } } | 'put off' | 'nobody' | 'withdrawn'
+/** A choice's value, the user's own words, or for questions asked in a row, one reply for each. */
+type Asked = { answer: string | { typed: string } | StepReply[] } | 'put off' | 'nobody' | 'withdrawn'
 
 /** Asks until the question is up. It could not be asked while another question is up, nobody is there, or the user is typing. */
 async function asked(setup: AskingSetup, request: AskRequest, signal: AbortSignal): Promise<Asked> {
@@ -75,44 +77,66 @@ async function asked(setup: AskingSetup, request: AskRequest, signal: AbortSigna
 }
 
 const optionsOf = (question: Record<string, unknown>) => (Array.isArray(question.options) ? question.options.filter(isRecord) : [])
+const labelsOf = (question: Record<string, unknown>) => optionsOf(question).map((option) => textOf(option.label))
 
-/** One of AskUserQuestion's questions as the sheet asks it: its header as the summary line and its options as the choices. */
-function sheetQuestion(question: Record<string, unknown>, from: string, waitMs: number): AskRequest {
-  const hint = question.multiSelect === true ? 'pick one, or type several' : ''
-  const tldr = [textOf(question.header), hint].filter(Boolean).join(' · ')
+/** An option as the sheet offers it. Its value is its place in the list: the answer that picks it is short, and Claude's label can be long. */
+const sheetChoice = (option: Record<string, unknown>, index: number) => ({
+  value: String(index + 1),
+  label: textOf(option.label),
+  description: textOf(option.description),
+})
+
+/**
+ * AskUserQuestion's questions as the sheet asks them: together, in a row on one sheet, each with its header, its
+ * options with their descriptions, and one pick or several. Each question gets the wait a question on its own would.
+ * Null when there is no question to ask.
+ */
+function sheetQuestions(questions: Record<string, unknown>[], from: string, waitMs: number): AskRequest | null {
+  const steps = questions.map((question) => ({
+    question: textOf(question.question),
+    header: textOf(question.header),
+    choices: optionsOf(question).map(sheetChoice),
+    ...(question.multiSelect === true ? { multiple: true } : {}),
+    other: true,
+  }))
+  const [first] = steps
+  if (!first) return null
 
   return {
-    question: textOf(question.question),
-    // A choice's value is its place in the list. The answer that picks it is short, and Claude's label can be long.
-    choices: optionsOf(question).map((option, index) => {
-      const label = textOf(option.label)
-      const description = textOf(option.description)
-      return { value: String(index + 1), label: description ? `${label}: ${description}` : label }
-    }),
+    question: first.question,
+    choices: first.choices.map(({ value, label }) => ({ value, label })),
     other: true,
     from,
-    ...(tldr ? { tldr } : {}),
-    waitMs,
+    steps,
+    waitMs: waitMs * steps.length,
     requestId: randomUUID(),
   }
 }
 
+/** An answer as Claude hears it: the labels of the options picked, then the user's own words. */
+function answerWords(reply: StepReply, labels: readonly string[]): string {
+  const label = (value: string) => labels[Number(value) - 1] ?? value
+  const picked = 'value' in reply ? [reply.value] : 'values' in reply ? reply.values : []
+  const own = 'typed' in reply && reply.typed ? [reply.typed] : []
+  return [...picked.map(label), ...own].join(', ')
+}
+
 async function answerQuestions(input: Record<string, unknown>, setup: AskingSetup, signal: AbortSignal): Promise<PermissionReply | null> {
   const questions = Array.isArray(input.questions) ? input.questions.filter(isRecord) : []
-  if (!questions.length) return deny(NOBODY)
+  const request = sheetQuestions(questions, setup.from, setup.answerWaitMs ?? ANSWER_WAIT_MS)
+  if (!request) return deny(NOBODY)
 
-  const answers: Record<string, string> = {}
-  for (const question of questions) {
-    const request = sheetQuestion(question, setup.from, setup.answerWaitMs ?? ANSWER_WAIT_MS)
-    const reply = await asked(setup, request, signal)
-    if (reply === 'withdrawn') return null
-    if (reply === 'put off') return deny(PUT_OFF)
-    if (reply === 'nobody') return deny(NOBODY)
-    // Claude hears the label of the option picked, or the user's own words.
-    const labels = optionsOf(question).map((option) => textOf(option.label))
-    answers[request.question] = typeof reply.answer === 'string' ? labels[Number(reply.answer) - 1] ?? reply.answer : reply.answer.typed
-  }
+  const reply = await asked(setup, request, signal)
+  if (reply === 'withdrawn') return null
+  if (reply === 'put off') return deny(PUT_OFF)
+  if (reply === 'nobody' || !Array.isArray(reply.answer) || reply.answer.length !== questions.length) return deny(NOBODY)
+
   // Claude takes the answers only beside its questions exactly as it asked them, keyed by each question's words.
+  const answers: Record<string, string> = {}
+  for (const [index, question] of questions.entries()) {
+    const given = reply.answer[index]
+    if (given) answers[textOf(question.question)] = answerWords(given, labelsOf(question))
+  }
   return { behavior: 'allow', updatedInput: { questions: input.questions, answers } }
 }
 
@@ -137,7 +161,7 @@ async function answerPermission(request: ToolRequest, setup: AskingSetup, signal
     waitMs: setup.answerWaitMs ?? ANSWER_WAIT_MS,
   }, signal)
   if (reply === 'withdrawn') return null
-  if (reply === 'put off' || reply === 'nobody') return deny(NOT_APPROVED)
+  if (reply === 'put off' || reply === 'nobody' || Array.isArray(reply.answer)) return deny(NOT_APPROVED)
   if (typeof reply.answer !== 'string') return deny(`The user said: ${reply.answer.typed}`)
   return reply.answer === 'allow' ? { behavior: 'allow', updatedInput: request.input } : deny(NOT_ALLOWED)
 }

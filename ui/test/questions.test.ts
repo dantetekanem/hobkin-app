@@ -49,6 +49,24 @@ test('typed text answers, and an empty field does not', () => {
   assert.deepEqual(answer(before, 'a', { typed: '  ask me tomorrow ' }).answered, [{ id: 'a', answer: { typed: 'ask me tomorrow' } }])
 })
 
+test('a question asked in steps is answered with an answer each step takes, all together', () => {
+  const steps = [
+    { question: 'Which database?', choices: [{ value: '1', label: 'Postgres' }, { value: '2', label: 'Redis' }], other: true },
+    { question: 'Which checks?', choices: [{ value: '1', label: 'Tests' }, { value: '2', label: 'Lint' }], multiple: true, other: true },
+  ]
+  const before = raise(emptyQueue, { ...question('a'), steps })
+
+  assert.equal(answer(before, 'a', { answers: [{ value: '1' }] }), before, 'an answer short')
+  assert.equal(answer(before, 'a', { answers: [{ value: '1' }, { value: '9' }] }), before, 'not one of the choices')
+  assert.equal(answer(before, 'a', { value: 'yes' }), before, 'one plain answer for questions in steps')
+  const answers = [{ value: '2' }, { values: ['1', '2'], typed: 'and the smoke test' }]
+  assert.deepEqual(answer(before, 'a', { answers }).answered, [{ id: 'a', answer: { answers } }])
+  assert.equal(answer(before, 'a', { answers }).waiting.length, 0)
+
+  const plain = raise(emptyQueue, question('b'))
+  assert.equal(answer(plain, 'b', { answers: [{ value: 'yes' }] }), plain, 'a plain question takes no answers for steps')
+})
+
 test('putting a question off sends it to action items', () => {
   const queue = defer(raise(raise(emptyQueue, question('a')), question('b')), 'a')
 

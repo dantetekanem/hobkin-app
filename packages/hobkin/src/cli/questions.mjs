@@ -7,15 +7,49 @@ import { answerPutOff, filePutOff } from './decisions.mjs';
 
 const LONGEST_TYPED = 1000;
 const LATER = 'The user put this off. It waits in Action Items with its choices, and their answer comes to you in Chat. Change nothing for it until then, and do not ask it again.';
+const LATER_ALL = 'The user put these off. Each waits in Action Items with its choices, and each answer comes to you in Chat. Change nothing for them until then, and do not ask them again.';
+const INVALID = 'Invalid question: give `question` with 2–6 distinct choices, or `questions`, 2–4 different ones each with a header and 2–6 distinct choices, in bounded plain text.';
 
 const text = maxLength => Type.String({ minLength: 1, maxLength, pattern: '^[^\\x00-\\x1f\\x7f-\\x9f]+$' });
+const choiceList = Type.Array(Type.Object({
+  value: text(80),
+  label: text(80),
+}, { additionalProperties: false }), { minItems: 2, maxItems: 6 });
 const parameters = Type.Object({
-  question: text(240),
-  choices: Type.Array(Type.Object({
-    value: text(80),
-    label: text(80),
-  }, { additionalProperties: false }), { minItems: 2, maxItems: 6 }),
+  question: Type.Optional(text(240)),
+  choices: Type.Optional(choiceList),
+  questions: Type.Optional(Type.Array(Type.Object({
+    header: text(24),
+    question: text(240),
+    choices: choiceList,
+  }, { additionalProperties: false }), { minItems: 2, maxItems: 4 })),
 }, { additionalProperties: false });
+
+const blank = value => typeof value !== 'string' || !value.trim();
+const distinct = values => new Set(values).size === values.length;
+
+/** A question with words, a header when it has one, and choices that are all filled in, each with its own value. */
+function wellFormed({ header, question, choices }) {
+  if (blank(question) || (header !== undefined && blank(header)) || !Array.isArray(choices)) return false;
+  if (choices.some(choice => blank(choice.value) || blank(choice.label))) return false;
+  return distinct(choices.map(choice => choice.value));
+}
+
+/**
+ * What a call asks: its one question, or the two to four it asks together in a row. Null when it gives both forms or neither,
+ * a part is blank, a question's choices repeat a value, or the same question comes twice.
+ */
+function askedOf(request) {
+  if (!Check(parameters, request)) return null;
+
+  const asksOne = request.question !== undefined || request.choices !== undefined;
+  const asksInRow = request.questions !== undefined;
+  if (asksOne === asksInRow) return null;
+
+  const asked = asksOne ? [{ question: request.question, choices: request.choices }] : request.questions;
+  if (!asked.every(wellFormed)) return null;
+  return distinct(asked.map(({ question }) => question.trim().toLowerCase())) ? asked : null;
+}
 
 const answersPath = root => join(root, 'answers.jsonl');
 
@@ -49,55 +83,84 @@ export function readAnswers(root) {
   });
 }
 
-/** Put off, it waits in Action Items. A log that cannot be written leaves it a plain non-answer, as it was. */
-function putOff(root, request) {
+/**
+ * Put off, each question waits in Action Items on its own, and its answer there comes to the agent on its own. A log that cannot be
+ * written leaves them a plain non-answer, as it was.
+ */
+function putOff(root, asked) {
   if (!root) return { status: 'cancelled' };
   try {
-    return { status: 'later', id: filePutOff(root, request).id, message: LATER };
+    const ids = asked.map(({ question, choices }) => filePutOff(root, { question, choices }).id);
+    return ids.length === 1 ? { status: 'later', id: ids[0], message: LATER } : { status: 'later', ids, message: LATER_ALL };
   } catch {
     return { status: 'cancelled' };
   }
 }
 
 /** Answered on the sheet, it leaves Action Items if it was waiting there from an earlier time it was put off. */
-function settleWaiting(root, request, { answer, typed }) {
+function settleWaiting(root, question, { answer, typed }) {
   try {
-    answerPutOff(root, request.question, { value: answer?.value, typed });
+    answerPutOff(root, question, { value: answer?.value, typed });
   } catch {
     // The answer still reaches the agent, and the item waits until it is answered there.
   }
 }
 
+/** One question's answer: the user's own words, or the choice they picked, which must be one of its own. */
+function answerOf({ choices }, selected) {
+  if (typeof selected?.typed === 'string' && selected.typed) return { typed: selected.typed };
+  const value = typeof selected === 'string' ? selected : selected?.value;
+  const answer = choices.find(choice => choice.value === value);
+  if (!answer) throw Error('Selected choice does not belong to this question.');
+  return { answer: { ...answer } };
+}
+
+/** The answers to questions asked in a row: one for each, in order, beside its question. */
+function answersOf(asked, selected) {
+  if (!Array.isArray(selected) || selected.length !== asked.length) throw Error('The answers do not match each of the questions asked.');
+  return asked.map((each, index) => ({ question: each.question, ...answerOf(each, selected[index]) }));
+}
+
 /**
  * With a data root, each answer is kept there, so it outlasts the conversation that asked, and a question the user put off, or left until
  * its time on screen ran out, waits in Action Items instead of being lost. A stopped turn is the user's own end to it, and files nothing.
+ * Questions asked together go up in a row on one sheet and come back together; put off, each waits in Action Items on its own.
  */
 export function createQuestionTool(askQuestion, root = null) {
   return defineTool({
     name: 'ask_question',
     label: 'Ask a question',
-    description: 'Ask the user one question with selectable answers. They can type their own answer instead, returned as `typed`, or put it off, returned as `later`: it then waits in Action Items, and their answer comes to you in Chat.',
+    description: 'Ask the user one question with selectable answers: `question` and its `choices`. To ask two to four related questions together, give `questions` instead, each with a short `header` such as "Deploy": the user answers them in a row on one sheet, and they come back together as `answers`, each beside its question. The user can type their own answer instead of a choice, returned as `typed`, or put the question off, returned as `later`: it then waits in Action Items, and their answer comes to you in Chat.',
     parameters,
     async execute(_id, request, signal) {
-      if (!Check(parameters, request) || !request.question.trim()
-        || request.choices.some(choice => !choice.value.trim() || !choice.label.trim())
-        || new Set(request.choices.map(choice => choice.value)).size !== request.choices.length) {
-        throw Error('Invalid question: provide 2–6 distinct choices and bounded plain text.');
-      }
-      const selected = signal?.aborted ? null : await askQuestion?.({ ...structuredClone(request), other: true }, signal);
+      const asked = askedOf(request);
+      if (!asked) throw Error(INVALID);
+
+      // Questions in a row go up as steps of one, the first of them in the words a plain question has.
+      const inRow = request.questions !== undefined;
+      const ask = inRow
+        ? {
+          question: asked[0].question,
+          choices: asked[0].choices,
+          other: true,
+          steps: asked.map(({ header, question, choices }) => ({ header, question, choices, other: true })),
+        }
+        : { ...request, other: true };
+      const selected = signal?.aborted ? null : await askQuestion?.(structuredClone(ask), signal);
+
       let details;
       if (selected === undefined) details = { status: 'unavailable' };
       else if (signal?.aborted) details = { status: 'cancelled' };
-      else if (selected === null) details = putOff(root, request);
-      else if (selected.typed) details = { status: 'answered', typed: selected.typed };
-      else {
-        const answer = request.choices.find(choice => choice.value === selected);
-        if (!answer) throw Error('Selected choice does not belong to this question.');
-        details = { status: 'answered', answer: { ...answer } };
-      }
+      else if (selected === null) details = putOff(root, asked);
+      else if (inRow) details = { status: 'answered', answers: answersOf(asked, selected) };
+      else details = { status: 'answered', ...answerOf(asked[0], selected) };
+
       if (root && details.status === 'answered') {
-        keepAnswer(root, request.question, details);
-        settleWaiting(root, request, details);
+        const answered = inRow ? details.answers : [{ question: asked[0].question, ...details }];
+        for (const { question, ...given } of answered) {
+          keepAnswer(root, question, given);
+          settleWaiting(root, question, given);
+        }
       }
       return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
     },

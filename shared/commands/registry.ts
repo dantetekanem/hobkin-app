@@ -6,6 +6,7 @@ import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wi
 import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appearance.ts'
 import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
+import { MOST_STEPS } from '../protocol/question.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
@@ -141,6 +142,15 @@ const nothing = Type.Object({}, { additionalProperties: false })
 const words = (maxLength: number) => Type.String({ minLength: 1, maxLength, pattern: '\\S' })
 /** Pi's id for a provider. Plain enough to name in a shell command. */
 const provider = Type.Object({ provider: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}$' }) }, { additionalProperties: false })
+/** One step's answer to questions asked in a row: a choice's value, the values picked, the user's own words, or picks and words. */
+const stepAnswer = Type.Object(
+  {
+    value: Type.Optional(words(80)),
+    values: Type.Optional(Type.Array(words(80), { minItems: 1, maxItems: 6 })),
+    typed: Type.Optional(words(1000)),
+  },
+  { additionalProperties: false },
+)
 /** The thinking levels hobkin's main conversation takes: `efforts.pi` in hobkin's `src/cli/schedules.mjs`. */
 export const MAIN_EFFORTS = EFFORTS
 /** One of a few words. A union built with map checks the same at runtime, but its type collapses, so the type is named here. */
@@ -385,10 +395,22 @@ export const COMMANDS = {
     args: nothing,
   },
   'question.answer': {
-    description: "Answer the question hobkin is asking: `value` is one of its choices, `typed` is the user's own words.",
+    description:
+      "Answer the question hobkin is asking: `value` is one of its choices, `typed` is the user's own words. A question asked in steps takes `answers`, one for each step in order: `value`, `typed`, or for a step that takes several, `values` with `typed` beside them when the user wrote some.",
     runs: 'host',
-    args: Type.Object({ id: words(64), value: Type.Optional(words(80)), typed: Type.Optional(words(1000)) }, { additionalProperties: false }),
-    rule: ({ value, typed }) => ((value === undefined) !== (typed === undefined) ? null : 'need "value" or "typed", and only one of them'),
+    args: Type.Object(
+      {
+        id: words(64),
+        value: Type.Optional(words(80)),
+        typed: Type.Optional(words(1000)),
+        answers: Type.Optional(Type.Array(stepAnswer, { minItems: 1, maxItems: MOST_STEPS })),
+      },
+      { additionalProperties: false },
+    ),
+    rule: ({ value, typed, answers }) => {
+      const given = [value, typed, answers].filter((each) => each !== undefined)
+      return given.length === 1 ? null : 'need "value", "typed" or "answers", and only one of them'
+    },
     hobkin: true,
   },
   'question.defer': {

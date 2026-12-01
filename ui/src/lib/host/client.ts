@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { PresenceMessage } from '#shared/protocol/messages.ts'
-import type { QuestionReply } from '#shared/protocol/question.ts'
+import type { QuestionReply, StepsReply } from '#shared/protocol/question.ts'
 import type { ShownFacts } from '#shared/protocol/timings.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
 import { HostConnection } from './connection.ts'
@@ -90,8 +90,8 @@ export function reportShown(facts: ShownFacts): void {
   if (kept.store.getState().timings === true) connection.send({ type: 'shown', ...facts })
 }
 
-/** Answers the question hobkin is asking: one of its choices by value, or the user's own words. */
-export async function answerQuestion(id: string, answer: QuestionReply): Promise<void> {
+/** Answers the question hobkin is asking: one of its choices by value, or the user's own words, or for one asked in steps, an answer for each. */
+export async function answerQuestion(id: string, answer: QuestionReply | StepsReply): Promise<void> {
   await runCommand('question.answer', { id, ...answer })
 }
 

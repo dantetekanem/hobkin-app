@@ -14,12 +14,12 @@ export function PickMark({ sure, className }: { sure?: Sure | undefined; classNa
 }
 
 /**
- * A choice's words, cut to fit with the whole label on hover. A learn card's last choice reads as the rule it keeps,
- * on up to two lines.
+ * A choice's words on up to two lines, with the whole label on hover. A learn card's last choice reads as the rule it
+ * keeps.
  */
 export function ChoiceText({ choice, question, className }: { choice: Choice; question: Question; className?: string }) {
   const rule = ruleOf(choice, question)
-  if (rule === null) return <span title={choice.label} className={cn('block truncate', className)}>{choice.label}</span>
+  if (rule === null) return <span title={choice.label} className={cn('line-clamp-2', className)}>{choice.label}</span>
   return (
     <span title={choice.label} className={cn('line-clamp-2', className)}>
       <span className="eyebrow mr-1.5">Always</span>
