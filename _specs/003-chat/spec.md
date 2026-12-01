@@ -70,7 +70,7 @@ The conversation column is the real, persistent hobkin conversation. The user re
 - A2. `ui/test/conversation.test.ts` › "applies deltas to the open message and replaces it with the stored one"
 - A3. `host/test/chat.test.ts` › "interrupt returns unsent text"
 - A4. `host/test/chat.test.ts` › "a send during a turn steers it"
-- A5. `ui/test/conversation.test.ts` › "collapses identical notices"
+- A5. `ui/test/conversation.test.ts` › "collapses identical notices". Partial pairwise model: `_specs/tla/NoticeFold.tla` and `_specs/tla/NoticeFold.cfg`, Observe and Safe cover ordinary adjacent notices with known local days, words and tones. `ui/test/notice-fold-model.test.ts` compares all eight equality combinations and rejects folding different tones. Longer sequences, special notices, host provenance and rendered tone remain outside this model.
 - A6. `host/test/questions.test.ts` › "a question times out to action items and an answer resolves it"
 - A7. `host/test/images.test.ts` › "passes image bytes to the model and refuses oversize files"
 - A8. `ui/test/markdown.test.ts` › "renders markdown and neutralizes html"

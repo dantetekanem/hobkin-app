@@ -441,6 +441,16 @@ export interface FloorExtras {
  * What TLC said of a TLA+ model at the reviewed head (050-tla-proofs), from a check hobkin ran itself: evidence, like a
  * test that ran. The host hands it in; the review runs no checker.
  */
+export interface ModelRequest {
+  cwd: string
+  head: string
+  spec: string
+  cfg: string
+  changed: readonly string[]
+  signal?: AbortSignal
+}
+export type ModelChecker = (request: ModelRequest) => Promise<ModelCheck | undefined>
+
 export interface ModelCheck {
   /** The spec, `_specs/tla/<area>/<Machine>.tla`. Its `.cfg` sits beside it. */
   spec: string
@@ -735,6 +745,7 @@ export interface GraphEdge {
 }
 
 export interface Graph {
+  model_checks?: ModelCheck[]
   schema: 'review-graph/1'
   range: string
   base: string

@@ -1,0 +1,184 @@
+// How full an agent's context is (the client's `_specs/083-context-meter`), read the way Pi's footer reads it: the tokens
+// the conversation holds, the model's window, and whether the engine compacts by itself. Each engine's harness reads its
+// own and sends each reading among the run's events as a `hobkin_context` event. The application keeps the latest by run
+// and publishes them as `contexts`, and a run's result keeps its last.
+
+/** The event a harness sends a reading in: `{ type: CONTEXT_EVENT, context }`. */
+export const CONTEXT_EVENT = 'hobkin_context';
+
+const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : undefined);
+const positive = value => (Number.isSafeInteger(value) && value > 0 ? value : undefined);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A reading as the wire carries it, `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent? }`, or null for
+ * anything that is not one. Tokens and window are whole counts or null, and only what is known is kept.
+ */
+export function contextReading(value) {
+  if (typeof value !== 'object' || value === null) return null;
+
+  const { engine, auto, compacting, compactAt, keepRecent } = value;
+  const tokens = value.tokens === null ? null : count(value.tokens);
+  const window = value.window === null ? null : positive(value.window);
+  if (engine !== 'pi' && engine !== 'claude') return null;
+  if (tokens === undefined || window === undefined) return null;
+  if (auto !== null && typeof auto !== 'boolean') return null;
+  if (compactAt !== undefined && count(compactAt) === undefined) return null;
+  if (keepRecent !== undefined && count(keepRecent) === undefined) return null;
+
+  return {
+    engine,
+    tokens,
+    window,
+    auto,
+    ...(compacting === true ? { compacting } : {}),
+    ...(compactAt !== undefined ? { compactAt } : {}),
+    ...(keepRecent !== undefined ? { keepRecent } : {}),
+  };
+}
+
+/**
+ * Pi's reading: `usage` is its `contextUsage` (`get_session_stats`, what its footer reads), whose tokens are null after a
+ * compaction until the next reply. `auto` is its state's `autoCompactionEnabled`, `compaction` its compaction settings
+ * for the run's model (`piCompactionSettings`), and Pi compacts by itself once the context holds more than the window
+ * less the reserve (its `shouldCompact`). Null when Pi gives no window.
+ */
+export function piReading(usage, { auto = null, compaction = null, compacting = false } = {}) {
+  const window = positive(usage?.contextWindow);
+  if (!window) return null;
+  const tokens = Number.isFinite(usage.tokens) && usage.tokens >= 0 ? Math.round(usage.tokens) : null;
+  const reserve = count(compaction?.reserveTokens);
+  const keepRecent = count(compaction?.keepRecentTokens);
+  // Pi's state says whether it compacts by itself, and its settings say so when there is no state.
+  const settingsSay = typeof compaction?.enabled === 'boolean' ? compaction.enabled : null;
+  return {
+    engine: 'pi',
+    tokens,
+    window,
+    auto: typeof auto === 'boolean' ? auto : settingsSay,
+    ...(compacting ? { compacting: true } : {}),
+    ...(reserve !== undefined ? { compactAt: Math.max(0, window - reserve) } : {}),
+    ...(keepRecent !== undefined ? { keepRecent } : {}),
+  };
+}
+
+/**
+ * Pi's compaction settings for a run's folder and model, `{ enabled, reserveTokens, keepRecentTokens }`, as the run's own
+ * Pi reads them from `agentDir` (Pi's own when not given) and the folder's `.pi`. Null when they cannot be read.
+ */
+export async function piCompactionSettings(cwd, model, agentDir) {
+  try {
+    const { SettingsManager } = await import('@earendil-works/pi-coding-agent');
+    return SettingsManager.create(cwd, agentDir || undefined).getCompactionSettings(model ?? undefined);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keeps a Pi run's reading as its footer would show it. It asks Pi (`ask`, which answers its session stats or null) when
+ * the turn starts, after each reply and after each compaction, one ask at a time: replies that end while one is out are
+ * asked for once it is back. It tells `emit` each reading that differs from the last, `compacting` while a compaction
+ * runs, and nothing once the turn has finished. An ask or settings that fail leave the reading as it was.
+ */
+export function piContextMeter({ ask, settings = null, auto = null, emit }) {
+  const settingsRead = Promise.resolve(settings).catch(() => null);
+  let last = null;
+  let compacting = false;
+  let asking = false;
+  let again = false;
+  let finished = false;
+
+  const tell = reading => {
+    if (finished || !reading || same(reading, last)) return;
+    last = reading;
+    emit(reading);
+  };
+
+  const statsNow = async () => {
+    try {
+      return await ask();
+    } catch {
+      // Pi may be closing. The reading stays as it was.
+      return null;
+    }
+  };
+
+  const read = async () => {
+    if (finished) return;
+    if (asking) {
+      again = true;
+      return;
+    }
+    asking = true;
+    try {
+      do {
+        again = false;
+        const stats = await statsNow();
+        const compaction = await settingsRead;
+        tell(piReading(stats?.contextUsage, { auto, compaction, compacting }));
+      } while (again && !finished);
+    } finally {
+      asking = false;
+    }
+  };
+
+  return {
+    start() {
+      void read();
+    },
+    observe(record) {
+      switch (record?.type) {
+        case 'message_end':
+          if (record.message?.role === 'assistant') void read();
+          break;
+        case 'compaction_start':
+          compacting = true;
+          if (last) tell({ ...last, compacting: true });
+          break;
+        case 'compaction_end':
+          compacting = false;
+          void read();
+          break;
+      }
+    },
+    /** The turn is over: its last reading, from Pi's final stats when they have one. Nothing is told after this. */
+    async finish(stats) {
+      finished = true;
+      const compaction = await settingsRead;
+      return piReading(stats?.contextUsage, { auto, compaction }) ?? last;
+    },
+  };
+}
+
+/** The last reading a run keeps: its result's, or the one it kept when it went to wait. Null when it has none. */
+export function lastContext(run) {
+  return contextReading(run?.result?.context) ?? contextReading(run?.context);
+}
+
+/** `{ context }` for a row or a summary that has a reading, and nothing for one that has none. */
+export const contextField = context => (context ? { context } : {});
+
+/** The application's readings of working runs, by run id: the latest of each, until the run no longer runs. */
+export function createContexts() {
+  const readings = new Map();
+  return {
+    /** Keeps a run's reading. True when it changed what is kept. */
+    keep(id, context) {
+      const reading = contextReading(context);
+      if (!reading || same(readings.get(id), reading)) return false;
+      readings.set(id, reading);
+      return true;
+    },
+    /** A run's reading goes once the state says it no longer runs. One the state does not list yet keeps its own. */
+    endStopped(runs) {
+      for (const id of readings.keys()) {
+        if (Object.hasOwn(runs, id) && runs[id]?.status !== 'running') readings.delete(id);
+      }
+    },
+    /** Every reading by run id, or undefined while there is none, so a snapshot without any is as it was. */
+    published() {
+      return readings.size ? Object.fromEntries(readings) : undefined;
+    },
+  };
+}

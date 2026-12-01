@@ -20,6 +20,17 @@ test('a window saved before this comes back on its screen with its tab and proje
   assert.deepEqual(readSpot(sessionStorage.getItem(KEY))?.pages, { github: { tab: 'issues', project: 'storefront' } })
 })
 
+test('restoring and saving a page preserves the modern selection over conflicting legacy fields', () => {
+  const legacy = { screen: 'github', githubTab: 'issues', githubProject: 'storefront' }
+  const modern = { github: { tab: 'pulls', project: 'other' } }
+  const old = readSpot(JSON.stringify(legacy))
+  assert.deepEqual(old?.pages, { github: { tab: 'issues', project: 'storefront' } })
+  const restored = readSpot(JSON.stringify({ ...legacy, pages: modern }))
+  assert.deepEqual(restored?.pages, modern)
+  assert.deepEqual(readSpot(JSON.stringify(restored))?.pages, modern)
+  assert.throws(() => assert.deepEqual(old?.pages, modern))
+})
+
 test('settings saved before keep GitHub out of the menu', async () => {
   const values = new Map<string, string>([['hobkin-client-settings', JSON.stringify({ version: 5, state: { movement: 'still', showGitHubInMenu: false } })]])
   Object.defineProperty(globalThis, 'window', {
@@ -32,6 +43,20 @@ test('settings saved before keep GitHub out of the menu', async () => {
     assert.deepEqual(state.screensOutOfMenu, ['github'])
     const { walkScreens } = await import('../src/app/screens.ts')
     assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false, outOfMenu: state.screensOutOfMenu }), ['home', 'reports', 'routines', 'actions', 'work'])
+    for (const old of [false, true]) {
+      for (const modern of [undefined, [], ['github'], ['other'], ['github', 'other']]) {
+        values.set('hobkin-client-settings', JSON.stringify({ version: 5, state: { showGitHubInMenu: old, screensOutOfMenu: modern } }))
+        await useSettings.persist.rehydrate()
+        const expected = modern ?? (old ? [] : ['github'])
+        const actual = useSettings.getState().screensOutOfMenu
+        assert.deepEqual(actual, expected)
+        if (!old && modern?.[0] === 'other') {
+          assert.throws(() => assert.deepEqual(['github'], actual), 'reject legacy override of modern selection')
+        }
+        await useSettings.persist.rehydrate()
+        assert.deepEqual(useSettings.getState().screensOutOfMenu, expected)
+      }
+    }
   } finally {
     Reflect.deleteProperty(globalThis, 'window')
   }

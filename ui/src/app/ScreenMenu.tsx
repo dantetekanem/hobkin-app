@@ -98,6 +98,7 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const screen = useView((view) => view.screen)
   const openMenuScreen = useView((view) => view.openMenuScreen)
   const outOfMenu = useSettings((settings) => settings.screensOutOfMenu)
+  useHost(state => state.reviewedScreens)
   const main = screens().filter((tab) => inMenu(tab.id, outOfMenu))
   // The badge matches the Action Items screen exactly: the same filtered rows it lists, so it never reads "2" over an
   // empty list. Only genuine decisions wait on the user, both in the count and on the screen.

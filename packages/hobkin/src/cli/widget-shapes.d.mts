@@ -2,7 +2,7 @@
 
 export type OwnKind = 'stage' | 'today' | 'needs' | 'yolo' | 'problems' | 'week' | 'projects'
 export type WidgetKind = OwnKind | 'clock' | 'computer' | 'command'
-export type WidgetSize = 'full' | 'half' | 'third' | 'sixth'
+export type WidgetSize = 'full' | 'half' | 'third' | 'sixth' | `${number}%`
 export type WidgetTone = 'ok' | 'warn' | 'bad' | 'info' | 'accent' | 'quiet'
 export type WidgetView = 'stat' | 'facts' | 'list' | 'meters' | 'bars' | 'text'
 

@@ -6,6 +6,7 @@ import { holdStill, useStill } from '@/app/still.ts'
 import { clockTime, dayLabel } from '@/features/reports/time.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { historyBadge } from './history-search.ts'
 import { MessageText } from './markdown.ts'
 import { ShellTranscript } from './MessageList.tsx'
 import { StoredImages } from './StoredImages.tsx'
@@ -13,6 +14,7 @@ import { StoredImages } from './StoredImages.tsx'
 export interface HistoryViewProps {
   title: string
   when: string
+  source?: HistoryConversation['source']
   /** Null while it is being read. */
   conversation: (Pick<HistoryConversation, 'messages' | 'earlier' | 'cut'> & Partial<Pick<HistoryConversation, 'id'>>) | null
   /** Why it could not be read. */
@@ -23,13 +25,11 @@ export interface HistoryViewProps {
   onClose: () => void
 }
 
-const AUTHOR = { user: 'You', assistant: 'hobkin' } as const
-
 /**
  * An earlier conversation, opened from History over the chat. It only reads: nothing here sends, resumes or changes
  * it. It opens at its end, as the chat does, and Escape or "Back to now" returns to the conversation going on now.
  */
-export function HistoryView({ title, when, conversation, error, onBack, onClose }: HistoryViewProps) {
+export function HistoryView({ title, when, source = 'main', conversation, error, onBack, onClose }: HistoryViewProps) {
   const still = useStill()
   const scroller = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -37,6 +37,7 @@ export function HistoryView({ title, when, conversation, error, onBack, onClose 
   }, [conversation])
   const said = (words: string) => <li className="py-10 text-center text-[14px] text-muted-foreground">{words}</li>
   const now = Date.now()
+  const assistant = source === 'main' ? 'hobkin' : historyBadge[source]
 
   return (
     <motion.section
@@ -60,7 +61,7 @@ export function HistoryView({ title, when, conversation, error, onBack, onClose 
         </button>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] leading-tight">{title}</span>
-          <span className="block truncate text-[12px] text-muted-foreground">{when}</span>
+          <span className="block truncate text-[12px] text-muted-foreground">{historyBadge[source]} · {when}</span>
         </span>
         <button
           type="button"
@@ -81,7 +82,7 @@ export function HistoryView({ title, when, conversation, error, onBack, onClose 
             return (
               <li key={index} className={cn('flex min-w-0 flex-col gap-1', mine && 'items-end')}>
                 <div className="flex items-baseline gap-2">
-                  <span className="eyebrow">{AUTHOR[message.role]}</span>
+                  <span className="eyebrow">{message.author ?? (mine ? 'You' : assistant)}</span>
                   {message.at === null ? null : (
                     <time dateTime={new Date(message.at).toISOString()} className="text-[11px] text-muted-foreground tabular-nums">
                       {dayLabel(message.at, now)}, {clockTime(message.at)}

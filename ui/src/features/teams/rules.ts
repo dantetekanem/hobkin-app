@@ -4,7 +4,7 @@ import { runsOnFull } from './runs-on.ts'
 
 /**
  * How a run's pi-extended-teams agents read on its screen (`046-teams-layer`). Pure, so it is tested without a window.
- * These are the run's own agents, shown and never controlled: nothing here can reach them.
+ * Presentation only; actions are handled by the agent's owning Pi.
  */
 
 /** One agent as a screen lists it: which run it came in, and an id no other row on the page has. */

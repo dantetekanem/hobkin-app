@@ -13,7 +13,7 @@ import { runsOnFull, runsOnWords } from './runs-on.ts'
 /**
  * A run's pi-extended-teams agent as the navigator shows it (`046-teams-layer`, `SubagentActivity.tsx`): read only. What
  * it was asked, how it stands and when, its last steps from its own session when teams kept one, and the messages
- * between it and the run. There is no input and no stop: hobkin shows these agents and never reaches them.
+ * between it and the run. Controls in a custom window belong to the navigator, not this transcript.
  */
 
 /** Its face: a running one moves, a queued one waits faint, one hobkin lost track of is grey, and an ended one wears its mark. */

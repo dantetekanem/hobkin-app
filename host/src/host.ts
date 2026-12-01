@@ -268,7 +268,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const other = runningHost(root)
   if (other) throw Error(`A host is already serving ${root} (process ${other.pid}).`)
   // The app keeps this host when it starts another once this one ends, so this one can restart onto newer code.
-  const kept = options.dev === true && keptByApp(parentCommand())
+  const desktop = (dev || (live && real)) && keptByApp(parentCommand())
+  const kept = dev && desktop
   // A copy run from git hears of a new version on GitHub (077-new-version).
   const versions = new NewVersion({ repo: REPO, looks: live })
 
@@ -496,7 +497,15 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   }
   // The integrations: each folder under `integrations/`, found now that what they read is there (spec 064).
   const loadedIntegrations = (integrationHost = await IntegrationHost.load({
+    reviews: {
+      prepare: (id, flags) => reviews.prepare(id, { refresh: flags?.refresh, changeReview: flags?.changeReview, byAgent: true }),
+      stop: (id, reason) => reviews.stop(id, undefined, reason),
+      status: (id) => reviews.status(id),
+      list: () => reviews.list(),
+      onChange: (listener) => reviews.subscribe(listener),
+    },
     integrations: options.integrationFolder,
+    realMacDesktop: desktop && real && live && process.platform === 'darwin',
     live,
     ...(options.reviewGh ? { gh: options.reviewGh } : {}),
     integrationOptions: options.integrationOptions,
@@ -554,7 +563,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
     log: (line, error) => log(`${line}${error ? ` ${error instanceof Error ? error.message : String(error)}` : ''}`),
   })
-  const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles)
+  const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles, () => owner.app?.runtime.state())
   const sync = new StateSync(facts())
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
@@ -1008,6 +1017,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     signIn: signIn.state,
     models: signIn.models,
     viewState: null,
+    reviewedScreens: loadedIntegrations.reviewedScreens(server!.port),
     timings: true,
     watch: true,
   })
@@ -1052,7 +1062,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     token,
     origins: options.origins ?? [APP_ORIGIN, ...(dev ? [DEV_UI_ORIGIN] : [])],
     dev,
-    serve: (request, response) => canvases.serve(request, response),
+    serve: (request, response) => loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) || canvases.serve(request, response),
     onConnection: (socket, request) => {
       owner.reconnectStartup()
       send(socket, hello())

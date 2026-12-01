@@ -80,6 +80,8 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 
 Partial formal model: [`GitHubReadCache.tla`](../tla/GitHubReadCache.tla), [`GitHubReadCache.cfg`](../tla/GitHubReadCache.cfg). A4 maps to Start/Join and NoSecondStart; A5 maps to Fail and Preservation. This abstracts one host instance, serialized callbacks, and no concurrent closure notifications (which can legitimately change the cache). The separate `GitHubReviewRefresh` model concerns AI review badges, not these lists. Shared host, keyboard and integration boundaries (002, 019, 023), other acceptance criteria and visual/native checks remain outside this proof.
 
+Partial display model: [`GitHubProjectFilter.tla`](../tla/GitHubProjectFilter.tla), [`GitHubProjectFilter.cfg`](../tla/GitHubProjectFilter.cfg). A21 maps to Select and Preservation for open issue membership. The finite input assumes normalized repository identities and an unchanged source during tab selection; All restores all rows. The implementation comparison is `integrations/github/test/window-projects.test.ts` ("project filter observations follow the repository projection model"). Counts, reviewed history, actual tab availability, persistence and native presentation are not modeled. The 002-host and 023-integrations source boundaries and the 019-keyboard selection boundary remain unproved jointly.
+
 - A1. `host/test/github.test.ts` › "reads the three lists from one gh answer"
 - A2. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"
 - A3. `host/test/github.test.ts` › "gh runs only the fixed read, and how it ends becomes the connection"

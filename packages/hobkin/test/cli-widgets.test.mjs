@@ -76,6 +76,15 @@ test('a widget is added where it is asked and a wrong one is refused with the bo
   assert.equal(readFileSync(join(folder, BOARD), 'utf8'), before, 'nothing refused changed the board');
 });
 
+test('widget rules accept custom percentage widths without snapping to a preset', () => {
+  for (const size of ['.5%', '37.5%', '62.5%', '100%']) {
+    assert.equal(checkWidget({ kind: 'week', size }).size, size);
+  }
+  for (const size of ['0%', '-1%', '101%', '50% auto']) {
+    assert.throws(() => checkWidget({ kind: 'week', size }), /size/);
+  }
+});
+
 test('change, move, remove and reset change the board', async () => {
   const root = temp();
   await widgets(root, ['add'], { id: 'weather', kind: 'command', title: 'Weather', run: 'echo 12', every: '1h' });

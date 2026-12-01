@@ -47,7 +47,7 @@ test("T opens the change's first model that needs a look: one that breaks before
   assert.deepEqual(rows.map((row) => row.file), ['Alpha.tla', 'Beta.tla', 'Gamma.tla', 'Unchecked.tla'])
   assert.equal(firstToLook(rows), 'beta')
   // Two that break: the first the review lists.
-  assert.equal(firstToLook(rowsOf(run('alpha', 'Alpha'), broken('beta', 'Beta'), broken('delta', 'Delta'))), 'beta')
+  assert.equal(firstToLook(rowsOf(run('alpha', 'Alpha'), broken('beta', 'Beta'), broken('gamma', 'Gamma'))), 'beta')
   // One still checking comes before one that holds; one that holds with a part that never ran before one that holds whole.
   assert.equal(firstToLook(rowsOf(run('alpha', 'Alpha'), run('gamma', 'Gamma', { outcome: 'checking' }))), 'gamma')
   assert.equal(firstToLook(rowsOf(run('alpha', 'Alpha'), run('beta', 'Beta', { actions: [{ name: 'Post', count: 0 }] }))), 'beta')

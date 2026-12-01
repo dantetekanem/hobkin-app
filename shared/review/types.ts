@@ -285,7 +285,18 @@ export interface ReviewSpec {
   openQuestions: string[]
 }
 
+export interface ReviewModel {
+  spec: string
+  run: string
+  result: 'holds' | 'violated' | 'error'
+  states: number
+  unfired: string[]
+  broken?: string
+  steps?: number
+}
+
 export interface Review {
+  models?: ReviewModel[]
   version: 1
   id: string
   change: ReviewChange

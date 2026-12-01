@@ -6,6 +6,7 @@ import { Type } from 'typebox'
 import { allCommands, checkArguments, commandDefinition, isCommand, isScreen, registerIntegration } from '#shared/commands/registry.ts'
 import { defineIntegration, type IntegrationManifest } from '#shared/integration/manifest.ts'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
+import { IDLE_STATUS } from '#shared/review/status.ts'
 import { runCommand, Unavailable } from '../src/commands.ts'
 import { createClientTool } from '../src/client-tool.ts'
 import type { CommandCall, HostContext, HostPart, ToolHooks } from '../src/integration-contract.ts'
@@ -15,6 +16,24 @@ import { ToolCallWatcher } from '../src/tool-calls.ts'
 import echo from './fixtures/integrations/echo/integration.ts'
 import echoHost from './fixtures/integrations/echo/host.ts'
 import { afterTest, Client, hostFor } from './support.ts'
+
+test('integrations can prepare and stop reviews only when the host provides reviews', async (t) => {
+  const id = 'pr:example:owner/repo/1'
+  const calls: unknown[] = []
+  let context!: HostContext
+  const capture = (name: string) => inline(name, (given) => { context = given; return {} })
+  await loaded(t, {}, [capture('without-reviews')])
+  assert.equal('reviews' in context, false)
+  await loaded(t, {}, [capture('with-reviews')], { reviews: {
+    prepare: (id, flags) => { calls.push([id, flags]); return IDLE_STATUS(id) },
+    stop: (id, reason) => { calls.push([id, reason]); return IDLE_STATUS(id) },
+    status: IDLE_STATUS, list: () => ({ reviews: [] }),
+  } })
+  assert.ok(context.reviews)
+  context.reviews.prepare(id, { changeReview: true })
+  context.reviews.stop(id, 'Superseded')
+  assert.deepEqual(calls, [[id, { changeReview: true }], [id, 'Superseded']])
+})
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/integrations', import.meta.url))
 

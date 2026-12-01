@@ -1,4 +1,5 @@
 import { ArrowDown } from 'lucide-react'
+import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
@@ -91,6 +92,10 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
   const mood = finished ? 'idle' : (agent?.mood ?? 'idle')
   const standing = finished ? 'finished' : waiting ? 'waiting for you' : agent?.doing
   const line = agent ? `${agent.project} · ${standing} · ${agent.tier}` : null
+  // How full its context is: live while it works, and as it was when it ended or went to wait (083-context-meter).
+  const live = useHost((state) => contextsOf(state.snapshot)[agentId])
+  const last = useHost((state) => state.snapshot.runs?.find(({ id }) => id === agentId)?.context)
+  const context = currentContext(live, last)
 
   return (
     <PartFrame>
@@ -109,6 +114,7 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
         line={line}
         end={agent && !finished ? { ready: canEnd, why: RUN_END } : null}
         status={status}
+        context={context}
       />
       {agent ? <AgentLines agentId={agentId} hue={hue} className="mx-[10%]" /> : null}
       <Exchange agentId={agentId} hue={hue} question={question} waiting={waiting} idle={idle} />

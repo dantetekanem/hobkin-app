@@ -18,7 +18,7 @@ const SAMPLE: ReviewedChange = {
 
 /**
  * What TLC said at the reviewed head of each model in focus, from the `proofs` slice, so a check that runs moves on the
- * card as it runs. None for a pull request, or for a focus with no model file.
+ * card as it runs. A pull request uses its reviewed head.
  */
 export function useModelLines(focus: readonly string[]): ModelLine[] {
   const review = useSession((session) => session.review)
@@ -29,16 +29,16 @@ export function useModelLines(focus: readonly string[]): ModelLine[] {
     const change = reviewedChange(review)
     if (!change) return []
     const nodes = key.split(' ').map((id) => nodeOf.get(id)).filter((node): node is ReviewNode => node != null)
-    return modelLines(proofs, change, modelsIn(nodes, review.files))
+    return modelLines(proofs, change, modelsIn(nodes, review.files), review.models)
   }, [key, nodeOf, proofs, review])
 }
 
-/** The change's TLA+ models as the panel lists them, one row each, at the reviewed head, live. None for a pull request. */
+/** The change's TLA+ models as the panel lists them, one row each, at the reviewed head, live. */
 export function useModelRows(): ModelRow[] {
   const review = useSession((session) => session.review)
   const { proofs, live } = useProofRuns()
   return useMemo(() => {
     const change = reviewedChange(review) ?? (!live && review.id === SAMPLE_CHANGE ? SAMPLE : null)
-    return change ? reviewModelRows(proofs, change, changedModels(review.files)) : []
+    return change ? reviewModelRows(proofs, change, changedModels(review.files), review.models) : []
   }, [live, proofs, review])
 }

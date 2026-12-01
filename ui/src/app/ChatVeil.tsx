@@ -1,5 +1,7 @@
 import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { useEffect, useState } from 'react'
+import type { HistoryEntry } from '#shared/commands/registry.ts'
+import { historyBadge, matchesHistory } from '@/features/chat/history-search.ts'
 import { HistoryView, type HistoryViewProps } from '@/features/chat/HistoryView.tsx'
 import { clockTime, dayLabel } from '@/features/reports/time.ts'
 import { spring } from '@/lib/motion.ts'
@@ -90,6 +92,7 @@ export function ChatVeil() {
 
 /** A row of the list. `when` says "Now" for the conversation hobkin is in, which holds what `/clear` hid. */
 interface Listed {
+  source?: HistoryEntry['source']
   id: string
   title: string
   when: string
@@ -109,7 +112,7 @@ const SAMPLE: HistoryViewProps['conversation'] = {
 }
 
 /**
- * hobkin's main conversations, newest first, read from the host's home each time History opens. Choosing one opens
+ * Main and agent conversations, newest first, read from the host's home each time History opens. Choosing one opens
  * it in place of the list. Its back arrow returns to the list at the same row.
  */
 function Conversations({ onClose }: { onClose: () => void }) {
@@ -117,12 +120,14 @@ function Conversations({ onClose }: { onClose: () => void }) {
   const sample = useSessions()
   const setVeilActive = useView((view) => view.setVeilActive)
   const home = useHost((state) => state.home), epoch = useHost((state) => state.epoch)
+  const [query, setQuery] = useState('')
   const [listed, setListed] = useState<Listed[] | string | null>(null)
   const [opened, setOpened] = useState<{ home: string | null; epoch: number; row: number; chosen: Listed; conversation: HistoryViewProps['conversation']; error: string | null } | null>(null)
 
   useEffect(() => {
     setOpened(null)
     setListed(null)
+    setQuery('')
     if (!live) return
     let gone = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -132,7 +137,7 @@ function Conversations({ onClose }: { onClose: () => void }) {
       runCommand('history.list').then(
         ({ conversations, titling }) => {
           if (gone) return
-          setListed(conversations.map(({ id, title, at, messages, current }) => ({ id, title, messages, when: when(at, current) })))
+          setListed(conversations.map(({ id, source, title, at, messages, current }) => ({ id, source, title, messages, when: when(at, current) })))
           if (titling && titling > 0) timer = setTimeout(() => load(false), TITLING_EVERY)
         },
         (error: unknown) => {
@@ -167,29 +172,51 @@ function Conversations({ onClose }: { onClose: () => void }) {
       setVeilActive(opened.row)
       setOpened(null)
     }
-    return <HistoryView title={opened.chosen.title} when={opened.chosen.when} conversation={opened.conversation} error={opened.error} onBack={back} onClose={onClose} />
+    return (
+      <HistoryView
+        title={opened.chosen.title}
+        when={opened.chosen.when}
+        source={opened.chosen.source}
+        conversation={opened.conversation}
+        error={opened.error}
+        onBack={back}
+        onClose={onClose}
+      />
+    )
   }
 
-  const rows = live ? listed : sample
+  const all: Listed[] | string | null = live ? listed : sample
+  const rows = Array.isArray(all) ? all.filter(row => matchesHistory(row, query)) : all
   return (
-    <div role="listbox" aria-label="Earlier conversations" data-veil-list className="scroll-quiet min-h-0 overflow-y-auto px-3 pt-2 pb-4">
-      <div className="mx-auto flex max-w-[640px] flex-col gap-0.5">
-        {typeof rows === 'string' || !rows?.length ? (
-          <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">{typeof rows === 'string' ? rows : rows ? 'No conversations yet.' : 'Looking for conversations…'}</p>
-        ) : (
-          rows.map((session, row) => (
-            <Row key={session.id} row={row} onChoose={() => open(row, session)}>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] leading-tight">{session.title}</span>
-                <span className="block truncate text-[12px] text-muted-foreground">
-                  {session.when} · {session.messages} messages
-                </span>
-              </span>
-            </Row>
-          ))
-        )}
+    <>
+      <div className="mx-auto w-full max-w-[664px] px-3 pt-3">
+        <input autoFocus type="search" aria-label="Search conversation history" placeholder="Search by title or badge…" value={query}
+          onChange={event => {
+            setQuery(event.target.value)
+            setVeilActive(0)
+          }}
+          className="w-full rounded-xl bg-surface-2 px-3 py-2 text-[14px]" />
       </div>
-    </div>
+      <div role="listbox" aria-label="Earlier conversations" data-veil-list className="scroll-quiet min-h-0 overflow-y-auto px-3 pt-2 pb-4">
+        <div className="mx-auto flex max-w-[640px] flex-col gap-0.5">
+          {typeof rows === 'string' || !rows?.length ? (
+            <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">{typeof rows === 'string' ? rows : rows ? (query.trim() ? 'No matching conversations.' : 'No conversations yet.') : 'Looking for conversations…'}</p>
+          ) : (
+            rows.map((session, row) => (
+              <Row key={session.id} row={row} onChoose={() => open(row, session)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] leading-tight">{session.title}</span>
+                  <span className="block truncate text-[12px] text-muted-foreground">
+                    {session.when} · {session.messages} messages
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium">{historyBadge[session.source ?? 'main']}</span>
+              </Row>
+            ))
+          )}
+        </div>
+      </div>
+    </>
   )
 }
 

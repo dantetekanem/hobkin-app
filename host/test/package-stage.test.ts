@@ -177,3 +177,14 @@ test('stages each integration folder\'s manifest and host part, and nothing else
   )
   assert.deepEqual(integrationEntries([]), [])
 })
+
+test('integration entry selection agrees with the bounded package model for every candidate listing', () => {
+  const paths = ['a/integration.ts', 'a/host.ts', 'b/integration.ts', 'b/host.ts', 'a/window.tsx', 'a/test/host.test.ts', 'Bad_Name/host.ts', 'host.ts']
+  for (let mask = 0; mask < 2 ** paths.length; mask++) {
+    const listing = paths.filter((_, index) => mask & (1 << index))
+    const expected = paths.slice(0, 4).filter((path) => listing.includes(path)).map((path) => `integrations/${path}`).sort()
+    assert.deepEqual(integrationEntries(listing), expected)
+  }
+  const staged = integrationEntries(paths)
+  assert.throws(() => assert.deepEqual([...staged, 'integrations/a/window.tsx'], staged))
+})

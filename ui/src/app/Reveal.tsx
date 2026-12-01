@@ -1,5 +1,5 @@
 import { motion, type Variants } from 'motion/react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { tween } from '@/lib/motion.ts'
 import { useStill } from './still.ts'
 
@@ -39,9 +39,9 @@ const still: Variants = {
   exit: { opacity: 0, transition: tween.exit },
 }
 
-export function Rise({ children, className }: { children: ReactNode; className?: string }) {
+export function Rise({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
   return (
-    <motion.div variants={useStill() ? still : rise} className={className}>
+    <motion.div variants={useStill() ? still : rise} className={className} style={style}>
       {children}
     </motion.div>
   )

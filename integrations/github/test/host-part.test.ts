@@ -158,7 +158,7 @@ test('a pull request that merged on another code host leaves GitHub alone: nothi
   await run(part, 'github.refresh', {})
   const before = source.reads
 
-  part.onMerged?.({ url: 'https://delta.example.invalid/octo/app/pull/4', repo: 'octo/app', number: 4 })
+  part.onMerged?.({ url: 'https://other-host.example.invalid/octo/app/pull/4', repo: 'octo/app', number: 4 })
   await settle()
   t.mock.timers.tick(10_000)
   await settle()

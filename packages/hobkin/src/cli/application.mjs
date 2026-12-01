@@ -7,6 +7,7 @@ import { createOwnedLifecycle } from './owned-agent-lifecycle.mjs';
 import { HobkinRunner } from './runner.mjs';
 import { JobActivity, MOST_OUTPUT, MOST_STEPS } from './job-activity.mjs';
 import { createPulses, createPulseWire, feedPiEvent } from './pulse.mjs';
+import { CONTEXT_EVENT, contextField, createContexts, lastContext } from './context-meter.mjs';
 import { TeamsAgents } from './teams-agents.mjs';
 import { CompatibilityDelivery } from './compatibility.mjs';
 import { namingExtensions, runHarness as defaultRunHarness } from './harnesses.mjs';
@@ -253,6 +254,8 @@ export class HobkinApplication {
   // Each working run's pulse and the main turn's, and what of them is on the wire (054-working-line).
   pulses = createPulses();
   pulseWire = createPulseWire();
+  // How full each working run's context is, as its engine last read it (083-context-meter).
+  contexts = createContexts();
   // Which tick read each Work status, in order, so a rebuild never shows Work older than one already published (`keepNewerWork`).
   workReads = new WeakMap();
   workReadCount = 0;
@@ -286,6 +289,11 @@ export class HobkinApplication {
   }
 
   observeActivity(id, event) {
+    // How full its context is (083-context-meter): kept for the window, and nothing a run's steps show.
+    if (event?.type === CONTEXT_EVENT) {
+      if (this.contexts.keep(id, event.context)) this.requestRefresh(true);
+      return;
+    }
     this.feedPulse(id, event);
     try {
       if (!this.jobActivity.has(id)) {
@@ -669,6 +677,7 @@ export class HobkinApplication {
       ...this.snapshot,
       jobActivity: Object.fromEntries([...this.jobActivity].map(([id, feed]) => [id, feed.snapshot()])),
       pulses: this.publishedPulses(),
+      contexts: this.contexts.published(),
       ...this.runtime.helpers(),
       teamsAgents: this.teamsAgents?.snapshot() ?? {},
       mainActivity: this.runtime.mainActivity(),
@@ -935,6 +944,8 @@ export class HobkinApplication {
           ...(run.status === WAITING ? { waitUntil: run.wait?.until, waitNote: run.wait?.note } : {}),
           ...(run.wait ? { waits: run.wait.waits } : {}),
           ...idleFields(run, this.runner?.idle?.get(run.id)),
+          // How full its context was when it ended or went to wait (083-context-meter). A working run's is in `contexts`.
+          ...contextField(lastContext(run)),
         })),
       ],
       lastTick: loaded.lastTick,
@@ -992,6 +1003,7 @@ export class HobkinApplication {
       if (!active.has(id)) this.jobActivity.delete(id);
     }
     this.endStoppedPulses(state.runs);
+    this.contexts.endStopped(state.runs);
     this.noticeRunIds = noticedRunIds;
     for (const { id, tone } of notices.filter(({ id }) => !this.noticesCounted.has(id))) {
       this.noticesCounted.add(id);
@@ -1004,6 +1016,7 @@ export class HobkinApplication {
       ...visible,
       jobActivity,
       pulses: this.publishedPulses(),
+      contexts: this.contexts.published(),
       ...helpers,
       // The main chat runs as long as hobkin does, so its teams agents are never taken for those of a run that ended.
       teamsAgents: this.teamsAgents?.snapshot(new Set([...active, MAIN_AGENT])) ?? {},

@@ -14,14 +14,13 @@ export function boardOf(state: WidgetsState | null): WidgetsState {
 }
 
 /**
- * Each size's share of Home's six columns. A narrow Home draws every widget full width, and one of middling width a
- * third as a half, so a clock never squeezes.
+ * Presets adapt to the board. Explicit percentages keep the width the user chose.
  */
-export const SPAN: Record<WidgetSize, string> = {
-  full: 'col-span-6',
-  half: 'col-span-6 @min-[760px]:col-span-3',
-  third: 'col-span-6 @min-[760px]:col-span-3 @min-[1000px]:col-span-2',
-  sixth: 'col-span-6 @min-[760px]:col-span-3 @min-[1000px]:col-span-1',
+export const SPAN: Partial<Record<WidgetSize, string>> = {
+  full: 'w-full',
+  half: 'w-full @min-[760px]:w-1/2',
+  third: 'w-full @min-[760px]:w-1/2 @min-[1000px]:w-1/3',
+  sixth: 'w-full @min-[760px]:w-1/2 @min-[1000px]:w-1/6',
 }
 
 export interface ClockFace {

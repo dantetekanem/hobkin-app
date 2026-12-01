@@ -32,6 +32,19 @@ test('a restore needs the word typed', () => {
   assert.equal(confirmsRestore(''), false)
 })
 
+test('restore wait observations match the model and reject ignoring queued runs', () => {
+  const verify = (waits: typeof restoreWaitsFor) => {
+    for (const busy of [false, true]) {
+      for (const state of ['running', 'queued', 'cancelling', 'completed', 'absent']) {
+        const runs = state === 'absent' ? [] : [{ title: 'Fixture', state }]
+        assert.equal(waits({ busy, runs }) !== null, busy || ['running', 'queued', 'cancelling'].includes(state))
+      }
+    }
+  }
+  verify(restoreWaitsFor)
+  assert.throws(() => verify(({ busy, runs }) => restoreWaitsFor({ busy, runs: runs?.filter(({ state }) => state !== 'queued') })), assert.AssertionError)
+})
+
 test('a restore waits while hobkin answers or anything runs, and says what', () => {
   assert.equal(restoreWaitsFor({ busy: false, runs: [] }), null)
   assert.equal(restoreWaitsFor({}), null)

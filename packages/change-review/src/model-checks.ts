@@ -6,7 +6,7 @@
  * lines, so it lowers no break found in them.
  */
 import { isModelFile } from './tla.ts'
-import type { FloorExtras, ModelCheck, ReviewNode } from './types.ts'
+import type { FloorExtras, ModelCheck, ModelChecker, ModelRequest, ReviewNode } from './types.ts'
 
 const count = (value: number) => value.toLocaleString('en-US')
 const fileOf = (spec: string) => spec.split('/').filter(Boolean).at(-1) ?? spec
@@ -30,6 +30,32 @@ function modelOf(check: ModelCheck): NonNullable<FloorExtras['model']> {
   return { result: 'holds', said: `TLC checked ${file} at this commit: it holds in ${count(check.states)} states${rules}` }
 }
 
+/** Keep completed evidence, retry errors, and never attribute an unfinished check to this commit. */
+export async function checkMissingModels(
+  pairs: readonly Pick<ModelRequest, 'spec' | 'cfg'>[], request: Omit<ModelRequest, 'spec' | 'cfg'>,
+  checks: ModelCheck[], checkModel: ModelChecker, progress: (done: number, line: string) => void, problems: string[],
+): Promise<void> {
+  for (const [index, pair] of pairs.entries()) {
+    if (request.signal?.aborted) return
+    const previous = checks.findIndex((entry) => entry.spec === pair.spec)
+    if (previous >= 0) {
+      if (checks[previous]!.result !== 'error') continue
+      checks.splice(previous, 1)
+    }
+    progress(index, `TLC is checking ${pair.spec}`)
+    try {
+      const check = await checkModel({ ...request, ...pair })
+      if (check && check.spec !== pair.spec) throw Error('The checker returned a different model')
+      if (check) checks.push(check)
+      progress(index + 1, check ? `${modelOf(check).said} (run ${check.run})` : `${pair.spec} was not checked`)
+    } catch (error) {
+      const line = `TLC could not check ${pair.spec}: ${error instanceof Error ? error.message : String(error)}`
+      problems.push(line)
+      progress(index + 1, line)
+    }
+  }
+}
+
 /** What a check says of a file its model names: what the model showed, and what that does not show. */
 function modeledWords(check: ModelCheck): string {
   const file = fileOf(check.spec)
@@ -48,8 +74,8 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
  * A violation is also a finding on each file it models. A model or config no check speaks for is marked unchecked.
  * Changes the nodes in place.
  */
-export function applyModelChecks(nodes: ReviewNode[], checks: readonly ModelCheck[]): void {
-  const paths = [...nodes.map((node) => node.path), ...checks.map((check) => check.spec)]
+export function applyModelChecks(nodes: ReviewNode[], checks: readonly ModelCheck[], known: readonly string[] = []): void {
+  const paths = [...known, ...nodes.map((node) => node.path), ...checks.map((check) => check.spec)]
   for (const node of nodes) {
     const own = checks.find((check) => node.path === check.spec || node.path === check.spec.replace(/\.tla$/, '.cfg'))
     // A model or its config with no check at this commit, as for a pull request: it needs one that passes.

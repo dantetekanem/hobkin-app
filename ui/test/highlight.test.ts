@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CODE_THEMES, highlightCode, highlightInChunks, languageOf, loadedLanguages, tokenStyle, type Highlighted } from '../src/features/review/code/highlight.ts'
 
+import { loadGrammar } from '../src/features/review/code/languages.ts'
+
 const sample = `// One word for what the main agent is doing.
 export function doingAfter(previous: string | null, event: TurnEvent): string | null {
   const part = event?.assistantMessageEvent?.type
@@ -59,6 +61,20 @@ test('loads the grammar of the language shown, and no other', async () => {
   assert.ok(loadedLanguages().includes('javascript'))
 })
 
+test('grammar requests reuse the cached promise and unknown languages do not load a grammar', async () => {
+  const first = loadGrammar('typescript')
+  assert.equal(loadGrammar('typescript'), first)
+  assert.ok((await first)?.length)
+  assert.equal(loadGrammar('typescript'), first, 'reuse after resolution')
+
+  const other = loadGrammar('javascript')
+  assert.notEqual(other, first)
+  assert.equal(loadGrammar('javascript'), other)
+  assert.ok((await other)?.length)
+  assert.equal(await loadGrammar(null), null)
+  assert.equal(await loadGrammar('unknown-language'), null)
+})
+
 test('a language it does not know shows as plain text', async () => {
   const plain = await highlightCode('first line\n  second line\n', null)
 
@@ -72,6 +88,20 @@ test('a language it does not know shows as plain text', async () => {
   assert.equal(languageOf('CHANGELOG.md'), 'markdown')
   assert.equal(languageOf('assets/logo.png'), null)
   assert.equal(languageOf('Makefile'), null)
+})
+
+test('highlight delivery follows ReviewHighlightChunks prefix traces', async () => {
+  const code = Array.from({ length: 5 }, (_, index) => `const n${index} = ${index}`).join('\n')
+  async function prefixTrace(language: string | null) {
+    const trace = [0]
+    for await (const part of highlightInChunks(code, language, 2)) {
+      assert.equal(part.from, trace.at(-1), 'each part starts at the end of the previous one')
+      trace.push(part.from + part.lines.length)
+    }
+    return trace
+  }
+  assert.deepEqual(await prefixTrace('typescript'), [0, 2, 4, 5])
+  assert.deepEqual(await prefixTrace(null), [0, 5])
 })
 
 test('a long file comes in parts that add up to the same tokens', async () => {

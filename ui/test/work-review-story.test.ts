@@ -68,6 +68,15 @@ test('the offer counts every review waiting on the user: ready, running and wait
   assert.equal(offersStory(waiting.slice(1)), false)
 })
 
+test('offer projection matches the bounded model and rejects an off-by-one threshold', () => {
+  const matches = (offer: typeof offersStory) => [9, 10, 11].every((count) => {
+    const rows = waitingRows(rowsFor(Array.from({ length: count }, (_, n) => ready(`r${n}`))))
+    return offer(rows) === (count !== 9)
+  })
+  assert.equal(matches(offersStory), true)
+  assert.equal(matches((rows) => rows.length > 10), false)
+})
+
 test('the story walks the queue, skips a review that is gone, and ends after the last', () => {
   const story = startStory(['a', 'b', 'c', 'd'])!
   assert.equal(storyPlace(story), '1 of 4')

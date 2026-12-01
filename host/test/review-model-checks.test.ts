@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { modelChecksAt, reviewModelChecks } from '../src/review/model-checks.ts'
+import { checkerForReview, modelChecksAt, reviewModelChecks } from '../src/review/model-checks.ts'
 import { temporaryDirectory } from './support.ts'
 
 const SPEC = '_specs/tla/sale/Sale.tla'
@@ -28,7 +28,7 @@ function modeledChange(t: TestContext) {
   }
   git('init', '--quiet', '--initial-branch=main')
   const base = commit({ 'src/sale.js': 'export const sell = (stock) => stock - 1\n' })
-  const head = commit({ 'src/sale.js': 'export const sell = (stock) => Math.max(0, stock - 1)\n', [SPEC]: SPEC_TEXT })
+  const head = commit({ 'src/sale.js': 'export const sell = (stock) => Math.max(0, stock - 1)\n', [SPEC]: SPEC_TEXT, [SPEC.replace('.tla', '.cfg')]: 'INIT Init\n' })
   /** A run as `hobkin proof check` leaves it in the home. */
   const run = (id: string, more: Record<string, unknown> = {}) => {
     mkdirSync(join(data, 'proofs', id), { recursive: true })
@@ -38,6 +38,8 @@ function modeledChange(t: TestContext) {
       item: '4f2c',
       spec: SPEC,
       head,
+      cfg: SPEC.replace('.tla', '.cfg'),
+      cfgHash: createHash('sha256').update('INIT Init\n').digest('hex'),
       specHash: createHash('sha256').update(SPEC_TEXT).digest('hex'),
       tool: 'TLC 1.7.4',
       started: '2026-11-21T06:02:42.559Z',
@@ -55,6 +57,72 @@ function modeledChange(t: TestContext) {
   }
   return { repo, data, base, head, run }
 }
+
+test('new checks wait for result.json and reject a mismatched result', async (t) => {
+  const { repo: cwd, data, head, run } = modeledChange(t)
+  const cfg = SPEC.replace('.tla', '.cfg')
+  const input = { cwd, spec: SPEC, cfg, head, changed: [] }
+  for (const valid of [false, true]) {
+    const id = valid ? 'valid' : 'invalid'
+    const check = checkerForReview({ kind: 'change', slug: 'shop', item: '4f2c' }, () => data, async () => ({
+      check(options) {
+        assert.deepEqual(options, { home: data, root: cwd, spec: SPEC, cfg, head, minutes: 10, project: 'shop', item: '4f2c' })
+        const folder = join(data, 'proofs', id)
+        mkdirSync(folder, { recursive: true })
+        writeFileSync(join(folder, 'events.jsonl'), JSON.stringify({ type: 'end', outcome: 'holds' }))
+        setTimeout(() => run(id, valid ? {} : { cfgHash: 'wrong' }), 50)
+        return { id }
+      },
+      stop() { assert.fail('not cancelled') },
+    }))
+    if (valid) assert.equal((await check(input))?.run, id)
+    else await assert.rejects(check(input), /committed model/)
+  }
+})
+
+test('cancelling a review stops its run; a link outside the checkout never starts one', async (t) => {
+  const { repo: cwd, data, head } = modeledChange(t)
+  const cfg = SPEC.replace('.tla', '.cfg')
+  const ctrl = new AbortController()
+  const stopped: string[] = []
+  const check = checkerForReview({ kind: 'pull', owner: 'example', repo: 'shop', number: 1 }, () => data, async () => ({
+    check() { ctrl.abort(); return { id: 'started' } },
+    stop({ id }) { stopped.push(id) },
+  }))
+  const input = { cwd, spec: SPEC, cfg, head, changed: [] }
+  await assert.rejects(check({ ...input, signal: ctrl.signal }), /abort/i)
+  assert.deepEqual(stopped, ['started'])
+  const outside = join(cwd, '..', 'outside')
+  renameSync(join(cwd, cfg), outside)
+  symlinkSync(outside, join(cwd, cfg))
+  await assert.rejects(check(input), /plain file/)
+})
+
+test('a run that ends without its record reports why it failed', async (t) => {
+  const { repo: cwd, data, head } = modeledChange(t)
+  const cfg = SPEC.replace('.tla', '.cfg')
+  const check = checkerForReview({ kind: 'pull', owner: 'example', repo: 'shop', number: 1 }, () => data, async () => ({
+    check() {
+      const folder = join(data, 'proofs', 'failed')
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'events.jsonl'), JSON.stringify({ type: 'end', outcome: 'error', message: 'no Java' }))
+      return { id: 'failed' }
+    },
+    stop() {},
+  }))
+  await assert.rejects(check({ cwd, spec: SPEC, cfg, head, changed: [] }), /no Java/)
+})
+
+test('a PR reuses a matching committed pair, preferring a break over a newer hold', async (t) => {
+  const { repo: cwd, data, head, run } = modeledChange(t)
+  const cfg = SPEC.replace('.tla', '.cfg')
+  const cfgHash = createHash('sha256').update('INIT Init\n').digest('hex')
+  run('broken', { cfg, cfgHash, outcome: 'broken' })
+  run('newer', { cfg, cfgHash, checkedHead: head })
+  run('wrong', { cfg, cfgHash: '', outcome: 'broken', checkedHead: head })
+  const check = checkerForReview({ kind: 'pull', owner: 'example', repo: 'shop', number: 1 }, () => data)
+  assert.equal((await check({ spec: SPEC, cfg, cwd, head, changed: [SPEC] }))?.run, 'broken')
+})
 
 test("a hobkin change's review is given hobkin's TLC run of each model it adds or touches, at the reviewed head", async (t) => {
   const { repo, data, base, head, run } = modeledChange(t)

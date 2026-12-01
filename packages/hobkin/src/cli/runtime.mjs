@@ -774,6 +774,8 @@ export class HobkinRuntime {
           cost: result.cost ?? run.cost ?? null,
           wait,
           ...(result.performance ? { performance: copy(result.performance) } : {}),
+          // How full its context was as it went to wait (083-context-meter), for its row while it waits.
+          ...(result.context ? { context: copy(result.context) } : {}),
         });
         return copy(run);
       }
@@ -928,6 +930,12 @@ export class HobkinRuntime {
     if (!active.transport || typeof active.transport.commands !== 'function') throw Error('Its process has not started yet.');
     if (active.transportClosed) throw Error('Its process has closed.');
     return active.transport.commands();
+  }
+
+  async controlSubagent(runId, target) {
+    const active = this.active.get(runId);
+    if (!active?.admitted || active.finished || active.transportClosed || !active.transport?.subagent) throw Error('That turn cannot control subagents.');
+    return active.transport.subagent(target);
   }
 
   async forceRun(runId, stop = { source: 'user', reason: 'Stopped from the agent view.' }) {

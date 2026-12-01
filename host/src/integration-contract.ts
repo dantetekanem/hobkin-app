@@ -1,4 +1,5 @@
 import type { Static, TSchema } from 'typebox'
+import type { ReviewList, ReviewStatus } from '#shared/review/status.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import type { CommandOutcome } from './commands.ts'
 import type { GhCall } from './review/gh.ts'
@@ -103,7 +104,16 @@ export interface ToolHooks {
   failClosed?: boolean
 }
 
+export interface HostReviews {
+  prepare(id: string, flags?: { refresh?: boolean; changeReview?: boolean }): ReviewStatus
+  stop(id: string, reason?: string): ReviewStatus
+  status(id: string): ReviewStatus
+  list(): ReviewList
+  onChange?(listener: () => void): () => void
+}
+
 export interface HostContext {
+  readonly reviews?: HostReviews
   /** The integration's id, its folder's name. */
   readonly id: string
   /** A live host: the user's own hobkin and the real services. A scripted host, for development and tests, is not. */

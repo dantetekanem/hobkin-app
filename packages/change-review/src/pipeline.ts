@@ -19,7 +19,7 @@ import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from '
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
 import { gitRepo } from './git.ts'
 import { type ContextEntry, readReviewAnswer, reviewRequest } from './model.ts'
-import { applyModelChecks } from './model-checks.ts'
+import { applyModelChecks, checkMissingModels } from './model-checks.ts'
 import { verifyProofCoverage } from './proof-coverage.ts'
 import { changesOnlyUnread } from './unread.ts'
 import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type AskRatings } from './needs.ts'
@@ -31,7 +31,7 @@ import { addedParts, carryWords, reshapeMap } from './reshape.ts'
 import { applyRiskEvents, compatibleInternalCallShape, type RejectedEvent } from './risk.ts'
 import { runScan, type ScanOutcome, type ScanRequest } from './scan.ts'
 import { renderStory } from './story.ts'
-import { changesOnlyModels, isModelFile } from './tla.ts'
+import { changesOnlyModels, isModelFile, modelPairs } from './tla.ts'
 import { checkBuckets, isTestPath, triage as triageOf } from './triage.ts'
 import { zoneOf } from './zones.ts'
 import type {
@@ -45,6 +45,7 @@ import type {
   HostedChecks,
   ModelCheck,
   ModelRunner,
+  ModelChecker,
   Origin,
   Progress,
   Answered,
@@ -89,6 +90,7 @@ export interface ReviewChangeOptions {
    * rated by it, and each file a model names hears what it showed in its level's reasons.
    */
   modelChecks?: readonly ModelCheck[]
+  checkModel?: ModelChecker
   /** Read-only hosted checks; only results matching this review's exact head are usable. */
   hostedChecks?: HostedChecks
   /**
@@ -470,7 +472,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   let triage = triageOf(meta, { diffs })
   // TLA+ models and their configs are specifications: never high or critical, and a change of only them is never risky.
   const changedPaths = meta.files.map((file) => file.path)
-  const modelPaths = [...changedPaths, ...(options.modelChecks ?? []).map((check) => check.spec)]
+  const pairs = await modelPairs(meta.files.filter((file) => file.status !== 'deleted').map((file) => file.path), async (path) => await repo.text(head, path) !== null)
+  const modelChecks = [...(options.modelChecks ?? [])]
+  const modelPaths = [...changedPaths, ...pairs.map(({ spec }) => spec), ...(options.modelChecks ?? []).map((check) => check.spec)]
   const isModel = (path: string) => isModelFile(path, modelPaths)
   const onlyUnread = await changesOnlyUnread(meta.files, repo, head).catch(() => false)
   const files = progressFiles(out)
@@ -606,6 +610,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     base,
     head,
     hostedChecks,
+    model_checks: modelChecks,
     nodes: list,
     edges,
     coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes },
@@ -637,7 +642,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const readFromDiff = unmapped.filter((node) => !isModel(node.path))
   if (readFromDiff.length) problems.push(`Read from the diff alone, with no map: ${readFromDiff.map((node) => `\`${node.path}\``).join(', ')}.`)
   const provable = nodes.filter((node) => node.kind === 'function' && node.change !== 'removed' && node.facts.effect.value !== 'text')
-  tracker.start('map-proof', provable.length, provable.length ? 'map-proof: finding how this repository runs its tests' : 'map-proof: nothing that runs needs proof')
+  tracker.start('map-proof', provable.length + pairs.length, provable.length ? 'map-proof: finding how this repository runs its tests' : pairs.length ? `map-proof: checking ${pairs.length} TLA+ models with TLC` : 'map-proof: nothing that runs needs proof')
   const runbook = detectRunbooks(cwd, options.runbook)
   const changedTests = triage.buckets.filter((bucket) => bucket.kind === 'test').flatMap((bucket) => bucket.paths).filter((path) => existsSync(join(cwd, path)))
   const candidates: Record<string, TestCandidate[]> = {}
@@ -850,8 +855,10 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
   }
   // The model checks are proof too: of a model's own lines, and words beside the level of each file it models.
-  const modelChecks = options.modelChecks ?? []
-  applyModelChecks(nodes, modelChecks)
+  if (options.checkModel) await checkMissingModels(pairs, { cwd, head, changed: changedPaths, signal }, modelChecks, options.checkModel,
+    (done, line) => tracker.tick('map-proof', provable.length + done, `map-proof: ${line}`), problems)
+  halt('map-proof')
+  applyModelChecks(nodes, modelChecks, modelPaths)
   tracker.end('map-proof', proof.refused ? `map-proof: no test ran: ${proof.refused}` : undefined)
   save('graph.json', graphOf(nodes))
 
@@ -895,7 +902,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     if ('value' in verified) proofCoverage = verified.value
     proofOnly = Boolean(proofCoverage)
   }
-  const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), onlyUnread, ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
+  const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), specs: pairs.map(({ spec }) => spec), onlyUnread, ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
   if (!model) tracker.skip('risk-model', 'no model to ask: levels stay at their floors and the story is written from the facts')
   else {
     const code = Object.fromEntries(nodes.map((node) => [node.id, changedExcerpt(diffs, node)]))
@@ -1058,7 +1065,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   })
   needs = rating.needs
   notRated = rating.notRated
-  const answer = deployAnswer(units.units, words.answer, modelChecks, changesOnlyModels(changedPaths) ? { models: changedPaths } : undefined)
+  const answer = deployAnswer(units.units, words.answer, modelChecks, changesOnlyModels(changedPaths, modelPaths) ? { models: changedPaths } : undefined)
   const completeReview = scanned.ok && !scan.coverage.truncated && storyBy === 'model' && blind.ran && !blind.openQuestions.length && answer.deploy === 'safe'
   if (completeReview && needs?.kind === 'state-machine' && !needs.missing && !notRated && proofCoverage) needs = { ...needs, proofCoverage }
   problems.push(...dropped.map((problem) => `From the Reviewer: ${problem}`))

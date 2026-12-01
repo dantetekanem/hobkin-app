@@ -474,6 +474,15 @@ test('the host starts a check as its own process and gets its id back at once', 
   assert.equal(record.spec, '_specs/tla/WorkItem.tla');
 });
 
+test('the host time limit stops a detached check', async t => {
+  const place = setting(t);
+  const stub = stubTools(t, { ...okParse, tlc: { holdMs: 3000 } });
+  const { id } = await checkProof({ home: place.home, spec: '_specs/tla/WorkItem.tla', root: place.project, minutes: 0.0001, env: { ...process.env, JAVA_HOME: stub.javaHome } });
+  const record = await until(() => existsSync(join(place.home, 'proofs', id, 'result.json')) && result(place.home, id));
+  assert.equal(record.outcome, 'stopped');
+  assert.match(record.message, /time limit/);
+});
+
 test('real TLC checks the fixture spec, only with HOBKIN_TLC=1', { skip: process.env.HOBKIN_TLC !== '1' }, async t => {
   const home = temp(t, 'hobkin-proof-real-');
   const real = process.env.HOBKIN_TLC_JAR;

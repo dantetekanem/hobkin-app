@@ -1,4 +1,5 @@
 import type { ActivityEntry } from './activity.ts'
+import type { AgentContext } from './context.ts'
 import type { ExecutionTarget } from '../commands/registry.ts'
 import type { HobkinSummary } from './hobkins.ts'
 import type { MemoryNote } from './memory.ts'
@@ -114,6 +115,8 @@ export interface RunSummary {
    */
   idle?: true
   idleSince?: string
+  /** How full its context was when it ended or went to wait (`083-context-meter`). A working run's is in `contexts`. A host from before sends none. */
+  context?: AgentContext
 }
 
 /** An agent as hobkin's `agent.list` gives it: its run's id, what it is, and what it runs on. */
@@ -284,6 +287,8 @@ export interface WireSnapshot {
   /** The main chat's latest words and tool calls, as a job's are kept (`mainActivity` in hobkin's runtime). A reset starts it over. */
   mainActivity?: readonly ActivityEntry[]
   context?: { compacting?: boolean; percent?: number | null }
+  /** How full each working run's context is, by run id (`083-context-meter`). Missing while none has a reading, and on an older hobkin. */
+  contexts?: Readonly<Record<string, AgentContext>>
   decisions?: unknown[]
   waiting?: Record<string, unknown> | null
   userName?: string | null

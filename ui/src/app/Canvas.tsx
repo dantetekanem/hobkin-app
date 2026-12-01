@@ -6,7 +6,7 @@ import { ReportsScreen } from '@/features/reports/ReportsScreen.tsx'
 import { RoutinesScreen } from '@/features/routines/RoutinesScreen.tsx'
 import { SettingsScreen } from '@/features/settings/SettingsScreen.tsx'
 import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
-import { useHasHost } from '@/lib/host/index.ts'
+import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { SignInScreen } from '@/features/signin/SignInScreen.tsx'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { MainAgentScreen } from '@/features/main-agent/MainAgentScreen.tsx'
@@ -175,6 +175,7 @@ function usePageInset(onPage: boolean, split: boolean, canvasWidth: number, stil
  * their places over the canvas, on the same spring.
  */
 export function Canvas() {
+  useHost(state => state.reviewedScreens)
   const screen = useView((view) => view.screen)
   const motionOf = useView((view) => view.screenMotion)
   const openAgent = useView((view) => view.openAgent)

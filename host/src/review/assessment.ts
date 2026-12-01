@@ -80,6 +80,8 @@ interface GraphRun {
 
 /** What the host reads of the engine's graph.json: its nodes, every test run, and the change's tests no run ran. */
 interface GraphFile {
+  head?: string
+  model_checks?: Review['models']
   nodes?: GraphNode[]
   runs?: GraphRun[]
   not_run?: { path?: unknown; why?: unknown }[]
@@ -438,7 +440,7 @@ export const pendingSteps = (): NonNullable<AssessmentStatus['steps']> => STEP_I
 const STEP_WORDS: Record<string, string> = {
   triage: 'Sorting the changed files',
   'map-search': 'Finding every changed definition',
-  'map-proof': "Running the project's tests",
+  'map-proof': "Running the project's tests and model checks",
   'risk-floor': 'Rating each definition',
   'risk-model': 'Reviewing and reorganizing the map',
   shape: 'Grouping the definitions into units',
@@ -1008,7 +1010,7 @@ export class Assessments {
     // What each node asks of the reviewer, once tests say how they ran (spec 053).
     const told = withAttention(found, assessment, this.bucketsOf(target, review, files), testsNotRun(levelled, tested))
     const story = unitStory(told, { units: assessment.units.units, places, words, story: assessment.story, buckets: assessment.triage?.buckets ?? [] })
-    return { ...told, story }
+    return { ...told, story, ...(graph?.head === review.change.head && graph.model_checks ? { models: graph.model_checks } : {}) }
   }
 
   /**

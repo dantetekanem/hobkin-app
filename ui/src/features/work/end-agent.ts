@@ -1,6 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
-import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
-import { focusInput } from '@/app/focus.ts'
+import { focusInput, requestCanvasFocus } from '@/app/focus.ts'
+import { besideAgent } from '@/app/key-map.ts'
+import { listedAgents } from '@/features/hobkins/list.ts'
 import { useView } from '@/app/view-store.ts'
 import { pressEnd, type Ending } from '@/features/hobkins/conversation.ts'
 import { hostStore, runCommand } from '@/lib/host/index.ts'
@@ -60,6 +61,8 @@ export function takeBackEnd(agentId: string, refocus: boolean): void {
 
 async function endAgent(agentId: string, target: EndTarget): Promise<void> {
   useEnding.setState({ agent: agentId, ending: 'busy', problem: null })
+  // The host can remove the row before acknowledging End. Remember its neighbor while both are listed.
+  const next = target.kind === 'hobkin' ? besideAgent(listedAgents(hostStore.getState().snapshot).map(agent => agent.id), agentId, 1) : null
   try {
     if (target.kind === 'hobkin') await runCommand('hobkin.end', { id: target.id })
     else await runExecution(target.control, 'force')
@@ -70,8 +73,15 @@ async function endAgent(agentId: string, target: EndTarget): Promise<void> {
   }
   if (useEnding.getState().agent === agentId) useEnding.setState({ agent: null, ending: 'no', problem: null })
   if (target.kind === 'run') return
-  // An ended hobkin has left the list: its page leaves too, and the keyboard goes home.
   const view = useView.getState()
-  if (view.screen === 'agent' && view.openAgent === hobkinAgentId(target.id)) view.closeAgentCanvas()
-  focusInput()
+  if (view.screen !== 'agent' || view.openAgent !== agentId) return
+  const remaining = listedAgents(hostStore.getState().snapshot).filter(agent => agent.id !== agentId)
+  const destination = remaining.find(agent => agent.id === next) ?? remaining[0]
+  if (destination) {
+    view.openAgentCanvas(destination.id)
+    requestCanvasFocus('[data-agent-input]')
+  } else {
+    view.closeAgentCanvas()
+    focusInput()
+  }
 }

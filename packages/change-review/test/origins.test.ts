@@ -64,6 +64,22 @@ test('more than three origins are counted, the nearest kept, and a cut walk is s
   assert.deepEqual(said.found === 'origins' && [said.more, said.cut], [1, '1 more way in was found. Other ways out were followed for 6 calls, and the way goes on further: what is above that was not looked for.'])
 })
 
+test('bounded origin classification agrees with the model for every evidence combination', () => {
+  for (let candidates = 0; candidates <= 4; candidates++) {
+    for (const production of [false, true]) {
+      for (const tests of [false, true]) {
+        const origins = Array.from({ length: candidates }, (_, index) => ({ kind: 'job', label: `J${index}`, exact: true, by: 'scan' as const, symbol: `J${index}`, hops: candidates - index, chain: [{ symbol: `J${index}`, path: 'jobs.ts', line: index + 1 }] }))
+        const actual = runsFromOf({ origins, looked: 1, callers: Number(production), testCallers: Number(tests), testRefs: 0, listed: true })
+        const expected = candidates > 0 ? 'origins' : !production && tests ? 'only-tests' : 'none'
+        const allowed = (found: string, kept: number) => found === expected && kept === Math.min(candidates, 3)
+        assert.ok(allowed(actual.found, actual.found === 'origins' ? actual.origins.length : 0))
+        assert.equal(allowed(expected === 'none' ? 'only-tests' : 'none', 0), false)
+        if (actual.found === 'origins') assert.deepEqual(actual.origins.map((origin) => origin.hops), Array.from({ length: Math.min(candidates, 3) }, (_, index) => index + 1))
+      }
+    }
+  }
+})
+
 test('a part no production code calls and tests refer to is one only tests call, as a pack lists tests apart from callers', () => {
   assert.deepEqual(runsFromOf({ origins: [], looked: 0, callers: 0, testCallers: 0, testRefs: 3, listed: true }), { found: 'only-tests', tests: 3 })
   assert.deepEqual(runsFromOf({ origins: [], looked: 0, callers: 0, testCallers: 0, testRefs: 0, listed: true }), { found: 'none', hops: 0, why: 'The scan found nothing that calls it.' })

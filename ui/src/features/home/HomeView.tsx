@@ -19,7 +19,7 @@ const pieces: Variants = {
   center: { transition: { staggerChildren: stagger, delayChildren: staggerDelay } },
 }
 
-const CELL = 'flex min-w-0 flex-col'
+const CELL = 'flex min-w-0 flex-none flex-col px-2'
 
 // Each section draws again only when its own part of the model changes. The agents at work change up to five times a
 // second, and only the stage shows them.
@@ -62,9 +62,11 @@ function WidgetView({ widget, model, board, unavailable }: { widget: BoardWidget
  * A widget's place on the board. One that was there when Home arrived rides its entrance; one added later, by hobkin
  * while Home is open, fades in on its own, as a piece that waited for an entrance already over would stay hidden.
  */
-function Piece({ arrived, className, children }: { arrived: boolean; className: string; children: ReactNode }) {
-  if (arrived) return <Rise className={className}>{children}</Rise>
-  return <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: tween.enter }} className={className}>{children}</motion.div>
+function Piece({ arrived, size, children }: { arrived: boolean; size: BoardWidget['size']; children: ReactNode }) {
+  const className = cn(CELL, SPAN[size])
+  const style = size.endsWith('%') ? { width: size } : undefined
+  if (arrived) return <Rise className={className} style={style}>{children}</Rise>
+  return <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: tween.enter }} className={className} style={style}>{children}</motion.div>
 }
 
 /**
@@ -85,9 +87,9 @@ export function HomeView({ model, board }: { model: HomeModel; board: WidgetsSta
             <AskButton text={askAboutBoard(board.problem)} />
           </div>
         ) : null}
-        <div className="grid grid-cols-6 gap-4">
+        <div className="-mx-2 flex flex-wrap gap-y-4">
           {board.widgets.map((widget) => (
-            <Piece key={widget.id} arrived={arrived.current!.has(widget.id)} className={cn(CELL, SPAN[widget.size])}>
+            <Piece key={widget.id} arrived={arrived.current!.has(widget.id)} size={widget.size}>
               <WidgetView widget={widget} model={model} board={board} unavailable={unavailable} />
             </Piece>
           ))}

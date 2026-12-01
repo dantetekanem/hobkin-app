@@ -38,7 +38,10 @@ export type OwnerState = { startup?: { target: StartupTarget | null; receipt: St
   | { state: 'failed'; message: string }
 )
 
+export type ReviewedScreen = import('../integration/manifest.ts').IntegrationScreen & { integration: string; url: string }
+
 export interface HelloMessage {
+  reviewedScreens?: readonly ReviewedScreen[]
   type: 'hello'
   protocol: typeof PROTOCOL_VERSION
   /** The folder hobkin's data lives in. */

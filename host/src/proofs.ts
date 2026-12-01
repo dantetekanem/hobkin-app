@@ -429,7 +429,7 @@ export interface ProofRuntime {
   /** Ends a run and records `stopped`. */
   stop?: (input: { home: string; id: string }) => Promise<unknown> | unknown
   /** Starts a check, as `hobkin proof check` does. */
-  check?: (input: { home: string; spec: string; cfg?: string; root?: string; project?: string; item?: string; head?: string }) => Promise<unknown> | unknown
+  check?: (input: { home: string; spec: string; cfg?: string; root?: string; project?: string; item?: string; head?: string; minutes?: number }) => Promise<unknown> | unknown
   /** Downloads the pinned tools. */
   setup?: (input: { home: string }) => Promise<unknown> | unknown
 }

@@ -84,7 +84,7 @@ hobkin runs the user's day the way a good chief of staff does, through the routi
 
 ## Proof
 
-- A1. Fixture days on a throwaway home with a fake calendar.
+- A1. Fixture days on a throwaway home with a fake calendar. The deterministic load calculation is modeled by [`DayLoad.tla`](../tla/routines/DayLoad.tla) and [`DayLoad.cfg`](../tla/routines/DayLoad.cfg): `Observe` maps to `dayLoad`, and `InitialSafety` and `StepSafety` preserve the 384/192 minute thresholds. `cli-day.test.mjs` compares bounded observations and rejects an incompatible full-day classification. Assumes normalized nonnegative integer minutes and the default day-off capacity. Calendar overlap, actual brief wording and move suggestions require separate evidence. This arithmetic slice has no interacting state machine; the routine and desk boundaries remain unproved.
 - A2. Fixture days on a throwaway home with a fake calendar.
 - A3. check: a rendered check of the window on that fixture.
 - A4. Fixture days on a throwaway home with a fake calendar.

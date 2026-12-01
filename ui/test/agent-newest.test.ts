@@ -40,6 +40,32 @@ test('a new step keeps the newest forty drawn: the oldest drawn one moves above 
   assert.equal(after.earlier, before.earlier + 1)
 })
 
+test('held transcript display follows every bounded WorkMacNewest trace', () => {
+  const start = { total: 41, drawn: 40 }
+  const checkTraces = (expand: typeof drawMore) => {
+    const seen = new Set<string>()
+    const visit = ({ total, drawn }: typeof start) => {
+      const key = `${total}:${drawn}`
+      if (seen.has(key)) return
+      seen.add(key)
+      assert.deepEqual(newestOf(steps(total), drawn), {
+        shown: steps(total).slice(total - drawn),
+        earlier: total - drawn,
+      })
+      if (drawn < total) {
+        const next = expand(drawn, total)
+        assert.equal(next, Math.min(total, drawn + 40))
+        visit({ total, drawn: next })
+      }
+      if (total < 43) visit({ total: total + 1, drawn })
+    }
+    visit(start)
+    assert.equal(seen.size, 9)
+  }
+  checkTraces(drawMore)
+  assert.throws(() => checkTraces((drawn) => drawn), assert.AssertionError)
+})
+
 test('the same steps drawn whole come back as the same list, so nothing draws again for them', () => {
   const short = steps(10)
   assert.equal(newestOf(short, NEWEST_STEPS).shown, short)

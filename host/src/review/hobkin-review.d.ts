@@ -41,6 +41,9 @@ declare module 'hobkin/src/cli/work/proofs.mjs' {
     item?: string
     spec: string
     head?: string
+    cfg?: string
+    cfgHash?: string
+    checkedHead?: string
     specHash?: string
     outcome: 'holds' | 'broken' | 'error' | 'stopped'
     stats?: { distinct?: number; depth?: number }
@@ -54,7 +57,8 @@ declare module 'hobkin/src/cli/work/proofs.mjs' {
   /** Every run that ended in hobkin's home, newest first. */
   export function readRuns(root: string): StoredProofRun[]
   /** The specs at a commit that model a changed file or that it edits, with the changed files each names in `\* models:` (`covers`). */
-  export function modelsAt(repo: string, head: string, changed?: readonly string[]): Promise<{ spec: string; sha256: string; changed: boolean; covers: string[] }[]>
+  export function modeledFiles(text: string): string[]
+  export function modelsAt(repo: string, head: string, changed?: readonly string[]): Promise<{ spec: string; sha256: string; cfgHash?: string; changed: boolean; covers: string[] }[]>
   /** What the runs say of each spec at that head, matched to the spec as committed there: a broken run first, then one that counts. */
   export function modelFacts(
     runs: readonly StoredProofRun[],

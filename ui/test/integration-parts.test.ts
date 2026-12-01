@@ -8,6 +8,8 @@ import { loadWindowParts } from '../src/integration/load-parts.ts'
 import { setWindowParts, windowParts } from '../src/integration/registry.ts'
 import { sliceOf } from '../src/integration/slice.ts'
 import { applyHostMessage, initialHostState } from '../src/lib/host/state.ts'
+import { shownServers } from '../src/features/integrations/source.ts'
+import { SAMPLE_SERVERS } from '../src/features/integrations/sample-data.ts'
 
 const manifest = defineIntegration({
   id: 'sketch',
@@ -48,6 +50,32 @@ test('with no host a part shows its sample, made once; with a host its slice, el
   assert.deepEqual(sliceOf('sketch', state(), true), { lines: -1 })
 })
 
+test('slice trace drops stale values on reset and rejects a retained-value transition', () => {
+  setWindowParts([part])
+  const sent = applyHostMessage(initialHostState, message({ slices: { sketch: { lines: 9 } } }))
+  const kept = applyHostMessage(sent, message({ slices: { other: 1 } }))
+  const reset = applyHostMessage(kept, message({ reset: true }))
+  const trace = [sliceOf('sketch', sent, false), sliceOf('sketch', sent, true),
+    sliceOf('sketch', kept, true), sliceOf('sketch', reset, true)]
+  const allowed = [{ lines: 3 }, { lines: 9 }, { lines: 9 }, { lines: -1 }]
+  assert.deepEqual(trace, allowed)
+  assert.throws(() => assert.deepEqual([...trace.slice(0, 3), sliceOf('sketch', kept, true)], allowed))
+})
+
+test('both integration display sources agree on whether the window is connected', () => {
+  setWindowParts([part])
+  const supplied = applyHostMessage(initialHostState, message({ slices: { sketch: { lines: 9 } } }))
+  const reset = applyHostMessage(supplied, message({ reset: true }))
+  for (const held of [supplied, reset]) {
+    for (const live of [false, true]) {
+      const sliceSample = sliceOf<Sketch>('sketch', held, live).lines === 3
+      const serverSample = shownServers({ live, pi: null, sample: SAMPLE_SERVERS }) === SAMPLE_SERVERS
+      assert.equal(sliceSample, !live)
+      assert.equal(serverSample, sliceSample)
+    }
+  }
+})
+
 test('a folder that fails to load is left out and the others stay', async () => {
   const logged: string[] = []
   const loaded = await loadWindowParts(
@@ -57,6 +85,31 @@ test('a folder that fails to load is left out and the others stay', async () => 
   assert.deepEqual(loaded.map((one) => one.manifest.id), ['sketch'])
   assert.deepEqual(windowParts().map((one) => one.manifest.id), ['sketch'])
   assert.equal(logged.length, 2)
+})
+
+test('window part visibility agrees with every pair of bounded folder outcomes', async () => {
+  const results = ['missing', 'valid', 'broken', 'empty'] as const
+  for (const a of results) {
+    for (const b of results) {
+      const folders: Record<string, () => Promise<{ default?: unknown }>> = {}
+      const expected: string[] = []
+      for (const [id, result] of [['a', a], ['b', b]] as const) {
+        if (result === 'missing') continue
+        const fixture = { ...part, manifest: defineIntegration({ id, name: id, line: id, commands: {}, screens: [] }) }
+        folders[id] = async () => {
+          if (result === 'broken') throw new Error('broken')
+          return result === 'empty' ? {} : { default: fixture }
+        }
+        if (result === 'valid') expected.push(id)
+      }
+      const loaded = await loadWindowParts(folders, () => {})
+      assert.deepEqual(loaded.map((item) => item.manifest.id), expected)
+      assert.deepEqual(windowParts().map((item) => item.manifest.id), expected)
+      if (a === 'broken' && b === 'valid') {
+        assert.throws(() => assert.deepEqual(['a', 'b'], windowParts().map((item) => item.manifest.id)))
+      }
+    }
+  }
 })
 
 test('loading the parts again, as a hot update of the window does, adds their commands and screens again without a clash', async () => {
@@ -90,6 +143,24 @@ test("a part's screen is in the menu walk after Work, and opened and closed whil
   assert.deepEqual([useView.getState().screen, useView.getState().screenReturn], ['sketch', 'reports'])
   useView.getState().closePartScreen()
   assert.equal(useView.getState().screen, 'reports')
+})
+
+test('menu walk matches every bounded navigation and visibility state', async () => {
+  const { GitPullRequest } = await import('lucide-react')
+  const { walkScreens } = await import('../src/app/screens.ts')
+  const drawn: WindowPart<Sketch> = { ...part, screens: [{ id: 'sketch', icon: GitPullRequest, component: () => null }] }
+  for (const present of [false, true]) {
+    setWindowParts(present ? [drawn] : [])
+    for (const hidden of [false, true]) {
+      for (const opened of [false, true]) {
+        if (opened && !present) continue
+        const walk = walkScreens({ screen: opened ? 'sketch' : 'home', reviewOpen: false, outOfMenu: hidden ? ['sketch'] : [] })
+        const expected = present && (!hidden || opened)
+        assert.equal(walk.includes('sketch'), expected)
+        if (present && hidden && !opened) assert.throws(() => assert.equal(walk.includes('sketch'), true))
+      }
+    }
+  }
 })
 
 test('with no part for a screen, the window has no such screen', async () => {

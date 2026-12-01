@@ -2,24 +2,25 @@
  * The TLA+ model checks a review shows (050-tla-proofs in Change Review; the user, 2026-11-20: "I want to see TLA+
  * running in the UI we worked, there in review."): which hobkin change a review is of, which files are models, what
  * TLC said of each at the reviewed head for a node's card, and a row for each model in the panel. A pull request
- * has no hobkin item, so it shows none. Pure.
+ * has no hobkin item: it uses the reviewed head. Pure.
  */
 import type { ProofRunSummary, ProofsState } from '#shared/protocol/proofs.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
-import type { Review, ReviewFile, ReviewNode } from '#shared/review/types.ts'
+import type { Review, ReviewFile, ReviewModel, ReviewNode } from '#shared/review/types.ts'
 import { runsForItem, sameHead, specFile } from '../../proofs/proof-match.ts'
 import { namesOf, neverFired, stepsToBreak, type Tone } from '../../proofs/run/run-view.ts'
 
 /** A hobkin change as reviewed: its project, its item, and the head the review was made at. */
 export interface ReviewedChange {
-  project: string
-  item: string
+  project?: string
+  item?: string
   head: string
 }
 
-/** The hobkin change a review is of, at the head it was reviewed at. Null for a pull request or a sample. */
+/** The hobkin change a review is of, at the head it was reviewed at. A pull request has only its head. Null for a sample. */
 export function reviewedChange(review: Pick<Review, 'id'> & { change: Pick<Review['change'], 'head'> }): ReviewedChange | null {
   const target = targetOfReviewId(review.id)
+  if (target?.kind === 'pull' && review.change.head) return { head: review.change.head }
   if (target?.kind !== 'change' || !review.change.head) return null
   return { project: target.slug, item: target.item, head: review.change.head }
 }
@@ -28,22 +29,23 @@ export function reviewedChange(review: Pick<Review, 'id'> & { change: Pick<Revie
  * The model a file is: a `.tla` spec itself, or the spec a `.cfg` under a `tla` folder configures, beside it, as in
  * `_specs/tla/<area>/<Machine>.cfg`. Null for any other file.
  */
-export function modelOf(path: string | null | undefined): string | null {
+export function modelOf(path: string | null | undefined, known: readonly string[] = []): string | null {
   if (!path) return null
   if (path.endsWith('.tla')) return path
+  if (path.endsWith('.cfg') && known.includes(path.replace(/\.cfg$/, '.tla'))) return path.replace(/\.cfg$/, '.tla')
   return /(?:^|\/)tla\/(?:[^/]+\/)*[^/]+\.cfg$/.test(path) ? path.replace(/\.cfg$/, '.tla') : null
 }
 
 /** The models of the nodes in focus, each once, in their order: from each node's file, or its path when it has no lines. */
 export function modelsIn(nodes: readonly Pick<ReviewNode, 'anchors' | 'subtitle'>[], files: readonly Pick<ReviewFile, 'id' | 'path'>[]): string[] {
   const paths = nodes.map((node) => files.find((file) => file.id === node.anchors[0]?.fileId)?.path ?? node.subtitle)
-  return [...new Set(paths.map(modelOf).filter((spec): spec is string => spec != null))]
+  return [...new Set(paths.map((path) => modelOf(path, files.map((file) => file.path))).filter((spec): spec is string => spec != null))]
 }
 
 /** The models the change adds or edits. A file it only shows, or deletes, is not one of its models. */
 export function changedModels(files: readonly Pick<ReviewFile, 'path' | 'status'>[]): string[] {
   const edited = files.filter((file) => file.status === 'added' || file.status === 'modified' || file.status === 'renamed')
-  return [...new Set(edited.map((file) => modelOf(file.path)).filter((spec): spec is string => spec != null))]
+  return [...new Set(edited.map((file) => modelOf(file.path, files.map((entry) => entry.path))).filter((spec): spec is string => spec != null))]
 }
 
 const count = (value: number) => value.toLocaleString('en-US')
@@ -51,7 +53,7 @@ const plural = (value: number, word: string) => `${count(value)} ${word}${value 
 
 /** The newest run of one model for the change at the reviewed head. A check of another commit never stands in for it. */
 function runAt(proofs: ProofsState | null, change: ReviewedChange, spec: string): ProofRunSummary | null {
-  const mine = (proofs?.runs ?? []).filter((run) => run.project === change.project && run.item === change.item && run.spec === spec && sameHead(run.head, change.head))
+  const mine = (proofs?.runs ?? []).filter((run) => (!change.project || (run.project === change.project && run.item === change.item)) && run.spec === spec && sameHead(run.head, change.head))
   return mine.sort((left, right) => Date.parse(right.started) - Date.parse(left.started))[0] ?? null
 }
 
@@ -87,13 +89,25 @@ export interface ModelLine {
  * steps", "TLC: checking… 1,204 states" while it runs, or "TLC: not checked at this commit". With more than one, each
  * names its file.
  */
-export function modelLines(proofs: ProofsState | null, change: ReviewedChange, specs: readonly string[]): ModelLine[] {
+export function modelLines(proofs: ProofsState | null, change: ReviewedChange, specs: readonly string[], recorded: readonly ReviewModel[] = []): ModelLine[] {
   const named = specs.length > 1
   return specs.map((spec) => {
-    const run = runAt(proofs, change, spec)
-    const { said, tone } = run ? saidOf(run) : { said: 'not checked at this commit', tone: 'warn' as const }
-    return { spec, run: run?.id ?? null, text: `${named ? `TLC · ${specFile(spec)}` : 'TLC'}: ${said}`, tone }
+    const used = recorded.find((entry) => entry.spec === spec)
+    const run = used ? proofs?.runs.find((run) => run.id === used.run) : runAt(proofs, change, spec)
+    if (!used && !run && change.project && change.item) {
+      const older = runsForItem(proofs, change.project, change.item).find((entry) => entry.spec === spec)
+      if (older) return { spec, run: older.id, text: `${named ? `TLC · ${specFile(spec)}` : 'TLC'}: checked at an older commit`, tone: 'quiet' }
+    }
+    const { said, tone } = run ? saidOf(run) : used ? recordedWords(used, false) : { said: 'not checked at this commit', tone: 'warn' as const }
+    return { spec, run: run?.id ?? used?.run ?? null, text: `${named ? `TLC · ${specFile(spec)}` : 'TLC'}: ${said}`, tone }
   })
+}
+
+function recordedWords(model: ReviewModel, row: boolean): { said: string; tone: Tone } {
+  if (model.result === 'error') return { said: 'could not run', tone: 'bad' }
+  if (model.result === 'violated') return { said: `${model.broken ?? 'a rule'} breaks${model.steps == null ? '' : (row ? ' · ' : ' in ') + plural(model.steps, 'step')}`, tone: 'bad' }
+  if (model.unfired.length) return { said: `holds, but ${namesOf(model.unfired)} never ran`, tone: 'warn' }
+  return { said: `holds${row ? ' · ' : ' in '}${plural(model.states, 'state')}`, tone: 'ok' }
 }
 
 /** One model in the panel: its file, what TLC said of it, and the run it opens. */
@@ -134,14 +148,19 @@ function rowSaid(run: ProofRunSummary): { said: string; tone: Tone } {
  * older commit still opens, and says it is older. A model nothing checked has a row too, so a check that starts takes
  * its place.
  */
-export function reviewModelRows(proofs: ProofsState | null, change: ReviewedChange, specs: readonly string[]): ModelRow[] {
-  const mine = (proofs?.runs ?? []).filter((run) => run.project === change.project && run.item === change.item)
-  const all = [...new Set([...specs, ...mine.map((run) => run.spec)])].sort()
+export function reviewModelRows(proofs: ProofsState | null, change: ReviewedChange, specs: readonly string[], recorded: readonly ReviewModel[] = []): ModelRow[] {
+  const mine = (proofs?.runs ?? []).filter((run) => change.project && run.project === change.project && run.item === change.item)
+  const all = [...new Set([...specs, ...recorded.map((entry) => entry.spec), ...mine.map((run) => run.spec)])].sort()
   return all.map((spec) => {
     const file = specFile(spec)
+    const used = recorded.find((entry) => entry.spec === spec)
+    if (used) {
+      const live = proofs?.runs.find((run) => run.id === used.run)
+      return { spec, file, run: used.run, ...(live ? rowSaid(live) : recordedWords(used, true)) }
+    }
     const run = runAt(proofs, change, spec)
     if (run) return { spec, file, run: run.id, ...rowSaid(run) }
-    const older = runsForItem(proofs, change.project, change.item).find((candidate) => candidate.spec === spec)
+    const older = change.project && change.item && runsForItem(proofs, change.project, change.item).find((candidate) => candidate.spec === spec)
     if (older) return { spec, file, run: older.id, said: 'checked at an older commit', tone: 'quiet' }
     return { spec, file, run: null, said: 'not checked at this commit', tone: 'warn' }
   })

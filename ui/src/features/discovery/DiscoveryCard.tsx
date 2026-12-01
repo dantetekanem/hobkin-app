@@ -30,7 +30,8 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
   const [session] = useState(() => openSession(home))
   const [card, show] = useState<Opportunity | null>(null)
   const [covered, cover] = useState(occupied)
-  const engaged = useView(s => s.canvasEngaged || !!s.veil || s.spotlight)
+  // Canvas interaction blocks a new Tip, but leaves one already being read on its original timer.
+  const blocked = useView(s => (!card && s.canvasEngaged) || !!s.veil || s.spotlight)
   const drafting = useChat(s => Boolean(s.draft.text || s.draft.attachments.length))
   const reply = useReportReply(s => s.report)
   const options = useOpportunities(home)
@@ -39,7 +40,7 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
   if (still) stillCard.current = card
   const handoff = useRef(0)
   const [visit, setVisit] = useState<{ screen: string; number: number } | null>(null)
-  const available = quiet && !covered && !engaged && !drafting && !reply
+  const available = quiet && !covered && !blocked && !drafting && !reply
 
   useEffect(() => {
     const practice = (lesson: Lesson, subject?: string) => {
@@ -64,7 +65,7 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
     // A deliberate move from a feature into chat is a new occasion to explain that feature.
     // Ending a turn, clearing text, closing a dialog or waiting out another tip is not a visit.
     const returned = (event: FocusEvent) => {
-      if (!event.isTrusted || !(event.target instanceof Element) || !event.target.matches('[data-chat-side] textarea') ||
+      if (session.current || !event.isTrusted || !(event.target instanceof Element) || !event.target.matches('[data-chat-side] textarea') ||
           !(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('[data-canvas-screen]') || occupied()) return
       setVisit({ screen: useView.getState().screen, number: ++handoff.current })
     }

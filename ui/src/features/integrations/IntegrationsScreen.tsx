@@ -5,7 +5,11 @@ import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { windowParts } from '@/integration/registry.ts'
+import { requestCanvasFocus } from '@/app/focus.ts'
+import { useView } from '@/app/view-store.ts'
+import { windowPart, windowParts } from '@/integration/registry.ts'
+import { partScreens } from '@/integration/screens.ts'
+import { useHost } from '@/lib/host/hooks.ts'
 import { spring, stagger, staggerDelay } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { Detail } from './Detail.tsx'
@@ -77,8 +81,9 @@ export function IntegrationsScreen() {
   const actions = actionsFor(live)
   /** What the host said when connecting or removing did not happen. */
   const [notice, setNotice] = useState<string | null>(null)
-  // The cards of the full integrations, from their window parts.
+  useHost((state) => state.reviewedScreens)
   const cards = windowParts().flatMap((part) => (part.card ? [{ id: part.manifest.id, Card: part.card }] : []))
+  const reviewedScreens = partScreens().filter(({ integration }) => !windowPart(integration))
   const items = useMemo(() => itemsOf(servers), [servers])
   const [openKey, setOpenKey] = useState<string | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
@@ -179,12 +184,31 @@ export function IntegrationsScreen() {
         <motion.div ref={scroller} layoutScroll inert={open !== null} className={`${SCREEN_SCROLLER} pb-12`}>
           {/* The screen loads on demand and may arrive after the canvas has played its entrance, so it starts its own. */}
           <motion.div variants={pieces} initial="enter" animate="center" className={`flex flex-col gap-12 ${SCREEN_COLUMN}`}>
-            {cards.length > 0 ? (
+            {cards.length || reviewedScreens.length ? (
               <Hero>
                 <section aria-label="Full integrations" className="flex flex-col gap-4">
-                  <KindHeading title="Full integrations" line="Each connects through a tool you already use, and has a whole page in hobkin." />
+                  <KindHeading title="Full integrations" line="Open an integration’s own page in hobkin." />
                   {cards.map(({ id, Card }) => (
                     <Card key={id} still={still} />
+                  ))}
+                  {reviewedScreens.map(({ id, label, line, integration }) => (
+                    <section key={id} aria-label={label} className="flex flex-col items-start gap-3 rounded-[28px] bg-background p-5">
+                      <div>
+                        <p className="eyebrow">{integration}</p>
+                        <h3 className="font-heading text-[22px] font-semibold">{label}</h3>
+                        <p className="text-[13px] text-muted-foreground">{line}</p>
+                      </div>
+                      <Button
+                        data-key-stop=""
+                        aria-label={`Open ${label}`}
+                        onClick={() => {
+                          useView.getState().openPartScreen(id)
+                          requestCanvasFocus()
+                        }}
+                      >
+                        Open {label}
+                      </Button>
+                    </section>
                   ))}
                 </section>
               </Hero>

@@ -138,6 +138,7 @@ test('command enter goes to the message input from anywhere, and leaves the key 
     }
   }
   assert.equal(resolveKey(press, context({ zone: 'input', messageEmpty: false })), null, 'the composer keeps it')
+  assert.equal(resolveKey(press, context({ screen: 'agent', zone: 'canvas', agentComposer: true })), null, 'the agent composer keeps its draft and keyboard')
   assert.equal(resolveKey(press, context({ zone: 'canvas', inOverlay: true })), null, 'the full prompt sends with it, and the models lightbox applies')
   for (const other of [{ shift: true }, { alt: true }, { ctrl: true }]) {
     assert.equal(resolveKey({ ...press, ...other }, context({ zone: 'canvas' })), null, JSON.stringify(other))

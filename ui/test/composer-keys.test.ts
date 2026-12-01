@@ -12,6 +12,13 @@ test('Enter sends, and during a turn steers it, as Pi does', () => {
   assert.equal(composerKey({ key: 'Enter', shift: true }, idle), null, 'Shift+Enter adds a line')
 })
 
+test('Command+Enter submits a ready draft, steering rather than interrupting an active turn', () => {
+  const submit = { ...enter, meta: true }
+  for (const context of [idle, working]) assert.deepEqual(composerKey(submit, context), { do: 'send' })
+  assert.deepEqual(composerKey(submit, { ...idle, empty: true, stopped: true, canSend: false }), { do: 'nothing' })
+  for (const mod of [{ ctrl: true }, { alt: true }, { shift: true }]) assert.equal(composerKey({ ...submit, ...mod }, working), null)
+})
+
 test('Alt+Enter queues a follow-up during a turn, and with no turn sends as Enter does', () => {
   assert.deepEqual(composerKey({ key: 'Enter', alt: true }, working), { do: 'follow-up' })
   assert.deepEqual(composerKey({ key: 'Enter', alt: true }, idle), { do: 'send' })
@@ -37,7 +44,6 @@ test('Alt+Up brings back what waits for the turn; with nothing waiting it keeps 
 })
 
 test('the keys the frame and the editor own stay theirs', () => {
-  assert.equal(composerKey({ key: 'Enter', meta: true }, working), null, 'Command+Enter goes to the input from anywhere')
   assert.equal(composerKey({ key: 'Enter', ctrl: true, shift: true }, working), null, "Shift+Control+Enter is the prompt editor's")
   assert.equal(composerKey({ key: 'Enter', ctrl: true, alt: true }, working), null)
   assert.equal(composerKey({ key: 'ArrowUp' }, { ...working, queued: true }), null, 'Up brings back what was sent before')
