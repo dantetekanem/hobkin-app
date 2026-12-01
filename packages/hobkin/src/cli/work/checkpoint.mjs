@@ -1,6 +1,21 @@
 import { openDecisions } from '../decisions.mjs';
+import { acceptanceCriteria, passedCriteria } from './controls.mjs';
 import { readItems } from './store.mjs';
 import { gitOrNothing } from './tree.mjs';
+
+function checkProgress(item, head, before) {
+  const assigned = acceptanceCriteria(item?.brief);
+  const acceptance = head && item?.acceptance?.head === head ? item.acceptance : null;
+  // With no assigned checklist, pin the first check plan. Adding rows later cannot buy turns.
+  let plan = before?.plan ?? [];
+  if (!assigned.length && !plan.length && Array.isArray(acceptance?.checks)) {
+    plan = [...new Set(acceptance.checks.map(row => row?.criterion).filter(name => typeof name === 'string' && name.trim()))];
+  }
+  const previous = before && head === before.head ? before.passed ?? [] : [];
+  const passed = new Set(previous);
+  for (const check of passedCriteria(assigned.length ? assigned : plan, acceptance)) passed.add(check);
+  return { advanced: passed.size > previous.length, passed: [...passed], ...(plan.length ? { plan } : {}) };
+}
 
 // A clean process exit says nothing about whether the assigned item finished. Read its own
 // record before the runtime admits the receipt, edits a report, or notifies any readers.
@@ -13,20 +28,25 @@ export async function admitWorkResult(root, { slug, item: id, cwd }, result) {
   const before = item?.workCheckpoint;
   const reported = item?.state === 'open' && typeof item.proof === 'string' && item.proof.trim() && typeof item.left === 'string' && item.left.trim();
   const head = reported && await gitOrNothing(cwd, 'rev-parse', '--verify', 'HEAD');
-  const advanced = Boolean(reported && (!before || (head ? head !== before.head : item.proof !== before.proof)));
+  const { advanced: newCheck, ...checks } = checkProgress(head ? item : null, head || before?.head, before);
+  const advanced = reported && (!before || newCheck || (head ? head !== before.head : item.proof !== before.proof));
   const misses = advanced ? 0 : (before?.misses ?? 0) + 1;
-  const held = Boolean(decision) || misses >= 2 || !item;
+  const blocker = reported && item.blockedOn;
+  const held = Boolean(decision || blocker) || misses >= 2 || (reported && !advanced) || !item;
   const seen = before?.notices ?? [];
   const finding = reported ? item.finding : null;
   // A real decision already has its own card. A run can report a new finding without
   // turning the rest of its assignment into a success. Otherwise keep progress on the item.
   let key = finding?.key ? `finding:${finding.key}` : null;
-  if (held) key = decision ? null : 'hold:no-progress';
+  if (held) key = decision || blocker ? null : 'hold:no-progress';
   const quiet = !key || seen.includes(key);
   const lastError = String(item?.left || result.text || 'The run ended without recording an outcome.').trim().split('\n')[0].slice(0, 500);
   const message = held ? `No new evidence for ${item?.title ?? id}. Review the last checkpoint before retrying: ${lastError}` : finding?.message;
   const workCheckpoint = {
     quiet, held, resume: !held, misses, lastError,
+    ...(blocker && !decision ? { blockedOn: blocker } : {}),
+    ...(before?.lastBaseCheck ? { lastBaseCheck: before.lastBaseCheck } : {}),
+    ...checks,
     head: head || before?.head || null,
     proof: item?.proof ?? '',
     notices: quiet ? seen : [...seen, key],

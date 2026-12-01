@@ -505,6 +505,7 @@ function ownWait(entry, entries, context) {
   const { mode, running, now } = context;
   const here = running.filter(run => run.slug === entry.slug);
   if (entry.skipped) return 'skipped';
+  if (entry.item?.workCheckpoint?.blockedOn) return entry.item.workCheckpoint.blockedOn.condition;
   if (entry.paused) return 'paused';
   if (entry.held) return 'shipping first';
   const limited = workloadWait(entry, context);

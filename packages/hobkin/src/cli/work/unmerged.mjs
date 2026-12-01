@@ -704,6 +704,32 @@ function fileShipWork(root, slug, { survey, base, tip }, now) {
   });
 }
 
+async function baseFileChanged(repo, path, head, tip) {
+  if (head === tip || await gitOrNothing(repo, 'merge-base', head, tip) !== head) return false;
+  return Boolean(await gitOrNothing(repo, '--literal-pathspecs', 'diff', '--name-only', '--no-renames', head, tip, '--', path));
+}
+
+// The existing survey checks dependencies without starting an agent or fetching anything. Only
+// a change to the reported file on a newer base is evidence to try that check again.
+async function releaseBaseBlockers(root, slug, repo, tip, now) {
+  if (!tip) return;
+  for (const item of readItems(root, slug)) {
+    const checkpoint = item.workCheckpoint;
+    const blocker = checkpoint?.blockedOn;
+    if (item.state !== 'open' || !blocker?.path) continue;
+    const { path, baseHead } = blocker;
+    if (!await baseFileChanged(repo, path, baseHead, tip)) continue;
+    const last = checkpoint.lastBaseCheck;
+    if (last?.path === path && last.head !== baseHead && !await baseFileChanged(repo, path, last.head, tip)) continue;
+    // A note, cancellation or new report during the git reads wins.
+    const current = readItems(root, slug).find(row => row.id === item.id);
+    if (current?.state !== 'open' || current.updatedAt !== item.updatedAt || current.workCheckpoint?.blockedOn?.baseHead !== baseHead) continue;
+    updateItem(root, slug, item.id, { blockedOn: null, attempts: 0, workCheckpoint: {
+      ...checkpoint, blockedOn: null, held: false, resume: true, misses: 0, lastBaseCheck: { path, head: tip },
+    } }, now);
+  }
+}
+
 const strayBrief = branch => `${branch} holds work no item names, so the survey filed this to keep it in sight.`;
 
 /** Nothing waiting stays out of sight, so a hobkin branch no item names gets one, once. An item keeps its branch whatever becomes of it. */
@@ -795,6 +821,7 @@ async function surveyHeld(root, { now = Date.now(), gh = defaultGh, reviews = re
       const found = await surveyProject({ repo: path ?? clone, trees, previous: previous[slug], now, gh, grades, finished, adoptedPulls, settling });
       projects[slug] = found.survey;
       settled.push(...settleItems(root, slug, found, now));
+      await releaseBaseBlockers(root, slug, path ?? clone, found.tip, now);
       filed.push(...fileShipWork(root, slug, found, now));
       adopted.push(...adoptStrayBranches(root, slug, found, now));
       freshSurveys.push({ slug, repo: path ?? clone, survey: found.survey });

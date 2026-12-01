@@ -468,7 +468,16 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
       if (item.files !== undefined && !(Array.isArray(item.files) && item.files.every(file => typeof file === 'string'))) throw Error('files must be a list of paths relative to the project\'s folder.');
       // A session the main agent was handed this work by has said how it went, so its card comes back now, not when the hand-off runs out.
       if (item.finding != null && (typeof item.finding.key !== 'string' || !item.finding.key.trim() || typeof item.finding.message !== 'string' || !item.finding.message.trim())) throw Error('finding requires a stable key and a message.');
-      const reported = item.state || item.proof ? { withMainAgent: null, finding: item.finding ?? null } : {};
+      if (item.blockedOn != null) {
+        const { condition, path, baseHead } = item.blockedOn;
+        const hasText = value => typeof value === 'string' && value.trim();
+        if (item.state !== 'open' || ![condition, item.proof, item.left].every(hasText)) throw Error('blockedOn needs an open item, proof, a condition and the next action in left.');
+        if (path !== undefined || baseHead !== undefined) {
+          const file = hasText(path) && !path.includes('\0') && path.split('/').every(part => part && part !== '.' && part !== '..');
+          if (!file || typeof baseHead !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseHead)) throw Error('A base file blocker needs its repository-relative path and the full base commit checked.');
+        }
+      }
+      const reported = item.state || item.proof ? { withMainAgent: null, finding: item.finding ?? null, blockedOn: item.blockedOn ?? null } : {};
       return updateItem(root, args[0], item.id, { ...(await trueOutcome(root, args[0], item)), ...reported });
     }
     case 'tree': return treeFor(root, args[0]);

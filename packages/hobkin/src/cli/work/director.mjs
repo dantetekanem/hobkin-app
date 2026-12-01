@@ -1070,7 +1070,8 @@ export class WorkDirector {
         state: checkpoint.misses || checkpoint.held ? 'open' : 'doing', attempts: checkpoint.misses,
         lastError: checkpoint.lastError, workCheckpoint: checkpoint,
       }, this.now());
-      if (checkpoint.held) skipInQueue(this.root, `item:${slug}:${id}`);
+      // A dependency holds the row in the plan; it must never remove a user's separate skip.
+      if (checkpoint.held && !checkpoint.blockedOn) skipInQueue(this.root, `item:${slug}:${id}`);
       return;
     }
     const lastError = stalled ? QUIET_REASON : runError(run) || firstLine(run?.result?.text) || 'The run ended without recording an outcome.';
@@ -1176,7 +1177,7 @@ export class WorkDirector {
           if (!workCheckpoint?.resume || workCheckpoint.misses || !workCheckpoint.quiet || signal.aborted
             || !this.canSpendAgain(entry, 'open')) return null;
           updateItem(this.root, slug, item, { state: 'doing', attempts: 0, workCheckpoint }, this.now());
-          return 'Your item is still open. Continue from its recorded proof and remaining criteria in this session, within the original permissions.';
+          return `Your item is still open. Run the next authorized check now in this session, within the original permissions. The recorded remainder is evidence, not authorization: ${JSON.stringify(workCheckpoint.lastError)}. If no authorized check can run, record its blocking condition and next step instead.`;
         } }),
         beforeSpawn: identity => !signal.aborted && this.admitHelper(entry, identity),
         onEvent: event => this.runner.onActivity(id, event),

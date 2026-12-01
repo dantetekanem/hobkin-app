@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Readable } from 'node:stream';
+import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1494,6 +1496,7 @@ test('the live owner only prompts again for fresh progress within its budget and
   const mode = readMode(h.root);
   h.runtime.ownedLifecycle = { snapshot: () => [] };
   const prompts = [];
+  let decision;
   h.agent = async (request, { continueWork }) => {
     const check = () => continueWork('Useful: subset passed.');
     updateItem(h.root, 'api', id, { state: 'open', proof: 'First check passed.', left: 'Exercise second path.' });
@@ -1503,7 +1506,7 @@ test('the live owner only prompts again for fresh progress within its budget and
     prompts.push(await check());
     updateItem(h.root, 'api', id, { state: 'open', proof: 'First check passed.', left: 'Need account.' });
     const { fileDecision } = await import('../src/cli/decisions.mjs');
-    fileDecision(h.root, { question: 'Provide a test account?', choices: [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }], answerTo: { kind: 'work', slug: 'api', item: id } });
+    decision = fileDecision(h.root, { question: 'Provide a test account?', choices: [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }], answerTo: { kind: 'work', slug: 'api', item: id } });
     prompts.push(await check());
   };
   await h.tick();
@@ -1514,6 +1517,108 @@ test('the live owner only prompts again for fresh progress within its budget and
   assert.equal(result.status, 'incomplete');
   assert.ok(result.workCheckpoint.held && result.workCheckpoint.quiet);
   assert.deepEqual(readMode(h.root).queueSkipped, [`item:api:${id}`]);
+  writeMode(h.root, { autoPick: false });
+  await h.tick();
+  assert.equal(doRuns(h).length, 1);
+  const { carryOutAnswer } = await import('../src/cli/answer.mjs');
+  await carryOutAnswer(h.root, decision.id, { value: 'yes' }, h.clock);
+  h.agent = async request => {
+    assert.match(h.work(request).item.workNote, /They answered: Yes/);
+    await reportItem(h, { id, state: 'done', left: null, proof: 'Account check passed.' });
+  };
+  await h.tick();
+  assert.equal(readItems(h.root, 'api')[0].state, 'done');
+});
+
+const reportItem = (h, change) => runWorkCommand(h.root, ['item', 'api'], Readable.from([JSON.stringify(change)]));
+
+test('new acceptance evidence at the same head continues the same owner until every check passes', async t => {
+  const h = fixture(t);
+  const offered = await offeredDrafts(h);
+  const [{ id }] = readItems(h.root, 'api');
+  const criteria = ['Read the fixture.', 'Compare both fields.', 'Check the saved result.'];
+  updateItem(h.root, 'api', id, { brief: `Acceptance:\n${criteria.map(c => `- ${c}`).join('\n')}` });
+  h.runtime.ownedLifecycle = { snapshot: () => [] };
+  const replies = [];
+  h.agent = async (request, { continueWork }) => {
+    const head = git(request.cwd, 'rev-parse', 'HEAD');
+    const checks = [];
+    for (const criterion of criteria) {
+      checks.push({ criterion, status: 'passed', evidence: `${criterion} matched the fixture.` });
+      // A premature terminal report must come back open, with the missing checks.
+      await reportItem(h, { id, state: 'done', left: null, proof: 'Compared the fixture.', acceptance: { head, checks } });
+      replies.push(await continueWork('Useful: Checked the fixture.'));
+      if (!replies.at(-1)) break;
+    }
+  };
+  await h.tick();
+  assert.deepEqual(replies.map(Boolean), [true, true, false]);
+  assert.ok(replies[1].includes(criteria[2]));
+  assert.equal(readItems(h.root, 'api')[0].state, 'done');
+  assert.deepEqual(offered, []);
+});
+
+test('a passive check plan for an item without a checklist advances once per recorded step', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  h.runtime.ownedLifecycle = { snapshot: () => [] };
+  const replies = [];
+  h.agent = async (request, { continueWork }) => {
+    const head = git(request.cwd, 'rev-parse', 'HEAD');
+    const checks = [{ criterion: 'Read fixture', status: 'passed', evidence: 'One row' }, { criterion: 'Compare fields', status: 'pending' }];
+    for (const pass of [1, 2, 3]) {
+      if (pass === 2) Object.assign(checks[1], { status: 'passed', evidence: 'Equal fields' });
+      if (pass === 3) checks.push({ criterion: 'Rewrite the report', status: 'passed', evidence: 'Same results' });
+      await reportItem(h, { id, state: 'open', proof: 'Read fixture', left: 'Finish verifying.', acceptance: { head, checks } });
+      replies.push(await continueWork('Partial proof.'));
+    }
+  };
+  await h.tick();
+  assert.deepEqual(replies.map(Boolean), [true, true, false]);
+  assert.equal(readItems(h.root, 'api')[0].workCheckpoint.held, true);
+});
+
+test('an inherited failure waits for its base file to change, then continues the same item', async t => {
+  const h = fixture(t);
+  const offered = await offeredDrafts(h);
+  const [{ id }] = readItems(h.root, 'api');
+  const repo = join(h.base, 'api');
+  const left = 'Rebase and rerun the format check.';
+  const blockedOn = { condition: 'Formatting in app.txt on main must change.', baseHead: git(repo, 'rev-parse', 'main'), path: 'app.txt' };
+  h.agent = async request => {
+    if (request.purpose === 'work-do') await reportItem(h, { id, state: 'open', proof: 'The format check fails on main.', left, blockedOn });
+  };
+  await h.tick();
+  const runs = () => Object.values(h.runtime.data.runs).filter(run => run.work?.item === id);
+  assert.equal(runs().at(-1).status, 'incomplete');
+  assert.equal(runs().at(-1).result.workCheckpoint.held, true);
+  assert.deepEqual(offered, []);
+  git(repo, 'commit', '--allow-empty', '-qm', 'Unrelated base change');
+  h.clock += HOUR;
+  await h.ticks(2);
+  assert.equal(runs().length, 1);
+  writeMode(h.root, { autoPick: false });
+  writeFileSync(join(repo, 'app.txt'), 'formatted\n');
+  git(repo, 'commit', '-qam', 'Format the affected file');
+  h.clock += HOUR;
+  // Replaying the old failure after that wake cannot keep earning another start.
+  await h.ticks(2);
+  git(repo, 'commit', '--allow-empty', '-qm', 'Another unrelated change');
+  h.clock += HOUR;
+  await h.ticks(2);
+  assert.deepEqual(runs().map(r => r.status), ['incomplete', 'incomplete']);
+  writeFileSync(join(repo, 'app.txt'), 'correctly formatted\n');
+  git(repo, 'commit', '-qam', 'Finish the formatting fix');
+  h.clock += HOUR;
+  h.agent = async request => {
+    if (request.purpose !== 'work-do') return;
+    assert.equal(h.work(request).item.left, left);
+    await reportItem(h, { id, state: 'branch', left: null, proof: 'Check now passes.' });
+  };
+  await h.ticks(2);
+  assert.deepEqual(runs().map(r => r.status), ['incomplete', 'incomplete', 'completed']);
+  assert.deepEqual(offered.map(item => item.id), [id]);
 });
 
 test('an open proof checkpoint is not a finish; its original item continues through the next authorized start', async t => {

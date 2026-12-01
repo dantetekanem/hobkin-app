@@ -792,7 +792,7 @@ async function pushAndOpen(root, project, item, head, draft, gh) {
 }
 
 // Explicit checklists are a durable contract. Copy their text, not the run's own list.
-function acceptanceCriteria(brief = '') {
+export function acceptanceCriteria(brief = '') {
   const criteria = [];
   let section = false;
   for (const line of brief.split('\n')) {
@@ -817,13 +817,18 @@ async function strictProofGap(root, slug, item, repo, head) {
   return facts.length && facts.length === names.size && facts.every(fact => fact.formal) ? null : 'No passing strict proof for every recorded model on this item at the candidate commit.';
 }
 
+export function passedCriteria(criteria, acceptance) {
+  const reports = Array.isArray(acceptance?.checks) ? acceptance.checks : [];
+  return criteria.filter(criterion => {
+    const matching = reports.filter(report => report?.criterion === criterion);
+    return matching.length === 1 && matching[0].status === 'passed' && typeof matching[0].evidence === 'string' && matching[0].evidence.trim();
+  });
+}
+
 function acceptanceGap(criteria, acceptance, head, needsHead) {
   if (needsHead && (!head || acceptance?.head !== head)) return 'Acceptance evidence is missing or does not match the current branch head.';
-  const reports = Array.isArray(acceptance?.checks) ? acceptance.checks : [];
-  const missing = criteria.filter(criterion => {
-    const matching = reports.filter(report => report?.criterion === criterion);
-    return matching.length !== 1 || matching[0].status !== 'passed' || typeof matching[0].evidence !== 'string' || !matching[0].evidence.trim();
-  });
+  const passed = passedCriteria(criteria, acceptance);
+  const missing = criteria.filter(criterion => !passed.includes(criterion));
   return missing.length ? `Acceptance checks still unproved: ${missing.join('; ')}` : null;
 }
 
@@ -1046,7 +1051,9 @@ export function askAgent(root, reference, id, note, { answering = false, toMainA
     return handOff(root, { project, item, why: held, now, also: sentBack }, noteJob(words));
   }
 
-  updateItem(root, project.slug, item.id, { workNote: words || 'Close whatever stops this merging.', ...sentBack }, now);
+  const released = item.workCheckpoint?.held && (answering || words)
+    ? { blockedOn: null, workCheckpoint: { ...item.workCheckpoint, blockedOn: null, held: false, resume: true, misses: 0 } } : {};
+  updateItem(root, project.slug, item.id, { workNote: words || 'Close whatever stops this merging.', ...released, ...sentBack }, now);
   retryItem(root, project.slug, item.id);
   return cardReply(project, item, SENT_BACK, named => `An agent goes back to ${named} next.${queuedWhile(held)}`);
 }
