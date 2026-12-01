@@ -111,7 +111,7 @@ A branch you made is finished work only once hobkin knows it. In a work run, you
 
 ## Report
 
-Before writing the report, read the built-in `eli5` skill and follow it. Name the user-visible rule checked, give a concrete example, state what remains untested and whether anything shipped; keep technical evidence in a `<details>` block.
+Do not load a skill to write the report: follow the guidance below. Name the user-visible rule checked, give an observed concrete example, state what remains untested and whether anything shipped; keep technical evidence in a `<details>` block.
 
 Build the report like a short essay. Its first sentence is the point: the one thing that matters most to the user, such as what changed, what they should know or what they have to do, in under about 25 words. The paragraphs after it are the body, with what backs the point up, and sources and gaps come last. Most reports need only a few short paragraphs. Write it for a person, in full sentences and plain words. Hobkin edits the style before the user reads it and can only work with what you wrote, so put your care into the facts, and write numbers, links and paths exactly.
 
