@@ -97,6 +97,19 @@ test('two asks at once start one agent', async () => {
   assert.equal(second.already, true)
 })
 
+test('two asks after an agent ends start just one replacement', async () => {
+  const { seat, started, ended } = fakeSeat()
+  const ask = stackHandlers(seat)['review.stack']!
+  const request = { id: 'change:shop:billing' }
+  const first = await ask(request)
+  ended.add(first.hobkin)
+  const [replacement, reused] = await Promise.all([ask(request), ask(request)])
+  assert.equal(started.length, 2)
+  assert.equal(replacement.hobkin, reused.hobkin)
+  assert.equal(replacement.already, false)
+  assert.equal(reused.already, true)
+})
+
 test('a merged change and a repository with no folder are refused in plain words', async () => {
   const merged = fakeSeat({ ...OWN, merged: true })
   await assert.rejects(async () => stackHandlers(merged.seat)['review.stack']!({ id: 'change:shop:billing' }), /This change has merged, so there is nothing to split\./)

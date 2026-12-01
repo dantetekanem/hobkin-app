@@ -16,18 +16,18 @@ Reuse == /\ known /\ live > 0 /\ UNCHANGED vars
 \* words: An ended agent releases a live place while its remembered identity remains.
 End == /\ live > 0 /\ live' = live - 1 /\ UNCHANGED <<known, checking>>
 \* code: host/src/review/agent-prompt.ts:66
-\* words: Two requests can both observe an ended agent before either installs a new reservation.
-CheckEnded == /\ known /\ live = 0 /\ checking < 2
+\* words: Only one request can reserve an existence check for an ended agent.
+CheckEnded == /\ known /\ live = 0 /\ checking = 0
               /\ checking' = checking + 1 /\ UNCHANGED <<known, live>>
 \* code: host/src/review/agent-prompt.ts:67
-\* words: Each already-admitted existence check can complete a new start without checking the reservation again.
+\* words: The reserved existence check completes the replacement start.
 Complete == /\ checking > 0 /\ live < 2
             /\ checking' = checking - 1 /\ live' = live + 1 /\ known' = TRUE
 \* words: Restart forgets the host's remembered agent while a durable agent can remain live.
 Restart == /\ known /\ checking = 0 /\ known' = FALSE /\ UNCHANGED <<live, checking>>
 Next == First \/ Reuse \/ End \/ CheckEnded \/ Complete \/ Restart
 \* words: Two requests and two live agents suffice to represent the observed failure; further starts are outside the bound.
-Bounded == /\ known \in BOOLEAN /\ live \in 0..2 /\ checking \in 0..2
+Bounded == /\ known \in BOOLEAN /\ live \in 0..2 /\ checking \in 0..1
 \* words: With a retained identity and no outstanding stale checks, a live agent is reused rather than newly admitted.
 THEOREM ReuseSafe == known /\ live > 0 /\ checking = 0 => ~(First \/ CheckEnded \/ Complete)
 BY SMT DEF First, CheckEnded, Complete
