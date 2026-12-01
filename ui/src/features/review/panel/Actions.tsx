@@ -28,8 +28,6 @@ const noHost: VerdictCommands = async () => {
 const nothingToSave = async () => {}
 const inField = () => document.activeElement?.closest('input, textarea, [contenteditable="true"]') != null
 
-/** The choice the foot offers first: merging is what a review that passes ends with. */
-const PRIMARY: Verdict = 'approve-merge'
 /** What the foot says when a review is removed, which the screen closes on. */
 const REMOVED = 'Removed the review.'
 /** The height of what the foot says, whatever it says, so nothing above it moves. What does not fit scrolls. */
@@ -47,7 +45,7 @@ function mergedWords({ into, sha, at }: ReviewLanding): string {
 
 /**
  * The verdict, fixed at the foot of the review panel, or along the code view's bottom line (`layout: 'line'`), and
- * confirmed in place (`footOf`). Choices in places that never move: Approve, Approve and merge, Talk to agent and
+ * confirmed in place (`footOf`). Approve, an owner's Approve and merge, Talk to agent and
  * Remove, and on a pull request Publish comments and Request changes too. Each but a pull request's Talk to agent is the
  * host's own verdict, for the commit of the review on screen. That one hands the questions to discuss to hobkin in one
  * message, at once, as a question to hobkin goes: nothing is posted. The first click asks the host what it will do: the same
@@ -283,9 +281,8 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
       {foot.slots.map((choice) => {
         const waitingHere = armed === choice.verdict
         const working = flow.busy && (doing.current === choice.verdict || asking.current === choice.verdict)
-        const primary = choice.verdict === PRIMARY
+        const primary = choice.verdict === foot.primary
         const secondClick = choice.verdict === 'approve-merge' && moved ? 'Merge it as it is now' : 'Click again to confirm'
-        const label = VERDICT_CHOICES[kind].find((entry) => entry.verdict === choice.verdict)
         // X presses Talk to agent: on a finished change, the host's verdict that takes the notes to its agent.
         const talks = kind === 'change' && choice.verdict === 'request-changes'
         return (
@@ -300,12 +297,11 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
             data-talk={talks ? '' : undefined}
             data-armed={waitingHere}
             aria-pressed={waitingHere}
-            title={choice.offered ? undefined : (foot.why ?? undefined)}
             variant={primary ? 'default' : 'outline'}
-            className={choiceClass}
+            className={cn(choiceClass, !line && primary && choice.verdict === 'approve' && 'col-span-2')}
             // Not disabled while the host works: a focused button that is disabled drops the keyboard out of the review.
             // A click then does nothing. A change that lands is past choosing, and some choices are not this review's to give.
-            disabled={off || !choice.offered || (needsComment(choice.verdict) && comments === 0)}
+            disabled={off || (needsComment(choice.verdict) && comments === 0)}
             // A stopped key presses nothing: Enter held from the first click, or Space held while it was clicked, does not confirm.
             onKeyDown={(event) => {
               if (heldDown(event)) event.preventDefault()
@@ -318,7 +314,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
                 <span className="rv-confirm-time" aria-hidden="true" style={{ animationDuration: `${CONFIRM_MS}ms` }} />
               </>
             ) : working ? (
-              <span className="truncate">{doing.current === choice.verdict ? label?.doing : 'Checking…'}</span>
+              <span className="truncate">{doing.current === choice.verdict ? choice.doing : 'Checking…'}</span>
             ) : (
               <>
                 <span className="truncate">
@@ -399,9 +395,9 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
         </>
       ) : (
         <>
-          {/* The choices' place, a grid that never changes for a kind of review. Once the change merged, where it landed is told in it, at its size. */}
+          {/* The choices' place, a grid that stays in place through confirmation. Once the change merged, where it landed is told in it, at its size. */}
           <div className="grid">
-            <div className={cn('col-start-1 row-start-1 grid grid-cols-[5fr_7fr] gap-1.5', merged && 'invisible')} inert={merged}>
+            <div className={cn('col-start-1 row-start-1 grid gap-1.5', foot.primary === 'approve' ? 'grid-cols-2' : 'grid-cols-[5fr_7fr]', merged && 'invisible')} inert={merged}>
               {choicesRow}
             </div>
             {merged ? (

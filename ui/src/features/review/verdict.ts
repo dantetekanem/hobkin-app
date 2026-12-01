@@ -206,19 +206,25 @@ export const VERDICT_CHOICES: Record<'change' | 'pull', readonly VerdictChoice[]
   ],
 }
 
+/** A local Work change belongs to the user unless explicitly marked otherwise. PRs require known ownership. */
+export function ownsReview(id: string, owner?: PullOwner | null): boolean {
+  return owner?.mine ?? (verdictKind(id) === 'change')
+}
+
 /** What someone else's pull request can get here: an approval, comments or a request for changes. Its author merges or closes it. */
 const THEIRS = new Set<Verdict>(['approve', 'comment', 'request-changes'])
 
 /**
  * The choices a review offers, and why some are missing. A pull request that is not the user's, as its review recorded
- * it, offers only Approve and Comment, and says that merging or closing it is left to its author. A review prepared
+ * it, offers approval and feedback, and says that merging or closing it is left to its author. A review prepared
  * before that was recorded reads as someone else's until it is reviewed again.
  */
 export function verdictChoices(id: string, owner?: PullOwner | null): { choices: readonly VerdictChoice[]; why: string | null } {
   const kind = verdictKind(id)
-  if (kind === 'change' || owner?.mine) return { choices: VERDICT_CHOICES[kind], why: null }
-  const why = owner?.author ? `This pull request is by ${owner.author}: merging or closing it is left to them.` : 'Merging or closing this pull request is left to its author.'
-  return { choices: VERDICT_CHOICES.pull.filter((choice) => THEIRS.has(choice.verdict)), why }
+  if (ownsReview(id, owner)) return { choices: VERDICT_CHOICES[kind], why: null }
+  const subject = kind === 'pull' ? 'pull request' : 'change'
+  const why = owner?.author ? `This ${subject} is by ${owner.author}: merging or closing it is left to them.` : `Merging or closing this ${subject} is left to its author.`
+  return { choices: VERDICT_CHOICES[kind].filter((choice) => THEIRS.has(choice.verdict)), why }
 }
 
 /** Whether a review is of a pull request from GitHub or of a finished hobkin change, which have their own choices. */

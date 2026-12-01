@@ -17,7 +17,7 @@ import { Timeline } from './preparing/Timeline.tsx'
 import './preparing/preparing.css'
 import { elapsedAt, preparingOf, type Preparing as Run, type Subject } from './preparing-model.ts'
 import { useReduced, useRig } from './state/context.tsx'
-import { createVerdict, type VerdictCommands } from './verdict.ts'
+import { createVerdict, ownsReview, type VerdictCommands } from './verdict.ts'
 
 const CARD = 'rounded-3xl bg-background p-5'
 const HEADING = 'font-heading text-[14px] font-semibold text-muted-foreground'
@@ -56,7 +56,7 @@ export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader
     <div ref={root} data-reduced={reduced} className="@container scroll-quiet h-full overflow-y-auto">
       <motion.div {...enter} className="mx-auto flex w-full max-w-(--page-width) flex-col gap-5 px-6 pt-28 pb-12 @3xl:px-10">
         <Header run={run} awaiting={awaiting} reduced={reduced} />
-        {merge && <MergeWithoutReview id={merge.id} command={merge.command} close={closeReview} />}
+        {merge && ownsReview(merge.id, preparation?.owner) && <MergeWithoutReview id={merge.id} command={merge.command} close={closeReview} />}
         {awaiting ? (
           <Ask start={() => void loader.start()} close={closeReview} />
         ) : (

@@ -1,28 +1,16 @@
 /**
  * The verdict's foot, at the bottom of the review panel for every review (the user, 2026-11-24: "verdict should be fixed
- * in the bottom with my options"), and in the code view's bottom line. Places that never move from one review of a kind
- * to the next: on a finished change Approve, Approve and merge, Talk to agent and Remove; on a pull request Approve,
- * Approve and merge, Publish comments, Request changes, Talk to agent and Remove. A choice that review cannot be given
- * keeps its place, off, with the reason. Remove is the review and the code: its first press does not act, it shows what
+ * in the bottom with my options"), and in the code view's bottom line. Only the verdicts available to the reviewer take up space. Remove is the review and the code: its first press does not act, it shows what
  * will go and offers two ways out (`removeChoices`). Pure, but for the one-confirm removal store.
  */
 import { createStore } from 'zustand/vanilla'
 import type { PullOwner } from '#shared/review/status.ts'
-import type { Verdict } from '#shared/review/verdict.ts'
-import { CONFIRM_MS, VERDICT_CHOICES, verdictChoices, verdictKind } from '../verdict.ts'
+import { CONFIRM_MS, ownsReview, verdictChoices, type VerdictChoice } from '../verdict.ts'
 
-/** A place in the foot that gives one of the host's verdicts. `offered` is false where this review cannot be given it. */
-export interface FootSlot {
-  verdict: Verdict
-  label: string
-  keys?: string
-  offered: boolean
-}
-
-/** What the foot offers one review: its verdict places, the reason one of them is off, and how Remove goes. */
+/** Visible verdicts, their primary action and how Remove works. */
 export interface Foot {
-  slots: FootSlot[]
-  /** Why a place is off, for the review that is someone else's pull request. */
+  slots: VerdictChoice[]
+  primary: 'approve' | 'approve-merge'
   why: string | null
   remove: RemoveWays
 }
@@ -35,13 +23,10 @@ export interface Foot {
 export type RemoveWays = 'both' | 'review'
 
 export function footOf(id: string, owner?: PullOwner | null): Foot {
-  const kind = verdictKind(id)
   const { choices, why } = verdictChoices(id, owner)
-  const offered = new Set(choices.map((choice) => choice.verdict))
-  const verdicts = VERDICT_CHOICES[kind].filter(({ verdict }) => verdict !== 'discard' && verdict !== 'discard-branch')
-  const slots = verdicts.map(({ verdict, label, keys }) => ({ verdict, label, ...(keys ? { keys } : {}), offered: offered.has(verdict) }))
-  const own = kind === 'change' || owner?.mine === true
-  return { slots, why, remove: own ? 'both' : 'review' }
+  const slots = choices.filter(({ verdict }) => verdict !== 'discard' && verdict !== 'discard-branch')
+  const own = ownsReview(id, owner)
+  return { slots, why, primary: own ? 'approve-merge' : 'approve', remove: own ? 'both' : 'review' }
 }
 
 /** What Remove sends. `delete`: the host's `discard-branch` verdict, shown first and confirmed. `review`: `review.remove`. */
