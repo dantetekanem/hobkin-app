@@ -93,6 +93,19 @@ test('a durable hobkin stays listed and its turns are not agents', () => {
   assert.equal(durableAgents({ hobkins: [{ ...waiting, engine: { kind: 'claude' } }] })[0]!.tier, 'mid')
 })
 
+test('only working autoresearch hobkins carry the research badge', () => {
+  const nightly = { ...agent, id: 'nightly', scheduleId: 'nightly', work: undefined }
+  const snapshot: WireSnapshot = {
+    runs: [agent, nightly],
+    hobkins: [
+      { ...working, mode: 'autoresearch' },
+      { ...waiting, mode: 'autoresearch' },
+      { ...working, id: 'ordinary', title: 'Autoresearch' },
+    ],
+  }
+  assert.deepEqual(listedAgents(snapshot).map(row => Boolean(row.activeResearch)), [true, false, false, false, false])
+})
+
 test('the durable hobkins are a group of their own, above the agents that come and go', () => {
   const snapshot: WireSnapshot = { runs: [agent, { ...agent, id: 'w2' }], hobkins: [working, waiting] }
   const ids = (agents: readonly { id: string }[]) => agents.map(({ id }) => id)

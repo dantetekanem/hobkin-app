@@ -289,7 +289,7 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
       {/* A durable hobkin stays: its face sits in a faint ring, apart from the agents that come and go. The ring is lit
           in the sun while it keeps a live schedule. */}
       {agent.durable ? (
-        <ScheduleRing agentId={agent.id} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50">
+        <ScheduleRing agentId={agent.id} activeResearch={agent.activeResearch} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50">
           {face}
         </ScheduleRing>
       ) : (

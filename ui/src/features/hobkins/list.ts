@@ -25,6 +25,8 @@ export interface DurableMark {
 export interface ListedAgent extends HostedAgent {
   /** Set on a durable hobkin, which reads apart from the agents that come and go. */
   durable?: DurableMark
+  /** The durable hobkin is working in autoresearch mode. */
+  activeResearch?: true
 }
 
 type Activity = Record<string, Parameters<typeof doingOf>[0]>
@@ -54,6 +56,7 @@ function durableAgent(hobkin: HobkinSummary, activity: Activity): ListedAgent {
     // Its color is its own, not its turn's, so it keeps it from one turn to the next.
     hue: hueOf(hobkin.id),
     kind: 'session',
+    ...(run && hobkin.mode === 'autoresearch' ? { activeResearch: true as const } : {}),
     ...(hobkin.engine.kind === 'claude' ? { onClaudeCode: true as const } : {}),
     durable: {
       id: hobkin.id,
