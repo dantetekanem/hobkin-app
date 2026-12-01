@@ -116,7 +116,7 @@ One line under the heading, and the same height whatever it says: "37 changes in
 
 ## Proof
 
-- A2 (grade-block selection): `_specs/tla/work/WorkGradeDisplay.tla` and `_specs/tla/work/WorkGradeDisplay.cfg`; Render models `gradeBlockOf` on each snapshot. InitialSafety, PreserveSafety and ScorePrecedence cover the nonblank reason and score precedence. Assumes the host supplies a valid scoring snapshot; layout, height and actual review-state delivery remain empirical. This does not model review execution or stack landing. Their shared boundaries remain open.
+A2 (grade-block selection): `_specs/tla/work/WorkGradeDisplay.tla` and `_specs/tla/work/WorkGradeDisplay.cfg`; Render models `gradeBlockOf` on each snapshot. InitialSafety, PreserveSafety and ScorePrecedence cover the nonblank reason and score precedence. Assumes the host supplies a valid scoring snapshot; layout, height and actual review-state delivery remain empirical. This does not model review execution or stack landing. Their shared boundaries remain open.
 
 - A1. Check (still renders at 1300 and 760 pixels, dark and light): the whole section.
 - A2. Check (still renders): graded, grading and not reviewed rows side by side; `ui/test/work-change-list.test.ts` for the rate and the five cells.
