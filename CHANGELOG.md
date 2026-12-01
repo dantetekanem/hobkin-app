@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.4 — 2026-12-01
+
+- Telemetry no longer counts earlier turns again when a session continues. Historical reports use per-run estimates and flag missing or partial costs without rewriting the logs.
+- Use `hobkin telemetry models` to compare model response times and `hobkin telemetry tasks` to see task outcomes.
+- When you review someone else's pull request, Approve is the primary action. Approve and merge stays hidden.
+- The install guides now show how to use company-approved Node and pnpm versions without mise.
+
 ## 0.3.3 — 2026-11-30
 
 - When a review action fails, the sidebar agent receives the request and the reason. Once it accepts the handoff, the review closes and focus returns.
