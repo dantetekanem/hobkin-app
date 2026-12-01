@@ -33,6 +33,9 @@ export type Chip = 'aarch64' | 'x86_64'
 
 export const CHIPS: readonly Chip[] = ['aarch64', 'x86_64']
 
+/** Intel packaging is paused; keep its format support for a future resumption. */
+export const BUILD_CHIPS: readonly Chip[] = ['aarch64']
+
 /** A version is three numbers, as in package.json. It becomes part of a file name, so nothing else is taken. */
 function checked(version: string): string {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error(`A release version is three numbers, such as 0.1.19, not "${version}".`)

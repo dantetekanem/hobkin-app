@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FEED, releaseCommand, releaseNames, releaseTag, REPOSITORY, repositoryFrom, shellLine, updateFeed } from '../../scripts/package/feed.ts'
+import { BUILD_CHIPS, FEED, releaseCommand, releaseNames, releaseTag, REPOSITORY, repositoryFrom, shellLine, updateFeed } from '../../scripts/package/feed.ts'
+
+test('new builds and releases target Apple silicon only', () => {
+  assert.deepEqual(BUILD_CHIPS, ['aarch64'])
+})
 
 test('a release is published under names that carry its version and, for Intel, its chip', () => {
   assert.deepEqual(releaseNames('0.1.19', 'aarch64'), {
