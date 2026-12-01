@@ -40,6 +40,15 @@ test('canonical receipts validate optional borders', () => {
   assert.deepEqual([migrated.border, migrated.borderStrong], ['#abcdef', undefined])
 })
 
+test("a theme's style arrives checked again, and one that does not pass is left off while its colors still show", () => {
+  const style = { shape: { radius: 0, round: 0 }, type: { font: 'JetBrains Mono, monospace' }, buttons: { brackets: true } }
+  const receipt = { id: 3, name: 'Green Screen', palette: DARK_PALETTE, style }
+  assert.deepEqual(receiveAppearance({ appearanceId: 0 }, receipt)?.themeStyle, style)
+  const refused = receiveAppearance({ appearanceId: 0 }, { ...receipt, style: { css: 'card { display: none }' } as never })!
+  assert.deepEqual([refused.palette, refused.themeStyle], [DARK_PALETTE, null])
+  assert.equal(receiveAppearance({ appearanceId: 0 }, { id: 4, name: null, palette: DARK_PALETTE })?.themeStyle, null)
+})
+
 test('a built-in theme request from hobkin turns the custom theme off and keeps the saved colors', () => {
   const request = { id: 5, name: null, palette: DARK_PALETTE, use: 'light' as const }
   const applied = receiveAppearance({ appearanceId: 4 }, request)!

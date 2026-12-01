@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppearanceRequest, Background, BorderColors, BuiltInTheme } from '#shared/protocol/appearance.ts'
+import { asThemeStyle, type ThemeStyle } from '#shared/protocol/theme-style.ts'
 import { readFlow, type GraphFlow } from '#shared/review/layout.ts'
 import type { StoreApi } from 'zustand/vanilla'
 import type { HostState } from '../../lib/host/state.ts'
@@ -63,6 +64,8 @@ interface SettingsState extends BorderColors {
   background: Background | null
   /** What the active custom theme is called (e.g. "Grand Line Sunshine"), or null for an unnamed one. */
   themeName: string | null
+  /** The custom theme's look beyond its colors (084-theme-styles), kept so a restart opens in its fonts and shapes at once. */
+  themeStyle: ThemeStyle | null
   /** The custom theme is the one showing. `hobkin-theme` keeps the light or dark under it for the first paint. */
   customTheme: boolean
   appearanceId: number
@@ -117,6 +120,7 @@ export function watchAppearance(host: Pick<StoreApi<HostState>, 'getState' | 'su
           themeName: null,
           border: undefined,
           borderStrong: undefined,
+          themeStyle: null,
           customTheme: false,
         })
         epoch = source.epoch
@@ -160,6 +164,7 @@ export const useSettings = create<SettingsState>()(
       palette: null,
       background: null,
       themeName: null,
+      themeStyle: null,
       customTheme: false,
       appearanceId: 0,
       appearanceHome: null,
@@ -217,9 +222,11 @@ export const useSettings = create<SettingsState>()(
       merge: (saved, current) => {
         const kept = (saved ?? {}) as Partial<SettingsState>
         const fontSize = kept.fontSize === 'small' || kept.fontSize === 'large' || kept.fontSize === 'extra-large' ? kept.fontSize : 'default'
-        return { ...current, ...kept, fontSize, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
+        // A kept style is checked again against the kept colors, as one from the host is.
+        const themeStyle = asThemeStyle(kept.themeStyle, adjustedPalette(kept.palette))
+        return { ...current, ...kept, fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
       },
-      partialize: ({ movement, sound, typeFace, fontSize, pet, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
+      partialize: ({ movement, sound, typeFace, fontSize, pet, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
         movement,
         sound,
         typeFace,
@@ -237,6 +244,7 @@ export const useSettings = create<SettingsState>()(
         palette,
         background,
         themeName,
+        themeStyle,
         border,
         borderStrong,
         customTheme,

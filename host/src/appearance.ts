@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { paletteProblems, type AppearanceRequest, type BuiltInTheme, type Palette } from '#shared/protocol/appearance.ts'
 import type { KeptTheme, KeptThemes } from '#shared/protocol/theme-history.ts'
-import { AppearanceFile } from './appearance-file.ts'
+import { THEME_PARTS, THEME_PART_PROPERTIES } from '#shared/protocol/theme-parts.ts'
+import { asThemeStyle, splitLineColors, themeStyleImages, themeStyleProblems, type ThemeStyle } from '#shared/protocol/theme-style.ts'
+import { AppearanceFile, type ThemeImageType } from './appearance-file.ts'
 import { decodeAppearanceStyle, encodeAppearanceStyle, type AppearanceStyle } from './appearance-style.ts'
 import {
   NO_THEMES,
@@ -21,10 +24,28 @@ const NEUTRAL: Palette = { background: '#0e0f13', surface: '#17191f', text: '#f0
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** How long an image no theme uses is kept, so one kept for a theme still being built is there when it is set. */
+const IMAGE_GRACE_MS = 60 * 60 * 1000
+
+const encodeThemeStyle = (style: ThemeStyle) => `${JSON.stringify(style, null, 2)}\n`
+
+/** How to build a theme (`theme-guide.md`), with the parts and properties its CSS may use filled in from the code. */
+function themeGuide(): string {
+  const parts = Object.entries(THEME_PARTS).map(([name, { variants, description }]) => {
+    const variantNames = variants ? ` (variants: ${Object.keys(variants).join(', ')})` : ''
+    return `- \`${name}\`${variantNames}: ${description}`
+  })
+  const properties = THEME_PART_PROPERTIES.map((property) => `\`${property}\``)
+  const guide = readFileSync(new URL('./theme-guide.md', import.meta.url), 'utf8')
+  return guide.replace('{{parts}}', parts.join('\n')).replace('{{properties}}', properties.join(', ')).trim()
+}
+
 /**
  * The theme hobkin last set for the app (#50), and every custom theme it made, kept newest first (020-settings).
  * With a canonical file, save before telling the window. Each request gets a new id, so a window that reconnects does
- * not apply one twice. `client/custom.css` is the theme on now and `client/themes.json` the kept ones, with their names.
+ * not apply one twice. The theme on now is `client/custom.css` (its colors and lines) and `client/custom-style.json`
+ * (the rest of its look, 084-theme-styles); `client/themes.json` holds the kept ones, with their names, and
+ * `client/theme-images/` the images their backdrops use.
  */
 export class Appearance {
   state: AppearanceRequest | null = null
@@ -47,7 +68,8 @@ export class Appearance {
     this.history = this.readHistory(file)
     const content = file.read({})
     if (content === null) return false
-    const style = decodeAppearanceStyle(content)
+    const colors = decodeAppearanceStyle(content)
+    const style = { ...colors, ...this.readThemeStyle(file, colors.palette) }
     // A theme saved before the list existed joins it, with the photo its file says.
     const theme = this.keep(style, {})
     const photo = file.readPhoto()
@@ -62,17 +84,33 @@ export class Appearance {
 
   replaceStyle(args: unknown): { ok: true; appearanceId: number } {
     const style = decodeAppearanceStyle(this.canonical().replace(args))
+    // The theme child writes colors alone, so the theme it makes has no style.
+    this.canonical().replaceThemeStyle(null)
     const theme = this.keep(style, {})
     this.wearPhoto(theme)
     return { ok: true, appearanceId: this.publish(style, theme.name) }
   }
 
-  /** Throws in plain words when the text would not read, so hobkin can choose other colors. `asked` is the user's own words for it. */
-  set(palette: Palette, name?: string, asked?: string): { ok: true } {
+  /**
+   * Throws in plain words when the text would not read or the style would not do, so hobkin can fix it and run it
+   * again. `asked` is the user's own words for it. `requested` is the theme's style (084-theme-styles).
+   */
+  set(palette: Palette, name?: string, asked?: string, requested?: ThemeStyle): { ok: true } {
     const problems = paletteProblems(palette)
     if (problems.length) throw Error(`${problems.join(' ')} Choose colors that read and run it again.`)
-    const content = encodeAppearanceStyle({ palette })
-    const style = decodeAppearanceStyle(this.file ? this.file.replace({ content }) : content)
+    const styleProblems = requested === undefined ? [] : themeStyleProblems(requested, palette)
+    if (styleProblems.length) throw Error(`${styleProblems.join(' ')} Fix the style and run it again.`)
+
+    // The style's line colors go beside the five colors, where the theme has always kept its lines.
+    const { style: themeStyle, border, borderStrong } = splitLineColors(requested)
+    this.requireImages(themeStyle)
+
+    const style = this.save({
+      palette,
+      ...(border ? { border } : {}),
+      ...(borderStrong ? { borderStrong } : {}),
+      ...(themeStyle ? { themeStyle } : {}),
+    })
     const theme = this.keep(style, { name, asked })
     this.wearPhoto(theme)
     this.publish(style, theme.name)
@@ -87,12 +125,12 @@ export class Appearance {
   /** Puts a kept theme back on, with its name and photo. It stays where it is in the list. */
   pick(id: string): { ok: true } {
     const { history, theme } = wearTheme(this.history, id)
-    const content = encodeAppearanceStyle({
+    const style = this.save({
       palette: theme.palette,
       ...(theme.border ? { border: theme.border } : {}),
       ...(theme.borderStrong ? { borderStrong: theme.borderStrong } : {}),
+      ...(theme.style ? { themeStyle: theme.style } : {}),
     })
-    const style = decodeAppearanceStyle(this.file ? this.file.replace({ content }) : content)
     this.commit(history)
     this.wearPhoto(theme)
     this.publish(style, theme.name)
@@ -127,6 +165,28 @@ export class Appearance {
   }
 
   /**
+   * Keeps an image the user gave for a theme (`readThemeImage` read it), and answers its id for `backdrop.image`. An
+   * image no theme uses goes an hour after it was kept.
+   */
+  keepImage({ type, bytes }: { type: ThemeImageType; bytes: Uint8Array }): { id: string; type: ThemeImageType; bytes: number } {
+    const id = this.canonical().writeImage(bytes, type)
+    this.pruneImages()
+    return { id, type, bytes: bytes.length }
+  }
+
+  /** A kept image for the window to draw, as base64. */
+  imageData(id: string): { id: string; type: ThemeImageType; data: string } {
+    const image = this.canonical().readImage(id)
+    if (!image) throw Error(`No theme image has the id ${id}.`)
+    return { id, type: image.type, data: image.bytes.toString('base64') }
+  }
+
+  /** How to build a theme, for hobkin to read before it does. */
+  guide(): { guide: string } {
+    return { guide: themeGuide() }
+  }
+
+  /**
    * Puts the app back on a built-in theme, and a restart keeps it there. The custom theme stays in the kept list, so
    * choosing Custom brings it back. The palette sent along is ignored by the window.
    */
@@ -144,9 +204,41 @@ export class Appearance {
     return this.file
   }
 
+  /**
+   * Saves the theme on now, before the window hears of it: its colors and lines in `custom.css`, the rest of its look in
+   * `custom-style.json`, or no style file when it has none. Answers it as saved.
+   */
+  private save({ themeStyle, ...colors }: AppearanceStyle): AppearanceStyle {
+    const content = encodeAppearanceStyle(colors)
+    const saved = decodeAppearanceStyle(this.file ? this.file.replace({ content }) : content)
+    this.file?.replaceThemeStyle(themeStyle ? encodeThemeStyle(themeStyle) : null)
+    return themeStyle ? { ...saved, themeStyle } : saved
+  }
+
+  /** The images a style uses must be kept already: the window reads them from here. */
+  private requireImages(style: ThemeStyle | null): void {
+    for (const id of themeStyleImages(style)) {
+      if (!this.file?.hasImage(id)) throw Error(`No theme image has the id ${id}. Keep the image with appearance.image first.`)
+    }
+  }
+
   /** A custom theme is on: the last one shown, not a built-in. */
   private showing(): boolean {
     return this.style !== null && this.state !== null && !this.state.use
+  }
+
+  /** The style of the theme on now from its file, when it has one that still fits its colors. One that does not is said, and the theme shows without it. */
+  private readThemeStyle(file: AppearanceFile, palette: Palette): { themeStyle?: ThemeStyle } {
+    try {
+      const text = file.readThemeStyle()
+      if (text === null) return {}
+      const themeStyle = asThemeStyle(JSON.parse(text), palette)
+      if (themeStyle) return { themeStyle }
+      this.log('The custom theme\'s style no longer fits it, so the theme shows without it.')
+    } catch (error) {
+      this.log(`Could not read the custom theme's style, so the theme shows without it: ${reason(error)}`)
+    }
+    return {}
   }
 
   /** The kept list from its file. One that cannot be read is said, and the list starts again rather than stop the theme. */
@@ -186,6 +278,22 @@ export class Appearance {
     } catch (error) {
       this.log(`Could not save the kept themes: ${reason(error)}`)
     }
+    this.pruneImages()
+  }
+
+  /** Deletes the kept images no theme uses, once nothing has used them for an hour. One that cannot go is said, never thrown. */
+  private pruneImages(): void {
+    if (!this.file) return
+    const keptThemesUse = this.history.themes.flatMap((theme) => themeStyleImages(theme.style))
+    const used = new Set([...keptThemesUse, ...themeStyleImages(this.style?.themeStyle)])
+    const keptBefore = this.now().getTime() - IMAGE_GRACE_MS
+    try {
+      for (const { id, at } of this.file.listImages()) {
+        if (!used.has(id) && at < keptBefore) this.file.removeImage(id)
+      }
+    } catch (error) {
+      this.log(`Could not tidy the theme images: ${reason(error)}`)
+    }
   }
 
   /** The photo file follows the theme put on: its own photo, or none. */
@@ -203,6 +311,7 @@ export class Appearance {
       name: name?.trim() || null,
       palette: style.palette,
       ...(photo ? { background: { kind: 'photo', id: photo } as const } : {}),
+      ...(style.themeStyle ? { style: style.themeStyle } : {}),
     }
     const id = this.state.id
     this.onChange()

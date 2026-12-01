@@ -1,4 +1,5 @@
 import { borderColors, readablePalette } from '#shared/protocol/appearance.ts'
+import { asThemeStyle, sameThemeStyle } from '#shared/protocol/theme-style.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, KEPT_THEMES_MAX, type KeptTheme, type KeptThemes } from '#shared/protocol/theme-history.ts'
 import type { AppearanceStyle } from './appearance-style.ts'
 
@@ -24,12 +25,13 @@ function cleanWords(value: unknown, max: number): string | null {
   return words ? [...words].slice(0, max).join('') : null
 }
 
-/** The same five colors and the same borders. */
-function sameColors(theme: KeptTheme, style: AppearanceStyle): boolean {
+/** The same five colors, the same lines and the same look. The same colors with another look are another theme. */
+function sameTheme(theme: KeptTheme, style: AppearanceStyle): boolean {
   return (
     Object.entries(style.palette).every(([key, color]) => theme.palette[key as keyof typeof theme.palette] === color) &&
     theme.border === style.border &&
-    theme.borderStrong === style.borderStrong
+    theme.borderStrong === style.borderStrong &&
+    sameThemeStyle(theme.style, style.themeStyle)
   )
 }
 
@@ -43,9 +45,9 @@ function replace(history: ThemeHistory, theme: KeptTheme): KeptTheme[] {
   return history.themes.map((kept) => (kept.id === theme.id ? theme : kept))
 }
 
-/** The kept theme with these colors, if there is one. */
-export function findColors(history: ThemeHistory, style: AppearanceStyle): KeptTheme | undefined {
-  return history.themes.find((theme) => sameColors(theme, style))
+/** The kept theme with these colors and this look, if there is one. */
+export function findTheme(history: ThemeHistory, style: AppearanceStyle): KeptTheme | undefined {
+  return history.themes.find((theme) => sameTheme(theme, style))
 }
 
 /**
@@ -59,7 +61,7 @@ export function keepTheme(
 ): { history: ThemeHistory; theme: KeptTheme } {
   const name = cleanWords(made.name, KEPT_NAME_MAX)
   const asked = cleanWords(made.asked, KEPT_ASKED_MAX)
-  const existing = findColors(history, style)
+  const existing = findTheme(history, style)
   if (existing) {
     const theme = { ...existing, name: name ?? existing.name, asked: asked ?? existing.asked }
     return { history: { worn: theme.id, themes: replace(history, theme) }, theme }
@@ -71,6 +73,7 @@ export function keepTheme(
     palette: { ...style.palette },
     ...(style.border ? { border: style.border } : {}),
     ...(style.borderStrong ? { borderStrong: style.borderStrong } : {}),
+    ...(style.themeStyle ? { style: structuredClone(style.themeStyle) } : {}),
     at: made.at,
   }
   return { history: { worn: theme.id, themes: [theme, ...history.themes].slice(0, KEPT_THEMES_MAX) }, theme }
@@ -119,6 +122,8 @@ function decodeTheme(value: unknown): KeptTheme | null {
   const at = typeof entry.at === 'string' ? Date.parse(entry.at) : Number.NaN
   if (typeof entry.id !== 'string' || !ID.test(entry.id) || !palette || !borders || Number.isNaN(at)) return null
   if (entry.photo !== undefined && entry.photo !== 'milky-way') return null
+  const style = entry.style === undefined ? null : asThemeStyle(entry.style, palette)
+  if (entry.style !== undefined && !style) return null
   return {
     id: entry.id,
     name: cleanWords(entry.name, KEPT_NAME_MAX),
@@ -127,6 +132,7 @@ function decodeTheme(value: unknown): KeptTheme | null {
     ...(borders.border ? { border: borders.border } : {}),
     ...(borders.borderStrong ? { borderStrong: borders.borderStrong } : {}),
     ...(entry.photo === 'milky-way' ? { photo: 'milky-way' as const } : {}),
+    ...(style ? { style } : {}),
     at: new Date(at).toISOString(),
   }
 }

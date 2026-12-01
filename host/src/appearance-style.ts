@@ -1,9 +1,12 @@
 import { paletteProblems, readablePalette, type Palette } from '../../shared/protocol/appearance.ts'
+import type { ThemeStyle } from '../../shared/protocol/theme-style.ts'
 
 export interface AppearanceStyle {
   palette: Palette
   border?: string
   borderStrong?: string
+  /** The theme's look beyond its colors (084-theme-styles). `custom.css` never holds it: `custom-style.json` does. */
+  themeStyle?: ThemeStyle
 }
 
 const TOKENS = [

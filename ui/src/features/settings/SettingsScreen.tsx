@@ -99,7 +99,7 @@ export function SettingsScreen() {
 export function Tile({ name, value, className, children }: { name: string; value: ReactNode; className?: string; children: ReactNode }) {
   return (
     <Rise className={className}>
-      <section aria-label={name} className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
+      <section aria-label={name} data-part="card" className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">{name}</h2>
           <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">{value}</p>
@@ -253,13 +253,13 @@ function CustomColors() {
             data-stop=""
             value={text}
             onChange={(event) => setText(event.currentTarget.value)}
-            placeholder="A quiet forest at night"
+            placeholder="An old green terminal, square and glowing"
             className="min-w-0 flex-1 rounded-xl border border-border-strong bg-tone-1 px-3 py-2 text-[13px]"
           />
           <Button type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</Button>
         </div>
         <p id="custom-theme-status" role="status" className="text-[12px] text-muted-foreground">
-          {note ?? 'Describe the theme. hobkin will choose readable colors.'}
+          {note ?? 'Describe the look: colors, fonts, corners, borders, buttons, a backdrop image. hobkin keeps the text readable.'}
         </p>
       </form>
     </div>
@@ -561,6 +561,11 @@ function TypeTile() {
   const fontSize = useSettings((state) => state.fontSize)
   const setFontSize = useSettings((state) => state.setFontSize)
   const setTypeFace = useSettings((state) => state.setTypeFace)
+  // A custom theme with fonts of its own shows them instead while it is on (084-theme-styles).
+  const themeSetsFonts = useSettings((state) => {
+    const type = state.themeStyle?.type
+    return state.customTheme && Boolean(type?.font || type?.headingFont)
+  })
 
   return (
     <Tile name="Type" value={FACES.find((face) => face.value === typeFace)!.label} className="col-span-6 @max-[820px]:col-span-2">
@@ -570,7 +575,11 @@ function TypeTile() {
         </p>
         <p className="text-[12px] text-muted-foreground">Yesterday · 42 messages · storefront · 4 queued, 2 waiting on you</p>
       </div>
-      <p className="text-[12px] text-muted-foreground">This is the face for reading. Headings, the menu and the wordmark stay in Space Grotesk.</p>
+      <p className="text-[12px] text-muted-foreground">
+        {themeSetsFonts
+          ? 'The custom theme on now sets its own fonts. This face comes back with Light, Dark or Follow the Mac.'
+          : 'This is the face for reading. Headings, the menu and the wordmark stay in Space Grotesk.'}
+      </p>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex flex-col items-start gap-2">
           <span className="text-[12px] text-muted-foreground">Font face</span>

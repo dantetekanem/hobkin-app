@@ -32,3 +32,12 @@ test('a swatch is named by its name, else by the words the user asked with, and 
   const badBorder = { ...burger, id: '0000000e', border: 'red' }
   assert.deepEqual(themeSwatches({ themes: [broken, unreadable, badBorder, burger], worn: null, showing: false }, true).map(({ id }) => id), [burger.id])
 })
+
+test("a swatch draws its theme's own heading face and corners, checked again", () => {
+  const terminal = { ...burger, id: '0000000c', style: { type: { font: 'Inter', headingFont: 'JetBrains Mono' }, shape: { radius: 0 } } }
+  const [swatch] = themeSwatches({ themes: [terminal], worn: null, showing: false }, true)
+  assert.deepEqual([swatch?.font, swatch?.corner], ['"JetBrains Mono Variable", system-ui, sans-serif', 0])
+  const unsafe = { ...burger, id: '0000000d', style: { type: { headingFont: 'x;}body{display:none' } } }
+  const [plain] = themeSwatches({ themes: [unsafe], worn: null, showing: false }, true)
+  assert.deepEqual([plain?.font, plain?.corner], [undefined, undefined])
+})

@@ -3,7 +3,8 @@ import { Check, Errors } from 'typebox/value'
 import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, type BackupState } from '../backup/types.ts'
 import type { IntegrationsState } from '../integrations/wire.ts'
 import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wire.ts'
-import { BUILT_IN_THEMES, paletteProblems } from '../protocol/appearance.ts'
+import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appearance.ts'
+import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
@@ -973,7 +974,7 @@ export const COMMANDS = {
   },
   'appearance.set': {
     description:
-      "Set the app's color theme from five colors, each #rrggbb: `background`, `surface` (cards), `text`, `muted` (secondary text), `accent`. Text and muted text must read on the background and on cards (4.5 to 1), or it is refused with the ratio so you can retry. `name` names the theme, and `asked` carries the user's own words for it, such as what follows \"Build a theme:\". Every theme is kept, so the user can go back to it later (appearance.themes). Use it when the user asked for a theme, such as a Matrix one.",
+      "Set the app's theme. `palette` is five colors, each #rrggbb: `background`, `surface` (cards), `text`, `muted` (secondary text), `accent`. Text and muted text must read on the background and on cards (4.5 to 1), or it is refused with the ratio so you can retry. `style` sets the rest of the look: fonts, text size and case, corners, line width and style, buttons, shadows and glow, scanlines, a backdrop gradient, pattern or image, and CSS for named parts; read appearance.guide before using it. `name` names the theme, and `asked` carries the user's own words for it, such as what follows \"Build a theme:\". Every theme is kept, so the user can go back to it later (appearance.themes). Use it when the user asked for a theme, such as a Matrix one or an old terminal.",
     runs: 'host',
     args: Type.Object(
       {
@@ -986,10 +987,31 @@ export const COMMANDS = {
         }, { additionalProperties: false }),
         name: Type.Optional(words(KEPT_NAME_MAX)),
         asked: Type.Optional(words(KEPT_ASKED_MAX)),
+        style: Type.Optional(THEME_STYLE),
       },
       { additionalProperties: false },
     ),
-    rule: ({ palette }) => paletteProblems(palette).join(' ') || null,
+    rule: ({ palette, style }) =>
+      paletteProblems(palette).join(' ') || (style === undefined ? null : themeStyleProblems(style, palette as Palette).join(' ') || null),
+    hobkin: true,
+  },
+  'appearance.image': {
+    description:
+      "Keep an image for a theme's backdrop: a PNG, JPEG, GIF, WebP or AVIF file of at most 8 MB that the user gave, by its `path` (a full path or one starting with ~/). It answers the image's `id`; put it in appearance.set's style as backdrop.image. Nothing is fetched from the web here: for an image from a link, download it to a file first. The window veils the image in the background color until text reads over every part of it.",
+    runs: 'host',
+    args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }) }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  'appearance.image-data': {
+    description: "Read a kept theme image's bytes as base64, for the window to draw the theme's backdrop.",
+    runs: 'host',
+    args: Type.Object({ id: Type.String({ pattern: THEME_IMAGE_ID }) }, { additionalProperties: false }),
+  },
+  'appearance.guide': {
+    description:
+      'How to build a theme: every setting appearance.set takes in `style` with its range, the parts and properties its CSS may name, what keeps text readable, and a worked terminal theme. Read it before building a theme with more than colors.',
+    runs: 'host',
+    args: nothing,
     hobkin: true,
   },
   'appearance.photo': {
@@ -1896,6 +1918,9 @@ export interface CommandResults {
   'view.back': { ok: true }
   'conversation.draft': { ok: true }
   'appearance.set': { ok: true }
+  'appearance.image': { id: string; type: string; bytes: number }
+  'appearance.image-data': { id: string; type: string; data: string }
+  'appearance.guide': { guide: string }
   'appearance.photo': { ok: true }
   'appearance.use': { ok: true }
   'appearance.themes': KeptThemes

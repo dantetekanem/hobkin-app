@@ -5,6 +5,7 @@ import { themeToRestore } from '@/features/settings/kept-themes.ts'
 import { useSettings, watchAppearance } from '@/features/settings/store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { tellHostTheme } from './theme-host.ts'
+import { showThemeStyle } from './theme-sheet.ts'
 
 export type Theme = 'light' | 'dark'
 /** What the user chose. `system` follows the Mac's appearance. `custom` is the user's own colors, from Settings. */
@@ -93,6 +94,8 @@ function apply(theme: Theme, palette: Palette | null = null, background: Backgro
   } else {
     delete root.dataset.palette
   }
+  // Fonts, corners, lines, buttons and the rest of the custom theme's look (084-theme-styles).
+  showThemeStyle(palette, palette ? useSettings.getState().themeStyle : null, background)
   notify()
 }
 
@@ -222,7 +225,12 @@ const stopSettings = useSettings.subscribe((state, before) => {
     showThemeChoice(requested)
     return
   }
-  const changed = state.palette !== before.palette || state.background !== before.background || state.border !== before.border || state.borderStrong !== before.borderStrong
+  const changed =
+    state.palette !== before.palette ||
+    state.background !== before.background ||
+    state.border !== before.border ||
+    state.borderStrong !== before.borderStrong ||
+    state.themeStyle !== before.themeStyle
   const palette = state.customTheme && changed ? customPalette() : null
   if (palette) {
     remember(baseOf(palette))

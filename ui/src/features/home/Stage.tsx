@@ -228,7 +228,7 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
   if (card) words = { tone: card.tone, label: card.label, title: card.title, ...cardText(card) }
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-[22px] py-5 shadow-panel', className)}>
+    <div data-part="card" className={cn('flex min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-[22px] py-5 shadow-panel', className)}>
       <div className="flex min-w-0 items-baseline justify-between gap-3">
         <p className="eyebrow truncate text-xs">{greeting(now)} · {today.format(now)}</p>
         <p className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{clockTime(now)}</p>
