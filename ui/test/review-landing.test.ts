@@ -242,7 +242,7 @@ test('a refused approval closes its review only after hobkin accepts the handoff
     await choices.press('approve')
     await choices.press('approve')
     assert.deepEqual(commands, ['review.preview', 'review.verdict'])
-    assert.deepEqual(seen, accepted ? ['done: It could not be done by itself, so hobkin was asked to sort it out: Approval unavailable', 'close'] : [])
+    assert.deepEqual(seen, accepted ? ['close'] : [])
   }
 })
 

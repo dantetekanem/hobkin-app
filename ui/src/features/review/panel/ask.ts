@@ -12,6 +12,7 @@ import { PART_WORDS, type StepUnit } from '../reading/model.ts'
 import type { MemoryState } from '../state/memory.ts'
 import type { SessionStore } from '../state/session.ts'
 
+export type AskReview = (text: string, onError?: (reason: string) => void) => Promise<boolean>
 export type AskCommand = (name: 'conversation.send', args: CommandArgs<'conversation.send'>) => Promise<CommandResults['conversation.send']>
 
 /**
@@ -55,7 +56,7 @@ export function unitAsk(unit: Pick<Unit, 'title' | 'level'>): string {
  * beside the review, wide enough to read the answer. The keyboard stays where it is and never goes to the chat's
  * input, where an Escape meant for the review would stop hobkin. True once hobkin has the words.
  */
-export async function askHobkin(session: SessionStore, command: AskCommand, text: string, { node }: { node?: string | null } = {}): Promise<boolean> {
+export async function askHobkin(session: SessionStore, command: AskCommand, text: string, { node, onError }: { node?: string | null; onError?: (reason: string) => void } = {}): Promise<boolean> {
   const words = text.trim()
   if (!words) return false
   const state = session.getState()
@@ -68,7 +69,9 @@ export async function askHobkin(session: SessionStore, command: AskCommand, text
     session.getState().settleAsk(key, queued ? 'queued' : 'taken')
     return true
   } catch (error) {
-    session.getState().settleAsk(key, { error: error instanceof Error ? error.message : String(error) })
+    const reason = error instanceof Error ? error.message : String(error)
+    session.getState().settleAsk(key, { error: reason })
+    onError?.(reason)
     return false
   }
 }

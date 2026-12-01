@@ -31,9 +31,7 @@ function refusal(error: unknown): Pick<State, 'error' | 'message'> {
  * notes. Both yeses name that commit, so the host refuses them, and says why, once the review it holds is for another.
  * A row of the AI Reviews list that knows no commit names none: only a no is chosen there, which holds wherever the change is.
  * `done` hears what happened: the verdict itself or a confirmed handoff, even if its panel has gone since.
- * The verdict is under way until what `done` does next has started. `failed` hears of a verdict the host could not do
- * once the user had confirmed it, with the host's reason, and hands it to hobkin: a yes the user gave is never left as
- * a dead end. It answers whether hobkin has it. A discard is never handed over (`handsOver`).
+ * `failed` reports the selected action and whether it was confirmed. A delivered report is not a successful verdict.
  */
 interface VerdictOptions {
   id: string
@@ -42,18 +40,13 @@ interface VerdictOptions {
   saveNotes: () => Promise<void>
   current: () => boolean
   done?: (verdict: VerdictOutcome, message: string) => void | Promise<unknown>
-  failed?: (verdict: Verdict, reason: string) => Promise<boolean>
+  failed?: (verdict: Verdict, reason: string, phase: FailurePhase) => Promise<boolean>
 }
 
 /** What the panel says once a verdict that could not be done is with hobkin. */
 const HANDED_OVER = 'It could not be done by itself, so hobkin was asked to sort it out:'
 
-/**
- * Whether a verdict the host could not do goes to hobkin to sort out. A confirmed merge or discard never does: it closes, says no and
- * deletes, and its refusals are what keep that to exactly what the user was shown, such as a branch that moved or a
- * folder of theirs that holds it. An agent told to do it anyway could do it by other means, unpinned. The user sees why.
- */
-export const handsOver = (verdict: Verdict): boolean => verdict !== 'approve-merge' && verdict !== 'discard' && verdict !== 'discard-branch'
+export type FailurePhase = 'preview' | 'confirmed'
 
 export function createVerdict({ id, head, command, saveNotes, current, done, failed }: VerdictOptions) {
   const store = createStore<State>(() => ({ busy: false, preview: null, error: null, message: null }))
@@ -65,6 +58,18 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
     generation++
     choice = null
     store.setState({ preview: null, busy: false })
+  }
+  const reportFailure = async (turn: number, verdict: Verdict, error: unknown, phase: FailurePhase) => {
+    const said = refusal(error)
+    if (!said.error || !(await failed?.(verdict, said.error, phase).catch(() => false))) {
+      if (active(turn)) store.setState(said)
+      return
+    }
+    const message = `${HANDED_OVER} ${said.error}`
+    if (active(turn)) {
+      store.setState({ message })
+      await done?.('handed-over', message)
+    }
   }
   const preview = async (verdict: Verdict) => {
     if (disposed || store.getState().busy || !current()) return
@@ -79,7 +84,7 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
       choice = verdict
       store.setState({ preview: result })
     } catch (error) {
-      if (active(turn)) store.setState(refusal(error))
+      if (active(turn)) await reportFailure(turn, verdict, error, 'preview')
     } finally {
       if (active(turn)) store.setState({ busy: false })
     }
@@ -92,23 +97,16 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
     choice = null
     store.setState({ busy: true, preview: null, error: null })
     try {
-      let outcome: VerdictOutcome = verdict
       let message: string
       try {
         const result = await command('review.verdict', { id, verdict, summary: '', confirm: shown.confirm, ...(head ? { head } : {}) })
         message = result.message
       } catch (error) {
-        const said = refusal(error)
-        const handed = said.error && handsOver(verdict) && await failed?.(verdict, said.error).catch(() => false)
-        if (!handed) {
-          if (active(turn)) store.setState(said)
-          return
-        }
-        outcome = 'handed-over'
-        message = `${HANDED_OVER} ${said.error}`
+        await reportFailure(turn, verdict, error, 'confirmed')
+        return
       }
       if (active(turn)) store.setState({ message })
-      await done?.(outcome, message)
+      await done?.(verdict, message)
     } finally {
       if (active(turn)) store.setState({ busy: false })
     }
@@ -164,9 +162,14 @@ export function heldDown({ key, repeat }: { key: string; repeat: boolean }): boo
 }
 
 /** The message that hands hobkin a verdict the host could not do: what was chosen, why it failed, and what is wanted. */
-export function handOver(kind: 'change' | 'pull', verdict: Verdict, reason: string): string {
-  const label = VERDICT_CHOICES[kind].find((choice) => choice.verdict === verdict)?.label ?? verdict
-  return `I chose "${label}" on this ${kind === 'pull' ? 'pull request' : 'change'} and it could not be done: ${reason} Fix what stops it and do it, or tell me exactly what you need from me first.`
+export function handOver(request: string, reason: string, phase: unknown, head?: string | null): string {
+  const when = phase === 'preview' ? 'preview only, not confirmed' : phase === 'confirmed' && head ? 'confirmed' : 'unknown context, not confirmed'
+  return `My review request: ${request} (${when}, commit ${head || 'unknown'}).\nProblem: ${reason}\nPlease investigate without bypassing checks, changing the target, or treating a preview as permission to act.`
+}
+
+/** The panel's failure callback captures the same head as its verdict controller. */
+export function createPanelFailure(kind: 'change' | 'pull', head: string | null | undefined, send: (message: string) => Promise<boolean>) {
+  return (choice: Verdict, reason: string, phase: unknown) => send(handOver(VERDICT_CHOICES[kind].find((item) => item.verdict === choice)?.label ?? choice, reason, phase, head))
 }
 
 /** How long a choice waits for its second click, in milliseconds. */
@@ -292,13 +295,14 @@ export interface VerdictScreen {
  * closed. It answers whether it closed the review, which is when a story goes on to the next one.
  */
 export async function afterVerdict(verdict: VerdictOutcome, message: string, screen: VerdictScreen): Promise<boolean> {
-  const closeWith = (kind: 'tada' | 'done') => {
-    screen.celebrate(kind, message)
+  const closeWith = (kind?: 'tada' | 'done') => {
+    if (kind) screen.celebrate(kind, message)
     const closes = screen.here()
     if (closes) screen.close()
     return closes
   }
 
+  if (verdict === 'handed-over') return closeWith()
   if (verdict !== 'approve-merge') return closeWith('done')
   const now = await screen.status().catch(() => null)
   if (now?.mergeAsked?.state === 'waiting') return closeWith('done')

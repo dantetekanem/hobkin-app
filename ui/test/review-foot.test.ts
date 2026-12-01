@@ -58,6 +58,12 @@ test('removing only the review is asked once in place: the first press sends not
   assert.equal(gone, 1)
   assert.equal(removal.getState().asked, false)
 
+  const reports: string[] = []
+  const handed = createReviewRemoval({ id: PULL, command: async () => { throw new Error('Host offline') }, removed: () => assert.fail(), failed: async (reason) => { reports.push(reason); return true } })
+  await handed.run()
+  assert.deepEqual(reports, ['Host offline'])
+  assert.equal(handed.getState().error, null)
+
   const refused = createReviewRemoval({ id: PULL, command: async () => { throw new Error('It is being prepared.') }, removed: () => void gone++ })
   await refused.run()
   assert.equal(refused.getState().error, 'It is being prepared.')

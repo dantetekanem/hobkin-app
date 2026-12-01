@@ -122,60 +122,28 @@ test('finished identity names the actual change; explicit sample stays sample-on
   assert.equal(finishedReviewId({ slug: '../bad', item: 'item' }, true), null)
 })
 
-test('a refused explicit merge stays pinned and its reason is shown instead of starting an agent', async () => {
-  const asked: [string, string][] = []
-  const command = (async (name: string) => {
-    if (name === 'review.preview') return { verdict: 'approve-merge', lines: ['Merge it.'], confirm: 'a'.repeat(64) }
-    throw new Error('"Round the total" moved since it was offered, so nothing merged. It needs reading again.')
-  }) as VerdictCommands
-  const flow = createVerdict({
-    id: 'change:shop:4c9e21',
-    head: 'c'.repeat(40),
-    command,
-    saveNotes: async () => {},
-    current: () => true,
-    failed: async (verdict, reason) => {
-      asked.push([verdict, reason])
-      return true
-    },
-  })
-  await flow.preview('approve-merge')
-  await flow.confirm()
-  assert.deepEqual(asked, [], 'an explicit merge refusal must not launch another agent')
-  const { error, message } = flow.getState()
-  assert.match(error ?? '', /moved since it was offered/)
-  assert.equal(message, null)
-
-  // With nobody to hand it to, or when the message did not go, the reason stays as the error it is.
-  const alone = createVerdict({ id: 'change:shop:4c9e21', head: 'c'.repeat(40), command, saveNotes: async () => {}, current: () => true, failed: async () => false })
-  await alone.preview('approve-merge')
-  await alone.confirm()
-  assert.match(alone.getState().error ?? '', /moved since it was offered/)
-})
-
-test('the words that hand a failed verdict to hobkin say what was tried, why it failed, and what is wanted', () => {
-  assert.equal(
-    handOver('change', 'approve-merge', 'It moved since it was offered, so nothing merged.'),
-    'I chose "Approve and merge" on this change and it could not be done: It moved since it was offered, so nothing merged. Fix what stops it and do it, or tell me exactly what you need from me first.',
-  )
-})
-
-test('a discard the host refuses after the yes is never handed to hobkin: the user sees why, and nothing more is asked', async () => {
-  for (const verdict of ['discard', 'discard-branch'] as const) {
-    const asked: string[] = []
-    const reason = 'What deleting hobkin/7d02c9-say-what-hobkin-is-doing takes has changed since it was shown, so nothing was deleted.'
-    const command = (async (name: string) => {
-      if (name === 'review.preview') return { verdict, lines: ['Close it.'], confirm: 'a'.repeat(64) }
-      throw new Error(reason)
-    }) as VerdictCommands
-    const failed = async (_verdict: string, why: string) => {
-      asked.push(why)
-      return true
+test('each failed review command hands the request and refusal over once, including a preview that was never confirmed', async () => {
+  for (const verdict of ['approve', 'approve-merge', 'discard', 'discard-branch', 'comment', 'request-changes'] as const) {
+    for (const phase of ['preview', 'confirmed'] as const) {
+      const reason = 'Its required checks or branch protection could not be read.'
+      const sent: unknown[] = []
+      const flow = createVerdict({
+        id: 'change:shop:4c9e21', head, current: () => true, saveNotes: async () => {},
+        command: (async (name: string) => {
+          if (name === 'review.preview' && phase === 'confirmed') return { verdict, confirm: token }
+          throw new Error(reason)
+        }) as VerdictCommands,
+        failed: async (...args) => { sent.push(args); return true },
+        done: (outcome) => { sent.push(outcome) },
+      })
+      await flow.preview(verdict)
+      await flow.confirm()
+      assert.deepEqual(sent, [[verdict, reason, phase], 'handed-over'])
     }
-    const flow = createVerdict({ id: 'change:shop:4c9e21', head: 'c'.repeat(40), command, saveNotes: async () => {}, current: () => true, failed })
-    await flow.preview(verdict)
-    await flow.confirm()
-    assert.deepEqual(asked, [], `${verdict}: an agent never gets a no to carry out by other means`)
-    assert.deepEqual([flow.getState().error, flow.getState().message], [reason, null])
   }
+})
+
+test('the sidebar gets the exact request and reason, without permission to bypass review checks', () => {
+  assert.match(handOver('Approve and merge', 'Checks unavailable', 'preview', head), /Approve and merge.*not confirmed[\s\S]*Checks unavailable/)
+  assert.ok(handOver('Only remove the review', 'Branch moved', 'confirmed', head).includes(head))
 })

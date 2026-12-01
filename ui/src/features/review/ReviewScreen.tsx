@@ -271,19 +271,24 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   goneNow.current = gone
   const landed = useMemo(
     () => async (done: VerdictOutcome, message: string) => {
-      useStory.getState().landed(review.id)
+      // A handoff returns the keyboard to the screen that opened the review, even during a review story.
+      const handedOver = done === 'handed-over'
+      if (!handedOver) useStory.getState().landed(review.id)
       const closed = await afterVerdict(done, message, {
         kind: verdictKind(review.id),
-        here: () => here.current,
+        here: () => {
+          const view = useView.getState()
+          return here.current && view.screen === 'review' && (!live || view.openReview === review.id)
+        },
         close: () => here.current && close(),
         celebrate: (kind, words) => celebrate({ kind, message: words }),
         status: loader.look,
       })
-      if (!closed) return
+      if (!closed || handedOver) return
       const next = useStory.getState().next((id) => goneNow.current(id))
       if (next) useView.getState().openReviewFor(next)
     },
-    [close, loader, review.id],
+    [close, loader, review.id, live],
   )
   const graph = useRef<HTMLDivElement>(null)
   const camera = useCamera()

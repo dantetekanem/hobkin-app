@@ -14,8 +14,9 @@ import { cn } from '@/lib/utils.ts'
 import type { Note } from '../notes/notes.ts'
 import '../preparing/preparing.css'
 import { reviewMemory, useSession } from '../state/context.tsx'
+import type { AskReview } from './ask.ts'
 import { unseenNeeds, unseenWords } from './evidence.ts'
-import { CONFIRM_MS, createVerdictChoices, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailurePhase, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, footOf, KEEPS, REMOVE_REVIEW_LINES, removeChoices, type RemoveChoice } from './foot.ts'
 
 /** The choices that send the reviewer's comments, and have nothing to send without one. */
@@ -78,7 +79,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   /** Hears of a verdict the host did, with its words. */
   landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
   /** Sends hobkin a message about this review, or null where hobkin is not connected. A verdict the host could not do goes to it. */
-  ask?: ((text: string) => Promise<boolean>) | null
+  ask?: AskReview | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */
   status?: ReviewStatus | null
 }) {
@@ -104,6 +105,15 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   onLanded.current = landed
   const onAsk = useRef(ask)
   onAsk.current = ask
+  const head = review.change.head
+  const sendFailure = useMemo(() => async (message: string) => (await onAsk.current?.(message)) ?? false, [])
+  const report = useMemo(() => (request: string, reason: string, phase: FailurePhase) =>
+    sendFailure(handOver(request, reason, phase, head)), [head, sendFailure])
+  const reportDirect = useMemo(() => async (request: string, reason: string) => {
+    if (!(await report(request, reason, 'confirmed'))) return false
+    await onLanded.current?.('handed-over', reason)
+    return true
+  }, [report])
   // Remove was pressed and the foot is showing what goes.
   const [removing, setRemoving] = useState(false)
   // A pull request's Talk to agent: its questions to discuss go to hobkin as one message, and are marked asked once it has them.
@@ -114,8 +124,11 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
     if (!ask || !message || talking) return
     setTalking(true)
     try {
-      if (await ask(message)) {
+      let reason = 'The sidebar did not accept the message.'
+      if (await ask(message, (why) => { reason = why })) {
         reviewMemory.getState().markSent(review, questions.map((note) => note.id), Date.now())
+      } else if (!(await reportDirect(`Talk to agent: ${message}`, reason))) {
+        choices.setState({ error: reason })
       }
     } finally {
       setTalking(false)
@@ -135,23 +148,23 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
     () =>
       createVerdictChoices({
         id: review.id,
-        head: review.change.head,
+        head,
         command: verdict ?? noHost,
         saveNotes: saveNotes ?? nothingToSave,
         current: () => true,
         comments: () => verdictComments(review.id, reviewMemory.getState().notesOf(review)),
         markSent: (ids) => reviewMemory.getState().markSent(review, ids, Date.now()),
         landed: (done, message) => onLanded.current?.(done, message),
-        failed: async (failedVerdict, reason) => (onAsk.current ? onAsk.current(handOver(verdictKind(review.id), failedVerdict, reason)) : false),
+        failed: createPanelFailure(kind, head, sendFailure),
       }),
-    [review, verdict, saveNotes],
+    [review, verdict, saveNotes, head, sendFailure, kind],
   )
   useEffect(() => choices.connect(), [choices])
   const flow = useStore(choices)
   const armed = flow.preview?.verdict ?? null
   const removal = useMemo(
-    () => createReviewRemoval({ id: review.id, command: verdict ?? noHost, removed: () => onLanded.current?.('discard', REMOVED) }),
-    [review.id, verdict],
+    () => createReviewRemoval({ id: review.id, command: verdict ?? noHost, removed: () => onLanded.current?.('discard', REMOVED), failed: (reason) => reportDirect('Only remove the review', reason) }),
+    [review.id, verdict, reportDirect],
   )
   const removalFlow = useStore(removal)
   // A yes is never blocked: with nodes that need the reviewer not seen, its first press says how many (spec 053).

@@ -71,7 +71,7 @@ type RemoveCommand = (name: 'review.remove', args: { id: string }) => Promise<un
  * `review.remove`, asked once in place. `ask` shows what goes and waits ten seconds for `run`, which does it and tells
  * `removed`. `run` without `ask` is for the choice that is itself the second press. Escape or the ten seconds go back.
  */
-export function createReviewRemoval({ id, command, removed, confirmMs = CONFIRM_MS }: { id: string; command: RemoveCommand; removed: () => void | Promise<void>; confirmMs?: number }) {
+export function createReviewRemoval({ id, command, removed, failed, confirmMs = CONFIRM_MS }: { id: string; command: RemoveCommand; removed: () => void | Promise<void>; failed?: (reason: string) => Promise<boolean>; confirmMs?: number }) {
   const store = createStore<{ asked: boolean; busy: boolean; error: string | null }>(() => ({ asked: false, busy: false, error: null }))
   let waiting: ReturnType<typeof setTimeout> | undefined
   const cancel = () => {
@@ -89,10 +89,14 @@ export function createReviewRemoval({ id, command, removed, confirmMs = CONFIRM_
     clearTimeout(waiting)
     store.setState({ asked: false, busy: true, error: null })
     try {
-      await command('review.remove', { id })
+      try {
+        await command('review.remove', { id })
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        if (!(await failed?.(reason).catch(() => false))) store.setState({ error: reason })
+        return
+      }
       await removed()
-    } catch (error) {
-      store.setState({ error: error instanceof Error ? error.message : String(error) })
     } finally {
       store.setState({ busy: false })
     }
