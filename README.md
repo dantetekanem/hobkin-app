@@ -16,43 +16,66 @@ You can let a coding agent such as Claude Code or Codex do the steps below. Past
 
 ```text
 Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and start it.
-1. Check each tool, and install only the ones that are missing, each with its official installer:
+1. Clone the repository and go into it so you can read `.tool-versions`. If Git is missing,
+   install Apple's Command Line Tools as described below before cloning.
+2. Check each tool, and install only the ones that are missing or at the wrong version, each with its official installer:
    - Apple's Command Line Tools (not the Xcode app): check with `xcode-select -p`. If missing, run
      `xcode-select --install`, tell me to press Install in the window that opens, and wait until it finishes.
-   - Use the exact Node version in `.tool-versions`. Run `mise install` and check `mise exec -- node -v`.
+   - Read the Node version from `.tool-versions`. Download the macOS `.pkg` for that exact version
+     from https://nodejs.org/dist/ and follow its installer prompts. Alternatively, if I already use
+     mise, run `mise install` and enter a shell with `mise exec -- sh` as described below.
+     Verify with `test "$(node -v)" = "v$(awk '$1 == "node" {print $2}' .tool-versions)"` before continuing.
    - pnpm 11: check with `pnpm -v`. If missing, run `npm install -g pnpm@11`.
    - Rust: check with `cargo -V`. If missing, install it with rustup (https://rustup.rs),
      then run `. "$HOME/.cargo/env"`.
-2. Clone the repository, go into it and run `pnpm run bootstrap`.
-3. Run `pnpm tauri dev` in the foreground in the current shell. The first build takes a few minutes.
+3. Run `pnpm run bootstrap`.
+4. Run `pnpm tauri dev` in the foreground in the current shell. The first build takes a few minutes.
    Don't open or copy Terminal, add anything to the Dock, create a launcher, or run hobkin in the background.
    If you can't keep a foreground command attached, stop and give me the command to run myself.
-4. When the hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.
+5. When the hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.
 If a step fails, stop and show me its last lines of output.
 ```
 
 Or do it yourself:
 
-1. Install the tools hobkin is built with. Skip any you already have; the second column checks.
-
-   | Tool | Check | Install |
-   | --- | --- | --- |
-   | Apple's Command Line Tools (not the Xcode app) | `xcode-select -p` | `xcode-select --install` |
-   | Node pinned in `.tool-versions` | `node -v` | `mise install` |
-   | pnpm 11 | `pnpm -v` | `npm install -g pnpm@11` |
-   | Rust | `cargo -V` | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`, then open a new terminal |
-
-2. Get the code and its packages:
+1. Get the code so you can read the pinned versions. If Git is missing, install Apple's Command Line Tools with `xcode-select --install` first:
 
    ```sh
    git clone https://github.com/dantetekanem/hobkin-app.git
    cd hobkin-app
+   ```
+
+2. Install the tools hobkin is built with. Skip any you already have at the required version.
+
+   | Tool | Check | Install |
+   | --- | --- | --- |
+   | Apple's Command Line Tools (not the Xcode app) | `xcode-select -p` | `xcode-select --install` |
+   | Node pinned in `.tool-versions` | `node -v` | [Official Node releases](https://nodejs.org/dist/) (see below) |
+   | pnpm 11 | `pnpm -v` | `npm install -g pnpm@11` |
+   | Rust | `cargo -V` | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`, then run `. "$HOME/.cargo/env"` |
+
+   For Node, open the release directory matching the `node` version in `.tool-versions` (the directory name starts with `v`) and install its macOS `.pkg`. Open a new terminal and return to the checkout. If another Node version manager takes precedence on your PATH, put the installer's `/usr/local/bin` first for this shell (`export PATH="/usr/local/bin:$PATH"`).
+
+   If you already use mise, you can instead run `mise install` from the checkout and enter a shell with the pinned tools active using `mise exec -- sh`. Keep that shell open for the remaining steps.
+
+   In either case, verify the exact version before continuing:
+
+   ```sh
+   node -v
+   test "$(node -v)" = "v$(awk '$1 == "node" {print $2}' .tool-versions)"
+   ```
+
+   The test exits successfully only when the active Node matches the pin. Install pnpm after Node is active.
+
+3. Install the packages:
+
+   ```sh
    pnpm run bootstrap
    ```
 
    `bootstrap` installs hobkin's runtime in `packages/hobkin` first, then the app, each from its lockfile.
 
-3. Start the app in the foreground from that same shell:
+4. Start the app in the foreground from that same shell:
 
    ```sh
    pnpm tauri dev
@@ -60,7 +83,7 @@ Or do it yourself:
 
    The first start builds the Mac shell, which takes a few minutes.
 
-4. Follow the setup. The first time the app opens, hobkin checks this Mac and offers to install what's missing: its own copy of Node, Pi and the Pi packages its agents use, each when you press Install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
+5. Follow the setup. The first time the app opens, hobkin checks this Mac and offers to install what's missing: its own copy of Node, Pi and the Pi packages its agents use, each when you press Install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
 
 ### Updates
 
