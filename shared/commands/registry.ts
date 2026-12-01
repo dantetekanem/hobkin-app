@@ -842,6 +842,13 @@ export const COMMANDS = {
       return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
     },
   },
+  'hobkin.subagent': {
+    description: "Message a running subagent, interrupt its tool or stop it in this custom agent window.",
+    runs: 'host',
+    args: Type.Object({ id: hobkinId, run: words(200), name: words(120), lifecycle: words(120),
+      action: oneOf(['message', 'interrupt', 'stop'] as const), text: Type.Optional(words(8000)) }, { additionalProperties: false }),
+    rule: ({ action, text }) => (action === 'message') === (text !== undefined) ? null : 'Only message takes text.',
+  },
   'hobkin.say': {
     description:
       "Send the user's words to a durable hobkin, with the images attached for it (`conversation.attach` with `agent` as `hobkin:<id>`), by id. While it waits they start its next turn; while it works they reach the turn in flight as `queue` says: `steer` it (the default), wait as a `follow-up` until it would end, or `interrupt` it and start at once, with `unsent` for what it never read.",
@@ -1755,15 +1762,15 @@ export const COMMANDS = {
   },
   'history.list': {
     description:
-      "List hobkin's main conversations from its home, newest first: the one it is in now, and each earlier one a /reset left behind. Each has when it last spoke, a title and how many messages it holds. It only reads.",
+      "List main and agent conversations from this home, newest first, including ended agents. Each has when it last spoke, a title and how many messages it holds. It only reads.",
     runs: 'host',
     args: nothing,
   },
   'history.open': {
     description:
-      "Read one of hobkin's main conversations by the `id` history.list gave it: its user and assistant messages as Chat shows them, without thinking or tool calls, the newest few hundred. It only reads, and never resumes the conversation.",
+      "Read a conversation by the `id` history.list gave it: its user and assistant messages as Chat shows them, without thinking or tool calls, the newest few hundred. It only reads, and never resumes the conversation.",
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.jsonl$' }) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: '^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.jsonl|hobkin:[0-9a-f]{8})$' }) }, { additionalProperties: false }),
   },
 } as const satisfies Record<string, CommandDefinition>
 
@@ -1870,6 +1877,7 @@ export interface CommandResults {
   'hobkin.start': { id: string; run: string | null; warning?: string }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
+  'hobkin.subagent': { message: string }
   'hobkin.say': { started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }
   'hobkin.dequeue': { unsent: TakenBack[] }
   'hobkin.end': { ok: true }
@@ -2062,9 +2070,10 @@ export interface SavedJobSession {
   limit: number
 }
 
-/** One of hobkin's main conversations, as History lists it. */
+/** A saved conversation, as History lists it. */
 export interface HistoryEntry {
-  /** Its file in the home's `sessions` folder. */
+  source: 'main' | 'agent' | 'claude'
+  /** A main session filename or a namespaced agent id. */
   id: string
   /** Its name in Pi, or the first line the user wrote. */
   title: string
@@ -2081,6 +2090,7 @@ export interface HistoryEntry {
 export interface StoredImage { mimeType: string; data: string }
 
 export interface HistoryMessage extends Partial<ShellFields> {
+  author?: string
   id?: string
   role: 'user' | 'assistant' | 'bashExecution'
   /** Markdown for normal messages; literal output for native shells. */

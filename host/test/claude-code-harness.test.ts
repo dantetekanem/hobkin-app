@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test'
 import type { QuestionAnswer } from 'hobkin/src/cli/application.mjs'
 import { followUsage, sessionError, sessionUsage } from 'hobkin/src/cli/work/store.mjs'
 import { CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
-import { runClaudeHarness, type ClaudeChild, type ClaudeHarnessOptions, type ClaudeHarnessRequest, type ClaudeRunSetup } from '../src/claude-code/harness.ts'
+import { autoCompacts, runClaudeHarness, type ClaudeChild, type ClaudeHarnessOptions, type ClaudeHarnessRequest, type ClaudeRunSetup } from '../src/claude-code/harness.ts'
 import type { Ask, AskRequest } from '../src/questions.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -414,7 +414,7 @@ test('a finished run reports its text, cost and tokens, and records its usage', 
     reply('msg_2', { type: 'text', text: 'Fixed: the cache test waits for its writer.' }, usage(25, 40, 0, 3000)),
     result('Fixed: the cache test waits for its writer.', {
       total_cost_usd: 0.0421,
-      modelUsage: { [MODEL]: { inputTokens: 37, outputTokens: 100, cacheReadInputTokens: 3000, cacheCreationInputTokens: 3000, costUSD: 0.0421 } },
+      modelUsage: { [MODEL]: { inputTokens: 37, outputTokens: 100, cacheReadInputTokens: 3000, cacheCreationInputTokens: 3000, costUSD: 0.0421, contextWindow: 200000 } },
     }),
   )
   await until(() => run.fake.inputClosed, 'the input to close')
@@ -442,6 +442,8 @@ test('a finished run reports its text, cost and tokens, and records its usage', 
     sessionId: RUN_ID,
     freshSession: true,
     tokens,
+    // How full its context was at the end (083-context-meter): its last reply's request and output, of its model's window.
+    context: { engine: 'claude', tokens: 25 + 3000 + 40, window: 200000, auto: true },
   })
   // Work's budget, its stall check and its identity check read the run's session as they read a Pi run's.
   assert.deepEqual(sessionUsage(run.request.sessionFile), { tokens, cached: 3000, usd: 0, sessionId: RUN_ID })
@@ -807,4 +809,22 @@ test("a turn in flight takes a model and a level through Claude Code's control c
   await assert.rejects(waiting, /turn has ended/)
   assert.equal(asked('set_model').length, 3)
   assert.equal((await run.finished).status, 'completed')
+})
+
+test('Claude Code compacts by itself unless its environment or its config turns it off', () => {
+  const asked: string[] = []
+  const config = (value?: Line) => (path: string) => {
+    asked.push(path)
+    if (!value) throw Object.assign(Error('No such file.'), { code: 'ENOENT' })
+    return JSON.stringify(value)
+  }
+  assert.equal(autoCompacts({ HOME: '/Users/someone' }, config({ numStartups: 3 })), true)
+  assert.equal(autoCompacts({ HOME: '/Users/someone' }, config()), true, 'with no config it compacts by itself')
+  assert.equal(autoCompacts({ HOME: '/Users/someone', CLAUDE_CONFIG_DIR: '/claude' }, config({ autoCompactEnabled: false })), false)
+  assert.deepEqual(asked, ['/Users/someone/.claude.json', '/Users/someone/.claude.json', '/claude/.claude.json'])
+  asked.length = 0
+  assert.equal(autoCompacts({ HOME: '/Users/someone', DISABLE_AUTO_COMPACT: '1' }, config({})), false)
+  assert.equal(autoCompacts({ HOME: '/Users/someone', DISABLE_COMPACT: 'true' }, config({})), false)
+  assert.deepEqual(asked, [], 'a switch in its environment needs no config')
+  assert.equal(autoCompacts({ HOME: '/Users/someone', DISABLE_AUTO_COMPACT: '0' }, config({})), true)
 })

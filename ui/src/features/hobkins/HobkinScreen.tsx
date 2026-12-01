@@ -2,6 +2,7 @@ import { ArrowDown } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
+import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, hobkinAgentId, hobkinOfAgent, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
 import { holdStill, useStill } from '@/app/still.ts'
@@ -401,6 +402,9 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
     return { max: HOBKIN_TITLE_MAX, send }
   }, [id])
   const line = hobkin ? hobkinLine(hobkin, models) : null
+  // How full its context is: its turn's while one runs, else its last turn's (083-context-meter).
+  const live = useHost((state) => (hobkin?.run ? contextsOf(state.snapshot)[hobkin.run] : undefined))
+  const context = currentContext(live, hobkin?.context)
   return (
     <PageHeader
       agentId={hobkinAgentId(id)}
@@ -419,6 +423,7 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       lineTitle={hobkin?.cwd}
       end={hobkin ? { ready: true, why: HOBKIN_END } : null}
       status={status}
+      context={context}
     />
   )
 }
@@ -977,7 +982,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
         </div>
       </form>
       {/* Its agents and what each is doing, under the box as pi-extended-teams draws them (SubagentActivity, 046). */}
-      <SubagentActivity agentId={agent} hue={hueOf(id)} name={name} />
+      <SubagentActivity agentId={agent} owner={id} hue={hueOf(id)} name={name} />
       {/* Always there, so the box does not move when words come and go, except under the agents' rows: an empty line
           there was only a gap at the page's foot (the user, 2026-11-27). Its schedules are a line under its header (056). */}
       <div className={cn('relative flex items-start gap-3 px-3', !withAgents && 'mt-1 min-h-6')}>

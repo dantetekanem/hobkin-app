@@ -19,6 +19,7 @@ import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
 import { memoryHandler } from './memory-tools.mjs';
 import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
+import { contextField, contextReading, lastContext } from './context-meter.mjs';
 
 /**
  * Durable hobkins: the hobkins the user starts with Command+N in the window and talks to directly. Each is one record in
@@ -233,6 +234,8 @@ const summaryOf = record => ({
   last: record.last ? { status: record.last.status, said: record.last.said, at: record.last.at } : null,
   waiting: record.waiting ? { since: record.waiting.since, seen: record.waiting.seen } : null,
   createdAt: record.createdAt,
+  // How full its context was when its last turn ended (083-context-meter). The turn in flight's is in `contexts`.
+  ...contextField(contextReading(record.context)),
 });
 
 function live(state, id) {
@@ -610,6 +613,8 @@ export class Hobkins {
         last: stopping ? { status: 'interrupted', said: CUT_OFF, at } : lastOf(run, at),
         waiting: { since: at, seen: false },
         ...(typeof run?.result?.sessionId === 'string' ? { engineSession: run.result.sessionId } : {}),
+        // A turn that ended with no reading leaves the last one there was.
+        ...contextField(lastContext(run)),
       });
     });
   }
@@ -779,6 +784,12 @@ export class Hobkins {
     const record = live(await this.runtime.state(), id);
     if (record.state === 'working' && record.run) return this.runtime.runCommands(record.run);
     return (await keptCommands(record.sessionFile)) ?? [];
+  }
+
+  async subagent(id, run, target) {
+    const record = live(await this.runtime.state(), id);
+    if (record.state !== 'working' || record.run !== run) throw Error('That turn is no longer working.');
+    return this.runtime.controlSubagent(run, target);
   }
 
   /** The user looked at it, so the window stops marking this wait. */

@@ -4,7 +4,35 @@ import { deployAnswer } from '../src/answer.ts'
 import { reviewChange } from '../src/pipeline.ts'
 import { changesOnlyModels, isModelFile } from '../src/tla.ts'
 import type { ModelRunner } from '../src/types.ts'
-import { CFG, check, modelsOnly, noTests, scanning, SPEC, violated } from './models-fixtures.ts'
+import { CFG, check, repoOf, modelsOnly, noTests, scanning, SPEC, violated } from './models-fixtures.ts'
+
+test('map-proof checks changed models and records the TLC result', async (t) => {
+  const { repo: cwd, base, head, out } = modelsOnly(t)
+  const asked: string[] = []
+  const result = await reviewChange({ cwd, base, head, out, scan: scanning, proof: noTests, checkModel: async (request) => {
+    asked.push(request.spec, request.cfg, request.head, request.cwd)
+    return violated()
+  } })
+  assert.deepEqual(asked, [SPEC, CFG, head, cwd])
+  assert.deepEqual(result.graph.model_checks, [violated()])
+  assert.match(result.answer.why, /breaks in 3 steps/)
+})
+
+test('cfg-only edits outside tla folders use their spec; companion scripts receive no proof', async (t) => {
+  const spec = 'formal/Review.tla'
+  const cfg = 'formal/Review.cfg'
+  const companion = 'formal/Review.checks'
+  const fixture = repoOf(t, { [spec]: '---- MODULE Review ----\n====\n', [cfg]: 'INIT Init\n' }, {
+    [cfg]: 'INIT Other\n', [companion]: 'matrix', 'formal/README.md': '# Cases',
+  })
+  const options = { ...fixture, cwd: fixture.repo, scan: scanning, proof: noTests }
+  const ready = await reviewChange({ ...options, modelChecks: [check({ spec })], checkModel: async () => assert.fail('already checked') })
+  assert.match(ready.answer.why, /holds in 9 states/)
+  assert.match(ready.answer.why, /Nothing here ran formal\/Review\.checks/)
+  const failed = await reviewChange({ ...options, out: fixture.out + '-error', checkModel: async () => { throw Error('TLC unavailable') } })
+  assert.ok(failed.problems.some((line) => line.includes('TLC unavailable')))
+  assert.match(failed.answer.why, /not run at this commit/)
+})
 
 test('a TLA+ model and the config beside it are model files; another .cfg is not', () => {
   const paths = [SPEC, CFG, 'setup.cfg', 'src/review.js']

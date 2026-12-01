@@ -42,7 +42,7 @@ function assertOrdinaryPiDefaults(args) {
   const appended = args.indexOf('--append-system-prompt');
   assert.ok(appended >= 0 && args[appended + 1].trim(), 'Hobkin instructions should extend the normal Pi prompt');
 }
-const rpc = (body, thinking = 'medium', model = { provider: 'test', id: 'model' }, statsResponse = "reply({ sessionId: 'pi-job', cost: 0.25, tokens: { input: 10, output: 5 } })") => `
+const rpc = (body, thinking = 'medium', model = { provider: 'test', id: 'model' }, statsResponse = "reply({ sessionId: 'pi-job', cost: 0.25, tokens: { input: 10, output: 5 } })", extensionReply = '', abort = 'reply();') => `
 let input = '';
 const send = event => process.stdout.write(JSON.stringify(event) + '\\n');
 process.stdin.setEncoding('utf8');
@@ -64,12 +64,43 @@ process.stdin.on('data', chunk => {
     } else if (cmd.type === 'prompt') {
       reply({ disposition: 'started' });
       ${body}
+    } else if (cmd.type === 'extension_ui_response') {
+      ${extensionReply}
     } else if (cmd.type === 'abort') {
-      reply();
+      ${abort}
     }
   }
 });
 `;
+
+test('a custom window controls its child over RPC without prompting or aborting the lead', { timeout: 5000 }, async t => {
+  const input = { ...request(t), purpose: 'durable' };
+  t.after(() => closeKept(input.sessionFile));
+  const target = { name: 'reader', lifecycle: 'run-one' };
+  const offer = `send({ type:'extension_ui_request', method:'input', title:'pi-extended-teams:control:v1', id:'slot'+serial++, placeholder:JSON.stringify(receipt) });`;
+  const program = 'let serial = 1, receipt = {}, prompts = 0;\n' + rpc(`
+    if (++prompts !== 1 || process.env.PI_TEAMS_PARENT_CONTROLS !== '1') process.exit(2);
+    ${offer}
+    send({ type:'tool_execution_end', toolName:'spawn_agent', result:{details:{name:'reader',lifecycleRunId:'run-one'}} });
+    send({ type:'message_end', message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Parent stayed up.'}]} });
+    send({ type:'agent_settled' });
+  `, undefined, undefined, undefined, `
+    const action = JSON.parse(cmd.value);
+    receipt = { replyTo: action.requestId, message: action.action };
+    ${offer}
+  `, 'process.exit(3);');
+  let lease;
+  const ready = Promise.withResolvers();
+  const run = runHarness(input, { spawnProcess: fake(program), teamsDir: input.cwd, onControl: handle => { lease = handle; },
+    onEvent: event => { if (event.type === 'agent_settled') ready.resolve(); } });
+  await ready.promise;
+  await assert.rejects(lease.subagent({ ...target, lifecycle: 'replaced', action: 'stop' }), /no longer/);
+  for (const action of ['message', 'interrupt', 'stop']) {
+    assert.deepEqual(await lease.subagent({ ...target, action, ...(action === 'message' ? { text: 'hello' } : {}) }), { message: action });
+  }
+  assert.equal((await run).text, 'Parent stayed up.');
+  await assert.rejects(lease.subagent({ ...target, action: 'stop' }), /not taking/);
+});
 
 for (const mode of ['completed', 'failed', 'interrupted', 'capture-only', 'storage-error']) {
   test(`background metrics record locally after ${mode}`, { timeout: 3000 }, async t => {
@@ -662,6 +693,39 @@ test('Pi still rejects session statistics attributed to a different session', as
   assert.match(result.error, /identity/);
 });
 
+test("a Pi run reads its context as Pi's footer does, and its result keeps the last reading", { timeout: 5000 }, async t => {
+  const input = { ...request(t), env: { PI_CODING_AGENT_DIR: '/settings/of/this/pi' } };
+  // This Pi answers its first ask for stats as another session's, then holds a thousand tokens more with each ask.
+  const stats = `
+    globalThis.asked = (globalThis.asked ?? -1) + 1;
+    reply({
+      sessionId: globalThis.asked === 0 ? 'other-session' : 'pi-job',
+      cost: 0.25,
+      tokens: { input: 10, output: 5 },
+      contextUsage: { tokens: 64000 + 1000 * globalThis.asked, contextWindow: 200000, percent: 32 },
+    })`;
+  const program = rpc(`
+    setTimeout(() => {
+      send({ type: 'agent_start' });
+      send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done.' }] } });
+      setTimeout(() => send({ type: 'agent_settled' }), 100);
+    }, 100);
+  `, 'medium', { provider: 'test', id: 'model', contextWindow: 200000 }, stats);
+  const read = [];
+  const readCompaction = async (...asked) => {
+    read.push(asked);
+    return { enabled: true, reserveTokens: 10000, keepRecentTokens: 5000 };
+  };
+  const events = [];
+  const result = await runHarness(input, { spawnProcess: fake(program), readCompaction, onEvent: event => events.push(event) });
+  const reading = tokens => ({ engine: 'pi', tokens, window: 200000, auto: true, compactAt: 190000, keepRecent: 5000 });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(read, [[input.cwd, { provider: 'test', id: 'model', contextWindow: 200000 }, '/settings/of/this/pi']]);
+  assert.deepEqual(events.filter(event => event.type === 'hobkin_context'), [{ type: 'hobkin_context', context: reading(65000) }],
+    "the ask at the turn's start answered for another session, and the one after the reply is told");
+  assert.deepEqual(result.context, reading(66000), "the result keeps Pi's final reading");
+});
+
 test('a check trusts its own folder, so it has everything the user has', t => {
   assert.equal(buildInvocation(request(t)).args.includes('--approve'), true);
 });
@@ -1086,6 +1150,8 @@ function keptPis() {
   return { processes, options: { spawnProcess, startProcess } };
 }
 
+// A run reads Pi's stats as often as its context meter needs them (083-context-meter), so reads in a row count as one.
+const asked = commands => commands.filter((type, index) => type !== 'get_session_stats' || commands[index - 1] !== type);
 const gone = child => child.exitCode !== null || child.signalCode !== null;
 const ended = child => new Promise(resolve => (gone(child) ? resolve() : child.once('exit', resolve)));
 const turnId = n => `f094b0ba-036c-4abc-9198-${String(n).padStart(12, '0')}`;
@@ -1107,7 +1173,7 @@ test("a durable turn leaves its process up, and the conversation's next turn onl
   const second = await runHarness({ ...input, id: turnId(2), prompt: 'Second.' }, { ...options, onEvent: event => seen[1].push(event), turn: { since: Date.now(), marks: {} } });
   assert.equal(second.status, 'completed');
   assert.equal(processes.length, 1);
-  assert.deepEqual(processes[0].commands, ['get_state', 'prompt', 'get_session_stats', 'prompt', 'get_session_stats']);
+  assert.deepEqual(asked(processes[0].commands), ['get_state', 'get_session_stats', 'prompt', 'get_session_stats', 'prompt', 'get_session_stats']);
   assert.deepEqual([second.text, second.sessionId, second.model, second.cost.usd], ['Took: Second.', 'pi-kept', 'test/model', 0.1]);
   assert.deepEqual(Object.keys(second).toSorted(), Object.keys(first).toSorted());
   // With no process to start, the turn has no stage for one.
@@ -1131,7 +1197,7 @@ test('a durable turn started any other way closes the kept process and starts it
     assert.equal(changed.status, 'completed', name);
     assert.equal(processes.length, 2, `a changed ${name} starts a new process`);
     assert.ok(gone(processes[0].child), `and the one kept with the old ${name} is closed`);
-    assert.deepEqual(processes[1].commands, ['get_state', 'prompt', 'get_session_stats']);
+    assert.deepEqual(asked(processes[1].commands), ['get_state', 'get_session_stats', 'prompt', 'get_session_stats']);
   }
 });
 
@@ -1256,7 +1322,7 @@ test("a durable conversation's process can be started ahead of its turn, which t
   const seen = [];
   const first = await runHarness({ ...input, id: turnId(2), prompt: 'First.' }, { ...options, onEvent: event => seen.push(event), turn: { since: Date.now(), marks: {} } });
   assert.deepEqual([first.status, first.text, processes.length], ['completed', 'Took: First.', 1]);
-  assert.deepEqual(processes[0].commands, ['get_state', 'prompt', 'get_session_stats']);
+  assert.deepEqual(asked(processes[0].commands), ['get_state', 'get_session_stats', 'prompt', 'get_session_stats']);
   assert.deepEqual(['spawned', 'ready'].filter(stage => stage in first.performance.stages), [], 'the turn has no process start');
   assert.deepEqual(texts(seen), ['Took: First.']);
 
@@ -1274,7 +1340,7 @@ test('a kept process asked for again ahead of a turn is kept again, and its idle
   assert.equal((await runHarness(ahead(input, 2), idle)).status, 'warmed');
   await new Promise(resolve => setTimeout(resolve, 250));
   assert.equal(gone(processes[0].child), false, 'past its first idle time, it is still kept');
-  assert.deepEqual(processes[0].commands, ['get_state', 'prompt', 'get_session_stats'], 'keeping it again asked it nothing');
+  assert.deepEqual(asked(processes[0].commands), ['get_state', 'get_session_stats', 'prompt', 'get_session_stats'], 'keeping it again asked it nothing');
   await ended(processes[0].child);
   assert.equal(processes.length, 1);
 });
@@ -1288,7 +1354,7 @@ test('a turn that comes while its process is still starting ahead waits for it a
   assert.deepEqual([first.status, first.text], ['completed', 'Took: First.']);
   assert.deepEqual([(await starting).status, (await again).status], ['warmed', 'warmed']);
   assert.equal(processes.length, 1, 'one process for the conversation, however the requests arrive');
-  assert.deepEqual(processes[0].commands, ['get_state', 'prompt', 'get_session_stats']);
+  assert.deepEqual(asked(processes[0].commands), ['get_state', 'get_session_stats', 'prompt', 'get_session_stats']);
 });
 
 test('a process started ahead with anything else than the turn starts with is replaced, and one that fails its check is not kept', { timeout: 10000 }, async t => {

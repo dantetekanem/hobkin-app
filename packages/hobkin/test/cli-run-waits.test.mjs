@@ -365,6 +365,17 @@ test('a waiting run shows in the snapshot as waiting, with until when and why', 
   assert.equal(view.messages.some(message => /Report available/.test(message.content ?? '')), false);
 });
 
+test("a waiting run's row keeps how full its context was when it went to wait", async t => {
+  const h = home(t);
+  const context = { engine: 'claude', tokens: 48000, window: 200000, auto: true };
+  const app = await h.open({ now: () => NOW, runHarness: scripted([], () => ({ ...waitingFor(30, NOW), context })) });
+  t.after(() => app.close());
+  const started = await session(h, 'Deploy');
+  await app.tickSessions();
+  const shown = (await app.refresh()).runs.find(run => run.id === `session:${started.name}`);
+  assert.deepEqual([shown.state, shown.context], ['waiting', context]);
+});
+
 test("a run's row in the snapshot names the tier it runs at", async t => {
   const h = home(t);
   const app = await h.open({ now: () => NOW, runHarness: scripted([], () => waitingFor(30, NOW)) });

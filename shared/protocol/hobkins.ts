@@ -1,4 +1,5 @@
 import type { ClaudeModel } from './claude-code.ts'
+import type { AgentContext } from './context.ts'
 import type { Effort, TierId } from '../tiers/tiers.ts'
 
 /**
@@ -55,6 +56,8 @@ export interface HobkinSummary {
   /** Since when it waits, and whether the user has looked. Null while it works. */
   waiting: { since: string; seen: boolean } | null
   createdAt: string
+  /** How full its context was when its last turn ended (`083-context-meter`). The turn in flight's is in the snapshot's `contexts`. None before a turn ends with one, and from a runtime from before. */
+  context?: AgentContext
 }
 
 /**

@@ -42,6 +42,14 @@ External calendars, birthday lookup, purchasing or contacting anyone, movable ho
 - A4. `packages/hobkin/test/cli-annual.test.mjs` › hold release admits still-useful catch-up once and skips expired occasions.
 - A5. `host/test/routines.test.ts` › annual occasions save through the host, preserve distinct calendar slots and reject stale drafts. `ui/test/routines-timeline.test.ts` checks same-time labels and far forecasts. Manual check remaining: open the detail on a fictional routine, add and remove a row, save and reopen it; verify Cancel discards a draft.
 
+A1 executable evidence: `packages/hobkin/test/annual-validation.test.mjs` checks accepted and rejected occasion data without invoking a runner. `packages/hobkin/test/annual-file-validation.test.mjs` checks actual disabled fictional file loading, incompatible fields, unchanged bytes after invalid edits, valid edit reload and stale draft rejection. This also covers the file portion of A5; native editor interaction remains unverified. `_specs/tla/routines/AnnualFileValidation.tla` and `.cfg` model atomic valid/rejected edits of a disabled fictional file, abstracting away validation predicates. The file tests exercise those predicates and preservation on rejection. `ui/test/annual-date-display.test.ts` verifies accepted and rejected fictional snapshot shapes reaching the detail view; it does not simulate clicking Save or Cancel.
+
+A2 partial executable evidence: `packages/hobkin/test/annual-calendar.test.mjs` checks reminder-date arithmetic across December/January, leap-century exclusion and the spring DST weekend using a UTC calendar projection. The existing runner forecast test checks Toronto wall-clock arithmetic; execution is not covered by the passive projection test.
+
+A3/A4: the runner tests listed above are the intended lifecycle checks; no formal joint admission invariant is established here. `RoutineSchedule.tla` covers the generic switch and schedule shape, not annual occurrence identity or delivery.
+
+A5 partial model: `_specs/tla/routines/AnnualCalendarIdentity.tla` and `.cfg` check distinct calendar keys for two IDs, two labels and two years. `ui/test/routines-timeline.test.ts` compares all eight bounded states against the displayed projection and rejects a collapsed ID. This model does not cover delivery, date arithmetic, persistence or the native detail editor.
+
 ## Steps
 - [x] S1 (A1). Extend native routine format and validation.
 - [x] S2 (A2, A3, A4). Resolve annual occurrences, admit by event identity and pass occasion context.

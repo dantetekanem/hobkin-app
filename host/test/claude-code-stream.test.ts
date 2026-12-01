@@ -126,7 +126,8 @@ test("Claude's stream becomes the activity a Pi run gives", () => {
 
 test("Claude's stream tells hobkin's pulse when the run works, each request, its thinking, its tool input and each reply's output", () => {
   const stream = new ClaudeStream({ cwd: '/work' })
-  const events = (...records: Record<string, unknown>[]) => records.flatMap((record) => stream.accept(record).events)
+  // The context's readings are the meter's (083-context-meter), and the pulse does not read them.
+  const events = (...records: Record<string, unknown>[]) => records.flatMap((record) => stream.accept(record).events).filter((event) => event.type !== 'hobkin_context')
   // Each event by what it is, as `pulse.mjs` reads it: its type, the part of a reply an update carries, whose message ends.
   const named = (list: Record<string, unknown>[]) => list.map((event) => {
     const part = event.assistantMessageEvent as { type: string } | undefined
@@ -273,4 +274,56 @@ test("a tool result's line names its tool and keeps a failure's words, as hobkin
     assistant('msg_sub', { type: 'tool_use', id: 'toolu_sub', name: 'Grep', input: { pattern: 'foo' } }, usage(10, 1), 'toolu_agent'),
     toolResult('toolu_sub', [{ type: 'text', text: 'No files found' }], true, 'toolu_agent'),
   ), [{ role: 'toolResult', toolCallId: 'toolu_sub', toolName: 'Grep', content: [{ type: 'text', text: 'No files found' }], isError: true }])
+})
+
+test("Claude's stream reads its context: each reply's tokens, the window from its result and each compaction", () => {
+  const stream = new ClaudeStream({ cwd: '/work', auto: true })
+  const told: unknown[] = []
+  const feed = (...records: Record<string, unknown>[]) => {
+    for (const record of records) {
+      for (const event of stream.accept(record).events) if (event.type === 'hobkin_context') told.push(event.context)
+    }
+  }
+  const reading = (tokens: number | null, window: number | null, extra: Record<string, unknown> = {}) => ({ engine: 'claude', tokens, window, auto: true, ...extra })
+  const result = (window: number) => ({
+    type: 'result', subtype: 'success', is_error: false, result: 'Done.', session_id: SESSION,
+    modelUsage: {
+      'claude-haiku-4-5': { inputTokens: 900, outputTokens: 40, contextWindow: 100000 },
+      [MODEL]: { inputTokens: 30, outputTokens: 75, cacheReadInputTokens: 200, cacheCreationInputTokens: 200, contextWindow: window },
+    },
+  })
+
+  feed(init, replay('Fix the build.'))
+  assert.deepEqual(told, [], 'nothing is known before the first reply')
+  // A reply's request holds the context so far: its input, cache reads and cache writes. Its output adds to it.
+  feed(
+    streamed({ type: 'message_start', message: { id: 'msg_1', model: MODEL, usage: usage(10, 1, 2000, 30000) } }),
+    assistant('msg_1', { type: 'tool_use', id: 'toolu_1', name: 'Read', input: { file_path: '/work/a.ts' } }, usage(10, 1, 2000, 30000)),
+    streamed({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 45 } }),
+    streamed({ type: 'message_stop' }),
+  )
+  assert.deepEqual(told, [reading(32011, null), reading(32055, null)])
+  // A subagent's replies are its own context, not this one's.
+  feed(assistant('msg_sub', { type: 'text', text: 'Inside.' }, usage(90000, 400), 'toolu_agent'))
+  assert.equal(told.length, 2)
+
+  feed(toolResult('toolu_1', 'one line'), result(200000))
+  assert.deepEqual(told.at(-1), reading(32055, 200000), "the window is the run's own model's, from its result")
+  assert.deepEqual(stream.context, reading(32055, 200000))
+
+  // Claude Code says when it compacts, and after the boundary the count is unknown until the next reply.
+  feed({ type: 'system', subtype: 'status', status: 'compacting', session_id: SESSION })
+  assert.deepEqual(told.at(-1), reading(32055, 200000, { compacting: true }))
+  feed({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 32055 }, session_id: SESSION })
+  feed({ type: 'system', subtype: 'status', status: null, session_id: SESSION })
+  assert.deepEqual(told.at(-1), reading(null, 200000))
+  feed(streamed({ type: 'message_start', message: { id: 'msg_2', model: MODEL, usage: usage(5, 1, 0, 9000) } }))
+  assert.deepEqual(told.at(-1), reading(9006, 200000))
+  assert.equal(told.length, 6, 'a reading that did not change is not told again')
+
+  assert.equal(new ClaudeStream({ cwd: '/work' }).context, null, 'a stream that read nothing has no reading')
+  const unsure = new ClaudeStream({ cwd: '/work' })
+  unsure.accept(init)
+  unsure.accept(streamed({ type: 'message_start', message: { id: 'msg_1', model: MODEL, usage: usage(10, 1) } }))
+  assert.deepEqual(unsure.context, { engine: 'claude', tokens: 11, window: null, auto: null }, 'with no word on auto compaction it says so')
 })

@@ -155,6 +155,8 @@ Work mode has a Ludicrous page beside YOLO mode. It builds a whole project as fa
 
 ## Proof
 
+- A1 (path display only): [`LudicrousPathDisplay.tla`](../tla/work/LudicrousPathDisplay.tla) and [`LudicrousPathDisplay.cfg`](../tla/work/LudicrousPathDisplay.cfg) model `pathOf` via `Observe`, `InitialSafety` and `StepSafety`. Observations are assumed to be normalized host readings; detours and the current step cannot be marked passed. `ui/test/ludicrous-path-display.test.ts` compares all ten display observations and rejects an incompatible projection. This slice does not model the conductor, host lifecycle or commands; no shared transition boundary is claimed. Rendering, glow, controls and native layout remain separate evidence.
+
 - A1. check: the opening's words match the ones above; still renders of the page in every phase (vite build, an SSR entry, qlmanage), light and dark, then the live window.
 - A2. `ui/test/work-ludicrous-page.test.ts` › "an existing project says nobody else should work on it, and a folder with changes keeps Let's plan this disabled with the reason"; `packages/hobkin/test/cli-ludicrous-run.test.mjs` › "Let's plan this pauses the project in Work until the run's pull request is merged or closed"
 - A3. `packages/hobkin/test/cli-ludicrous-planning.test.mjs` › "Let's plan this runs five planners on max and nothing else, and building waits for Go Ludicrous"

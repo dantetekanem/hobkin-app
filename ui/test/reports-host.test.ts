@@ -84,6 +84,37 @@ test('a disconnected reader waits for a fresh three seconds after reconnect', as
   assert.equal(calls.length, 1)
 })
 
+test('ReportDwell: elapsed events only emit for an active selected reader', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let emitted = 0
+  t.mock.method(HostConnection.prototype, 'command', async () => { emitted++; return { ok: true } })
+  hello()
+  snapshot([report])
+  useReports.getState().open(report.id)
+  const stop = watchReportRead(report.id)
+  t.after(stop)
+  const check = (expected: number, observed = emitted) => assert.equal(observed, expected)
+  t.mock.timers.tick(2999)
+  check(0)
+  assert.throws(() => check(0, 1), assert.AssertionError, 'premature emission is incompatible')
+  hostStore.setState(state => applyLink(state, 'lost'))
+  t.mock.timers.tick(3000)
+  check(0)
+  hello()
+  t.mock.timers.tick(2999)
+  check(0)
+  useReports.getState().close()
+  t.mock.timers.tick(1)
+  check(0)
+  stop()
+  useReports.getState().open(report.id)
+  const remount = watchReportRead(report.id)
+  t.after(remount)
+  t.mock.timers.tick(3000)
+  await Promise.resolve()
+  check(1)
+})
+
 test('a new Reports visit defaults only after a fresh filtered list and never persists an immediate read', async t => {
   const calls: unknown[] = []
   t.mock.method(HostConnection.prototype, 'command', async () => { calls.push('command'); return { ok: true } })

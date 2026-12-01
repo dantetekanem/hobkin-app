@@ -4,7 +4,7 @@ import type { KeptThemes } from '#shared/protocol/theme-history.ts'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { applyMessageOps } from '#shared/protocol/message-ops.ts'
-import type { HostMessage, OwnerState, StateMessage } from '#shared/protocol/messages.ts'
+import type { ReviewedScreen, HostMessage, OwnerState, StateMessage } from '#shared/protocol/messages.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import type { Nudge } from '#shared/protocol/nudge.ts'
 import type { ProofsState } from '#shared/protocol/proofs.ts'
@@ -26,6 +26,7 @@ export type Link = 'none' | 'connecting' | 'open' | 'lost'
 
 /** Everything the UI knows from the host. It is a function of the messages received, and of nothing else. */
 export interface HostState {
+  reviewedScreens?: readonly ReviewedScreen[]
   link: Link
   /** A full state from this host has replaced retained pre-hello facts. */
   snapshotReady: boolean
@@ -193,6 +194,7 @@ export function applyHostMessage(state: HostState, message: HostMessage): HostSt
         ...state,
         link: 'open',
         snapshotReady: false,
+        reviewedScreens: message.reviewedScreens,
         home: message.home,
         model: message.model,
         owner: message.owner,
@@ -219,7 +221,7 @@ export function applyLink(state: HostState, link: Link): HostState {
   if (state.link === link) return state
   // Without the host nothing is being written and nobody waits for an answer.
   // The next host says again what it takes, in its own hello.
-  return link === 'open' ? { ...state, link } : { ...state, link, live: null, question: null, timings: false, watching: false }
+  return link === 'open' ? { ...state, link } : { ...state, link, reviewedScreens: undefined, live: null, question: null, timings: false, watching: false }
 }
 
 /** `sentAt` for a send, only to a host that said it takes it: a host from before refuses an argument it does not know. */

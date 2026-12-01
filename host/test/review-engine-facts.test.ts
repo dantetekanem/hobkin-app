@@ -95,6 +95,15 @@ const flowTest = lines("import { doingAfter } from '../../src/doing.ts';", "test
 const doingAfterNode = { id: 'n1', kind: 'function', symbol: 'doingAfter', path: 'src/doing.ts', lines: [1, 4], change: 'modified', level: { current: 'mid' }, critical: false, findings: [], questions: [], sensitive: [] }
 const titled = (nodes: readonly ReviewNode[], title: string) => nodes.find((node) => node.title === title)!
 
+test('only model evidence recorded for the presented commit reaches the window', async (t) => {
+  const { review, files } = await prepared()
+  const models = [{ spec: 'Spec.tla', run: 'checked', result: 'holds', states: 5, unfired: [] }]
+  for (const head of [review.change.head, 'older']) {
+    const seat = reviewed(t, review, { head, nodes: [], model_checks: models })
+    assert.deepEqual(seat.present(TARGET, review, files)?.models, head === 'older' ? undefined : models)
+  }
+})
+
 test("an unchanged test that covered the code before takes its status from the engine's case result", async (t) => {
   const { review, files } = await prepared()
   const tests = [{

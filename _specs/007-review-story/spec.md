@@ -68,6 +68,31 @@ Reviewing a change is a guided walk. The right arrow moves to the next step: the
 
 ## Proof
 
+- Passive navigation model: `_specs/tla/review/ReviewStory.tla`, configuration `_specs/tla/review/ReviewStory.cfg`. Visit, Detour and Return cover the remembered step and seen marks of A1, A6 and A8; Reopen models the current first-step reopening behavior rather than A9's saved-step wording. StartSafe and PreserveSafe establish the valid, seen current step for a fixed three-step story. Camera timing, rendering, other acceptance criteria and joint boundaries remain outside this model. The projection omits revealed nodes, groups, whole-graph mode and graph changes. `ui/test/review-story-conformance.test.ts` compares each projected transition in the 16-state fixed fixture and rejects a visit that forgets a seen mark. A1's blur wording conflicts with Decisions (2026-11-12); A9's saved-step wording conflicts with the explicit reopening rule in `story.ts` and `review-progress.test.ts`. The neighboring graph orientation boundary is modeled by `_specs/tla/review/ReviewStoryFlow.tla` and `_specs/tla/review/ReviewStoryFlow.cfg`, extending ReviewStory: `Turn` preserves navigation state under a fixed story and `Navigate` preserves orientation. JointInv links 006 A16 ([graph spec](../006-review-graph/spec.md)) to 007 A1/A8. Layout and changing graph structure remain outside the abstraction. The 032 ([change review spec](../032-change-review/spec.md)) A22/A23 boundary is modeled by `_specs/tla/review/ReviewStoryMode.tla` and `_specs/tla/review/ReviewStoryMode.cfg`, reusing ReviewStory and ReviewCodeSelection. StoryStart and RoamStart reset the mode and close the panel; ModeInv combines valid seen step and visible selection. This projection omits whole-graph focus geometry and assumes a fixed story and two panel files.
+
+Bounded proof coverage and remaining evidence:
+
+| Acceptance | Model action or remaining evidence |
+| --- | --- |
+| A1 | Visit/StartSafe/PreserveSafe: valid seen step; focus levels tested separately; blur wording conflicts with Decisions. |
+| A2 | Travel geometry tests; pulse timing needs native measurement, no action theorem. |
+| A3 | Camera geometry tests, not rendered bounds over all layouts. |
+| A4 | Arrive/PreserveSafe in `_specs/tla/review/ReviewStoryReveal.tla` (`_specs/tla/review/ReviewStoryReveal.cfg`) prove no item draws twice in a fixed three-item universe; actual drawing direction and rendering remain separate. |
+| A5 | Camera card placement test; actual width and text rendering unverified. |
+| A6 | Visit permits direct jumps; pager tests counts and current/seen markers; hover unverified. |
+| A7 | Native continuous movement timing unverified. |
+| A8 | Detour/Return and PreserveSafe cover remembered step. |
+| A9 | Reopen/PreserveSafe models first-step reset with retained marks, conflicting with acceptance text. |
+| A10 | Conversation context and delivery not modeled or verified here. |
+| A11 | Native reduced-motion rendering unverified. |
+| A12 | Camera covered-area geometry tests; pointer/focus rendering unverified. |
+| A13 | Folding ranges not modeled. |
+| A14 | Visit covers final jump; First/Second/Timeout and PreserveSafe in `_specs/tla/review/ReviewStoryDigits.tla` (`_specs/tla/review/ReviewStoryDigits.cfg`) prove bounded destinations and no jump while waiting. Nine and twelve step stories abstract the time window as event ordering; timing and camera movement remain empirical. |
+| A15 | Finder matching tests; highlight and Enter rendering path not modeled. |
+| A16 | Jump/Back/Forward and PreserveSafe in `_specs/tla/review/ReviewStoryHistory.tla` (`_specs/tla/review/ReviewStoryHistory.cfg`) cover valid destinations and replay of the latest jump in a single-slot abstraction; the real 50-place stack, ordinary walk exclusion and full navigation integration remain outside it. |
+| A17 | Return covers detour return only; full Escape priority not modeled. |
+| A18 | Note target navigation not modeled or verified here. |
+
 - A1. `ui/test/review-focus.test.ts` › "assigns focus, neighbor and background levels for a step"
 - A2. `ui/test/review-travel.test.ts` › "picks the connecting wire, or a straight glide when there is none"
 - A3. `ui/test/review-camera.test.ts` › "frames the focus inside the uncovered area"

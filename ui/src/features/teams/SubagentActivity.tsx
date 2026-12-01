@@ -12,6 +12,8 @@ import { describeChild } from '@/features/work/child-summary.ts'
 import { cn } from '@/lib/utils.ts'
 import { activityHeader, activityLine, agentName, MOST_ROWS, stepAgent, stillOut, type ActivityAgent, type ActivityLine } from './activity.ts'
 import { describeTeamsAgent, type ShownTeamsAgent } from './rules.ts'
+import { controlKey } from './control-keys.ts'
+import { SubagentControls } from './SubagentControls.tsx'
 import { faceHue, TeamsAgentBody, TeamsFace } from './TeamsAgentBody.tsx'
 import { closeNavigator, moveNavigator, openNavigator, useNavigator, useSubagents, type NavigatorOpen } from './use-activity.ts'
 
@@ -19,6 +21,7 @@ interface SubagentActivityProps {
   /** The agent whose agents these are, as the window names it: a run's id, `hobkin:<id>`, or `MAIN_ACTIVITY`. */
   agentId: string
   hue: number
+  owner?: string
   /** Its name, which the navigator's way back says. */
   name: string
   /** Down from its input opens the navigator, so the heading says so. hobkin's mind has no input of its own. */
@@ -33,13 +36,13 @@ interface SubagentActivityProps {
  * and name, what it is doing, and chips for the model and level it runs on, its tier, how long it has been out and what
  * its context holds. Down from the agent's empty input, or a click on a row, opens the navigator floating over the page.
  *
- * Its pi-extended-teams agents are shown and never controlled; hobkin's own helpers share the list as they shared the
+ * A custom window can control its live pi-extended-teams agents; hobkin's own helpers share the list as they shared the
  * header's lines. An agent with none draws nothing. It sits in the input's part, so it draws again only when what it
  * shows changes, never for a key typed in the input.
  */
 export const SubagentActivity = memo(SubagentActivityView)
 
-function SubagentActivityView({ agentId, hue, name, keys = true, className }: SubagentActivityProps) {
+function SubagentActivityView({ agentId, owner, hue, name, keys = true, className }: SubagentActivityProps) {
   const open = useNavigator((state) => (state.open?.agent === agentId ? state.open : null))
   const agents = useSubagents(agentId)
   usePublishedRows(agentId, agents)
@@ -49,6 +52,7 @@ function SubagentActivityView({ agentId, hue, name, keys = true, className }: Su
     <AgentNavigator
       agents={agents}
       open={open}
+      owner={owner}
       hue={hue}
       name={name}
       keys={keys}
@@ -315,7 +319,7 @@ function HelperBody({ child, hue }: { child: RunChild; hue: number }) {
 /** Where hobkin read a teams agent from, and that it only shows it. */
 function sourceNote(agent: ShownTeamsAgent): string {
   const source = agent.from === 'teams' ? 'Read from pi-extended-teams’ own files.' : 'From the run’s own calls to pi-extended-teams.'
-  return `${source} hobkin shows these agents and does not control them.`
+  return source
 }
 
 const NAVIGATOR_KEYS: readonly { key: string; does: string }[] = [
@@ -331,13 +335,16 @@ const NAVIGATOR_KEYS: readonly { key: string; does: string }[] = [
 const atBottom = (element: HTMLElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 24
 
 interface NavigatorProps extends StripProps {
+  owner?: string
   open: NavigatorOpen | null
   name: string
 }
 
 /** Only the detail body is portalled. The agents keep their grid under the input. */
-function AgentNavigator({ agents, open, hue, name, keys, onOpen, className }: NavigatorProps) {
-  const chosen = open ? (agents.find((agent) => agent.id === open.at) ?? agents[0]) : undefined
+function AgentNavigator({ agents, open, owner, hue, name, keys, onOpen, className }: NavigatorProps) {
+  const chosen = open ? agents.find((agent) => agent.id === open.at) : undefined
+  useLayoutEffect(() => { if (open && !chosen) closeNavigator() }, [open, chosen])
+  const controls = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLElement>(null)
   const chosenRow = useRef<HTMLButtonElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -367,6 +374,13 @@ function AgentNavigator({ agents, open, hue, name, keys, onOpen, className }: Na
     // Events from the portalled body also bubble through this strip.
     event.stopPropagation()
     if (event.metaKey || event.ctrlKey || event.altKey) return
+
+    const key = controlKey(event.nativeEvent)
+    if (key && controls.current) {
+      event.preventDefault()
+      controls.current.querySelector<HTMLButtonElement>(`[data-agent-key="${key}"]`)?.click()
+      return
+    }
 
     const scroller = body.current
     switch (event.key) {
@@ -451,6 +465,8 @@ function AgentNavigator({ agents, open, hue, name, keys, onOpen, className }: Na
                     <HelperBody child={chosen.helper} hue={agentHue(hue, chosen)} />
                   )}
                 </div>
+                {owner && chosen.kind === 'teams' && chosen.teams.state === 'running' && chosen.teams.lifecycle &&
+                  <SubagentControls key={`${chosen.id}:${chosen.teams.lifecycle}`} owner={owner} agent={chosen.teams} controls={controls} focusBody={() => body.current?.focus()} />}
                 {chosen.kind === 'teams' ? <p className="shrink-0 border-t border-border px-4 py-2 text-[11.5px] text-muted-foreground">{sourceNote(chosen.teams)}</p> : null}
               </>}
             </Popover.Popup>

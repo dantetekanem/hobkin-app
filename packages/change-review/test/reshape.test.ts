@@ -118,6 +118,10 @@ test('the Reviewer may rename a zone: words only, no part moves and no level cha
   assert.deepEqual(reshaped.problems, ['map[1] naming zone -/nowhere was refused: no zone -/nowhere in the map.'])
   assert.equal(reshaped.layout, null, 'no unit changed')
   assert.deepEqual(reshaped.nodes, nodes, 'no part moved and no level changed')
+  // A zone-only transition permits label changes but preserves all node facts.
+  const allowed = (candidate: typeof reshaped.nodes) => JSON.stringify(candidate) === JSON.stringify(nodes)
+  assert.ok(allowed(reshaped.nodes))
+  assert.equal(allowed(reshaped.nodes.map((part) => ({ ...part, zone: '-/model/b' }))), false)
 })
 
 // ───────────────────────── Applying it ─────────────────────────

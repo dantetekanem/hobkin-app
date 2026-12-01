@@ -192,8 +192,8 @@ function commandKey(key: string, context: KeyContext): KeyAction | null {
   // Command+N starts a durable hobkin the user drives themselves (034-durable-hobkins).
   if (key === 'n') return { do: 'new-hobkin' }
   if (key === 'l') return { do: 'focus-input' }
-  // Command+Enter goes to the message input from anywhere. In the input it is the composer's.
-  if (key === 'Enter') return context.zone === 'input' ? null : { do: 'focus-input' }
+  // Message boxes submit their own draft. Elsewhere Command+Enter focuses the main input.
+  if (key === 'Enter') return context.zone === 'input' || context.agentComposer ? null : { do: 'focus-input' }
   // Command+Y closes History when it is showing, and switches Projects to it.
   if (key === 'y') return context.veilSection === 'history' ? { do: 'close-veil' } : { do: 'open-veil', section: 'history' }
   // Command+comma is where a Mac app keeps its settings.

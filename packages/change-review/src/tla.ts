@@ -15,8 +15,23 @@ export function isModelFile(path: string, paths: readonly string[]): boolean {
 }
 
 /** The change is TLA+ models and their configs, and nothing else. */
-export function changesOnlyModels(paths: readonly string[]): boolean {
-  return paths.length > 0 && paths.every((path) => isModelFile(path, paths))
+export function changesOnlyModels(paths: readonly string[], specs: readonly string[] = []): boolean {
+  const known = [...paths, ...specs]
+  return paths.some((path) => isModelFile(path, known)) && paths.every((path) =>
+    isModelFile(path, known) || /\.mdx?$/i.test(path) || isModelCompanion(path, known))
+}
+
+export function isModelCompanion(path: string, known: readonly string[]): boolean {
+  return path.endsWith('.checks') && known.includes(path.replace(/\.checks$/, '.tla'))
+}
+
+export async function modelPairs(paths: readonly string[], exists: (path: string) => Promise<boolean>) {
+  const pairs: { spec: string; cfg: string }[] = []
+  for (const spec of modelsOf(paths)) {
+    const cfg = spec.replace(/\.tla$/, '.cfg')
+    if (await exists(spec) && await exists(cfg)) pairs.push({ spec, cfg })
+  }
+  return pairs
 }
 
 /** Where a model's check stands at this commit, in a sentence: it holds, it fails and must pass, or it was not run. */

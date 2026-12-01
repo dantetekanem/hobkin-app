@@ -2,11 +2,19 @@
  * The TLC checks a change review is given (050-tla-proofs in Change Review): hobkin's own runs, at the reviewed head, of
  * each TLA+ model the change adds, edits or touches a file of. They are matched as work mode matches them (hobkin's
  * `modelFacts`): that commit, the spec as committed there, and a run that broke before one that held. A run belongs to
- * a project, so only a hobkin change has them. The host only reads the runs; it starts none.
+ * a project for work evidence. Changed models can also be checked directly for a change or pull request.
  */
-import { modelFacts, modelsAt, readRuns, type StoredProofRun } from 'hobkin/src/cli/work/proofs.mjs'
-import type { ModelCheck } from '../../../packages/change-review/src/types.ts'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync, realpathSync, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { loadProofRuntime, readRun } from '../proofs.ts'
+import { modeledFiles, modelFacts, modelsAt, readRuns, type StoredProofRun } from 'hobkin/src/cli/work/proofs.mjs'
+import type { ModelCheck, ModelChecker } from '../../../packages/change-review/src/types.ts'
 import { gitIn, type AssessRequest, type GitRun } from './assessment.ts'
+
+const priority = (run: StoredProofRun, head: string) => Number(run.outcome === 'broken') * 2 + Number(run.checkedHead === head)
 
 const RESULTS: Partial<Record<StoredProofRun['outcome'], ModelCheck['result']>> = { holds: 'holds', broken: 'violated', error: 'error' }
 
@@ -28,6 +36,64 @@ function checkOf(run: StoredProofRun, models: string[]): ModelCheck | null {
   }
 }
 
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+/** Only matching committed inputs can speak for the review. Never follow a checkout link to run a check. */
+export function checkerForReview(target: AssessRequest['target'], data: () => string, runtime = loadProofRuntime): ModelChecker {
+  return async ({ spec, cfg, cwd, head, changed, signal }) => {
+    signal?.throwIfAborted()
+    const home = data()
+    const root = realpathSync(cwd)
+    const committed = (path: string) => {
+      if (path.split('/').some((part) => !part || part === '..' || part === '.')) throw Error('Model path is outside the checkout')
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, timeout: 5000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
+      if (!/^100(?:644|755) blob /.test(git('--literal-pathspecs', 'ls-tree', head, '--', path).toString())) throw Error(`${path} is not a committed plain file`)
+      return git('show', `${head}:${path}`)
+    }
+    const bytes = committed(spec)
+    const specHash = digest(bytes)
+    const cfgHash = digest(committed(cfg))
+    const models = modeledFiles(bytes.toString()).filter((path) => changed.includes(path))
+    const matches = (run: StoredProofRun) => run.head === head && run.spec === spec && run.cfg === cfg && run.specHash === specHash && run.cfgHash === cfgHash
+    const cached = readRuns(home).filter((run) => matches(run) && ['broken', 'holds'].includes(run.outcome)).sort((a, b) => priority(b, head) - priority(a, head))[0]
+    if (cached) return checkOf(cached, models) ?? undefined
+
+    for (const [path, hash] of [[spec, specHash], [cfg, cfgHash]] as const) {
+      const file = resolve(root, path)
+      if (realpathSync(file) !== file || !lstatSync(file).isFile() || digest(readFileSync(file)) !== hash) throw Error(`${path} is not a matching plain file inside the checkout`)
+    }
+    const { check, stop } = await runtime()
+    if (!check || !stop) throw Error('The proof runtime cannot start and stop TLC')
+    signal?.throwIfAborted()
+    const started = await check({ home, spec, cfg, head, root, minutes: 10, ...(target.kind === 'change' ? { project: target.slug, item: target.item } : {}) }) as { id?: string } | null
+    const id = started?.id
+    if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) throw Error('The proof runtime did not return a run id')
+    const folder = join(home, 'proofs', id)
+    const since = Date.now()
+    let ended: number | undefined
+    try {
+      for (;;) {
+        signal?.throwIfAborted()
+        const run = readRun(folder, id)
+        if (run && existsSync(join(folder, 'result.json'))) {
+          const result = JSON.parse(readFileSync(join(folder, 'result.json'), 'utf8')) as StoredProofRun
+          if (!['holds', 'broken'].includes(result.outcome)) throw Error(result.message ?? `TLC ${result.outcome}`)
+          if (!matches(result)) throw Error('TLC did not check the committed model and configuration')
+          return checkOf(result, models) ?? undefined
+        }
+        if (!run && Date.now() - since >= 30000) throw Error('TLC wrote no start record in 30 seconds')
+        if (run && run.outcome !== 'checking') {
+          ended ??= Date.now()
+          if (Date.now() - ended >= 1000) throw Error(run.message ?? 'TLC ended without a result record')
+        }
+        await delay(200, undefined, { signal })
+      }
+    } finally {
+      if (signal?.aborted) await stop({ home, id })
+    }
+  }
+}
+
 /** What hobkin's runs say at `head` of the models the change from `base` adds, edits or touches a file of. */
 export async function modelChecksAt({ data, slug, repo, base, head, git = gitIn }: { data: string; slug: string; repo: string; base: string; head: string; git?: GitRun }): Promise<ModelCheck[]> {
   // A run records the whole commit it checked.
@@ -35,10 +101,16 @@ export async function modelChecksAt({ data, slug, repo, base, head, git = gitIn 
   const changed = (await git(repo, 'diff', '--name-only', base, at)).split('\n').filter(Boolean)
   const specs = await modelsAt(repo, at, changed)
   if (!specs.length) return []
-  const runs = readRuns(data)
+  const runs = readRuns(data).filter((run) => {
+    const spec = specs.find((entry) => entry.spec === run.spec)
+    return !spec?.cfgHash || (run.cfg === run.spec.replace(/\.tla$/, '.cfg') && run.cfgHash === spec.cfgHash)
+  })
   return modelFacts(runs, { slug, head: at, specs }).flatMap((fact) => {
-    const run = fact.run ? runs.find((entry) => entry.id === fact.run) : undefined
-    const check = run ? checkOf(run, specs.find((spec) => spec.spec === fact.spec)?.covers ?? []) : null
+    const spec = specs.find((entry) => entry.spec === fact.spec)!
+    const run = spec.cfgHash
+      ? runs.filter((entry) => entry.project === slug && entry.spec === spec.spec && entry.head === at && entry.specHash === spec.sha256 && ['holds', 'broken'].includes(entry.outcome)).sort((a, b) => priority(b, at) - priority(a, at))[0]
+      : runs.find((entry) => entry.id === fact.run)
+    const check = run ? checkOf(run, spec.covers) : null
     return check ? [check] : []
   })
 }

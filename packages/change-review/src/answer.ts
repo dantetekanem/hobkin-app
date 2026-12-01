@@ -5,7 +5,7 @@
  * Everything else is safe to deploy, and what no test showed is said beside the answer, not turned into a risk.
  */
 import { heldModels } from './model-checks.ts'
-import { modelCheckWords, modelsOf } from './tla.ts'
+import { isModelCompanion, modelCheckWords, modelsOf } from './tla.ts'
 import type { ModelCheck, Unit } from './types.ts'
 
 export type Deploy = 'risky' | 'safe'
@@ -38,6 +38,7 @@ function saidFor(deploy: Deploy, said: string | undefined): string | null {
  */
 function modelsAnswer(models: readonly string[], checks: readonly ModelCheck[]): DeployAnswer {
   const said = modelsOf(models).map((spec) => modelCheckWords(spec, checks.find((check) => check.spec === spec)))
+  for (const path of models.filter((path) => isModelCompanion(path, [...models, ...modelsOf(models)]))) said.push(`Nothing here ran ${path}.`)
   return { deploy: 'safe', why: ['It changes only TLA+ models, and nothing of it runs in production.', ...said].join(' ') }
 }
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { HistoryConversation, HistoryEntry } from '#shared/commands/registry.ts'
 import { History } from '../src/history.ts'
-import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
+import { afterTest, Client, fakeCommands, hostFor, temporaryDirectory } from './support.ts'
 
 /** Every file in a folder, by name, with what it holds and when it last changed. */
 const filesIn = (folder: string) =>
@@ -47,6 +47,33 @@ test('lists earlier main sessions', async (t) => {
 
   const outside = await client.command('history.open', { id: '../config.json' })
   assert.equal(!outside.ok && outside.error.code, 'invalid-arguments')
+})
+
+test('history mixes main, ended agent and Claude Code conversations and opens their saved words', async (t) => {
+  const { bin } = fakeCommands(t, ['claude'])
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  afterTest(t, () => { process.env.PATH = path })
+  const host = await hostFor(t)
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  await client.live()
+  await client.run('conversation.send', { text: 'Main thread' })
+  await client.until(view => !view.snapshot.busy && view.messages.some(message => message.role === 'assistant'), 'main answer')
+  for (const engine of [{ kind: 'tier', tier: 'fast' }, { kind: 'claude' }]) {
+    const title = engine.kind === 'claude' ? 'Claude thread' : 'Agent thread'
+    const { id } = await client.run<{ id: string }>('hobkin.start', { cwd: host.root, engine, text: title, title })
+    await client.until(view => view.snapshot.hobkins?.some(agent => agent.id === id && agent.state === 'waiting') === true, 'agent answer')
+    await client.run('hobkin.end', { id })
+  }
+  const { conversations } = await client.run<{ conversations: HistoryEntry[] }>('history.list')
+  assert.deepEqual(conversations.map(row => [row.source, row.title]), [['claude', 'Claude thread'], ['agent', 'Agent thread'], ['main', 'Main thread']])
+  for (const row of conversations.slice(0, 2)) {
+    const opened = await client.run<HistoryConversation>('history.open', { id: row.id })
+    assert.equal(opened.messages[0]?.text, row.title)
+    assert.ok(opened.messages[1]?.text)
+    assert.equal(row.messages, opened.messages.length)
+  }
 })
 
 test("reads only hobkin's main session files, within its bounds", async (t) => {

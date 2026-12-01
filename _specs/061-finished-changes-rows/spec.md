@@ -80,6 +80,8 @@ The user, 2026-11-24, with a picture of two "Left for you" cards filling a scree
 
 ## Proof
 
+- A5 (row key dispatch only): `_specs/tla/work/FinishedRowKeys.tla` and `_specs/tla/work/FinishedRowKeys.cfg` model a non-bare row's Space, Enter and nested-control keys. `ControlIsolation` and `NoOtherToggle` distinguish ownership from expansion; `InitialSafety` and `PreserveSafety` check the state domain. The trace test in `ui/test/work-change-row.test.ts` compares dispatch to these actions. Assumes an available review and a mounted non-bare row; actual focus, chevron clicks and arrow navigation remain unverified. The keyboard ownership boundary with spec 053-work-control-room and the list boundary with spec 066-work-one-list still need joint proof.
+
 - A1. `ui/test/work-change-row.test.ts` › "the facts come in order: project, issue, size, behind, the pull request, its checks, then the model checks as one count" and › "a part a change does not have leaves the others in place"; check (2026-11-24, still renders at 1300 and 760 pixels, dark and light): six closed rows of "Left for you".
 - A2. `ui/test/work-change-row.test.ts` › "the sentence is the run's note in Left for you, the reason in Needs you, and what the change did elsewhere", › "a change with nothing of its own to say falls back to its reason, and with no reason has no sentence" and › "the action is Answer in Left for you, the change's own yes in its own words where it has one, and Review otherwise"
 - A3. check (still renders): the second row open in two columns at 1300 pixels and in one at 760, and a row of the group that can merge open.
