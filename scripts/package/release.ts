@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { CHIPS, FEED, releaseCommand, releaseNames, REPOSITORY, shellLine, updateFeed, type Chip } from './feed.ts'
+import { BUILD_CHIPS, FEED, releaseCommand, releaseNames, REPOSITORY, shellLine, updateFeed, type Chip } from './feed.ts'
 
 /**
  * Gathers what `build.ts` made for each chip into `dist/release/`, under the names the files are published with,
@@ -50,7 +50,7 @@ function builtFor(chip: Chip): Built | null {
 }
 
 const builds = new Map<Chip, Built>()
-for (const chip of CHIPS) {
+for (const chip of BUILD_CHIPS) {
   const found = builtFor(chip)
   if (found) builds.set(chip, found)
   else console.log(`No ${chip} build was found, so it is left out.`)
