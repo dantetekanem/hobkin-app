@@ -48,7 +48,7 @@ export function ReportRow({ report, unread, open, variants, order, quiet = false
           aria-hidden="true"
           className={cn(
             'absolute inset-0 -z-10 rounded-2xl transition-opacity duration-[160ms] ease-[ease]',
-            open ? 'bg-background opacity-100' : 'bg-surface-2 opacity-0 group-hover:opacity-60 group-focus-visible:opacity-100',
+            open ? 'border-2 border-sun-fg/80 bg-background opacity-100' : 'bg-surface-2 opacity-0 group-hover:opacity-60 group-focus-visible:opacity-100',
           )}
         />
         <ReportRowContent report={report} unread={unread} />
