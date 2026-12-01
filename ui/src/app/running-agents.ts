@@ -6,7 +6,7 @@ import { useSettings } from '@/features/settings/store.ts'
 import { useAgentThreads } from '@/features/work/agent-threads.ts'
 import { createAgentControls, executionTargets, receiptText, type AgentControlState } from '@/features/work/actions.ts'
 import { runExecution } from '@/features/work/store.ts'
-import { listedAgents, wordsOf, type ListedAgent } from '@/features/hobkins/list.ts'
+import { listedAgent, listedAgents, wordsOf, type ListedAgent } from '@/features/hobkins/list.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { hasHost, keepEachEqual, sameAgentsQuietly, sameFields } from '@/lib/host/frame.ts'
@@ -113,7 +113,7 @@ export function useRunningAgents({ withUpdate = false }: { withUpdate?: boolean 
 export function useAgent(id: string | null): RunningAgent | undefined {
   const live = useHasHost()
   // Only this agent: another agent's steps do not draw its screen again.
-  const hosted = useHostEqual((state) => listedAgents(state.snapshot).find((agent) => agent.id === id), sameFields)
+  const hosted = useHostEqual((state) => listedAgent(state.snapshot, id), sameFields)
   const answered = useAnswered((state) => state.ids)
   return useMemo(() => {
     if (live) return hosted
@@ -227,7 +227,7 @@ function turnInFlight(snapshot: WireSnapshot, agentId: string | null): string | 
 
 export function findAgent(id: string | null): RunningAgent | undefined {
   const host = hostStore.getState()
-  if (hasHost(host)) return listedAgents(host.snapshot).find((agent) => agent.id === id)
+  if (hasHost(host)) return listedAgent(host.snapshot, id)
   const agent = POOL.find((entry) => entry.id === id)
   return agent && settle(agent, useAnswered.getState().ids)
 }

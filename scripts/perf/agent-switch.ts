@@ -54,6 +54,17 @@ const PROFILE = process.env.NODE_ENV !== 'production' || flags.includes('--profi
 const FEEDS = flag('feeds', 'read')
 const WINDOWED = flags.includes('--windowed')
 if (FEEDS !== 'read' && FEEDS !== 'held') throw new Error('--feeds is read or held.')
+// --stream: every running agent sends new words as pages switch. The real host selects full feeds or tails.
+const STREAM = flags.includes('--stream')
+let streamTick = 0
+function stream() {
+  streamTick++
+  for (const run of runs) {
+    activity[run.id] = [...run.feed.slice(1), { id: 'live', kind: 'assistant', text: `Working on ${run.id}: update ${streamTick}`, at: START }]
+  }
+  windows.publish({} as never) // The synthetic sync supplies its own state.
+  for (const text of inbox.splice(0)) deliver(text)
+}
 const LEAVE_MS = 1000
 const FRAME_MS = 1000 / 60
 
@@ -216,10 +227,16 @@ if (FEEDS === 'held') for (const hobkin of hobkins) for (const [run, steps] of h
 const steps = new Map(hobkins.flatMap((hobkin) => [...hobkin.turnSteps]))
 const read = new Map(hobkins.map((hobkin) => [hobkin.summary.id, JSON.stringify(hobkin.conversation)]))
 const chat = Array.from({ length: 100 }, (_, index) => ({ id: `m${index}`, role: index % 2 ? 'assistant' : 'user', content: `Message ${index} about the agents and their pages.`, at: START - (100 - index) * 60_000 }))
+// Real windows also list sleeping jobs, which receive no stream but must keep their status current.
+const sleepers = Array.from({ length: Number(flag('sleepers', '0')) }, (_, i) => ({
+  id: `sleep-${i}`, kind: 'background', title: `Background job ${i}`, cwd: '/fake/app',
+  ...(i % 2 ? { state: 'waiting', waitUntil: new Date(START + (i + 1) * 3600000).toISOString() }
+    : { state: 'running', idle: true, idleSince: new Date(START - (i + 1) * 3600000).toISOString() }),
+}))
 const set = {
   connection: 'connected',
   busy: false,
-  runs: runs.map((run) => run.run),
+  runs: [...runs.map((run) => run.run), ...sleepers],
   hobkins: hobkins.map((hobkin) => hobkin.summary),
   reports: [],
   decisions: [],
@@ -423,6 +440,7 @@ async function switchTo(agent: string, visit: Switch['visit']): Promise<Switch> 
   }
 
   await during('swap', async () => {
+    if (STREAM) stream()
     useView.getState().openAgentCanvas(agent)
     await settle()
     await frame()
@@ -440,6 +458,14 @@ async function switchTo(agent: string, visit: Switch['visit']): Promise<Switch> 
   const still = realNow()
   await second()
   await drain('leave')
+  if (STREAM) {
+    const pal = hobkins.find(({ summary }) => hobkinAgentId(summary.id) === agent)
+    const expected = pal ? pal.conversation.turns.at(-1)!.asked.split(' ').slice(0, 4).join(' ').replace(/[`*]/g, '') : `Working on ${agent}: update ${streamTick}`
+    function transcript(node: import('./window/dom.ts').FakeNode): boolean {
+      return ('hasAttribute' in node && (node as import('./window/dom.ts').FakeElement).hasAttribute('data-agent-exchange') && node.textContent.replace(/[`*]/g, '').includes(expected)) || node.childNodes.some(transcript)
+    }
+    if (!transcript(page.container)) throw new Error(`Destination did not render current content: ${agent} (${expected})`)
+  }
   return {
     agent,
     kind: agent.startsWith('hobkin:') ? 'durable' : 'run',
@@ -500,4 +526,6 @@ for (const kind of ['durable', 'run'] as const) {
     console.log(`  host rounds ${per('rounds')}, socket messages ${per('messages')} (${per('receivedKB').toFixed(0)} KB), commits ${per('commits')}, DOM nodes made ${per('nodes')}, Markdown rendered ${per('markdownKB').toFixed(0)} KB`)
   }
 }
+const samples = switches.filter((s) => s.visit !== 'fresh window').map((s) => Object.values(s.phases).reduce((sum, phase) => sum + phase.ms, 0)).sort((a, b) => a - b)
+console.log(`METRIC switch_p95_ms=${samples[Math.ceil(samples.length * 0.95) - 1]!.toFixed(2)}`)
 process.exit(0)
