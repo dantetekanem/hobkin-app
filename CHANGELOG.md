@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.3.5 — 2026-12-01
+## 0.4.0 — 2026-12-01
 
 - The Mac app carries Bun 1.4.5 and Pi. Contributors use the same Bun version to install dependencies, run the tests, and build the app. Existing homes keep their SQLite data.
+- Chat digests open beside the conversation. When Hobkin has several questions, you can answer them in one sheet.
+- Deploy approval applies only to the revision shown on the card.
+- New Mac builds target Apple silicon; Intel builds are paused.
 
 ## 0.3.4 — 2026-12-01
 
