@@ -128,6 +128,8 @@ test('every local event the catalog names becomes an event the server takes, wit
 
 test('local values map to the fixed words, and the rest to unknown or to nothing', () => {
   assert.deepEqual(factsOf({ at: at(), type: 'run_finished', status: 'no_change', triage: 'nothing', kind: 'background', routine: 'x' }), { kind: 'routine', status: 'completed', triage: 'quiet' });
+  assert.equal(factsOf({ at: at(), type: 'run_finished', usd: 12 }).usd, undefined, 'legacy session totals are not run costs');
+  assert.equal(factsOf({ at: at(), type: 'run_finished', costBasis: 'run', usd: 2 }).usd, 2);
   assert.deepEqual(factsOf({ at: at(), type: 'run_started', kind: 'background', lane: 'look', project: 'p' }), { kind: 'work', lane: 'research' });
   assert.deepEqual(factsOf({ at: at(), type: 'run_started', kind: 'background', lane: 'sideways', project: 'p' }), { kind: 'work', lane: 'unknown' });
   assert.deepEqual(factsOf({ at: at(), type: 'run_finished', status: 'incomplete', triage: 'mystery' }), { triage: 'unknown' });

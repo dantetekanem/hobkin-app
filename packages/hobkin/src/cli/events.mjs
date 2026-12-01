@@ -1,5 +1,6 @@
 import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { runEstimate } from './usage.mjs';
 import { userDay } from './desk.mjs';
 import { reportTriage } from './reports.mjs';
 import { usageLimitIn } from './work/usage.mjs';
@@ -85,7 +86,8 @@ export function recordRunFinished(root, run) {
     ...runFacts(run),
     status: run.status,
     ms,
-    usd: run.cost?.usd,
+    costBasis: 'run',
+    usd: runEstimate(run),
     tokens: run.result?.tokens,
     triage: triage?.level,
     // Only a report with a `Next:` counts as a call, so this says it has one and leaves its words out.
@@ -176,11 +178,15 @@ const dayOf = ({ at }) => localDay(at);
 function runTotals(runs, nameOf) {
   const totals = {};
   for (const [name, own] of Map.groupBy(runs, nameOf)) {
+    const priced = own.filter(run => Number.isFinite(run.usd));
+    const partial = priced.filter(run => run.partialCost).length;
     totals[name] = {
       runs: own.length,
       statuses: countsOf(own.map(({ status }) => status)),
       triage: countsOf(own.flatMap(({ triage }) => triage ?? [])),
-      usd: sumOf(own, 'usd'),
+      usd: priced.length ? sumOf(priced, 'usd') : null,
+      ...(partial ? { runsWithPartialCost: partial } : {}),
+      ...(priced.length < own.length ? { runsWithoutCost: own.length - priced.length } : {}),
       tokens: sumOf(own, 'tokens'),
       meanMs: meanMs(own),
     };
@@ -189,12 +195,16 @@ function runTotals(runs, nameOf) {
 }
 
 /** Nothing here but sums, so anything that holds events can be asked about them. */
-export function eventRollup(events) {
+export function eventRollup(events, ledger = null) {
   const ofType = (...types) => events.filter(({ type }) => types.includes(type));
   const count = (...types) => ofType(...types).length;
   // A run in a pane is counted after it has ended, so its figure arrives as an event of its own.
   const counted = new Map(ofType('run_tokens').map(({ id, tokens }) => [id, tokens]));
-  const runs = ofType('run_finished').map(run => ({ ...run, tokens: counted.get(run.id) || run.tokens }));
+  // Old rows stored the whole session total. Recover the run's delta by receipt ID, even if its baseline precedes this window.
+  const runs = ofType('run_finished').map(run => {
+    const cost = run.costBasis === 'run' && Number.isFinite(run.usd) ? run : ledger?.runCost(run.id);
+    return { ...run, tokens: counted.get(run.id) || run.tokens, usd: cost?.usd, partialCost: cost?.partial === true };
+  });
   const answered = ofType('question_ended').filter(({ how }) => how === 'answered');
 
   return {

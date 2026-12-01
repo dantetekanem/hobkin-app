@@ -41,6 +41,12 @@ test('a check nobody opens is flagged once enough reports and days have passed',
   assert.deepEqual([flagged.title, flagged.reports, flagged.read, flagged.usd], ['Digest', 6, 0, 3]);
 });
 
+test('report attention prices cumulative runs by their ledger deltas', t => {
+  const telemetry = Telemetry.open(dataRoot(t), started);
+  const runs = [run('continued', 2, { cost: { cumulative: true, usd: 12 } })];
+  assert.equal(digest(telemetry.attention(runs, later(8), { runCost: () => ({ usd: 2, partial: false }) })).usd, 2);
+});
+
 test('only a real look counts as reading a report', t => {
   const telemetry = Telemetry.open(dataRoot(t), started);
   const runs = dailyRuns(6);

@@ -1,5 +1,6 @@
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { runEstimate } from './usage.mjs';
 import { atomicJson } from './config.mjs';
 import { reportTriage, writePrivate } from './reports.mjs';
 
@@ -43,7 +44,7 @@ const isTrackedReport = (run, since) => run.kind === 'background'
   && run.status === 'completed'
   && Date.parse(run.finishedAt) >= since;
 
-function scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough) {
+function scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough, ledger) {
   const recent = reports
     .toSorted((a, b) => a.finishedAt.localeCompare(b.finishedAt))
     .slice(-RECENT_REPORTS);
@@ -61,7 +62,7 @@ function scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough) {
     read: reads.length,
     critical: triage.filter(level => level === 'critical').length,
     nothingNew: triage.filter(level => level === 'nothing').length,
-    usd: recent.reduce((sum, run) => sum + (run.cost?.usd ?? 0), 0),
+    usd: recent.reduce((sum, run) => sum + (runEstimate(run) ?? ledger?.runCost(run.id)?.usd ?? 0), 0),
     lastReadAt: reads.at(-1) ?? null,
     ignored: enoughEvidence && rarelyRead && !stillWanted,
   };
@@ -147,14 +148,14 @@ export class Telemetry {
   }
 
   /** Per-check rollup of its latest reports. `ignored` is a prompt to revisit a check, never a reason to change it. */
-  attention(runs, now = Date.now()) {
+  attention(runs, now = Date.now(), ledger = null) {
     const since = Date.parse(this.events.find(isStart).at);
     const trackedLongEnough = now - since >= MIN_TRACKED_DAYS * DAY_MS;
     const readTimes = new Map(this.events.filter(isRealRead).map(event => [event.id, event.at]));
     const tracked = runs.filter(run => isTrackedReport(run, since));
 
     const schedules = [...Map.groupBy(tracked, run => run.scheduleId)].map(([scheduleId, reports]) =>
-      scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough));
+      scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough, ledger));
 
     this.save(schedules, since);
     return schedules;

@@ -1031,7 +1031,7 @@ export class HobkinApplication {
       memoriesStamp: this.memoriesStamp(),
       usage: this.usageOf(state, version),
       memoryBytes: memoryBytes(this.runtime.directory),
-      reportAttention: this.telemetry.attention(runs.filter(run => !run.hobkin), this.now()),
+      reportAttention: this.telemetry.attention(runs.filter(run => !run.hobkin), this.now(), this.ledger),
       work,
       hobkins: hobkinSummaries(state),
       decisions: readActionDecisions(this.runtime.directory),

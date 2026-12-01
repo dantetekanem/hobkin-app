@@ -76,7 +76,9 @@ test('a run records what it was, how it ended and what it cost, and none of its 
 
   await app.runtime.dispatch(
     { id: 'work:site:do:1', kind: 'background', scheduleId: 'work.site.do', title: 'Private item title', harness: 'pi', work },
-    async () => ({ status: 'completed', text: 'Critical: a private finding.', cost: { usd: 0.5 }, tokens: 1200 }),
+    async () => ({ status: 'completed', text: 'Critical: a private finding.', sessionId: 'session',
+      cost: { usd: 12.5, cumulative: true, sessionId: 'session', kind: 'estimate' },
+      performance: { runId: 'work:site:do:1', sessionId: 'session', estimatedUsd: { state: 'complete', value: 0.5 } }, tokens: 1200 }),
   );
   await app.close();
 

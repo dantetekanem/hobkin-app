@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eventRollup, readEvents, recordEvent } from '../src/cli/events.mjs';
+import { UsageLedger } from '../src/cli/usage.mjs';
 import { main } from '../src/cli/main.mjs';
 
 function dataRoot(t) {
@@ -79,9 +80,9 @@ test('reading a home that recorded nothing finds nothing, and a link is not read
 test('the rollup counts by type and day, and totals runs by routine and by project', () => {
   const rollup = eventRollup([
     event('app_opened', 2),
-    event('run_finished', 2, { id: 'a', routine: 'digest', status: 'completed', ms: 1000, usd: 0.5, tokens: 100, triage: 'useful' }),
-    event('run_finished', 3, { id: 'b', routine: 'digest', status: 'failed', ms: 3000, usd: 0.25, tokens: 50 }),
-    event('run_finished', 3, { id: 'c', routine: 'work.site.do', project: 'site', lane: 'do', status: 'completed', ms: 2000, usd: 1 }),
+    event('run_finished', 2, { id: 'a', routine: 'digest', status: 'completed', ms: 1000, costBasis: 'run', usd: 0.5, tokens: 100, triage: 'useful' }),
+    event('run_finished', 3, { id: 'b', routine: 'digest', status: 'failed', ms: 3000, costBasis: 'run', usd: 0.25, tokens: 50 }),
+    event('run_finished', 3, { id: 'c', routine: 'work.site.do', project: 'site', lane: 'do', status: 'completed', ms: 2000, costBasis: 'run', usd: 1 }),
     event('run_tokens', 3, { id: 'c', tokens: 900, cached: 40 }),
   ]);
 
@@ -159,6 +160,28 @@ test('hobkin telemetry prints the rollup of its days as JSON and changes nothing
   assert.equal(JSON.parse(today.text()).routines.digest.runs, 1);
 
   assert.deepEqual(readdirSync(root), before);
+});
+
+test('telemetry reports the run delta in the selected window, not earlier spend in its session', async t => {
+  const root = dataRoot(t);
+  const ledger = UsageLedger.open(root, new Date().toISOString());
+  const now = Date.now();
+  for (const [id, usd, age] of [['first', 10, 3], ['second', 12, 1], ['free', 12, 1]]) {
+    ledger.record({ id, status: 'completed', harness: 'pi', sessionId: 'continued', freshSession: id === 'first',
+      cost: { cumulative: true, sessionId: 'continued', kind: 'estimate', usd } });
+    recordEvent(root, 'run_finished', { id, usd, routine: 'daily' }, now - age * 86400000);
+  }
+  ledger.record({ id: 'stopped', status: 'interrupted', harness: 'pi', sessionId: 'continued',
+    cost: { cumulative: true, sessionId: 'continued', kind: 'estimate', usd: 12.5 } });
+  recordEvent(root, 'run_finished', { id: 'stopped', usd: 12.5, routine: 'daily' });
+  recordEvent(root, 'run_finished', { id: 'no-receipt', usd: 50, routine: 'daily' });
+  const files = readdirSync(folder(root)).map(name => join(folder(root), name));
+  const before = files.map(file => readFileSync(file, 'utf8'));
+  const output = printed();
+  await main(['telemetry', '--home', root, '--days', '2'], output);
+  const { daily } = JSON.parse(output.text()).routines;
+  assert.deepEqual([daily.runs, daily.usd, daily.runsWithoutCost, daily.runsWithPartialCost], [4, 2.5, 1, 1]);
+  assert.deepEqual(files.map(file => readFileSync(file, 'utf8')), before);
 });
 
 test('hobkin telemetry works on a home that recorded nothing, and creates nothing there', async t => {

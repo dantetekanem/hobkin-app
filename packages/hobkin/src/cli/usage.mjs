@@ -9,6 +9,19 @@ const keyFor = (harness, sessionId) => createHash('sha256').update(JSON.stringif
 const clone = value => JSON.parse(JSON.stringify(value));
 const totalCost = segments => Object.values(segments).reduce((sum, segment) => sum + segment.usd, 0);
 
+/** A finished run's own estimate, never the running total of a resumed session. */
+export function runEstimate(run) {
+  const { result, cost } = run;
+  if (result?.noModel === true) return 0;
+  const sessionId = result?.sessionId ?? run.sessionId;
+  const metric = result?.performance;
+  // A resumed wait has multiple dispatches. Its last dispatch alone is not the whole run.
+  if (!run.wait && sessionId && metric?.sessionId === sessionId && metric.runId === (run.harnessId ?? run.id)
+    && !metric.incomplete && metric.estimatedUsd?.state === 'complete' && validCost(metric.estimatedUsd.value)) return metric.estimatedUsd.value;
+  if (validCost(cost?.usd) && (!cost.cumulative || (result?.freshSession === true && sessionId && cost.sessionId === sessionId))) return cost.usd;
+  return undefined;
+}
+
 function hasLegacyNotRunReport(result) {
   return result?.status === 'incomplete'
     && result.outcome === 'not_run'
@@ -81,20 +94,31 @@ function addReceipt(data, receipt, executionCompleted = false) {
 
 /** Single-writer projection of persisted final receipts, never of streaming token events. */
 export class UsageLedger {
+  static read(root) {
+    const file = join(root, 'runtime', 'usage.json');
+    if (!existsSync(file)) return null;
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 16777216) throw Error('Usage ledger must be a bounded regular file.');
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    if (data.version !== 1 || !data.segments || !data.receipts) throw Error('Usage ledger schema or initialization epoch changed.');
+    return Object.assign(new UsageLedger(), { file, data });
+  }
+
   static open(root, initializedAt) {
     if (!Number.isFinite(Date.parse(initializedAt))) throw Error('Invalid accounting epoch.');
-    const file = join(root, 'runtime', 'usage.json');
-    let data = { version: 1, initializedAt, segments: {}, receipts: {}, pending: 0 };
-    if (existsSync(file)) {
-      const stat = lstatSync(file);
-      if (!stat.isFile() || stat.size > 16777216) throw Error('Usage ledger must be a bounded regular file.');
-      data = JSON.parse(readFileSync(file, 'utf8'));
-      if (data.version !== 1 || !data.segments || !data.receipts || data.initializedAt !== initializedAt) throw Error('Usage ledger schema or initialization epoch changed.');
-    }
-    const ledger = new UsageLedger();
-    ledger.file = file;
-    ledger.data = data;
-    return ledger;
+    const saved = UsageLedger.read(root);
+    if (saved && saved.data.initializedAt !== initializedAt) throw Error('Usage ledger schema or initialization epoch changed.');
+    return saved ?? Object.assign(new UsageLedger(), { file: join(root, 'runtime', 'usage.json'),
+      data: { version: 1, initializedAt, segments: {}, receipts: {}, pending: 0 } });
+  }
+
+  runCost(id) {
+    const receipt = this.data.receipts[keyFor('receipt', id)];
+    if (!validCost(receipt?.delta)) return null;
+    if (receipt.reason === null) return { usd: receipt.delta, partial: false };
+    // Interrupted runs can still have a valid measured delta up to their last observation.
+    if (receipt.reason === 'incomplete_coverage') return { usd: receipt.delta, partial: true };
+    return null;
   }
 
   commit(update) {

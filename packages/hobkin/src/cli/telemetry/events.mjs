@@ -70,7 +70,7 @@ const FACTS = {
     ...runFacts(event, id),
     status: mapped(RUN_STATUS, event.status),
     ms: ms(event.ms),
-    usd: usd(event.usd),
+    usd: event.costBasis === 'run' ? usd(event.usd) : undefined,
     tokens: whole(event.tokens, MAX_TOKENS),
     limited: flag(event.limited),
     triage: mapped(TRIAGE, event.triage, 'unknown'),
