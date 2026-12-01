@@ -88,6 +88,7 @@ export interface RunSummary {
   state: string
   kind?: 'main' | 'background' | 'repair'
   scheduleId?: string
+  harness?: string
   model?: string
   effort?: string
   /**

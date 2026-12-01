@@ -11,7 +11,7 @@ import { runCommand } from '@/lib/host/client.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { formatBytes } from './backup.ts'
 import {
-  backupSummary, countOf, daysSince, routineCount, engineOf, formatCount, formatDate, formatDuration, formatPercent, formatUsd, refreshRate, tokenTotals,
+  backupSummary, countOf, daysSince, routineCount, engineOf, formatCount, formatDate, formatDuration, formatPercent, formatUsd, refreshRate, tokenTotals, tokenTotalsByModel,
 } from './nerd-stats-data.ts'
 import { useNerdStats } from './nerd-stats-store.ts'
 import { useSettings } from './store.ts'
@@ -144,6 +144,7 @@ function StatsContent() {
   const tokens = tokenTotals(snapshot.telemetry)
   const saved = backups ? backupSummary(backups.backups) : null
   const runs = snapshot.runs ?? []
+  const modelUsage = tokenTotalsByModel(snapshot.telemetry, runs)
   const connection = (navigator as Navigator & { connection?: { effectiveType?: string; downlink?: number } }).connection
   const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
 
@@ -182,6 +183,14 @@ function StatsContent() {
         ['Runs', maybe(tokens, (t) => String(t.runs))],
         ['Responses', maybe(tokens, (t) => formatCount(t.responses))],
       ],
+    },
+    {
+      title: 'Recent usage by recorded model and harness',
+      rows: modelUsage.length ? modelUsage.map(({ model, harness, totals }) => [
+        `${model ?? 'Unknown model'} · ${harness ?? 'unknown harness'}`,
+        `${formatCount(totals.total)} tokens · ${formatUsd(totals.costUsd)} estimated`,
+        `${totals.runs} runs · observed parent usage only, not an invoice`,
+      ]) : [['Usage', DASH, 'no recent run telemetry']],
     },
     {
       title: 'Backups',
