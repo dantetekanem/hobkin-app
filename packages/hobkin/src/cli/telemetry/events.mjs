@@ -71,7 +71,7 @@ const FACTS = {
     status: mapped(RUN_STATUS, event.status),
     ms: ms(event.ms),
     usd: event.costBasis === 'run' ? usd(event.usd) : undefined,
-    tokens: whole(event.tokens, MAX_TOKENS),
+    tokens: event.tokenBasis === 'run' ? whole(event.tokens, MAX_TOKENS) : undefined,
     limited: flag(event.limited),
     triage: mapped(TRIAGE, event.triage, 'unknown'),
     next: flag(event.next),

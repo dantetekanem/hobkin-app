@@ -298,9 +298,10 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     const { landedRecords, scoreboard } = await import('./work/scoreboard.mjs');
     const dataRoot = resolveDataRoot(options.root);
     const since = Date.now() - days * DAY_MS;
-    const events = readEvents(dataRoot, { since });
+    const history = readEvents(dataRoot);
+    const events = history.filter(event => Date.parse(event.at) >= since);
     const landed = landedRecords(dataRoot).filter(({ at }) => Date.parse(at) >= since);
-    output.write(`${inRoutineWords(JSON.stringify({ ...eventRollup(events, UsageLedger.read(dataRoot)), scoreboard: scoreboard(events, landed) }, null, 2))}\n`);
+    output.write(`${inRoutineWords(JSON.stringify({ ...eventRollup(events, UsageLedger.read(dataRoot), history), scoreboard: scoreboard(events, landed) }, null, 2))}\n`);
     return 0;
   }
   if (options.command === 'history') {

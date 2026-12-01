@@ -118,10 +118,12 @@ test('Control+X is End on every agent page: once it asks, twice it ends a durabl
   assert.equal(pressEnd('asking'), 'end')
   assert.equal(pressEnd('busy'), null)
 
-  // Never while a dialog is open, from the message input, or on another screen.
+  // Dialogs and main-chat drafts keep their keys.
   assert.equal(resolveKey(press, context({ ...page, zone: 'other', inOverlay: true })), null, 'a dialog over the window')
   assert.equal(resolveKey(press, context({ ...page, zone: 'canvas', inOverlay: true })), null, 'a dialog or list in the page')
-  assert.equal(resolveKey(press, context({ ...page, zone: 'input' })), null, 'the main message input')
+  assert.deepEqual(resolveKey(press, context({ ...page, zone: 'input' })), { do: 'end-agent' }, 'an empty main input can still have focus when an agent opens')
+  assert.equal(resolveKey(press, context({ ...page, zone: 'input', messageEmpty: false })), null, 'keep the shortcut out of a main-chat draft')
+  assert.equal(resolveKey({ ...press, repeat: true }, context({ ...page, zone: 'canvas' })), null, 'holding the key is not a second press')
   for (const screen of ['home', 'work', 'mind', 'settings'] as const) {
     assert.equal(resolveKey(press, context({ screen, zone: 'canvas' })), null, screen)
   }

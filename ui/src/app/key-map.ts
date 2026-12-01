@@ -18,6 +18,7 @@ export interface KeyPress {
   ctrl?: boolean
   alt?: boolean
   shift?: boolean
+  repeat?: boolean
 }
 
 export interface KeyContext {
@@ -149,9 +150,9 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
     return context.inOverlay && context.zone !== 'canvas' ? null : { do: 'toggle-blocks' }
   }
   // Control+X presses End on an agent's page: once it asks, twice it ends a durable hobkin or force stops a run. From the
-  // page, its talk box or the agents list; never from the main message input or while a dialog has the keyboard.
+  // page, its talk box or the agents list, even if the empty main input still holds focus. A draft or a dialog keeps its key.
   if (press.ctrl && !press.meta && !press.alt && !press.shift && press.code === 'KeyX') {
-    if (context.screen !== 'agent' || context.inOverlay || context.zone === 'input') return null
+    if (context.screen !== 'agent' || press.repeat || context.inOverlay || (context.zone === 'input' && !context.messageEmpty)) return null
     return { do: 'end-agent' }
   }
   if (context.inOverlay) return null

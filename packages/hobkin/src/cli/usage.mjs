@@ -9,15 +9,32 @@ const keyFor = (harness, sessionId) => createHash('sha256').update(JSON.stringif
 const clone = value => JSON.parse(JSON.stringify(value));
 const totalCost = segments => Object.values(segments).reduce((sum, segment) => sum + segment.usd, 0);
 
+const validTokens = value => Number.isSafeInteger(value) && value >= 0;
+
+function dispatchMetric(run) {
+  const metric = run.result?.performance;
+  const sessionId = run.result?.sessionId ?? run.sessionId;
+  if (!run.wait && sessionId && metric?.sessionId === sessionId && metric.runId === (run.harnessId ?? run.id)
+    && !metric.incomplete) return metric;
+}
+
+/** Fresh input, cache writes and output. Cache reads are counted separately. */
+export function runTokenCount(run) {
+  const result = run.result;
+  if (result?.noModel === true) return 0;
+  const metric = dispatchMetric(run);
+  const fields = [metric?.input, metric?.cacheWrite, metric?.output];
+  if (fields.every(field => field?.state === 'complete' && validTokens(field.value))) return fields.reduce((sum, field) => sum + field.value, 0);
+  if (result?.freshSession === true && result.sessionId && validTokens(result.tokens)) return result.tokens;
+}
+
 /** A finished run's own estimate, never the running total of a resumed session. */
 export function runEstimate(run) {
   const { result, cost } = run;
   if (result?.noModel === true) return 0;
   const sessionId = result?.sessionId ?? run.sessionId;
-  const metric = result?.performance;
-  // A resumed wait has multiple dispatches. Its last dispatch alone is not the whole run.
-  if (!run.wait && sessionId && metric?.sessionId === sessionId && metric.runId === (run.harnessId ?? run.id)
-    && !metric.incomplete && metric.estimatedUsd?.state === 'complete' && validCost(metric.estimatedUsd.value)) return metric.estimatedUsd.value;
+  const metric = dispatchMetric(run);
+  if (metric?.estimatedUsd?.state === 'complete' && validCost(metric.estimatedUsd.value)) return metric.estimatedUsd.value;
   if (validCost(cost?.usd) && (!cost.cumulative || (result?.freshSession === true && sessionId && cost.sessionId === sessionId))) return cost.usd;
   return undefined;
 }
@@ -110,6 +127,25 @@ export class UsageLedger {
     if (saved && saved.data.initializedAt !== initializedAt) throw Error('Usage ledger schema or initialization epoch changed.');
     return saved ?? Object.assign(new UsageLedger(), { file: join(root, 'runtime', 'usage.json'),
       data: { version: 1, initializedAt, segments: {}, receipts: {}, pending: 0 } });
+  }
+
+  // A cumulative counter can be subtracted only when both observations belong
+  // to consecutive turns of the same session.
+  legacyTokens(run, finishes) {
+    if (!validTokens(run.tokens)) return undefined;
+    const receiptFor = id => {
+      const saved = this.data.receipts[keyFor('receipt', id)];
+      return saved && JSON.parse(saved.signature);
+    };
+    const receipt = receiptFor(run.id);
+    if (receipt?.harness !== 'pi' || !receipt.sessionId) return undefined;
+    if (receipt.freshSession === true) return run.tokens;
+    const turn = /^(hobkin:[^:]+:)(\d+)$/.exec(run.id);
+    if (!turn) return undefined;
+    const previous = finishes.get(turn[1] + (Number(turn[2]) - 1));
+    if (!previous || previous.tokenBasis || !validTokens(previous.tokens) || previous.tokens > run.tokens) return undefined;
+    const baseline = receiptFor(previous.id);
+    if (baseline?.harness === receipt.harness && baseline.sessionId === receipt.sessionId) return run.tokens - previous.tokens;
   }
 
   runCost(id) {

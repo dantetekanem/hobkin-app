@@ -80,8 +80,8 @@ test('reading a home that recorded nothing finds nothing, and a link is not read
 test('the rollup counts by type and day, and totals runs by routine and by project', () => {
   const rollup = eventRollup([
     event('app_opened', 2),
-    event('run_finished', 2, { id: 'a', routine: 'digest', status: 'completed', ms: 1000, costBasis: 'run', usd: 0.5, tokens: 100, triage: 'useful' }),
-    event('run_finished', 3, { id: 'b', routine: 'digest', status: 'failed', ms: 3000, costBasis: 'run', usd: 0.25, tokens: 50 }),
+    event('run_finished', 2, { id: 'a', routine: 'digest', status: 'completed', ms: 1000, costBasis: 'run', usd: 0.5, tokenBasis: 'run', tokens: 100, triage: 'useful' }),
+    event('run_finished', 3, { id: 'b', routine: 'digest', status: 'failed', ms: 3000, costBasis: 'run', usd: 0.25, tokenBasis: 'run', tokens: 50 }),
     event('run_finished', 3, { id: 'c', routine: 'work.site.do', project: 'site', lane: 'do', status: 'completed', ms: 2000, costBasis: 'run', usd: 1 }),
     event('run_tokens', 3, { id: 'c', tokens: 900, cached: 40 }),
   ]);
@@ -95,6 +95,23 @@ test('the rollup counts by type and day, and totals runs by routine and by proje
   assert.deepEqual(rollup.projects, {
     site: { runs: 1, statuses: { completed: 1 }, triage: {}, usd: 1, tokens: 900, meanMs: 2000 },
   });
+});
+
+test('legacy token totals use only the selected turn, even across the reporting boundary', async t => {
+  const root = dataRoot(t);
+  const ledger = UsageLedger.open(root, new Date().toISOString());
+  const routine = 'hobkin.12345678';
+  for (const [turn, tokens, age] of [[1, 100, 4], [2, 125, 1], [3, 125, 1]]) {
+    const id = 'hobkin:12345678:' + turn;
+    ledger.record({ id, harness: 'pi', sessionId: 'same', freshSession: turn === 1, status: 'completed',
+      cost: { kind: 'estimate', cumulative: true, sessionId: 'same', usd: turn } });
+    recordEvent(root, 'run_finished', { id, routine, tokens, costBasis: 'run' }, Date.now() - age * 86400000);
+  }
+  recordEvent(root, 'run_finished', { id: 'missing', routine, tokens: 3000 });
+  const output = printed();
+  await main(['telemetry', '--home', root, '--days', '2'], output);
+  const total = JSON.parse(output.text()).routines[routine];
+  assert.deepEqual([total.runs, total.tokens, total.runsWithoutTokens], [3, 25, 1]);
 });
 
 test('the rollup gives mean durations, and what reached the user beside what they did with it', () => {
@@ -125,7 +142,7 @@ test('the rollup gives mean durations, and what reached the user beside what the
 
 test('a session nothing could be counted from leaves a run the figure it came with', () => {
   const rollup = eventRollup([
-    event('run_finished', 2, { id: 'a', routine: 'work.site.look', project: 'site', lane: 'look', tokens: 700 }),
+    event('run_finished', 2, { id: 'a', routine: 'work.site.look', project: 'site', lane: 'look', tokenBasis: 'run', tokens: 700 }),
     event('run_tokens', 2, { id: 'a', tokens: 0, cached: 0 }),
   ]);
 

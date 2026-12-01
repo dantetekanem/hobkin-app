@@ -11,7 +11,7 @@ import { endTarget, type EndTarget } from './talk.ts'
 /**
  * Ending an agent from its page, after asking once (`034-durable-hobkins`, `019-keyboard`): End on the page and
  * Control+X go through this one state, so a key after a click, or a click after a key, confirms. A durable hobkin ends
- * and leaves the list; a run is force stopped and its page stays to read. Leaving the page takes the ask back.
+ * and leaves the list; a run leaves the page once the host confirms it stopped. Leaving the page takes the ask back.
  */
 interface EndState {
   /** The agent being asked about or ended, by the window's id for it. */
@@ -62,17 +62,19 @@ export function takeBackEnd(agentId: string, refocus: boolean): void {
 async function endAgent(agentId: string, target: EndTarget): Promise<void> {
   useEnding.setState({ agent: agentId, ending: 'busy', problem: null })
   // The host can remove the row before acknowledging End. Remember its neighbor while both are listed.
-  const next = target.kind === 'hobkin' ? besideAgent(listedAgents(hostStore.getState().snapshot).map(agent => agent.id), agentId, 1) : null
+  const next = besideAgent(listedAgents(hostStore.getState().snapshot).map(agent => agent.id), agentId, 1)
   try {
     if (target.kind === 'hobkin') await runCommand('hobkin.end', { id: target.id })
-    else await runExecution(target.control, 'force')
+    else {
+      const receipt = await runExecution(target.control, 'force')
+      if (receipt?.stop.status !== 'confirmed' || receipt.closure.status !== 'confirmed') throw Error('The host did not confirm that this run closed.')
+    }
   } catch (error) {
     // Still there: the ask stays, with the host's reason.
     if (useEnding.getState().agent === agentId) useEnding.setState({ ending: 'asking', problem: message(error) })
     return
   }
   if (useEnding.getState().agent === agentId) useEnding.setState({ agent: null, ending: 'no', problem: null })
-  if (target.kind === 'run') return
   const view = useView.getState()
   if (view.screen !== 'agent' || view.openAgent !== agentId) return
   const remaining = listedAgents(hostStore.getState().snapshot).filter(agent => agent.id !== agentId)
