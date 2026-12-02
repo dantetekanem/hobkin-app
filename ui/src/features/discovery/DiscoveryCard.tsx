@@ -1,5 +1,5 @@
-import { Compass, Moon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Compass, Moon, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { hostStore, isLive } from '@/lib/host/index.ts'
 import { useView } from '@/app/view-store.ts'
 import { useStill } from '@/app/still.ts'
@@ -30,8 +30,7 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
   const [session] = useState(() => openSession(home))
   const [card, show] = useState<Opportunity | null>(null)
   const [covered, cover] = useState(occupied)
-  // Canvas interaction blocks a new Tip, but leaves one already being read on its original timer.
-  const blocked = useView(s => (!card && s.canvasEngaged) || !!s.veil || s.spotlight)
+  const blocked = useView(s => s.canvasEngaged || !!s.veil || s.spotlight)
   const drafting = useChat(s => Boolean(s.draft.text || s.draft.attachments.length))
   const reply = useReportReply(s => s.report)
   const options = useOpportunities(home)
@@ -48,7 +47,6 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
       if (!home || host.home !== home || !isLive(host) || session.used.has(lesson)) return
       session.practice(lesson, subject)
       saveSession(home, session)
-      show(session.current)
     }
     const detach = useReportReply.subscribe(({ report }, prev) => {
       if (report && report !== prev.report && report.kind !== 'routine') practice(report.kind === 'item' ? 'discuss' : 'report-reply')
@@ -103,13 +101,18 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
     show(next)
   }, [session, home, available, options, visit])
 
-  useEffect(() => {
-    if (!card) return
-    const timer = setTimeout(() => { session.end(card); show(session.current) }, READ_MS)
-    return () => clearTimeout(timer)
+  const close = useCallback(() => {
+    if (card) session.end(card)
+    show(session.current)
   }, [card, session])
 
-  if (!available || !card) return null
+  useEffect(() => {
+    if (!card) return
+    const timer = setTimeout(close, READ_MS)
+    return () => clearTimeout(timer)
+  }, [card, close])
+
+  if (!card) return null
   const caption = card.dream ? 'Tip · From a dream' : 'Tip'
   const Icon = card.dream ? Moon : Compass
   return <aside key={card.lesson} data-arrives={still || stillCard.current === card ? undefined : true} aria-label={caption} className="composer-tip col-span-2 row-start-1 mb-1">
@@ -119,7 +122,10 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
         <rect className="tip-trail" width="100%" height="100%" rx="7" pathLength="1" /><rect className="tip-wake" width="100%" height="100%" rx="7" pathLength="1" /><rect className="tip-spark" width="100%" height="100%" rx="7" pathLength="1" />
       </svg>
       <span aria-hidden="true" className="tip-ember" style={{ animationDuration: `${READ_MS}ms` }}><i /><i /><i /></span>
-      <p className="min-w-0 break-words">{lessons[card.lesson].text}</p>
+      <p className="min-w-0 break-words pr-7">{lessons[card.lesson].text}</p>
+      <button type="button" aria-label="Close tip" onClick={close} className="absolute right-2 top-2 grid size-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
+        <X size={15} aria-hidden="true" />
+      </button>
     </div>
   </aside>
 }

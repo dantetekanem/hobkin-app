@@ -13,16 +13,16 @@ import { openLink } from '@/lib/open-link.ts'
 /** The small pieces the Work screen's sections share. */
 
 const GRADE_TONE: Record<Grade, string> = {
-  P0: 'bg-bad/15 text-bad-fg',
-  P1: 'bg-warn/15 text-warn-fg',
-  P2: 'bg-surface-2 text-muted-foreground',
-  P3: 'bg-surface-2 text-muted-foreground',
+  P0: '[--grade-color:var(--hb-bad)] text-bad-fg',
+  P1: '[--grade-color:var(--hb-warn)] text-warn-fg',
+  P2: '[--grade-color:var(--hb-code)] text-code-fg',
+  P3: '[--grade-color:var(--hb-ok)] text-ok-fg',
 }
 
 /** How much a piece of work matters, as hobkin grades it: P0 is the most urgent. */
 export function GradeChip({ grade }: { grade: Grade | null }) {
   if (!grade) return null
-  return <span className={cn('inline-flex h-5 shrink-0 items-center rounded-full px-1.5 font-heading text-[11px] font-semibold tabular-nums', GRADE_TONE[grade])}>{grade}</span>
+  return <span className={cn('inline-flex h-5 shrink-0 items-center rounded-full bg-[color-mix(in_srgb,var(--grade-color)_12%,var(--hb-surface))] px-1.5 font-heading text-[11px] font-semibold tabular-nums', GRADE_TONE[grade])}>{grade}</span>
 }
 
 const LINK_CHIP =
@@ -141,9 +141,9 @@ export function ReviewProgress({ percent, label }: { percent: number | null; lab
 }
 
 /** A section's heading, with how many it holds and anything that belongs beside it. */
-export function SectionHeading({ label, count, children }: { label: string; count?: ReactNode; children?: ReactNode }) {
+export function SectionHeading({ label, count, children, className }: { label: string; count?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-1">
+    <div className={cn('flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-1', className)}>
       <h2 className="eyebrow flex items-baseline gap-2">
         {label}
         {count !== undefined ? <span className="tabular-nums">{count}</span> : null}

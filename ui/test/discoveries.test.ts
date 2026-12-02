@@ -70,6 +70,7 @@ test('busy observations and losers are spent; expiry and stale callbacks cannot 
   assert.equal(s.observe([{ ...b, key: 'during' }, { ...b, key: 'other' }], true), null)
   const later = s.observe([{ ...b, key: 'later' }], true)!
   s.end(shown); assert.equal(s.current, later)
-  s.practice(later.lesson); assert.equal(s.current, null)
+  s.practice(later.lesson); assert.equal(s.current, later)
+  s.end(later)
   assert.equal(s.observe([{ ...later, key: 'independent' }, { ...shown, key: 'again' }], true), null)
 })

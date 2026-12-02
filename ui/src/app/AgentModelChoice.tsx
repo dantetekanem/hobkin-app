@@ -13,7 +13,7 @@ import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, choi
 import { useAgent, type RunningAgent } from './running-agents.ts'
 
 /** The pill's one width, whatever tier or model it names, so nothing in the row moves when either changes. */
-const PILL = 'w-[84px] shrink-0 truncate rounded-full border border-border-strong/50 px-1.5 text-center text-[11px] leading-[18px] font-medium text-muted-foreground'
+const PILL = 'focus-visible:-outline-offset-2 w-[84px] shrink-0 truncate rounded-full border border-border-strong/50 px-1.5 text-center text-[11px] leading-[18px] font-medium text-muted-foreground'
 
 const runIn = (state: HostState, runId: string | null) => (runId === null ? undefined : state.snapshot.runs?.find((run) => run.id === runId))
 

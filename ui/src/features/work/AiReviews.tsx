@@ -30,8 +30,9 @@ import { useStory } from './story-store.ts'
 import { placeOf as placeWords } from './stacks.ts'
 import { usePullRequests } from '@/integration/use-pulls.ts'
 import { useWorkView } from './store.ts'
-import { DeployWhy, GradeChip, ReviewBadge, ReviewProgress, SectionHeading, Segmented } from './parts.tsx'
+import { DeployWhy, GradeChip, ReviewBadge, ReviewProgress, SectionHeading } from './parts.tsx'
 import { QUESTIONS } from '@/features/review/panel/needs.ts'
+import { OrderControl } from './OrderControl.tsx'
 import { useReviewOrder } from './review-order.ts'
 import { ReviewRowMenu, type ReviewRowMenuItem } from './ReviewRowMenu.tsx'
 import { ACTION_LABEL, createReviewAgain, createRowActions, rowActions, type RowAction, type RowCommands } from './review-row-actions.ts'
@@ -63,14 +64,17 @@ export function AiReviews({ live, reviews, priorityOf }: {
   const projectOf = useMemo(() => projectLookup(work?.projects ?? []), [work?.projects])
   const rows = useMemo(() => oneRowPerLayer(rowsOf(reviews.list, priorityOf), placeOf), [reviews.list, priorityOf, placeOf])
   const words = useMemo(() => repoWordsOf(reviews.list), [reviews.list])
-  const waiting = useMemo(() => waitingRows(rows), [rows])
-  useTipOccasion('review-pass', live && offersStory(waiting) && JSON.stringify(waiting.map(row => row.item.id).sort()))
   const stackOf = useMemo(() => stackLookupOf(placeOf), [placeOf])
   const placed = usePlacedRows(rows, order, stackOf, work !== null)
   const projects = useMemo(() => projectEntries(entriesOf(placed, placeOf), projectOf), [placed, placeOf, projectOf])
 
+  const chooseOrder = useReviewOrder((state) => state.choose)
+  const waiting = useMemo(() => waitingRows(rows), [rows])
+  useTipOccasion('review-pass', live && offersStory(waiting) && JSON.stringify(waiting.map(row => row.item.id).sort()))
+
   return (
     <div className="flex flex-col gap-8">
+      {rows.length > 0 ? <OrderControl label="Order" value={order} options={REVIEW_ORDERS} onChoose={chooseOrder} /> : null}
       {reviews.error ? (
         <p role="alert" className="px-1 text-[14px] leading-snug text-bad-fg">
           The reviews could not be read: {reviews.error}
@@ -83,7 +87,6 @@ export function AiReviews({ live, reviews, priorityOf }: {
       ) : null}
       {live && offersStory(waiting) ? <StoryOffer count={waiting.length} onStart={() => startStory(sortStory(waiting, stackOf))} /> : null}
       {reviews.list && rows.length === 0 ? <NoReviews /> : null}
-      {rows.length > 0 ? <OrderSwitch count={rows.length} /> : null}
       {projects.map(({ project, entries, count }) => (
         <Project key={project} project={project} words={words.get(project)} entries={entries} count={count} live={live} onAgain={reviews.refresh} />
       ))}
@@ -114,30 +117,13 @@ function startStory(queue: readonly ReviewRow[]) {
 /** The offer to go through the reviews waiting on the user one by one: one quiet line at the top of the list. */
 export function StoryOffer({ count, onStart }: { count: number; onStart: () => void }) {
   return (
-    <div className="-mb-4 flex min-h-9 items-center gap-3 px-1">
+    <div className="-mb-4 flex min-h-9 items-center gap-3">
       <p className="min-w-0 flex-1 text-[14px] leading-snug text-muted-foreground tabular-nums">
         {count} changes wait for you. Go through them one by one, easiest first?
       </p>
       <Button variant="outline" size="sm" data-stop="" data-tip-use="review-pass" onClick={onStart} className="shrink-0">
         Start
       </Button>
-    </div>
-  )
-}
-
-/** The order of the rows, picked by the user and kept on this machine. It is in the same place whatever the list holds. */
-function OrderSwitch({ count }: { count: number }) {
-  const order = useReviewOrder((state) => state.order)
-  const choose = useReviewOrder((state) => state.choose)
-  return (
-    <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      <h2 className="eyebrow flex items-baseline gap-2">
-        Reviews <span className="tabular-nums">{count}</span>
-      </h2>
-      <div className="ml-auto flex items-center gap-2">
-        <span className="eyebrow">Order</span>
-        <Segmented label="Order of the reviews" name="review-order" value={order} options={REVIEW_ORDERS} onChoose={choose} />
-      </div>
     </div>
   )
 }
@@ -176,7 +162,7 @@ function NoReviews() {
 function Project({ project, words, entries, count, live, onAgain }: { project: string; words: string | undefined; entries: ListEntry[]; count: number; live: boolean; onAgain: () => void }) {
   return (
     <section aria-label={project} className="flex flex-col gap-3">
-      <SectionHeading label={project} count={count}>
+      <SectionHeading className="pl-0" label={project} count={count}>
         {words ? <span className="min-w-0 text-[13px] leading-snug text-muted-foreground tabular-nums">{words}</span> : null}
       </SectionHeading>
       <ul className="flex flex-col gap-2">

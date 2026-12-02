@@ -1,10 +1,13 @@
 import { useCallback } from 'react'
 import { useView } from '@/app/view-store.ts'
-import type { NumbersOpen } from '@/features/numbers/board-model.ts'
+import { NUMBERS_PERIODS, type NumbersOpen } from '@/features/numbers/board-model.ts'
 import { NumbersBoard } from '@/features/numbers/NumbersBoard.tsx'
 import { useWorkMetrics } from '@/features/numbers/use-work-metrics.ts'
+import { OrderControl } from './OrderControl.tsx'
 import { chartOpens } from './numbers-open.ts'
 import { useWorkTab } from './tab.ts'
+
+const periods = NUMBERS_PERIODS.map((value) => ({ value, label: `${value} days` }))
 
 /**
  * Work's third tab, Numbers (053, "Work"): the charts and the table of projects for 7, 30 or 90 days, its period kept
@@ -27,5 +30,6 @@ export function NumbersTab() {
     else useWorkTab.getState().openList(target.list)
   }, [])
 
-  return <NumbersBoard metrics={metrics} state={state} period={period} onPeriod={setPeriod} onOpen={onOpen} at={at} />
+  const controls = <OrderControl label="Period" value={period} options={periods} onChoose={setPeriod} />
+  return <NumbersBoard metrics={metrics} state={state} period={period} controls={controls} onOpen={onOpen} at={at} />
 }

@@ -234,12 +234,12 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   }
 
   return (
-    <div className="shrink-0 px-4 pb-2">
+    <div className="shrink-0 pb-2">
       {/* Two columns on four rows. A tip runs across both. Under it, beside hobkin's face and from the top: what waits
           for the turn, the line that says what hobkin is doing, and the input. That line is always just above the
           input, and its row is always there, so the input never moves for it. The face stands in the input's row and
           is taller than it: its head rises beside that line without making any row taller (`face-place.ts`). */}
-      <div className="mx-auto grid max-w-[640px] grid-cols-[auto_minmax(0,1fr)]">
+      <div className="conversation-rail grid grid-cols-[auto_minmax(0,1fr)]">
         <StatusLine reason={ready ? null : availability.reason} problem={problem} said={said} turnRunning={turnRunning} typing={text.length > 0 || attachments.length > 0} stopArmed={stopArmed} stopping={stopping} />
         <QueuedRows rows={queued} className="col-start-2 row-start-2 pr-[7px] pl-4" />
         <div className="contents">

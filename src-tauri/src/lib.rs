@@ -23,6 +23,17 @@ mod login_path;
 mod notices;
 mod updates;
 
+// Only an open agent page registers a receiver. The native monitor can then route a real
+// Control+X past a focused child webview without trusting keyboard messages from its page.
+static AGENT_END_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
+
+#[tauri::command]
+fn agent_end_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
+    browser::from_main(&webview)?;
+    *AGENT_END_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    Ok(())
+}
+
 /// The port a host started with `--dev` listens on. The development UI asks it for the host's address.
 const DEV_PORT: u16 = 5188;
 
@@ -325,6 +336,7 @@ pub fn run() {
         // The window's own commands: what this shell offers, what is behind the page (052), notifications, the canvas's
         // browser (036-canvas-browser), where the host is, and updates. Each answers the main window's webview only.
         .invoke_handler(tauri::generate_handler![
+            agent_end_key,
             browser::shell_features,
             backdrop::window_backdrop,
             browser::browser_open,
@@ -345,6 +357,7 @@ pub fn run() {
         // A window that loads its page again no longer drives the browser it opened, so that browser goes.
         .on_page_load(|webview, payload| {
             if webview.label() == browser::MAIN && payload.event() == PageLoadEvent::Started {
+                *AGENT_END_KEY.lock().unwrap() = None;
                 let app = webview.app_handle().clone();
                 tauri::async_runtime::spawn(async move { browser::close(&app) });
             }

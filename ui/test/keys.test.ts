@@ -109,20 +109,16 @@ test("control o opens or closes every block of the steps on an agent's screen an
 test('Control+X is End on every agent page: once it asks, twice it ends a durable hobkin or force stops a run', () => {
   const press = { key: 'x', code: 'KeyX', ctrl: true }
   const page = { screen: 'agent' } as const
-  // From its page, its talk box or the agents list.
-  for (const zone of ['canvas', 'agents', 'other'] as const) {
-    assert.deepEqual(resolveKey(press, context({ ...page, zone, typing: zone === 'canvas' })), { do: 'end-agent' }, zone)
+  for (const zone of ['input', 'canvas', 'agents', 'veil', 'other'] as const) {
+    for (const inOverlay of [false, true]) {
+      assert.deepEqual(resolveKey(press, context({ ...page, zone, inOverlay, messageEmpty: false })), { do: 'end-agent' }, zone)
+    }
   }
   // One press and the same state as a click on End: the first asks, a second while it asks ends it, and none while it ends.
   assert.equal(pressEnd('no'), 'ask')
   assert.equal(pressEnd('asking'), 'end')
   assert.equal(pressEnd('busy'), null)
 
-  // Dialogs and main-chat drafts keep their keys.
-  assert.equal(resolveKey(press, context({ ...page, zone: 'other', inOverlay: true })), null, 'a dialog over the window')
-  assert.equal(resolveKey(press, context({ ...page, zone: 'canvas', inOverlay: true })), null, 'a dialog or list in the page')
-  assert.deepEqual(resolveKey(press, context({ ...page, zone: 'input' })), { do: 'end-agent' }, 'an empty main input can still have focus when an agent opens')
-  assert.equal(resolveKey(press, context({ ...page, zone: 'input', messageEmpty: false })), null, 'keep the shortcut out of a main-chat draft')
   assert.equal(resolveKey({ ...press, repeat: true }, context({ ...page, zone: 'canvas' })), null, 'holding the key is not a second press')
   for (const screen of ['home', 'work', 'mind', 'settings'] as const) {
     assert.equal(resolveKey(press, context({ screen, zone: 'canvas' })), null, screen)

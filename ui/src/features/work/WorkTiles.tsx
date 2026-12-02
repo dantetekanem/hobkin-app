@@ -43,5 +43,9 @@ export const WorkTiles = memo(function WorkTiles({
     const tally = hasReviews ? { running, ready, failed } : null
     return tilesOf(tilesInputOf(now, tally, metrics, clock), state, needsYou)
   }, [waiting, needsYou, oldestAt, tokensToday, dailyTokens, hasReviews, running, ready, failed, metrics, state, clock])
-  return <TileRow tiles={tiles} loading={state === 'loading' && !metrics} onOpen={openTile} />
+  return (
+    <div className="[&_[data-stop]]:bg-transparent [&_[data-stop]]:pl-0">
+      <TileRow tiles={tiles} loading={state === 'loading' && !metrics} onOpen={openTile} />
+    </div>
+  )
 })

@@ -7,7 +7,7 @@ import { useHost, type WorkState } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { ChangeRow } from './ChangeRow.tsx'
 import { entriesOf, lowestOf, projectsOf, sortEntries, tallyOf, tallyWords, type ProjectRows } from './change-list.ts'
-import { OrderControl } from './OrderControl.tsx'
+import { FinishedOrder } from './OrderControl.tsx'
 import { useOrderChoice } from './order-choice.ts'
 import { StackGroup, type DrawCard } from './StackGroup.tsx'
 import { placeOf } from './stacks.ts'
@@ -18,7 +18,7 @@ import { useWorkUi, type Said } from './store.ts'
  * Finished changes as one list (_specs/066-work-one-list). Every change is a short row (`ChangeRow`, spec 061) with
  * the general rate and the five grades in front, its title with its priority and small tags, one sentence, and the one
  * action that fits it. The projects are quiet headings over their rows, a visual aid only, and the chips above the
- * page filter them. An order control and a tally line sit under the heading. hobkin's groups are not shown: the host
+ * page filter them. The order control sits beside the section heading and the tally sits under the heading. hobkin's groups are not shown: the host
  * still sends them, and they are flattened here. A row opens in place to everything a card held.
  *
  * What the user said merge to leaves at once (the user, 2026-11-24: "when i do a merge it should IMMEDIATELLY remove the
@@ -39,7 +39,6 @@ export function FinishedSection({ work, only, ...shared }: { work: Pick<WorkStat
   const [leaving, setLeaving] = useState<Leaving>('answered')
   const said = useWorkUi((state) => state.said['finished'])
   const order = useOrderChoice((state) => state.order)
-  const chooseOrder = useOrderChoice((state) => state.choose)
   const { finished } = work
   // The user's lowest rate, which a row's Merge needs. A number, so the section draws again only when it changes.
   const lowest = useHost((state) => lowestOf(state.work?.yolo))
@@ -50,12 +49,10 @@ export function FinishedSection({ work, only, ...shared }: { work: Pick<WorkStat
 
   return (
     <section aria-label="Finished changes" className="flex flex-col gap-3">
-      <SectionHeading label="Finished changes" count={tally.changes}>
-        <div className="ml-auto min-w-0">
-          <OrderControl value={order} onChoose={chooseOrder} />
-        </div>
+      <SectionHeading className="pl-0" label="Finished changes" count={tally.changes}>
+        <div className="ml-auto min-w-0"><FinishedOrder /></div>
       </SectionHeading>
-      <p className="min-h-5 px-1 text-[13px] leading-5 text-muted-foreground tabular-nums">
+      <p className="min-h-5 text-[13px] leading-5 text-muted-foreground tabular-nums">
         {tally.changes === 0 && only ? `Nothing finished for ${only} waits for you.` : tallyWords(tally, lowest)}
       </p>
       <AnimatePresence>{said ? <Told key={said.text} said={said} /> : null}</AnimatePresence>
@@ -105,7 +102,7 @@ function Told({ said }: { said: Said }) {
 function Project({ project, lowest, leaving, onLeaving, live, variants, turn, onRowsLeft }: { project: ProjectRows; lowest: number; leaving: Leaving; onLeaving: (leaving: Leaving) => void } & Shared) {
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="flex items-baseline gap-2 px-1 pt-1 text-[12.5px] leading-5 font-medium text-muted-foreground">
+      <h3 className="flex items-baseline gap-2 pt-1 text-[12.5px] leading-5 font-medium text-muted-foreground">
         {project.name}
         <span className="font-normal tabular-nums opacity-70">{project.count}</span>
       </h3>

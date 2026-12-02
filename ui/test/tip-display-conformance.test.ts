@@ -15,10 +15,11 @@ test('routine completion and unrecognized dream nominations cannot introduce a l
   assert.deepEqual(observeTips({ ...knownDrawing, reports: [routine, unknownDream] }), observeTips(knownDrawing))
 })
 
-test('a quiet observation is spent when its prerequisite disappears', () => {
+test('a visible tip outlasts its prerequisite without replaying after dismissal', () => {
   const session = new TipSession([], [])
-  assert.ok(session.observe([drawing], true))
-  assert.equal(session.observe([], true), null)
+  assert.equal(session.observe([drawing], true), drawing)
+  assert.equal(session.observe([], true), drawing)
+  session.end(drawing)
   assert.equal(session.observe([drawing], true), null)
 })
 

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { cn } from '@/lib/utils.ts'
-import { QueueRowCard } from './Queue.tsx'
+import { QueueColumns, QueuedCount, QueueRowCard } from './Queue.tsx'
 import { sheetRows } from './queue-sheet.ts'
 import { useWorkUi } from './store.ts'
 import { useWholeQueue } from './use-whole-queue.ts'
@@ -75,7 +75,8 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
         <div className="min-w-0 flex-1">
           <Dialog.Title className="font-heading text-[22px] leading-tight font-semibold tracking-[-0.02em]">Queue</Dialog.Title>
           <Dialog.Description className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 text-[13.5px] leading-relaxed text-muted-foreground">
-            {`${urgent ? `${urgent} P0 · ` : ''}${waiting} queued`}
+            <QueuedCount count={waiting} total={work.queued} />
+            {urgent ? <span className="text-xs font-medium text-bad-fg">{urgent} P0</span> : null}
             {only && !everything ? ` · ${only.name} only` : ''}
             {only && !everything ? (
               <Button variant="ghost" size="xs" onClick={() => setEverything(true)} className="text-muted-foreground">
@@ -89,26 +90,30 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
         </Dialog.Close>
       </header>
 
-      <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-4 pb-2">
+      <div className="@container scroll-quiet min-h-0 flex-1 overflow-y-auto px-7 pb-2">
         {rows.length || paused.length ? (
-          <ul className="flex flex-col">
-            {rows.map((row) => (
-              <SheetRow key={row.key} row={row} live={live} />
-            ))}
-            {paused.length ? (
-              <li className="px-3 pt-5 pb-1 text-[12.5px] text-muted-foreground">{pausedProjects === 1 ? 'These wait on a paused project.' : 'These wait on paused projects.'}</li>
-            ) : null}
-            {paused.map((row) => (
-              <SheetRow key={row.key} row={row} live={live} />
-            ))}
-          </ul>
+          <>
+            <QueueColumns />
+            <ul className="flex flex-col divide-y divide-border">
+              {rows.map((row) => (
+                <SheetRow key={row.key} row={row} live={live} />
+              ))}
+              {paused.length ? (
+                <li className="eyebrow pt-5 pb-1">{pausedProjects === 1 ? 'Paused project' : 'Paused projects'}</li>
+              ) : null}
+              {paused.map((row) => (
+                <SheetRow key={row.key} row={row} live={live} />
+              ))}
+            </ul>
+          </>
         ) : (
-          <p className="px-3 text-[13.5px] text-muted-foreground">{only && !everything ? `Nothing is queued for ${only.name}.` : 'Nothing is queued.'}</p>
+          <p className="text-[13.5px] text-muted-foreground">{only && !everything ? `Nothing is queued for ${only.name}.` : 'Nothing is queued.'}</p>
         )}
       </div>
 
       {/* What hobkin said of the last Start now, where it stays whether the row left or not. The line keeps its height. */}
-      <footer className="mx-4 flex min-h-12 shrink-0 items-center gap-3 border-t border-border px-3">
+      <footer className="mx-7 flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 border-t border-border">
+        <span className="text-xs text-muted-foreground">{rows.length + paused.length} items listed{paused.length > 0 ? ` · ${paused.length} on paused projects` : ''}</span>
         <p role={told?.tone === 'refused' ? 'alert' : 'status'} className={cn('min-w-0 flex-1 truncate text-[12.5px] leading-snug', told ? (told.tone === 'refused' ? 'text-bad-fg' : '') : 'text-muted-foreground')} title={told?.text}>
           {told ? told.text : 'Enter on a row runs it next.'}
         </p>

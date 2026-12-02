@@ -311,6 +311,12 @@
 }
 
 @layer utilities {
+  /* The composer border and the last badge below it share both the sidebar gutter and width cap. */
+  .conversation-rail {
+    width: min(calc(100% - 2rem), 640px);
+    margin-inline: auto;
+  }
+
   /* Text that reads as a label: Space Grotesk, a touch tighter. */
   .font-label {
     font-family: var(--font-heading);

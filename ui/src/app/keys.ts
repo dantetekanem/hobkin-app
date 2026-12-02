@@ -1,4 +1,6 @@
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
+import { inMacWindow } from '@/lib/native.ts'
 import { useBlocks } from '@/features/agent-activity/blocks.ts'
 import { boardAt, canvasShowingNow, closeCanvasFromKeys, mainCanvasInMenu, saveCanvas } from '@/features/canvas-panel/controls.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
@@ -252,6 +254,21 @@ function onEscape(event: KeyboardEvent) {
 
 /** The app starts with the keyboard in the message input. The listeners are the page's own, below. */
 export function useFrameKeys(): void {
+  const agent = useView(state => state.screen === 'agent' ? state.openAgent : null)
+  useEffect(() => {
+    if (!agent || !inMacWindow()) return
+    const receiver = new Channel<void>()
+    receiver.onmessage = () => {
+      const view = useView.getState()
+      if (view.screen === 'agent' && view.openAgent === agent) pressEndOf(agent)
+    }
+    // Older shells use the DOM listener. A shell that handles the key consumes it before WebKit.
+    void invoke('agent_end_key', { receiver }).catch(() => {})
+    return () => {
+      receiver.onmessage = () => {}
+      void invoke('agent_end_key', { receiver: null }).catch(() => {})
+    }
+  }, [agent])
   useEffect(() => {
     // A reload restores an agent too; startup focus must not look like a request to leave it.
     if (useView.getState().screen === 'agent') requestCanvasFocus()

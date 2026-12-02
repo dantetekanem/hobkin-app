@@ -3,6 +3,7 @@ import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
+import { useWorkUi } from '@/features/work/store.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useActionCount } from '@/features/actions/store.ts'
@@ -98,6 +99,10 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const screen = useView((view) => view.screen)
   const openMenuScreen = useView((view) => view.openMenuScreen)
   const outOfMenu = useSettings((settings) => settings.screensOutOfMenu)
+  const live = useHasHost()
+  const hostedWorkOn = useHost((state) => state.work?.enabled === true)
+  const sampleWorkOn = useWorkUi((state) => state.sample.enabled)
+  const workOn = live ? hostedWorkOn : sampleWorkOn
   useHost(state => state.reviewedScreens)
   const main = screens().filter((tab) => inMenu(tab.id, outOfMenu))
   // The badge matches the Action Items screen exactly: the same filtered rows it lists, so it never reads "2" over an
@@ -146,7 +151,7 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
                   }
                 >
                   {active ? <Marker /> : null}
-                  <tab.icon className="relative size-3.5" aria-hidden="true" />
+                  <tab.icon className={cn('relative size-3.5', tab.id === 'work' && workOn && 'text-sun-fg')} aria-hidden="true" />
                   {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
                   {badge ? (
                     <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">

@@ -300,12 +300,18 @@ export function WorkScreen() {
   return (
     <div ref={root} onKeyDownCapture={onKeyDownCapture} onFocus={onFocus} onBlur={onBlur} className="relative h-full overflow-hidden">
       <div ref={main} inert={covered} className={`${SCREEN_SCROLLER} pb-20`}>
-      <div className={`flex flex-col gap-10 ${SCREEN_COLUMN}`}>
+      <div className={SCREEN_COLUMN}>
+      <div className="ml-3.5 flex flex-col gap-10 [--work-rail:calc(var(--spacing)*3.5)]">
         <Hero>
           <Header work={work} live={live} working={agents.length} tiles={tiles} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={canOpenWorld ? openWorld : undefined} />
         </Hero>
-        <div className="flex flex-col gap-6">
-          <WorkTabs tab={tab} waits={waits} onChoose={chooseTab} />
+        <div className="flex flex-col">
+          <div className="min-w-0">
+            <WorkTabs tab={tab} waits={waits} onChoose={chooseTab} />
+            {tab === 'work' && view ? (
+              <ProjectChips chips={view.chips} value={only} onChoose={chooseProject} />
+            ) : null}
+          </div>
           {tab === 'reviews' ? (
             <WorkPage key="reviews" resumed={resumeTab} way={way} role="tabpanel" id="work-panel-reviews" aria-labelledby="work-tab-reviews">
               <Reviews live={live} reviews={reviews} priorityOf={reviewPriority} />
@@ -315,10 +321,8 @@ export function WorkScreen() {
               <Numbers />
             </WorkPage>
           ) : (
-            <WorkPage key="work" resumed={resumeTab} way={way} role="tabpanel" id="work-panel-work" aria-labelledby="work-tab-work" className="flex flex-col gap-10">
+            <WorkPage key="work" resumed={resumeTab} way={way} role="tabpanel" id="work-panel-work" aria-labelledby="work-tab-work" className="flex flex-col gap-10 pt-4">
               <Rise>
-                <div className="flex flex-col gap-4">
-                {view ? <ProjectChips chips={view.chips} value={only} onChoose={chooseProject} /> : null}
                 <AtWork
                   only={view?.name}
                   agents={filtered?.agents ?? agents}
@@ -328,12 +332,11 @@ export function WorkScreen() {
                   allowed={work ? work.agentsAllowed : null}
                   most={work?.maxAgents ?? 0}
                 />
-                </div>
               </Rise>
               {parts ? (
                 <WhenWorkComes resumed={resumeRows}>
                   <Rise>
-                    <Queue work={queuePart ?? parts.queue} only={view?.name} onShowAll={openQueue} {...shared} />
+                    <Queue work={queuePart ?? parts.queue} totalQueued={parts.queue.queued} only={view?.name} onShowAll={openQueue} {...shared} />
                   </Rise>
                   {/* What needs the user comes right after the queue, so it is never a long scroll away. */}
                   <Rise>
@@ -347,6 +350,7 @@ export function WorkScreen() {
             </WorkPage>
           )}
         </div>
+      </div>
       </div>
       </div>
       <AnimatePresence>{discovering && work ? <Discovery work={work} live={live} variants={variants} onClose={closeDiscovery} /> : null}</AnimatePresence>
@@ -364,6 +368,7 @@ const WorkTabs = memo(function WorkTabs({ tab, waits, onChoose }: { tab: WorkTab
     <PageTabs
       id="work"
       label="Work pages"
+      appearance="underline"
       value={tab}
       onChoose={onChoose}
       tabs={[
@@ -399,14 +404,12 @@ const AtWork = memo(function AtWork({
 }) {
   return (
     <section aria-label="At work" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-1">
-        <h2 className="eyebrow">At work</h2>
-        <span className="eyebrow tabular-nums">{agents.length}</span>
-        {agents.some(({ asks }) => asks) ? <span className="text-[11px] font-medium text-sun-fg">· {agents.filter(({ asks }) => asks).length} waiting for you</span> : null}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        {agents.some(({ asks }) => asks) ? <span className="text-[11px] font-medium text-sun-fg">{agents.filter(({ asks }) => asks).length} waiting for you</span> : null}
         {allowed !== null ? <AgentsAtOnce allowed={allowed} most={most} live={live} /> : null}
       </div>
       {only && agents.length === 0 ? (
-        <p className="px-1 text-[13.5px] text-muted-foreground">No agent is at work on {only}.</p>
+        <p className="text-[13.5px] text-muted-foreground">No agent is at work on {only}.</p>
       ) : (
         <DelegationMap agents={agents} capacity={capacity} enabled={enabled && !only} live={live} />
       )}
@@ -507,7 +510,7 @@ const Header = memo(function Header({
 
   if (!work) {
     return (
-      <header className="flex flex-col gap-2 px-1">
+      <header className="flex flex-col gap-2">
         <h1 className="eyebrow">Work</h1>
         <p className="font-heading text-[26px] leading-tight font-semibold tracking-[-0.025em]">Work mode is not known yet</p>
         <p className="max-w-[68ch] text-[13.5px] leading-relaxed text-muted-foreground">
@@ -523,7 +526,7 @@ const Header = memo(function Header({
   const title = work.enabled ? `${working} working, ${work.queued} queued, ${finished} finished` : 'Work mode is off'
 
   return (
-    <header className="flex flex-col gap-2 px-1">
+    <header className="flex flex-col gap-2">
       <h1 className="eyebrow">Work</h1>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <p className="font-heading text-[26px] leading-tight font-semibold tracking-[-0.025em]" aria-live="polite">

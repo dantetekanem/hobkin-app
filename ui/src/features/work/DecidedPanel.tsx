@@ -108,7 +108,7 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
         role="region"
         aria-label={`${list.heading}, ${list.range}`}
         onKeyDown={onKeyDown}
-        className="scroll-quiet absolute inset-y-0 right-0 z-10 flex w-[min(560px,100%)] flex-col overflow-y-auto bg-background px-5 pt-[78px] pb-10 shadow-float"
+        className="scroll-quiet absolute inset-y-0 right-0 z-10 flex w-[min(560px,100%)] flex-col overflow-y-auto bg-popover px-5 pt-[78px] pb-10 shadow-float"
         initial={still ? { opacity: 0 } : { x: '100%' }}
         animate={still ? { opacity: 1 } : { x: 0 }}
         exit={still ? { opacity: 0, transition: { duration: 0 } } : { x: '100%' }}

@@ -14,19 +14,13 @@ export class TipSession {
   }
 
   observe(options: readonly Opportunity[], quiet: boolean): Opportunity | null {
-    const reading = this.current
     let winner: Opportunity | undefined
     for (const option of options) {
       const token = JSON.stringify([option.lesson, option.key])
       if (!this.spent.has(token) && !this.seen.has(option.lesson) && !this.used.has(option.lesson)) winner ??= option
       this.spent.add(token)
     }
-    if (!quiet) {
-      this.current = null
-    } else if (reading) {
-      const stillEligible = options.some(option => option.lesson === reading.lesson && option.key === reading.key)
-      if (!stillEligible) this.current = null
-    } else if (winner) {
+    if (quiet && !this.current && winner) {
       this.seen.add(winner.lesson)
       if (winner.subject) this.promptedSubjects.set(winner.lesson, winner.subject)
       this.current = winner
@@ -35,7 +29,6 @@ export class TipSession {
   }
 
   practice(lesson: Lesson, subject?: string): void {
-    if (this.current?.lesson === lesson) this.current = null
     const prompted = this.promptedSubjects.get(lesson)
     // After a reload, or for controls without an attributable subject, independent use is unknown.
     if (!this.seen.has(lesson) || (prompted && subject && prompted !== subject)) this.used.add(lesson)

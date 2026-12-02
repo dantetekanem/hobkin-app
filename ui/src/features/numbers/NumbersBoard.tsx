@@ -1,8 +1,7 @@
-import { memo, useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo, type ReactNode } from 'react'
 import type { WorkMetrics } from '#shared/protocol/metrics.ts'
-import { Segmented } from '@/features/work/parts.tsx'
 import { cn } from '@/lib/utils.ts'
-import { boardOf, chartId, NUMBERS_PERIODS, projectRows, type NumbersChart, type NumbersOpen, type NumbersPeriod } from './board-model.ts'
+import { boardOf, chartId, projectRows, type NumbersChart, type NumbersOpen, type NumbersPeriod } from './board-model.ts'
 import type { ChartStatus, RatePoint } from './chart-kit.ts'
 import { DayBars } from './DayBars.tsx'
 import { READ_WORDS, type MetricsReadState } from './metrics-store.ts'
@@ -17,14 +16,12 @@ export interface NumbersBoardProps {
   /** Where the read stands. `loading` with numbers holds them dimmed until the new period's arrive. */
   state: MetricsReadState
   period: NumbersPeriod
-  onPeriod: (period: NumbersPeriod) => void
+  controls: ReactNode
   /** A chart, a day or week of one, or a project's row was opened. */
   onOpen: (what: NumbersOpen) => void
   /** The chart to bring into view and give the keyboard, as when a tile on Work opened the tab. */
   at?: NumbersChart | null
 }
-
-const PERIOD_OPTIONS = NUMBERS_PERIODS.map((days) => ({ value: String(days) as `${NumbersPeriod}`, label: `${days} days` }))
 
 const NO_DAYS: string[] = []
 
@@ -42,7 +39,7 @@ function readTrouble(state: MetricsReadState, hasNumbers: boolean): string | nul
  * keeps its size while the numbers load, and a read that has none says why in each box. It is placed by the page that
  * shows it; it reads nothing itself.
  */
-export const NumbersBoard = memo(function NumbersBoard({ metrics, state, period, onPeriod, onOpen, at = null }: NumbersBoardProps) {
+export const NumbersBoard = memo(function NumbersBoard({ metrics, state, period, controls, onOpen, at = null }: NumbersBoardProps) {
   const board = useMemo(() => (metrics ? boardOf(metrics, period) : null), [metrics, period])
   const rows = useMemo(() => (metrics ? projectRows(metrics, period) : []), [metrics, period])
   const status: ChartStatus = board ? 'ready' : state === 'loading' ? 'loading' : 'no-data'
@@ -73,10 +70,8 @@ export const NumbersBoard = memo(function NumbersBoard({ metrics, state, period,
   const days = board?.days ?? NO_DAYS
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1">
-        <Segmented label="Period" name="numbers-period" value={String(period) as `${NumbersPeriod}`} options={PERIOD_OPTIONS} onChoose={(value) => onPeriod(Number(value) as NumbersPeriod)} />
-        <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-muted-foreground">{line}</p>
-      </div>
+      {controls}
+      {line ? <p className="text-[12.5px] leading-snug text-muted-foreground">{line}</p> : null}
       <div className={cn('@container', held && 'opacity-60')}>
         <div className="grid gap-3 @3xl:grid-cols-2">
           <div className="@3xl:col-span-2">

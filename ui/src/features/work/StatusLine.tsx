@@ -50,8 +50,8 @@ export function StatusLine({ work, live, onTurnOn, onSheet, sheetButton }: Statu
   const textColor = refused ? 'text-bad-fg' : line.tone === 'go' ? 'text-muted-foreground' : 'text-foreground'
 
   return (
-    <div className="flex h-9 min-w-0 items-center gap-3">
-      <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[line.tone])} />
+    <div className="relative flex h-9 min-w-0 items-center gap-3">
+      <span aria-hidden="true" className={cn('absolute -left-(--work-rail) size-2 rounded-full', DOT[line.tone])} />
       <p role={refused ? 'alert' : 'status'} title={text} className={cn('min-w-0 flex-1 truncate text-[13.5px] leading-9', textColor)}>
         {text}
       </p>

@@ -8,6 +8,25 @@ use std::ptr;
 const MODIFIERS: usize = 0xff_0000 & !(1 << 16);
 const CONTROL: usize = 1 << 18;
 const RETURN: u16 = 36;
+const X: u16 = 7;
+
+fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
+    code == X && flags & MODIFIERS == CONTROL && same_window
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_requires_control_x_in_the_agent_window() {
+        assert!(is_agent_key(X, CONTROL, true));
+        assert!(is_agent_key(X, CONTROL | (1 << 16), true)); // Caps Lock
+        assert!(!is_agent_key(X, CONTROL, false));
+        assert!(!is_agent_key(X, CONTROL | (1 << 17), true)); // Shift
+        assert!(!is_agent_key(RETURN, CONTROL, true));
+    }
+}
 
 /// Wry's child webviews decline performKeyEquivalent:, including the main view when
 /// Tauri multi-webview support is enabled. Offer just Control-Return to WebKit first:
@@ -28,7 +47,7 @@ pub unsafe fn install(view: &AnyObject) {
             };
             let code: u16 = msg_send![key, keyCode];
             let flags: usize = msg_send![key, modifierFlags];
-            if code != RETURN || flags & MODIFIERS != CONTROL {
+            if !matches!(code, RETURN | X) || flags & MODIFIERS != CONTROL {
                 return event;
             }
             let Some(view) = view.load() else {
@@ -38,6 +57,20 @@ pub unsafe fn install(view: &AnyObject) {
             let Some(window) = window.as_ref() else {
                 return event;
             };
+            if code == X {
+                let main_window: *const AnyObject = msg_send![&*view, window];
+                if is_agent_key(code, flags, ptr::eq(main_window, window)) {
+                    let receiver = crate::AGENT_END_KEY.lock().unwrap().clone();
+                    if let Some(receiver) = receiver {
+                        let repeat: bool = msg_send![key, isARepeat];
+                        if repeat || receiver.send(()).is_ok() {
+                            // Never deliver this press twice: the DOM handler would confirm the ask.
+                            return ptr::null_mut();
+                        }
+                    }
+                }
+                return event;
+            }
             let responder: *const AnyObject = msg_send![window, firstResponder];
             if !ptr::eq(responder, &*view) {
                 return event;
@@ -49,7 +82,7 @@ pub unsafe fn install(view: &AnyObject) {
                 event
             }
         });
-    // NSEventMaskKeyDown only. No mouse events, other windows, or canvas webviews.
+    // NSEventMaskKeyDown only; neither shortcut applies to another window.
     let _: *mut AnyObject =
         msg_send![events, addLocalMonitorForEventsMatchingMask: 1u64 << 10, handler: &*monitor];
 }

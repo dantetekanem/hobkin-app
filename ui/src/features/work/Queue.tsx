@@ -58,7 +58,27 @@ function StartNowTold({ said }: { said: Said }) {
   )
 }
 
-export function QueueSection({ work, live, variants, turn, only, onShowAll }: { work: Pick<WorkState, 'queue' | 'queued' | 'projects' | 'enabled'>; /** The name of the one project the page shows, when it does. */ only?: string; /** Opens the sheet that lists every row. */ onShowAll: () => void } & Shared) {
+const QUEUE_COLUMNS = 'grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 @min-[34rem]:grid-cols-[2rem_minmax(0,1fr)_15rem]'
+
+export function QueueColumns() {
+  return (
+    <div aria-hidden="true" className={`${QUEUE_COLUMNS} eyebrow border-b border-border py-2`}>
+      <span title="Priority">Pri.</span>
+      <span>Work item</span>
+      <span className="hidden @min-[34rem]:block">Actions</span>
+    </div>
+  )
+}
+
+export function QueuedCount({ count, total }: { count: number; total: number }) {
+  return (
+    <span title="Queued in this view out of all queued work" className="text-[12px] whitespace-nowrap text-muted-foreground tabular-nums">
+      <strong className="font-semibold text-sun-fg dark:text-[#fff4c8]">{count}</strong> of {Math.max(total, count)}
+    </span>
+  )
+}
+
+export function QueueSection({ work, totalQueued, live, variants, turn, only, onShowAll }: { totalQueued: number; work: Pick<WorkState, 'queue' | 'queued' | 'projects' | 'enabled'>; /** The name of the one project the page shows, when it does. */ only?: string; /** Opens the sheet that lists every row. */ onShowAll: () => void } & Shared) {
   const told = useWorkUi((state) => state.said['queue'])
   // A paused project starts nothing, so its rows leave the queue until it is switched back on.
   const pausedSlugs = useMemo(() => new Set(work.projects.filter(({ paused }) => paused).map(({ slug }) => slug)), [work.projects])
@@ -73,22 +93,30 @@ export function QueueSection({ work, live, variants, turn, only, onShowAll }: { 
   const all = queueCount(work)
 
   return (
-    <section aria-label="Queue" className="flex flex-col gap-2">
-      <SectionHeading label="Queue" count={`${urgent ? `${urgent} P0 · ` : ''}${queued} queued`} />
+    <section aria-label="Queue" className="@container flex flex-col gap-2">
+      <header className="flex flex-wrap items-baseline gap-2.5 font-heading text-[12px] leading-4">
+        <h2 className="font-semibold tracking-[0.08em] uppercase">Queue</h2>
+        <QueuedCount count={queued} total={totalQueued} />
+        {urgent ? <span className="text-xs font-medium text-bad-fg">{urgent} P0</span> : null}
+      </header>
       <AnimatePresence>{told ? <StartNowTold key={told.text} said={told} /> : null}</AnimatePresence>
       {rows.length ? (
-        <ul className="relative flex flex-col">
-          <AnimatePresence mode="popLayout">
-            {rows.map((row) => (
-              <QueueItem key={row.key} row={row} live={live} variants={variants} order={turn()} />
-            ))}
-          </AnimatePresence>
-        </ul>
+        <div>
+          <QueueColumns />
+          <ul className="relative flex flex-col divide-y divide-border">
+            <AnimatePresence mode="popLayout">
+              {rows.map((row) => (
+                <QueueItem key={row.key} row={row} live={live} variants={variants} order={turn()} />
+              ))}
+            </AnimatePresence>
+          </ul>
+        </div>
       ) : (
-        <p className="px-1 text-[13.5px] text-muted-foreground">{only ? `Nothing is queued for ${only}.` : work.enabled ? 'Nothing is queued. The next look comes round by itself.' : 'Nothing is queued.'}</p>
+        <p className="text-[13.5px] text-muted-foreground">{only ? `Nothing is queued for ${only}.` : work.enabled ? 'Nothing is queued. The next look comes round by itself.' : 'Nothing is queued.'}</p>
       )}
       {shownBefore(rows.length, all) || paused > 0 ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+        <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+          <span>{rows.length} of {all} items shown</span>
           {shownBefore(rows.length, all) ? (
             <Button variant="ghost" size="sm" data-stop="" aria-haspopup="dialog" aria-keyshortcuts="q" onClick={onShowAll} className="text-muted-foreground">
               Show all {all}
@@ -96,11 +124,11 @@ export function QueueSection({ work, live, variants, turn, only, onShowAll }: { 
             </Button>
           ) : null}
           {paused > 0 ? (
-            <span className="px-2 text-[12.5px] text-muted-foreground">
-              {paused} more wait on {pausedSlugs.size === 1 ? 'a paused project' : 'paused projects'}
+            <span className="text-[12.5px] text-muted-foreground">
+              {paused} on {pausedSlugs.size === 1 ? 'a paused project' : 'paused projects'}
             </span>
           ) : null}
-        </div>
+        </footer>
       ) : null}
     </section>
   )
@@ -165,13 +193,14 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
         onKeyDown={onKeyDown}
         onClick={onClick}
         className={cn(
-          'pressable group flex min-h-12 scroll-mt-[124px] scroll-mb-6 items-center gap-3 rounded-2xl px-3 py-2 outline-offset-[-2px] transition-colors duration-[160ms] ease-[ease]',
+          QUEUE_COLUMNS,
+          'pressable group min-h-12 scroll-mt-[124px] scroll-mb-6 gap-y-1 rounded-lg py-2 outline-offset-[-2px] transition-colors duration-[160ms] ease-[ease]',
           // Selected by a click as by the keyboard, so the row shows it has the keyboard either way.
           'focus:bg-surface-2',
           row.skipped && 'text-muted-foreground',
         )}
       >
-        <span className="w-7 shrink-0">
+        <span>
           <GradeChip grade={row.grade} />
         </span>
         <span className="min-w-0 flex-1">
@@ -187,7 +216,7 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
             {[words, cost].filter(Boolean).join(' · ')}
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-1">
+        <span className="col-start-2 flex flex-wrap items-center gap-1 @min-[34rem]:col-start-3">
           {row.skipped ? (
             <Button variant="outline" size="sm" tabIndex={reach} {...control} disabled={busy} focusableWhenDisabled onClick={() => act('back')}>
               Put back
@@ -210,7 +239,7 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
       </div>
       {/* What hobkin said of Run next, Skip or Put back, or why it could not. Start now's line is the queue's. */}
       {said ? (
-        <SaidLine tone={said.tone} className="px-13 pb-2">
+        <SaidLine tone={said.tone} className="pb-2 pl-[2.75rem]">
           {said.text}
         </SaidLine>
       ) : null}
@@ -252,7 +281,7 @@ export function ProjectsSection({ work, live, variants, turn, onDiscover, discov
 
   return (
     <section aria-label="Projects" className="flex flex-col gap-2">
-      <SectionHeading label="Projects" count={`${tracked.length} taken`}>
+      <SectionHeading className="pl-0" label="Projects" count={`${tracked.length} taken`}>
         <Button ref={newProjectRef} variant="ghost" size="sm" data-stop="" data-new-project="" className="ml-auto text-muted-foreground" onClick={onNewProject}>
           New project
         </Button>
@@ -269,7 +298,7 @@ export function ProjectsSection({ work, live, variants, turn, onDiscover, discov
           </AnimatePresence>
         </ul>
       ) : (
-        <p className="px-1 text-[13.5px] leading-relaxed text-muted-foreground">
+        <p className="text-[13.5px] leading-relaxed text-muted-foreground">
           {work.folder ? `No project is taken yet. Discover projects lists what hobkin found in ${work.folder}, to take or skip.` : 'hobkin proposes the projects it finds once work mode is on. Discover projects lists them.'}
         </p>
       )}
