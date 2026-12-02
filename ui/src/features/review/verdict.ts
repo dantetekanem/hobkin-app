@@ -167,9 +167,39 @@ export function handOver(request: string, reason: string, phase: unknown, head?:
   return `My review request: ${request} (${when}, commit ${head || 'unknown'}).\nProblem: ${reason}\nPlease investigate without bypassing checks, changing the target, or treating a preview as permission to act.`
 }
 
-/** The panel's failure callback captures the same head as its verdict controller. */
-export function createPanelFailure(kind: 'change' | 'pull', head: string | null | undefined, send: (message: string) => Promise<boolean>) {
-  return (choice: Verdict, reason: string, phase: unknown) => send(handOver(VERDICT_CHOICES[kind].find((item) => item.verdict === choice)?.label ?? choice, reason, phase, head))
+export interface FailureRequest {
+  words: string
+  ask: (words: string) => Promise<boolean>
+}
+
+/** Only an explicit Ask sends this report; concurrent presses and repeats after a successful send do nothing. */
+export function failureRequest(words: string, send: (message: string) => Promise<boolean>): FailureRequest {
+  let sending = false
+  let sent = false
+  return {
+    words,
+    ask: async () => {
+      if (sending || sent) return sent
+      sending = true
+      try {
+        sent = await send(words)
+        return sent
+      } catch {
+        return false
+      } finally {
+        sending = false
+      }
+    },
+  }
+}
+
+/** The panel's failure callback captures the same head as its verdict controller without sending anything. */
+export function createPanelFailure(kind: 'change' | 'pull', head: string | null | undefined, show: (failure: FailureRequest) => void, send: (message: string) => Promise<boolean>) {
+  return async (choice: Verdict, reason: string, phase: unknown) => {
+    const label = VERDICT_CHOICES[kind].find((item) => item.verdict === choice)?.label ?? choice
+    show(failureRequest(handOver(label, reason, phase, head), send))
+    return false
+  }
 }
 
 /** How long a choice waits for its second click, in milliseconds. */

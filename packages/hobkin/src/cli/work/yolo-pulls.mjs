@@ -249,6 +249,7 @@ function notPassed(rollup, required, listed) {
 export async function explicitPullHolds({ gh, repo, view, address, head }) {
   const rollup = view.statusCheckRollup;
   if (view.headRefOid !== head || !view.baseRefName || !view.headRefName || !Array.isArray(rollup)) return 'its head or checks could not be read';
+  if (view.mergeable === 'CONFLICTING' || view.mergeStateStatus === 'DIRTY') return 'This pull request conflicts with its base branch; resolve the conflicts before merging.';
   const [rules, required, queue] = await Promise.all([
     branchRules(gh, address, view.baseRefName, repo, true), requiredChecks(gh, address, repo, view), mergeQueueOf(gh, address, repo, true),
   ]);

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Review } from '../../shared/review/types.ts'
 import type { Verdict } from '../../shared/review/verdict.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, heldDown, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, heldDown, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
 
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
@@ -28,13 +28,16 @@ function panel(id: string, answer: (name: string, args: any) => unknown, wiring:
 }
 
 test('the panel reports both host failure paths with the attempted head and never infers confirmation', async () => {
-  for (const phase of ['preview', 'confirmed'] as const) {
+  for (const id of [CHANGE, PULL]) for (const phase of ['preview', 'confirmed'] as const) {
     const messages: string[] = []
+    const failures: FailureRequest[] = []
+    const landed: string[] = []
     const attempted: string[] = []
     const review = { head: SHOWN }
-    const failed = createPanelFailure('pull', review.head, async (message) => { messages.push(message); return true })
+    const failed = createPanelFailure(verdictKind(id), review.head, (failure) => failures.push(failure), async (message) => { messages.push(message); return true })
     const choices = createVerdictChoices({
-      id: PULL, head: review.head, current: () => true, saveNotes: async () => {}, failed,
+      id, head: review.head, current: () => true, saveNotes: async () => {}, failed,
+      landed: (done) => { landed.push(done) },
       command: (async (name, args) => {
         assert.ok('head' in args && args.head)
         attempted.push(args.head)
@@ -46,14 +49,24 @@ test('the panel reports both host failure paths with the attempted head and neve
     await choices.press('approve-merge')
     if (phase === 'confirmed') await choices.press('approve-merge')
     assert.deepEqual(attempted, phase === 'preview' ? [SHOWN] : [SHOWN, SHOWN])
+    assert.equal(choices.getState().error, 'Required checks unavailable')
+    assert.deepEqual(landed, [])
+    assert.deepEqual(messages, [])
+    assert.equal(failures.length, 1)
+    const failure = failures[0]!
+    await Promise.all([failure.ask(failure.words), failure.ask(failure.words)])
+    await failure.ask(failure.words)
     assert.equal(messages.length, 1)
     assert.match(messages[0]!, new RegExp(`Approve and merge \\(${phase === 'preview' ? 'preview only, not confirmed' : 'confirmed'}, commit ${SHOWN}\\)`))
     assert.match(messages[0]!, /Problem: Required checks unavailable/)
   }
   const messages: string[] = []
   const send = async (message: string) => { messages.push(message); return true }
-  await createPanelFailure('pull', SHOWN, send)('approve-merge', 'Unknown phase', undefined)
-  await createPanelFailure('pull', undefined, send)('approve-merge', 'Unknown head', 'confirmed')
+  const failures: FailureRequest[] = []
+  const show = (failure: FailureRequest) => failures.push(failure)
+  await createPanelFailure('pull', SHOWN, show, send)('approve-merge', 'Unknown phase', undefined)
+  await createPanelFailure('pull', undefined, show, send)('approve-merge', 'Unknown head', 'confirmed')
+  for (const failure of failures) await failure.ask(failure.words)
   for (const message of messages) assert.match(message, /not confirmed/)
   assert.match(messages[1]!, /commit unknown/)
 })

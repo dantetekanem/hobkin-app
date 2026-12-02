@@ -2129,7 +2129,7 @@ export class Reviews {
           if (result.kind === 'done') return result.stdout
           throw Object.assign(new Unavailable('GitHub required checks cannot be verified.'), result)
         }
-        const view = JSON.parse(await read(['pr', 'view', url, '--json', 'headRefOid,headRefName,baseRefName,statusCheckRollup,mergeStateStatus']))
+        const view = JSON.parse(await read(['pr', 'view', url, '--json', 'headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup,mergeStateStatus']))
         if (view.baseRefName !== merge.base) throw new Unavailable('The confirmed base branch has changed.')
         const held = await explicitPullHolds({ gh: read, address: url, head: merge.head, view })
         if (held) throw new Unavailable(held)

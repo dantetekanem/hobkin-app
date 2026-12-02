@@ -15,8 +15,9 @@ import type { Note } from '../notes/notes.ts'
 import '../preparing/preparing.css'
 import { reviewMemory, useSession } from '../state/context.tsx'
 import type { AskReview } from './ask.ts'
+import { AskLink } from './AskLink.tsx'
 import { unseenNeeds, unseenWords } from './evidence.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailurePhase, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, footOf, KEEPS, REMOVE_REVIEW_LINES, removeChoices, type RemoveChoice } from './foot.ts'
 
 /** The choices that send the reviewer's comments, and have nothing to send without one. */
@@ -76,7 +77,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   saveNotes?: () => Promise<void>
   /** Hears of a verdict the host did, with its words. */
   landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
-  /** Sends hobkin a message about this review, or null where hobkin is not connected. A verdict the host could not do goes to it. */
+  /** Sends hobkin a message when explicitly asked, or null where hobkin is not connected. */
   ask?: AskReview | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */
   status?: ReviewStatus | null
@@ -104,14 +105,12 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   const onAsk = useRef(ask)
   onAsk.current = ask
   const head = review.change.head
+  const [failure, setFailureRequest] = useState<FailureRequest | null>(null)
   const sendFailure = useMemo(() => async (message: string) => (await onAsk.current?.(message)) ?? false, [])
-  const report = useMemo(() => (request: string, reason: string, phase: FailurePhase) =>
-    sendFailure(handOver(request, reason, phase, head)), [head, sendFailure])
   const reportDirect = useMemo(() => async (request: string, reason: string) => {
-    if (!(await report(request, reason, 'confirmed'))) return false
-    await onLanded.current?.('handed-over', reason)
-    return true
-  }, [report])
+    setFailureRequest(failureRequest(handOver(request, reason, 'confirmed', head), sendFailure))
+    return false
+  }, [head, sendFailure])
   // Remove was pressed and the foot is showing what goes.
   const [removing, setRemoving] = useState(false)
   // A pull request's Talk to agent: its questions to discuss go to hobkin as one message, and are marked asked once it has them.
@@ -120,6 +119,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   const talk = async () => {
     const message = discussionMessage(review, questions)
     if (!ask || !message || talking) return
+    setFailureRequest(null)
     setTalking(true)
     try {
       let reason = 'The sidebar did not accept the message.'
@@ -153,9 +153,9 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
         comments: () => verdictComments(review.id, reviewMemory.getState().notesOf(review)),
         markSent: (ids) => reviewMemory.getState().markSent(review, ids, Date.now()),
         landed: (done, message) => onLanded.current?.(done, message),
-        failed: createPanelFailure(kind, head, sendFailure),
+        failed: createPanelFailure(kind, head, setFailureRequest, sendFailure),
       }),
-    [review, verdict, saveNotes, head, sendFailure, kind],
+    [review, verdict, saveNotes, head, kind, sendFailure],
   )
   useEffect(() => choices.connect(), [choices])
   const flow = useStore(choices)
@@ -217,6 +217,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
 
   const press = async (choice: Verdict) => {
     if (choices.getState().busy) return
+    setFailureRequest(null)
     if (choices.armed() === choice) doing.current = choice
     else asking.current = choice
     try {
@@ -230,6 +231,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   // author's pull request, what taking only the review out does.
   const pressRemove = () => {
     if (flow.busy || removalFlow.busy) return
+    setFailureRequest(null)
     setRemoving(true)
     if (foot.remove === 'both') void press('discard-branch')
     else {
@@ -270,10 +272,18 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
       <Said kind={kind} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} why={foot.why} suggestion={suggestion} />
     </div>
   )
-  const said = removeShown ? (
+  const saidContent = removeShown ? (
     <RemoveSaid ways={foot.remove} choices={choosable} flow={flow} removal={removalFlow} lines={flow.preview?.verdict === 'discard-branch' ? flow.preview.lines : null} buttons={buttons} onChoose={choose} />
   ) : (
     saidBox
+  )
+  const said = (
+    <>
+      {saidContent}
+      {failure && (flow.error || removalFlow.error) ? (
+        <AskLink key={failure.words} words={failure.words} ask={ask ? failure.ask : null} className="self-start" />
+      ) : null}
+    </>
   )
 
   const choicesRow = (

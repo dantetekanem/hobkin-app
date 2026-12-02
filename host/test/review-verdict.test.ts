@@ -328,6 +328,8 @@ function pullSeat(
     owner = { author: 'dev', mine: true } as PullOwner | null,
     unreviewed = false,
     rulesDenied = false,
+    mergeable = 'MERGEABLE',
+    mergeStateStatus = 'CLEAN',
   } = {},
 ) {
   const id = 'pr:acme/shop/482'
@@ -344,7 +346,7 @@ function pullSeat(
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
     calls.push({ args, input })
     const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
-    if (args[1] === 'view') return done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, statusCheckRollup: [], mergeStateStatus: 'CLEAN' })
+    if (args[1] === 'view') return done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, statusCheckRollup: [], mergeable, mergeStateStatus })
     if (args.at(-1) === 'repos/acme/shop/branches/main') return done({ name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } })
     if (args.at(-1) === 'repos/acme/shop/rules/branches/main') {
       const message = 'Upgrade to GitHub Pro or make this repository public to enable this feature.'
@@ -419,6 +421,16 @@ test('an explicit merge needs no prepared graph, and suppresses native preparati
   await merging
   assert.equal(sent().length, 1)
   assert.equal(JSON.parse(sent()[0]!.input!).sha, sample.change.head)
+})
+
+test('a conflicting pull request reports the conflict before branch-protection checks or posting', async (t) => {
+  for (const state of [{ mergeable: 'CONFLICTING' }, { mergeStateStatus: 'DIRTY' }]) {
+    const { id, reviews, calls, sent } = pullSeat(t, state)
+    const preview = await reviews.preview(id, 'approve-merge', '')
+    await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /conflicts with its base branch/)
+    assert.ok(calls.some(({ args }) => args[0] === 'pr' && args[1] === 'view' && args.join(' ').includes('mergeable')))
+    assert.deepEqual(sent(), [])
+  }
 })
 
 test('an ordinary rules permission failure never posts the approval or merge', async (t) => {
