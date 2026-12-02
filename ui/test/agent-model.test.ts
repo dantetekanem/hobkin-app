@@ -101,6 +101,10 @@ test("a durable hobkin works on its engine's model, and on a tier its turn's or 
   assert.deepEqual(agentModelOf(hobkin({ kind: 'claude', model: 'opus', effort: 'high' }), undefined, tierModel), { model: 'claude-code/opus', effort: 'high' })
   assert.deepEqual(agentModelOf(hobkin({ kind: 'claude' }), undefined, tierModel), { model: 'claude-code/default', effort: null })
 
+  const working = hobkin({ kind: 'claude', tier: 'max', model: 'opus', effort: 'high' }, 'working')
+  assert.deepEqual(agentModelOf(working, { model: 'claude-code/claude-opus-5-5' }, tierModel), { model: 'claude-code/claude-opus-5-5', effort: null })
+  assert.deepEqual(agentModelOf(working, {}, tierModel), { model: null, effort: null })
+
   const onTier = { kind: 'tier', tier: 'high' } as const
   const turn = { model: opus.id, effort: 'medium' }
   assert.deepEqual(agentModelOf(hobkin(onTier, 'working'), turn, tierModel), { model: opus.id, effort: 'medium' })
@@ -148,6 +152,7 @@ test('a model choice sends the model with the level carried over, or the nearest
 
 test('the levels offered are the current model’s own, and none for a model the window does not know', () => {
   assert.deepEqual(effortsOf(opus.id, choices), ['low', 'medium', 'high'])
+  assert.deepEqual(effortsOf('claude-code/claude-opus-5-5', choicesFor({ onClaudeCode: true }, [])), ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(effortsOf('openrouter/unknown', choices), [])
   assert.deepEqual(effortsOf(null, choices), [])
 })

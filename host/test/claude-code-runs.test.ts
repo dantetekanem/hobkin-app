@@ -4,7 +4,7 @@ import { CLAUDE_CODE_DEFAULTS, changeClaudeCode, type ClaudeCodeSettings } from 
 import { routeHarness, type RunFacts } from '../src/claude-code/route.ts'
 import { ClaudeRuns } from '../src/claude-code/runs.ts'
 
-/** A router over fake harnesses that tells `onClaude` of each run it sends to Claude Code. */
+/** Record which requests actually reach the Claude harness. */
 function router(settings: ClaudeCodeSettings, claudePath: string | null = '/usr/local/bin/claude') {
   const told: string[] = []
   const runs: Record<string, RunFacts> = {
@@ -14,12 +14,14 @@ function router(settings: ClaudeCodeSettings, claudePath: string | null = '/usr/
   }
   const run = routeHarness({
     pi: async () => ({ status: 'completed', via: 'pi' }),
-    claude: async () => ({ status: 'completed', via: 'claude' }),
+    claude: async ({ id }) => {
+      told.push(String(id))
+      return { status: 'completed', via: 'claude' }
+    },
     settings: () => settings,
     findClaude: () => claudePath,
     runFor: async (harnessId) => runs[harnessId],
     directions: () => '',
-    onClaude: (harnessId) => told.push(harnessId),
   })
   return { run, told }
 }
@@ -28,7 +30,7 @@ const work = { id: 'w1', harness: 'pi', purpose: 'work-do', cwd: '/tmp/project',
 const routine = { id: 'r1', harness: 'pi', cwd: '/tmp', prompt: 'Check the inbox.' }
 const durable = { id: 't1', harness: 'claude', purpose: 'durable', cwd: '/tmp/project', prompt: 'Tidy the docs.' }
 
-test('the route tells which runs it sends to Claude Code, and of no run it leaves on Pi', async () => {
+test('the Claude harness receives only the runs routed to it', async () => {
   const workOnSettings = changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true, kinds: { sessions: false, routines: false } })
   const workOnly = router(workOnSettings)
   await workOnly.run(work, {})

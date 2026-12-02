@@ -135,6 +135,18 @@ function launch(t: TestContext, { settings = SETTINGS, request = {}, setup = {},
 }
 
 const init = (session = RUN_ID) => ({ type: 'system', subtype: 'init', session_id: session, cwd: '/work', model: MODEL, tools: ['Bash', 'Edit'], permissionMode: 'default' })
+test('only this Claude session’s own runtime metadata reaches its display', async (t) => {
+  const bindings: unknown[] = []
+  const { fake, finished } = launch(t, { request: { effort: 'max' }, setup: { onBinding: (model, effort) => bindings.push([model, effort]) } })
+  const response = { type: 'assistant', session_id: RUN_ID, effort: 'max', perTurnEffort: 'medium', message: { role: 'assistant', model: 'claude-opus-5-5', content: [] } }
+  fake.print(init('another-session'), { ...response, parent_tool_use_id: 'helper' }, { ...response, isReplay: true })
+  assert.deepEqual(bindings, [])
+  fake.print(init(), response)
+  fake.exit(0)
+  await finished
+  assert.deepEqual(bindings, [[MODEL, null], ['claude-opus-5-5', 'medium']])
+})
+
 const usage = (input: number, output: number, cacheWrite = 0, cacheRead = 0) => ({ input_tokens: input, output_tokens: output, cache_creation_input_tokens: cacheWrite, cache_read_input_tokens: cacheRead })
 const result = (text: string, more: Line = {}) => ({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: RUN_ID, total_cost_usd: 0.01, ...more })
 const replay = (text: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null, session_id: RUN_ID, isReplay: true })
@@ -774,7 +786,8 @@ test('a stopped turn still records what it measured, and a log that cannot be wr
 
 // 079-claude-code-commands: /model and /effort reach a turn in flight through Claude Code's control channel.
 test("a turn in flight takes a model and a level through Claude Code's control channel", async (t) => {
-  const run = launch(t)
+  const bindings: unknown[] = []
+  const run = launch(t, { setup: { onBinding: (model, effort) => bindings.push([model, effort]) } })
   await until(() => run.child(), 'the process handle')
   run.fake.print(init())
   const asked = (subtype: string) => run.fake.written.filter((line) => line.type === 'control_request' && line.request?.subtype === subtype)
@@ -789,6 +802,8 @@ test("a turn in flight takes a model and a level through Claude Code's control c
   answer(asked('apply_flag_settings')[0]!, { subtype: 'success', response: {} })
   assert.deepEqual(await change, { model: 'claude-code/opus', effort: 'high' })
 
+  assert.deepEqual(bindings.at(-1), ['claude-opus-5-5', 'high'])
+
   // Claude Code's refusal is the change's failure, in its words, and what it holds stays.
   const refused = run.child()!.changeBinding({ effort: 'max' })
   await until(() => asked('apply_flag_settings').length === 2, 'the second level on stdin')
@@ -798,6 +813,8 @@ test("a turn in flight takes a model and a level through Claude Code's control c
   await until(() => asked('set_model').length === 2, 'the second model on stdin')
   answer(asked('set_model')[1]!, { subtype: 'success', response: {} })
   assert.deepEqual(await level, { model: 'claude-code/sonnet', effort: 'high' })
+
+  assert.deepEqual(bindings.at(-1), [null, 'high'], 'an acknowledged alias without a model id invalidates the old model')
 
   // Once the turn's result closes Claude's input, nothing more can reach it. One still waiting when Claude exits fails.
   const waiting = run.child()!.changeBinding({ model: 'haiku' })

@@ -5,6 +5,7 @@ import type { Ask } from '../questions.ts'
 import { claudeDirections } from './directions.ts'
 import { runClaudeHarness, type ClaudeHarnessOptions, type ClaudeHarnessRequest } from './harness.ts'
 import { routeHarness, type Harness, type HarnessRoute } from './route.ts'
+import type { ClaudeRuns } from './runs.ts'
 import { workTier } from './tier.ts'
 
 /** What the host lends the agents' harness: the settings with the tiers on Claude Code, the `claude` program and the question sheet. */
@@ -12,8 +13,7 @@ export interface ClaudeCodeHooks {
   settings: () => ClaudeCodeSettings & { tiers?: ClaudeTiers }
   findClaude: () => string | null
   ask: Ask
-  /** Told the harness id of each run sent to Claude Code (`ClaudeRuns.routed`). */
-  onClaude?: (harnessId: string) => void
+  runs?: ClaudeRuns
   /** The environment a run on Claude Code keeps its schedules with, from hobkin's runtime (056-agent-schedules). */
   scheduling?: HarnessRoute['scheduling']
 }
@@ -30,15 +30,19 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
   const piHarness = harnesses.namingExtensions(readingUsage(harnesses.runHarness))
   const background = readFileSync(new URL('../prompts/background.md', import.meta.resolve('hobkin/src/cli/harnesses.mjs')), 'utf8')
   return routeHarness({
-    pi: (request, options) => (request.launcher ? harnesses.runHarness : piHarness)(request, options),
+    pi: (request, options) => {
+      hooks.runs?.onPi(String(request.id))
+      return (request.launcher ? harnesses.runHarness : piHarness)(request, options)
+    },
     claude: (request, options, launch) =>
-      runClaudeHarness(request as unknown as ClaudeHarnessRequest, (options ?? {}) as ClaudeHarnessOptions, { ...launch, ask: hooks.ask }),
+      runClaudeHarness(request as unknown as ClaudeHarnessRequest, (options ?? {}) as ClaudeHarnessOptions, {
+        ...launch, ask: hooks.ask, onBinding: hooks.runs?.routed(String(request.id)),
+      }),
     settings: hooks.settings,
     workTier: (run, root) => (root ? workTier(store, root, run) : null),
     findClaude: hooks.findClaude,
     runFor,
     directions: claudeDirections(harnesses.workDirections, background),
-    ...(hooks.onClaude ? { onClaude: hooks.onClaude } : {}),
     ...(hooks.scheduling ? { scheduling: hooks.scheduling } : {}),
   })
 }

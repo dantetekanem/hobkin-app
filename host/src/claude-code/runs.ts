@@ -9,28 +9,50 @@ interface Row {
   harnessId?: unknown
 }
 
+export type ReportBinding = (model: string | null, effort: string | null) => void
+
 export class ClaudeRuns {
-  /** Harness ids, the latest last. */
-  private readonly ids = new Set<string>()
+  /** One binding per launch; a new launch may reuse a waiting run's harness id. */
+  private readonly bindings = new Map<string, { model?: string; effort?: string }>()
   private readonly most: number
-  /** Bumped by each run routed, so marked rows are made again only then or when hobkin's rows change. */
+  private readonly onChange?: () => void
+  /** Reuse the projected rows until their source or a launch's binding changes. */
   private version = 0
   private made: { from: unknown; version: number; runs: unknown[] } | null = null
 
-  constructor({ most = 200 }: { most?: number } = {}) {
+  constructor({ most = 200, onChange }: { most?: number; onChange?: () => void } = {}) {
     this.most = most
+    this.onChange = onChange
   }
 
   /** The route sent the run with this harness id to Claude Code. */
-  readonly routed = (harnessId: string): void => {
-    this.ids.delete(harnessId)
-    this.ids.add(harnessId)
-
-    for (const oldest of this.ids) {
-      if (this.ids.size <= this.most) break
-      this.ids.delete(oldest)
+  readonly routed = (harnessId: string): ReportBinding => {
+    const binding: { model?: string; effort?: string } = {}
+    this.bindings.delete(harnessId)
+    this.bindings.set(harnessId, binding)
+    for (const oldest of this.bindings.keys()) {
+      if (this.bindings.size <= this.most) break
+      this.bindings.delete(oldest)
     }
+    this.changed()
+    return (model, effort) => {
+      if (this.bindings.get(harnessId) !== binding) return
+      const id = model ? `claude-code/${model}` : undefined
+      const level = effort ?? undefined
+      if (binding.model === id && binding.effort === level) return
+      binding.model = id
+      binding.effort = level
+      this.changed()
+    }
+  }
+
+  onPi(harnessId: string): void {
+    if (this.bindings.delete(harnessId)) this.changed()
+  }
+
+  private changed(): void {
     this.version++
+    this.onChange?.()
   }
 
   /**
@@ -39,7 +61,7 @@ export class ClaudeRuns {
    */
   mark<Snapshot extends object>(snapshot: Snapshot): Snapshot {
     const { runs } = snapshot as { runs?: unknown }
-    if (!Array.isArray(runs) || this.ids.size === 0) return snapshot
+    if (!Array.isArray(runs) || this.bindings.size === 0) return snapshot
 
     const made = this.made
     if (made && made.from === runs && made.version === this.version) {
@@ -48,7 +70,12 @@ export class ClaudeRuns {
 
     if (!runs.some(this.isRouted)) return snapshot
 
-    const marked = runs.map((row) => (this.isRouted(row) ? { ...row, onClaudeCode: true as const } : row))
+    const marked = runs.map((row) => {
+      const binding = this.bindings.get(row?.harnessId)
+      if (!binding) return row
+      const { model: _requestedModel, effort: _requestedEffort, ...run } = row
+      return { ...run, ...binding, onClaudeCode: true }
+    })
     this.made = { from: runs, version: this.version, runs: marked }
     return { ...snapshot, runs: marked }
   }
@@ -57,5 +84,5 @@ export class ClaudeRuns {
   readonly has = (row: Row | null | undefined): boolean => this.isRouted(row)
 
   /** A row of a run the route sent to Claude Code. */
-  private readonly isRouted = (row: Row | null | undefined): boolean => typeof row?.harnessId === 'string' && this.ids.has(row.harnessId)
+  private readonly isRouted = (row: Row | null | undefined): boolean => typeof row?.harnessId === 'string' && this.bindings.has(row.harnessId)
 }

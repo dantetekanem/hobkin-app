@@ -1,4 +1,4 @@
-import { claudeChoices } from '#shared/tiers/claude-code.ts'
+import { CLAUDE_LEVELS, claudeChoices } from '#shared/tiers/claude-code.ts'
 import { EFFORTS, TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 import type { ChangeTarget } from '../features/chat/send-change.ts'
@@ -29,11 +29,16 @@ function effortOf(level: string | undefined): Effort | null {
  * running agent keeps the model it started on, so its tier says nothing of it.
  */
 export function agentModelOf(
-  agent: Pick<RunningAgent, 'tier' | 'durable'>,
+  agent: Pick<RunningAgent, 'tier' | 'durable' | 'onClaudeCode'>,
   run: Pick<RunSummary, 'model' | 'effort'> | undefined,
   tierModel: (tier: TierId) => AgentModel,
 ): AgentModel {
   const engine = agent.durable?.engine
+  // Older hosts marked Claude runs but still sent the tier's Pi model. Never present it as Claude's.
+  if (run && onClaudeCode(agent)) {
+    if (!run.model?.startsWith('claude-code/')) return NONE
+    return { model: run.model, effort: effortOf(run.effort) }
+  }
   if (engine?.kind === 'pi') return { model: engine.model, effort: engine.effort }
   if (engine?.kind === 'claude') return { model: `claude-code/${engine.model ?? 'default'}`, effort: effortOf(engine.effort) }
   if (run) return run.model ? { model: run.model, effort: effortOf(run.effort) } : NONE
@@ -137,5 +142,5 @@ export function changeFor(current: AgentModel, choice: ModelChoice): { model: st
 
 /** The thinking levels of the model the agent works on, or none when the window does not know it. */
 export function effortsOf(model: string | null, choices: readonly ModelChoice[]): readonly Effort[] {
-  return choices.find((choice) => choice.id === model)?.efforts ?? []
+  return choices.find((choice) => choice.id === model)?.efforts ?? (model?.startsWith('claude-code/') ? [...CLAUDE_LEVELS] : [])
 }

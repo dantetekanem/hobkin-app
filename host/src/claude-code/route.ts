@@ -48,8 +48,6 @@ export interface HarnessRoute {
   runFor: (harnessId: string, signal?: AbortSignal) => Promise<RunFacts | undefined>
   /** What a run with this purpose is told. */
   directions: (purpose: string | undefined) => string
-  /** Told the harness id of each run sent to Claude Code, as it starts there, so the window can draw it so (`runs.ts`). */
-  onClaude?: (harnessId: string) => void
   /**
    * The environment a run on Claude Code keeps its schedules with through `hobkin schedule` (056-agent-schedules), or null
    * for one that keeps none. `commands` says whether hobkin may run a command for it. Absent on a runtime without them.
@@ -182,7 +180,6 @@ export function routeHarness(route: HarnessRoute): Harness {
       const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
       const commands = durable.permissions === 'all'
       const scheduling = await schedulingFor(route, String(request.id), commands)
-      route.onClaude?.(String(request.id))
       return route.claude(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
         claude,
         settings: durable,
@@ -225,7 +222,6 @@ export function routeHarness(route: HarnessRoute): Harness {
     // Of these, only a run started with `hobkin session` keeps schedules; Work runs and routines do not (056).
     const commands = chosen.permissions === 'all'
     const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
-    route.onClaude?.(String(request.id))
     const directions = route.directions(purpose)
     const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
     return route.claude(request, options, {

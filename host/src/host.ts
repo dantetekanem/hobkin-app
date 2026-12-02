@@ -351,7 +351,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
   const claudeCode = new ClaudeCodeSettingsFile(resolveDataRoot(root))
   // The runs sent to Claude Code, which the window's snapshot marks so it draws the crab pal beside their faces.
-  const claudeRuns = new ClaudeRuns()
+  const claudeRuns = new ClaudeRuns({ onChange: publish })
   // The schedules agents keep for themselves (056-agent-schedules), read without trust on their way to the window.
   const agentSchedules = new AgentScheduleReader()
   const lookUpClaude = options.claudeStatus ?? (() => claudeStatus({ find: findClaude }))
@@ -398,7 +398,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       settings: () => claudeCode.read(),
       findClaude,
       ask: questions.ask,
-      onClaude: claudeRuns.routed,
+      runs: claudeRuns,
       // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token hobkin gives it (056-agent-schedules).
       scheduling: (harnessId, options) => scheduleEnvironmentOf(owner.app, harnessId, options),
     },

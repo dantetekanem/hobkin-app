@@ -12,6 +12,7 @@ import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claud
 import type { AgentContext } from '#shared/protocol/context.ts'
 import type { Ask } from '../questions.ts'
 import { answerToolRequest, type ToolRequest } from './asking.ts'
+import type { ReportBinding } from './runs.ts'
 import { ClaudeStream, type ClaudeRecord, type PiEvent, type SessionLine } from './stream.ts'
 import { turnTiming, type TurnContext, type TurnFacts, type TurnTiming } from './timing.ts'
 
@@ -74,6 +75,7 @@ export interface ClaudeHarnessOptions {
 type Signal = 'SIGTERM' | 'SIGKILL'
 
 export interface ClaudeRunSetup {
+  onBinding?: ReportBinding
   /** The claude program. */
   claude: string
   settings: ClaudeCodeSettings
@@ -526,14 +528,25 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   }
   // What the turn runs on now, as Claude Code's own words: the settings' model, and the level it started with.
   const holds: { model: string; effort: string | null } = { model: settings.model, effort: levelOf(settings.effort, request) ?? null }
+  let reportedModel: string | null = null
+  let acknowledgedEffort: string | null = null
+  const reportModel = (value: unknown, effort?: unknown) => {
+    // Only identifiers cross into the window. A launch flag is not a runtime effort reading.
+    reportedModel = typeof value === 'string' && /^[\w-][\w.:\[\]-]{0,159}$/.test(value) ? value : null
+    const level = typeof effort === 'string' && EFFORTS.get(effort) === effort ? effort : acknowledgedEffort
+    setup.onBinding?.(reportedModel, level)
+  }
   const changeBinding: ClaudeChild['changeBinding'] = async ({ model, effort }) => {
     if (model !== undefined) {
-      await askClaude({ subtype: 'set_model', model })
+      const answer = await askClaude({ subtype: 'set_model', model })
       holds.model = model
+      reportModel(answer.model)
     }
     if (effort !== undefined) {
       await askClaude({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } })
       holds.effort = effort
+      acknowledgedEffort = effort
+      setup.onBinding?.(reportedModel, effort)
     }
     return { model: `claude-code/${holds.model}`, effort: holds.effort }
   }
@@ -567,6 +580,13 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
     if (line.type === 'control_cancel_request') return asking.get(String(line.request_id))?.abort()
     if (line.type === 'control_response') return answered(line)
     if (line.type === 'user' && line.isReplay === true && typeof line.uuid === 'string') taken(line.uuid)
+    if (line.session_id === sessionId && line.parent_tool_use_id == null && line.isReplay !== true) {
+      const effort = line.perTurnEffort ?? line.effort
+      if (line.type === 'system' && line.subtype === 'init') reportModel(line.model, effort)
+      else if (line.type === 'assistant' && isRecord(line.message) && line.message.role === 'assistant' && line.message.model !== '<synthetic>') {
+        reportModel(line.message.model, effort)
+      }
+    }
     const { events, lines } = stream.accept(line)
     record(lines)
     emit(events)
