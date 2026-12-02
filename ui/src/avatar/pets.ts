@@ -4,6 +4,8 @@
  * height 138, as they always have, so every mood's eyes and extras still land in place.
  */
 
+import { petKey, type PetDesign } from './custom-pet.ts'
+
 export const PETS = ['round', 'ears', 'antenna', 'sprout'] as const
 
 export type Pet = (typeof PETS)[number]
@@ -22,23 +24,25 @@ export const PET_LABEL: Record<Pet, string> = {
 export const NO_PET = 'none'
 
 /** What the user can pick in Settings: one of the four pets, or none. */
-export type PetChoice = Pet | typeof NO_PET
+export type PetChoice = Pet | typeof NO_PET | `custom:${string}`
 
-export const PET_CHOICES: readonly PetChoice[] = [...PETS, NO_PET]
+export const PET_CHOICES = [...PETS, NO_PET] as const
 
-export const PET_CHOICE_LABEL: Record<PetChoice, string> = { ...PET_LABEL, none: 'No Pet' }
+export const PET_CHOICE_LABEL: Record<(typeof PET_CHOICES)[number], string> = { ...PET_LABEL, none: 'No Pet' }
 
 export function isPet(value: unknown): value is Pet {
   return typeof value === 'string' && (PETS as readonly string[]).includes(value)
 }
 
 /** A stored choice (a pet or No Pet), or Ears when what was stored is neither. */
-export function petOr(value: unknown): PetChoice {
+export function petOr(value: unknown, library: readonly PetDesign[] = []): PetChoice {
+  const custom = library.find(design => petKey(design) === value)
+  if (custom) return petKey(custom)
   return value === NO_PET || isPet(value) ? value : DEFAULT_PET
 }
 
 /** The pet to draw where a character is needed whatever the choice (the setup story): No Pet draws Ears. */
-export function characterPet(choice: PetChoice): Pet {
+export function characterPet(choice: PetChoice): Exclude<PetChoice, 'none'> {
   return choice === NO_PET ? DEFAULT_PET : choice
 }
 

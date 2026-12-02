@@ -1,9 +1,10 @@
+import { Activity, Check, CirclePause, CircleHelp, TriangleAlert } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
 import type { Mood } from '@/avatar/moods.tsx'
-import { BODY_PATH, FEET, MARK_BOX } from '@/avatar/pets.ts'
+import { BODY_PATH, FEET, MARK_BOX, isPet } from '@/avatar/pets.ts'
 import { PetPart } from '@/avatar/PetPart.tsx'
-import { usePetChoice } from '@/avatar/use-pet.ts'
+import { usePetChoice, usePetDesign } from '@/avatar/use-pet.ts'
 import './mark.css'
 
 const MARK_PAINT = { mark: 'var(--hb-mark)', eye: 'var(--hb-mark-eye)' }
@@ -11,17 +12,19 @@ const MARK_PAINT = { mark: 'var(--hb-mark)', eye: 'var(--hb-mark-eye)' }
 /** The hobkin mark: the chosen pet and its two eyes, still. For the wordmark and other brand spots. */
 export function Mark({ size = 22, className }: { size?: number; className?: string }) {
   const pet = usePetChoice()
+  const design = usePetDesign(pet)
+  const paint = design ? { mark: design.color, eye: design.eyes } : MARK_PAINT
   // No Pet: the wordmark is the word alone.
   if (pet === 'none') return null
   return (
     <svg className={className} width={size} height={size} viewBox={`${MARK_BOX.x} ${MARK_BOX.y} ${MARK_BOX.size} ${MARK_BOX.size}`} aria-hidden="true">
-      <PetPart pet={pet} paint={MARK_PAINT} />
+      <PetPart pet={isPet(pet) ? pet : 'ears'} design={design} paint={paint} />
       {FEET.map((foot) => (
-        <ellipse key={foot.cx} {...foot} fill={MARK_PAINT.mark} />
+        <ellipse key={foot.cx} {...foot} fill={paint.mark} />
       ))}
-      <path d={BODY_PATH} fill={MARK_PAINT.mark} />
-      <circle cx="84" cy="138" r="10" fill={MARK_PAINT.eye} />
-      <circle cx="116" cy="138" r="10" fill={MARK_PAINT.eye} />
+      <path d={design?.body ?? BODY_PATH} fill={paint.mark} />
+      <circle cx="84" cy="138" r="10" fill={paint.eye} />
+      <circle cx="116" cy="138" r="10" fill={paint.eye} />
     </svg>
   )
 }
@@ -40,7 +43,9 @@ interface AgentHoodProps {
   className?: string
 }
 
-/** The art's own box (-28 to 228) and where the mark's box sits in it, in the art's units. The pet sits in the same place in both. */
+const STATUS_ICONS = { 'Needs you': CircleHelp, Error: TriangleAlert, Completed: Check, Working: Activity, 'At rest': CirclePause }
+
+/** The mark and animated face use the same art origin. */
 const ART = { size: 256, left: MARK_BOX.x + 28, top: MARK_BOX.y + 28 }
 
 /**
@@ -48,6 +53,15 @@ const ART = { size: 256, left: MARK_BOX.x + 28, top: MARK_BOX.y + 28 }
  * one by the message input, so it shows the same moods: working, thinking, searching and the rest.
  */
 export function AgentHood({ hue, size = 22, mood = 'working', asking = false, working = true, className }: AgentHoodProps) {
+  if (usePetChoice() === 'none') {
+    const status = asking ? 'Needs you' : mood === 'error' ? 'Error' : !working && (mood === 'happy' || mood === 'celebrating') ? 'Completed' : working ? 'Working' : 'At rest'
+    const Icon = STATUS_ICONS[status]
+    return (
+      <span title={status} role="img" aria-label={status} className={`inline-grid shrink-0 place-items-center rounded-full bg-tone-1 ${className ?? ''}`} style={{ width: size, height: size, color: `oklch(var(--agent-l, 0.62) 0.11 ${hue})` }}>
+        <Icon size={size * 0.68} aria-hidden="true" />
+      </span>
+    )
+  }
   const unit = size / MARK_BOX.size
   const style = {
     width: size,

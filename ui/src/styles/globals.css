@@ -5,6 +5,7 @@
 @source "../../../integrations";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant no-pet (&:where([data-no-pet] *));
 
 /* Staggered filings from the context bar's live edge, only while its tooltip is visible. */
 @media (prefers-reduced-motion: no-preference) {

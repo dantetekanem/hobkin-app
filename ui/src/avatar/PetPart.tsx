@@ -1,11 +1,17 @@
+import type { PetDesign } from './custom-pet.ts'
 import { Art, Layer } from './Layer.tsx'
 import { PART_PIVOT, PET_PARTS, type Paint, type PartShape, type Pet } from './pets.ts'
 
 const PAINT_CLASS: Record<Paint, string> = { fill: 'hob-fm', stroke: 'hob-sm', eye: 'hob-fe' }
 
+function parts(pet: Pet, design?: PetDesign): readonly PartShape[] {
+  if (!design) return PET_PARTS[pet]
+  return PET_PARTS.ears.map((shape, i) => ({ ...shape, d: i === 0 ? design.left : design.right }))
+}
+
 /** A pet's part as boxes, to stack before the body: the whole part turns in one, and each piece that moves on its own in another. */
-export function PetLayers({ pet }: { pet: Pet }) {
-  const shapes = PET_PARTS[pet]
+export function PetLayers({ pet, design }: { pet: Pet; design?: PetDesign }) {
+  const shapes = parts(pet, design)
   if (shapes.length === 0) return null
 
   return (
@@ -35,8 +41,8 @@ export interface MarkPaint {
 }
 
 /** A pet's part as SVG, to draw before the body of a still mark, in the colors given. */
-export function PetPart({ pet, paint }: { pet: Pet; paint: MarkPaint }) {
-  const shapes = PET_PARTS[pet]
+export function PetPart({ pet, design, paint }: { pet: Pet; design?: PetDesign; paint: MarkPaint }) {
+  const shapes = parts(pet, design)
   if (shapes.length === 0) return null
 
   return (

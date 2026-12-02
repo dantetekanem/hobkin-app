@@ -31,7 +31,13 @@ hobkin's character is no longer a pointed hood. The user picks one of four pets 
 ## Out of scope
 
 - hobkin's terminal art in `packages/hobkin/assets/animations`. The terminal app is no longer used.
-- Letting the user draw or upload a pet of their own.
+- Uploading executable artwork, CSS or external images. Custom pet replies are local, bounded drawing data.
+
+## Window customization
+
+With No Pet selected, agent headers and rows show tinted status icons without the Claude crab. Home replaces the hills and walkers with its priority card and a list of working agents. Onboarding still has its story character.
+
+Settings → Pet sends a description to main chat. A `hobkin-pet` reply previews the proposed silhouette and articulated parts in any of the 18 existing moods. Only choosing Use saves the design in window settings; a revision explicitly replaces its namesake. Switching pets keeps the other designs. No agent-authored code, CSS, URLs or raw SVG markup is rendered.
 
 ## Acceptance
 

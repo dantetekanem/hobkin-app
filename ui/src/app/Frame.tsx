@@ -39,6 +39,7 @@ const FirstRunSetup = lazyScreen(() => import('@/features/onboarding/FirstRunSet
  */
 export function Frame() {
   const conversationWidth = useView((view) => view.conversationWidth)
+  const noPet = useSettings(state => state.pet === 'none')
   const movement = useSettings((state) => state.movement)
   const typeFace = useSettings((state) => state.typeFace)
   const fontSize = useSettings((state) => state.fontSize)
@@ -63,7 +64,7 @@ export function Frame() {
     <MotionConfig reducedMotion={movement === 'still' ? 'always' : movement === 'lively' ? 'never' : 'user'}>
     {/* No background of its own: the page paints the one faded background, so the window's opacity is exactly the setting. */}
     <div className="flex h-full text-foreground">
-      <div ref={chatSide} data-chat-side className="relative flex h-full shrink-0 flex-col" style={{ width: conversationWidth }}>
+      <div ref={chatSide} data-chat-side data-no-pet={noPet || undefined} className="relative flex h-full shrink-0 flex-col" style={{ width: conversationWidth }}>
         <ChatHeader />
         <section aria-label="Conversation" className="relative flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">

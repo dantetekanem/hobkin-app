@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
+import { usePetChoice } from './use-pet.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { CRAB_SPAN, Crab, type CrabProps } from './Crab.tsx'
 import { SMALL_FACE_PX } from './face-motion.ts'
@@ -43,7 +44,14 @@ function palsWidth(size: number): number {
  * with it once they have rested long. When the pair first shows for a run, and when the run finishes, they lean together
  * for a claw bump.
  */
-export function Pals({ id, hue, size, mood, asking = false, working = true, endedWell = false, restingSince, still = false, className }: PalsProps) {
+export function Pals(props: PalsProps) {
+  if (usePetChoice() === 'none') {
+    return <span title="Claude Code"><AgentHood {...props} working={!props.endedWell && (props.working ?? true)} mood={props.endedWell ? 'celebrating' : props.mood} /></span>
+  }
+  return <AnimatedPals {...props} />
+}
+
+function AnimatedPals({ id, hue, size, mood, asking = false, working = true, endedWell = false, restingSince, still = false, className }: PalsProps) {
   // A crab drawn smaller than a face moves as a whole, so it holds still, as a small row's figure.
   const held = still || (ART_BOX.size * size) / MARK_BOX.size < SMALL_FACE_PX
   const asleep = useRestedLong(working ? undefined : restingSince)
@@ -79,6 +87,7 @@ export interface PalCrabProps {
  * the face in a slot of its own. Its box is fixed by `size`.
  */
 export function PalCrab({ size, mood, asking = false, working = true, className }: PalCrabProps) {
+  if (usePetChoice() === 'none') return null
   const { crab } = palsState({ mood, asking, working })
   return <CrabBeside size={size} mood={crab} still resting className={className} title="on Claude Code" />
 }
