@@ -50,7 +50,7 @@ const learningChoices = (scope: string) =>
     : [
         { value: 'yes', label: 'Yes, plan it' },
         { value: 'later', label: 'No, but ask me later' },
-        { value: 'no', label: scope.startsWith('work.') ? 'No, never again for this repo' : 'No, never again' },
+        { value: 'no', label: scope.startsWith('work.') ? 'No, never again for this repo' : 'Let it continue, don’t ask me again' },
       ]
 
 /** hobkin's `work done`: what the step left for the user is cleared, and any branch or PR stays as it is. */

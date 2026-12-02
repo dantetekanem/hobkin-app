@@ -95,7 +95,7 @@ test('a conclusion becomes one short proposal in Chat, with its evidence, and no
   const post = h.learner.takePost();
 
   assert.equal(post.role, 'assistant');
-  assert.equal(post.content, '**Learning:** Site audit: nothing new 9 of the last 9, over 9 days, about $0.40 a run. Refactor it? Say yes for a plan, later to be asked again in a week, or no and this will not come up again.');
+  assert.equal(post.content, '**Learning:** Site audit: nothing new 9 of the last 9, over 9 days, about $0.40 a run. Refactor it? Say yes for a plan, later to be asked again in a week, or “Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion.');
   assert.equal(h.learner.takePost(), null, 'said once');
 });
 
@@ -565,7 +565,7 @@ test('a bad command says how to use it and changes nothing', t => {
 test('a chat proposal never shows the store a title it was not given', () => {
   const message = proposalMessage({ title: 'Price watch', kind: 'ideas', code: 'used', seen: 8, runs: 10, days: 9 });
 
-  assert.equal(message, '**Learning:** Price watch: used 8 of the last 10, over 9 days. Want new ideas built on it? Say yes for a plan, later to be asked again in a week, or no and this will not come up again.');
+  assert.equal(message, '**Learning:** Price watch: used 8 of the last 10, over 9 days. Want new ideas built on it? Say yes for a plan, later to be asked again in a week, or “Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion.');
   assert.doesNotMatch(learningNote({ lines: [] }), /title/);
 });
 

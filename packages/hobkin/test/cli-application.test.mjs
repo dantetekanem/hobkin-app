@@ -2047,7 +2047,8 @@ test('a learning proposal answered in Action Items is recorded at once, and a ye
     assert.deepEqual(waiting.proposals.map(({ id }) => id), ['abc123', 'def456']);
     assert.match(waiting.proposals[0].question, /^Mail: .+\. Rethink it\?$/);
 
-    await app.workAction('learning', 'def456', 'no');
+    const declined = await app.workAction('actionItem', `learning:def456:${proposal.at}`, 'no');
+    assert.equal(declined.message, 'News will continue as scheduled. This suggestion will not come up again.');
     await app.workAction('learning', 'abc123', 'yes');
     await app.outgoing;
     await app.runtime.idle();

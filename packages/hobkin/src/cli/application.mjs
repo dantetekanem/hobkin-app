@@ -2017,7 +2017,7 @@ export class HobkinApplication {
     const choices = {
       yes: 'Yes, plan it',
       later: 'No, but ask me later',
-      no: proposal.scope.startsWith('work.') ? 'No, never again for this repo' : 'No, never again',
+      no: proposal.scope.startsWith('work.') ? 'No, never again for this repo' : proposal.kind === DIRECTIONS_KIND ? 'No, never again' : 'Let it continue, don’t ask me again',
     };
     if (!Object.hasOwn(choices, value)) throw Error('That card does not have this choice.');
     return this.runActionSelection({ id, title: card.title, choice: choices[value] }, () => this.answerLearning(target, value, true));
@@ -2332,7 +2332,10 @@ export class HobkinApplication {
     if (value === 'later') return { ok: true, message: `"${proposal.title}" comes up again in a week.` };
     if (value === 'no') {
       const repo = /^work\.([^.]+)\./.exec(proposal.scope)?.[1];
-      return { ok: true, message: repo ? `No more learning proposals for ${repo}.` : `"${proposal.title}" will not come up again.` };
+      const message = repo ? `No more learning proposals for ${repo}.`
+        : proposal.scope.startsWith('work.') || proposal.kind === DIRECTIONS_KIND ? `"${proposal.title}" will not come up again.`
+        : `${proposal.title} will continue as scheduled. This suggestion will not come up again.`;
+      return { ok: true, message };
     }
 
     if (!actionItem) {

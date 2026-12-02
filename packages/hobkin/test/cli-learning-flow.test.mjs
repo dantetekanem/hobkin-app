@@ -14,7 +14,7 @@ import { isHoldBrief } from '../src/cli/holds.mjs';
 import { conclude, MAX_TOKENS, requestTokens, tokensIn } from '../src/cli/learning/lessons.mjs';
 import { runLearningCommand } from '../src/cli/learning/commands.mjs';
 import { Learner } from '../src/cli/learning/learner.mjs';
-import { appendAction, injectedLessons, learningState, saveState } from '../src/cli/learning/store.mjs';
+import { appendAction, injectedLessons, learningState, readActions, saveState } from '../src/cli/learning/store.mjs';
 import { startSession } from '../src/cli/session.mjs';
 import { sessionsToTell } from '../src/cli/session-log.mjs';
 import { chooseProject, writeMode } from '../src/cli/work/store.mjs';
@@ -247,13 +247,17 @@ test('from /learning to lessons in every session: a proposal in Chat, an answer 
 
 test('an answered proposal stays answered after Hobkin closes and opens again', async t => {
   const h = fixture(t);
-  addSchedule(h, 'news-digest', 'News digest');
+  addSchedule(h, 'news-digest', 'News digest', true);
+  const path = join(h.root, 'routines/daily/news-digest.md');
+  const routine = readFileSync(path, 'utf8');
   setLearning(h.root, true);
   let hobkin = await openHobkin(h);
   await seed(hobkin.app, pastRuns('news-digest', 'News digest', 'Nothing new.', 9));
   await hobkin.until(/Refactor it\?/);
-  const [{ id }] = learningState(h.root).proposals;
-  runLearningCommand(h.root, ['answer', id, 'no']);
+  const [proposal] = learningState(h.root).proposals;
+  const result = await hobkin.app.workAction('actionItem', `learning:${proposal.id}:${proposal.at}`, 'no');
+  assert.equal(result.ok, true);
+  assert.equal(readFileSync(path, 'utf8'), routine);
   await hobkin.close();
 
   hobkin = await openHobkin(h);
@@ -262,6 +266,15 @@ test('an answered proposal stays answered after Hobkin closes and opens again', 
 
   assert.equal(count(hobkin.chat(), /Refactor it\?/g), 1, 'the old post is still there, once');
   assert.deepEqual(learningState(h.root).proposals, []);
+  assert.equal(readFileSync(path, 'utf8'), routine);
+  const learner = new Learner({ root: h.root });
+  const changed = { ...proposal, definition: 'changed-definition' };
+  const otherKind = { ...changed, conclusion: 'rethink' };
+  const saved = learningState(h.root);
+  const [newProposal] = learner.proposalsFrom([changed], saved, { answers: [] });
+  assert.notEqual(newProposal.id, proposal.id);
+  const regenerated = learner.proposalsFrom([changed, otherKind], saved, readActions(h.root));
+  assert.deepEqual(regenerated.map(p => p.kind), ['rethink']);
 });
 
 test('a proposal waiting for an answer is told once, however many times Hobkin opens', async t => {

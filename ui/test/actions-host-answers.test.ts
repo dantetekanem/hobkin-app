@@ -48,7 +48,7 @@ test('a learning proposal is answered with the three choices hobkin offers for i
   assert.deepEqual(rows[0]!.question.choices, [
     { value: 'yes', label: 'Yes, plan it' },
     { value: 'later', label: 'No, but ask me later' },
-    { value: 'no', label: 'No, never again' },
+    { value: 'no', label: 'Let it continue, don’t ask me again' },
   ])
   assert.equal(rows[1]!.question.choices[2]!.label, 'No, never again for this repo', 'a proposal about a repo is never asked again for that repo')
   assert.equal(rows[0]!.question.question, 'Keep reports short: 4 of 5 were skimmed. Shall hobkin plan it?', 'the sheet asks the whole question')
