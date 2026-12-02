@@ -11,7 +11,7 @@ import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { readPending, readWaiting } from '../src/cli/pending-read.mjs';
 import { askAgent, declineItem, markDone, mergeItem, mergePullRequest, openPullRequest, requestReview } from '../src/cli/work/controls.mjs';
 import { readReviewGrades } from '../src/cli/work/grades.mjs';
-import { closingItems, landingList, readyItems } from '../src/cli/work/reads.mjs';
+import { closingItems, landingList, pullRequestRows, readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, prFile, readItems, readMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { branched, commit, git, pull, repository, withOrigin } from './helpers/work-fixture.mjs';
@@ -49,6 +49,61 @@ const unit = (h, name) => readUnmerged(h.root).projects.api.open.find(({ branch 
 const row = (h, { id }) => readyItems(h.root).find(({ item }) => item === id);
 const read = (h, { id }) => readItems(h.root, 'api').find(item => item.id === id);
 const agentSays = (h, change) => runWorkCommand(h.root, ['item', 'api'], Readable.from([JSON.stringify(change)]));
+
+test('Home eligibility distinguishes exact PR evidence, landed changes and genuine local branches', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/pr';
+  branched(h.checkout, branch, 'pr.txt', 'change\n');
+  const head = tipOf(h, branch);
+  const hosted = pull(7, { headRefName: branch, headRefOid: head, baseRefName: 'main', baseRefOid: tipOf(h, 'main') });
+  const item = finished(h, branch, { state: 'pr', pr: hosted.url });
+  branched(h.checkout, 'hobkin/local');
+  const local = finished(h, 'hobkin/local');
+  const surveyPull = () => surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([hosted]), reviews: h.reviews });
+  const prRow = () => pullRequestRows(h.root).find(({ item: id }) => id === item.id);
+
+  await surveyPull();
+  assert.equal(prRow().homeActionable, true);
+  assert.equal(row(h, local).homeActionable, true);
+  updateItem(h.root, 'api', item.id, { pr: pull(8).url }, NOW);
+  assert.equal(prRow().homeActionable, false);
+  updateItem(h.root, 'api', item.id, { pr: hosted.url }, NOW);
+  hosted.headRefOid = null;
+  await surveyPull();
+  assert.equal(prRow().homeActionable, false);
+  hosted.headRefOid = head;
+  await surveyUnmerged(h.root, { now: NOW, gh: async () => { throw Error('offline'); }, reviews: h.reviews });
+  assert.equal(prRow().homeActionable, false);
+  commit(h.checkout, 'pr.txt', 'change\n', 'Independent commit of the same patch');
+  await surveyPull();
+  assert.equal(prRow().homeActionable, true, 'an unpushed local merge does not settle the PR on GitHub');
+  hosted.baseRefOid = tipOf(h, 'main');
+  await surveyPull();
+  assert.equal(prRow().homeActionable, false);
+  assert.equal(read(h, item).state, 'pr');
+  updateItem(h.root, 'api', local.id, { closedPr: pull(9).url }, NOW);
+  assert.equal(row(h, local).homeActionable, false);
+});
+
+test('Home eligibility hides an open PR whose exact tree was independently landed', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/pr';
+  branched(h.checkout, branch, 'first.txt', 'first\n');
+  git(h.checkout, 'switch', '-q', branch);
+  commit(h.checkout, 'second.txt', 'second\n');
+  git(h.checkout, 'switch', '-q', 'main');
+  const hosted = pull(7, { headRefName: branch, headRefOid: tipOf(h, branch) });
+  const item = finished(h, branch, { state: 'pr', pr: hosted.url });
+  git(h.checkout, 'branch', 'hobkin/local', branch);
+  const local = finished(h, 'hobkin/local');
+  git(h.checkout, 'merge', '--squash', branch);
+  git(h.checkout, 'commit', '-qm', 'Squashed outside the PR');
+  hosted.baseRefOid = tipOf(h, 'main');
+  await surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([hosted]), reviews: h.reviews });
+  assert.equal(pullRequestRows(h.root)[0].homeActionable, false);
+  assert.equal(row(h, local).homeActionable, false);
+  assert.equal(read(h, item).state, 'pr');
+});
 
 test('only a finished review with a merge grade counts, and the newest for a commit wins', t => {
   const h = workspace(t);

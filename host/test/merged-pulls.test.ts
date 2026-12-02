@@ -170,6 +170,48 @@ test('a reviewed pull request that GitHub says merged or closed is retired, and 
   assert.equal(said.changed, 0, 'no item changed, so hobkin is not read again for it')
 })
 
+test('Home evidence requires a fresh open pull at the exact URL and head, and expires or clears on failure and disconnect', async (t) => {
+  const home = world(t)
+  const url = 'https://github.com/acme/web/pull/7'
+  const head = 'a'.repeat(40)
+  home.finish('named', { state: 'pr', branch: 'b', pr: url })
+  let at = 1_000_000
+  let fail = false
+  let published = 0
+  const gh: GhCall = async () => fail ? { kind: 'failed', code: 1, stdout: '', stderr: 'boom' } : { kind: 'done', stdout: JSON.stringify([{ ...pull(7, 'OPEN', 'b'), headRefOid: head }]) }
+  const merged = new MergedPulls({ data: () => home.root, gh, reviewed: () => [], retire: () => {}, closed: () => {}, changed: () => {}, evidenceChanged: () => { published++ }, now: () => at })
+  t.after(() => merged.close())
+  assert.equal(merged.openAt(url, head), false)
+  await merged.read()
+  assert.equal(merged.openAt(url, head), true)
+  assert.equal(merged.openAt(url, 'b'.repeat(40)), false)
+  assert.equal(merged.openAt(url.replace('/7', '/8'), head), false)
+  assert.equal(published, 1)
+  at += 59_000
+  assert.equal(merged.openAt(url, head), true)
+  fail = true
+  await merged.read()
+  assert.equal(merged.openAt(url, head), false, 'a failed read clears still-fresh evidence')
+  assert.equal(published, 2)
+  fail = false
+  merged.invalidate()
+  await merged.read()
+  assert.equal(merged.openAt(url, head), false, 'reconnecting does not bypass the repository rate limit')
+  at += 60_000
+  await merged.read()
+  assert.equal(merged.openAt(url, head), true)
+  const publications = published
+  at += 60_000
+  await merged.read()
+  assert.equal(published, publications, 'an unchanged poll does not remove then restore the card')
+  at += 120_001
+  assert.equal(merged.openAt(url, head), false, 'the old observation has expired')
+  await merged.read()
+  assert.equal(merged.openAt(url, head), true)
+  merged.invalidate()
+  assert.equal(merged.openAt(url, head), false)
+})
+
 test('a pull request on another code host is never asked of GitHub', async (t) => {
   const home = world(t)
   const { merged, asked } = seat(t, home, () => [], { reviewed: [{ owner: 'a', repo: 'b', number: 1, host: 'gitlab' }] })

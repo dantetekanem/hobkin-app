@@ -276,6 +276,8 @@ export interface FinishedChange {
   head: string | null
   /** The pull request's address, when the change is a PR. */
   pr: string | null
+  /** May Home prompt for this change? PRs require a fresh host observation at this head. */
+  homeActionable?: boolean
   /** What the change did, in its own words. */
   about: string | null
   /** How it was shown to work. Null when nothing recorded shows it. */

@@ -276,6 +276,8 @@ function readyRow(root, project, item, items, openUnits = []) {
   const unit = openUnits.find(({ branch: name }) => name === branch) ?? {};
   const { behind = null, conflict = null, size = null, safety = null, onlyDocs = false, landedOn = null, sha = null } = unit;
   const models = changeModels(root, project.slug, unit);
+  const localChange = unit.kind === 'branch' && unit.sha && !unit.landedOn
+    && !unit.pullsUnknown && !unit.readFailed && unit.homeActionable !== false;
   // Where it stands among the finished branches built on each other, or null when none is under or over it.
   const stack = stackPlaces(items, openUnits).get(branch) ?? null;
   return {
@@ -308,6 +310,7 @@ function readyRow(root, project, item, items, openUnits = []) {
     launch,
     onlyDocs,
     landedOn,
+    homeActionable: !item.closedPr && !item.closedByUser && (item.kind === 'yours' || Boolean(localChange)),
     gap: gapOf(item, unit, items, stack),
     stack,
     holds: stackedBeneath(unit, openUnits).length,
@@ -441,8 +444,11 @@ function prRow(root, project, item, items, units) {
   const open = units.find(unit => unit.kind === 'pr' && unit.branch === item.branch
     && (item.branch?.startsWith(BRANCH_PREFIX) || unit.url === item.pr));
   const unread = unreadPr(item, open);
-  if (!open) return { ...readyRow(root, project, item, items), pr: item.pr ?? null, unread };
-  return { ...readyRow(root, project, item, items, units), pr: open.url, unread };
+  if (!open) return { ...readyRow(root, project, item, items), pr: item.pr ?? null, unread, homeActionable: false };
+  return {
+    ...readyRow(root, project, item, items, units), pr: open.url, unread,
+    homeActionable: !item.closedByUser && !unread && open.url === item.pr && open.homeActionable === true,
+  };
 }
 
 /** One branch is one piece of work, however many items stand for it. The first row for a branch stays, so the caller puts the one that should speak first. */

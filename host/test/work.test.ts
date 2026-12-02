@@ -13,7 +13,7 @@ import { ActivityKeeper } from '../src/activity.ts'
 import { agentHandlers, type AgentsApp } from '../src/agents.ts'
 import { runCommand } from '../src/commands.ts'
 import { StateSync } from '../src/state-sync.ts'
-import { workFrom, workHandlers, type WorkApp } from '../src/work.ts'
+import { homeEvidence, workFrom, workHandlers, type WorkApp } from '../src/work.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 /** Stands in for hobkin's application: it writes down every work action it is asked for, and answers as told. */
@@ -101,6 +101,18 @@ test("a finished change carries when hobkin last wrote its item, as the ready ro
   const cardOf = (key: string) => work.finished.flatMap(({ changes }) => changes).find((card) => card.key === key)!
   assert.equal(cardOf('storefront:a1a1a1').at, '2026-11-10T08:00:00.000Z')
   assert.equal('at' in cardOf('billing-api:b2b2b2'), false)
+})
+
+test('only Home eligibility changes when fresh exact pull evidence arrives or fails', () => {
+  const url = 'https://github.com/acme/web/pull/7'
+  const rows = [change('shop', 'a1a1a1', 'Exact', { pr: url }), change('shop', 'b2b2b2', 'Vetoed', { pr: url, head: `a1a1a1${'0'.repeat(34)}`, homeActionable: false }), change('shop', 'c3c3c3', 'Local', { homeActionable: true })]
+  const work = workFrom({ work: status(), waiting: { branches: rows } })!
+  const cards = (state: WorkState) => state.finished.flatMap(({ changes }) => changes)
+  const byItem = (state: WorkState) => Object.fromEntries(cards(state).map((card) => [card.item, card.homeActionable]))
+  assert.deepEqual(byItem(homeEvidence(work, () => false)!), { a1a1a1: false, b2b2b2: false, c3c3c3: true })
+  const confirmed = homeEvidence(work, (named, head) => named === url && head === rows[0]!.head)!
+  assert.deepEqual(byItem(confirmed), { a1a1a1: true, b2b2b2: false, c3c3c3: true })
+  assert.deepEqual(cards(confirmed).map(({ homeActionable, ...card }) => card), cards(work).map(({ homeActionable, ...card }) => card))
 })
 
 test("a finished row's place in a stack reaches the window as it is, and a missing or malformed one sends none", () => {

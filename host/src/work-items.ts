@@ -112,6 +112,13 @@ function reposReader(originOf: OriginOf): (projects: unknown) => Map<string, str
   }
 }
 
+/** The item can be newer than the waiting rows in a resumed snapshot. Keep the Work card but veto an obsolete Home prompt. */
+function itemFacts(item: Item | undefined, change: Pick<FinishedChange, 'pr' | 'branch'>) {
+  const obsolete = item && (['merged', 'declined', 'dropped'].includes(String(item.state)) || item.closedByUser
+    || (item.closedPr && !item.pr) || (item.pr ?? null) !== change.pr || (item.branch && item.branch !== change.branch))
+  return { issue: issueOf(item), ...(obsolete ? { homeActionable: false } : {}) }
+}
+
 const LEFT_HEADING = 'Left for you'
 
 function leftWhy(count: number): string {
@@ -128,7 +135,7 @@ function leftCard(row: ReadyRow, note: string, item: Item | undefined): Finished
     reason: 'Its run left you a note, so no group merges it until you answer.',
     yes: `Close without merging marks it done: nothing merges, and ${keeps}.`,
     choices: [{ value: 'diff', label: 'Show the diff' }, ...opensPr, { value: 'done', label: 'Close without merging' }],
-    issue: issueOf(item),
+    ...itemFacts(item, { pr: row.pr ?? null, branch: row.branch ?? null }),
     left: note,
   }
 }
@@ -195,6 +202,7 @@ function unlistedLayerCard(above: FinishedChange, item: Item, doing: string | nu
   const opensPr: FinishedChange['choices'] = row.pr ? [{ value: 'open', label: 'Open the PR in the browser' }] : []
   return {
     ...changeOf(row, 'needs'),
+    homeActionable: false,
     reason: doing ? `hobkin is ${doing}.` : NOT_OFFERED,
     yes: 'It has no merge here until hobkin offers it again.',
     choices: [{ value: 'diff', label: 'Show the diff' }, ...opensPr],
@@ -287,7 +295,7 @@ function withItems(snapshot: HobkinSnapshot, root: () => string, reposOf: Return
 
   const finished = work.finished.map((group) => ({
     ...group,
-    changes: group.changes.map((change) => ({ ...change, issue: issueOf(itemOf(change.slug, change.item)) })),
+    changes: group.changes.map((change) => ({ ...change, ...itemFacts(itemOf(change.slug, change.item), change) })),
   }))
   const shown = new Set(finished.flatMap(({ changes }) => changes.map(({ key }) => key)))
   const left = leftGroup(waiting?.yours, shown, itemOf)

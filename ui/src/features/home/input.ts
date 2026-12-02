@@ -14,6 +14,19 @@ type Routines = ReturnType<typeof useRoutines.getState>
 
 const NONE: ReadonlySet<string> = new Set()
 
+/** Hide a merge prompt, not the underlying Work record. Cached PRs need the current host's confirmation. */
+function workForHome({ work, link, snapshotReady }: HostState): HostState['work'] {
+  if (!work) return null
+  const connected = link === 'open' && snapshotReady
+  const finished = work.finished.map(group => {
+    const changes = group.changes.filter(change => change.pr || change.landing === 'mergePr'
+      ? connected && change.homeActionable === true && !!change.head
+      : change.homeActionable !== false)
+    return changes.length === group.changes.length ? group : { ...group, changes }
+  })
+  return finished.every((group, i) => group === work.finished[i]) ? work : { ...work, finished }
+}
+
 /**
  * Read-only Home inputs; source stores keep their own sample behavior for other screens. `agents` are the agents at
  * work, read from the host's snapshot unless given: Home's own hook gives the ones `useAgents` keeps.
@@ -38,7 +51,7 @@ export function gatherHomeInput(now: number, host: HostState, reports: Reports, 
     reminders: host.snapshot.reminderOccurrences,
     waiting: actions.sample ? [] : actions.rows.filter(({ id }) => !actions.answering.includes(id)),
     question: host.question,
-    work: host.work,
+    work: workForHome(host),
     // What an integration holds as a sample is not Home's to show: only what the host said.
     contributions: homeContributions(now, (id) => {
       const held = heldSlice(host, id)

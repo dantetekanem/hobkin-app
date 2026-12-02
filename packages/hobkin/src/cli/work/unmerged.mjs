@@ -36,7 +36,7 @@ export function commitTitle(message) {
   return '';
 }
 
-const PR_FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,mergeCommit,additions,deletions,changedFiles,reviewDecision,statusCheckRollup,mergeable,headRefName,headRefOid';
+const PR_FIELDS = 'number,title,url,state,isDraft,createdAt,mergedAt,mergeCommit,additions,deletions,changedFiles,reviewDecision,statusCheckRollup,mergeable,headRefName,headRefOid,baseRefName,baseRefOid';
 // A branch proves a merge only for these: a new branch with no commits also counts as merged into the default branch.
 export const finishedOnBranch = ['pr', 'branch'];
 const closableStates = [...finishedOnBranch, ...runnableStates];
@@ -426,6 +426,12 @@ async function freshFacts(read) {
   return failed ? { ...answer, readFailed: true } : answer;
 }
 
+async function sameTree(repo, head, tip) {
+  if (!head || !tip) return false;
+  const [headTree, tipTree] = lines(await gitOrNothing(repo, 'rev-parse', `${head}^{tree}`, `${tip}^{tree}`));
+  return Boolean(headTree && headTree === tipTree);
+}
+
 async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades, others, previous, sameDefaults, pullsUnknown }) {
   const before = (previous.open ?? []).find(unit => unit.branch === name);
   const kept = before?.kind === 'branch' && before.sha === sha ? before : null;
@@ -440,6 +446,7 @@ async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades
     title,
     openedAt: new Date(at).toISOString(),
     ...facts,
+    homeActionable: !await sameTree(repo, sha, tip),
     ...(pullsUnknown ? { pullsUnknown: true } : {}),
     safety: await safetyOf({ repo, name, sha, change: facts.change, grades, before, sameCode: facts.sameCode ?? [] }),
     ...await placesOf({ repo, name, sha, others, kept }),
@@ -509,6 +516,16 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   // A PR's head is known locally when a run made it, and a merge from elsewhere leaves nothing else to tell what it touched. What it touches is
   // read at the head its host merges, never at a local branch of the same name, which can point elsewhere. A head not here is fetched by nobody,
   // and the unit says so (`headHere`). With no head from its host, the branch is all there is to record, and nothing lands on it unread.
+  // A local, unpushed merge does not settle a PR. Use its host base or a newer fetched copy of that base.
+  const needsReview = async (pr, head, headHere) => {
+    if (!headHere || !pr.url || !/^[0-9a-f]{40}$/.test(pr.baseRefOid)) return false;
+    const hostBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${pr.baseRefOid}^{commit}`);
+    if (!hostBase) return false;
+    const fetched = pr.baseRefName === base && readAt.copies[1];
+    const target = fetched && await isMerged(repo, hostBase, fetched) ? fetched : hostBase;
+    if (await sameTree(repo, head, target)) return false;
+    return !await landedByPatch(repo, target, { name: `pr:${pr.url}`, sha: head });
+  };
   const surveyPull = async pr => {
     const head = pr.headRefOid ?? null;
     const headHere = Boolean(head) && Boolean(await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${head}^{commit}`));
@@ -518,6 +535,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
       ...pullUnit(pr),
       ...read,
       headHere,
+      homeActionable: await needsReview(pr, head, headHere),
       ...(headHere ? { models: await modelsAt(repo, head, read.paths) } : {}),
       ...await pullHead({ repo, start, pr, grades, previous }),
     };
@@ -827,7 +845,10 @@ async function surveyHeld(root, { now = Date.now(), gh = defaultGh, reviews = re
       freshSurveys.push({ slug, repo: path ?? clone, survey: found.survey });
     } catch {
       // A repository that cannot be read today keeps what it said last time, and closes nothing.
-      if (previous[slug]) projects[slug] = previous[slug];
+      if (previous[slug]) projects[slug] = {
+        ...previous[slug],
+        open: previous[slug].open.map(unit => ({ ...unit, homeActionable: false })),
+      };
     }
     closedIssues.push(...await retireClosedIssues(root, slug, { now, gh }));
   }

@@ -84,6 +84,19 @@ test('a finished card and a queue row carry the GitHub issue their item was file
   )
 })
 
+test('resuming with cached finished rows does not prompt for work the user has since declined', t => {
+  const { root, slug } = homeWithProject(t)
+  const { byHand, fromIssue } = fileBoth(root, slug)
+  const snapshot = { work: status(), waiting: {
+    branches: [finished(slug, byHand, { homeActionable: true })],
+    yours: [finished(slug, fromIssue, { left: 'Merge it?', homeActionable: true })],
+  } }
+  for (const item of [byHand, fromIssue]) updateItem(root, slug, item, { state: 'declined' })
+  const rows = cards(workReader(() => root)(snapshot))
+  assert.equal(rows.length, 2, 'Work keeps its snapshot')
+  assert.ok(rows.every(change => change.homeActionable === false))
+})
+
 test('a finished branch whose run left a note is a Left for you card: the note whole, Review and Close without merging, and no merge', (t) => {
   const { root, slug } = homeWithProject(t)
   const { fromIssue, byHand } = fileBoth(root, slug)

@@ -59,19 +59,17 @@ function need(kind: NeedKind, fields: RowFields, source: Omit<Need, 'row'>): Nee
 }
 
 /**
- * The finished change a waiting row asks about: the branch a merge decision names (at any head, since the change
- * moves on while the decision waits), or work left for the user under the change's own title and project.
+ * Match merge decisions to the exact candidate they describe. A newer head gets its own review card.
  */
 function changeOf(item: WaitingRow, changes: readonly FinishedChange[]): FinishedChange | undefined {
   const branch = item.item && isFinishedBranch(item.item) ? item.item.answerTo : null
   if (branch) {
-    return changes.find(change => change.slug === branch.slug && change.item === branch.item)
+    return changes.find(change => change.slug === branch.slug && change.item === branch.item && change.head === branch.head)
   }
 
   if (item.opens?.screen === 'work') {
     return changes.find(change =>
-      change.title === item.summary
-      && (change.project === item.from || change.slug === item.from)
+      item.id === `waiting:yours:${change.key}` || item.id === `waiting:branches:${change.key}`
     )
   }
 
@@ -119,6 +117,7 @@ function needsOf(input: HomeInput): Need[] {
     .toSorted((a, b) => (timeOf(a.at) ?? Infinity) - (timeOf(b.at) ?? Infinity))
   for (const item of waiting) {
     const change = changeOf(item, changes)
+    if (item.item?.answerTo?.kind === 'merge' && !change) continue
     if (change) covered.add(change)
 
     const at = timeOf(item.at)

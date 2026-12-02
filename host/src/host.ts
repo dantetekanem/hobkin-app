@@ -99,7 +99,7 @@ import { setupNeedsHandlers } from './setup-needs.ts'
 import { ghBuild } from './setup/gh.ts'
 import { programSetup, type ProgramInstallers } from './setup/programs.ts'
 import type { ProgramSignIns } from './setup/sign-in.ts'
-import { workHandlers } from './work.ts'
+import { homeEvidence, workHandlers } from './work.ts'
 import { goalHandlers } from './work-goals.ts'
 import { workQueueHandlers } from './work-queue.ts'
 import { guideHandlers } from './work-guide.ts'
@@ -363,13 +363,23 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     signIns: options.programSignIns,
   })
   let checkingCheckout = false
+  let startedEvidence = false
+  const startEvidence = () => {
+    if (!startedEvidence && owner.snapshot && connected()) {
+      startedEvidence = true
+      void mergedPulls?.read()
+    }
+  }
   const owner = new HomeOwner({
     root,
     live,
     real,
     scripted: options.scripted,
     retryMs: options.lockRetryMs,
-    onChange: publish,
+    onChange: () => {
+      publish()
+      startEvidence()
+    },
     onSessionEvent: (event) => {
       const message = turns.accept(event)
       if (message) broadcast(message)
@@ -483,6 +493,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         retire: (pull) => reviews.settlePull({ kind: 'pull', ...pull }),
         closed: (pull) => integrationHost?.merged(pull),
         changed: () => hobkin().refresh(),
+        evidenceChanged: () => windows.publish(facts()),
         wanted: connected,
         log,
       })
@@ -536,7 +547,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     appearance: appearanceRequest(appearance),
     themes: appearance.kept(),
     // Work mode for the Work screen, read from the snapshot with hobkin's own rules (011-work).
-    work: owner.snapshot ? workOf(owner.snapshot) : null,
+    work: homeEvidence(owner.snapshot ? workOf(owner.snapshot) : null, (url, head) => mergedPulls?.openAt(url, head) ?? false),
     snapshot: owner.snapshot && { ...activity.keep(claudeRuns.mark(agentSchedules.wire(owner.wireSnapshot()!))), reminderOccurrences: reminders() },
   })
   // hobkin's main conversations, only read, from the home (014-continuity A8). The one its session has open is current.
@@ -1077,14 +1088,21 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     onConnection: (socket, request) => {
       owner.reconnectStartup()
       send(socket, hello())
+      // A reset must not replay a positive observation that aged while the host slept.
+      windows.publish(facts())
       send(socket, windows.open(socket, readsOf(request.url)))
+      startEvidence()
       for (const turn of turns.catchUp()) send(socket, turn)
       if (questions.current()) send(socket, { type: 'ask', question: questions.current() })
       socket.on('message', (data) => void receive(socket, data))
       // With nobody connected, nobody is there. hobkin then keeps its questions for later.
       socket.on('close', () => {
         windows.close(socket)
-        if (!connected()) user.focused = false
+        if (!connected()) {
+          user.focused = false
+          startedEvidence = false
+          mergedPulls?.invalidate()
+        }
       })
     },
   })

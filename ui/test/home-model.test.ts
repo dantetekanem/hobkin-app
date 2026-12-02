@@ -549,11 +549,11 @@ test('stack obeys away, routine, wins boundaries and caps seven kinds with stabl
   assert.deepEqual(stack.map(card => card.id), homeModel(full).stack.map(card => card.id))
 })
 
-test('a finished change shows once: the item that asks about it opens its review, whatever head it named', () => {
+test('a finished change shows once: the item that asks about it opens its review, at the head it named', () => {
   const branch = action('branch', iso(9000), { branch: true, pick: 'Merge it' })
   branch.item = {
     id: 'branch', key: null, from: 'hobkin', question: '', tldr: '', choices: [],
-    answerTo: { kind: 'merge', slug: 'app', item: 'one', head: 'older-head' },
+    answerTo: { kind: 'merge', slug: 'app', item: 'one', head: 'head' },
     recommended: null, why: 'Tests pass', changed: null, at: iso(9000),
   }
   const leftForYou = action('waiting:yours:app:two', iso(5000), { summary: 'two', from: 'App', opens: { screen: 'work' } })

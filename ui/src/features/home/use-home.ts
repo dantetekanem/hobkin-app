@@ -26,6 +26,8 @@ export const homeHostFields = (state: HostState) => ({
   home: state.home,
   question: state.question,
   work: state.work,
+  link: state.link,
+  snapshotReady: state.snapshotReady,
   /** What the host said of each integration. */
   slices: state.slices,
   integrations: state.integrations,
@@ -36,8 +38,8 @@ export const homeHostFields = (state: HostState) => ({
 })
 
 /** The whole host state `gatherHomeInput` takes, built from those fields. What Home does not read keeps its initial value. */
-export function homeHost({ home, question, work, slices, integrations, ...snapshot }: ReturnType<typeof homeHostFields>): HostState {
-  return { ...initialHostState, home, question, work, slices, integrations, snapshot }
+export function homeHost({ home, question, work, link, snapshotReady, slices, integrations, ...snapshot }: ReturnType<typeof homeHostFields>): HostState {
+  return { ...initialHostState, home, question, work, link, snapshotReady, slices, integrations, snapshot }
 }
 
 /**

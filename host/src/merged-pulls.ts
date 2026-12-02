@@ -13,7 +13,7 @@ import { ghText } from './review/gh.ts'
  * It only reads GitHub, never twice a minute for one repository, and a failed read is logged and tried again.
  */
 
-const FIELDS = 'number,title,url,state,createdAt,mergedAt,mergeCommit,additions,deletions,changedFiles,headRefName'
+const FIELDS = 'number,title,url,state,createdAt,mergedAt,mergeCommit,additions,deletions,changedFiles,headRefName,headRefOid'
 /** The most pull requests asked for in one repository, the number hobkin's survey asks for too. */
 const MOST_PULLS = 200
 /** How often it asks again, as often as the GitHub page reads. */
@@ -41,6 +41,8 @@ export interface MergedPullsOptions {
   closed: (pull: { repo: string; number: number; url: string }) => void
   /** Something changed in hobkin's records: hobkin's state is read again and published. */
   changed: () => Promise<unknown> | void
+  /** Read-only evidence changed; publish without refreshing the store. */
+  evidenceChanged?: () => void
   /** The repository a folder's `origin` names, as `owner/name`. Git is asked when not given. */
   repoOf?: (folder: string) => Promise<string | null>
   /** Whether anyone is looking. While nobody is, GitHub is left alone. Always, when not given. */
@@ -78,9 +80,12 @@ export function pullOf(item: Item, pulls: SurveyPull[]): SurveyPull | undefined 
 
 export class MergedPulls {
   private timer: ReturnType<typeof setInterval> | null = null
+  private expiryTimer: ReturnType<typeof setTimeout> | null = null
   private running: Promise<void> | null = null
   private isClosed = false
   private readonly askedAt = new Map<string, number>()
+  private readonly evidence = new Map<string, { at: number; heads: Map<string, string> }>()
+  private generation = 0
   private readonly options: MergedPullsOptions
 
   constructor(options: MergedPullsOptions) {
@@ -97,28 +102,94 @@ export class MergedPulls {
     this.timer.unref?.()
   }
 
+  /** Allow the regular poll to finish before expiring its predecessor. A failed poll clears it immediately. */
+  private get lifetime(): number {
+    return 2 * (this.options.everyMs ?? MERGED_PULLS_EVERY_MS)
+  }
+
+  /** Evidence belongs to one named pull and commit. */
+  openAt(url: string, head: string | null): boolean {
+    const repo = urlRepo(url).toLowerCase()
+    const evidence = this.evidence.get(repo)
+    const age = evidence ? (this.options.now ?? Date.now)() - evidence.at : Infinity
+    return Boolean(head && evidence && age >= 0 && age < this.lifetime && evidence.heads.get(url) === head)
+  }
+
+  /** A disconnected host cannot carry its last GitHub observation into a new session. */
+  invalidate(): void {
+    this.generation++
+    this.evidence.clear()
+    this.scheduleExpiry()
+    this.options.evidenceChanged?.()
+  }
+
+  /** The first read may occur between cadence ticks. Do not leave positive evidence on screen past its own deadline. */
+  private scheduleExpiry(): void {
+    if (this.expiryTimer) clearTimeout(this.expiryTimer)
+    this.expiryTimer = null
+    if (!this.evidence.size || this.isClosed) return
+    const expiry = Math.min(...[...this.evidence.values()].map(({ at }) => at + this.lifetime))
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = null
+      if (this.options.wanted?.() ?? true) void this.read()
+    }, Math.max(1, expiry - (this.options.now ?? Date.now)()))
+    this.expiryTimer.unref?.()
+  }
+
   close(): void {
     this.isClosed = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.scheduleExpiry()
   }
 
   /** One pass over every repository that has something waiting. Never throws, and never runs twice at once. */
   read(): Promise<void> {
     if (this.isClosed) return Promise.resolve()
-    this.running ??= this.pass()
-      .catch((error: unknown) => this.options.log?.(`Merged pull requests: ${error instanceof Error ? error.message : String(error)}`))
+    const generation = this.generation
+    const now = (this.options.now ?? Date.now)()
+    let expired = false
+    for (const [repo, evidence] of this.evidence) {
+      if (now - evidence.at >= this.lifetime || now < evidence.at) {
+        this.evidence.delete(repo)
+        expired = true
+      }
+    }
+    if (expired) {
+      this.scheduleExpiry()
+      this.options.evidenceChanged?.()
+    }
+    if (this.running) return this.running
+    this.running = this.pass()
+      .catch((error: unknown) => {
+        if (generation === this.generation && this.evidence.size) {
+          this.evidence.clear()
+          this.options.evidenceChanged?.()
+        }
+        this.options.log?.(`Merged pull requests: ${error instanceof Error ? error.message : String(error)}`)
+      })
       .finally(() => {
         this.running = null
+        if (!this.isClosed && generation !== this.generation && (this.options.wanted?.() ?? true)) void this.read()
       })
     return this.running
   }
 
   private async pass(): Promise<void> {
+    const generation = this.generation
     const wants = await this.wants()
+    if (this.isClosed || generation !== this.generation) return
+    let removed = false
+    for (const repo of this.evidence.keys()) {
+      if (!wants.has(repo)) {
+        this.evidence.delete(repo)
+        removed = true
+      }
+    }
+    if (removed) this.options.evidenceChanged?.()
     let changed = false
     for (const [repo, want] of wants) {
-      if (this.isClosed) return
+      if (this.isClosed || generation !== this.generation) return
       // A repository is asked at most once a minute, with a second of slack for the timer.
       const every = (this.options.everyMs ?? MERGED_PULLS_EVERY_MS) - 1000
       const now = (this.options.now ?? Date.now)()
@@ -128,8 +199,22 @@ export class MergedPulls {
       try {
         pulls = await this.pullsOf(repo)
       } catch (error) {
+        if (generation !== this.generation) return
+        if (this.evidence.delete(repo)) this.options.evidenceChanged?.()
         this.options.log?.(`Merged pull requests: ${repo}: ${error instanceof Error ? error.message : String(error)}`)
         continue
+      }
+      if (this.isClosed || generation !== this.generation) return
+      const heads = new Map<string, string>()
+      for (const pull of pulls) {
+        if (pull.state === 'OPEN' && typeof pull.url === 'string' && typeof pull.headRefOid === 'string') heads.set(pull.url, pull.headRefOid)
+      }
+      const previous = this.evidence.get(repo)?.heads
+      if (heads.size) this.evidence.set(repo, { at: now, heads })
+      else this.evidence.delete(repo)
+      this.scheduleExpiry()
+      if ((previous?.size ?? 0) !== heads.size || [...heads].some(([url, head]) => previous?.get(url) !== head)) {
+        this.options.evidenceChanged?.()
       }
       if (this.settleItems(want.items, pulls)) changed = true
       this.settleReviews(want.reviewed, pulls)

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import { after, mock, test } from 'node:test'
+import { MotionConfig } from 'motion/react'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 import type { HostMessage } from '../../shared/protocol/messages.ts'
 import type { WireSnapshot } from '../../shared/protocol/snapshot.ts'
-import type { WorkState } from '../../shared/protocol/work.ts'
+import { homeModel } from '../src/features/home/model.ts'
+import { visibleCardId } from '../src/features/home/stack-selection.ts'
+import type { FinishedChange, WorkState } from '../../shared/protocol/work.ts'
 import { applyHostMessage, applyLink, initialHostState } from '../src/lib/host/state.ts'
 
 Object.defineProperty(globalThis, 'window', { configurable: true, value: {
@@ -19,6 +24,7 @@ const { hostStore } = await import('../src/lib/host/client.ts')
 const { useReports } = await import('../src/features/reports/store.ts')
 const { useActionItems } = await import('../src/features/actions/store.ts')
 const { useRoutines } = await import('../src/features/routines/store.ts')
+const { Stage } = await import('../src/features/home/Stage.tsx')
 const { gatherHomeInput } = await import('../src/features/home/input.ts')
 const { setWindowParts } = await import('../src/integration/registry.ts')
 // A made-up part that tells Home who it is signed in as, so Home's input holds what an integration adds to it.
@@ -141,6 +147,46 @@ test('sample sources stay excluded and epoch resets recompute even with identica
   assert.equal(hostStore.getState().epoch, epoch + 1)
   assert.equal(gather().live, true)
   assert.equal(gather().reports[0]?.id, 'same-reference')
+})
+
+test('Home pages only through current changes as Work refreshes and the host reconnects', () => {
+  hello('/fake/changes')
+  const local: FinishedChange = {
+    key: 'app:local', item: 'local', slug: 'app', project: 'App', title: 'Local fix', branch: 'fix/local', head: 'abc',
+    pr: null, grade: null, about: null, proof: null, review: '', yes: '', reason: '', safety: null, size: null,
+    behind: 0, conflict: false, landing: 'merge', choices: [],
+  }
+  const pull = { ...local, title: 'Fix test isolation', key: 'app:121', item: '121', pr: 'https://github.com/test/app/pull/121', landing: 'mergePr' as const, homeActionable: true }
+  const decision = { id: 'old', from: 'Work', key: null, question: 'Merge now?', tldr: '', choices: [], at: '',
+    recommended: null, why: null, changed: null, answerTo: { kind: 'merge', slug: 'app', item: '121', head: 'previous' } }
+  const current = { ...decision, id: 'current', tldr: pull.title, answerTo: { ...decision.answerTo, head: pull.head } }
+  const publish = (...changes: FinishedChange[]) => send({ type: 'state', rev: 1, reset: true, set: { decisions: [decision, current] }, work: {
+    enabled: true, folder: '/fake', autoPick: false, held: null, forecast: null, agents: 1, agentsAllowed: 1,
+    maxAgents: 1, queue: [], queued: 0, projects: [], finished: [{ name: 'needs', heading: 'Changes', why: null, action: null, changes }],
+  } })
+  const check = (titles: string[]) => {
+    const model = homeModel(gather())
+    const { stack, header, needs } = model
+    const stage = renderToStaticMarkup(createElement(MotionConfig, { isStatic: true }, createElement(Stage, { model, unavailable: false, onDismiss() {} })))
+    assert.equal(stage.includes('aria-label="Next card"'), titles.length > 1)
+    assert.equal(stage.includes(`Then: ${local.title}`), titles.length > 1)
+    assert.equal(stage.includes('See Action Items'), titles.length === 0)
+    assert.deepEqual(stack.map(card => card.title), titles)
+    assert.deepEqual(needs.rows.map(row => row.title), titles)
+    assert.equal(header.title, ['Nothing needs you', '1 thing needs you', '2 things need you'][titles.length])
+    return stack
+  }
+  publish(pull, local)
+  const [first] = check([pull.title, local.title])
+  hostStore.setState(state => applyLink(state, 'lost'), true)
+  const kept = check([local.title])
+  assert.equal(visibleCardId(kept.map(card => card.id), { id: first!.id, at: 1000 }, 1000), kept[0]!.id)
+  hello('/fake/changes')
+  publish({ ...pull, homeActionable: false }, local)
+  check([local.title])
+  publish({ ...local, homeActionable: false })
+  check([])
+  reset()
 })
 
 test('accepted publications gather only actual runs, work and local source facts without changing read history', () => {

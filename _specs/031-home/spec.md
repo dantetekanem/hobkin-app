@@ -58,7 +58,7 @@ Reworked on 2026-11-12 at the user's request ("UX is bad, UI is not rich, clicks
 ### Widgets (navigation only: Home never answers, merges, runs or stops anything)
 
 - A15. **Needs you:** the chat question, then Action Items (oldest first; a row with `opens` goes where it is handled), then finished changes, then GitHub review requests, then Pi servers waiting for sign-in, then proposed projects. Show 5 and a "+N more". The header title counts all of them.
-  - A16. A finished change shows once. An Action Item that asks about it (a merge decision naming its slug and item, at any head, or work left for the user under its title and project) takes it over and opens the change in Review.
+  - A16. A finished change shows once. A merge decision takes it over only at the same project, item and head. A stale decision is not shown. PR-backed changes require confirmation that the exact head is open; closed, declined, superseded or already-landed changes are not Home prompts. Local-only changes can still need review.
   - A17. A GitHub review request opens the pull request in the app's own Review, with "Open on GitHub" beside it.
 - A18. **Running now:** agents with their own faces and what they are doing. Also why work is held, and "2 of 4 slots · 3 queued". With nobody working, the next three queue rows.
 - A19. **Coming up:** a day strip (done runs grey, failed ones red, next ones outlined, a yellow tick for now), then the next 3 routine runs and a summary like "9 runs · 2 failed".

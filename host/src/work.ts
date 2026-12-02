@@ -94,6 +94,7 @@ interface ReadyRow {
   branch?: string | null
   head?: string | null
   pr?: string | null
+  homeActionable?: boolean
   about?: string | null
   summary?: string | null
   proof?: string | null
@@ -464,6 +465,7 @@ export function changeOf(entry: ReadyRow, group: GroupName): FinishedChange {
     branch: entry.branch ?? null,
     head: entry.head ?? null,
     pr: entry.pr ?? null,
+    ...(entry.homeActionable === undefined ? {} : { homeActionable: entry.homeActionable }),
     about: cardLine(entry.about ?? entry.summary),
     proof: cardLine(entry.proof, LONGEST_PROOF),
     review: reviewLine(entry),
@@ -649,6 +651,20 @@ export function workFrom(snapshot: HobkinSnapshot): WorkState | null {
     yolo: yoloFrom(work.yolo),
     ...workloadPartsOf(work),
   }
+}
+
+/** Home may ask for a pull only when GitHub confirms the exact candidate; other Work cards keep their own eligibility. */
+export function homeEvidence(work: WorkState | null, openAt: (url: string, head: string | null) => boolean): WorkState | null {
+  if (!work) return null
+  const finished = work.finished.map((group) => {
+    const changes = group.changes.map((change) => {
+      if (!change.pr) return change
+      const homeActionable = change.homeActionable !== false && openAt(change.pr, change.head)
+      return change.homeActionable === homeActionable ? change : { ...change, homeActionable }
+    })
+    return changes.every((change, index) => change === group.changes[index]) ? group : { ...group, changes }
+  })
+  return finished.every((group, index) => group === work.finished[index]) ? work : { ...work, finished }
 }
 
 export interface WorkSeat {
