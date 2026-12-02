@@ -13,6 +13,7 @@ import type { Size } from '../story/camera.ts'
 import type { VerdictCommands, VerdictOutcome } from '../verdict.ts'
 import { Actions } from './Actions.tsx'
 import { Evidence } from './Evidence.tsx'
+import { Handoff } from './Handoff.tsx'
 import type { AskCommand } from './ask.ts'
 import { MENU, PanelHeader } from './Header.tsx'
 import { NoteRow } from './notes.tsx'
@@ -182,6 +183,8 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
               </div>
             </section>
           ) : null}
+
+          <Handoff key={review.snapshot} review={review} notes={notes} />
 
           {/* What the verdict rests on, last in the middle, right above the foot (spec 053). */}
           <div className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
