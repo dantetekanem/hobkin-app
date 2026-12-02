@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { presidentialBrief } from './presidential-brief.mjs';
 import { readDirections } from './directions.mjs';
 import { MESSAGE_MAX, TITLE_MAX } from './hobkins.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
@@ -38,7 +39,11 @@ export function takeSessionRequests(root, capacity = Infinity) {
     const brief = join(handoffs, `${name}.md`);
     if (!NAME.test(name ?? '') || file !== `${name}.json` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
       || !existsSync(cwd) || !statSync(cwd).isDirectory() || !existsSync(brief)) return [];
-    return [{ name, title: title.slice(0, 200) || name, cwd, brief, report: join(handoffs, `${name}.report.md`), wake: wake === true, ...(keep ? { keep } : {}), ...(tierNames.includes(tier) ? { tier } : {}) }];
+    return [{
+      name, title: title.slice(0, 200) || name, cwd, brief, report: join(handoffs, `${name}.report.md`), wake: wake === true,
+      ...(request.fromSidebar === true ? { fromSidebar: true } : {}),
+      ...(keep ? { keep } : {}), ...(tierNames.includes(tier) ? { tier } : {}),
+    }];
   });
 }
 
@@ -88,6 +93,7 @@ function runSessionJob({ root, runner }, request, session, { prompt, waits, resu
       ...(waits === undefined ? {} : { waits }),
       // Its turn ending does not end it (072-jobs-live-until-done).
       untilDone: true,
+      ...(session.fromSidebar ? { humanFacingWriting: presidentialBrief() } : {}),
       // Its agent keeps schedules for itself, and they start a turn on its process (056-agent-schedules).
       schedules: true,
       // It reads hobkin's shared memories and suggests one (057-shared-memory).
@@ -133,7 +139,7 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
     ...(tier ? { tier } : {}),
     cwd,
     harnessId: randomUUID(),
-    session: { name, title, cwd, brief, report, wake },
+    session: { name, title, cwd, brief, report, wake, ...(session.fromSidebar ? { fromSidebar: true } : {}) },
   };
   // The right-now list and the index of shared memories, as a routine's request carries them, when there are any (057-shared-memory).
   const prompt = () => {

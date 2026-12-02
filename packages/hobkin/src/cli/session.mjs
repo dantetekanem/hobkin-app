@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { taskClassIn } from './autonomy.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { recordSessionStart } from './session-log.mjs';
@@ -20,6 +20,13 @@ export async function readBrief(input) {
   const pieces = [];
   for await (const piece of input) pieces.push(Buffer.from(piece));
   return Buffer.concat(pieces).toString('utf8');
+}
+
+// Pi gives each Bash call its own conversation file, even when a helper shares the parent's process.
+function fromMain(root, env) {
+  const file = env.PI_SESSION_FILE;
+  if (!file || env.HOBKIN_OWNED_ROLE || dirname(file) !== join(root, 'sessions')) return false;
+  return /^(?:main(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?|legacy-[\da-f]{64})\.jsonl$/i.test(basename(file));
 }
 
 const handoffs = root => join(root, 'runtime', 'handoffs');
@@ -84,7 +91,7 @@ function requestJob(root, request) {
  * main agent a turn as soon as the session ends, so it can carry on without checking for the report on a timer. `tier` names
  * the model the work needs (`tiers.mjs`); a session with none is ordinary work.
  */
-export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, now = Date.now() }) {
+export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, now = Date.now(), env = process.env }) {
   if (!brief.trim()) throw Error('A session needs a brief: pipe in what to do, what is known and what finished looks like.');
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
@@ -96,7 +103,11 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   const file = saveBrief(root, name, brief, keep ? carryingOn() : finishing(report));
   const folder = resolve(cwd);
   recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass }, now);
-  requestJob(root, { name, title, cwd: folder, wake, ...(keep ? { keep } : {}), ...(tier ? { tier } : {}) });
+  requestJob(root, {
+    name, title, cwd: folder, wake,
+    ...(!keep && fromMain(root, env) ? { fromSidebar: true } : {}),
+    ...(keep ? { keep } : {}), ...(tier ? { tier } : {}),
+  });
   const watch = "hobkin's agents list, where it shows within a second while hobkin runs";
   return keep ? { name, watch, note: KEPT } : { name, report, watch };
 }

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { presidentialBrief } from './presidential-brief.mjs';
 import { canvasSkill, closeCanvas, readCanvases } from './canvas.mjs';
 import { loadConfig } from './config.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
@@ -78,7 +79,7 @@ export { turnRunId };
  * names them, and the index of hobkin's memories when there are any (057-shared-memory).
  */
 export function durableDirections(id, { directions = '', memories = '' } = {}) {
-  const own = `${prompt('durable').trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n`;
+  const own = `${prompt('durable').trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${presidentialBrief()}\n`;
   return [own, ...[directions && directionsSection(directions.trim()), memories].filter(Boolean).map(part => `\n${part}\n`)].join('');
 }
 

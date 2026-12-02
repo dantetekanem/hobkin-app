@@ -201,6 +201,7 @@ export function buildInvocation(request) {
       ...(isWork ? [] : ['--approve']),
     ]),
     ...(isWork ? ['--append-system-prompt', prompt(workPromptOf(request))] : []),
+    ...(lives && request.humanFacingWriting ? ['--append-system-prompt', request.humanFacingWriting] : []),
   ];
   if (!request.launcher) args.push(...providerExtensionBinding(request.providerExtensions, request.model, noTools ? [] : request.extensions).args);
   if (request.model) args.push('--model', request.model);

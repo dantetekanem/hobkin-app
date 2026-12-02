@@ -215,7 +215,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     // The tier decides the model that does the work, so it is never left to a default: whoever hands the job over says what it needs.
     if (!options.tier) throw Error(TIER_NEEDED);
     const brief = await readBrief(dependencies.input ?? process.stdin);
-    const started = await startSession({ root: resolveDataRoot(options.root), title: options.title, cwd: options.cwd, brief, keep: options.keep, wake: options.wake, approved: options.approved, tier: options.tier });
+    const started = await startSession({ root: resolveDataRoot(options.root), title: options.title, cwd: options.cwd, brief, keep: options.keep, wake: options.wake, approved: options.approved, tier: options.tier, env: dependencies.env });
     output.write(`${JSON.stringify(started, null, 2)}\n`);
     return 0;
   }

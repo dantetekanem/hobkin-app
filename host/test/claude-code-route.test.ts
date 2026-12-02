@@ -111,6 +111,14 @@ test('a run on Claude Code gets the binary, the settings, its title and its dire
   })
 })
 
+test('only a sidebar session gets its writing directions beside the existing Claude format', async () => {
+  const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
+  for (const request of [session, routine, work]) await run({ ...request, humanFacingWriting: 'Write for a person.' }, {})
+  assert.deepEqual(calls.map(call => call.launch?.directions), [
+    'directions for a routine\n\nWrite for a person.', 'directions for a routine', 'directions for work-do',
+  ])
+})
+
 test('Claude Code missing fails the run with a reason instead of moving it to Pi', async () => {
   const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs, null)
   const result = (await run(work, {})) as { status: string; error: string; harness: string }

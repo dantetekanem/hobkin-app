@@ -70,7 +70,7 @@ test('empty inheritance isolates discovery but retains Hobkin prompts, hooks and
   assert.deepEqual(loader.additionalPromptTemplatePaths, []);
   assert.equal(loader.systemPromptOverride('inherited SYSTEM.md'), undefined);
   assert.deepEqual(loader.agentsFilesOverride({ agentsFiles: [{ path: '/inherited', content: 'no' }] }), { agentsFiles: [] });
-  assert.equal(loader.appendSystemPrompt.length, 7, 'prompt, taste, learning-context, v2-runtime, memory, canvas and widgets');
+  assert.equal(loader.appendSystemPrompt.length, 9, 'main prompts include canvas, widgets, pet and the active writing skill');
   const hooks = {};
   loader.extensionFactories.at(-1)({ on: (name, fn) => { hooks[name] = fn; } });
   const prompt = hooks.before_agent_start({ systemPrompt: 'base' }).systemPrompt;

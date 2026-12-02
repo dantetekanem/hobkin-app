@@ -226,12 +226,14 @@ export function routeHarness(route: HarnessRoute): Harness {
     const commands = chosen.permissions === 'all'
     const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
     route.onClaude?.(String(request.id))
+    const directions = route.directions(purpose)
+    const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
     return route.claude(request, options, {
       claude,
       settings: chosen,
       title: run?.title?.trim() || 'An agent',
       ...(kind === 'sessions' ? { chrome: true } : {}),
-      ...withScheduling({ directions: route.directions(purpose), ...runEnvironment(request) }, scheduling, { durable: false, commands }),
+      ...withScheduling({ directions: writing ? `${directions}\n\n${writing}` : directions, ...runEnvironment(request) }, scheduling, { durable: false, commands }),
     })
   }
 }

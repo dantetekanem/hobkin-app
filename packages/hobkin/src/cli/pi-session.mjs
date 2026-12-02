@@ -17,6 +17,7 @@ import { openRpcSession } from './rpc-session.mjs';
 import { attachUserBash } from './user-bash.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { hobkinCommand } from './work/chat.mjs';
+import { presidentialBrief } from './presidential-brief.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
 import hobkinBridge, { HOBKIN_BRIDGE_TOOLS } from './hobkin-extension.mjs';
 import { createIntegrationExtension } from './integration-extension.mjs';
@@ -132,7 +133,7 @@ const promptText = name => readFileSync(new URL(`../prompts/${name}.md`, import.
 const mainPromptText = name => (name === 'memory' ? `${promptText('memory').trimEnd()}\n\n${promptText('memories')}` : promptText(name));
 
 function mainPrompts(root, config) {
-  return ['prompt', 'taste', 'learning-context', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(name =>
+  const prompts = ['prompt', 'taste', 'learning-context', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(name =>
     mainPromptText(name).replace('{{runtime}}', JSON.stringify({
       root,
       notes: join(root, 'notes'),
@@ -143,6 +144,7 @@ function mainPrompts(root, config) {
       profile: hobkinCommand(root, 'profile'),
       version: HOBKIN_VERSION,
     }, null, 2)));
+  return [...prompts, presidentialBrief()];
 }
 
 function mainSessionFile(root, saved, adopted, fresh) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 — 2026-12-01
+
+- Sidebar agents and top-level sessions now use the built-in Presidential Brief for replies, reports and pull-request descriptions. Reports and pull requests keep their existing formats. Nested helpers do not receive the brief automatically.
+- Align the conversation rail, refine Work filters and queue controls, and keep tips visible while typing.
+
 ## 0.4.0 — 2026-12-01
 
 - The Mac app carries Bun 1.4.5 and Pi. Contributors use the same Bun version to install dependencies, run the tests, and build the app. Existing homes keep their SQLite data.
