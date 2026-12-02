@@ -1,0 +1,451 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import lockfile from 'proper-lockfile';
+import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, newJobId } from './protocol.mjs';
+import { place } from './placement.mjs';
+import { makeBundle, projectOf } from './source.mjs';
+import { askCancel, askedCancels, forgetCancel, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
+import { coordinatorIdentity, factsOf, poolMachines, readContact, readMachines, writeContact } from './machines.mjs';
+import { createLink, linkWords } from './link.mjs';
+
+/**
+ * The compute pool's coordinator on the Mac (085-compute-pool). `submitJob` records a job with its id before anything is
+ * sent. `tickPool`, which the running hobkin calls on its tick and `hobkin pool tick` calls by hand, does the rest under the
+ * pool's lock, in this order: it takes the cancels asked for, asks each machine that holds a job how that job is, places
+ * the queued jobs, sends them, and tells whoever asked about each job that ended. A machine is asked who it is before any
+ * job goes to it in the same tick, so a brief only ever leaves for the worker that was paired, and only for a project that
+ * machine is allowed.
+ */
+
+/** How often a machine is asked about its jobs while the running hobkin ticks every second. */
+export const POLL_MS = 15000;
+// Refusals that are about the machine, not the job: the machine waits until it answers as it should.
+const MACHINE_REFUSALS = new Set(['unpaired', 'not-initialized', 'root', 'version']);
+const MOST_PATCH_FILES = 10000;
+const ticking = new Set();
+
+const holdsSlot = job => HOLDS_SLOT.includes(job.state);
+const sentence = message => String(message).trim().replace(/[.!]?$/, '.');
+
+function briefOf(file) {
+  const size = statSync(file).size;
+  if (!size) throw Error(`${file} is empty.`);
+  if (size > MOST_BRIEF_BYTES) throw Error(`${file} is larger than a pool job's brief may be (${MOST_BRIEF_BYTES} bytes).`);
+  return readFileSync(file, 'utf8');
+}
+
+/**
+ * Records a job for the pool and decides at once whether it can ever go: a job for a machine that is not paired or was
+ * revoked, or that no machine it may use is allowed to work on, is refused here, before anything leaves this Mac, and
+ * `onEnd` hears of it. Otherwise it waits for the tick, with the reason when it cannot go yet. Nothing is sent here.
+ */
+export function submitJob(root, spec, { now = Date.now(), onEnd } = {}) {
+  const { title = 'pool job', briefFile, pin = null, tools = [], cwd = process.cwd(), revision = null, tier, model, effort, caller = { kind: 'cli' } } = spec;
+  if (pin !== null && !MACHINE_NAME.test(pin)) throw Error('A pool job goes to a paired machine by its name, or to any machine.');
+  if (!Array.isArray(tools) || !tools.every(tool => typeof tool === 'string' && TOOL.test(tool))) throw Error('A pool job names its tools such as git or cargo.');
+  if (revision !== null && !REVISION.test(revision)) throw Error('A pool job names its revision by the whole name of a commit.');
+  briefOf(briefFile);
+  const project = projectOf(cwd);
+  if (revision && !project.git) throw Error(`A revision needs a git checkout, and ${cwd} is not in one.`);
+  const job = {
+    id: newJobId(), title: String(title).slice(0, 200), createdAt: stamp(now), state: 'queued', reason: null,
+    pin, machine: null, workerId: null, project: project.key, top: project.top, cwd: resolve(cwd), revision, tools: [...new Set(tools)],
+    ...(tier ? { tier } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+    briefFile: resolve(briefFile), caller, executions: 0, contact: null, cancel: null, result: null, patch: null,
+  };
+  const decision = place(job, poolMachines(root), storedJobs(root));
+  if (decision.kind === 'refuse') Object.assign(job, { state: 'refused', reason: decision.reason, endedAt: stamp(now) });
+  else if (decision.kind === 'wait') job.reason = decision.reason;
+  writeJob(root, job);
+  if (job.state === 'refused' && onEnd) tell({ root, now, onEnd }, job);
+  return { job };
+}
+
+/**
+ * Asks for a job to stop. The tick does it: a job still queued here ends at once, since nothing was sent, and one a
+ * machine has stays pending until that machine's worker says it stopped or that it had already ended. Asking twice is
+ * asking once.
+ */
+export function requestCancel(root, id, { now = Date.now() } = {}) {
+  const job = readJob(root, id);
+  if (!job) throw Error(`No pool job ${id}. hobkin pool jobs lists them.`);
+  if (!job.cancel) askCancel(root, id, now);
+  return readJob(root, id);
+}
+
+/**
+ * One turn of the pool, a no-op until the first job exists. Returns null when another driver holds the pool, otherwise
+ * what the turn did. `pollMs` is how long a machine's last answer stands before it is asked again; 0 asks every turn.
+ */
+export async function tickPool({ root, link = createLink(), now = Date.now(), onEnd, pollMs = POLL_MS } = {}) {
+  const folder = poolFolder(root);
+  if (!existsSync(join(folder, 'jobs')) || ticking.has(folder)) return null;
+  ticking.add(folder);
+  let release = null;
+  try {
+    try {
+      release = await lockfile.lock(folder, { lockfilePath: join(folder, 'tick.lock'), realpath: false, retries: 0, stale: 120000, update: 20000, onCompromised: () => {} });
+    } catch (error) {
+      if (error.code === 'ELOCKED') return null;
+      throw error;
+    }
+    const told = onEnd ?? (await import('./sessions.mjs')).endPoolSession.bind(null, root);
+    return await runTick({ root, link, now, onEnd: told, pollMs });
+  } finally {
+    await release?.().catch(() => {});
+    ticking.delete(folder);
+  }
+}
+
+/** Asks each named machine, or every paired one, who it is now, and keeps what it said. */
+export async function refreshMachines(root, { link = createLink(), now = Date.now(), names } = {}) {
+  const paired = readMachines(root);
+  const chosen = names ?? Object.keys(paired);
+  for (const name of chosen) if (!Object.hasOwn(paired, name)) throw Error(`No machine named ${name} is paired with this hobkin.`);
+  if (!chosen.length) return [];
+  const tick = startTick({ root, link, now, pollMs: 0 });
+  await Promise.all(chosen.map(name => check(tick, tick.settings[name])));
+  keepContact(tick);
+  return chosen.map(name => ({ name, ...tick.contact[name] }));
+}
+
+function startTick({ root, link, now, onEnd = () => {}, pollMs }) {
+  return {
+    root, link, now, onEnd, pollMs, coordinator: coordinatorIdentity(root), settings: readMachines(root), contact: readContact(root),
+    jobs: storedJobs(root), verified: new Set(), touched: new Set(), sent: [], ended: [], faults: [],
+  };
+}
+
+/** One machine's part of a turn: what goes wrong there is kept for the turn's answer and never stops the other machines. */
+const apart = (tick, name, work) => work().catch(error => { tick.faults.push({ machine: name, message: error?.message ?? String(error) }); });
+
+async function runTick(options) {
+  const tick = startTick(options);
+  takeCancels(tick);
+  await Promise.all(machinesToVisit(tick).map(name => apart(tick, name, () => visit(tick, tick.settings[name]))));
+  const sends = placeQueued(tick);
+  const byMachine = Map.groupBy(sends, job => job.machine);
+  await Promise.all([...byMachine].map(([name, jobs]) => apart(tick, name, () => sendAll(tick, tick.settings[name], jobs))));
+  keepContact(tick);
+  for (const job of tick.jobs) if (isEnded(job) && !job.toldAt) tell(tick, job);
+  return { visited: [...tick.touched].sort(), sent: tick.sent, ended: tick.ended, ...(tick.faults.length ? { faults: tick.faults } : {}) };
+}
+
+const save = (tick, job) => writeJob(tick.root, job);
+
+/** Only the machines this turn heard from are written, so a pairing made meanwhile is kept. */
+function keepContact(tick) {
+  if (!tick.touched.size) return;
+  const latest = readContact(tick.root);
+  for (const name of tick.touched) latest[name] = tick.contact[name];
+  writeContact(tick.root, latest);
+}
+
+/** Whoever asked hears of an ended job once; when that fails the next turn tries again. */
+function tell(tick, job) {
+  try {
+    tick.onEnd(job);
+  } catch {
+    return;
+  }
+  job.toldAt = stamp(tick.now);
+  writeJob(tick.root, job);
+}
+
+function takeCancels(tick) {
+  for (const [id, asked] of Object.entries(askedCancels(tick.root))) {
+    // A job that ended and was told is no longer among the tick's, and its cancel came too late.
+    const job = tick.jobs.find(each => each.id === id) ?? storedJob(tick.root, id);
+    if (job && !job.cancel) {
+      if (isEnded(job)) job.cancel = { state: 'too-late', requestedAt: asked.requestedAt, settledAt: stamp(tick.now) };
+      else if (job.state === 'queued') stopUnsent(tick, job, asked.requestedAt, 'Cancelled before it was sent. Nothing left this Mac.');
+      else job.cancel = { state: 'pending', requestedAt: asked.requestedAt };
+      save(tick, job);
+    }
+    forgetCancel(tick.root, id);
+  }
+}
+
+function stopUnsent(tick, job, requestedAt, reason) {
+  Object.assign(job, { state: 'cancelled', reason, endedAt: stamp(tick.now) });
+  job.cancel = { state: 'confirmed', requestedAt, settledAt: stamp(tick.now), by: 'coordinator' };
+  tick.ended.push(job.id);
+}
+
+const due = (tick, name) => {
+  const checkedAt = tick.contact[name]?.checkedAt;
+  return !Number.isFinite(checkedAt) || tick.now - checkedAt >= tick.pollMs;
+};
+
+/** Machines with a job to follow, or that a queued job may go to, whose last answer is old enough to ask again. */
+function machinesToVisit(tick) {
+  const queued = tick.jobs.filter(job => job.state === 'queued');
+  return Object.values(tick.settings).filter(machine => {
+    const following = tick.jobs.some(job => job.machine === machine.name && holdsSlot(job));
+    const wanted = !machine.revokedAt && queued.some(job => (job.pin ? job.pin === machine.name : (machine.projects ?? []).includes(job.project)));
+    return (following || wanted) && due(tick, machine.name);
+  }).map(machine => machine.name);
+}
+
+async function ask(tick, machine, header, source = null) {
+  try {
+    return await tick.link.call(machine, { v: PROTOCOL, ...header }, source);
+  } catch (error) {
+    return { ok: false, unreachable: true, message: error.message };
+  }
+}
+
+const otherWorker = (machine, id) => `a different worker answers at ${linkWords(machine.link)} (${id ?? 'with no id'}), not the one paired as ${machine.name}; if it was reinstalled, remove it and pair it again`;
+const forgotUs = 'its worker no longer knows this hobkin, since it was reset or unpaired; remove it and pair it again';
+
+/** The machine could not be reached, or did not answer as the worker that was paired: its jobs' outcomes are unknown. */
+function noContact(tick, machine, message) {
+  const before = tick.contact[machine.name];
+  tick.contact[machine.name] = {
+    reachable: false, since: before?.reachable === false ? before.since : tick.now, checkedAt: tick.now, message, facts: before?.facts ?? null,
+  };
+  tick.touched.add(machine.name);
+  tick.verified.delete(machine.name);
+  for (const job of tick.jobs.filter(job => job.machine === machine.name && holdsSlot(job))) {
+    if (job.contact?.lost && job.contact.message === message) continue;
+    job.contact = { lost: true, since: job.contact?.since ?? stamp(tick.now), message };
+    save(tick, job);
+  }
+  return false;
+}
+
+function heard(tick, machine, facts) {
+  const before = tick.contact[machine.name];
+  tick.contact[machine.name] = { reachable: true, since: before?.reachable === true ? before.since : tick.now, checkedAt: tick.now, message: null, facts };
+  tick.touched.add(machine.name);
+  tick.verified.add(machine.name);
+}
+
+/** Asks a machine who it is: true when it answers as the worker that was paired, and still knows this hobkin. */
+async function check(tick, machine) {
+  const answer = await ask(tick, machine, { op: 'hello', coordinator: { id: tick.coordinator.id } });
+  if (!answer.ok) return noContact(tick, machine, answer.message);
+  const { reply } = answer;
+  if (!reply.ok) return noContact(tick, machine, `its worker refused: ${reply.message}`);
+  if (reply.worker?.id !== machine.workerId) return noContact(tick, machine, otherWorker(machine, reply.worker?.id));
+  if (!reply.paired) return noContact(tick, machine, forgotUs);
+  heard(tick, machine, factsOf(reply));
+  return true;
+}
+
+/**
+ * One request about a job, with this hobkin's token: the worker's reply, or null when the machine was not reached or did
+ * not answer as the paired worker, which is recorded on the machine and its jobs.
+ */
+async function workerCall(tick, machine, body, source = null) {
+  const answer = await ask(tick, machine, { ...body, coordinator: { id: tick.coordinator.id, token: machine.token } }, source);
+  if (!answer.ok) return noContact(tick, machine, answer.message) || null;
+  const { reply } = answer;
+  if (reply.worker && reply.worker.id !== machine.workerId) return noContact(tick, machine, otherWorker(machine, reply.worker.id)) || null;
+  if (!reply.ok && MACHINE_REFUSALS.has(reply.code)) return noContact(tick, machine, reply.code === 'unpaired' ? forgotUs : `its worker refused: ${reply.message}`) || null;
+  return reply;
+}
+
+async function visit(tick, machine) {
+  if (!(await check(tick, machine))) return;
+  for (const job of tick.jobs.filter(job => job.machine === machine.name && holdsSlot(job))) {
+    if (!(await follow(tick, machine, job))) return;
+  }
+}
+
+/**
+ * What became of a job a machine has, or may have: its state, a cancel waiting for the worker, and its result once it
+ * ended. A job whose sending was never answered is asked about first, and sent again, under its id and to this machine
+ * only, when the worker never got it. False when contact was lost on the way.
+ */
+async function follow(tick, machine, job) {
+  const stopping = job.cancel?.state === 'pending';
+  let reply = await workerCall(tick, machine, { op: stopping && job.state !== 'sending' ? 'cancel' : 'status', jobId: job.id });
+  if (!reply) return false;
+  if (!reply.ok && reply.code === 'unknown-job') {
+    if (job.state !== 'sending') return vanished(tick, machine, job);
+    if (stopping) {
+      stopUnsent(tick, job, job.cancel.requestedAt, `Cancelled before ${machine.name} had it. Nothing ran there.`);
+      save(tick, job);
+      return true;
+    }
+    return send(tick, machine, job);
+  }
+  if (!reply.ok) return true;
+  if (stopping && job.state === 'sending' && !WORKER_ENDED.includes(reply.job?.state)) {
+    reply = await workerCall(tick, machine, { op: 'cancel', jobId: job.id });
+    if (!reply) return false;
+    if (!reply.ok) return true;
+  }
+  adopt(tick, machine, job, reply.job ?? {});
+  return WORKER_ENDED.includes(reply.job?.state) ? collect(tick, machine, job) : true;
+}
+
+/** What the worker's record says, kept on the Mac's job, short of its end, which `collect` records with the result. */
+function adopt(tick, machine, job, record) {
+  const before = JSON.stringify(job);
+  job.workerId ??= machine.workerId;
+  job.acceptedAt = record.acceptedAt ?? job.acceptedAt ?? null;
+  job.startedAt = record.startedAt ?? job.startedAt ?? null;
+  if (Number.isSafeInteger(record.executions)) job.executions = record.executions;
+  if (!WORKER_ENDED.includes(record.state)) job.state = record.state === 'running' ? 'running' : 'accepted';
+  else if (job.state === 'sending') job.state = 'accepted';
+  job.contact = null;
+  job.reason = null;
+  if (job.cancel?.state === 'pending') {
+    if (record.cancel?.stoppedAt) job.cancel = { ...job.cancel, state: 'confirmed', settledAt: record.cancel.stoppedAt };
+    else if (record.cancel?.outcome === 'already-ended') job.cancel = { ...job.cancel, state: 'too-late', settledAt: stamp(tick.now) };
+  }
+  if (JSON.stringify(job) !== before) save(tick, job);
+}
+
+const text = (value, most) => (typeof value === 'string' ? value.slice(0, most) : '');
+
+/** The patch a job brought back, saved beside it. Its base is the revision this Mac sent, whatever the worker says. */
+function keepPatch(tick, job, patch) {
+  if (!job.revision || !patch || typeof patch.text !== 'string') return null;
+  const file = patchFile(tick.root, job.id);
+  const body = patch.text.slice(0, MOST_PATCH_BYTES);
+  writePrivate(file, body);
+  const files = Array.isArray(patch.files) ? patch.files.slice(0, MOST_PATCH_FILES)
+    .filter(entry => typeof entry?.path === 'string').map(({ status, path }) => ({ status: String(status ?? '?').slice(0, 8), path })) : [];
+  const cut = Boolean(patch.cut) || body.length < patch.text.length;
+  return { file, base: job.revision, files, bytes: Buffer.byteLength(body), ...(cut ? { cut: true } : {}) };
+}
+
+/** An ended job's result, kept with its patch beside it. The patch is only saved: nothing applies it. */
+async function collect(tick, machine, job) {
+  const reply = await workerCall(tick, machine, { op: 'result', jobId: job.id });
+  if (!reply) return false;
+  if (!reply.ok || !WORKER_ENDED.includes(reply.result?.outcome)) return true;
+  const { result } = reply;
+  const record = reply.job ?? {};
+  job.result = { outcome: result.outcome, text: text(result.text, MOST_RESULT_CHARS), error: typeof result.error === 'string' ? text(result.error, MOST_RESULT_CHARS) : null };
+  job.patch = keepPatch(tick, job, result.patch);
+  job.state = result.outcome;
+  if (Number.isSafeInteger(record.executions)) job.executions = record.executions;
+  job.startedAt = record.startedAt ?? job.startedAt ?? null;
+  job.endedAt = record.endedAt ?? stamp(tick.now);
+  if (job.cancel?.state === 'pending') {
+    // It ended before the cancel reached it, or with the stop the cancel asked for.
+    job.cancel = result.outcome === 'cancelled' && record.cancel?.stoppedAt
+      ? { ...job.cancel, state: 'confirmed', settledAt: record.cancel.stoppedAt }
+      : { ...job.cancel, state: 'too-late', settledAt: stamp(tick.now) };
+  }
+  save(tick, job);
+  tick.ended.push(job.id);
+  return true;
+}
+
+/** The worker no longer has a job it took, as after its home was reset: what became of it cannot be known now. */
+function vanished(tick, machine, job) {
+  Object.assign(job, {
+    state: 'interrupted', endedAt: stamp(tick.now),
+    reason: `${machine.name} no longer has this job, as if its worker had been reset. What became of it is unknown, and it was not run again.`,
+  });
+  save(tick, job);
+  tick.ended.push(job.id);
+  return true;
+}
+
+function placeQueued(tick) {
+  const machines = Object.fromEntries(Object.entries(tick.settings).map(([name, machine]) => {
+    const seen = tick.contact[name];
+    return [name, { ...machine, tools: seen?.facts?.tools ?? machine.tools ?? [], ...(seen ? { contact: seen } : {}) }];
+  }));
+  const sends = [];
+  for (const job of tick.jobs.filter(each => each.state === 'queued')) {
+    if (job.notBefore > tick.now) continue;
+    const decision = place(job, machines, tick.jobs);
+    if (decision.kind === 'refuse') {
+      Object.assign(job, { state: 'refused', reason: decision.reason, endedAt: stamp(tick.now) });
+      tick.ended.push(job.id);
+      save(tick, job);
+    } else if (decision.kind === 'wait') {
+      if (job.reason !== decision.reason) {
+        job.reason = decision.reason;
+        save(tick, job);
+      }
+    } else {
+      Object.assign(job, { state: 'sending', machine: decision.machine, reason: null, sentAt: stamp(tick.now), notBefore: null });
+      save(tick, job);
+      sends.push(job);
+    }
+  }
+  return sends;
+}
+
+/**
+ * Back in the queue, with nothing left behind on the machine, for placement to decide again. One a worker turned away waits
+ * a poll before it is offered again, so a machine that keeps refusing is not sent the brief every second.
+ */
+function requeue(tick, job, reason, { turnedAway = false } = {}) {
+  Object.assign(job, { state: 'queued', machine: null, sentAt: null, contact: null, reason: reason ?? job.reason, notBefore: turnedAway ? tick.now + tick.pollMs : null });
+  save(tick, job);
+}
+
+function fail(tick, job, reason) {
+  Object.assign(job, { state: 'failed', reason, endedAt: stamp(tick.now), result: { outcome: 'failed', text: '', error: reason } });
+  save(tick, job);
+  tick.ended.push(job.id);
+}
+
+/** A machine's new jobs, one at a time, after it said who it is in this turn. Those not sent go back to the queue. */
+async function sendAll(tick, machine, jobs) {
+  if (!tick.verified.has(machine.name) && !(await check(tick, machine))) {
+    for (const job of jobs) requeue(tick, job, null);
+    return;
+  }
+  for (const [index, job] of jobs.entries()) {
+    if (await send(tick, machine, job)) continue;
+    for (const rest of jobs.slice(index + 1)) requeue(tick, rest, null);
+    return;
+  }
+}
+
+/**
+ * Sends a job to the machine placement chose. Right before anything leaves, the user's settings are read again, so a
+ * machine revoked or a project taken back meanwhile gets nothing. False when no answer came: the job keeps the machine and
+ * its slot, with its outcome unknown until the machine answers again.
+ */
+async function send(tick, machine, job) {
+  const current = readMachines(tick.root)[machine.name];
+  if (!current || current.revokedAt || current.workerId !== machine.workerId || !(current.projects ?? []).includes(job.project)) {
+    requeue(tick, job, null);
+    return true;
+  }
+  let brief;
+  try {
+    brief = briefOf(job.briefFile);
+  } catch (error) {
+    fail(tick, job, `Its brief could not be read: ${sentence(error.message)} Nothing was sent.`);
+    return true;
+  }
+  let bundle = null;
+  try {
+    if (job.revision) bundle = await makeBundle({ top: job.top, revision: job.revision });
+  } catch (error) {
+    fail(tick, job, `Its revision could not be bundled: ${sentence(error.message)} Nothing was sent.`);
+    return true;
+  }
+  try {
+    const sent = { id: job.id, title: job.title, brief, tools: job.tools, revision: job.revision ?? null, ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) };
+    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}) },
+      bundle ? readFileSync(bundle.file) : null);
+    if (!reply) return false;
+    if (!reply.ok) {
+      requeue(tick, job, `${machine.name} did not take it: ${reply.message}`, { turnedAway: true });
+      return true;
+    }
+    const receipt = reply.receipt ?? {};
+    Object.assign(job, {
+      state: receipt.state === 'running' ? 'running' : 'accepted', workerId: reply.worker?.id ?? machine.workerId,
+      acceptedAt: receipt.acceptedAt ?? stamp(tick.now), contact: null, reason: null,
+    });
+    save(tick, job);
+    tick.sent.push(job.id);
+    return true;
+  } finally {
+    bundle?.cleanup();
+  }
+}
