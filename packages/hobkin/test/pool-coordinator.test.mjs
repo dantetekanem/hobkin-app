@@ -3,10 +3,11 @@
 // the same coordinator against real worker processes.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newId } from '../src/cli/pool/protocol.mjs';
+import { MOST_BRIEF_BYTES, newId } from '../src/cli/pool/protocol.mjs';
+import { startSession } from '../src/cli/session.mjs';
 import { allowProject, pairMachine, readMachines, revokeMachine } from '../src/cli/pool/machines.mjs';
 import { readJob, readJobs } from '../src/cli/pool/jobs.mjs';
 import { requestCancel, submitJob, tickPool } from '../src/cli/pool/coordinator.mjs';
@@ -295,4 +296,17 @@ test('the pool command lists machines without their tokens and allows projects b
   assert.equal(out.text.includes(readMachines(space.root).vm1.token), false);
   await assert.rejects(runPoolCommand(space.root, ['pair', 'vm2', '--code', 'ABCD-EFGH'], { output: out }), /--ssh/);
   await assert.rejects(runPoolCommand(space.root, ['pair', 'vm2', '--ssh', '-oProxyCommand=x', '--code', 'ABCD-EFGH'], { output: out }), /destination/);
+});
+
+test('a brief too long to reach an agent on Linux as one argument is refused before the session starts', async t => {
+  const space = await pool(t, { vm1: {} });
+  // Linux takes at most 128 KB in one command-line argument, and the worker hands Pi the prompt as one.
+  const brief = 'x'.repeat(130 * 1024);
+
+  await assert.rejects(startSession({ root: space.root, title: 'Too long', cwd: space.project, brief, machine: 'vm1', tier: 'mid', approved: true }),
+    /one command-line argument/);
+
+  assert.equal(existsSync(join(space.root, 'runtime', 'handoffs', 'sessions.jsonl')), false, 'no session start was recorded');
+  assert.deepEqual(readJobs(space.root), []);
+  assert.ok(MOST_BRIEF_BYTES + 4096 < 128 * 1024, 'the longest brief and the worker\'s preamble fit in one argument');
 });

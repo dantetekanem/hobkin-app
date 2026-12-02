@@ -15,7 +15,9 @@ export const OPEN_OPS = Object.freeze(['hello', 'pair']);
 export const MOST_HEADER_BYTES = 2 * 1024 * 1024;
 export const MOST_SOURCE_BYTES = 256 * 1024 * 1024;
 export const MOST_REPLY_BYTES = 64 * 1024 * 1024;
-export const MOST_BRIEF_BYTES = 1024 * 1024;
+// The worker hands its agent the prompt as one command-line argument, and Linux takes at most 128 KB in one, so a brief
+// stays under that with room for the worker's preamble.
+export const MOST_BRIEF_BYTES = 120 * 1024;
 export const MOST_RESULT_CHARS = 1024 * 1024;
 export const MOST_PATCH_BYTES = 32 * 1024 * 1024;
 

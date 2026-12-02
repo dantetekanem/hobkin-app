@@ -1,4 +1,4 @@
-import { watch } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -495,6 +495,7 @@ export class HobkinApplication {
           app.tickWakes();
           await app.tickAgentSchedules();
           void app.tickSessions();
+          app.tickPool();
           app.tickCompaction();
           retireOffers(app.runtime.directory, app.now());
           retirePickUp(app.runtime.directory, app.now());
@@ -1862,6 +1863,25 @@ export class HobkinApplication {
       }
       return [...this.sessionJobs];
     }).then(jobs => Promise.all(jobs));
+  }
+
+  /**
+   * The compute pool's turn (085-compute-pool): sessions sent to the user's other machines are placed, sent, followed and,
+   * once they end, recorded where a local session's end is, so Chat and the main agent hear of them the same way. Nothing
+   * happens before the first pool job exists. It never holds up the tick, and one turn runs at a time.
+   */
+  tickPool() {
+    const root = this.runtime.directory;
+    if (this.poolTurn || this.runner.stopped || !existsSync(join(root, 'runtime', 'pool', 'jobs'))) return;
+    this.poolTurn = import('./pool/coordinator.mjs')
+      .then(({ tickPool }) => tickPool({ root, now: this.now() }))
+      .then(turn => {
+        this.poolFault = null;
+        if (turn?.ended.length) this.requestRefresh();
+      })
+      // A turn that fails is tried again on the next tick; what failed stays here to read.
+      .catch(error => { this.poolFault = error?.message ?? String(error); })
+      .finally(() => { this.poolTurn = null; });
   }
 
   /**

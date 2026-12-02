@@ -50,12 +50,13 @@ ${chatBoundary}
 `;
 const KEPT = "It starts as a durable hobkin of its own in hobkin's list, under the title you gave it. When a turn ends it stays and waits for the user, with no limit. The user talks to it there, and only the user ends it. Its conversation stays there: you hear only what it sends you with hobkin tell.";
 
-// A brief can hold a whole conversation, and only a short line fits in the job's first message.
-function saveBrief(root, name, brief, ending) {
+// A brief can hold a whole conversation, and only a short line fits in the job's first message. One sent to another machine in
+// the compute pool goes without the lessons learned about the user, which stay on this Mac with their memories (085-compute-pool).
+function saveBrief(root, name, brief, ending, { lessons: withLessons = true } = {}) {
   const folder = handoffs(root);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const file = join(folder, `${name}.md`);
-  const lessons = injectedLessons(root);
+  const lessons = withLessons ? injectedLessons(root) : [];
   const learned = lessons.length ? `\n\n## Learned\n\n${lessons.join('\n')}\n` : '';
   writeFileSync(file, `${brief}${learned}${ending}`, { mode: 0o600 });
   return file;
@@ -89,20 +90,28 @@ function requestJob(root, request) {
  * runs it as one of its background jobs (`session-jobs.mjs`), shown in its agents list. With `keep` it starts instead as a
  * durable hobkin (`hobkins.mjs`) that waits for the user when a turn ends, and the command's `note` says so. `wake` gives the
  * main agent a turn as soon as the session ends, so it can carry on without checking for the report on a timer. `tier` names
- * the model the work needs (`tiers.mjs`); a session with none is ordinary work.
+ * the model the work needs (`tiers.mjs`); a session with none is ordinary work. `machine` sends it to a machine in the
+ * user's compute pool instead (`pool/sessions.mjs`, 085-compute-pool): a paired one by name, or `any`, with the tools
+ * it `needs` there and, with `revision`, the checkout's code at that commit. Without it nothing here changes.
  */
-export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, now = Date.now(), env = process.env }) {
+export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, now = Date.now(), env = process.env, machine, needs, revision }) {
   if (!brief.trim()) throw Error('A session needs a brief: pipe in what to do, what is known and what finished looks like.');
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
+  const pooled = machine !== undefined;
+  if (pooled && keep) throw Error('--keep starts a durable hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
+  if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
   if (!approved) assertNotABurst(root, now);
   const taskClass = taskClassIn(brief);
   const name = sessionName(title);
   // A kept one writes none, but a start that fails leaves why here.
   const report = join(handoffs(root), `${name}.report.md`);
-  const file = saveBrief(root, name, brief, keep ? carryingOn() : finishing(report));
   const folder = resolve(cwd);
+  const pool = pooled ? await import('./pool/sessions.mjs') : null;
+  const checked = pooled ? await pool.checkPoolSession({ cwd: folder, machine, needs, revision, brief }) : null;
+  const file = saveBrief(root, name, brief, keep ? carryingOn() : pooled ? pool.poolFinishing() : finishing(report), { lessons: !pooled });
   recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass }, now);
+  if (pooled) return pool.startPoolSession({ root, name, title, report, brief: file, cwd: folder, tier, machine, needs, checked, now });
   requestJob(root, {
     name, title, cwd: folder, wake,
     ...(!keep && fromMain(root, env) ? { fromSidebar: true } : {}),
