@@ -26,24 +26,48 @@ Decisions made while building S1–S4 (2026-12-02). The spec records intent; thi
 | `cancel` | yes | asks the runner to stop. Confirmed only by the record: `cancelled` with `stoppedAt`, or the job had already ended. |
 | `list` | yes | every job's id, state and times. |
 
-Worker job states: `accepted → running → finished | failed | cancelled | interrupted`. `interrupted` means the runner died without an end (the worker restarted); it is reported, never run again.
+Worker job states: `accepted → running → finished | failed | cancelled | interrupted`. `interrupted` means the runner died without an end (the worker restarted), or `cancelled` when a cancel had been asked for; either is reported, never run again. A coordinator sees only the jobs it sent.
 
 ## Jobs on the Mac
 
-A job is `runtime/pool/jobs/<job-id>.json`, written by rename. Its id is assigned before anything is sent. States: `queued → sending → accepted → running → finished | failed | cancelled | refused | interrupted`.
+A job is `runtime/pool/jobs/<job-id>.json`, written by rename. Its id is assigned before anything is sent. States: `queued → sending → accepted → running → finished | failed | cancelled | refused | interrupted`. Once it ended and the caller was told, it moves to `jobs/done/`, so the tick, which the host runs every second, reads only the jobs under way.
 
+Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made once), `machines.json` (what the user decided per machine: link, paired worker id, token, slots, projects, revoked; written only by the user's `hobkin pool` commands, 0600, tokens never printed), `contact.json` (what each machine last said and whether it answered; written only by the tick) and `cancel/<job-id>.json` (a cancel asked for and not yet taken by the tick). So the user's change and the tick's never overwrite each other, and only the tick, under the pool's lock, rewrites a job that was sent.
+
+- **The tick's order** (`coordinator.mjs`): take the cancels asked for; ask each machine that holds a job, or that a queued job may go to, who it is (`hello`) and how each of its jobs is; place the queued jobs; send them; tell the caller of each job that ended. The host asks a machine again at most every 15 s; `hobkin pool tick` asks every time. A failure on one machine is kept in the turn's answer and never stops the others.
+- **Identity before anything leaves**: a machine said who it is in the same turn before a job goes to it, and every reply's worker id is compared with the one paired. A different worker at the same address, or one that was reset, makes the machine unreachable with that reason, and its jobs wait. Right before a send the user's settings are read again, so a machine revoked or a project taken back since placement gets nothing.
+- **Turned away**: a worker that refuses a job (no free slot, a tool it lacks) keeps nothing; the job waits one poll and is placed again, with the worker's words as its reason.
 - **Placement** is a pure function of the job, the machines and the jobs (`placement.mjs`). A pinned job only ever goes to its machine and waits for it while it is offline, busy or missing a tool. An unpinned job goes to the least busy eligible machine with a free slot, or waits with the reason. A job is refused outright, before anything is sent, when its machine is not paired or was revoked, or when no machine it may use is allowed its project. Placement never changes the destination or the tools the job asked for.
 - **Slots**: a job holds its machine's slot from `sending` until it ends, including while contact is lost, since it may still be running there.
 - **Lost contact** makes the outcome unknown, not failed: the job keeps its machine and its slot, shows `contact.lost`, and on reconnect the coordinator asks for that job id before anything else. A job lost during `sending` is asked about first and sent again only to the same machine, under the same id, which the worker deduplicates.
 - **Cancel** sets `cancel.state = pending` and stays pending, connected or not, until the worker's record shows the stop (`confirmed`) or an end that came first (`too-late`).
 - **Source**: with `--revision`, the coordinator fetches that one commit, depth 1, from the checkout into a temporary repository and bundles it (about 10 MB for hobkin-app). The checkout, its refs and its config are only read. The worker marks the commit shallow, fetches the bundle and checks it out detached, so its `HEAD` is the same commit. Uncommitted files never travel; the CLI says so when there are any.
-- **Patch**: after the agent ends, the worker stages everything in its workspace and returns `git diff --cached --binary <revision>`. The coordinator saves it beside the job and names it in the report. Nothing applies it.
-- **What travels**: the brief, the tools it needs, the revision and its source, the model the tier names. Never the user's directions, memories, credentials, integrations or home. The worker runs the agent with its own login.
+- **Patch**: after the agent ends, the worker stages everything in its workspace and returns `git diff --cached --binary <revision>`. The coordinator saves it as `jobs/<job-id>.patch`, records the revision it sent as the base, and names the file in the report. Nothing applies it.
+- **What travels**: the brief, the tools it needs, the revision and its source, the model the tier names. Never the user's directions, memories, learned lessons, credentials, integrations or home: a pooled session's brief is saved without the lessons a local one gets. The worker runs the agent with its own login.
 
 ## Ordinary delegation
 
 `hobkin session --tier <tier> --machine <name|any> [--needs tool,…] [--revision <rev>]` saves the brief as today, records the session's start as today, and creates a pool job instead of a session request (an older host never sees it, so it cannot run it locally by mistake). The brief sent to the worker ends with "your last reply is your report". When the job ends, its report is written where the session's report goes and the session's end is recorded, so the conversation that started it hears of it exactly as of a local session. With no machine named, nothing changes.
 
+## Running it on a real machine
+
+Not done by any agent: it needs the user's VM, their SSH key and their model login there. Nothing on the VM listens on the network; the Mac reaches it only by SSH.
+
+1. On the VM, as an unprivileged user (here `hobkin`), with git, Bun 1.4.5 and Pi installed and Pi signed in to the user's own model account: check out hobkin-app at the Mac's revision, run `bun install --frozen-lockfile` in `packages/hobkin`, then `hobkin worker init --name proxmox-1 --slots 1`. It prints the worker id and a pairing code. If `hobkin` or `pi` is not on the PATH a non-interactive SSH login gets, use absolute paths: `--agent '["/home/hobkin/.bun/bin/pi","--print","--mode","text","--no-approve"]'` here, and `--remote-command` below.
+2. On the Mac: make sure `ssh hobkin@proxmox-1 true` works with a key and the VM's host key is in `known_hosts` (the link refuses unknown host keys). Then `hobkin pool pair proxmox-1 --ssh hobkin@proxmox-1 --code <code>`, adding for example `--remote-command '/home/hobkin/.bun/bin/bun /home/hobkin/hobkin-app/packages/hobkin/src/cli/main.mjs worker op'` when `hobkin` is not on that PATH, and `hobkin pool allow proxmox-1 <checkout path>`.
+3. A1: `hobkin session --tier mid --machine proxmox-1 --revision HEAD --cwd <checkout> --title "Where am I"` with the brief "Report this machine's hostname and the project's git revision." Compare the report with `hostname` and `git rev-parse HEAD` on the VM and on the Mac. Until the app has restarted onto this code, run `hobkin pool tick` to send and collect it.
+4. A4 and A5 over SSH, on the same VM: a brief that edits a tracked file (its patch comes back, and the Mac checkout stays as it was), and a long brief whose VM loses its network after the job starts (the report arrives once it is back, from one execution).
+5. A2 needs ten such machines with one slot each, and the release-signal run from the Proof section.
+
 ## Evidence kinds
 
 Tests in `packages/hobkin/test/pool-*.test.mjs` run real worker processes on this Mac in temporary folders, over the local link, with a stub agent (`test/fixtures/pool-agent.mjs`). That is simulated evidence: it proves the coordinator, the protocol and the worker, not SSH, a Linux VM, Pi on another machine or ten real computers. Real-machine checks are listed in the report and stay open until someone runs them.
+
+On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a row: acceptance A1–A6 (7), the coordinator against in-memory workers (10), the worker (14), placement (8) and source (5). An export of that commit passed them again with cli-session, cli-session-log, cli-main and cli-application (182 of 182).
+
+## Open
+
+- The running app ticks the pool only once it restarts onto this code. Until then a pool session waits queued, and `hobkin pool tick` sends it by hand.
+- A brief sent to another machine stays under 120 KB: the worker hands Pi the prompt as one command-line argument, and Linux takes at most 128 KB in one.
+- Job folders on a worker, workspaces included, are never removed.
+- A pool session has no row in the agents list while it runs; `hobkin pool jobs` and `hobkin pool job <id>` show it. Pairing is by command only.

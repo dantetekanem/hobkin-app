@@ -3,9 +3,9 @@
   "id": "085-compute-pool",
   "title": "Compute pool",
   "kind": "work",
-  "status": "draft",
+  "status": "doing",
   "depends": [],
-  "updated": "2026-12-01"
+  "updated": "2026-12-02"
 }
 ---
 # Compute pool
@@ -47,10 +47,10 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 
 ## Steps
 
-- [ ] S1 (A1, A6). Pair one worker, limit project access and return one remote Pi result through ordinary delegation.
-- [ ] S2 (A2, A3). Add placement, slot accounting and visible waiting reasons; demonstrate ten-machine concurrency.
-- [ ] S3 (A4). Deliver a pinned revision and return changes without touching the caller's checkout.
-- [ ] S4 (A5). Persist worker receipts, reconcile disconnects and confirm cancellation across the connection.
+- [ ] S1 (A1, A6). Pair one worker, limit project access and return one remote Pi result through ordinary delegation. Built 2026-12-02 in 73e686bfd, 324b5769c, 21a0c86f1 and 766a2d352: `hobkin worker` (init, show, op, run), `hobkin pool` (pair, allow, deny, slots, revoke, remove, refresh, jobs, job, cancel, tick) and `hobkin session --machine`. Seen on this Mac with real worker processes over the local link and a stub agent in place of Pi: with no machine paired a session stays local; a paired worker's report, naming its host and the exact revision, reached the conversation (A1); an unpaired, revoked, project-ineligible or swapped worker got neither brief nor source (A6). Also driven once through the `hobkin` command in a scratch home. Left: A1 on the user's Proxmox VM over SSH with real Pi (notes.md, Running it on a real machine), and one restart of the app, so its own tick sends pool jobs.
+- [ ] S2 (A2, A3). Add placement, slot accounting and visible waiting reasons; demonstrate ten-machine concurrency. Built in 561beaaeb and 21a0c86f1. Seen with ten local worker processes: ten jobs ran at once on ten distinct workers, and an eleventh took only the slot that freed (A2); a job pinned to an offline machine waited, one needing a tool no machine has said so, and no machine accepted either (A3). Left: A2 on ten real machines.
+- [x] S3 (A4). Deliver a pinned revision and return changes without touching the caller's checkout. Built in b117336a5, 324b5769c and 21a0c86f1. Seen: the patch came back against R and applies to a clone of the upstream; the Mac checkout's status, HEAD, refs and config, and the upstream, stayed as they were, and an uncommitted file stayed on the Mac. Not yet run over SSH to a Linux VM.
+- [x] S4 (A5). Persist worker receipts, reconcile disconnects and confirm cancellation across the connection. Built in 324b5769c and 21a0c86f1. Seen with a link that drops on cue: a lost reply to an accept was asked about before anything was sent again, and the job was found running there; after reconnecting, its one execution and one result came back under its id, and the worker gave the same result twice; a cancel sent while the machine was unreachable stayed pending until the worker confirmed the stop. Not yet run with a real network drop.
 
 ## Open questions
 
