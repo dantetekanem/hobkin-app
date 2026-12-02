@@ -56,7 +56,16 @@ export interface BuildFailed {
   error: string
 }
 
+export interface PullObservation {
+  /** A live head check can be newer than the integration's unchanged listing. */
+  listedHead?: string
+  head: string
+  quietUntil: number
+}
+
 export interface ReviewStore {
+  observedPull(target: ReviewTarget): PullObservation | null
+  saveObservedPull(target: ReviewTarget, observation: PullObservation): void
   /** The review built from this commit, with its files, or null when there is none. */
   read(target: ReviewTarget, head: string): Prepared | null
   /** The most recently prepared review of a target, whatever its commit. */
@@ -215,6 +224,15 @@ export function reviewStore(root: string): ReviewStore {
       const folder = folderOf(target)
       mkdirSync(folder, { recursive: true, mode: 0o700 })
       writeWhole(join(folder, 'explicit-merge-head.json'), JSON.stringify({ head }))
+    },
+    observedPull(target) {
+      const saved = readJson<PullObservation>(join(folderOf(target), 'observed-pull.json'))
+      return saved && typeof saved.head === 'string' && Number.isFinite(saved.quietUntil) ? saved : null
+    },
+    saveObservedPull(target, observation) {
+      const folder = folderOf(target)
+      mkdirSync(folder, { recursive: true, mode: 0o700 })
+      writeWhole(join(folder, 'observed-pull.json'), JSON.stringify(observation))
     },
     buildFailed(target) {
       const saved = readJson<Partial<BuildFailed>>(join(folderOf(target), 'build-failed.json'))

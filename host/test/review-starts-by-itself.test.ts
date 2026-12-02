@@ -228,6 +228,11 @@ test('a tracked open pull moving is reviewed at its exact new head, once, until 
   pull = moved
   const again = rework('export const total = (a, b) => Math.round(a + b + 0)\n')
   reviews.watch([{ id: ID, head }])
+  await Promise.resolve()
+  await reviews.settled()
+  assert.deepEqual(reads, [head], 'a new hosted commit waits ten minutes')
+  now += 600_000
+  reviews.watch([{ id: ID, head }])
   await until(() => reads.length === 2)
   await reviews.settled()
   await assessments.settled()
@@ -244,6 +249,11 @@ test('a tracked open pull moving is reviewed at its exact new head, once, until 
   await reviews.settled()
   assert.equal(reads.length, 2)
   now += 31_000
+  reviews.watch([{ id: ID, head }])
+  await Promise.resolve()
+  await reviews.settled()
+  assert.equal(reads.length, 2)
+  now += 600_000
   reviews.watch([{ id: ID, head }])
   await until(() => reads.length === 3)
   await reviews.settled()
@@ -314,6 +324,7 @@ test('a pull request a finished change opened is listed while that change has no
 
   // The background prepares both; the second is stopped while it waits behind the first, so nothing of it ran.
   reviews.watch([{ id: removed, head }, { id: stopped, head }])
+  await Promise.resolve() // Both linked PR head lookups must confirm the queued commits first.
   reviews.stop(stopped)
   await reviews.settled()
   assert.deepEqual(listed().sort(), [removed, 'pr:acme/shop/13'].sort(), 'the stopped change has no row, so its pull request has')
@@ -386,6 +397,148 @@ test('only the opted-in YOLO head starts a change review on publish; repeated pu
   await publishTwice()
   assert.deepEqual(reads, [head, card])
   assert.equal(engine.runs.length, 2)
+})
+
+test('automatic PR selection coalesces distinct pushes, not polls; restart keeps the deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = Date.now()
+  const advance = (ms: number) => { now += ms; t.mock.timers.tick(ms) }
+  const root = temporaryDirectory(t)
+  const sample = sampleReviewSource()
+  const reads: string[] = []
+  const sha = (n: number) => n.toString(16).padStart(2, '0').repeat(20)
+  const heads = new Map([[1, sha(0)], [2, sha(12)]])
+  const source: typeof sample = {
+    head: async (target) => target.kind === 'pull' ? heads.get(target.number) ?? null : null,
+    read: async (target, head) => {
+      reads.push(head)
+      const input = await sample.read(target, head)
+      return { ...input, capture: { ...input.capture, head } }
+    },
+  }
+  const host = () => new Reviews({ store: reviewStore(root), sources: { pull: source, change: source }, now: () => now, work: () => ({ workAction: async () => null }), card: () => null })
+  let reviews = host()
+  t.after(() => reviews.close())
+  const poll = () => {
+    const listed = [...heads].map(([number, head]) => pull(number, { head, updatedAt: new Date(now).toISOString() }))
+    reviews.watch(toPrepare(null, { mine: listed, waiting: listed, sample: false }, { pulls: 'both' }))
+    return reviews.settled()
+  }
+  await poll()
+  for (let push = 1; push <= 10; push++) {
+    advance(59_000)
+    heads.set(1, sha(push))
+    if (push === 1) heads.set(2, sha(13))
+    await poll()
+  }
+  assert.deepEqual(reads, [sha(0), sha(12)])
+  reviews.close()
+  reviews = host()
+  await poll()
+  advance(69_000)
+  await reviews.settled()
+  assert.deepEqual(reads, [sha(0), sha(12), sha(13)], 'the other PR settled first')
+  advance(530_999)
+  await poll()
+  advance(1)
+  await reviews.settled()
+  assert.deepEqual(reads, [sha(0), sha(12), sha(13), sha(10)], 'no extra event needed at the deadline')
+  heads.set(1, sha(11))
+  heads.set(2, sha(14))
+  await poll()
+  reviews.prepare('pr:acme/shop/1', { byAgent: true })
+  await reviews.settled()
+  assert.equal(reads.length, 4, 'the background agent waits too')
+  await reviews.refresh('pr:acme/shop/1')
+  await reviews.settled()
+  heads.delete(2)
+  await poll()
+  advance(600_000)
+  await reviews.settled()
+  assert.deepEqual(reads.slice(4), [sha(11)], 'manual review bypassed the wait; no repeat or closed PR')
+
+  heads.set(1, sha(15))
+  await poll()
+  heads.set(1, sha(16)) // The exact-head check learns of a push before the integration refreshes.
+  advance(600_000)
+  await reviews.settled()
+  assert.equal(reads.at(-1), sha(11))
+  advance(600_000)
+  await reviews.settled()
+  assert.equal(reads.at(-1), sha(16), 'the verified head gets its own quiet period and wake')
+})
+
+test('a failed obsolete read and a superseded queued read do not block the settled commits', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = Date.now()
+  const first = 'a'.repeat(40)
+  const latest = 'b'.repeat(40)
+  let head = first
+  let reject!: (error: Error) => void
+  const reads: string[] = []
+  const sample = sampleReviewSource()
+  const source: typeof sample = {
+    head: async () => head,
+    read: async (target, at) => {
+      reads.push(at)
+      if (at === first) await new Promise<void>((_, fail) => { reject = fail })
+      const input = await sample.read(target, at)
+      return { ...input, capture: { ...input.capture, head: at } }
+    },
+  }
+  const reviews = new Reviews({ store: reviewStore(temporaryDirectory(t)), sources: { change: source, pull: source }, now: () => now, card: () => null, work: () => ({ workAction: async () => null }) })
+  t.after(() => reviews.close())
+  const publish = () => reviews.watch([1, 2].map(n => ({ id: `pr:acme/shop/${n}`, head })), 2)
+  publish()
+  await Promise.resolve()
+  head = latest
+  publish()
+  reject(new Error('old commit disappeared'))
+  await reviews.settled()
+  assert.deepEqual(reads, [first])
+  now += 600_000
+  t.mock.timers.tick(600_000)
+  await reviews.settled()
+  assert.deepEqual(reads, [first, latest, latest])
+})
+
+test('a running Work assessment cannot rate a newer hosted head or duplicate its native review', async (t) => {
+  const { repo, head, rework } = project(t)
+  let now = 1_000_000
+  let card = head
+  let finish!: () => void
+  const runs: string[] = []
+  const engine: AssessRun = async (request) => {
+    runs.push(request.head)
+    if (request.head === head) await new Promise<void>((resolve) => { finish = resolve })
+    return { units: { units: [] }, storyBy: 'host' }
+  }
+  const { reviews, assessments } = hostOn(t, { root: temporaryDirectory(t), repo, card: () => card, pullHead: () => card, now: () => now, engine })
+  const publish = () => {
+    const pr = pull(3, { head: card })
+    const work = { finished: [{ changes: [{ ...TARGET, head: card, pr: pr.url }] }], yolo: { on: true, projects: [{ slug: 'shop', on: true, ready: true, changes: [{ item: TARGET.item, reviewHead: card }] }] } } as unknown as WorkState
+    reviews.watch(toPrepare(work, { mine: [pr], waiting: [pr], sample: false }, { pulls: 'both' }))
+  }
+  publish()
+  await until(() => runs.length > 0)
+  card = rework('export const total = () => 2\n')
+  publish()
+  await Promise.resolve()
+  await reviews.settled()
+  card = rework('export const total = () => 3\n')
+  publish()
+  await Promise.resolve()
+  await reviews.settled()
+  finish()
+  await assessments.settled()
+  assert.deepEqual(runs, [head])
+  assert.equal(reviews.status(ID).assessment?.state, 'idle', 'the old result is not published as the latest')
+  now += 600_000
+  publish()
+  await until(() => runs.length === 2)
+  await assessments.settled()
+  assert.deepEqual(runs, [head, card])
+  assert.equal(reviews.status(ID).assessment?.head, card)
 })
 
 test('a project still getting ready has only its own readiness work rated by itself', () => {

@@ -765,12 +765,12 @@ export class Assessments {
    * Takes a target's change review out of the queue while it only waits its turn, as for a change an agent works on
    * again: one under way goes on. Returns whether one was waiting.
    */
-  unqueue(target: ReviewTarget, why: string): boolean {
+  unqueue(target: ReviewTarget, why: string, head?: string): boolean {
     const mine = `${reviewIdOf(target)}@`
     let dropped = false
     for (let index = this.queue.length - 1; index >= 0; index -= 1) {
       const job = this.queue[index]!
-      if (!this.key(job.target, job.head).startsWith(mine)) continue
+      if (!this.key(job.target, job.head).startsWith(mine) || (head && job.head !== head)) continue
       this.queue.splice(index, 1)
       this.live.delete(this.key(job.target, job.head))
       this.records.delete(this.key(job.target, job.head))

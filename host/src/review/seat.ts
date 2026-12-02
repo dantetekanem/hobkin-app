@@ -272,6 +272,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         },
         // Told once for each run that finishes, with the review to open.
         onReady: ({ target, head, summary, request }) => {
+          if (!reviews.currentPullHead(target, head)) return
           const about = describe(target)
           const named = target.kind === 'change' ? { title: target.item, project: target.slug } : { title: `#${target.number}`, project: `${target.owner}/${target.repo}` }
           void tell?.({ id: reviewIdOf(target), kind: target.kind, title: request?.title ?? about?.title ?? named.title, project: request?.project ?? about?.project ?? named.project, head, at: summary.at, summary })
