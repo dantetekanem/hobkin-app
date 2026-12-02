@@ -186,7 +186,7 @@ export function AgentsDock() {
               data-agents-dock
               // Four rows tall, with room for the headers and the line between the groups. The fades at the edges say the
               // list goes on, instead of a row cut in half. A list that goes on nowhere has no fade to draw.
-              className="overflow-x-hidden overflow-y-auto rounded-2xl outline-none [scrollbar-width:none]"
+              className="group/dock overflow-x-hidden overflow-y-auto rounded-2xl outline-none [scrollbar-width:none]"
               style={{
                 maxHeight: dockHeight(shape),
                 maskImage:
@@ -341,15 +341,15 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
           {pal}
         </span>
       ) : null}
-      <span
-        className={cn(
-          'flex min-w-0 flex-1 items-center gap-2 rounded-[24px] py-1.5 pr-[7px] pl-2 no-pet:pl-0 transition-colors duration-[160ms] ease-[ease]',
-          selected ? 'bg-surface-2' : 'group-hover/agent:bg-tone-1',
-        )}
-      >
+      <span className="flex min-w-0 flex-1 items-center gap-2 py-0.5 pr-[7px] pl-2 no-pet:pl-0">
         {faceBeside ? null : faceCell}
         {faceBeside ? null : pal}
-        <span className="min-w-0 flex-1">
+        <span className={cn(
+          'min-w-0 flex-1 rounded-lg px-2 py-1 transition-colors duration-150',
+          selected
+            ? 'bg-foreground/[0.08] group-focus-visible/dock:outline-2 group-focus-visible/dock:-outline-offset-2 group-focus-visible/dock:outline-ring'
+            : 'group-hover/agent:bg-foreground/[0.04]',
+        )}>
           <span className="block truncate text-[13px] leading-tight">{agent.title}</span>
           <AgentWords agent={agent} />
         </span>
