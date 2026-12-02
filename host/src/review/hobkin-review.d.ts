@@ -30,6 +30,7 @@ declare module 'hobkin/src/cli/client-notices.mjs' {
 
 declare module 'hobkin/src/cli/work/tree.mjs' {
   /** The branch everything starts from, read from what is already in the repository, with no network. */
+  export function knownDefaultBranch(repo: string): Promise<string>
   export function defaultBranch(repo: string): Promise<string>
 }
 

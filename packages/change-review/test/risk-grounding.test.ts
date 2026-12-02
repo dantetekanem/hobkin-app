@@ -104,7 +104,7 @@ test('test-only ratings use the actual file run even without a mapped definition
   const other = 'test/failing.test.js'
   const file = { path, status: 'modified' as const, binary: false, added: 1, deleted: 1 }
   const batch: TestRun = { kind: 'baseline', command: 'bun test', tests: [path, other], failed: [other], exit_code: 1, seconds: 1, condition_state: 'default' }
-  const singleton = { ...batch, tests: [path], failed: [], exit_code: 0 }
+  const singleton: TestRun = { ...batch, tests: [path], failed: [], exit_code: 0, outcome: 'passed' }
   const evidence = (runs: TestRun[]) => needsFacts({ nodes: [], files: [file], checks: [], monitoring: false, runs }).evidence![path]!
   assert.match(evidence([batch, singleton]).text, /passed at head/)
   assert.match(evidence([batch, { ...singleton, not_run: 'no test ran' }]).text, /not run at head/)

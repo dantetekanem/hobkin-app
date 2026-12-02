@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import { whyItAsks } from '../src/cli/work/yolo-pass.mjs';
 
 const HEAD = 'a'.repeat(40);
+const BASE = 'b'.repeat(40);
 const scored = (numbers = {}) => Object.fromEntries(['coverage', 'proof', 'safety', 'visibility', 'rollback']
   .map(name => [name, { score: numbers[name] ?? 10, evidence: `What the review saw of ${name}.` }]));
-const review = (numbers, kind = 'bug-fix') => ({ kind, scores: scored(numbers), head: HEAD, by: 'change-review' });
+const review = (numbers, kind = 'bug-fix') => ({ kind, scores: scored(numbers), head: HEAD, base: BASE, by: 'change-review' });
 
 // One change that merges today, and each case below breaks exactly one rule of it.
 const base = (change = {}) => ({
@@ -17,7 +18,7 @@ const base = (change = {}) => ({
   leftOut: null,
   row: { holds: false },
   item: { state: 'branch', kind: 'fix', review: review() },
-  unit: { sha: HEAD, area: 'src/cli', conflict: false, size: { additions: 100, deletions: 20, files: 2 }, paths: ['src/cli/a.mjs', 'src/cli/b.mjs'], deletedTests: [] },
+  unit: { sha: HEAD, diffBase: BASE, area: 'src/cli', conflict: false, size: { additions: 100, deletions: 20, files: 2 }, paths: ['src/cli/a.mjs', 'src/cli/b.mjs'], deletedTests: [] },
   models: [],
   unmodeled: [],
   ...change,

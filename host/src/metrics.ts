@@ -163,7 +163,8 @@ function addReviews(metrics: WorkMetrics, root: string, store: ReviewStore, unde
       if (summary) {
         const startedAt = Date.parse(progress?.started_at ?? '')
         const tookMs = Number.isFinite(startedAt) ? Date.parse(summary.at) - startedAt : undefined
-        count(target, summary.at, deployOf(summary) === 'risky' ? 'reviewsRisky' : 'reviewsSafe', tookMs)
+        const deploy = deployOf(summary)
+        if (deploy) count(target, summary.at, deploy === 'risky' ? 'reviewsRisky' : 'reviewsSafe', tookMs)
       } else if (progress && !underWay.has(`${id}@${head}`)) {
         count(target, progress.updated_at ?? progress.started_at, 'reviewsFailed')
       }

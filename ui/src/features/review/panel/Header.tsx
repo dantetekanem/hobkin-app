@@ -54,6 +54,8 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
   const pullRequest = pullOfReview(review.id, preparation?.pr)
   const pullRequestPage = pullRequest ? pullUrl(pullRequest) : null
   const { project, item, title, files, additions, deletions, description, base, head } = review.change
+  const comparison = preparation?.comparison
+  const historical = comparison && (comparison !== 'pending' || preparation.stale)
   const Place = pull ? GitPullRequest : FolderGit2
   const place = (
     <>
@@ -89,7 +91,11 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
       <h2 className="mt-1 font-heading text-[17px] leading-[1.28] font-semibold tracking-[-0.02em] text-pretty [overflow-wrap:anywhere]">{title}</h2>
       {pullRequest && live ? <ByLine id={review.id} /> : null}
       {/* A change that lands is never reviewed again, so its review offers no "Try again". */}
-      <Risk badge={headerBadge(assessment, preparation ? assessmentOf(preparation) : undefined)} live={live && !preparation?.landing} merged={preparation?.landing?.state === 'merged'} rebuild={rebuild} />
+      {historical ? (
+        <p className="mt-2 text-sm text-muted-foreground">
+          {comparison === 'integrated' || comparison === 'empty' ? 'No pending changes.' : 'This range is not verified for the current change.'} Historical comparison:
+        </p>
+      ) : <Risk badge={headerBadge(assessment, preparation ? assessmentOf(preparation) : undefined)} live={live && !preparation?.landing} merged={preparation?.landing?.state === 'merged'} rebuild={rebuild} />}
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px] text-muted-foreground">
         <span>
           {files} {files === 1 ? 'file' : 'files'}

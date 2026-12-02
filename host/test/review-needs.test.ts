@@ -63,7 +63,7 @@ test("the project's monitoring and way back, from hobkin's readiness record, are
 function reviewed(t: TestContext, graph: object, card: () => { hobkinNeeds?: ReviewNeeds | null } | null = () => null, start?: string) {
   const root = temporaryDirectory(t)
   const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
-  reviewStore(root).write(target, ({ change: { title: 'Round the totals', project: 'shop', head: HEAD, base: 'b'.repeat(40) } }) as unknown as Review, [])
+  reviewStore(root).write(target, ({ change: { title: 'Round the totals', project: 'shop', head: HEAD, base: 'b'.repeat(40) }, files: [{ path: 'cart.rb' }] }) as unknown as Review, [])
   const folder = assessmentFolder(root, target, HEAD)
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'model', at: '2026-11-23T10:00:00.000Z' }))
@@ -82,7 +82,7 @@ function reviewed(t: TestContext, graph: object, card: () => { hobkinNeeds?: Rev
     now: () => Date.parse('2026-11-24T10:00:00.000Z'),
   })
   t.after(() => reviews.close())
-  return Object.assign(reviews, { folder })
+  return Object.assign(reviews, { root, folder, assessments })
 }
 
 test("a review's status and row carry its ratings, the commit they were made at and hobkin's rate and floors", (t) => {
@@ -115,10 +115,67 @@ test('proof coverage comes from an exact fresh native graph, not an ordinary rat
   }
 })
 
+test('a legacy baseline without a runner verdict cannot answer a review or publish grades, even at the exact range', (t) => {
+  const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
+  const base = 'b'.repeat(40)
+  const run = { kind: 'baseline', tests: Array.from({ length: 24 }, (_, i) => `test/model${i}_test.rb`), failed: [], exit_code: 1, not_run: 'Could not find rack-3.2.9 (Bundler::GemNotFound).' }
+  for (const graph of [{ runs: [run] }, { runs: [{ ...run, exit_code: 0, not_run: undefined }] }, { nodes: [{ runs: [{ ...run, not_run: undefined, failed: run.tests }] }] }]) {
+    const { assessments, folder } = reviewed(t, { base, head: HEAD, needs: ENGINE_NEEDS, ...graph })
+    writeFileSync(join(folder, 'summary.json'), JSON.stringify({ at: '2026-12-02', deploy: 'risky', why: 'Some tests failed.', range: { base, head: HEAD } }))
+    writeFileSync(join(folder, 'story.md'), 'Some tests failed.')
+    assert.equal(assessments.status(target, HEAD, base).state, 'idle')
+    assert.match(assessments.assessmentBlock(target, HEAD, base) ?? '', /without a verified outcome/)
+    assert.equal(assessments.read(target, HEAD, base), null)
+    assert.equal(assessments.needsOf(target, HEAD, base), null)
+  }
+})
+
+test('a replacement that has not reached its checkout cannot republish the previous grade', async (t) => {
+  const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
+  const base = 'b'.repeat(40)
+  const { root, assessments } = reviewed(t, { base, head: HEAD, needs: ENGINE_NEEDS })
+  assert.ok(assessments.needsOf(target, HEAD, base)?.rate)
+  assessments.start({ target, head: HEAD, base, description: { source: 'none' } }, { again: true })
+  assert.equal(assessments.needsOf(target, HEAD, base), null, 'waiting for the checkout')
+  await assessments.settled()
+  assert.equal(assessments.needsOf(target, HEAD, base), null, 'preparation failed')
+  const restarted = new Assessments({ root, run: async () => { throw Error('unused') }, repoOf: () => null })
+  assert.equal(restarted.needsOf(target, HEAD, base), null, 'restarting does not revive a superseded grade')
+})
+
+test('the graph must corroborate a summary that names the current range', t => {
+  const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
+  const base = 'b'.repeat(40)
+  const { assessments, folder } = reviewed(t, { base: 'd'.repeat(40), head: HEAD, needs: ENGINE_NEEDS })
+  writeFileSync(join(folder, 'summary.json'), JSON.stringify({ at: '2026-12-02', deploy: 'safe', range: { base, head: HEAD } }))
+  assert.equal(assessments.status(target, HEAD, base).state, 'idle')
+  assert.equal(assessments.needsOf(target, HEAD, base), null)
+})
+
+test('a focused pass cannot publish a grade over a failed, skipped or unexecuted baseline', (t) => {
+  const run = { kind: 'baseline', tests: ['focused_test.rb'], failed: [], outcome: 'passed', exit_code: 0 }
+  for (const outcome of ['failed', 'passed-with-skips', 'skipped', 'setup-failed', 'inconclusive', 'not-run', 'passed']) {
+    const { assessments } = reviewed(t, { base: 'b'.repeat(40), head: HEAD, runs: [{ ...run, tests: ['baseline_test.rb'], outcome, exit_code: outcome === 'passed' ? 0 : 1 }, run], needs: ENGINE_NEEDS })
+    const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
+    assert.equal(assessments.status(target, HEAD).state, 'ready', 'the assessment itself is complete')
+    assert.equal(Boolean(assessments.needsOf(target, HEAD)?.rate), outcome === 'passed', outcome)
+    assert.equal(Boolean(assessments.notRatedOf(target, HEAD)?.why), outcome !== 'passed', outcome)
+    assert.equal(Boolean(assessments.assessmentBlock(target, HEAD, 'b'.repeat(40))), outcome !== 'passed', outcome)
+  }
+})
+
+test('a refused proof step with no test command yields no grades', (t) => {
+  const why = 'the checkout has uncommitted changes.'
+  const { assessments } = reviewed(t, { test_evidence_version: 1, runs: [], nodes: [{ facts: { proof: { evidence: `tests were not run: ${why}` } } }], needs: ENGINE_NEEDS })
+  const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
+  assert.equal(assessments.needsOf(target, HEAD), null)
+  assert.match(assessments.notRatedOf(target, HEAD)?.why ?? '', /uncommitted/)
+})
+
 test('a changed stack base invalidates a same-head score on the card and in the list', async (t) => {
   const reviews = reviewed(t, { base: 'b'.repeat(40), head: HEAD, needs: ENGINE_NEEDS }, undefined, 'a'.repeat(40))
   const id = 'change:shop:a1'
-  assert.equal(reviews.status(id).rating?.state, 'rated')
+  assert.equal(reviews.status(id).rating?.state, 'nothing', 'the current base is not yet verified')
   await reviews.lookAgain(id)
   assert.equal(reviews.status(id).stale, true)
   assert.equal(reviews.status(id).assessment?.state, 'idle')

@@ -1,7 +1,7 @@
 import { proofNode } from '../src/node-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -10,7 +10,7 @@ import type { ProofRequest, ProofResult, Runbook } from '../src/proof.ts'
 import { reviewChange } from '../src/pipeline.ts'
 import type { ScanOutcome } from '../src/scan.ts'
 import { applyRiskEvents } from '../src/risk.ts'
-import type { Level, ModelCheck, ModelRunner, Progress, ReviewNode, Scan, ScanAnchor, Units } from '../src/types.ts'
+import type { Graph, Level, ModelCheck, ModelRunner, Progress, ReviewNode, Scan, ScanAnchor, Units } from '../src/types.ts'
 
 /** A git repository whose base commit holds `before` and whose head commit holds `after` on top of it. */
 function repoOf(t: TestContext, before: Record<string, string>, after: Record<string, string>) {
@@ -526,6 +526,26 @@ test('a change of tests alone runs them at its commit, and the graph keeps every
   assert.deepEqual(result.graph.not_run, [{ path: 'test/models/cart_test.rb', why: 'this review runs tests with the test script in package.json runs node --test, which does not take it.' }])
   const saved = JSON.parse(readFileSync(join(out, 'graph.json'), 'utf8'))
   assert.deepEqual([told(saved), saved.not_run], [told(result.graph), result.graph.not_run], 'graph.json keeps them')
+})
+
+test('a missing locked gem blocks 24 requested files without obscuring independent passes and a failing assertion', async t => {
+  const ruby = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`test/models/cart${i}_test.rb`, 'class CartTest; end\n']))
+  const { repo, base, out, git } = repoOf(t, { 'package.json': PACKAGE }, {
+    ...ruby, 'bin/rails': `#!/bin/sh\necho "Could not find gem 'rack (= 3.2.9)' in locally installed gems. (Bundler::GemNotFound)" >&2\nexit 1\n`,
+    'test/focused.test.js': `${TEST_HEADER}\nfor (let i = 0; i < 12; i++) test('case '+i, () => assert.equal(i, i))\n`,
+    'test/broken.test.js': `${TEST_HEADER}\ntest('broken', () => assert.equal(1, 2))\n`,
+  })
+  chmodSync(join(repo, 'bin/rails'), 0o755)
+  git('commit', '--quiet', '-am', 'Make Rails executable')
+  const progress: string[] = []
+  await reviewChange({ cwd: repo, base, head: git('rev-parse', 'HEAD'), out, scan: scanning(scanWith([])), onProgress: p => progress.push(p.now) })
+  const graph: Graph = JSON.parse(readFileSync(join(out, 'graph.json'), 'utf8'))
+  assert.equal(graph.test_evidence_version, 1)
+  const setup = graph.runs!.find(run => run.outcome === 'setup-failed')!
+  assert.deepEqual([setup.tests.length, setup.failed, setup.cases], [24, [], undefined])
+  assert.match(setup.not_run!, /rack.*3\.2\.9/)
+  assert.ok(progress.some(line => /24 test files requested; setup-failed: .*rack/.test(line)))
+  assert.deepEqual(graph.runs!.filter(run => run.tests.length === 1).map(run => [run.outcome, run.cases?.length]), [['failed', 1], ['passed', 12]])
 })
 
 test('a Rails app’s review runs its JavaScript tests with its JavaScript command, beside Rails’s', async (t) => {

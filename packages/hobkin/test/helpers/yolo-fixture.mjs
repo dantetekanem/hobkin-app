@@ -54,7 +54,7 @@ export function finished(h, title, { slug = 'api', kind = 'bug-fix', numbers, it
   else branched(h.checkouts[slug], branch);
   const head = git(h.checkouts[slug], 'rev-parse', branch);
   const { id } = fileItem(h.root, slug, { key: title, kind: 'fix', title, brief: 'Evidence and first change.', ...item }, NOW);
-  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind, scores: scored(numbers), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind, scores: scored(numbers), head, base: git(h.checkouts[slug], 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { id, branch, head };
 }
 
@@ -95,6 +95,6 @@ export function modeledChange(h, title) {
   branched(h.checkouts.api, branch, 'app.txt', `${title}\n`);
   const head = git(h.checkouts.api, 'rev-parse', branch);
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, base: git(h.checkouts.api, 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { id, branch, head };
 }

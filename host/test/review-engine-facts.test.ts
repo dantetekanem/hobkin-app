@@ -117,7 +117,7 @@ test("an unchanged test that covered the code before takes its status from the e
   }]
   const assessments = reviewed(t, review, {
     nodes: [{ ...doingAfterNode, tests }],
-    runs: [{ kind: 'baseline', tests: ['test/doing.test.ts'], failed: [], exit_code: 0 }],
+    runs: [{ kind: 'baseline', tests: ['test/doing.test.ts'], failed: [], exit_code: 0, outcome: 'passed' }],
   })
 
   const shown = assessments.present(TARGET, review, files)!
@@ -261,7 +261,7 @@ test('a test the change review names in a file the review does not hold joins as
 test('a test the change removed has no result at the change\'s commit, and says it was removed', async (t) => {
   const withZero = `${testFile}${lines("test('formats zero', () => {", "  expect(doingAfter('', 'read')).toBe('');", '});')}`
   const { review, files } = await prepared(saysResearching, { 'test/doing.test.ts': withZero })
-  const assessments = reviewed(t, review, { nodes: [doingAfterNode], runs: [{ kind: 'baseline', tests: ['test/doing.test.ts'], failed: [], exit_code: 0 }] })
+  const assessments = reviewed(t, review, { nodes: [doingAfterNode], runs: [{ kind: 'baseline', tests: ['test/doing.test.ts'], failed: [], exit_code: 0, outcome: 'passed' }] })
 
   const shown = assessments.present(TARGET, review, files)!
 

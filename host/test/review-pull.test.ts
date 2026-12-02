@@ -108,6 +108,7 @@ function fakeEngine({ fail = false } = {}) {
     const steps = [{ id: 'triage', status: 'done', done: 1, total: 1, seconds: 1 }, { id: 'map-proof', status: 'running', done: 1, total: 2, seconds: null }]
     request.onProgress({ percent: 30, now: 'map-proof: finding how this repository runs its tests', eta_seconds: 20, steps })
     request.onProgress({ percent: 50, now: 'map-proof: revert run for Cart#total: 1 test file, exit 1', eta_seconds: 10, steps })
+    request.onProgress({ percent: 55, now: 'map-proof: baseline run for every candidate test: 24 test files requested; setup-failed: missing rack-3.2.9', eta_seconds: 5, steps })
     if (fail) throw new Error('bin/rails test could not start: the database is not set up.')
     const write = (name: string, value: unknown) => writeFileSync(join(request.out, name), typeof value === 'string' ? value : JSON.stringify(value))
     write('story.md', '# Round the total\n\n## Opening\n\n**Does:** Rounds the cart total and adds a count.\n')
@@ -124,7 +125,8 @@ function fakeEngine({ fail = false } = {}) {
     const node = { critical: false, level: { current: 'high' } }
     // The test passed at head and failed with the total put back: it proves the change.
     const ran = [
-      { kind: 'baseline', tests: ['test/models/cart_test.rb'], failed: [] },
+      { kind: 'baseline', tests: ['test/models/cart_test.rb'], failed: [], exit_code: 0, outcome: 'passed' },
+      { kind: 'baseline', tests: ['test/integration/shop_test.rb'], failed: [], exit_code: 1, outcome: 'setup-failed', not_run: 'Missing rack-3.2.9.' },
       { kind: 'revert', node: 'n1', tests: ['test/models/cart_test.rb'], failed: ['test/models/cart_test.rb'], failed_at: [{ path: 'test/models/cart_test.rb', line: 3 }] },
     ]
     write('graph.json', {
@@ -275,8 +277,9 @@ test('a pull request’s change review says what it reviews and logs what it did
     'Mapping the callers and callees.',
     'Read 2 changed files: 4 lines added and 2 lines removed.',
     'Finding how this repository runs its tests.',
-    'Put Cart#total back as it was and ran 1 test file: they fail, so they prove it.',
-    'Finished: Risky to deploy. 1 part can break.',
+    'Revert run for Cart#total: 1 test file requested; command exited 1 (test outcome unknown).',
+    'Baseline run for every candidate test: 24 test files requested; setup failed; tests did not run: missing rack-3.2.9.',
+    'Finished: Risky to deploy. Baseline: setup failed; tests did not run. Missing rack-3.2.9.',
   ]
   let at = -1
   for (const line of expected) {
@@ -284,7 +287,7 @@ test('a pull request’s change review says what it reviews and logs what it did
     assert.ok(found > at, `the log says "${line}" in its place:\n${log.join('\n')}`)
     at = found
   }
-  assert.equal(done.log!.find((line) => line.text.startsWith('Put Cart#total'))?.step, 'map-proof')
+  assert.equal(done.log!.find((line) => line.text.startsWith('Baseline run for every candidate test:'))?.step, 'map-proof')
 
   // The list of AI reviews has it, ready, with what it reviews but not its steps or its log.
   const item = reviews.list().reviews.find((entry) => entry.id === ID)!

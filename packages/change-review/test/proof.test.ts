@@ -518,7 +518,7 @@ test('a test that fails on revert proves the definition, one that still passes d
       ['baseline', 'n2', 'test/flow/checkout.test.ts', ''],
       ['baseline', 'n2', 'test/shop.test.ts', ''],
       ['revert', 'n3', 'test/flow/checkout.test.ts', ''],
-      ['revert', 'n4', 'test/shop.test.ts', 'test/shop.test.ts'],
+      ['revert', 'n4', 'test/shop.test.ts', ''],
     ],
   )
   const first = result.runs[0]!
@@ -622,7 +622,7 @@ test('a test the runner never ran, or one that also fails at head, proves nothin
   // The passing first run named the left-out file too; run alone, it is seen not to run at all.
   assert.deepEqual(result.nodes.n1, {
     value: 'unknown',
-    evidence: 'the test runner found no test to run in test/flow/a.excluded.test.js.',
+    evidence: 'test/flow/a.excluded.test.js: the test runner found no test to run.',
     observedBy: [],
     doubles: [],
     stillPass: [],
@@ -846,7 +846,13 @@ test('a run that could not start, was stopped or ran no test fails no file and s
       "if (mode === 'none') { console.log('No test files found, exiting with code 1'); process.exit(1) }",
       "if (mode === 'zero') { console.log('0 runs, 0 assertions, 0 failures, 0 errors, 0 skips'); process.exit(0) }",
       "if (mode === 'split' && files.length > 1) process.exit(1)",
-      "if (mode === 'split' && files[0].startsWith('test/a')) process.exit(0)",
+      "if (mode === 'split' && files[0].startsWith('test/a')) { console.log('1 runs, 1 assertions, 0 failures, 0 errors, 0 skips'); process.exit(0) }",
+      "if (mode === 'rack') { console.error(\"Could not find gem 'rack (= 3.2.9)' in locally installed gems. (Bundler::GemNotFound)\"); process.exit(1) }",
+      "if (mode === 'skip') { console.log('1 runs, 0 assertions, 0 failures, 0 errors, 1 skips'); process.exit(0) }",
+      "if (mode === 'partial') { console.log('2 runs, 1 assertions, 0 failures, 0 errors, 1 skips'); process.exit(0) }",
+      "if (mode === 'unclear') process.exit(1)",
+      "if (mode === 'silent') process.exit(0)",
+      "if (mode === 'failure') { console.log('1 runs, 1 assertions, 1 failures, 0 errors, 0 skips'); process.exit(1) }",
       "writeFileSync(process.env.MARK, files.join(' '))",
       'setInterval(() => {}, 1000)',
     ),
@@ -875,6 +881,15 @@ test('a run that could not start, was stopped or ran no test fails no file and s
   const all = changedTests.join(' ')
 
   assert.deepEqual(told((await prove('gems')).runs), [[all, '', 'the test command could not start here (Could not find rails-8.1.3.1 in locally installed gems (Bundler::GemNotFound)).']])
+  const blocked = await prove('rack')
+  assert.deepEqual(blocked.runs.map(run => [run.outcome, run.failed]), [['setup-failed', []]])
+  assert.match(blocked.runs[0]!.not_run!, /rack.*3\.2\.9/)
+  assert.deepEqual(blocked.findings, [])
+  for (const [mode, expected] of [['skip', 'skipped'], ['partial', 'passed-with-skips'], ['silent', 'inconclusive'], ['unclear', 'inconclusive'], ['failure', 'failed']]) {
+    const proof = await prove(mode!)
+    assert.deepEqual([...new Set(proof.runs.map(run => run.outcome))], [expected])
+    assert.equal(proof.findings.filter(f => f.rule === 'failing-test').length, mode === 'failure' ? changedTests.length : 0)
+  }
   // Run alone, each file is seen to hold no test the runner runs.
   const none = 'the test runner found no test to run.'
   assert.deepEqual(told((await prove('none')).runs), [[all, '', none], ['test/a.test.js', '', none], ['test/b.test.js', '', none], ['test/c.test.js', '', none]])

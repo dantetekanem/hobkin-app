@@ -14,7 +14,7 @@ import { areaOf, isTestPath } from './patterns.mjs';
 import { offerRiskChecks } from './risk-check.mjs';
 import { readOnce } from './one-read.mjs';
 import { modelsAt, sameCodeAs, specsAt } from './proofs.mjs';
-import { BRANCH_PREFIX, changesOnlyDocs, defaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
+import { BRANCH_PREFIX, changesOnlyDocs, currentBranch, knownDefaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
 import { chosenProjects, fileItem, isGoal, paths, readItems, readKeptJson, runnableStates, updateItem } from './store.mjs';
 
 export const SHIP_KIND = 'pr-fix';
@@ -61,7 +61,7 @@ const PATCH_CHECK_TIMEOUT_MS = 60000;
 // of it the system juggling up to 88 git processes, and two at a time 28 s and 48 CPU seconds.
 const AT_ONCE = 2;
 // Which reading of a branch `readAt` is. A change to what `branchFacts` reads or how raises it, so nothing an older reading saved is kept.
-const READ_VERSION = 2;
+const READ_VERSION = 3;
 // A survey asked for while another runs waits up to five minutes, asking again every 200 ms.
 const SURVEY_LOCK = { realpath: false, stale: 30000, update: 5000, retries: { retries: 1500, factor: 1, minTimeout: 200, maxTimeout: 200 } };
 
@@ -266,13 +266,12 @@ async function defaultCopies(repo, base) {
 }
 
 /**
- * Where a change left its default branch: the nearest commit its head shares with either copy. A run branches from origin's, so once the two
- * part, this machine's alone would count what origin merged since as the change's own. A head one copy already holds is measured from this
- * machine's copy, as before.
+ * Match Review's intended default: the fetched remote when available, otherwise the local default. A head already
+ * integrated has no pending diff. Missing ancestry is not permission to widen the comparison.
  */
 async function startOfChange(repo, copies, head) {
-  const forked = head ? await gitOrNothing(repo, 'merge-base', head, ...copies) : '';
-  return forked && forked !== head ? forked : copies[0];
+  const forked = head ? await gitOrNothing(repo, 'merge-base', head, copies.at(-1)) : '';
+  return forked || null;
 }
 
 /** What the branch changes, whatever it sits on, so a rebase that changed nothing has the same answer. */
@@ -392,6 +391,7 @@ async function branchFacts({ repo, copies, tip, name, sha }) {
     title: commitTitle(await gitOrNothing(repo, 'log', '-1', '--format=%B', name)),
     size: await sizeOfRange(repo, start, name),
     ...touched,
+    diffBase: start && touched.paths.length ? start : null,
     ...(models.length ? { models } : {}),
     ...(sameCode.length ? { sameCode } : {}),
     behind: await commitsBehind(repo, tip, sha),
@@ -404,10 +404,11 @@ async function branchFacts({ repo, copies, tip, name, sha }) {
 
 /** The facts of `branchFacts` as the last survey wrote them, with a conflict git could not answer then asked again. */
 async function factsKept(repo, tip, name, kept) {
-  const { title, size, area, paths, deletedTests, models, sameCode, behind, conflict, onlyDocs, change } = kept;
+  const { title, size, area, paths, deletedTests, models, sameCode, behind, conflict, onlyDocs, change, diffBase } = kept;
   return {
     title,
     size,
+    diffBase,
     area,
     paths,
     deletedTests,
@@ -446,7 +447,7 @@ async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades
     title,
     openedAt: new Date(at).toISOString(),
     ...facts,
-    homeActionable: !await sameTree(repo, sha, tip),
+    homeActionable: Boolean(facts.diffBase) && !await sameTree(repo, sha, tip),
     ...(pullsUnknown ? { pullsUnknown: true } : {}),
     safety: await safetyOf({ repo, name, sha, change: facts.change, grades, before, sameCode: facts.sameCode ?? [] }),
     ...await placesOf({ repo, name, sha, others, kept }),
@@ -462,7 +463,7 @@ async function pullHead({ repo, start, pr, grades, previous }) {
   const sha = pr.headRefOid ?? null;
   if (!sha) return { sha, safety: null };
   const here = Boolean(await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`));
-  const change = here ? await changeOf(repo, start, sha) : null;
+  const change = here && start ? await changeOf(repo, start, sha) : null;
   const before = (previous.open ?? []).find(unit => unit.branch === pr.headRefName);
   return {
     sha,
@@ -491,7 +492,8 @@ async function treesHeld(repo, trees) {
 async function surveyProject({ repo, trees, previous = {}, now, gh, grades, finished, adoptedPulls, settling }) {
   // `gitOrNothing` hears a missing folder as an empty repository, which would pass for a project with nothing open.
   if (!await gitOrNothing(repo, 'rev-parse', '--git-dir')) throw Error(`Cannot read ${repo}.`);
-  const base = await defaultBranch(repo);
+  const knownBase = await knownDefaultBranch(repo);
+  const base = knownBase || await currentBranch(repo);
   const tip = await landingTip(repo, base);
   const listed = await localBranches(repo, base, finished);
   // A branch whose change landed by another commit has landed as surely as one merged, so it is no open work either.
@@ -529,11 +531,12 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   const surveyPull = async pr => {
     const head = pr.headRefOid ?? null;
     const headHere = Boolean(head) && Boolean(await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${head}^{commit}`));
-    const start = await startOfChange(repo, copies, head);
-    const read = headHere ? await pathsOf(repo, start, head) : {};
+    const start = headHere && /^[0-9a-f]{40}$/.test(pr.baseRefOid) ? await gitOrNothing(repo, 'merge-base', head, pr.baseRefOid) : null;
+    const read = start ? await pathsOf(repo, start, head) : {};
     return {
       ...pullUnit(pr),
       ...read,
+      diffBase: read.paths?.length ? start : null,
       headHere,
       homeActionable: await needsReview(pr, head, headHere),
       ...(headHere ? { models: await modelsAt(repo, head, read.paths) } : {}),
@@ -545,7 +548,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   const specs = (await specsAt(repo, tip)).map(({ spec, sha256, models }) => ({ spec, sha256, models }));
   return {
     survey: {
-      open: [...openPulls, ...units],
+      open: [...openPulls, ...units.map(unit => knownBase ? unit : { ...unit, diffBase: null })],
       lastMergeAt: latest(merges),
       trees: await treesHeld(repo, trees),
       readAt,

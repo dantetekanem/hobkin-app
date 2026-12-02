@@ -4,11 +4,13 @@
  * commit the change is at, and only complete. Nothing an agent's run writes can pass for them: the runtime's `item`
  * command takes none, and no command or tool of this app names the door, which only the host walks through.
  */
+import { withdrawGrades } from 'hobkin/src/cli/work/review-grades.mjs'
 import { NEED_NAMES, type NeedKind, type NeedName, type NeedScore, type ReviewNeeds } from '#shared/review/needs.ts'
 import { reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
 
 /** What `recordGrades` takes (`assertReview` in hobkin's `classified.mjs`): a kind, the full commit, and each score with its line. No rate. */
 export interface Grades {
+  base: string
   kind: NeedKind
   head: string
   scores: Record<NeedName, NeedScore>
@@ -25,7 +27,7 @@ export type GradeOutcome = { state: 'recorded' } | { state: 'refused'; why: stri
 
 /** The ratings as the runtime takes them, or null when they are not the change review's own, complete, and at this commit. */
 export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | null): Grades | null {
-  if (!needs || needs.by !== 'change-review' || !needs.kind || !head || needs.head !== head) return null
+  if (!needs?.base || !/^[0-9a-f]{40}$/.test(needs.base) || needs.base === head || needs.by !== 'change-review' || !needs.kind || !head || needs.head !== head) return null
   const scores = {} as Record<NeedName, NeedScore>
   for (const name of NEED_NAMES) {
     const given = needs.scores[name]
@@ -33,7 +35,7 @@ export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | n
     if (!given || !given.evidence.trim()) return null
     scores[name] = { score: given.score, evidence: given.evidence }
   }
-  return { kind: needs.kind, head: needs.head, scores, ...(needs.kind === 'state-machine' && needs.proofCoverage && !needs.missing && !needs.atOtherCommit ? { proofCoverage: needs.proofCoverage } : {}) }
+  return { base: needs.base, kind: needs.kind, head: needs.head, scores, ...(needs.kind === 'state-machine' && needs.proofCoverage && !needs.missing && !needs.atOtherCommit ? { proofCoverage: needs.proofCoverage } : {}) }
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -63,6 +65,16 @@ export class GradesBridge {
     this.options = options
   }
 
+  private readonly generations = new Map<string, number>()
+
+  withdraw(target: ReviewTarget, head: string, base: string) {
+    if (target.kind !== 'change') return
+    const key = `${reviewIdOf(target)}@${head}`
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1)
+    this.done.delete(key)
+    withdrawGrades(this.options.root(), target.slug, target.item, head, base)
+  }
+
   /** What became of this change's grades at this commit, when the host sent or refused to send them. */
   outcomeOf(target: ReviewTarget, head: string): GradeOutcome | undefined {
     return this.done.get(`${reviewIdOf(target)}@${head}`)?.outcome
@@ -78,7 +90,9 @@ export class GradesBridge {
     const known = this.done.get(key)
     if (known?.evidence === evidence && known.outcome.state !== 'unavailable') return known.outcome
 
+    const generation = this.generations.get(key)
     const { recordGrades } = await (this.options.runtime ?? hobkinGradesRuntime)()
+    if (generation !== this.generations.get(key)) return { state: 'skipped', why: 'A new review is replacing these grades.' }
     if (!recordGrades) {
       // Not kept: once hobkin has the door, the same review goes.
       const none: GradeOutcome = { state: 'unavailable' }

@@ -128,6 +128,11 @@ const short = (commit: string) => commit.slice(0, 7)
 
 /** What an outdated or a carried review says of the commit it was built for, read without trust. Null for any other. */
 function standingOf(item: ReviewListItem, turn: ReviewTurn | null): string | null {
+  const range = item.historical
+  if (range || item.comparison === 'integrated' || item.comparison === 'empty' || item.comparison === 'unknown') {
+    const pending = item.comparison === 'integrated' || item.comparison === 'empty' ? 'No pending changes.' : 'No verified review of the current comparison.'
+    return range ? `${pending} Historical: ${short(range.base)}..${short(range.head)}.` : pending
+  }
   const outdated = readOutdated(item.outdated)
   if (outdated) return [`Outdated: built for ${short(outdated.builtFor)}.`, turn?.why].filter(Boolean).join(' ')
   const carried = readCarried(item.carried)

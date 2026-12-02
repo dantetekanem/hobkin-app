@@ -7,6 +7,8 @@
  * proof refuses a checkout that is not exactly the change. No coverage tooling, clone or sandbox.
  */
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { prepareRuby } from './locked-ruby.ts'
+import { runOutcome } from './run-evidence.ts'
 import { proofNode } from './node-runtime.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -801,7 +803,7 @@ export function proofOf({
     const unsettled = ended('unsettled')
     if (unsettled.length) return answer('unknown', `${fail(unsettled)} when ${what}, and again at head with nothing changed: that failure does not show the change.`)
     const notRun = ended('not-run')
-    if (notRun.length) return answer('unknown', `the test runner found no test to run in ${listed(notRun)} when ${what}.`)
+    if (notRun.length) return answer('unknown', `no conclusive result for ${listed(notRun)} when ${what}.`)
     const passed = paths(observations)
     const one = passed.length === 1
     const doesWhat = mutation === 'revert' ? 'checks the change' : 'reaches it'
@@ -865,6 +867,7 @@ type Ran = { outcomes: Map<string, Outcome>; unstarted?: Map<string, string> } |
 interface Command {
   cwd: string
   book: Runbook
+  setupFailure?: NonNullable<Awaited<ReturnType<typeof prepareRuby>>['failure']>
   env: NodeJS.ProcessEnv
   timeoutMs: number
   signal?: AbortSignal
@@ -899,17 +902,12 @@ function tailOf(run: Started, timeoutMs: number): string {
   return lines
 }
 
-/**
- * What vitest and jest say when the files they were given hold no test their configuration runs. They then exit
- * non-zero, which is not a test failing: the file did not run.
- */
-const NO_TESTS = [/^\s*No test files found\b/m, /^\s*No tests found\b/m]
-
 /** What a runner prints once tests have run, whatever their result: minitest and Rails, node, RSpec, jest and vitest. */
 const RAN_TESTS = [/\b\d+ (runs|tests), \d+ assertions/, /^[#ℹ] tests \d+/m, /\b\d+ examples?, \d+ failures?/, /^\s*Tests:?\s+\d+/m, /^\s*Test Files\s+\d+/m]
 /** What a test command prints when it dies while starting: a gem, a module or a database it needs is not there. */
 const NOT_STARTED = [
-  /\bCould not find [\w.-]+-\d[^\n]*/,
+  /\bCould not find (?:[\w.-]+-\d|gem ['"])[^\n]*/,
+  /\bBundler::(?:GemNotFound|VersionConflict)[^\n]*/,
   /\bRun `bundle install`[^\n]*/,
   /\bCould not locate Gemfile[^\n]*/,
   /\b(?:Error: )?Cannot find (?:module|package) [^\n]*/,
@@ -932,23 +930,25 @@ export function couldNotStart(output: string, code: number | null): string | nul
   return null
 }
 
-/** Runner summaries that report no executed test, even when the command exits successfully. */
-const NONE_RAN = [/\b0 runs, 0 assertions\b/, /\b0 examples, 0 failures\b/, /(?:^|\n)\s*0 pass\b/, /(?:^|\n)(?:# |ℹ )pass 0\b/]
+const evidenceOf = (run: Started) => runOutcome(run, couldNotStart(run.tail, run.code))
 
 function outcomeOf(run: Started): Outcome {
   if (run.timedOut) return 'timed-out'
-  if (NO_TESTS.some((said) => said.test(run.tail))) return 'not-run'
-  if (run.code === 0 && NONE_RAN.some((said) => said.test(run.tail))) return 'not-run'
-  return run.code === 0 ? 'passed' : 'failed'
+  const outcome = evidenceOf(run)
+  return outcome === 'passed' || outcome === 'failed' ? outcome : 'not-run'
 }
 
 /** Why a run that failed no file tells nothing of how its files did, or null when its tests ran. */
 function notRunOf(run: Started): string | null {
   if (run.aborted) return 'the proof was stopped.'
-  if (run.timedOut) return null
-  if (outcomeOf(run) === 'not-run') return 'the test runner found no test to run.'
-  const unstarted = couldNotStart(run.tail, run.code)
-  return unstarted ? `the test command could not start here (${unstarted}).` : null
+  if (run.timedOut) return 'the test command timed out.'
+  switch (evidenceOf(run)) {
+    case 'not-run': return 'the test runner found no test to run.'
+    case 'skipped': return 'the test runner reported only skipped cases.'
+    case 'setup-failed': return `the test command could not start here (${couldNotStart(run.tail, run.code)}).`
+    case 'inconclusive': return 'the command did not report a verified test result.'
+    default: return null
+  }
 }
 
 /**
@@ -970,7 +970,7 @@ export function failuresIn(output: string, files: readonly string[]): { path: st
 }
 
 /** The files a run records as failed: none when it passed, was stopped, or ran no test. */
-const failedIn = (run: Started, files: readonly string[]): string[] => (run.code === 0 || run.aborted || outcomeOf(run) === 'not-run' ? [] : [...files])
+const failedIn = (run: Started, files: readonly string[]): string[] => (evidenceOf(run) === 'failed' ? [...files] : [])
 
 /** The tests run as the repository runs them, quietly, and not as children of whatever runner started this proof. */
 function testEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
@@ -1079,6 +1079,7 @@ function testRunOf(command: Command, files: readonly string[], kind: TestRun['ki
   const why = notRun ?? (failed.length ? null : notRunOf(run))
   const { cases } = run
   return {
+    outcome: notRun ? 'inconclusive' : evidenceOf(run),
     ...(cases.length ? { cases } : {}),
     command: commandLine([...command.book.command, ...files]),
     tests: [...files],
@@ -1117,11 +1118,17 @@ async function runFiles(runner: Runner, files: readonly string[], kind: TestRun[
  */
 async function runCommand(command: Command, files: readonly string[], kind: TestRun['kind'], node?: string): Promise<Ran> {
   if (files.length === 0) return { outcomes: new Map() }
+  if (command.setupFailure) {
+    const { command: setup, reason, seconds, exit_code } = command.setupFailure
+    const why = `Ruby dependency setup did not finish: ${reason}`
+    command.record({ command: setup, outcome: 'setup-failed', tests: [...files], failed: [], kind, condition_state: 'default', not_run: why, seconds, exit_code })
+    return { outcomes: new Map(), unstarted: new Map(files.map(file => [file, why])) }
+  }
   const first = await start(command, files)
   if ('stopped' in first) return first
   // Before anything is changed, a command that dies while starting ran no test and failed none: its files did not
   // run, and that is said, so no unit is told its tests fail.
-  const unstarted = kind === 'baseline' && !node && !first.aborted && !first.timedOut ? couldNotStart(first.tail, first.code) : null
+  const unstarted = !first.aborted && !first.timedOut ? couldNotStart(first.tail, first.code) : null
   if (unstarted) {
     command.record(testRunOf(command, files, kind, node, first, []))
     const why = `the test command could not start here (${unstarted}).`
@@ -1174,6 +1181,7 @@ export interface ProofRequest {
   changedTests?: readonly string[]
   /** Unchanged tests containing a candidate reference: run at head, never counted as changed proof. */
   referenceTests?: readonly string[]
+  prepareLockedRuby?: boolean
   /** Most time one run may take; the runbook's when not given. */
   timeoutMs?: number
   signal?: AbortSignal
@@ -1251,6 +1259,15 @@ function restore(file: string, original: Buffer) {
  * change again before the next node. Nothing is recorded for a run that did not happen.
  */
 export async function runProof(request: ProofRequest): Promise<ProofResult> {
+  const scratch: string[] = []
+  try {
+    return await proveInCheckout(request, scratch)
+  } finally {
+    for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+async function proveInCheckout(request: ProofRequest, scratch: string[]): Promise<ProofResult> {
   const { cwd, nodes, candidates, runbook, diffs, doublePatterns, signal, onRun, parses = checkParses } = request
   const books: Runbook[] = !runbook ? [] : 'command' in runbook ? [runbook] : [...runbook]
   const repo = gitRepo(cwd)
@@ -1284,6 +1301,16 @@ export async function runProof(request: ProofRequest): Promise<ProofResult> {
     return !isAbsolute(path) && !path.startsWith('-') && isTestFile(path) && takes(books, path) && existsSync(file) && lstatSync(file).isFile() && realpathSync(file).startsWith(realpathSync(cwd) + sep)
   })
   const baselineFiles = [...new Set([...picked, ...ownTests.filter((path) => takes(books, path)), ...referenced])]
+  const ruby = commands.filter(({ book }) => book.accepts.some(ending => ending.endsWith('.rb')) && baselineFiles.some(file => accepts(book, file)))
+  if (request.prepareLockedRuby && ruby.length && existsSync(join(cwd, 'Gemfile.lock')) && lstatSync(join(cwd, '.git')).isFile()) {
+    const dir = mkdtempSync(join(tmpdir(), 'change-review-bundle-'))
+    scratch.push(dir)
+    const setup = await prepareRuby(cwd, dir, ruby[0]!.env, ruby[0]!.timeoutMs, signal)
+    for (const command of ruby) {
+      command.env = setup.env
+      command.setupFailure = setup.failure
+    }
+  }
   const baseline = await runFiles(runner, baselineFiles, 'baseline')
   let stopped: string | null = 'stopped' in baseline ? baseline.stopped : null
   const atHead = 'outcomes' in baseline ? baseline.outcomes : new Map<string, Outcome>()
@@ -1343,7 +1370,10 @@ export async function runProof(request: ProofRequest): Promise<ProofResult> {
       else if (failing.length) fails = `its tests fail or hang here with the change in place, and this run could not tell whether the change is why: ${listed(failing)}`
       const said = [
         fails,
-        notRun.length ? `the test runner found no test to run in ${listed(notRun)}` : '',
+        ...notRun.map(path => {
+          const run = runs.find(run => run.kind === 'baseline' && run.tests.length === 1 && run.tests[0] === path)
+          return `${path}: ${run?.not_run?.replace(/\.$/, '') ?? run?.outcome ?? 'no verified result'}`
+        }),
         cannotStart.length ? `${listed(cannotStart)} did not run: ${unstarted.get(cannotStart[0]!)!.replace(/\.$/, '')}` : '',
       ]
       answers[node.id] = unknown(`${said.filter(Boolean).join('; ')}.`)
@@ -1428,7 +1458,9 @@ async function runUndone(context: Mutating, failed: readonly TestCandidate[]): P
   if ('why' in made) return { passed: [], why: made.why }
   const ran = await made.runWith(made.changed, failed, 'revert')
   if ('stopped' in ran) return ran
-  return { passed: failed.filter((test) => ran.outcomes.get(test.path) === 'passed').map((test) => test.path) }
+  const passed = failed.filter(test => ran.outcomes.get(test.path) === 'passed').map(test => test.path)
+  const incomplete = failed.some(test => !['failed', 'passed'].includes(ran.outcomes.get(test.path) ?? 'not-run'))
+  return { passed, ...(incomplete ? { why: 'the rerun did not give a verified result.' } : {}) }
 }
 
 /** One node: change its file, run its passing tests, put the file back, and read what failed. */
@@ -1469,7 +1501,7 @@ async function proveNode({
   for (const candidate of passing.filter((test) => ran.outcomes.get(test.path) === 'failed')) {
     const confirmed = await runFiles(runner, [candidate.path], 'baseline', node.id)
     if ('stopped' in confirmed) return confirmed
-    again.set(candidate.path, confirmed.outcomes.get(candidate.path) ?? 'timed-out')
+    again.set(candidate.path, confirmed.outcomes.get(candidate.path) ?? 'not-run')
   }
   if (again.size && !(await repo.clean({ untracked: false }))) {
     return { stopped: 'the tests at head changed tracked files, so later runs would not test the change.' }
@@ -1477,8 +1509,9 @@ async function proveNode({
 
   const observations = passing.map((candidate): Observation => {
     // Every file has an outcome; were one missing, it would prove nothing rather than count as a failure.
-    const during = ran.outcomes.get(candidate.path) ?? 'timed-out'
-    const outcome = during === 'failed' && again.get(candidate.path) !== 'passed' ? 'unsettled' : during
+    const during = ran.outcomes.get(candidate.path) ?? 'not-run'
+    const recheck = again.get(candidate.path)
+    const outcome = during === 'failed' && recheck !== 'passed' ? (recheck === 'failed' ? 'unsettled' : 'not-run') : during
     const doubles =
       outcome === 'failed'
         ? doublesIn(readOr(join(runner.cwd, candidate.path)), candidate.path, node.symbol, node.path, doublePatterns)

@@ -151,8 +151,12 @@ function atHeadOf(path: string, runs: readonly TestRun[], findings: readonly Fin
   if (findings.some((finding) => finding.rule === 'test-timeout' && finding.text.startsWith(`${path} `))) return 'timed-out'
   const baseline = runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
   const ran = baseline.find((run) => run.tests.length === 1) ?? baseline[0]
-  if (!ran || ran.not_run) return 'not-run'
-  return ran.failed.includes(path) ? 'failed' : 'passed'
+  if (!ran) return 'not-run'
+  if (ran.outcome === 'skipped') return 'skipped'
+  if (ran.not_run) return 'not-run'
+  if (ran.failed.includes(path) && ran.outcome === 'failed') return 'failed'
+  if (ran.tests.length === 1 && (ran.outcome === 'passed' || ran.outcome === 'passed-with-skips')) return ran.outcome
+  return 'not-run'
 }
 
 /** What a test file showed with the part changed, by what the proof worked out for each file. */
@@ -243,7 +247,7 @@ function fileTests(path: string, how: Found, definitions: readonly TestDefinitio
     }
     const baselines = input.runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
     const failed = baselines.some(failedHere)
-    const atHead = failed ? 'failed' : baselines.some((run) => receipt(run) === 'passed') ? 'passed' : 'not-run'
+    const atHead = failed ? 'failed' : baselines.some((run) => receipt(run) === 'passed') ? 'passed' : baselines.some((run) => receipt(run) === 'skipped') ? 'skipped' : 'not-run'
     const mutation = how.picked && input.runs.some((run) => run.node === input.node.id && ['revert', 'probe'].includes(run.kind) && failedHere(run))
     const reach = how.picked && input.runs.some((run) => run.node === input.node.id && run.kind === 'reach' && failedHere(run))
     const caseShows = mutation && (shows === 'proves' || shows === 'mocks') ? shows : reach ? 'reaches' as const : undefined

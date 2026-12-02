@@ -9,6 +9,15 @@ import { readUnmerged } from './unmerged.mjs';
  */
 
 export const GRADED_BY = 'change-review';
+const fullCommit = /^[0-9a-f]{40}$/;
+
+/** Native grades without a verified pending range predate the provenance check. Keep them as history only. */
+export function gradesMatch(review, unit, stack) {
+  return review?.by === GRADED_BY && fullCommit.test(unit?.diffBase ?? '') && !unit.readFailed
+    && unit.homeActionable !== false && unit.sha === review.head && review.base !== review.head
+    && review.base === (unit.kind !== 'pr' && stack?.below ? stack.base : unit.diffBase) && fullCommit.test(review.base ?? '');
+}
+
 const numbered = /^_specs\/\d{3}-[\w-]+\/spec\.md$/;
 const modulePath = /^_specs\/tla\/(?:[\w-]+\/)+[\w-]+\.tla$/;
 const testPath = /^(?:[\w-]+\/)*(?:test|tests|__tests__)\/(?:[\w-]+\/)*[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
@@ -28,6 +37,12 @@ function currentHead(root, slug, item) {
   return unit?.sha ?? null;
 }
 
+/** A replacement assessment cannot keep shipping on the scores it is replacing. The item log retains the old record. */
+export function withdrawGrades(root, slug, id, head, base) {
+  const review = readItems(root, slug).find(entry => entry.id === id)?.review;
+  if (review?.by === GRADED_BY && review.head === head && review.base === base) updateItem(root, slug, id, { review: null });
+}
+
 /**
  * Keeps a change's five scores, its kind and the commit they were made at, as the review of the change at that commit. The answer must carry
  * every score with a line of evidence, a kind and a full commit (`assertReview`). The item must exist and be finished work, and the commit must
@@ -40,8 +55,9 @@ export function recordGrades(root, slug, id, grades, now = Date.now()) {
   if (!FINISHED.includes(item.state)) throw Error(`"${item.title}" is ${item.state}, not finished work, so it has nothing to rate yet.`);
   const head = currentHead(root, slug, item);
   if (head && kept.head !== head) throw Object.assign(Error(`The ratings are for ${kept.head.slice(0, 7)}, and "${item.title}" is at ${head.slice(0, 7)} now.`), { code: 'STALE_SURVEY_HEAD' });
+  if (!fullCommit.test(grades.base ?? '') || grades.base === grades.head) throw Error('Ratings need the base of the exact pending comparison.');
   const coverage = isProofCoverage(grades.proofCoverage) && !kept.missing ? { proofCoverage: grades.proofCoverage } : {};
-  const review = { ...kept, ...coverage, by: GRADED_BY, at: new Date(now).toISOString() };
+  const review = { ...kept, base: grades.base, ...coverage, by: GRADED_BY, at: new Date(now).toISOString() };
   updateItem(root, slug, id, { review }, now);
   return review;
 }

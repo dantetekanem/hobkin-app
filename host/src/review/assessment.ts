@@ -10,7 +10,7 @@
  * model, and reads back what it wrote.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { reviewFolder, reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
@@ -23,6 +23,7 @@ import { STEP_IDS, type Effect, type Exposure, type Proof, type Undo } from '../
 import type { HostTree } from './code-hosts.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
 import { engineNeeds } from './ratings.ts'
+import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/change-review/src/test-evidence.ts'
 import { tokensIn } from './usage.ts'
 import { readyHostTree } from './host-tree.ts'
 import { testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
@@ -37,6 +38,8 @@ export interface AssessRequest {
   /** The change or pull request it reviews. */
   target: ReviewTarget
   cwd: string
+  /** Only Hobkin's own isolated linked checkout can prepare locked dependencies. */
+  prepareLockedRuby?: true
   base: string
   head: string
   out: string
@@ -405,6 +408,19 @@ export function assessmentFolder(root: string, target: ReviewTarget, head: strin
   return join(root, 'client', 'reviews', reviewFolder(target), 'change-review', short(head))
 }
 
+/** Preserve the completed range before its head-keyed output folder is reused for another base. */
+function archiveRetargeted(out: string, base: string, head: string): void {
+  const previous = readJson<AssessmentSummary>(join(out, 'summary.json'))?.range
+  if (!previous || previous.head !== head || previous.base === base || !/^[a-f0-9]{40}$/.test(head) || typeof previous.base !== 'string' || !/^[a-f0-9]{40}$/.test(previous.base)) return
+  const archive = join(dirname(dirname(out)), 'history', `${previous.base}..${head}`, 'assessment')
+  mkdirSync(dirname(archive), { recursive: true, mode: 0o700 })
+  if (!existsSync(archive)) renameSync(out, archive)
+  else {
+    cpSync(out, archive, { recursive: true })
+    rmSync(out, { recursive: true })
+  }
+}
+
 /** The card's summary of finished units: the worst level, whether any is critical, and how many need the user. */
 export function summarize(result: AssessResult, at: string): AssessmentSummary {
   const units = result.units.units
@@ -456,16 +472,11 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
  * showed, and a step that ended says how.
  */
 export function progressWords(now: string): string {
-  const ran = /^map-proof: (baseline|revert|probe|reach) run for (.+): (\d+) test files?, exit (\d+)$/.exec(now)
+  const ran = /^map-proof: (baseline|revert|probe|reach) run for (.+): (\d+) test files?(?:, exit (-?\d+)| requested; ([\w-]+)(?:: (.+))?)$/.exec(now)
   if (ran) {
-    const [, kind, who, files, exit] = ran
-    const tests = count(Number(files), 'test file')
-    const failed = exit !== '0'
-    if (kind === 'baseline' && who === 'every candidate test') return `Ran ${tests} at the change's commit: ${failed ? 'some fail' : 'they pass'}.`
-    if (kind === 'baseline') return `Ran ${tests} of ${who} again, on their own: ${failed ? 'they still fail' : 'they pass'}.`
-    if (kind === 'reach') return `Made ${who} fail and ran ${tests} that go through a request: ${failed ? 'they run through it' : 'they do not run through it'}.`
-    if (kind === 'revert') return `Put ${who} back as it was and ran ${tests}: ${failed ? 'they fail, so they prove it' : 'they still pass, so they do not prove it'}.`
-    return `Made ${who} fail and ran ${tests}: ${failed ? 'they notice, so they prove it' : 'they do not notice'}.`
+    const [, kind, who, files, exit, outcome, reason] = ran
+    const result = outcome ? runWords(outcome) : `command exited ${exit} (test outcome unknown)`
+    return sentence(`${capitalized(kind!)} run for ${who}: ${count(Number(files), 'test file')} requested; ${result}${reason ? `: ${reason}` : ''}`)
   }
   const step = /^([a-z-]+): (.*)$/.exec(now)
   if (!step || !STEP_WORDS[step[1]!]) return sentence(capitalized(now))
@@ -479,7 +490,8 @@ export function progressWords(now: string): string {
 
 /** A finished run in words: its one answer for the whole change, and why. */
 function finishedWords(summary: AssessmentSummary): string {
-  return `${DEPLOY_WORDS[deployOf(summary)]}. ${deployWhy(summary)}`
+  const deploy = deployOf(summary)
+  return `${deploy ? DEPLOY_WORDS[deploy] : 'No deployment verdict'}. ${deployWhy(summary)}`
 }
 
 /**
@@ -497,9 +509,12 @@ function lastSummary(root: string, target: ReviewTarget): AssessmentSummary['bef
   }
   for (const head of heads) {
     const summary = readJson<AssessmentSummary>(join(folder, head, 'summary.json'))
-    if (summary?.at && (!newest || summary.at > newest.summary.at)) newest = { head, summary }
+    if (summary?.at && summary.deploy !== null && (!newest || summary.at > newest.summary.at)) {
+      const graph = readJson<TestGraph>(join(folder, head, 'graph.json'))
+      if (!assessTestEvidence(graph).obsolete) newest = { head, summary }
+    }
   }
-  return newest ? { head: newest.head, deploy: deployOf(newest.summary), at: newest.summary.at } : undefined
+  return newest ? { head: newest.head, deploy: deployOf(newest.summary)!, at: newest.summary.at } : undefined
 }
 
 export interface AssessmentsOptions {
@@ -513,6 +528,7 @@ export interface AssessmentsOptions {
   hostTree?: (target: ReviewTarget) => HostTree | null
   git?: GitRun
   onChange?: () => void
+  onStarting?: (target: ReviewTarget, head: string, base: string) => void
   explicitMerge?: (target: ReviewTarget, head: string) => boolean
   /** A run finished and its review is ready, with its summary and what it reviewed. Once for each run that finishes. */
   onReady?: (ready: { target: ReviewTarget; head: string; summary: AssessmentSummary; request?: AssessmentRequest }) => void
@@ -536,6 +552,7 @@ export interface AssessJob {
 
 /** What a run reviews, its log, and when it was asked for, kept beside how it stands. */
 interface RunRecord {
+  base: string
   request?: AssessmentRequest
   log: AssessmentLogLine[]
   startedAt: string
@@ -634,7 +651,7 @@ export class Assessments {
   /** Files read at a reviewed commit for the tests the change review found, each once, null when git had none. */
   private readonly heads = new Map<string, string | null>()
   /** A finished graph's range and ratings are read together. */
-  private readonly ratings = new Map<string, { at: number; summaryAt: number; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
+  private readonly ratings = new Map<string, { at: number; summaryAt: number; obsolete: boolean; why: string | null; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
   /** The last one waiting for each review tree, so a tree has one user at a time. */
   private readonly turns = new Map<string, Promise<void>>()
   private readonly controller = new AbortController()
@@ -668,7 +685,12 @@ export class Assessments {
   /** How the review of this commit stands: from this host's memory, else from what an earlier run left in the home. */
   status(target: ReviewTarget, head: string | null, base?: string): AssessmentStatus {
     if (!head) return { state: 'idle', head: null }
-    const record = this.records.get(this.key(target, head))
+    const key = this.key(target, head)
+    const record = this.records.get(key)
+    if (base && record && record.base !== base) {
+      const replacement = this.queue.find(job => this.key(job.target, job.head) === key && job.base === base)
+      return replacement ? { state: 'queued', head, request: replacement.request, startedAt: replacement.startedAt } : { state: 'idle', head }
+    }
     const kept = record ? { ...(record.request ? { request: record.request } : {}), ...(record.log.length ? { log: [...record.log] } : {}) } : {}
     const known = this.live.get(this.key(target, head))
     if (known && known.state !== 'ready') return { ...known, ...kept }
@@ -715,14 +737,23 @@ export class Assessments {
     if (this.options.explicitMerge?.(job.target, job.head)) return now
     if (now.state === 'queued' || now.state === 'running') return now
     if (now.state === 'ready' && !again) return now
-    if (this.queue.some((entry) => this.key(entry.target, entry.head) === this.key(job.target, job.head))) return now
+    const key = this.key(job.target, job.head)
+    const older = this.queue.findIndex(entry => this.key(entry.target, entry.head) === key)
+    if (older >= 0) this.queue.splice(older, 1)
+    const active = this.active.get(key)
+    if (active) {
+      // Both ranges write the same commit folder. Stop the first and wait for it to release the tree.
+      active.stop.abort()
+      this.queue.push(job)
+      return this.status(job.target, job.head, job.base)
+    }
     const startedAt = job.startedAt ?? this.clockIso()
     // Started again after it was cut short: said beside it, so a run that keeps dying is started again once.
     if (this.cutShort(job.target, job.head)) {
       const folder = assessmentFolder(this.options.root, job.target, job.head)
       writeWhole(join(folder, RESTARTED_FILE), JSON.stringify({ at: startedAt }))
     }
-    this.records.set(this.key(job.target, job.head), { ...(job.request ? { request: job.request } : {}), log: (job.log ?? []).slice(-LOG_LINES), startedAt })
+    this.records.set(this.key(job.target, job.head), { base: job.base, ...(job.request ? { request: job.request } : {}), log: (job.log ?? []).slice(-LOG_LINES), startedAt })
     if (this.active.size >= AT_ONCE) this.say(job.target, job.head, `Waiting its turn: ${AT_ONCE} reviews are running.`)
     this.queue.push(job)
     this.set(job.target, job.head, { state: 'queued', head: job.head, startedAt, percent: 0, eta: null, now: 'waiting its turn', steps: pendingSteps() })
@@ -734,8 +765,11 @@ export class Assessments {
   /** Starts what waits, up to `AT_ONCE` at a time. Each run can be stopped alone, and all of them by `close`. */
   private pump() {
     while (this.active.size < AT_ONCE && this.queue.length && !this.controller.signal.aborted) {
-      const job = this.queue.shift()!
+      const next = this.queue.findIndex(entry => !this.active.has(this.key(entry.target, entry.head)))
+      if (next < 0) return
+      const job = this.queue.splice(next, 1)[0]!
       const key = this.key(job.target, job.head)
+      if (this.records.get(key)?.base !== job.base) this.records.set(key, { base: job.base, request: job.request, log: [...(job.log ?? [])], startedAt: job.startedAt ?? this.clockIso() })
       if (this.options.explicitMerge?.(job.target, job.head)) {
         this.live.delete(key)
         this.records.delete(key)
@@ -854,6 +888,7 @@ export class Assessments {
   }
 
   private async one({ target, head, base, description }: AssessJob, signal: AbortSignal) {
+    this.options.onStarting?.(target, head, base)
     const { root } = this.options
     const say = (text: string, step?: string) => this.say(target, head, text, step)
     // Every update of a run says when it started, so a window that opens late still counts from the start.
@@ -866,7 +901,13 @@ export class Assessments {
       this.set(target, head, { state: 'queued', head, startedAt, ...opening, now: 'waiting for another review of the same project' })
     } else running(opening)
     // The review of this change before this one, read before this run takes its place, so the two can be told apart.
-    let previous: AssessmentSummary['before']
+    const out = assessmentFolder(root, target, head)
+    const previous = lastSummary(root, target)
+    archiveRetargeted(out, base, head)
+    // Supersede the grade before checkout: a preflight failure or restart cannot publish it again.
+    mkdirSync(out, { recursive: true, mode: 0o700 })
+    rmSync(join(out, 'summary.json'), { force: true })
+    rmSync(join(out, FAILED_FILE), { force: true })
     const result = await this.inTree(
       target,
       () => this.repoFor(target, head, say),
@@ -874,16 +915,11 @@ export class Assessments {
       async (tree) => {
         if (signal.aborted) throw new Error(STOPPED)
         running(opening)
-        const out = assessmentFolder(root, target, head)
-        mkdirSync(out, { recursive: true, mode: 0o700 })
-        // The run rewrites the story and its units, so a summary of the last one never stands beside them.
-        previous = lastSummary(root, target)
-        rmSync(join(out, 'summary.json'), { force: true })
-        rmSync(join(out, FAILED_FILE), { force: true })
         let said = ''
         return this.options.run({
           target,
           cwd: tree,
+          ...(target.kind === 'change' && tree === treeOf(root, target) && !this.options.hostTree?.(target) && isLinkedTree(tree) ? { prepareLockedRuby: true } : {}),
           base,
           head,
           out,
@@ -910,7 +946,14 @@ export class Assessments {
     // A run stopped on the way has not finished, whatever it answered, so no summary says it has.
     if (signal.aborted) throw new Error(STOPPED)
     const summary: AssessmentSummary = { ...summarize(result, this.clockIso()), range: { base, head }, ...(previous ? { before: previous } : {}) }
-    writeWhole(join(assessmentFolder(root, target, head), 'summary.json'), JSON.stringify(summary))
+    const folder = assessmentFolder(root, target, head)
+    const evidence = assessTestEvidence(readJson<TestGraph>(join(folder, 'graph.json')))
+    if (evidence.obsolete) throw new Error(evidence.why)
+    if (evidence.why) {
+      if (deployOf(summary) === 'safe') summary.deploy = null
+      summary.why = evidence.why
+    }
+    writeWhole(join(folder, 'summary.json'), JSON.stringify(summary))
     say(`Finished: ${finishedWords(summary)}`)
     this.set(target, head, { state: 'ready', head, summary })
     try {
@@ -1040,14 +1083,32 @@ export class Assessments {
    * and floors and when it finished, or null when it is not finished or not rated. Read again only when its graph is.
    */
   needsOf(target: ReviewTarget, head: string, base?: string): ReviewNeeds | null {
+    const live = this.live.get(this.key(target, head))
+    if (live && live.state !== 'ready') return null
     const read = this.ratingsOf(target, head)
     return read && (!base || read.base === base) ? read.needs : null
   }
 
+  /** Why the saved review cannot supply an approval, without turning missing tests into failed assertions. */
+  assessmentBlock(target: ReviewTarget, head: string, base: string): string | null {
+    const live = this.live.get(this.key(target, head))
+    if (live && live.state !== 'ready') return live.error ?? 'The current assessment has not finished.'
+    const read = this.ratingsOf(target, head)
+    if (read) {
+      if (read.base !== base || read.head !== head) return 'The saved assessment does not verify this comparison.'
+      return read.why
+    }
+    const folder = assessmentFolder(this.options.root, target, head)
+    if (existsSync(join(folder, 'summary.json'))) return 'The saved assessment has no verified graph for this comparison.'
+    const status = this.status(target, head, base)
+    return status.state === 'failed' ? status.error ?? 'The assessment did not finish.' : null
+  }
+
   private matches(target: ReviewTarget, head: string, base: string | undefined, summary: AssessmentSummary): boolean {
+    const old = this.ratingsOf(target, head)
+    if (old?.obsolete || (!old && existsSync(join(assessmentFolder(this.options.root, target, head), 'graph.json')))) return false
     if (summary.range) return summary.range.head === head && (!base || summary.range.base === base)
     if (!base) return true
-    const old = this.ratingsOf(target, head)
     return old?.base === base && old.head === head
   }
 
@@ -1070,16 +1131,18 @@ export class Assessments {
     if (kept?.at === at && kept.summaryAt === summaryAt) return kept
     const summary = readJson<AssessmentSummary>(summaryFile)
     if (!summary?.at || (summary.range && summary.range.head !== head)) return null
-    const graph = readJson<{ head?: string; base?: string; needs?: { proofCoverage?: ReviewNeeds['proofCoverage'] } }>(file)
-    if (graph?.head && graph.head !== (summary.carried?.from ?? head)) return null
+    const graph = readJson<TestGraph & { head?: string; base?: string; needs?: { proofCoverage?: ReviewNeeds['proofCoverage'] } }>(file)
+    if (!graph) return null
+    if (graph.head && graph.head !== (summary.carried?.from ?? head)) return null
     if (summary.range && graph?.base && !summary.carried && graph.base !== summary.range.base) return null
-    const rated = engineNeeds(graph)
+    const { obsolete, why } = assessTestEvidence(graph)
+    const rated = why ? undefined : engineNeeds(graph)
     const sent = (graph as { notRated?: { tries?: unknown; why?: unknown } } | null | undefined)?.notRated
-    const notRated = typeof sent?.why === 'string' && Number.isInteger(sent.tries) ? { tries: sent.tries as number, why: sent.why.slice(0, 300) } : null
+    const notRated = why ? (obsolete ? null : { tries: 0, why }) : typeof sent?.why === 'string' && Number.isInteger(sent.tries) ? { tries: sent.tries as number, why: sent.why.slice(0, 300) } : null
     const coverage = graph?.needs?.proofCoverage
     const fresh = target.kind === 'change' && summary.storyBy === 'model' && !summary.carried && !sent && at <= summaryAt && summary.range?.head === head && graph?.head === head && graph.base === summary.range.base && rated?.head === head && rated.rate != null
     const needs = rated ? { ...rated, at: summary.at, ...(fresh && coverage ? { proofCoverage: coverage } : {}) } : null
-    const read = { at, summaryAt, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
+    const read = { at, summaryAt, obsolete, why, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
     this.ratings.set(key, read)
     return read
   }
@@ -1100,7 +1163,7 @@ export class Assessments {
    * for each commit; without them the path and the counts decide.
    */
   private bucketsOf(target: ReviewTarget, review: Review, files?: readonly ReviewFileContents[]): Map<string, NodeBucket> {
-    const key = this.key(target, review.change.head)
+    const key = `${this.key(target, review.change.head)}:${review.change.base}`
     const kept = files ? this.buckets.get(key) : undefined
     if (kept) return kept
     const sides = new Map((files ?? []).map((file) => [file.fileId, file]))

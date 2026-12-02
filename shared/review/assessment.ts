@@ -24,7 +24,7 @@ export interface AssessmentSummary {
   /** When it finished, as an ISO time. */
   at: string
   /** The review's one answer for the whole change. A summary written before the answer existed has none: `deployOf` gives it. */
-  deploy?: Deploy
+  deploy?: Deploy | null
   /** Why, in a sentence or two: what breaks, or what was and was not shown. */
   why?: string
   /** The review of this change before this one, when there was one: its commit, its answer and when it finished. */
@@ -43,7 +43,7 @@ export type Deploy = 'risky' | 'safe'
 export const DEPLOY_WORDS: Record<Deploy, string> = { risky: 'Risky to deploy', safe: 'Safe to deploy' }
 
 /** A review's answer: risky only when a part of the change can break. What no test showed is no risk. */
-export const deployOf = (summary: Pick<AssessmentSummary, 'level' | 'deploy'>): Deploy => summary.deploy ?? (summary.level === 'high' ? 'risky' : 'safe')
+export const deployOf = (summary: Pick<AssessmentSummary, 'level' | 'deploy'>): Deploy | null => summary.deploy === undefined ? (summary.level === 'high' ? 'risky' : 'safe') : summary.deploy
 
 /**
  * What happened between the review before this one and this one, in a sentence, so two answers for one change can be
@@ -53,6 +53,7 @@ export function sinceLastReview(summary: Pick<AssessmentSummary, 'level' | 'depl
   const { before } = summary
   if (!before) return null
   const now = deployOf(summary)
+  if (now === null) return null
   const sameCode = Boolean(head) && (head!.startsWith(before.head) || before.head.startsWith(head!))
   const answer = now === before.deploy ? `The answer is the same: ${DEPLOY_WORDS[now].toLowerCase()}.` : `The answer went from ${DEPLOY_WORDS[before.deploy].toLowerCase()} to ${DEPLOY_WORDS[now].toLowerCase()}.`
   if (sameCode) return `Reviewed again at the same commit, ${before.head.slice(0, 7)}: no code changed since the last review. ${answer}`

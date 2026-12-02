@@ -36,10 +36,11 @@ function waitingOnPull(h, title, number, change = {}) {
   const branch = `hobkin/${title}`;
   branched(h.checkout, branch);
   const head = git(h.checkout, 'rev-parse', branch);
+  const base = git(h.checkout, 'merge-base', 'main', head);
   const url = `https://github.invalid/the-user/api/pull/${number}`;
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, 'api', id, { state: 'pr', pr: url, branch, proof: 'The spec passes.', ...change(head) }, NOW);
-  return { id, branch, head, url, number };
+  updateItem(h.root, 'api', id, { state: 'pr', pr: url, branch, proof: 'The spec passes.', ...change(head, base) }, NOW);
+  return { id, branch, head, base, url, number };
 }
 
 /** A code host that lists the pull requests open and counts every call. */
@@ -48,7 +49,7 @@ function codeHost(pulls) {
   const gh = async args => {
     calls.push(args.slice(0, 2).join(' '));
     if (args[0] === 'pr' && args[1] === 'list') {
-      return JSON.stringify(pulls.map(({ number, url, branch, head }) => pull(number, { url, headRefName: branch, headRefOid: head, reviewDecision: '', statusCheckRollup: [{ conclusion: 'SUCCESS' }] })));
+      return JSON.stringify(pulls.map(({ number, url, branch, head, base }) => pull(number, { url, headRefName: branch, headRefOid: head, baseRefName: 'main', baseRefOid: base, reviewDecision: '', statusCheckRollup: [{ conclusion: 'SUCCESS' }] })));
     }
     return '[]';
   };
@@ -89,7 +90,7 @@ test('with YOLO mode on, a scored change waiting on its pull request on a ready 
   const parts = Object.fromEntries(['tests', 'errors', 'slowQueries', 'performance', 'logs', 'alerts', 'rollback', 'deploy'].map(name => [name, { ready: true, how: `${name} is in place.` }]));
   recordReadiness(h.root, 'api', parts, NOW);
   updateItem(h.root, 'api', readiness, { state: 'merged' }, NOW);
-  const change = waitingOnPull(h, 'fix-login', 7, head => ({ review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } }));
+  const change = waitingOnPull(h, 'fix-login', 7, (head, base) => ({ review: { kind: 'bug-fix', scores: scored(), head, base, by: 'change-review' } }));
   const unscored = waitingOnPull(h, 'fix-signup', 8, () => ({}));
   const host = codeHost([change, unscored]);
   await surveyAndClose(h.root, { now: NOW, gh: host.gh, reviews: join(h.base, 'no-reviews') });

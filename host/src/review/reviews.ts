@@ -533,6 +533,7 @@ export class Reviews {
   private working = false
   /** When each review last asked where its change is now. */
   private readonly lookedAt = new Map<string, number>()
+  private readonly looking = new Map<string, Promise<void>>()
   /** What each change's card named when this host last looked its commit up. The look stands until the card names another. */
   private readonly cardAtLook = new Map<string, string | null>()
   /** The commit each review's change was last looked up at, for one this host has no status of: a look makes no status. */
@@ -544,7 +545,7 @@ export class Reviews {
   /** The last failed build of each target, as the home keeps it, read once. */
   private readonly failures = new Map<string, BuildFailed | null>()
   /** Where each change started when this host last looked, and the commit it was at then: a start holds for that commit alone. */
-  private readonly lookedStart = new Map<string, { head: string; start: string; stale: boolean }>()
+  private readonly lookedStart = new Map<string, { head: string; start: string; stale: boolean; empty?: boolean; historical?: ReviewStatus['historical'] }>()
   /** Who wrote each pull request a finished change opened, by the pull request's review name, once its host has been asked. */
   private readonly openedPullAuthorship = new Map<string, Promise<PullAuthorship>>()
   /** How many notes hobkin has written, so two in the same millisecond still have their own ids. */
@@ -635,6 +636,7 @@ export class Reviews {
   private assessmentOf(id: string, target: ReviewTarget, head: string | null): AssessmentStatus | undefined {
     const { assessments } = this.options
     if (!assessments) return undefined
+    if (!this.decisionRange(target, head)) return { state: 'idle', head }
     const known = this.withFix(target, assessments.status(target, head, this.startFor(id, head)?.start))
     const run = this.runs.get(id)
     if (!run || known.state === 'queued' || known.state === 'running' || (head && run.head && run.head !== head)) return known
@@ -698,6 +700,7 @@ export class Reviews {
     const work = this.ownWorkOf(target)
     const head = work?.head
     if (!work || !head || !this.currentPullHead(target, head)) return 'later'
+    if (!this.decisionRange(target, head)) return 'later'
     const known = assessments.status(target, head, this.startFor(id, head)?.start)
     if (known.state !== 'ready' || !known.summary || deployOf(known.summary) !== 'risky') return 'done'
 
@@ -706,7 +709,22 @@ export class Reviews {
     // Work mode starts nothing on its project now: what would go, goes once it runs.
     if (!step) return work.held ? 'later' : 'done'
 
-    const findings = fixBrief(assessments.read(target, head)?.units ?? { units: [] }) ?? deployWhy(known.summary)
+    const base = this.startFor(id, head)?.start
+    const source = this.options.sources.change
+    if (source.start) {
+      // Recheck before sending an agent: the base can integrate or retarget the head while a review runs.
+      try {
+        if (await source.head(target) !== head) return 'later'
+        const now = await source.start(target, head)
+        if (!now) return 'later'
+        await this.keepStart(id, head, now)
+        if (now !== base || !this.decisionRange(target, head)) return 'later'
+      } catch {
+        this.lookedStart.delete(id)
+        return 'later'
+      }
+    }
+    const findings = fixBrief(assessments.read(target, head, base)?.units ?? { units: [] }) ?? deployWhy(known.summary)
     const at = new Date(this.now()).toISOString()
     try {
       if (step.do === 'send') {
@@ -773,19 +791,23 @@ export class Reviews {
     const mergeAsked = this.mergeAskedOf(target, landing)
     const pr = target.kind === 'change' ? this.pullOfChange(target)?.pr : undefined
     const card = target.kind === 'change' ? this.options.card(target.slug, target.item) : null
-    const scores = card?.scores
+    const comparison = this.comparisonOf(target, head)
+    const current = this.decisionRange(target, head)
+    const scores = current ? card?.scores : null
     const code = card?.code ?? known.code
     const startsAt = start?.start
     // A change not built at its commit says why it waits, and how many are ahead of it.
-    const turn = !known.phase && (stale || head == null || !this.options.store.has(target, head)) ? this.turnOf(id, target, head) : undefined
+    const turn = comparison !== 'integrated' && comparison !== 'empty' && !known.phase && (stale || head == null || !this.options.store.has(target, head)) ? this.turnOf(id, target, head) : undefined
     const carriedFrom = assessment?.state === 'ready' ? assessment.summary?.carried : undefined
     // The ratings of the review that opens: of the commit it was built for, which they name, when the change moved on.
-    const needs = this.needsOf(target, stale ? (this.opened.get(id)?.review.change.head ?? at) : at, head, carriedFrom)
+    const needs = !current ? [] : this.needsOf(target, !comparison && stale ? (this.opened.get(id)?.review.change.head ?? at) : at, head, carriedFrom)
     const rating = this.ratingFor(target, head, assessment, turn, needs)
     return {
       ...known,
       head,
       stale,
+      ...(comparison ? { comparison } : {}),
+      ...(comparison && start?.historical ? { historical: start.historical } : {}),
       ...(turn ? { turn } : {}),
       rating,
       ...(needs.length ? { needs } : {}),
@@ -803,6 +825,20 @@ export class Reviews {
   private startFor(id: string, head: string | null) {
     const known = this.lookedStart.get(id)
     return known?.head === head ? known : undefined
+  }
+
+  private comparisonOf(target: ReviewTarget, head: string | null): ReviewStatus['comparison'] {
+    if (target.kind !== 'change' || !this.options.sources.change.start) return undefined
+    const range = this.startFor(reviewIdOf(target), head)
+    if (!range) return 'unknown'
+    if (range.start === head) return 'integrated'
+    return range.empty ? 'empty' : 'pending'
+  }
+
+  /** Only a graph for the current comparison can contribute a decision. */
+  private decisionRange(target: ReviewTarget, head: string | null): boolean {
+    const comparison = this.comparisonOf(target, head)
+    return !comparison || (comparison === 'pending' && !this.startFor(reviewIdOf(target), head)?.stale)
   }
 
   /** The commit a review's change is at: what this host last looked up, until `card` names another commit than it did then. */
@@ -828,7 +864,7 @@ export class Reviews {
   private waitsItsTurn(id: string, target: ReviewTarget, status: ReviewStatus): boolean {
     // A finished change, or a pull request the workload names: what the background reviews when its turn comes.
     if (target.kind === 'change' ? !this.finished.has(id) : !this.watchedPulls.has(id)) return false
-    if (this.preparing(id) || status.phase || status.landing) return false
+    if (this.preparing(id) || status.phase || status.landing || status.comparison === 'integrated' || status.comparison === 'empty') return false
     const { head } = status
     if (this.failedBuild(target, head)) return true
     if (this.watched.get(id) === versionOf(head)) return false
@@ -931,11 +967,13 @@ export class Reviews {
       const outOfLine = target.kind === 'change' ? !this.line.current.has(id) : !this.watchedPulls.has(id)
       const outdated = !status.phase && outOfLine && head != null && builtFor != null && builtFor !== head && /^[0-9a-f]{40}$/.test(builtFor)
       const turn = waiting || outdated ? this.turnOf(id, target, head) : undefined
-      const needs = this.needsOf(target, builtFor ?? head, head, known?.state === 'ready' ? known.summary?.carried : undefined)
+      const needs = !this.decisionRange(target, head) ? [] : this.needsOf(target, status.comparison ? head : builtFor ?? head, head, known?.state === 'ready' ? known.summary?.carried : undefined)
       const rating = this.ratingFor(target, head, known, turn, needs)
       const item: ReviewListItem = {
         id,
         kind: target.kind,
+        ...(status.comparison ? { comparison: status.comparison } : {}),
+        ...(status.historical ? { historical: status.historical } : {}),
         title: about.title,
         project: about.project,
         head,
@@ -954,7 +992,7 @@ export class Reviews {
         ...(needs.length ? { needs } : {}),
         rating,
         ...(known?.state === 'ready' && known.summary?.carried ? { carried: { from: known.summary.carried.from, why: known.summary.carried.why } } : {}),
-        ...(kept?.change?.lines != null ? { lines: kept.change.lines } : {}),
+        ...(this.decisionRange(target, head) && kept?.change?.lines != null ? { lines: kept.change.lines } : {}),
         updatedAt: new Date(at).toISOString(),
       }
       return [{ item, at }]
@@ -1020,16 +1058,30 @@ export class Reviews {
    * A pull request is asked of GitHub, a finished change's branch of git, with where the change starts at that commit.
    * Nothing is prepared here: the reviewer chooses when to rebuild.
    */
-  async lookAgain(id: string, now: () => number = this.options.now ?? Date.now): Promise<void> {
-    const target = this.target(id)
+  lookAgain(id: string, now: () => number = this.options.now ?? Date.now): Promise<void> {
+    const checking = this.looking.get(id)
     const at = now()
+    if (checking) {
+      const last = this.lookedAt.get(id) ?? at
+      return at - last < LOOK_AGAIN_MS ? checking : checking.then(() => this.lookAgain(id, () => at))
+    }
+    const lookup = this.lookup(id, at).finally(() => this.looking.delete(id))
+    this.looking.set(id, lookup)
+    return lookup
+  }
+
+  private async lookup(id: string, at: number): Promise<void> {
+    const target = this.target(id)
     const last = this.lookedAt.get(id)
     if ((last != null && at - last < LOOK_AGAIN_MS) || this.landingOf(target)?.state === 'merged') return
     this.lookedAt.set(id, at)
     try {
       const source = target.kind === 'change' ? this.options.sources.change : this.options.sources.pull
       const head = await source.head(target)
-      if (!head) return
+      if (!head) {
+        if (target.kind === 'change') this.lookedStart.delete(id)
+        return
+      }
       this.cardAtLook.set(id, this.options.head?.(target) ?? null)
       // A review this host knows of moves to the commit. Of any other only the commit is kept: a look makes no status,
       // so what the user removed or stopped is not listed again for it.
@@ -1041,20 +1093,28 @@ export class Reviews {
         this.notify()
       }
       const start = await source.start?.(target, head)
-      if (start) this.keepStart(id, head, start)
+      if (start) await this.keepStart(id, head, start)
+      else if (target.kind === 'change') this.lookedStart.delete(id)
     } catch (error) {
+      if (target.kind === 'change') this.lookedStart.delete(id)
       this.options.log?.(`Review ${id} could not look up its commit: ${messageOf(error)}`)
     }
   }
 
   /** Keeps where a change starts at the commit it was looked up at, and says so when that is news. */
-  private keepStart(id: string, head: string, start: string) {
+  private async keepStart(id: string, head: string, start: string) {
     const kept = this.startFor(id, head)
     if (kept?.start === start) return
-    const drawn = this.options.store.read(this.target(id), head)?.review.change.base
-    const stale = drawn != null && drawn !== start
-    this.lookedStart.set(id, { head, start, stale })
-    if (stale) this.watched.delete(id)
+    const target = this.target(id)
+    const saved = this.options.store.read(target, head) ?? (target.kind === 'change' ? this.options.store.latest(target) : null)
+    const drawn = saved?.review.change
+    const historical = drawn && (drawn.head !== head || drawn.base !== start) ? { base: drawn.base, head: drawn.head } : undefined
+    const stale = historical !== undefined
+    const source = this.options.sources[target.kind]
+    const empty = source.empty && start !== head ? await source.empty(target, start, head) : !!saved && !stale && saved.review.files.length === 0
+    this.lookedStart.set(id, { head, start, stale, historical, empty })
+    if (stale || (kept && kept.start !== start)) this.watched.delete(id)
+    this.riskLooked.delete(id)
     this.notify()
   }
 
@@ -1187,13 +1247,14 @@ export class Reviews {
     this.set(id, { phase: 'reading', error: null })
     say(target.kind === 'pull' ? `Asking ${target.host ?? 'GitHub'} where #${target.number} is.` : 'Looking up the commit the change is at.')
     const automaticPull = job.automatic && target.kind === 'pull'
-    const admitted = automaticPull ? null : job.head
+    const verifyAdmitted = job.automatic && target.kind === 'change' && !!source.start
+    const admitted = automaticPull || verifyAdmitted ? null : job.head
     const head = admitted ?? await source.head(target)
     const obsolete = () => job.automatic && (this.controller.signal.aborted || !this.autoSelected(target) || (job.head && !this.currentPullHead(target, job.head)))
     const skip = () => {
       this.set(id, { state: store.newest(target) ? 'ready' : 'idle', phase: null })
     }
-    if (obsolete()) return skip()
+    if (obsolete() || (verifyAdmitted && job.head && head !== job.head)) return skip()
     if (automaticPull && head && this.observePull(target, target, head).quietUntil > this.now()) {
       // The live read can see a push before the integration does, or supply a missing SHA.
       this.watched.delete(id)
@@ -1214,8 +1275,22 @@ export class Reviews {
 
     // One preparation for each commit: a review already made for it is used as it is, unless older rules drew its graph.
     const kept = refresh ? null : store.read(target, head)
-    const startsNow = kept && source.start ? await source.start(target, head) : null
-    // A source that cannot say where the change starts now leaves the start the kept review was made from.
+    const workRange = target.kind === 'change' && !!source.start
+    let startsNow: string | null = null
+    if (source.start && (workRange || kept)) {
+      try {
+        startsNow = await source.start(target, head)
+        if (workRange && !startsNow) throw new Error('The intended comparison base could not be verified.')
+      } catch (error) {
+        this.lookedStart.delete(id)
+        throw error
+      }
+    }
+    if (startsNow) await this.keepStart(id, head, startsNow)
+    if (workRange && (startsNow === head || this.startFor(id, head)?.empty)) {
+      this.asked.delete(id)
+      return skip()
+    }
     const base = startsNow ?? kept?.review.change.base
     const cached = kept?.review.change.head === head && kept.review.change.base === base && kept.meta?.graph === GRAPH_RULES ? kept : null
     if (obsolete()) return skip()
@@ -1231,9 +1306,15 @@ export class Reviews {
       return
     }
 
-    const input = await source.read(target, head, { say, titled: (title) => this.about.set(id, { title, project: aboutFromTarget(target).project }) })
+    const input = await source.read(target, head, { ...(workRange && startsNow ? { base: startsNow } : {}), say, titled: (title) => this.about.set(id, { title, project: aboutFromTarget(target).project }) })
     this.about.set(id, { title: input.change.title, project: input.change.project })
     const { capture } = input
+    if (workRange && (capture.head !== head || capture.base !== startsNow)) throw new Error('The captured change does not match the verified comparison.')
+    if (workRange && !capture.files.length && startsNow) {
+      this.lookedStart.set(id, { ...this.startFor(id, head)!, empty: true })
+      this.asked.delete(id)
+      return skip()
+    }
     if (log) log.request = { kind: target.kind, project: input.change.project, ...(target.kind === 'pull' ? { number: target.number } : {}), title: input.change.title, base: capture.base, head, files: capture.files.length, added: capture.additions, removed: capture.deletions }
     say(`Read ${count(capture.files.length, 'changed file')}: ${count(capture.additions, 'line')} added and ${count(capture.deletions, 'line')} removed.`)
     // No model narrates the graph: the change review tells the change (spec 032), and the graph keeps the host's steps.
@@ -1286,6 +1367,7 @@ export class Reviews {
     // The user stopped this review while its map was being prepared.
     if (this.halted.delete(reviewIdOf(target))) return
     const { change } = review
+    if (!this.decisionRange(target, change.head) || (target.kind === 'change' && this.options.sources.change.start && this.startFor(reviewIdOf(target), change.head)?.start !== change.base)) return
     const run = this.runs.get(reviewIdOf(target))
     try {
       assessments.start(
@@ -1317,6 +1399,7 @@ export class Reviews {
     const status = this.status(id)
     const cached = (status.head && this.options.store.read(target, status.head)) || this.options.store.latest(target)
     if (!cached) {
+      if (status.comparison === 'integrated' || status.comparison === 'empty') throw new Unavailable('There are no pending changes and no saved historical review.')
       if (status.state === 'failed') throw new Unavailable(`This review could not be prepared: ${status.error}`)
       if (!this.preparing(id) && this.options.store.cleanedUp(target)) {
         // Cleaned up after it closed: what is kept, and Rebuild while the change is still there to build.
@@ -1340,6 +1423,10 @@ export class Reviews {
   private shown(target: ReviewTarget, { review, files }: Pick<Prepared, 'review' | 'files'>): Review {
     const { assessments } = this.options
     if (!assessments) return review
+    if (target.kind === 'change' && this.options.sources.change.start) {
+      const status = this.status(reviewIdOf(target))
+      if (status.comparison !== 'pending' || status.head !== review.change.head || status.startsAt !== review.change.base) return review
+    }
     return assessments.present(target, review, files) ?? { ...review, story: review.story.filter((step) => step.kind !== 'walk').map(({ travel: _travel, ...step }) => step) }
   }
 
@@ -1387,12 +1474,13 @@ export class Reviews {
     const status = this.status(id)
     const target = this.target(id)
     const { assessments } = this.options
-    const assessment = this.assessmentOf(id, target, review.change.head)
+    const assessment = status.comparison ? status.assessment : this.assessmentOf(id, target, review.change.head)
+    const showAssessment = !status.comparison || (status.comparison === 'pending' && status.head === review.change.head && status.startsAt === review.change.base)
     return {
       review: this.shown(target, prepared),
       notes: this.options.store.notes(target),
       status: { ...status, stale: status.stale || (status.head != null && status.head !== review.change.head && status.landing?.state !== 'refreshing'), ...(assessment ? { assessment } : {}) },
-      ...(assessments ? { assessment: assessments.read(target, review.change.head, review.change.base) } : {}),
+      ...(assessments ? { assessment: showAssessment ? assessments.read(target, review.change.head, review.change.base) : null } : {}),
     }
   }
 
@@ -1679,13 +1767,25 @@ export class Reviews {
     const review = this.shown(target, loaded)
     const at = review.change.head
     // Every token holds the commit it was shown for, so no verdict ever acts on another one.
-    const token = (...shown: unknown[]) => sha256(JSON.stringify([target.kind, id, verdict, at, ...shown]))
+    const token = (...shown: unknown[]) => sha256(JSON.stringify([target.kind, id, verdict, review.change.base, at, ...shown]))
     // A merged change is merged whatever the verdict, and one being brought up to date to merge has the user's word already.
     const landing = this.landingOf(target)
     if (landing?.state === 'merged') return { review, card: null, done: mergedWords(landing), preview: { verdict, lines: [mergedWords(landing)], confirm: token('merged', landing.sha ?? null) } }
     if (landing?.state === 'refreshing' && verdict === 'approve-merge') {
       const said = landing.message ?? 'It is being brought up to date already, and hobkin merges it once that run ends well.'
       return { review, card: null, done: said, preview: { verdict, lines: [said], confirm: token('refreshing') } }
+    }
+    if (verdict === 'approve' || verdict === 'approve-merge') {
+      const blocked = this.options.assessments?.assessmentBlock?.(target, at, review.change.base)
+      if (blocked) throw new Unavailable(`This assessment cannot support approval: ${blocked}`)
+      const source = this.options.sources[target.kind]
+      if (target.kind === 'change' && source.start) {
+        const current = await source.head(target)
+        const base = current && await source.start(target, current)
+        if (!base || base === current || (at === current && (base !== review.change.base || await source.empty?.(target, base, current)))) {
+          throw new Unavailable('This review is not a current pending comparison and cannot support approval.')
+        }
+      }
     }
     // Approve and merge lands where the branch is now and says what moved, so a moved head is no refusal there.
     const lands = verdict === 'approve-merge' && (target.kind === 'pull' || this.options.merging != null)
@@ -2604,6 +2704,11 @@ export class Reviews {
    * run's are no rating of this review and are left out.
    */
   private ratingFor(target: ReviewTarget, head: string | null, assessment: AssessmentStatus | undefined, turn: ReviewTurn | undefined, needs: readonly ReviewNeeds[]) {
+    if (!this.decisionRange(target, head)) {
+      const comparison = this.comparisonOf(target, head)
+      if (comparison === 'pending') return { state: 'waits' as const, text: 'Not rated for the current comparison.' }
+      return { state: 'nothing' as const, text: comparison === 'integrated' || comparison === 'empty' ? 'No pending changes to rate.' : 'Cannot rate this change until its base is verified.' }
+    }
     const notRated = head ? (this.options.assessments?.notRatedOf?.(target, head, this.startFor(reviewIdOf(target), head)?.start) ?? undefined) : undefined
     const running = assessment?.state === 'queued' || assessment?.state === 'running'
     const files = head ? this.options.store.read(target, head)?.review.files : undefined
@@ -2621,9 +2726,9 @@ export class Reviews {
       const head = this.headOf(entry.id, entry.head ?? null)
       const range = this.startFor(entry.id, head)
       // A stored score may predate a retarget at this same commit. Never publish it before checking its range.
-      if (this.options.sources.change.start && (!range || range.stale)) continue
+      if (!this.decisionRange(target, head)) continue
       const needs = head ? assessments.needsOf(target, head, range?.start) : null
-      if (head && needs && needs.head === head && this.currentPullHead(target, head)) graded(target, head, needs)
+      if (head && needs && needs.head === head && this.currentPullHead(target, head)) graded(target, head, range ? { ...needs, base: range.start } : needs)
     }
   }
 
@@ -2679,6 +2784,8 @@ export class Reviews {
    * is ready or failed. Until then a change keeps the place for the longest wait.
    */
   private reviewFinished(target: ReviewTarget, head: string | null): boolean {
+    const comparison = this.comparisonOf(target, head)
+    if (comparison === 'integrated' || comparison === 'empty') return true
     if (head == null || !this.options.store.has(target, head) || this.preparing(reviewIdOf(target))) return false
     const start = this.startFor(reviewIdOf(target), head)
     if (start?.stale) return false
@@ -2754,6 +2861,7 @@ export class Reviews {
       const listed = card ? observed?.head ?? card : null
       const head = reviewHead ?? (target.kind === 'change' ? followed ?? store.latest(target)?.review.change.head ?? card : listed)
       if (pull && target.kind === 'change' && followed == null) return
+      if (!pull && !reviewHead && newest && card && head !== card) return
       if (observed && observed.quietUntil > this.now()) return
       const version = versionOf(head, head ? null : updatedAt)
       if (this.queue.length + this.running.size >= this.watchLimit || this.statuses.get(id)?.phase) {
@@ -2770,9 +2878,13 @@ export class Reviews {
       // A pull request of hobkin's own change is reviewed as that change, never again by itself; one that cannot be told yet waits.
       const own = target.kind === 'pull' && this.options.ownPull ? this.options.ownPull(target) : false
       if (own === null) return
+      const retargeted = this.startFor(id, head)?.stale === true
+      if (target.kind === 'change' && retargeted && !reviewHead) return
       this.watched.set(id, version)
       if (own) return
-      const newBase = target.kind === 'pull' && this.startFor(id, head)?.stale === true
+      const comparison = this.comparisonOf(target, head)
+      if (comparison === 'integrated' || comparison === 'empty') return
+      const newBase = retargeted || comparison === 'unknown'
       const moved = head ? !store.has(target, head) || newBase : updatedAt ? Date.parse(updatedAt) > (newest?.at ?? 0) : false
       if (newest && moved && followed && target.kind === 'change' && this.options.carry) this.carryOrBuild(id, target, followed)
       else if (!newest || moved) {
@@ -2780,7 +2892,8 @@ export class Reviews {
       } else if (target.kind === 'change' && head && this.assessmentDue(target, head)) {
         // Never started at this commit, or cut short by a quit or a crash: it starts, once.
         const stored = store.read(target, head)
-        if (stored) this.assess(target, stored.review)
+        if (stored && this.options.sources.change.start) this.prepare(id, { head, automatic: true })
+        else if (stored) this.assess(target, stored.review)
       }
     } catch (error) {
       this.options.log?.(`Review ${id} was not prepared in the background: ${messageOf(error)}`)

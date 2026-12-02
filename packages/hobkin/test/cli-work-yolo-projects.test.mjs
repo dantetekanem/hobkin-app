@@ -58,7 +58,7 @@ function finished(h, slug, title) {
   branched(h.checkouts[slug], branch);
   const head = git(h.checkouts[slug], 'rev-parse', branch);
   const { id } = fileItem(h.root, slug, { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, base: git(h.checkouts[slug], 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { slug, id };
 }
 

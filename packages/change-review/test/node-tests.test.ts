@@ -49,7 +49,7 @@ test('an edited test that lost assertions says how many, and the lines they had 
   assert.deepEqual(weakenedIn(beside, [[5, 7]]), { assertions_removed: 1, lines: [7] })
 })
 
-const run = (kind: TestRun['kind'], tests: string[], failed: string[] = [], node?: string): TestRun => ({ command: 'node --test', tests, kind, ...(node ? { node } : {}), condition_state: 'default', exit_code: failed.length ? 1 : 0, seconds: 1, failed })
+const run = (kind: TestRun['kind'], tests: string[], failed: string[] = [], node?: string): TestRun => ({ command: 'node --test', tests, kind, ...(node ? { node } : {}), condition_state: 'default', outcome: failed.length ? 'failed' : 'passed', exit_code: failed.length ? 1 : 0, seconds: 1, failed })
 
 const input = (more: Partial<NodeTestsInput> = {}): NodeTestsInput => ({
   node: { id: 'n1', symbol: 'linkUserTags', path: 'src/helpers/posts.js', kind: 'function' },
@@ -65,7 +65,7 @@ const input = (more: Partial<NodeTestsInput> = {}): NodeTestsInput => ({
   ],
   testAnchors: [{ id: 't2', status: 'modified' }],
   proof: { value: 'lifecycle', evidence: '', observedBy: ['test/helpers/posts.test.js'], doubles: [], stillPass: ['test/e2e/topics.test.js', 'test/render.test.js'], reachedBy: ['test/e2e/topics.test.js'] },
-  runs: [run('baseline', ['test/helpers/posts.test.js', 'test/e2e/topics.test.js', 'test/render.test.js']), run('revert', ['test/helpers/posts.test.js'], ['test/helpers/posts.test.js'], 'n1')],
+  runs: [...['test/helpers/posts.test.js', 'test/e2e/topics.test.js', 'test/render.test.js'].map(path => run('baseline', [path])), run('revert', ['test/helpers/posts.test.js'], ['test/helpers/posts.test.js'], 'n1')],
   findings: [],
   status: (path) => ({ 'test/helpers/posts.test.js': 'added', 'test/render.test.js': 'modified' } as const)[path],
   diffs: [],
@@ -149,7 +149,7 @@ test('an exact Bun suite path identifies the scanned case, not an identically na
     { ...run('probe', [path], [path], 'n1'), cases: [{ path, name: 'cart > adds', status: 'failed' }, { path, name: 'order > adds', status: 'skipped' }], failed_at: [{ path, line: 12 }] },
   ]
   const cases = nodeTestsOf(input({ runs, definitions })).filter((test) => test.path === path && test.symbol)
-  assert.deepEqual(cases.map((test) => [test.at_head, test.shows]), [['passed', 'proves'], ['not-run', undefined]])
+  assert.deepEqual(cases.map((test) => [test.at_head, test.shows]), [['passed', 'proves'], ['skipped', undefined]])
 })
 
 test('a case in nested suites is the runner’s case of the same suites, and a case the runner places on other lines is not it', () => {

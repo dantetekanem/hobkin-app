@@ -183,7 +183,7 @@ function waitingChanges(root, yolo, now, { report = false } = {}) {
       // A pull request the code host held back at the last pass says why, while the survey reads the same commit.
       const lastPull = item.state === 'pr' ? pullNoted(item, unit) : null;
       // The project's own readiness work is rated and merges while its project is still getting ready, so it says that it is.
-      const change = { slug: row.slug, item, models, ...(asked.ownReadiness ? { readiness: true } : {}) };
+      const change = { slug: row.slug, item: row.review ? item : { ...item, review: null }, models, ...(asked.ownReadiness ? { readiness: true } : {}) };
       if (!report) {
         const holds = holdsOf({ ...asked, models, readiness });
         const held = holds.next().value;

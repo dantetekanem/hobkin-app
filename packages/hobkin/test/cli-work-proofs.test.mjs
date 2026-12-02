@@ -60,7 +60,7 @@ function finished(h, title, { file = 'app.txt', text = `${title}\n` } = {}) {
   const head = git(h.checkout, 'rev-parse', branch);
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
   const scores = Object.fromEntries(['coverage', 'proof', 'safety', 'visibility', 'rollback'].map(name => [name, { score: 10, evidence: `What the review saw of ${name}.` }]));
-  updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores, head, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores, head, base: git(h.checkout, 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { id, branch, head };
 }
 
@@ -169,9 +169,9 @@ test('hobkin checks a reviewed manifest model at an open PR head when strict evi
   const { id } = fileItem(h.root, 'api', { key: 'Reviewed proof', kind: 'improvement', title: 'Reviewed proof', brief: 'Check its proof.' }, NOW);
   updateItem(h.root, 'api', id, {
     state: 'pr', branch, pr: 'https://example.test/pull/1',
-    review: { by: 'change-review', head },
+    review: { by: 'change-review', head, base: git(h.checkout, 'merge-base', 'main', head) },
   }, NOW);
-  const gh = async () => JSON.stringify([pull(1, { headRefName: branch, headRefOid: head })]);
+  const gh = async () => JSON.stringify([pull(1, { headRefName: branch, headRefOid: head, baseRefName: 'main', baseRefOid: git(h.checkout, 'rev-parse', 'main') })]);
   await surveyUnmerged(h.root, { now: NOW, gh, reviews: join(h.base, 'no-reviews') });
   const unit = readUnmerged(h.root).projects.api.open.find(open => open.kind === 'pr');
   assert.equal(unit.sha, head);
@@ -193,7 +193,7 @@ test('a proof branch is marked when its GitHub PR survey fails, but the branch s
   commit(h.checkout, '_specs/050-proof/proof-coverage.json', '{}\n');
   const head = git(h.checkout, 'rev-parse', change.branch);
   git(h.checkout, 'switch', '-q', 'main');
-  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', head } }, NOW);
+  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', head, base: git(h.checkout, 'merge-base', 'main', head) } }, NOW);
   await surveyUnmerged(h.root, { now: NOW, gh: async () => { throw Error('GitHub is unavailable'); }, reviews: join(h.base, 'no-reviews') });
   const localOnly = readUnmerged(h.root).projects.api.open.find(open => open.kind === 'branch');
   assert.equal(localOnly.pullsUnknown, undefined);

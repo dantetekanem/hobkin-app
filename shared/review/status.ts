@@ -79,6 +79,10 @@ export interface ReviewStatus {
    * built from another start does not show the change as it is.
    */
   startsAt?: string
+  /** Current Work comparison. A saved graph from a different range is only history. */
+  comparison?: 'pending' | 'integrated' | 'empty' | 'unknown'
+  /** A saved graph that can still be opened, but is not the current Work comparison. */
+  historical?: { base: string; head: string }
   /**
    * Whether the change's code is stale: how many commits it is behind the branch it merges into, whether it conflicts
    * with it, and that branch's name. Each is null when not known. The window offers a refresh when `behind` is above 0
@@ -201,6 +205,8 @@ export interface ReviewCode {
 
 /** One review the host knows, for the list of AI reviews: what it is about, how it stands, and when it last changed. */
 export interface ReviewListItem {
+  comparison?: ReviewStatus['comparison']
+  historical?: ReviewStatus['historical']
   id: string
   kind: 'change' | 'pull'
   title: string

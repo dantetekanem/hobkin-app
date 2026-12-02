@@ -24,6 +24,7 @@ export function reviewBadge(status: AssessmentStatus | undefined): ReviewBadge {
     // One answer for the whole change. How many parts sit at which level is how the review got there, not what it says.
     const deploy = deployOf(summary)
     // A risky answer on hobkin's own change says what hobkin does about it, not a bare "Risky" (spec 032, A39).
+    if (!deploy) return { label: 'No deployment verdict', tone: 'warn', title: deployWhy(summary), critical: false }
     const { fix } = status
     if (fix) {
       const where = fix.state === 'waiting' ? ' It waits in Action Items.' : ''

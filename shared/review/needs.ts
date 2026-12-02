@@ -23,6 +23,8 @@ export interface NeedScore {
 }
 
 export interface ReviewNeeds {
+  /** Verified starting commit for a pending decision, not inferred from an old grade. */
+  base?: string
   /** Coverage verified by a fresh native change review, not the reviewer's ratings output. */
   proofCoverage?: { spec: string; models: string[]; tests: string[] }
   /** The kind of change. Missing when none was given. */
@@ -92,6 +94,7 @@ export function readNeeds(value: unknown): ReviewNeeds | undefined {
     ...(rate != null ? { rate } : {}),
     ...(Array.isArray(sent.floors) ? { floors: sent.floors.flatMap(floorOf) } : {}),
     head: sent.head,
+    ...(typeof sent.base === 'string' && COMMIT.test(sent.base) ? { base: sent.base } : {}),
     ...(atOtherCommit ? { atOtherCommit } : {}),
     by: sent.by,
     ...(typeof sent.at === 'string' && !Number.isNaN(Date.parse(sent.at)) ? { at: sent.at } : {}),

@@ -8,7 +8,7 @@ export const USER = 'the-user';
  * The code host as a test plays it, for one pull request of hobkin's own: what the survey lists, what a fresh read of it says, its required
  * checks, the signed-in user, and a merge that records how it was asked for. Nothing reaches a real host.
  */
-export function codeHost({ number, branch, head }) {
+export function codeHost({ number, branch, head, baseRefOid }) {
   const url = `https://github.invalid/the-user/api/pull/${number}`;
   const host = {
     url,
@@ -23,6 +23,7 @@ export function codeHost({ number, branch, head }) {
       headRefName: branch,
       headRefOid: head,
       baseRefName: 'main',
+      baseRefOid,
       isCrossRepository: false,
       mergeable: 'MERGEABLE',
       mergeStateStatus: 'CLEAN',
@@ -70,9 +71,9 @@ export function codeHost({ number, branch, head }) {
       return JSON.stringify([{ total_count: 0, check_runs: host.checkRuns[name] ?? [] }]);
     }
     if (group === 'pr' && verb === 'list') {
-      const { headRefOid, isDraft, reviewDecision, statusCheckRollup, mergeable } = host.view;
+      const { headRefOid, baseRefName, baseRefOid, isDraft, reviewDecision, statusCheckRollup, mergeable } = host.view;
       const merged = host.merged ? { state: 'MERGED', mergedAt: new Date(NOW).toISOString(), mergeCommit: { oid: MERGE_COMMIT } } : {};
-      return JSON.stringify([pull(number, { url, headRefName: branch, headRefOid, isDraft, reviewDecision, statusCheckRollup, mergeable, ...merged })]);
+      return JSON.stringify([pull(number, { url, headRefName: branch, headRefOid, baseRefName, baseRefOid, isDraft, reviewDecision, statusCheckRollup, mergeable, ...merged })]);
     }
     if (group === 'pr' && verb === 'view') {
       // Any other address is a pull request of another repository on a branch of the same name, at the same head, and clean.

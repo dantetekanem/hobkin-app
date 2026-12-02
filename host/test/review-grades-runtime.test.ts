@@ -52,21 +52,21 @@ async function world(t: Parameters<typeof temporaryDirectory>[0]) {
   store.updateItem(root, slug, id, { state: 'branch', branch: 'hobkin/fix-cart', proof: 'It passes.' })
 
   const itemNow = () => store.readItems(root, slug).find((item) => item.id === id)
-  return { root, slug, id, head, itemNow }
+  return { root, slug, id, head, start: git(repository, 'rev-parse', 'main'), itemNow }
 }
 
 /** A finished review's ratings as the host holds them: the change review's own, complete, made at `head`. */
-function ratingsAt(head: string, evidence = 'The cart spec fails without the change and passes with it.'): ReviewNeeds {
+function ratingsAt(head: string, base: string, evidence = 'The cart spec fails without the change and passes with it.'): ReviewNeeds {
   const score = (value: number) => ({ score: value, evidence })
   const scores = { coverage: score(9), proof: score(8), safety: score(9), visibility: score(7), rollback: score(9) }
-  return { by: 'change-review', kind: 'bug-fix', head, scores } as ReviewNeeds
+  return { by: 'change-review', kind: 'bug-fix', head, base, scores } as ReviewNeeds
 }
 
 test('a finished review’s five ratings are kept by hobkin as the change’s review, marked as Change Review’s', async (t) => {
-  const { root, slug, id, head, itemNow } = await world(t)
+  const { root, slug, id, head, start, itemNow } = await world(t)
   const bridge = new GradesBridge({ root: () => root })
 
-  const outcome = await bridge.send({ kind: 'change', slug, item: id }, ratingsAt(head), head)
+  const outcome = await bridge.send({ kind: 'change', slug, item: id }, ratingsAt(head, start), head)
 
   assert.deepEqual(outcome, { state: 'recorded' })
   const kept = itemNow()?.review
@@ -74,12 +74,24 @@ test('a finished review’s five ratings are kept by hobkin as the change’s re
   assert.deepEqual(Object.fromEntries(Object.entries(kept?.scores ?? {}).map(([name, { score }]) => [name, score])), { coverage: 9, proof: 8, safety: 9, visibility: 7, rollback: 9 })
 })
 
+test('starting a replacement review withdraws the old grade until that exact range is verified again', async t => {
+  const { root, slug, id, head, start, itemNow } = await world(t)
+  const bridge = new GradesBridge({ root: () => root })
+  const target = { kind: 'change', slug, item: id } as const
+  const send = () => bridge.send(target, ratingsAt(head, start), head)
+  await send()
+  bridge.withdraw(target, head, start)
+  assert.equal(itemNow()?.review, null)
+  assert.equal((await send()).state, 'recorded')
+  assert.equal(itemNow()?.review?.head, head)
+})
+
 test('ratings with a score that has no line of evidence are not sent, since hobkin would refuse them', async (t) => {
-  const { root, slug, id, head, itemNow } = await world(t)
+  const { root, slug, id, head, start, itemNow } = await world(t)
   const bridge = new GradesBridge({ root: () => root })
 
-  assert.equal(gradesOf(ratingsAt(head, ''), head), null)
-  const outcome = await bridge.send({ kind: 'change', slug, item: id }, ratingsAt(head, '  '), head)
+  assert.equal(gradesOf(ratingsAt(head, start, ''), head), null)
+  const outcome = await bridge.send({ kind: 'change', slug, item: id }, ratingsAt(head, start, '  '), head)
 
   assert.equal(outcome.state, 'skipped')
   assert.equal(itemNow()?.review, undefined, 'nothing was written, and the same review can be sent once it is whole')

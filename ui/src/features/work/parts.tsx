@@ -82,7 +82,8 @@ const BADGE_TONE: Record<BadgeTone, string> = {
 const ANSWER_ICON: Record<Deploy, LucideIcon> = { risky: ShieldAlert, safe: ShieldCheck }
 
 function badgeIcon(status: AssessmentStatus | undefined): LucideIcon {
-  if (status?.state === 'ready' && status.summary) return ANSWER_ICON[deployOf(status.summary)]
+  const deploy = status?.state === 'ready' && status.summary && deployOf(status.summary)
+  if (deploy) return ANSWER_ICON[deploy]
   if (status?.state === 'running') return LoaderCircle
   if (status?.state === 'queued') return Clock
   if (status?.state === 'failed') return CircleX

@@ -21,7 +21,8 @@ export interface ReadyReview {
 
 /** What the chat says: which review, its answer for the whole change when it has one, why, and where to open it. */
 export function readyLine({ id, kind, title, project, summary }: ReadyReview): string {
-  const said = summary ? `: ${DEPLOY_WORDS[deployOf(summary)].toLowerCase()}. ${deployWhy(summary)}` : '.'
+  const deploy = summary && deployOf(summary)
+  const said = summary ? `: ${deploy ? DEPLOY_WORDS[deploy].toLowerCase() : 'no deployment verdict'}. ${deployWhy(summary)}` : '.'
   if (kind === 'pull') {
     const target = targetOfReviewId(id)
     const name = target?.kind === 'pull' ? `${target.owner}/${target.repo}#${target.number}` : project

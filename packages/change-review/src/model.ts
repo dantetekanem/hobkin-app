@@ -288,10 +288,12 @@ function levelOf(node: ReviewNode): NodeData['level'] {
 function runLine(run: TestRun): string {
   const tests = run.tests.length <= 3 ? run.tests.join(', ') || 'no test files' : `${run.tests.length} test files`
   const failed = run.failed.length > 3 ? `${run.failed.slice(0, 3).join(', ')} and ${run.failed.length - 3} more` : run.failed.join(', ')
-  let result = run.exit_code === 0 ? 'all passed' : 'did not pass'
+  let result: string = run.outcome === 'passed' ? 'selected tests passed' : run.outcome ?? 'result unverified'
   if (run.not_run) result = `not run: ${plainText(run.not_run, 240)}`
   else if (failed) result = `failed: ${failed}`
-  else if (run.exit_code === 0 && run.cases?.some((receipt) => receipt.status === 'skipped')) result = 'passed with skipped cases'
+  else if (run.outcome === 'passed-with-skips') result = 'passed with skipped cases'
+  else if (run.cases?.some(receipt => receipt.status === 'failed')) result = 'case failure reported'
+  else if (run.cases?.some(receipt => receipt.status === 'skipped')) result = run.cases.some(receipt => receipt.status === 'passed') ? 'passed with skipped cases' : 'only skipped cases reported'
   const receipts = [...(run.cases ?? [])].sort((a, b) => Number(a.status === 'passed') - Number(b.status === 'passed'))
   const cases = receipts.slice(0, MAX_CASES).map(({ name, status, path }) => `${run.tests.length === 1 ? '' : plainText(path, 240) + ': '}${plainText(name, 160)} [${status}]`).join('; ')
   const omitted = Math.max(0, receipts.length - MAX_CASES)

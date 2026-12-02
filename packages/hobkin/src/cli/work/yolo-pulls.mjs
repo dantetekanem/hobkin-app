@@ -3,7 +3,7 @@ import { mergePullRequest } from './controls.mjs';
 import { nameOf } from './names.mjs';
 import { pullRequestRows } from './reads.mjs';
 import { paths, readItems, readProject, updateItem } from './store.mjs';
-import { BRANCH_PREFIX, defaultBranch } from './tree.mjs';
+import { BRANCH_PREFIX, defaultBranch, gitOrNothing } from './tree.mjs';
 import { closeMergedPull, ghWithin, pullNow, readUnmerged } from './unmerged.mjs';
 import { rulesOf } from './yolo-rules.mjs';
 
@@ -26,7 +26,7 @@ export const PULLS_OFF = 'automatic PR merges are off';
 
 const GH_TIMEOUT_MS = 2 * 60000;
 const SHORT_SHA = 7;
-const VIEW_FIELDS = 'url,state,isDraft,author,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup';
+const VIEW_FIELDS = 'url,state,isDraft,author,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup';
 export const defaultPullGh = ghWithin(GH_TIMEOUT_MS);
 
 const bucketWords = { fail: 'failed', pending: 'pending', skipping: 'skipped', cancel: 'cancelled' };
@@ -285,7 +285,7 @@ export async function signedInUser(gh, repo) {
  * Why the pull request, read again from the code host now, keeps the change asking, as a sentence, or null when it may merge, or `{ relied }`
  * when it may merge on the host's own clean state alone, since the checks its branch requires could not be listed. Checked in this order.
  */
-export async function pullHolds({ gh, repo, item, unit, user }) {
+export async function pullHolds({ gh, repo, item, unit, user, scoredBase }) {
   const view = await gh(['pr', 'view', unit.url, '--json', VIEW_FIELDS], repo).then(parsed, () => null);
   if (!view?.state) return 'its pull request could not be read, so nothing merges';
   if (view.state !== 'OPEN') return `its pull request is ${view.state.toLowerCase()}`;
@@ -297,6 +297,10 @@ export async function pullHolds({ gh, repo, item, unit, user }) {
   const base = await defaultBranch(repo);
   if (!base || view.baseRefName !== base) return `its pull request goes into ${view.baseRefName}, not ${base || 'the default branch'}`;
   if (view.headRefOid !== unit.sha) return `its pull request moved to ${String(view.headRefOid).slice(0, SHORT_SHA)} since its review scored it`;
+  if (scoredBase !== undefined) {
+    const start = /^[0-9a-f]{40}$/.test(view.baseRefOid) && await gitOrNothing(repo, 'merge-base', unit.sha, view.baseRefOid);
+    if (!start || start === unit.sha || start !== scoredBase) return 'its pending comparison changed or could not be verified since its review';
+  }
   if (view.isDraft !== false) return 'its pull request is a draft';
   if (view.mergeable !== 'MERGEABLE') return view.mergeable === 'CONFLICTING' ? 'its pull request conflicts with its base branch' : mergeStateWords.UNKNOWN;
   if (view.reviewDecision === 'CHANGES_REQUESTED') return 'changes were requested on its pull request';
@@ -392,7 +396,7 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'y
   if (askedAlready(item, unit.sha, now)) return null;
   const project = readProject(root, row.slug);
   const repo = project.path ?? paths(root, row.slug).clone;
-  const held = await pullHolds({ gh, repo, item, unit, user: await user() });
+  const held = await pullHolds({ gh, repo, item, unit, user: await user(), ...(route === 'yolo' ? { scoredBase: item.review?.base ?? null } : {}) });
   if (typeof held === 'string') {
     noteWhy(root, row.slug, item, unit.sha, held, now);
     return null;

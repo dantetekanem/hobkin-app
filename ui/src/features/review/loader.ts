@@ -72,7 +72,7 @@ export const startsByItself = (id: string): boolean => !id.startsWith('pr:')
  * or failed. It still says how the change lands, where hobkin moved the view, and when hobkin left notes.
  */
 function heldStill(status: ReviewStatus, review: Review | null, kept: ReviewStatus | null): ReviewStatus {
-  if (!status.landing || !review) return status
+  if (!status.landing || !review || status.comparison) return status
   const { head } = review.change
   const ownAssessment = [status.assessment, kept?.assessment].find((assessment) => assessment?.head === head)
   return {
@@ -100,7 +100,7 @@ const whyNoReview = (landing: ReviewLanding) =>
  * look builds it (spec 071). The host must know that commit; a change that lands is done with.
  */
 const unreviewed = (status: ReviewStatus): boolean => {
-  if (status.state !== 'ready' || status.stale || status.landing) return false
+  if (status.state !== 'ready' || status.stale || status.landing || (status.comparison && status.comparison !== 'pending')) return false
   const run = status.assessment
   return run?.state === 'idle' && run.head != null
 }
@@ -269,7 +269,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
         const first = !looked
         looked = true
         const idle = preparation.state === 'idle' && !underWay(preparation)
-        const asks = idle || (!code && first && !open && unreviewed(preparation))
+        const asks = (idle && (!preparation.comparison || preparation.comparison === 'pending')) || (!code && first && !open && unreviewed(preparation))
         if (asks && !code && !startsByItself(id) && !refresh) {
           // Opening a pull request in the graph asks nothing of the host; "Start AI review" does.
           patch({ preparation, status: open ? 'ready' : 'awaiting', startedAt: null })
@@ -290,7 +290,9 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
         patch({ preparation, ...clock(preparation) })
         if (!opens(preparation)) {
           // One that lands with no review kept, and none under way, waits for none: none is prepared for it.
-          const noReview = preparation.landing && !underWay(preparation) ? whyNoReview(preparation.landing) : null
+          const noReview = preparation.landing && !underWay(preparation) ? whyNoReview(preparation.landing)
+            : preparation.comparison === 'integrated' || preparation.comparison === 'empty' ? 'No pending changes to review.'
+            : preparation.comparison === 'unknown' && !underWay(preparation) ? 'The intended comparison could not be verified.' : null
           const unfinished = preparation.state === 'failed' || noReview ? 'error' : 'preparing'
           patch({ status: store.getState().review ? 'ready' : unfinished, error: noReview ?? preparation.error })
           return
@@ -405,14 +407,16 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
       const before = store.getState().preparation
       const status = heldStill(await command('review.status', { id }), review, before)
       if (disposed || store.getState().review !== review) return
+      const hadAssessment = Boolean(store.getState().assessment)
       keep(status)
+      const withdrawn = hadAssessment && !store.getState().assessment
       const ready = status.assessment?.state === 'ready' && !status.landing ? finishedOf(status.assessment.head, status.assessment.summary) : null
       const finished = ready !== assessed ? ready : null
-      if ((status.notesAt ?? 0) <= (before?.notesAt ?? 0) && !finished) return
+      if ((status.notesAt ?? 0) <= (before?.notesAt ?? 0) && !finished && !withdrawn) return
       if (finished) assessed = finished
       const opened = await command('review.get', { id })
       if (disposed || store.getState().review !== review) return
-      if (finished && opened.assessment) patch({ review: { ...opened.review, memoryScope: scope } as Review, assessment: opened.assessment })
+      if (finished || withdrawn) patch({ review: { ...opened.review, memoryScope: scope } as Review, assessment: opened.assessment ?? null })
       const key = memoryKey(review)
       memory.setState((state) => {
         const mine = state.of(review)
@@ -426,7 +430,11 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
     }
   }
   /** Keeps a status for the open review, only when something changed, so an open review does not draw again every second. */
-  const keep = (status: ReviewStatus) => patch({ preparation: status, ...clock(status) })
+  const keep = (status: ReviewStatus) => {
+    const withdrawn = status.comparison != null && (status.comparison !== 'pending' || status.stale || status.assessment?.state !== 'ready')
+    if (withdrawn) assessed = null
+    patch({ preparation: status, ...clock(status), ...(withdrawn ? { assessment: null } : {}) })
+  }
   /**
    * Asks the host now how the review stands, as how the change lands and whether a merge asked for still waits, and
    * keeps what it says for the open review: null with no host. A verdict that has just landed asks, even once the review
@@ -452,7 +460,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
     if (next !== 'graph' || !command || !review || assessment || preparation?.landing) return
     // Only a change review idle at the commit on screen: a review of an older commit is built again on the reviewer's word.
     const run = preparation?.assessment
-    if (run?.state !== 'idle' || run.head !== review.change.head) return
+    if (!preparation || !unreviewed(preparation) || run?.head !== review.change.head) return
     // A pull request is reviewed only once the user asks: the graph look offers "Start AI review" instead.
     if (!startsByItself(id)) {
       patch({ early: true, awaitingStart: true })

@@ -15,9 +15,10 @@ function openedAsPull(h, title) {
   const branch = `hobkin/${title.toLowerCase().replaceAll(' ', '-')}`;
   branched(h.checkouts.api, branch);
   const head = git(h.checkouts.api, 'rev-parse', branch);
-  const host = codeHost({ number: 7, branch, head });
+  const base = git(h.checkouts.api, 'merge-base', 'main', head);
+  const host = codeHost({ number: 7, branch, head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, base, by: 'change-review' } }, NOW);
   return { id, head, host };
 }
 const whyOf = (h, { id }) => yoloStatus(h.root, NOW).projects[0].changes.find(change => change.item === id);

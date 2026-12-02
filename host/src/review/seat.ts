@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { paths, readItems, readProject, readProjects } from 'hobkin/src/cli/work/store.mjs'
-import { defaultBranch } from 'hobkin/src/cli/work/tree.mjs'
+import { defaultBranch, knownDefaultBranch } from 'hobkin/src/cli/work/tree.mjs'
 import { whyProjectWaits } from 'hobkin/src/cli/work/controls.mjs'
 import { readinessOf } from 'hobkin/src/cli/work/yolo.mjs'
 import { partWords } from 'hobkin/src/cli/work/yolo-parts.mjs'
@@ -250,6 +250,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   const assessments = seat.live
     ? new Assessments({
         onChange: () => reviews.notify(),
+        onStarting: (target, head, base) => grades.withdraw(target, head, base),
         explicitMerge,
         root: seat.root,
         repoOf,
@@ -273,6 +274,10 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         // Told once for each run that finishes, with the review to open.
         onReady: ({ target, head, summary, request }) => {
           if (!reviews.currentPullHead(target, head)) return
+          if (target.kind === 'change') {
+            const status = reviews.status(reviewIdOf(target))
+            if (status.comparison !== 'pending' || status.stale || status.head !== head || !summary.range || status.startsAt !== summary.range.base) return
+          }
           const about = describe(target)
           const named = target.kind === 'change' ? { title: target.item, project: target.slug } : { title: `#${target.number}`, project: `${target.owner}/${target.repo}` }
           void tell?.({ id: reviewIdOf(target), kind: target.kind, title: request?.title ?? about?.title ?? named.title, project: request?.project ?? about?.project ?? named.project, head, at: summary.at, summary })
@@ -324,8 +329,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   // The review at each change's commit stays whole, and one in use is left; `reviews` is made below, before any run.
   if (seat.live) keepCleaning(seat, closed, { headOf: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null), readRecently: (target) => reviews.inUse(target, READ_KEPT_MS) })
   const localChange = changeSource({
-    find, repoOf, baseOf: defaultBranch,
-    recorded: (target) => store.latest(target)?.review.change.base ?? null,
+    find, repoOf, baseOf: knownDefaultBranch,
     ...(seat.live ? { vicinity: (repo: string, base: string, head: string) => scanVicinity({ repo, base, head }) } : {}),
   })
   const pull = seat.gh
@@ -392,7 +396,20 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         }
       : {}),
     store,
-    sources: { change: { ...localChange, head: changeHead }, pull },
+    sources: {
+      change: {
+        ...localChange,
+        head: changeHead,
+        async start(target, head) {
+          const pr = target.kind === 'change' && find(target.slug, target.item)?.pr
+          if (!pr) return localChange.start!(target, head)
+          const linked = targetOfReviewId(pr)
+          if (!seat.gh || linked?.kind !== 'pull' || await pull.head(linked) !== head) return null
+          return await pull.start?.(linked, head) ?? null
+        },
+      },
+      pull,
+    },
     work: seat.app,
     // A finished change's commit is on its card already. A pull request's is asked of GitHub when its review is open.
     head: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null),
@@ -718,9 +735,9 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.people': ({ id }) => reviews.people(id),
     'review.remove': ({ id }) => reviews.remove(id),
     'review.stop': ({ id, mergeHead }) => mergeHead ? reviews.skipForMerge(id, mergeHead) : reviews.stop(id),
-    'review.status': ({ id }) => {
-      // An open review asks now and then, so it can say when its change has moved on.
-      void reviews.lookAgain(id)
+    'review.status': async ({ id }) => {
+      // Never return a saved comparison as current before checking the intended range.
+      await reviews.lookAgain(id)
       return reviews.status(id)
     },
     'review.get': ({ id }) => reviews.get(id),

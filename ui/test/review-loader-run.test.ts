@@ -63,6 +63,19 @@ test('a pull request stays on the preparing view until its first change review i
   loader.dispose()
 })
 
+test('an open review withdraws the cached assessment when the host invalidates its comparison', async () => {
+  const { loader } = host([
+    graphReady({ state: 'ready', head: 'h', summary }),
+    { ...graphReady({ state: 'idle', head: 'h' }), comparison: 'integrated' },
+  ])
+  await loader.load()
+  assert.equal(loader.getState().assessment?.story, finished.story)
+  await loader.tick()
+  assert.equal(loader.getState().assessment, null)
+  assert.equal(loader.getState().review?.id, id, 'the historical graph remains open')
+  loader.dispose()
+})
+
 test('a pull request whose change review stopped opens on its graph and says why', async () => {
   const { loader } = host([graphReady({ state: 'failed', head: 'h', error: 'The tests did not finish in time.' })])
   await loader.load()

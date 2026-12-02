@@ -85,8 +85,12 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     const check = checks.find((check) => check.spec === path.replace(/\.cfg$/, '.tla'))
     const baselines = runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
     const own = baselines.find((run) => run.tests.length === 1)
-    const result = check ? `${modelCheckWords(check.spec, check)} Run ${check.run}` : (own && !own.not_run ? own.exit_code === 0 ? 'passed at head' : 'failed at head' : !own && baselines.length ? 'no individual file result' : 'not run at head')
-    evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && (!own || Boolean(own.not_run)), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
+    const run = own ?? baselines.find(run => run.not_run)
+    const result = check ? `${modelCheckWords(check.spec, check)} Run ${check.run}`
+      : run?.not_run ? `not run at head: ${run.not_run}`
+      : own?.outcome ? `${own.outcome} at head`
+      : baselines.length ? 'no individual file result' : 'not run at head'
+    evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && (Boolean(own?.not_run) || (own?.outcome !== 'passed' && own?.outcome !== 'failed')), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
   }
   if (proofCoverage) evidence.conformance = { criteria: ['coverage', 'proof'], text: `Native Review matched ${proofCoverage.spec} to ${proofCoverage.models.join(', ')} and observed passing real trace and negative-control cases in ${proofCoverage.tests.join(', ')}.` }
   if (monitoring) evidence.monitoring = { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' }

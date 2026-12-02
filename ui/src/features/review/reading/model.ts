@@ -63,6 +63,7 @@ export function riskBadge(assessment: Pick<ChangeAssessment, 'summary'> | null |
   const underWay = status?.state === 'queued' || status?.state === 'running'
   if (summary) {
     const deploy = deployOf(summary)
+    if (!deploy) return null
     const fix = deploy === 'risky' && status?.state === 'ready' ? status.fix : undefined
     return { kind: 'rated', deploy, label: DEPLOY_WORDS[deploy], why: deployWhy(summary), since: sinceLastReview(summary, status?.head), critical: summary.critical, again: underWay, ...(fix ? { fix } : {}) }
   }

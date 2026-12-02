@@ -159,6 +159,16 @@ test('a story without high units says what it is, omits empty sections and repor
   assert.match(markdown, /\*\*Verdict: safe to deploy\*\* \(safe\)/)
 })
 
+test('a blocked baseline cannot become a safe verdict in the opening or conclusion', () => {
+  const units = { ...exampleUnits, units: [exampleUnits.units[5]!] }
+  const graph = exampleGraph(units.units)
+  graph.runs = [{ kind: 'baseline', command: 'bin/rails test', condition_state: 'default', seconds: 0, tests: ['test/cart_test.rb'], exit_code: 1, outcome: 'setup-failed', not_run: 'Missing rack-3.2.9.', failed: [] }]
+  const markdown = renderStory({ triage: exampleTriage, graph, units })
+  assert.match(markdown, /No deployment verdict.*setup failed; tests did not run.*rack-3\.2\.9/i)
+  assert.match(markdown, /Test commands: .*setup failed; tests did not run/)
+  assert.doesNotMatch(markdown, /safe to deploy|tests that ran:/i)
+})
+
 test('the conclusion tells a unit only direct tests prove from one no test shows', () => {
   const withProof = (id: string, value: 'isolated' | 'none'): Unit => ({ ...exampleUnits.units[0]!, id, facts: { ...exampleUnits.units[0]!.facts, proof: { value, evidence: '' } } })
   const units: Units = { ...exampleUnits, attention: { units: 2, reading_minutes: 4 }, units: [withProof('u1', 'none'), withProof('u2', 'isolated')] }

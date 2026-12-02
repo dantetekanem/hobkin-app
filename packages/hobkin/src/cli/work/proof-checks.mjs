@@ -3,6 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicJson } from '../config.mjs';
+import { gradesMatch } from './review-grades.mjs';
+import { stackPlaces } from './stacks.mjs';
 import { latestMainRun, modelFacts, readRuns } from './proofs.mjs';
 import { chosenProjects, paths, readItems, readJson, readMode, readProject } from './store.mjs';
 import { gitOrNothing, gitWithin } from './tree.mjs';
@@ -94,11 +96,13 @@ export async function startCheck(root, check, { now = Date.now(), spawn = spawnP
 /** The check of each model no run speaks for at a finished change's head, as the survey read that head, naming the change's item. */
 function uncheckedModels(root, slug, units, runs) {
   const modeled = units.filter(unit => ['branch', 'pr'].includes(unit.kind) && unit.models?.length);
-  return readItems(root, slug).filter(({ state }) => ['branch', 'pr'].includes(state)).flatMap(item => {
+  const items = readItems(root, slug);
+  const stacks = stackPlaces(items, units);
+  return items.filter(({ state }) => ['branch', 'pr'].includes(state)).flatMap(item => {
     const unit = modeled.find(({ branch, kind }) => branch === item.branch && kind === item.state);
     if (!unit) return [];
     const proofManifest = unit.paths?.some(path => /^_specs\/\d{3}-[\w-]+\/proof-coverage\.json$/.test(path));
-    const reviewedProof = proofManifest && item.review?.by === 'change-review' && item.review.head === unit.sha;
+    const reviewedProof = proofManifest && gradesMatch(item.review, unit, stacks.get(item.branch));
     if (unit.kind === 'pr' && !reviewedProof) return [];
     return modelFacts(runs, { slug, head: unit.sha, specs: unit.models })
       .filter(fact => reviewedProof ? fact.formal !== true : fact.state === 'unchecked')

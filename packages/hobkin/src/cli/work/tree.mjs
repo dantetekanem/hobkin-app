@@ -279,13 +279,17 @@ export function withRepository(repo, step) {
 }
 
 /** The branch everything starts from, read from what is already here, with no network. */
-export async function defaultBranch(repo) {
+export async function knownDefaultBranch(repo) {
   const head = await gitOrNothing(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD');
   if (head) return head.replace(/^origin\//, '');
   for (const candidate of ['main', 'master']) {
     if (await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${candidate}`)) return candidate;
   }
-  return currentBranch(repo);
+  return '';
+}
+
+export async function defaultBranch(repo) {
+  return await knownDefaultBranch(repo) || currentBranch(repo);
 }
 
 async function inProgress(repo) {

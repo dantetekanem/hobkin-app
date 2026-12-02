@@ -14,7 +14,7 @@ function ungraded(h, title, state = 'branch') {
   const head = git(h.checkouts.api, 'rev-parse', branch);
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
   updateItem(h.root, 'api', id, { state, branch, proof: 'The spec passes.' }, NOW);
-  return { id, head };
+  return { id, head, base: git(h.checkouts.api, 'rev-parse', 'main') };
 }
 const grades = (head, change = {}) => ({ kind: 'bug-fix', scores: scored({ safety: 9 }), head, ...change });
 const itemOf = (h, id) => readItems(h.root, 'api').find(item => item.id === id);
@@ -37,8 +37,8 @@ test('recordGrades refuses fewer than five scores, an unknown or unfinished item
   await survey(h);
   assert.throws(() => recordGrades(h.root, 'api', change.id, grades('b'.repeat(40))), /are for bbbbbbb, and "Fix login" is at/);
 
-  const kept = recordGrades(h.root, 'api', change.id, grades(change.head, { missing: 'A request test.' }), NOW);
-  assert.deepEqual(Object.keys(kept).toSorted(), ['at', 'by', 'head', 'kind', 'missing', 'scores']);
+  const kept = recordGrades(h.root, 'api', change.id, grades(change.head, { base: change.base, missing: 'A request test.' }), NOW);
+  assert.deepEqual(Object.keys(kept).toSorted(), ['at', 'base', 'by', 'head', 'kind', 'missing', 'scores']);
   assert.deepEqual([kept.by, kept.at, kept.kind, kept.head, kept.scores.safety.score], ['change-review', new Date(NOW).toISOString(), 'bug-fix', change.head, 9]);
   assert.deepEqual(itemOf(h, change.id).review, kept);
 });

@@ -79,7 +79,7 @@ function finished(h, title, { slug = 'api', kind = 'bug-fix', numbers, item = {}
   branched(h.checkouts[slug], branch);
   const head = git(h.checkouts[slug], 'rev-parse', branch);
   const { id } = fileItem(h.root, slug, { key: title, kind: 'fix', title, brief: 'Evidence and first change.', ...item }, NOW);
-  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind, scores: scored(numbers), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind, scores: scored(numbers), head, base: git(h.checkouts[slug], 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { id, branch, head };
 }
 
@@ -724,8 +724,9 @@ const brokenRun = { outcome: 'broken', broken: 'MergedAtReviewedHead', traceLeng
 
 test('a model that breaks at a change\'s head, or has not held there, keeps it asking in a plain line', () => {
   const head = 'c'.repeat(40);
-  const review = { kind: 'bug-fix', scores: scored(), head, by: 'change-review' };
-  const unit = { sha: head, area: 'app', conflict: false, size: { additions: 1, deletions: 0, files: 1 }, paths: ['app.txt'] };
+  const base = 'b'.repeat(40);
+  const review = { kind: 'bug-fix', scores: scored(), head, base, by: 'change-review' };
+  const unit = { sha: head, diffBase: base, area: 'app', conflict: false, size: { additions: 1, deletions: 0, files: 1 }, paths: ['app.txt'] };
   // Everything else about this change would let it merge by itself.
   const asks = models => whyItAsks({
     yolo: { on: true, rate: 8 },
@@ -756,7 +757,7 @@ function modeledChange(h, title) {
   branched(h.checkouts.api, branch, 'app.txt', `${title}\n`);
   const head = git(h.checkouts.api, 'rev-parse', branch);
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, base: git(h.checkouts.api, 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { id, branch, head };
 }
 

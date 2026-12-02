@@ -8,10 +8,10 @@ import { userTrouble } from './launches.mjs';
 import { readMachines, unmodeledIn } from './machines.mjs';
 import { askRecheck } from './proof-checks.mjs';
 import { proofWaitOf } from './proof-lane.mjs';
-import { GRADED_BY } from './review-grades.mjs';
+import { GRADED_BY, gradesMatch } from './review-grades.mjs';
 import { nameOf } from './names.mjs';
 import { changeHoldsWith } from './patterns.mjs';
-import { changeModels, scoresHoldAt, specName } from './proofs.mjs';
+import { changeModels, specName } from './proofs.mjs';
 import { heldByItsGrade, landingList, ratingWords, weighedRows } from './reads.mjs';
 import { readMode, readProject, retryItem, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
@@ -22,8 +22,7 @@ import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds
 /**
  * The one place a change merges with no yes from the user. It runs after the director's own survey and returns at once while YOLO mode is off.
  * A change goes only on a project that is ready and that YOLO mode is on for, as a finished local branch or its own open pull request the
- * landing list would let go, scored by its review at the exact commit the survey read, or at one whose code that commit still has because only
- * models changed since, of a small kind, with no floor broken and at or above the user's rate. A local branch merges by hobkin's own merge,
+ * landing list would let go, scored by its review for the exact pending comparison the survey read, of a small kind, with no floor broken and at or above the user's rate. A local branch merges by hobkin's own merge,
  * pinned to the commit the survey read, and a pull request on the code host, pinned the same way, once the host says it may (`yolo-pulls.mjs`).
  * Every merge is written down and said in Chat. Code never deploys: a deploy is handed to the main agent.
  */
@@ -109,8 +108,7 @@ function landingHold({ landable, leftOut, row, rules }) {
  * Every known reason a finished change cannot merge automatically, in the pass's existing priority order, with its setting (if any).
  * The pass stops at the first reason; reporting can read the rest. `rules` are YOLO mode's settings for the project (`yolo-rules.mjs`), and with none the usual ones,
  * with the rate of `yolo`. `models` is what hobkin's own runs say of each TLA+ model covering the change, at its head (`changeModels`), and
- * `unmodeled` the machines the state machines look found that it touches with no model naming those files (`unmodeledIn`). Scores given before
- * commits that changed only models still count. `leftOut` is why the landing list leaves it out, in that list's words, when it does.
+ * `unmodeled` the machines the state machines look found that it touches with no model naming those files (`unmodeledIn`). `leftOut` is why the landing list leaves it out, in that list's words, when it does.
  * `proof` is the verified proof lane's word on a change that is proof work: that lane lands it on hobkin's own checks, so no rating is asked
  * of it here and none lets it through. `ownReadiness` marks the project's own readiness work, which is what makes a project ready, so a
  * project that is not ready yet does not hold it, and neither does its having been filed as a feature: its rating and every other rule do.
@@ -137,13 +135,16 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
   if (row.holds && !rules.earlierBranchesMayMerge) yield asks('it brings earlier branches with it', 'earlierBranchesMayMerge');
   // The grades YOLO mode reads are Change Review's alone (`review-grades.mjs`): hobkin's own scored run, or a record written any other way, is not read.
   const scores = item.review?.by === GRADED_BY ? scoresOf(item.review, models, floorsOf(rules)) : null;
-  const current = scores && scoresHoldAt(scores.head, unit);
+  const current = gradesMatch(item.review, unit, row.stack);
   if (!scores) yield { ...asks('its review has not rated it'), needsReview: true };
   else if (!current) {
     // Nothing takes a review's commits to a pull request, so a review that changed the change leaves its scores on a commit the pull request lacks.
-    const why = item.state === 'pr' && unit.sha
-      ? `its review scored ${String(scores.head).slice(0, SHORT_SHA)}, and its pull request is at ${unit.sha.slice(0, SHORT_SHA)}`
-      : 'its scores are for an older commit';
+    let why = 'its scores are for an older commit';
+    if (scores.head === unit.sha) {
+      why = unit.headHere === false ? pullSurveyHolds(item, unit).next().value : 'its review did not verify this pending comparison';
+    } else if (item.state === 'pr' && unit.sha) {
+      why = `its review scored ${String(scores.head).slice(0, SHORT_SHA)}, and its pull request is at ${unit.sha.slice(0, SHORT_SHA)}`;
+    }
     yield { ...asks(why), needsReview: true };
   } else if (!rules.kinds.includes(scores.kind)) yield asks(`its review calls it ${scores.kind}`, 'kinds');
   // Readiness work is filed as a feature only so it shows as one. What it is, is its review's to say, like any change.

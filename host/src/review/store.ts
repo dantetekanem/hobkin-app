@@ -3,7 +3,7 @@
  * `client/reviews/<folder>/` holds one review file and one files file per commit it was built from, and the
  * reviewer's notes, sent or not. A new commit makes a new review, and the old one stays where it is.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reviewFolder, targetOfReviewFolder, type ReviewTarget } from '#shared/review/ids.ts'
 import type { NoteEntry } from '#shared/review/notes.ts'
@@ -67,7 +67,7 @@ export interface ReviewStore {
   observedPull(target: ReviewTarget): PullObservation | null
   saveObservedPull(target: ReviewTarget, observation: PullObservation): void
   /** The review built from this commit, with its files, or null when there is none. */
-  read(target: ReviewTarget, head: string): Prepared | null
+  read(target: ReviewTarget, head: string, base?: string): Prepared | null
   /** The most recently prepared review of a target, whatever its commit. */
   latest(target: ReviewTarget): Prepared | null
   /** The most recently prepared review of a target without reading it: when it was written, in milliseconds, and how it came to be. */
@@ -105,6 +105,8 @@ export interface ReviewStore {
 }
 
 const short = (head: string) => head.slice(0, 12)
+const commit = /^[0-9a-f]{40}$/
+const historyAt = (folder: string, base: string, head: string) => join(folder, 'history', `${base}..${head}`)
 const NO_NOTES: NotesFile = { entries: [], draft: null }
 
 /** Written in full to a file beside it, then put in place, so a reader never sees half a file. */
@@ -151,7 +153,14 @@ export function reviewStore(root: string): ReviewStore {
   }
 
   return {
-    read: (target, head) => readAt(folderOf(target), short(head)),
+    read(target, head, base) {
+      if (!commit.test(head) || (base !== undefined && !commit.test(base))) return null
+      const folder = folderOf(target)
+      const current = readAt(folder, short(head))
+      if (!base || current?.review.change.base === base) return current?.review.change.head === head ? current : null
+      const archived = readAt(historyAt(folder, base, head), short(head))
+      return archived?.review.change.base === base && archived.review.change.head === head ? archived : null
+    },
     latest(target) {
       const folder = folderOf(target)
       const newest = newestIn(folder)
@@ -189,6 +198,16 @@ export function reviewStore(root: string): ReviewStore {
     write(target, review, files, meta) {
       const folder = folderOf(target)
       mkdirSync(folder, { recursive: true, mode: 0o700 })
+      const { head, base } = review.change
+      const previous = readJson<Review>(join(folder, `review-${short(head)}.json`))?.change
+      if (previous?.head === head && commit.test(head) && commit.test(previous.base) && previous.base !== base) {
+        const archive = historyAt(folder, previous.base, head)
+        mkdirSync(archive, { recursive: true, mode: 0o700 })
+        for (const prefix of ['files', 'meta', 'review']) {
+          const name = `${prefix}-${short(head)}.json`
+          if (existsSync(join(folder, name))) copyFileSync(join(folder, name), join(archive, name))
+        }
+      }
       // The files first: a review is never on disk without what it points into.
       writeWhole(join(folder, `files-${short(review.change.head)}.json`), JSON.stringify(files))
       if (meta) writeWhole(join(folder, `meta-${short(review.change.head)}.json`), JSON.stringify(meta))

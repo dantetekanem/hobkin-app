@@ -32,6 +32,11 @@ test('a ready change review gives one answer for the whole change: risky or safe
   assert.deepEqual(reviewBadge(ready({ level: 'safe', safe: 5 })), { label: 'Safe to deploy', tone: 'ok', critical: false, title: 'Every part is shown to work, or cannot break anything.' })
 })
 
+test('a completed review with no deployment verdict shows its evidence gap instead of a safe badge', () => {
+  const why = 'Setup failed; tests did not run.'
+  assert.deepEqual(reviewBadge(ready({ deploy: null, why })), { label: 'No deployment verdict', tone: 'warn', title: why, critical: false })
+})
+
 test('a critical finding is marked, and only a review that says risky holds the merge back', () => {
   const critical = reviewBadge(ready({ level: 'high', critical: true, needsYou: 1 }))
   assert.equal(critical.critical, true)

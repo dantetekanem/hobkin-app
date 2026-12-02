@@ -30,11 +30,12 @@ function minitestName(symbol: string): string | undefined {
  * `CartTest test "words"`; runners print `cart > empty > case` and `CartTest#test_words`, and a `def test_words` is
  * named as Minitest names it. Never match just the leaf of a suite or expand a parameterized template.
  */
-export function caseOutcome(run: { cases?: readonly Receipt[]; not_run?: string }, path: string, symbol?: string, lines?: readonly [number, number]): Receipt['status'] | undefined {
-  if (!symbol || run.not_run || !run.cases?.length) return undefined
+export function caseOutcome(run: { cases?: readonly Receipt[]; not_run?: string; outcome?: string }, path: string, symbol?: string, lines?: readonly [number, number]): Receipt['status'] | undefined {
+  if (!symbol || (run.not_run && run.outcome !== 'skipped') || !run.cases?.length) return undefined
   const name = minitestName(symbol) ?? suitedName(symbol)
   if (name === undefined) return undefined
   const placed = (receipt: Receipt) => receipt.line === undefined || !lines || (lines[0] <= receipt.line && receipt.line <= lines[1])
   const matches = run.cases.filter((receipt) => receipt.path === path && receipt.name === name && placed(receipt))
-  return matches.length === 1 ? matches[0]!.status : undefined
+  const status = matches.length === 1 ? matches[0]!.status : undefined
+  return run.not_run && status !== 'skipped' ? undefined : status
 }

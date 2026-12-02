@@ -537,8 +537,8 @@ test('YOLO mode asks no rating of proof work and never merges it by one: it is t
   const asked = {
     yolo: { on: true, rate: 8 }, on: true, readiness: { ready: true }, landable: true, row: {},
     proof: 'hobkin checks it on its next pass',
-    unit: { kind: 'branch', sha: head, paths: [MODEL, CONFIG, NOTE], size: { files: 3, additions: 30 }, area: '_specs/tla' },
-    item: { state: 'branch', kind: 'improvement', review: { by: 'change-review', head, kind: 'state-machine', scores } },
+    unit: { kind: 'branch', sha: head, diffBase: 'b'.repeat(40), paths: [MODEL, CONFIG, NOTE], size: { files: 3, additions: 30 }, area: '_specs/tla' },
+    item: { state: 'branch', kind: 'improvement', review: { by: 'change-review', head, base: 'b'.repeat(40), kind: 'state-machine', scores } },
   };
   const holds = [...holdsOf(asked)];
   assert.deepEqual(holds.map(({ why }) => why), ['it is proof work, which lands once hobkin\'s own checks pass: hobkin checks it on its next pass']);
@@ -604,7 +604,7 @@ test('a run that leaves proof work on its branch has it checked and landed befor
 async function proofPull(h, { draft = false } = {}) {
   const branch = 'hobkin/model-the-schedule';
   const head = branchWith(h.checkouts.api, branch, proofFiles());
-  const host = codeHost({ number: 7, branch, head });
+  const host = codeHost({ number: 7, branch, head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
   host.view.isDraft = draft;
   const { id } = fileItem(h.root, 'api', { key: 'pull', kind: 'improvement', title: 'Model the schedule', brief: 'Prove the spec.' }, NOW);
   updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'The model holds.' }, NOW);

@@ -98,6 +98,7 @@ export function ratingOf({ head, needs, running, turn, notRated, tries, tryNow, 
   const older = elsewhere && head ? { older: { head: elsewhere.head, rate: elsewhere.rate!, text: `Rated at ${short(elsewhere.head)}: ${elsewhere.rate}, older: the change is at ${short(head)} now.` } } : {}
 
   if (running && notRated) return { state: 'again', text: tryNow ? `Rating again, try ${tryNow} of ${tries}` : 'Rating again', ...(tryNow ? { tries: tryNow } : {}), of: tries, ...older }
+  if (notRated?.tries === 0) return { state: 'not-rated', text: `Not rated: ${notRated.why}`, ...older }
   if (notRated) return { state: 'not-rated', text: `Not rated after ${notRated.tries} ${notRated.tries === 1 ? 'try' : 'tries'}: ${notRated.why}`, tries: notRated.tries, ...older }
   if (running) return { state: 'rating', text: 'Rating now', ...older }
   if (turn) return { state: 'waits', text: turn.ahead > 0 ? `Waits its turn: ${turn.ahead} ahead` : `Waits its turn: ${firstSentence(turn.why)}`, ahead: turn.ahead, ...older }

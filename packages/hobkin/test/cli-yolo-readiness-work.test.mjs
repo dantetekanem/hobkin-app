@@ -24,7 +24,7 @@ function gettingReady(t) {
   return { h, own, tests };
 }
 
-const rate = (h, { id }, branch, numbers) => recordGrades(h.root, 'api', id, { kind: 'small-change', head: git(h.checkouts.api, 'rev-parse', branch), scores: scored(numbers) }, NOW);
+const rate = (h, { id }, branch, numbers) => recordGrades(h.root, 'api', id, { kind: 'small-change', head: git(h.checkouts.api, 'rev-parse', branch), base: git(h.checkouts.api, 'merge-base', 'main', branch), scores: scored(numbers) }, NOW);
 const changeOf = (h, { id }) => yoloStatus(h.root, NOW).projects.find(({ slug }) => slug === 'api').changes.find(change => change.item === id);
 
 test('the branch a readiness run set tests up on merges by its rating while its project is still getting ready, and then the project is ready', async t => {

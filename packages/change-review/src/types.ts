@@ -332,10 +332,14 @@ export interface Condition {
 }
 
 /** One test run of the proof step (FOUNDATION 4.2). Never recorded for a run that did not happen. */
+export type TestRunOutcome = 'passed' | 'passed-with-skips' | 'failed' | 'skipped' | 'setup-failed' | 'not-run' | 'inconclusive'
+
 export interface TestRun {
+  /** Result supported by runner output. Absent from older records. */
+  outcome?: TestRunOutcome
   /** The exact command, as run, less the arguments that have the runner write its case report to a temporary file. */
   command: string
-  /** Test files it ran. */
+  /** Requested files, not a count of executed or passing tests. */
   tests: string[]
   /**
    * `baseline`: the tests at head; with `node` set, a test that failed with that node changed, run alone at head again
@@ -589,7 +593,7 @@ export interface NodeTest {
   /** It goes through the request life cycle: a request, controller, integration, system or job test. */
   lifecycle: boolean
   /** How it did at the change's commit. */
-  at_head?: 'passed' | 'failed' | 'timed-out' | 'not-run'
+  at_head?: 'passed' | 'passed-with-skips' | 'failed' | 'skipped' | 'timed-out' | 'not-run'
   /**
    * What it showed with the part changed: it fails without the change (`proves`), it fails once the part is made to throw
    * (`reaches`), it still passes with the change put back (`still-passes`), or it fails only through a double (`mocks`).
@@ -745,6 +749,8 @@ export interface GraphEdge {
 }
 
 export interface Graph {
+  /** Runner-evidence semantics used for every test receipt in this graph. */
+  test_evidence_version?: 1
   model_checks?: ModelCheck[]
   schema: 'review-graph/1'
   range: string

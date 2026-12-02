@@ -86,6 +86,7 @@ test('a finished change is reviewed once per commit, in the background', async (
   await assessments.settled()
 
   assert.equal(runs.length, 1, 'the same commit is reviewed once')
+  assert.equal(runs[0]!.prepareLockedRuby, true, 'only the isolated review checkout opts into dependency preparation')
   assert.deepEqual([...new Set(states)], ['queued', 'running', 'ready'])
   const running = seen.find((status) => status.state === 'running' && status.percent === 40)
   assert.deepEqual(running?.steps?.map((step) => `${step.id}:${step.status}`), ['triage:done', 'map-proof:running'], 'a running review says how each step stands')
@@ -119,6 +120,83 @@ test('a finished change is reviewed once per commit, in the background', async (
   assert.equal(runs.length, 2)
   assert.equal(runs[1]!.cwd, tree)
   assert.equal(execFileSync('git', ['-C', tree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), next)
+})
+
+test('the published assessment describes a blocked baseline, never the model’s claim that the files failed', async (t) => {
+  const { assessments, job } = assessmentsFor(t, async request => {
+    writeFileSync(join(request.out, 'graph.json'), JSON.stringify({ test_evidence_version: 1, runs: [{ kind: 'baseline', outcome: 'setup-failed', exit_code: 1, failed: [], not_run: 'Missing rack-3.2.9.' }] }))
+    return { units: { units: [{ level: 'mid', critical: false }] }, storyBy: 'model', answer: { deploy: 'safe', why: '24 files failed.' } }
+  })
+  assessments.start(job)
+  await assessments.settled()
+  const summary = assessments.status(target, job.head, job.base).summary!
+  assert.equal(summary.deploy, null, 'the level cannot imply a safe deployment verdict')
+  const reason = summary.why
+  assert.match(reason ?? '', /setup failed; tests did not run.*Missing rack-3.2.9/)
+  assert.doesNotMatch(reason ?? '', /24 files failed/)
+})
+
+test('retargeting a queued assessment replaces the old base without reusing its status', async (t) => {
+  const { engine, runs } = fakeEngine()
+  const { assessments, job } = assessmentsFor(t, engine)
+  const next = { ...job, base: 'a'.repeat(40) }
+  assessments.start(job)
+  assert.equal(assessments.status(target, job.head, next.base).state, 'idle')
+  assessments.start(next)
+  await assessments.settled()
+  assert.deepEqual(runs.map(({ base }) => base), [next.base])
+  assert.equal(assessments.status(target, job.head, job.base).state, 'idle')
+  assert.equal(assessments.status(target, job.head, next.base).state, 'ready')
+})
+
+test('retargeting keeps the complete assessment for the former range, even with a newer review on disk', async (t) => {
+  const { engine } = fakeEngine()
+  const { root, assessments, job } = assessmentsFor(t, async request => {
+    writeFileSync(join(request.out, 'graph.json'), JSON.stringify({ base: request.base, head: request.head, nodes: [] }))
+    writeFileSync(join(request.out, 'usage.json'), JSON.stringify({ base: request.base }))
+    return engine(request)
+  })
+  assessments.start(job)
+  await assessments.settled()
+  const other = assessmentFolder(root, target, 'f'.repeat(40))
+  mkdirSync(other, { recursive: true })
+  writeFileSync(join(other, 'summary.json'), JSON.stringify({ at: '2999-01-01', deploy: 'safe' }))
+  const out = assessmentFolder(root, target, job.head)
+  const archive = join(out, '../..', 'history', `${job.base}..${job.head}`, 'assessment')
+  const before = readdirSync(out).map(name => [name, readFileSync(join(out, name), 'utf8')] as const)
+  const next = { ...job, base: 'e'.repeat(40) }
+  assessments.start(next)
+  await assessments.settled()
+  assert.equal(assessments.status(target, job.head, next.base).state, 'ready')
+  for (const [name, content] of before) assert.equal(readFileSync(join(archive, name), 'utf8'), content)
+  assert.equal(assessments.status(target, job.head, job.base).state, 'idle')
+})
+
+test('retargeting a running assessment waits for its checkout and publishes only the replacement range', async (t) => {
+  let enter = () => {}
+  let release = () => {}
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const finish = new Promise<void>(resolve => { release = resolve })
+  let enteredOnce = false
+  const { engine, runs } = fakeEngine()
+  const { assessments, job } = assessmentsFor(t, async request => {
+    if (!enteredOnce) {
+      enteredOnce = true
+      enter()
+      await finish
+      assert.ok(request.signal.aborted)
+    }
+    return engine(request)
+  })
+  assessments.start(job)
+  await entered
+  const next = { ...job, base: 'd'.repeat(40) }
+  assert.equal(assessments.start(next).state, 'queued')
+  release()
+  await assessments.settled()
+  assert.deepEqual(runs.map(({ base }) => base), [job.base, next.base])
+  assert.equal(assessments.read(target, job.head, job.base), null)
+  assert.deepEqual(assessments.status(target, job.head, next.base).summary?.range, { base: next.base, head: job.head })
 })
 
 test('a run that stops halfway says so, and the next one starts from a clean tree', async (t) => {
@@ -397,6 +475,7 @@ test('a finished change’s review starts its change review, and opens with the 
   t.after(() => again.close())
   again.watch([{ id, head }])
   again.watch([{ id, head }])
+  await again.settled(id)
   await later.settled()
   assert.equal(runs.length, 3)
   assert.equal(again.status(id).assessment?.state, 'ready')
@@ -491,7 +570,8 @@ test('hobkin is told when a change review is ready, once a run, and when a pull 
     return { units: { units: [{ level: 'high', critical: true }] }, storyBy: 'model' }
   }
   const { repo, head, root, job } = assessmentsFor(t, engine)
-  const assessments = new Assessments({ root, run: engine, repoOf: () => repo, onReady: ({ head: at, summary }) => told.push({ head: at, summary }) })
+  const starts: unknown[] = []
+  const assessments = new Assessments({ root, run: engine, repoOf: () => repo, onStarting: (...args) => { starts.push(args) }, onReady: ({ head: at, summary }) => told.push({ head: at, summary }) })
   t.after(() => assessments.close())
   assessments.start(job)
   await assessments.settled()
@@ -502,6 +582,7 @@ test('hobkin is told when a change review is ready, once a run, and when a pull 
   assessments.start(job, { again: true })
   await assessments.settled()
   assert.equal(told.length, 1, 'a run that fails tells nothing')
+  assert.deepEqual(starts, [[target, head, job.base], [target, head, job.base]], 'grade invalidation precedes both attempts, not reuse')
 
   // A pull request's review is told when the user asked for it, and not when the background prepared it.
   const ready: string[] = []

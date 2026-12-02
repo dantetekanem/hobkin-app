@@ -4,13 +4,14 @@ import { holdOf } from '../src/cli/work/yolo-pass.mjs';
 import { RULE_DEFAULTS } from '../src/cli/work/yolo-rules.mjs';
 
 const HEAD = 'a'.repeat(40);
+const BASE = 'b'.repeat(40);
 const scored = (numbers = {}) => Object.fromEntries(['coverage', 'proof', 'safety', 'visibility', 'rollback']
   .map(name => [name, { score: numbers[name] ?? 10, evidence: `What the review saw of ${name}.` }]));
-const unitOf = change => ({ sha: HEAD, area: 'src/cli', conflict: false, size: { additions: 100, deletions: 20, files: 2 }, paths: ['src/cli/a.mjs', 'src/cli/b.mjs'], deletedTests: [], ...change });
+const unitOf = change => ({ sha: HEAD, diffBase: BASE, area: 'src/cli', conflict: false, size: { additions: 100, deletions: 20, files: 2 }, paths: ['src/cli/a.mjs', 'src/cli/b.mjs'], deletedTests: [], ...change });
 
 // A change that merges at the usual rules. `rules` are the user's changes to them, and each case holds exactly one thing.
 function asks({ numbers, kind = 'bug-fix', unit = {}, item = {}, row = {}, rules = {}, rate = 8, landable = true, leftOut = null, readiness = { ready: true }, ownReadiness = false }) {
-  const review = { kind, scores: scored(numbers), head: HEAD, by: 'change-review' };
+  const review = { kind, scores: scored(numbers), head: HEAD, base: BASE, by: 'change-review' };
   return holdOf({
     yolo: { on: true, rate },
     on: true,

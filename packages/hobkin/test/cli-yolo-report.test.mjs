@@ -8,6 +8,7 @@ import { setYolo, setYoloProject } from '../src/cli/work/yolo.mjs';
 import { setYoloRules } from '../src/cli/work/yolo-rules.mjs';
 import { updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
+import { git } from './helpers/work-fixture.mjs';
 import { codeHost } from './helpers/code-host.mjs';
 import { allReady, finished, makeReady, NOW, scored, workspace } from './helpers/yolo-fixture.mjs';
 
@@ -52,7 +53,7 @@ test('a low-rated draft PR is ineligible for more than the PR switch', async t =
   const h = workspace(t);
   makeReady(h);
   const change = finished(h, 'Cleanup worker', { kind: 'performance', numbers: { coverage: 2, proof: 3, safety: 7, visibility: 4, rollback: 9 } });
-  const host = codeHost({ number: 7, branch: change.branch, head: change.head });
+  const host = codeHost({ number: 7, branch: change.branch, head: change.head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
   host.view.isDraft = true;
   updateItem(h.root, 'api', change.id, { state: 'pr', pr: host.url }, NOW);
   await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
@@ -91,7 +92,7 @@ test('an otherwise eligible own PR still needs fresh host checks and the project
   const h = workspace(t);
   makeReady(h);
   const change = finished(h, 'Fix login');
-  const host = codeHost({ number: 7, branch: change.branch, head: change.head });
+  const host = codeHost({ number: 7, branch: change.branch, head: change.head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
   updateItem(h.root, 'api', change.id, { state: 'pr', pr: host.url }, NOW);
   await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
   write(h);
@@ -107,14 +108,14 @@ test('status projects the exact surveyed head only while a native grade is the s
   const h = workspace(t);
   makeReady(h);
   const change = finished(h, 'Fix login');
-  const host = codeHost({ number: 7, branch: change.branch, head: change.head });
+  const host = codeHost({ number: 7, branch: change.branch, head: change.head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
   const status = () => yoloStatus(h.root, NOW).projects.find(project => project.slug === 'api').changes.find(item => item.item === change.id);
   const survey = () => surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
   await survey();
   assert.equal(status().reviewHead, undefined, 'a current native grade needs no review');
-  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', kind: 'bug-fix', scores: scored({ safety: 2 }), head: change.head } }, NOW);
+  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', kind: 'bug-fix', scores: scored({ safety: 2 }), head: change.head, base: git(h.checkouts.api, 'merge-base', 'main', change.head) } }, NOW);
   assert.equal(status().reviewHead, undefined, 'a low current grade is not replaced');
-  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', kind: 'bug-fix', scores: scored(), head: '0'.repeat(40) } }, NOW);
+  updateItem(h.root, 'api', change.id, { review: { by: 'change-review', kind: 'bug-fix', scores: scored(), head: '0'.repeat(40), base: git(h.checkouts.api, 'merge-base', 'main', change.head) } }, NOW);
   assert.equal(status().reviewHead, change.head, 'stale grades need the surveyed head');
   updateItem(h.root, 'api', change.id, { review: null }, NOW);
   assert.equal(status().reviewHead, change.head);

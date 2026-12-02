@@ -54,7 +54,8 @@ export function headerBadge(assessment: Pick<ChangeAssessment, 'summary'> | null
     return { kind: 'reviewing', label: `Reviewing…${percent != null ? ` ${percent}%` : ''}`, percent, now: badge.queued ? 'Waiting for its turn' : badge.now ? capitalized(badge.now) : null }
   }
   if (badge?.kind === 'failed') return { kind: 'failed', label: 'Review failed', reason: badge.error?.trim() || 'The change review stopped without saying why.' }
-  return { kind: 'none', label: 'Not reviewed' }
+  const summary = assessment?.summary ?? status?.summary
+  return { kind: 'none', label: summary?.deploy === null ? `No deployment verdict: ${summary.why}` : 'Not reviewed' }
 }
 
 /** The sentences of some words. A stop ends one only where a space follows it, and never inside code, so `amount.round(2)` stays whole. */

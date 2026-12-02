@@ -153,7 +153,7 @@ function finished(h, title, { slug = 'api', file = 'app.txt', numbers } = {}) {
   branched(h.checkouts[slug], branch, file, `${title}\n`);
   const head = git(h.checkouts[slug], 'rev-parse', branch);
   const { id } = fileItem(h.root, slug, { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(numbers), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, slug, id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(numbers), head, base: git(h.checkouts[slug], 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   // Described, so the survey's own pass has nothing to file for it.
   mkdirSync(dirname(prFile(h.root, slug, id)), { recursive: true });
   writeFileSync(prFile(h.root, slug, id), 'What changed and why.\n');
@@ -226,8 +226,8 @@ test('a finished change to a machine no model covers goes back to its branch for
   // Only a change nothing else stops goes back: a model would not lift a safety score under its floor.
   assert.deepEqual([itemOf(h, unsafe).state, itemOf(h, unsafe).modelAsked], ['branch', undefined]);
 
-  const asked = { yolo: { on: true, rate: 8 }, project: {}, readiness: { ready: true }, landable: true, row: { holds: 0 }, unit: { sha: touches.head } };
-  const review = { kind: 'bug-fix', scores: scored(), head: touches.head, by: 'change-review' };
+  const asked = { yolo: { on: true, rate: 8 }, project: {}, readiness: { ready: true }, landable: true, row: { holds: 0 }, unit: { sha: touches.head, diffBase: git(h.checkouts.api, 'merge-base', 'main', touches.head) } };
+  const review = { kind: 'bug-fix', scores: scored(), head: touches.head, base: asked.unit.diffBase, by: 'change-review' };
   assert.equal(whyItAsks({ ...asked, item: { state: 'branch', kind: 'fix', review }, unmodeled: [CHECKOUT] }), 'it changes Checkout, a state machine no model covers yet');
 
   // A run that ends with no model leaves the change asking. It went back once for this review, and does not go again.
@@ -237,7 +237,7 @@ test('a finished change to a machine no model covers goes back to its branch for
   assert.deepEqual([itemOf(h, touches).state, onMain(h, touches, touches.head)], ['branch', false]);
 });
 
-test('a model written after the review keeps the scores, and the change merges by itself once the model holds', async t => {
+test('a model written after the review needs a new grade, and the change merges by itself once the model holds', async t => {
   const h = readyWithAMachine(t);
   const holds = finished(h, 'Fix checkout');
   const breaks = finished(h, 'Fix payment', { slug: 'web' });
@@ -245,7 +245,7 @@ test('a model written after the review keeps the scores, and the change merges b
   await yoloPass(h.root, { now: NOW });
   assert.deepEqual([itemOf(h, holds).state, itemOf(h, breaks).state], ['open', 'open']);
 
-  // Each run commits the model alone and records its branch. Ending it asks for no review: the code the review scored has not changed.
+  // Each run commits the model alone and records its branch. Even this change in head invalidates the prior grade.
   const director = new WorkDirector({ root: h.root, now: () => NOW, gh: async () => '[]' });
   const heads = new Map();
   for (const change of [holds, breaks]) {
@@ -255,7 +255,12 @@ test('a model written after the review keeps the scores, and the change merges b
     assert.deepEqual([itemOf(h, change).state, itemOf(h, change).reviewAsked, itemOf(h, change).modelAsked], ['branch', false, null]);
   }
   await surveyAndClose(h.root, { now: NOW, gh: async () => '[]', reviews: join(h.base, 'no-reviews') });
-  assert.deepEqual([rowOf(h, holds).head, rowOf(h, holds).review.stale], [heads.get(holds.id), false], 'the scores still speak for the new head');
+  assert.deepEqual([rowOf(h, holds).head, rowOf(h, holds).review], [heads.get(holds.id), null], 'the old grade cannot speak for the new head');
+  for (const change of [holds, breaks]) {
+    const head = heads.get(change.id);
+    const base = git(h.checkouts[change.slug], 'merge-base', 'main', head);
+    updateItem(h.root, change.slug, change.id, { review: { kind: 'bug-fix', scores: scored(), head, base, by: 'change-review' } }, NOW);
+  }
 
   // hobkin checks the model it asked for itself, at each new head, one check a pass.
   assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);

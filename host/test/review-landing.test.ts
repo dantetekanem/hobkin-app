@@ -163,7 +163,9 @@ test('refresh and merge preview follow the open PR even when a failed merge pinn
   const reviews = hostReviews({
     root: data, live: false, data: () => data,
     work: () => ({ finished: [{ changes: [change] }] }) as unknown as WorkState,
-    gh: async () => ({ kind: 'done', stdout: JSON.stringify({ state: 'open', head: { sha: remote } }) }),
+    gh: async (args) => ({ kind: 'done', stdout: JSON.stringify(args.some(arg => arg.includes('/compare/'))
+      ? { merge_base_commit: { sha: git('merge-base', 'main', remote) } }
+      : { state: 'open', base: { sha: git('rev-parse', 'main'), ref: 'main' }, head: { sha: remote } }) }),
     app: () => ({ workAction: async () => { throw Error('A preview must not merge') } }),
     runtime: async () => undefined,
   })
@@ -244,28 +246,82 @@ test('the host reads where a change landed from hobkin’s own records: merged w
   assert.equal(reviews.status('change:shop:b22222').landing, undefined, 'a change still waiting for its yes has none')
 })
 
-test('a change its default branch already holds is reviewed over its own commits, never as an empty change', async (t) => {
-  const read = async (repo: string, head: string, recorded: string | null = null) => {
-    const source = changeSource({ find: () => ({ project: 'shop', title: 'Round the total', branch: BRANCH, head }), repoOf: () => repo, baseOf: async () => 'main', recorded: () => recorded })
-    return (await source.read({ kind: 'change', slug: 'shop', item: 'f07742' }, head)).capture
-  }
-  const start = (git: (...args: string[]) => string) => git('rev-list', '--max-parents=0', 'main')
+test('an integrated change keeps its saved graph as history, without admitting a new assessment of that historical range', async (t) => {
+  const { repo, git, reviewed: firstCommit, addToBranch } = project(t)
+  const reviewed = addToBranch('Second commit')
+  let intended = 'main'
+  const store = reviewStore(temporaryDirectory(t))
+  const change = changeSource({ find: () => ({ project: 'shop', title: 'Round the total', branch: BRANCH, head: reviewed }), repoOf: () => repo, baseOf: async () => intended })
+  const calls: string[] = []
+  const build = () => new Reviews({
+    sources: { change, pull: change }, store, head: () => reviewed, card: () => null, work: () => ({ workAction: async () => null }),
+    assessments: { start: (job: { base: string }) => calls.push(job.base), pending: () => [], cutShort: () => false, status: () => ({ state: 'idle' }), read: () => null, present: () => null, close() {} } as never,
+  })
+  const original = build()
+  const base = git('rev-parse', 'main')
+  original.prepare(ID)
+  await original.settled(ID)
+  assert.deepEqual(calls, [base], 'genuine pending change assessed at its fork')
+  original.close()
 
-  // Merged with a merge commit after main moved on: the change starts where main stood before that merge.
-  const merged = project(t)
-  merged.moveMain()
-  merged.git('merge', '--quiet', '--no-ff', '-m', 'Merge: Round the total', BRANCH)
-  const byMerge = await read(merged.repo, merged.reviewed)
-  assert.deepEqual([byMerge.base, byMerge.files.map((file) => file.path)], [start(merged.git), ['src/total.js']])
+  // Simulate a restart after the host integrated this exact head. Local main and the saved review both lag.
+  git('update-ref', 'refs/remotes/origin/main', reviewed)
+  const reopened = build()
+  t.after(() => reopened.close())
+  const command = reviewHandlers(reopened)['review.status']!
+  const lookup = reopened.lookAgain(ID)
+  const status = await command({ id: ID }) as Awaited<ReturnType<typeof reopened.status>>
+  await lookup
+  assert.equal(status.comparison, 'integrated', 'the first status command joins an outstanding verification')
+  assert.deepEqual(status.historical, { base, head: reviewed })
+  reopened.watch([{ id: ID, head: reviewed }])
+  reopened.prepare(ID, { refresh: true })
+  await reopened.settled(ID)
+  assert.deepEqual(calls, [base], 'neither watch nor a refresh assesses integrated commits')
+  const opened = reopened.get(ID)
+  assert.equal(opened.status.comparison, 'integrated')
+  assert.equal(opened.status.startsAt, reviewed)
+  assert.equal(opened.status.stale, true)
+  assert.equal(opened.review.change.base, base, 'the historical graph can still be opened')
+  await assert.rejects(reopened.preview(ID, 'approve', '', reviewed), /not a current pending comparison/)
+  await assert.rejects(reopened.preview(ID, 'approve-merge', '', reviewed), /not a current pending comparison/)
 
-  // Fast-forwarded: where its last review said it started, when that is behind it.
-  const forwarded = project(t)
-  const forkedAt = start(forwarded.git)
-  forwarded.git('merge', '--quiet', '--ff-only', BRANCH)
-  assert.deepEqual((await read(forwarded.repo, forwarded.reviewed, forkedAt)).files.map((file) => file.path), ['src/total.js'])
-  // With no review to say so, its own last commit.
-  const alone = await read(forwarded.repo, forwarded.reviewed)
-  assert.deepEqual([alone.base, alone.files.length], [forkedAt, 1])
+  intended = ''
+  await reopened.lookAgain(ID, () => Date.now() + 65_000)
+  reopened.prepare(ID)
+  await reopened.settled(ID)
+  assert.equal(reopened.status(ID).comparison, 'unknown', 'failed verification withdraws the previous range')
+  assert.deepEqual(calls, [base], 'no fallback to the saved base')
+
+  intended = 'main'
+  git('update-ref', 'refs/remotes/origin/main', firstCommit)
+  await reopened.lookAgain(ID, () => Date.now() + 130_000)
+  reopened.watch([{ id: ID, head: reviewed, reviewHead: reviewed }])
+  await reopened.settled(ID)
+  assert.deepEqual(calls, [base, firstCommit], 'the same head with a nonempty new range is assessed from its current base')
+  assert.equal(reopened.get(ID).review.change.base, firstCommit)
+  const historical = store.read({ kind: 'change', slug: 'shop', item: 'f07742' }, reviewed, base)
+  assert.equal(historical?.review.change.base, base, 'rebuilding this head does not erase its previous comparison')
+})
+
+test('a pending commit whose tree matches its fork is empty even before any graph is prepared', async (t) => {
+  const { repo, git } = project(t)
+  git('checkout', '--quiet', '-b', 'cleanup', 'main')
+  git('commit', '--quiet', '--allow-empty', '-m', 'Nothing changed')
+  const head = git('rev-parse', 'HEAD')
+  let scans = 0
+  const source = changeSource({
+    find: () => ({ project: 'shop', title: 'Nothing changed', branch: 'cleanup', head }), repoOf: () => repo, baseOf: async () => 'main',
+    vicinity: async () => { scans++; throw new Error('No graph is needed') },
+  })
+  const reviews = new Reviews({ store: reviewStore(temporaryDirectory(t)), sources: { change: source, pull: source }, head: () => head, card: () => null, work: () => ({ workAction: async () => null }) })
+  t.after(() => reviews.close())
+  await reviews.lookAgain(ID)
+  assert.equal(reviews.status(ID).comparison, 'empty')
+  reviews.prepare(ID)
+  await reviews.settled(ID)
+  assert.equal(scans, 0)
+  assert.equal(reviews.status(ID).state, 'idle')
 })
 
 test('a change that started from origin’s default branch is reviewed from there, when this machine’s copy has gone its own way', async (t) => {
@@ -291,7 +347,7 @@ test('a change that started from origin’s default branch is reviewed from ther
   assert.deepEqual(waiting.files.map((file) => file.path), ['src/count.js'], 'and holds none of the other change')
   assert.equal(await sourceAt(head).start?.(CHANGE, head), onOrigin, 'asked alone, it names the same start')
 
-  // Merged on the code host, which this machine's main has not taken either: still its own commits.
+  // Merged on the code host, which this machine's main has not taken either: nothing is pending.
   git('checkout', '--quiet', '--detach', 'refs/remotes/origin/main')
   git('merge', '--quiet', '--no-ff', '-m', 'Merge pull request: Count the items', OWN)
   git('update-ref', 'refs/remotes/origin/main', 'HEAD')
@@ -299,6 +355,6 @@ test('a change that started from origin’s default branch is reviewed from ther
 
   const merged = await read(head)
 
-  assert.equal(merged.base, onOrigin)
-  assert.deepEqual(merged.files.map((file) => file.path), ['src/count.js'])
+  assert.equal(merged.base, head)
+  assert.deepEqual(merged.files, [])
 })

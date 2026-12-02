@@ -198,7 +198,7 @@ test('a test the change edits that did not run needs the reviewer, with why: its
   }
   // The run is one no definition picked: the graph keeps it beside its nodes.
   const vitest = 'the test command could not start here (Cannot find module vitest).'
-  asks(await testOf({ runs: [{ kind: 'baseline', tests: ['test/cart.test.ts'], failed: [], exit_code: 1, not_run: vitest }] }), vitest)
+  asks(await testOf({ runs: [{ kind: 'baseline', tests: ['test/cart.test.ts'], failed: [], exit_code: 1, outcome: 'setup-failed', not_run: vitest }] }), vitest)
   const notTaken = 'this review runs tests with bin/rails with a test folder, which does not take it.'
   asks(await testOf({ runs: [], not_run: [{ path: 'test/cart.test.ts', why: notTaken }] }), notTaken)
 })

@@ -9,6 +9,7 @@ import { findItem, findProject, nameOf } from './names.mjs';
 import { readOnce } from './one-read.mjs';
 import { offerFor, trackRecords } from './patterns.mjs';
 import { canStart, itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
+import { GRADED_BY, gradesMatch } from './review-grades.mjs';
 import { changeModels, scoresHoldAt } from './proofs.mjs';
 import {
   byPriority, byRank, chosenProjects, currentRequest, issueMode, itemStates, landing, nextLookAt, ownerView, prFile, priorityOf, readItems, readLaunches, readMode, readProjects, readTrust, runnableStates,
@@ -302,8 +303,8 @@ function readyRow(root, project, item, items, openUnits = []) {
     size,
     safety,
     quality: quality && { rating: quality.rating, reason: quality.reason, stale: !scoresHoldAt(quality.head, unit) },
-    // A review's scores belong to the commit it read, as its quality does, and to the commits after it that changed only models.
-    review: item.review ? { ...scoresOf(item.review, models), stale: !scoresHoldAt(item.review.head, unit) } : null,
+    // Native review grades belong to one pending range. Older run scores remain separately attributed.
+    review: item.review && (item.review.by !== GRADED_BY || gradesMatch(item.review, unit, stack)) ? { ...scoresOf(item.review, models), stale: !scoresHoldAt(item.review.head, unit) } : null,
     // The TLA+ models covering it and what hobkin's own runs at its head say of each, when any covers it.
     ...(models.length ? { models } : {}),
     notices,

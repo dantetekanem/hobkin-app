@@ -5,6 +5,7 @@
  * code blocks.
  */
 import { DEPLOY_WORDS, deployAnswer } from './answer.ts'
+import { assessTestEvidence, runWords } from './test-evidence.ts'
 import { isOnPath } from './curate.ts'
 import type { BlindAction, BlindCheck, CodeShown, Fact, Graph, Level, ReviewNode, StoryWords, Triage, Unit, Units, Watch } from './types.ts'
 
@@ -120,6 +121,12 @@ const MODE_WORDS: Record<Triage['mode'], string> = {
   mixed: 'Several kinds of change at once',
 }
 
+function storyVerdict(input: StoryInput) {
+  const answer = deployAnswer(input.units.units, input.words?.answer)
+  const { why } = assessTestEvidence(input.graph)
+  return { label: why && answer.deploy === 'safe' ? 'No deployment verdict' : DEPLOY_WORDS[answer.deploy], why: why ?? answer.why }
+}
+
 function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => string): string[] {
   const { triage, units, graph, words } = input
   const after = afterSuggestions(items)
@@ -133,7 +140,7 @@ function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => st
     .reduce((sum, bucket) => sum + bucket.files, 0)
   const minutes = Math.max(1, Math.round(units.attention.reading_minutes))
   // The one answer the review gives, for the whole change, before any level of a part of it.
-  const answer = deployAnswer(units.units, words?.answer)
+  const answer = storyVerdict(input)
   const becomes = !after.units.length
     ? 'No suggestion would change it.'
     : after.level === after.now
@@ -146,7 +153,7 @@ function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => st
     '',
     `**Size:** ${plural(triage.totals.files, 'file')}, ${triage.totals.added} lines added, ${triage.totals.deleted} removed. ${plural(definitions, 'changed definition')}, each shown below; ${plural(countedOnly, 'file')} checked or counted without reading.`,
     '',
-    `**${DEPLOY_WORDS[answer.deploy]}.** ${answer.why}`,
+    `**${answer.label}.** ${answer.why}`,
     '',
     `**Level: ${after.now}.** ${becomes} Reading time: about ${plural(minutes, 'minute')}.`,
   ]
@@ -262,16 +269,15 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
     const verb = after.level === after.now ? 'stays' : 'is'
     lowered = ` With their suggested changes made it ${verb} **${after.level}**.`
   }
-  const answer = deployAnswer(input.units.units, input.words?.answer)
-  const lines = ['## Conclusion', '', `**Verdict: ${DEPLOY_WORDS[answer.deploy].toLowerCase()}** (${after.now}${because}).${lowered}`, '']
+  const answer = storyVerdict(input)
+  const lines = ['## Conclusion', '', `**Verdict: ${answer.label.toLowerCase()}** (${after.now}${because}).${lowered}`, '']
 
-  const runs = new Map<string, string>()
-  for (const node of graph.nodes) for (const run of node.runs) runs.set(run.command, `\`${run.command}\` (${run.kind}, exit ${run.exit_code})`)
+  const runs = new Set((graph.runs ?? graph.nodes.flatMap(node => node.runs)).map(run => `\`${run.command}\` (${run.kind}, ${runWords(run.outcome ?? '')})`))
   const weak = items.filter((item) => NO_PROOF.includes(item.unit.facts.proof.value)).map((item) => item.number)
   const direct = items.filter((item) => item.unit.facts.proof.value === 'isolated').map((item) => item.number)
   const shown = items.filter((item) => ['lifecycle', 'lifecycle-observed'].includes(item.unit.facts.proof.value)).map((item) => item.number)
   const proof = [
-    runs.size ? `Tests that ran: ${[...runs.values()].join('; ')}.` : 'No test run was recorded for this review.',
+    runs.size ? `Test commands: ${[...runs].join('; ')}.` : 'No test run was recorded for this review.',
     shown.length ? `A life cycle test executes ${unitsText(shown)}.` : '',
     weak.length ? `No test shows ${unitsText(weak)}.` : '',
     direct.length ? `Only tests that call it directly show ${unitsText(direct)}: no test goes through a request to ${direct.length === 1 ? 'it' : 'them'}.` : '',

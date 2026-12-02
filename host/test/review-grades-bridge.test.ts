@@ -16,6 +16,7 @@ const rated = (over: Partial<ReviewNeeds> = {}): ReviewNeeds => ({
   rate: 7.0,
   floors: [{ name: 'visibility', score: 3, needs: 7 }],
   head: HEAD,
+  base: 'c'.repeat(40),
   by: 'change-review',
   monitoring: 'unknown',
   at: '2026-11-24T10:00:00.000Z',
@@ -39,7 +40,7 @@ test('a finished review at the commit the change is at is recorded once, as the 
   const [root, slug, item, sent] = runtime.calls[0]!
   assert.deepEqual([root, slug, item], ['/home/none', 'shop', 'c1'])
   // No rate, no floors, no marks of the engine: hobkin works the rate out from the five.
-  assert.deepEqual(Object.keys(sent as object).sort(), ['head', 'kind', 'scores'])
+  assert.deepEqual(Object.keys(sent as object).sort(), ['base', 'head', 'kind', 'scores'])
   assert.deepEqual((sent as { scores: Record<string, unknown> }).scores.visibility, score(3))
   assert.equal((sent as { head: string }).head, HEAD)
 
@@ -91,6 +92,8 @@ test('only ratings the host itself built, complete, for the commit the change is
   delete four.scores.rollback
 
   const refused: [string, ReviewNeeds | null, string | null, typeof target | { kind: 'pull'; owner: string; repo: string; number: number }][] = [
+    ['base unknown', rated({ base: undefined }), HEAD, target],
+    ['empty range', rated({ base: HEAD }), HEAD, target],
     ['no kind', noKind, HEAD, target],
     ['four scores', four, HEAD, target],
     ['hobkin\'s own scored run', rated({ by: 'hobkin' }), HEAD, target],

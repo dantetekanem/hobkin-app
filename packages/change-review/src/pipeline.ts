@@ -81,6 +81,8 @@ export interface ReviewChangeOptions {
   model?: ModelRunner | null
   /** The host opts in only for its own change targets, never pull requests. */
   verifyCoverage?: boolean
+  /** Allow offline, lockfile-frozen Ruby setup in the host's isolated review checkout only. */
+  prepareLockedRuby?: boolean
   config?: ReviewConfig
   /** How this repository runs one test file, when detection gets it wrong. */
   runbook?: RunbookOverride
@@ -614,6 +616,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     nodes: list,
     edges,
     coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes },
+    test_evidence_version: 1,
     ...tested,
     zones: zonesOf(list, zoneNames),
     ...(needs ? { needs } : {}),
@@ -790,17 +793,13 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     doublePatterns: DOUBLE_PATTERNS,
     changedTests,
     referenceTests: [...referenceTests].slice(0, 8),
+    prepareLockedRuby: options.prepareLockedRuby,
     signal,
     onRun: (run) => {
       if (run.node) proved.add(run.node)
       const who = run.node ? (nodes.find((node) => node.id === run.node)?.symbol ?? run.node) : 'every candidate test'
       const testFileWord = run.tests.length === 1 ? 'file' : 'files'
-      // A reach run is said in words of its own: a host that reads the other kinds as proof would say it proves the change.
-      if (run.kind === 'reach') {
-        tracker.tick('map-proof', proved.size, `map-proof: tested whether ${run.tests.length} test ${testFileWord} reach ${who}: ${run.not_run ?? `exit ${run.exit_code}`}`)
-        return
-      }
-      tracker.tick('map-proof', proved.size, `map-proof: ${run.kind} run for ${who}: ${run.tests.length} test ${testFileWord}, exit ${run.exit_code}`)
+      tracker.tick('map-proof', proved.size, `map-proof: ${run.kind} run for ${who}: ${run.tests.length} test ${testFileWord} requested; ${run.outcome ?? 'inconclusive'}${run.not_run ? `: ${run.not_run}` : ''}`)
     },
   })
   halt('map-proof')
@@ -895,7 +894,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   let proofCoverage: ReviewNeeds['proofCoverage']
   let proofOnly = false
   const hasContract = changedPaths.some((path) => /^_specs\/\d{3}-[^/]+\/proof-coverage\.json$/.test(path))
-  const baselineFailed = proof.runs.some(run => run.kind === 'baseline' && (run.exit_code !== 0 || run.not_run || run.failed.length))
+  const baselineFailed = proof.runs.some(run => run.kind === 'baseline' && (run.outcome !== 'passed' || run.exit_code !== 0 || run.not_run || run.failed.length))
   if (model && options.verifyCoverage && hasContract && proof.clean && !proof.refused && !baselineFailed && runbook.some(book => book.report?.runner === 'node')) {
     const verified = await attempt(() => verifyProofCoverage({ cwd, base, head, paths: changedPaths, signal, ask: async (prompt) => (await model({ pass: 'review', system: 'Verify the committed proof coverage contract. Return only the requested JSON.', prompt, signal })) ?? '' }))
     halt('risk-model')

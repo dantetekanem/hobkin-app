@@ -26,6 +26,8 @@ export type ChangeInput = Omit<PrepareInput, 'id'> & { description?: string; own
 
 /** What a source tells while it reads: each step, in plain words, and the change's title as soon as it knows it. */
 export interface ReadWatch {
+  /** Verified comparison commit, pinned before reading a local change. */
+  base?: string
   say?: Say
   titled?: (title: string) => void
 }
@@ -35,6 +37,8 @@ export interface ReviewSource {
   head(target: ReviewTarget): Promise<string | null>
   /** Where the change starts at that commit, for a source that reads it with git here. A review is built from there. */
   start?(target: ReviewTarget, head: string): Promise<string | null>
+  /** Whether this verified range has identical trees despite different commits. */
+  empty?(target: ReviewTarget, base: string, head: string): Promise<boolean>
   /** The whole change at that commit. */
   read(target: ReviewTarget, head: string, watch?: ReadWatch): Promise<ChangeInput>
 }
@@ -58,39 +62,6 @@ export interface ChangeFacts {
   stack?: { base: string | null }
 }
 
-/**
- * Where a finished change started: the last commit it shares with its default branch, as this machine has it or as
- * origin has it. hobkin starts a branch from origin's copy, and this machine's copy can have gone its own way: measured
- * from that one alone, a review would take in other changes origin already holds. A change one of the two already
- * holds is its own range, as `ownStart` finds it.
- */
-async function startOfChange({ reader, into, head, recorded }: { reader: GitReader; into: string; head: string; recorded: string | null }): Promise<string> {
-  const onOrigin = `refs/remotes/origin/${into}`
-  const originHasIt = (await reader.resolve(onOrigin)) !== null
-  const defaultBranches = originHasIt ? [into, onOrigin] : [into]
-
-  const forked = await reader.mergeBase(head, ...defaultBranches)
-  if (forked !== head) return forked
-
-  // Merged already, so no commit of it is left over: the copy that holds it says where the change began.
-  const heldHere = !originHasIt || (await reader.contains(into, head))
-  return ownStart({ reader, into: heldHere ? into : onOrigin, head, recorded })
-}
-
-/**
- * Where a change its default branch already holds started: before the merge that brought it in; else where an earlier
- * review of it started, when that is behind it; else its own last commit, so the review always shows what it changed.
- */
-async function ownStart({ reader, into, head, recorded }: { reader: GitReader; into: string; head: string; recorded: string | null }): Promise<string> {
-  const before = await reader.beforeMergeOf(head, into)
-  if (before) {
-    const base = await reader.mergeBase(before, head)
-    if (base !== head) return base
-  }
-  if (recorded && recorded !== head && (await reader.contains(head, recorded))) return recorded
-  return (await reader.commit(head)).parent
-}
-
 /** A finished hobkin change, read with git in the project's own repository. */
 export function changeSource({
   find,
@@ -98,7 +69,6 @@ export function changeSource({
   baseOf,
   git = gitReader,
   vicinity,
-  recorded,
 }: {
   /** The change as the Work screen has it, or null when hobkin no longer lists it. */
   find: (slug: string, item: string) => ChangeFacts | null
@@ -109,8 +79,6 @@ export function changeSource({
   git?: (repo: string) => GitReader
   /** The unchanged code around the change, from a call-graph scan of the repository. Without it the review shows none. */
   vicinity?: (repo: string, base: string, head: string) => Promise<Vicinity>
-  /** Where an earlier review of the change said it started, for a change its default branch already holds. */
-  recorded?: (target: ReviewTarget) => string | null
 }): ReviewSource {
   const where = (target: ReviewTarget) => {
     if (target.kind !== 'change') throw new Error('Not a finished change.')
@@ -122,14 +90,23 @@ export function changeSource({
   }
   const startAt = async (target: ReviewTarget, head: string) => {
     const { facts, repo } = where(target)
+    const reader = git(repo)
+    const into = await baseOf(repo)
+    if (!into) throw new Error('The intended default branch is unknown.')
+    const tip = (await reader.resolve(`refs/remotes/origin/${into}`)) ?? `refs/heads/${into}`
+    const fork = await reader.mergeBase(head, tip)
+    if (fork === head) return head
     if (facts.stack?.base) {
-      if (!(await git(repo).contains(head, facts.stack.base))) throw new Error(`The stack base ${facts.stack.base.slice(0, 7)} is not an ancestor of ${head.slice(0, 7)}. Check the layer before reviewing it.`)
+      if (!(await reader.contains(head, facts.stack.base))) throw new Error(`The stack base ${facts.stack.base.slice(0, 7)} is not an ancestor of ${head.slice(0, 7)}. Check the layer before reviewing it.`)
       return facts.stack.base
     }
-    return startOfChange({ reader: git(repo), into: await baseOf(repo), head, recorded: recorded?.(target) ?? null })
+    return fork
   }
   return {
     start: startAt,
+    async empty(target, base, head) {
+      return (await git(where(target).repo).changed(base, head)).length === 0
+    },
     async head(target) {
       const { facts, repo } = where(target)
       // Where its branch is now is asked of git. The card can be a commit behind, as right after an agent reworked the
@@ -140,7 +117,7 @@ export function changeSource({
     async read(target, head, watch) {
       const { facts, repo, target: change } = where(target)
       const reader = git(repo)
-      const base = await startAt(target, head)
+      const base = watch?.base ?? await startAt(target, head)
       const capture = await captureChange(reader, base, head)
       const specPath = specPathFor(facts.branch, capture.files)
       const specText = specPath ? await reader.text(head, specPath) : null

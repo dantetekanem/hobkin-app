@@ -57,9 +57,10 @@ function openedAsPull(h, title, { slug = 'api', number = 7, review = 'scored' } 
   const branch = `hobkin/${title.toLowerCase().replaceAll(' ', '-')}`;
   branched(h.checkouts[slug], branch);
   const head = git(h.checkouts[slug], 'rev-parse', branch);
-  const host = codeHost({ number, branch, head });
+  const base = git(h.checkouts[slug], 'merge-base', 'main', head);
+  const host = codeHost({ number, branch, head, baseRefOid: git(h.checkouts[slug], 'rev-parse', 'main') });
   const { id } = fileItem(h.root, slug, { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
-  const scores = review === 'scored' ? { review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } } : {};
+  const scores = review === 'scored' ? { review: { kind: 'bug-fix', scores: scored(), head, base, by: 'change-review' } } : {};
   updateItem(h.root, slug, id, { state: 'pr', pr: host.url, branch, proof: 'The spec passes.', ...scores }, NOW);
   return { slug, id, branch, head, host };
 }
@@ -92,6 +93,16 @@ test('a pull request of hobkin\'s own that meets every rule merges by itself on 
   assert.equal(handed[0].commit, MERGE_COMMIT);
   assert.match(handed[0].asked, /^YOLO mode merged its pull request https:\/\/github\.invalid\/the-user\/api\/pull\/7 by itself on the code host, so the default branch there is at f{40}\. Fetch it first\./);
   assert.match(handed[0].asked, /Deploy exactly that commit by the project's recorded path: bin\/deploy from main/);
+});
+
+test('a host base that now contains the reviewed head cannot authorize another merge or deploy', async t => {
+  const h = workspace(t);
+  const change = openedAsPull(h, 'Already integrated');
+  await survey(h, change.host.gh);
+  change.host.view.baseRefOid = change.head;
+  const reports = await yoloPass(h.root, { now: NOW, gh: change.host.gh, handOff: () => assert.fail('nothing should deploy') });
+  assert.deepEqual(change.host.merges(), []);
+  assert.deepEqual(reports, []);
 });
 
 test('a pull request whose checks have not all passed at its commit keeps asking and says which, and one that cannot be read keeps asking too', async t => {
@@ -211,7 +222,7 @@ test('a project YOLO mode is off on never has its pull request merged, and a loc
   branched(h.checkouts.web, branch);
   const head = git(h.checkouts.web, 'rev-parse', branch);
   const { id } = fileItem(h.root, 'web', { key: 'Fix signup', kind: 'fix', title: 'Fix signup', brief: 'Evidence and first change.' }, NOW);
-  updateItem(h.root, 'web', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'web', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, base: git(h.checkouts.web, 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   setYoloProject(h.root, 'api', false, NOW);
   await survey(h, change.host.gh);
 
@@ -287,7 +298,7 @@ test('the change rules read the commit the pull request holds, not a local branc
   const sensitive = git(repo, 'rev-parse', 'HEAD');
   git(repo, 'switch', '-q', 'main');
   host.view.headRefOid = sensitive;
-  updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: sensitive, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: sensitive, base: git(repo, 'merge-base', 'main', sensitive), by: 'change-review' } }, NOW);
   await survey(h, host.gh);
   const pass = () => yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} });
 
@@ -297,7 +308,7 @@ test('the change rules read the commit the pull request holds, not a local branc
   // A head the host has and this repository does not: nothing is fetched, and it asks.
   const elsewhere = 'a'.repeat(40);
   host.view.headRefOid = elsewhere;
-  updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: elsewhere, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: elsewhere, base: host.view.baseRefOid, by: 'change-review' } }, NOW);
   await survey(h, host.gh);
   assert.deepEqual(await pass(), []);
   assert.equal(whyOf(h, change), 'its pull request\'s head aaaaaaa is not in this repository, so its files cannot be read, and hobkin fetches nothing');
@@ -355,7 +366,7 @@ test('nothing pushes a review\'s commits to a pull request, so a review that cha
   git(h.checkouts.api, 'commit', '-q', '--allow-empty', '-m', 'review fix');
   const reviewed = git(h.checkouts.api, 'rev-parse', 'HEAD');
   git(h.checkouts.api, 'switch', '-q', 'main');
-  updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: reviewed, by: 'change-review' } }, NOW);
+  updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: reviewed, base: git(h.checkouts.api, 'merge-base', 'main', reviewed), by: 'change-review' } }, NOW);
   await survey(h, host.gh);
 
   assert.deepEqual(await yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} }), []);

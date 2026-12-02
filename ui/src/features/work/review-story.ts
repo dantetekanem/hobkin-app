@@ -25,9 +25,9 @@ export function waitingRows(rows: readonly ReviewRow[]): ReviewRow[] {
 export const offersStory = (rows: readonly ReviewRow[]): boolean => rows.length >= STORY_FROM
 
 /** 0 safe, 1 no answer yet, 2 risky, 3 risky and critical. */
-const riskOf = ({ summary }: ReviewRow): number => (!summary ? 1 : deployOf(summary) === 'safe' ? 0 : summary.critical ? 3 : 2)
+const riskOf = ({ summary }: ReviewRow): number => (!summary || summary.deploy === null ? 1 : deployOf(summary) === 'safe' ? 0 : summary.critical ? 3 : 2)
 /** Rated reviews come before those still being prepared or not reviewed yet. */
-const tierOf = (row: ReviewRow): number => (row.summary ? 0 : 1)
+const tierOf = (row: ReviewRow): number => (row.summary && row.summary.deploy !== null ? 0 : 1)
 const priorityOf = ({ priority }: ReviewRow): number => (priority ? GRADE_ORDER[priority] : GRADE_ORDER.P3 + 1)
 const sizeOf = ({ item }: ReviewRow): number => item.lines ?? Number.MAX_SAFE_INTEGER
 

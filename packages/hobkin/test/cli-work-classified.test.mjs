@@ -18,7 +18,7 @@ const HEAD = 'a'.repeat(40);
 const scored = (numbers = {}) => Object.fromEntries(['coverage', 'proof', 'safety', 'visibility', 'rollback']
   .map(name => [name, { score: numbers[name] ?? 9, evidence: `What the review saw of ${name}.` }]));
 
-const review = (change = {}, numbers = {}) => ({ kind: 'bug-fix', scores: scored(numbers), head: HEAD, ...change });
+const review = (change = {}, numbers = {}) => ({ kind: 'bug-fix', scores: scored(numbers), head: HEAD, base: 'b'.repeat(40), ...change });
 
 function workspace(t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-classified-')));
@@ -99,10 +99,10 @@ test('a model hobkin checked at the change\'s head writes the proof score\'s evi
   assert.equal('by' in scoresOf(review()), false);
 });
 
-test('a finished row carries its scores and says when they are for an older commit', async t => {
+test('a finished row carries only scores for its verified pending comparison', async t => {
   const h = workspace(t);
   const { id, branch, head } = finished(h, 'Fix login');
-  recordGrades(h.root, 'api', id, review({ head, missing: 'A test through the request.' }, { rollback: 6 }));
+  recordGrades(h.root, 'api', id, review({ head, base: git(h.checkout, 'merge-base', 'main', head), missing: 'A test through the request.' }, { rollback: 6 }));
   await surveyUnmerged(h.root, { now: NOW, gh: async () => '[]', reviews: join(h.base, 'no-reviews') });
 
   const [row] = readyItems(h.root);
@@ -118,7 +118,8 @@ test('a finished row carries its scores and says when they are for an older comm
   git(h.checkout, 'switch', '-q', 'main');
   await surveyUnmerged(h.root, { now: NOW, gh: async () => '[]', reviews: join(h.base, 'no-reviews') });
 
-  assert.equal(readyItems(h.root)[0].review.stale, true);
+  assert.equal(readyItems(h.root)[0].review, null);
+  assert.equal(itemOf(h, id).review.head, head, 'the historical grade stays recorded');
 });
 
 test('a finished row\'s proof score is hobkin\'s own once a model covering its files ran at its head', async t => {
@@ -132,7 +133,7 @@ test('a finished row\'s proof score is hobkin\'s own once a model covering its f
   const { id } = fileItem(h.root, 'api', { key: 'Fix merge', kind: 'fix', title: 'Fix merge', brief: 'Evidence and first change.' }, NOW);
   updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.' }, NOW);
   // The review says TLC held, and only hobkin's own run can say that.
-  recordGrades(h.root, 'api', id, review({ head }, { proof: 10 }));
+  recordGrades(h.root, 'api', id, review({ head, base: git(h.checkout, 'merge-base', 'main', head) }, { proof: 10 }));
   writeJson(join(h.root, 'proofs', 'broke', 'result.json'), {
     id: 'broke',
     project: 'api',
