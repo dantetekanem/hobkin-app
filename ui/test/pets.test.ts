@@ -43,6 +43,16 @@ test('the pet is kept with the window settings, and settings saved before it loa
       assert.equal(petOr(useSettings.getState().pet), choice)
     }
 
+    const design = { id: 'fox', name: 'Fox', color: '#ab5252', eyes: '#ffefda', body: 'M35 185 Q30 70 100 70 L165 185 Z', left: 'M55 103 L42 38 L91 81 Z', right: 'M145 103 L158 38 L109 81 Z' }
+    assert.equal(useSettings.getState().wearPet(design), true)
+    const stored = values.get('hobkin-client-settings')!
+    useSettings.getState().removePet('fox')
+    assert.equal(useSettings.getState().pet, 'none')
+    values.set('hobkin-client-settings', stored)
+    await useSettings.persist.rehydrate()
+    assert.equal(useSettings.getState().pet, 'custom:fox')
+    assert.deepEqual(useSettings.getState().customPets, [design])
+
     useSettings.getState().setPet('antenna')
     assert.equal(useSettings.getState().pet, 'antenna')
     assert.equal(JSON.parse(values.get('hobkin-client-settings')!).state.pet, 'antenna', 'kept across reloads')

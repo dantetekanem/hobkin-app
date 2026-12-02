@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils.ts'
 import { useStill } from '@/features/reports/still.ts'
 import { clockTime } from '../reports/time.ts'
 import { openTarget } from './navigate.ts'
-import { DOT, leaves, TEXT, ToneDot } from './parts.tsx'
+import { DOT, leaves, More, Row, Section, TEXT, ToneDot } from './parts.tsx'
 import { cardText } from './scene.ts'
 import { MANUAL_HOLD_MS, visibleCardId, type StackSelection } from './stack-selection.ts'
 import type { HomeModel, HomeRow, HomeTarget, HomeTone, StackCard } from './types.ts'
@@ -365,16 +365,30 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
   const still = useStill()
   const stage = useRef<HTMLElement | null>(null)
   const pet = usePetChoice() !== 'none'
+  if (!pet) {
+    const { rows, held, slots } = model.running
+    return (
+      <section aria-label="hobkin right now" className="@container">
+        <div className="grid gap-3 @min-[760px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <StageCard model={model} unavailable={unavailable} onDismiss={onDismiss} />
+          <Section title="Agents at work" aside={<span className="text-xs text-muted-foreground">{slots}</span>}>
+            {rows.length ? <ul>{rows.slice(0, 4).map(row => <Row key={row.id} row={row} lead={<ToneDot tone={row.tone} />} />)}</ul> : <p className="text-sm text-muted-foreground">{unavailable ? 'Waiting for hobkin.' : held ? `Work held: ${held}` : 'No agents are working.'}</p>}
+            <More count={rows.length - 4} target={WORK} />
+          </Section>
+        </div>
+      </section>
+    )
+  }
   return (
     <section ref={stage} aria-label="hobkin right now" data-still={still || undefined} className="home-scene @container relative isolate overflow-hidden rounded-[24px] border border-border">
       <Sky now={model.upcoming.day.now} />
       <div
         className={cn(
           'relative grid min-h-[380px] items-end gap-6 px-6 pt-7 pb-[26px] @max-[760px]:gap-4 @max-[760px]:px-3.5 @max-[760px]:pt-4 @max-[760px]:pb-[18px]',
-          pet ? 'grid-cols-[160px_minmax(0,1fr)_260px] @max-[760px]:grid-cols-[100px_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_260px] @max-[760px]:grid-cols-1',
+          'grid-cols-[160px_minmax(0,1fr)_260px] @max-[760px]:grid-cols-[100px_minmax(0,1fr)]',
         )}
       >
-        {pet ? <HobColumn mood={model.header.mood} still={still} within={stage} /> : null}
+        <HobColumn mood={model.header.mood} still={still} within={stage} />
         <StageCard model={model} unavailable={unavailable} onDismiss={onDismiss} className="self-center @max-[760px]:col-span-full @max-[760px]:row-start-1" />
         <Lane running={model.running} unavailable={unavailable} still={still} className="self-stretch @max-[760px]:row-start-2" />
       </div>

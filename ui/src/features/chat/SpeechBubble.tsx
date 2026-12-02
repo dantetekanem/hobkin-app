@@ -37,7 +37,7 @@ export function SpeechBubble({ bubble }: { bubble: Bubble | null }) {
             'pointer-events-none h-6 select-none', bubble.kind === 'doing' ? 'max-w-[calc(100%-var(--status-reserve,100px))]' : 'max-w-full',
           )}
         >
-          <span aria-hidden="true" className="absolute bottom-[5px] -left-[4.5px] size-2 rotate-45 border-b border-l border-border bg-card" />
+          <span aria-hidden="true" className="absolute bottom-[5px] -left-[4.5px] size-2 no-pet:hidden rotate-45 border-b border-l border-border bg-card" />
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.span
               key={`${bubble.kind}:${bubble.text}`}

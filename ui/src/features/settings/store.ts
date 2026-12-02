@@ -5,6 +5,7 @@ import { asThemeStyle, type ThemeStyle } from '#shared/protocol/theme-style.ts'
 import { readFlow, type GraphFlow } from '#shared/review/layout.ts'
 import type { StoreApi } from 'zustand/vanilla'
 import type { HostState } from '../../lib/host/state.ts'
+import { parsePetDesign, petKey, petLibrary, PET_LIMIT, type PetDesign } from '../../avatar/custom-pet.ts'
 import { DEFAULT_PET, petOr, type PetChoice } from '../../avatar/pets.ts'
 import { clampAgents } from '../work/agents-at-once.ts'
 import { AGENTS, BUDGET, OPACITY, OPEN_BY_DEFAULT, adjustedPalette, migrateSettings, receiveAppearance, stepBudget, stepOpacity, themeRequestText, type BlockKind, type Palette } from './rules.ts'
@@ -34,6 +35,9 @@ interface SettingsState extends BorderColors {
   fontSize: FontSize
   /** The pet hobkin is drawn as (spec 047). Settings saved before the pets load with Ears, as the store fills in what a saved state lacks. */
   pet: PetChoice
+  customPets: PetDesign[]
+  wearPet: (design: PetDesign) => boolean
+  removePet: (id: string) => void
   /** hobkin's own settings. Sample values until the host supplies hobkin's (020-settings, S5). */
   agents: number
   dailyTokens: number
@@ -152,6 +156,16 @@ export const useSettings = create<SettingsState>()(
       typeFace: 'space-grotesk',
       fontSize: 'default',
       pet: DEFAULT_PET,
+      customPets: [],
+      removePet: (id) => set(state => ({ customPets: state.customPets.filter(p => p.id !== id), pet: state.pet === `custom:${id}` ? 'none' : state.pet })),
+      wearPet: (input) => {
+        const design = parsePetDesign(input)
+        if (!design) return false
+        const others = get().customPets.filter(p => p.id !== design.id)
+        if (others.length >= PET_LIMIT) return false
+        set({ pet: petKey(design), customPets: [...others, design] })
+        return true
+      },
       agents: AGENTS.initial,
       dailyTokens: BUDGET.initial,
       usageEvents: true,
@@ -196,7 +210,7 @@ export const useSettings = create<SettingsState>()(
       setSound: (sound) => set({ sound }),
       setTypeFace: (typeFace) => set({ typeFace }),
       setFontSize: (fontSize) => set({ fontSize }),
-      setPet: (pet) => set({ pet: petOr(pet) }),
+      setPet: (pet) => set({ pet: petOr(pet, get().customPets) }),
       setAgents: (agents) => set({ agents: clampAgents(agents, AGENTS.max) }),
       setDailyTokens: (tokens) => set({ dailyTokens: stepBudget(tokens, 0) }),
       changeDailyTokens: (delta) => set({ dailyTokens: stepBudget(get().dailyTokens, delta) }),
@@ -224,14 +238,16 @@ export const useSettings = create<SettingsState>()(
         const fontSize = kept.fontSize === 'small' || kept.fontSize === 'large' || kept.fontSize === 'extra-large' ? kept.fontSize : 'default'
         // A kept style is checked again against the kept colors, as one from the host is.
         const themeStyle = asThemeStyle(kept.themeStyle, adjustedPalette(kept.palette))
-        return { ...current, ...kept, fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
+        const customPets = petLibrary(kept.customPets)
+        return { ...current, ...kept, customPets, pet: petOr(kept.pet, customPets), fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
       },
-      partialize: ({ movement, sound, typeFace, fontSize, pet, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
+      partialize: ({ movement, sound, typeFace, fontSize, pet, customPets, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
         movement,
         sound,
         typeFace,
         fontSize,
         pet,
+        customPets,
         agents,
         dailyTokens,
         usageEvents,

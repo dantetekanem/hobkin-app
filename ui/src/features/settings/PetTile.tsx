@@ -3,6 +3,10 @@ import { useEffect, useState } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
 import { PET_CHOICES, PET_CHOICE_LABEL, type PetChoice } from '@/avatar/pets.ts'
 import { usePetChoice } from '@/avatar/use-pet.ts'
+import { petKey } from '@/avatar/custom-pet.ts'
+import { useChat } from '@/features/chat/chat-store.ts'
+import { useHost } from '@/lib/host/index.ts'
+import { Button } from '@/components/ui/button.tsx'
 import { play } from '@/features/sound/index.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -10,11 +14,15 @@ import { Tile } from './SettingsScreen.tsx'
 import { useSettings } from './store.ts'
 
 /**
- * The pet hobkin is drawn as (spec 047). The four pets and No Pet are the choice. The one picked cheers, and every hobkin in the
+ * Built-in pets, saved designs and No Pet. The one picked cheers, and every hobkin in the
  * window changes with it. Left and Right move between them, as in any radio group.
  */
 export function PetTile() {
   const pet = usePetChoice()
+  const library = useSettings(state => state.customPets)
+  const choices = [...PET_CHOICES, ...library.map(petKey)]
+  const labels: Record<PetChoice, string> = { ...PET_CHOICE_LABEL, ...Object.fromEntries(library.map(p => [petKey(p), p.name])) }
+  const saved = library.find(p => petKey(p) === pet)
   const setPet = useSettings((state) => state.setPet)
   const [cheering, setCheering] = useState<PetChoice | null>(null)
 
@@ -32,7 +40,7 @@ export function PetTile() {
   }
 
   return (
-    <Tile name="Pet" value={PET_CHOICE_LABEL[pet]} className="col-span-6 @max-[820px]:col-span-2">
+    <Tile name="Pet" value={labels[pet]} className="col-span-6 @max-[820px]:col-span-2">
       <div
         role="radiogroup"
         aria-label="Pet"
@@ -41,13 +49,13 @@ export function PetTile() {
           const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
           if (step === 0) return
 
-          const next = petAfter(pet, step)
+          const next = choices[(choices.indexOf(pet) + step + choices.length) % choices.length]!
           event.currentTarget.querySelector<HTMLElement>(`[data-value="${next}"]`)?.focus()
           choose(next)
           event.preventDefault()
         }}
       >
-        {PET_CHOICES.map((option) => {
+        {choices.map((option) => {
           const selected = option === pet
           return (
             <button
@@ -55,7 +63,7 @@ export function PetTile() {
               type="button"
               role="radio"
               aria-checked={selected}
-              aria-label={PET_CHOICE_LABEL[option]}
+              aria-label={labels[option]}
               data-value={option}
               // The chosen one is this group's stop in the walk.
               data-stop={selected ? '' : undefined}
@@ -73,20 +81,46 @@ export function PetTile() {
                 mood={cheering === option ? 'happy' : 'idle'}
                 size={92}
                 still={!selected}
-                title={PET_CHOICE_LABEL[option]}
+                title={labels[option]}
                 className="relative"
               />
-              <span className="relative text-[13px] font-medium">{PET_CHOICE_LABEL[option]}</span>
+              <span className="relative text-[13px] font-medium">{labels[option]}</span>
             </button>
           )
         })}
       </div>
+      {saved && <button type="button" className="self-start text-xs text-muted-foreground hover:text-foreground" onClick={() => useSettings.getState().removePet(saved.id)}>Remove {saved.name} from my pets</button>}
+      <OrderPet />
     </Tile>
   )
 }
 
-/** The pet one step along the row, wrapping at either end. */
-function petAfter(pet: PetChoice, step: 1 | -1): PetChoice {
-  const index = (PET_CHOICES.indexOf(pet) + step + PET_CHOICES.length) % PET_CHOICES.length
-  return PET_CHOICES[index]!
+function OrderPet() {
+  const connected = useHost(state => state.link === 'open')
+  const [request, setRequest] = useState('')
+  const [sending, setSending] = useState(false)
+  const [note, setNote] = useState('')
+  const send = async () => {
+    if (!connected || sending || !request.trim()) return
+    setSending(true)
+    try {
+      const sent = await useChat.getState().send(`Design a custom Hobkin pet: ${request.trim()}\nReply with a hobkin-pet JSON fence: id (lowercase slug), name, color and eyes (#rrggbb), body, left and right (closed absolute M/L/Q/C/Z paths). Draw around eyes at 84,138 and 116,138, feet at y=190, and appendages pivoting at 74,90 and 126,90. Do not change files.`)
+      setNote(sent ? 'Look in chat to preview your pet and choose Use.' : useChat.getState().problem ?? 'Not sent. Try again.')
+      if (sent) setRequest('')
+    } catch {
+      setNote('Not sent. Try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <form onSubmit={e => { e.preventDefault(); void send() }} className="mt-3 grid gap-2 border-t border-border pt-4">
+      <label htmlFor="pet-request" className="text-sm font-medium">Design a custom pet</label>
+      <div className="flex gap-2">
+        <input id="pet-request" data-stop="" className="min-w-0 flex-1 rounded-xl border border-border-strong bg-tone-1 px-3 py-2 text-sm" value={request} disabled={sending} onChange={e => setRequest(e.target.value)} placeholder="A copper fox with long, crooked ears" maxLength={800} />
+        <Button type="submit" disabled={!connected || sending || !request.trim()}>{sending ? 'Sending…' : 'Ask hobkin'}</Button>
+      </div>
+      <p role="status" className="text-xs text-muted-foreground">{!connected ? 'Connect to hobkin to design a pet.' : note || 'Describe its shape and colors. Preview all 18 moods in chat before choosing it.'}</p>
+    </form>
+  )
 }

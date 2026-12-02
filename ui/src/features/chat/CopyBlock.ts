@@ -1,11 +1,15 @@
+import { PetPreview } from '../../avatar/PetPreview.tsx'
 import { Check, Copy } from 'lucide-react'
-import { createElement, isValidElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
+import { createContext, createElement, isValidElement, useContext, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 
 /**
  * A fenced block with a Copy button at its top. A fence whose info string is `copy` is a draft to send elsewhere
  * (an email, a message): it draws as readable text. Any other fence draws as code. This file has no JSX so the tests
  * can render it with Node alone.
  */
+
+/** Only agent replies can offer to install a drawing; files and user messages stay ordinary Markdown. */
+export const AgentReply = createContext(false)
 
 /** How long the button says it copied. */
 const COPIED_MS = 1600
@@ -58,7 +62,12 @@ const HEADER = 'flex h-7 items-center justify-end pr-1 pt-1'
 
 /** The `pre` of Markdown: a `copy` fence as text in a quiet box, any other fence as code, each with the Copy button above its text. */
 export function Fence({ node: _node, children, className, ...props }: ComponentProps<'pre'> & { node?: unknown }): ReactElement {
-  const { copy, text } = fenceOf(Array.isArray(children) ? children[0] : children)
+  const inReply = useContext(AgentReply)
+  const child = Array.isArray(children) ? children[0] : children
+  const { copy, text } = fenceOf(child)
+  if (inReply && isValidElement<{ className?: string }>(child) && child.props.className?.split(/\s+/).includes('language-hobkin-pet')) {
+    return createElement(PetPreview, { text })
+  }
   if (copy) {
     return createElement(
       'div',

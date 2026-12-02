@@ -28,7 +28,7 @@ const FACE_CELL = { width: FACE_COLUMN } as const
  * What a box keeps from its edges, which are the input's own: its words start where the input's paperclip does, and its
  * model ends where the input's Send does.
  */
-const BOX_INSET = 'pr-[7px] pl-4'
+const BOX_INSET = 'pr-[7px] pl-4 no-pet:pl-0'
 
 /**
  * The agents working right now, at the bottom of the chat, under the input.
@@ -283,13 +283,14 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
   const asks = agent.asks
   // A durable hobkin between turns, or a run waiting for its time: its face holds still and its label says it waits.
   const waits = atRest(agent)
-  const face = <AgentHood hue={agent.hue} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
+  const faceSize = faceBeside ? (agent.durable ? 22 : 24) : 28
+  const face = <AgentHood hue={agent.hue} size={faceSize} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
   const faceCell = (
-    <span className="grid w-7 shrink-0 place-items-center">
+    <span className="grid w-7 shrink-0 place-items-center no-pet:w-12 no-pet:-mr-2 no-pet:[&_[role=img]]:bg-transparent">
       {/* A durable hobkin stays: its face sits in a faint ring, apart from the agents that come and go. The ring is lit
           in the sun while it keeps a live schedule. */}
       {agent.durable ? (
-        <ScheduleRing agentId={agent.id} activeResearch={agent.activeResearch} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50">
+        <ScheduleRing agentId={agent.id} activeResearch={agent.activeResearch} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50 no-pet:ring-0">
           {face}
         </ScheduleRing>
       ) : (
@@ -342,7 +343,7 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, still, li
       ) : null}
       <span
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-2 rounded-[24px] py-1.5 pr-[7px] pl-2 transition-colors duration-[160ms] ease-[ease]',
+          'flex min-w-0 flex-1 items-center gap-2 rounded-[24px] py-1.5 pr-[7px] pl-2 no-pet:pl-0 transition-colors duration-[160ms] ease-[ease]',
           selected ? 'bg-surface-2' : 'group-hover/agent:bg-tone-1',
         )}
       >

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { focusInput } from '@/app/keys.ts'
 import { useStill } from '@/app/still.ts'
 import type { Mood } from '@/avatar/moods.tsx'
-import { PET_TOP } from '@/avatar/pets.ts'
+import { isPet, PET_TOP } from '@/avatar/pets.ts'
 import { usePet } from '@/avatar/use-pet.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -930,7 +930,7 @@ export function Storyteller() {
   const onCards = tale.at.startsWith('cards-')
   const beside = cardsStage(viewport)
   const stage = onTheGround(onCards ? beside.seat : stageFor(viewport))
-  const petTop = { x: stage.x, y: stage.y - FACE * stage.scale * topShare(PET_TOP[pet]) }
+  const petTop = { x: stage.x, y: stage.y - FACE * stage.scale * topShare(isPet(pet) ? PET_TOP[pet] : 38) }
   // The two choices float in the sky, either side of what hobkin says, clear of it and inside the window.
   const choicesAt = { x: stage.x, y: Math.max(petTop.y - CHOICES.above, CHOICES.top) }
   const choicesApart = Math.min(clamp(viewport.width * 0.27, CHOICES.nearest, CHOICES.farthest), viewport.width / 2 - CHOICES.edge)

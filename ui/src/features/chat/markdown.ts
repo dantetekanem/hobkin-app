@@ -7,7 +7,7 @@ import { spring, tween } from '../../lib/motion.ts'
 import { localPathOf, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
-import { Fence } from './CopyBlock.ts'
+import { AgentReply, Fence } from './CopyBlock.ts'
 import { drawnOnce } from './markdown-kept.ts'
 import { blockScan, type Definition } from './stream-buffer.ts'
 
@@ -108,8 +108,8 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
 })
 
 /** A message's words. hobkin's replies and the user's own messages are both Markdown. */
-export function MessageText({ text }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
-  return createElement(Markdown, { text })
+export function MessageText({ text, role }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
+  return createElement(AgentReply.Provider, { value: role === 'assistant' }, createElement(Markdown, { text }))
 }
 
 /** A block of Markdown that may still grow: its text, where it starts in the whole, and where its fresh pieces began. */
@@ -374,5 +374,5 @@ const StreamingBlock = memo(function StreamingBlock({ text, offset, marks, prefi
  * block, so each step parses only the block still being written.
  */
 export function StreamingMarkdown({ text, marks, still = false }: { text: string; marks: readonly number[]; still?: boolean }): ReactElement {
-  return joined(blocksOf(text, marks).map(({ key, ...block }) => createElement(StreamingBlock, { key, ...block, still })))
+  return createElement(AgentReply.Provider, { value: true }, joined(blocksOf(text, marks).map(({ key, ...block }) => createElement(StreamingBlock, { key, ...block, still }))))
 }

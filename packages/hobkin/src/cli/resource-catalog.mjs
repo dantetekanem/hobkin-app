@@ -25,7 +25,7 @@ const part = (id, name, more = {}) => ({ id, name, ...more });
 /** What hobkin's own runs read, by kind. These always load and are never chosen. */
 export const HOBKIN_INSTRUCTIONS = Object.freeze({
   main: [
-    ...['prompt', 'taste', 'learning-context', 'v2-runtime', 'memory', 'canvas', 'widgets'].map(promptFile),
+    ...['prompt', 'taste', 'learning-context', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(promptFile),
     part('persona', 'Persona'), part('directions', "hobkin's directions"), part('memory', 'Memory'), part('decided', 'Decided items'), part('tools', "hobkin's tools"),
   ],
   background: [
@@ -34,7 +34,7 @@ export const HOBKIN_INSTRUCTIONS = Object.freeze({
       .map(item => ({ ...item, routine: true })),
   ],
   work: [...['background', 'work-discover', 'work-look', 'work-do'].map(promptFile), part('directions', "hobkin's directions"), part('memory', 'Memory')],
-  durable: ['durable', 'canvas', 'widgets'].map(promptFile),
+  durable: ['durable', 'canvas', 'widgets', 'pet'].map(promptFile),
 });
 
 const oneLine = text => (typeof text === 'string' ? text.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, MOST_LINE_CHARS) : '');

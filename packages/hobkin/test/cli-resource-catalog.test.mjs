@@ -215,7 +215,7 @@ test("hobkin's own instructions are named for each kind from the files its runs 
   const { durableDirections } = await import('../src/cli/hobkins.mjs');
   const durable = durableDirections('hobkin-test');
   for (const path of files('durable')) assert.ok(durable.includes(text(path).trim()), path);
-  assert.equal(files('durable').length, 3);
+  for (const kind of ['main', 'durable']) assert.ok(files(kind).some(path => path.endsWith('/pet.md')), kind);
 
   const main = await mainChatPrompts(t);
   assert.equal(main.length, files('main').length);

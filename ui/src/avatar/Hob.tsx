@@ -4,9 +4,10 @@ import { faceMotion } from './face-motion.ts'
 import { Art, Layer } from './Layer.tsx'
 import { useMoodPlay } from './mood-play.ts'
 import { MOOD_LAYERS, type Mood, type Piece } from './moods.tsx'
-import { ART_BOX, BODY_PATH, FEET, drawingOf, type ArtPoint, type Pet, type PetChoice } from './pets.ts'
+import { ART_BOX, BODY_PATH, FEET, drawingOf, isPet, type ArtPoint, type PetChoice } from './pets.ts'
 import { PetLayers } from './PetPart.tsx'
-import { usePetChoice } from './use-pet.ts'
+import { petKey, type PetDesign } from './custom-pet.ts'
+import { usePetChoice, usePetDesign } from './use-pet.ts'
 import { FaceReactions, type AppReaction } from './reactions.ts'
 import './hob.css'
 
@@ -14,6 +15,7 @@ export interface HobProps {
   mood?: Mood
   /** Which pet to draw. Defaults to the one chosen in Settings. 'none' draws the empty outline the Settings tile previews. */
   pet?: PetChoice
+  design?: PetDesign
   /** Rendered size in CSS pixels. The art is square. */
   size?: number
   /** Color behind the avatar, used to outline parts drawn over the body. Defaults to the page background. */
@@ -38,15 +40,17 @@ const EYES_AT: ArtPoint = [100, 138]
  * each with one SVG, so every play moves a box on the compositor. It plays its mood's motion when the mood changes, for
  * about two seconds, and then rests (mood-play.ts). A small face holds its parts and moves as a whole (face-motion.ts).
  */
-export function Hob({ mood = 'idle', pet, size = 44, stage, tint, eye, still = false, followWithin, className, title }: HobProps) {
+export function Hob({ mood = 'idle', pet, design: preview, size = 44, stage, tint, eye, still = false, followWithin, className, title }: HobProps) {
   const art = MOOD_LAYERS[mood]
   const chosen = usePetChoice()
   const followRef = useEyeFollow(followWithin)
   const faceRef = useRef<HTMLSpanElement | null>(null)
   useMoodPlay(faceRef, mood)
-  const style = { '--hob-stage': stage, '--hob-mark': tint, '--hob-eye': eye } as CSSProperties
-  const drawing = drawingOf({ choice: chosen, pet, tint })
-  const shown = pet ?? chosen
+  const shown = preview ? petKey(preview) : pet ?? chosen
+  const saved = usePetDesign(shown)
+  const design = preview ?? saved
+  const style = { '--hob-stage': stage, '--hob-mark': tint ?? design?.color, '--hob-eye': eye ?? design?.eyes } as CSSProperties
+  const drawing = drawingOf({ choice: chosen, pet: preview ? shown : pet, tint })
   const motion = faceMotion({ size, mood, still })
   const eyesAt = art.eyesAt ?? EYES_AT
   // Only a face that moves its parts (40 px or more, not still) blinks, and only in a mood that blinks.
@@ -92,12 +96,12 @@ export function Hob({ mood = 'idle', pet, size = 44, stage, tint, eye, still = f
     >
       <Layer className={`hob-body hob-m-${mood}`}>
         {/* The pet's part goes behind the body, so it can turn about its base without a gap. */}
-        <PetLayers pet={shown as Pet} />
+        <PetLayers pet={isPet(shown) ? shown : 'ears'} design={design} />
         <Art>
           {FEET.map((foot) => (
             <ellipse key={foot.cx} className="hob-fm" {...foot} />
           ))}
-          <path className="hob-fm" d={BODY_PATH} />
+          <path className="hob-fm" d={design?.body ?? BODY_PATH} />
         </Art>
         <Layer ref={followRef} className="hob-follow">
           {/* Keyed by mood so each mood's own animation starts at its beginning. */}
