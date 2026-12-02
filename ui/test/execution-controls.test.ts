@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { executionFeedbackRows, executionKey, executionTargets, confirmExecution, latestMainExecutionResult, receiptText } from '../src/features/work/actions.ts'
+import { executionKey, executionTargets, latestMainExecutionResult, receiptText } from '../src/features/work/actions.ts'
 import { applyHostMessage, initialHostState, type HostState } from '../src/lib/host/state.ts'
 import type { StartupForceArgs, StartupForceReceipt, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 
@@ -35,42 +35,6 @@ test('retained live controls authorize exact UUID/root rows, not busy or observa
   assert.equal(executionTargets({ ...host, link: 'lost' }).length, 0)
   assert.equal(executionTargets({ ...host, owner: null }).length, 0)
   assert.equal(executionTargets({ ...host, home: '/replacement' }).length, 0)
-  const target = executionTargets(host)[5]!
-  const sent: unknown[] = []
-  const answer = confirmExecution(target, () => executionTargets(host), () => sent.push(target))
-  answer(true)
-  answer(true)
-  assert.deepEqual(sent, [target])
-  const stale = confirmExecution(target, () => executionTargets(host), () => { sent.push(target) })
-  host.snapshot.stopControls!.epoch = 'host:2'
-  stale(true)
-  assert.equal(sent.length, 1)
-})
-
-test('closed execution feedback is retained once without live authority', () => {
-  const target = {
-    ...executionTargets(state())[0]!,
-    kind: 'agent' as const,
-    agentId: 'nested:uuid:7',
-    parentId: 'uuid:6',
-  }
-  const args = {
-    target: {
-      home: target.home,
-      epoch: target.epoch,
-      kind: target.kind,
-      runId: target.runId,
-      agentId: target.agentId,
-    },
-    mode: 'stop' as const,
-    attemptId: 'closed',
-  }
-  const result = { target, text: 'Stop: confirmed', receipt: receipt(args), order: 1 }
-  const results = { [executionKey(target)]: result }
-  assert.deepEqual(executionFeedbackRows([], results).map(({ active, result }) => [active, result]), [[false, result]])
-  assert.deepEqual(executionFeedbackRows([target], results).map(({ active, result: current }) => [active, current]), [[true, result]])
-  const error = { target, text: 'Not stopped', order: 2 }
-  assert.equal(executionFeedbackRows([], { [executionKey(target)]: error })[0]?.result, error)
 })
 
 test('main feedback selects the latest explicit execution order', () => {
@@ -123,7 +87,7 @@ test('Force runs independently of pending Stop; echoes and old epochs cannot pub
       },
     },
   })
-  assert.equal(executionFeedbackRows([], useExecution.getState().results)[0]?.result?.target.runId, target.runId, 'an error remains tied to its closed target')
+  assert.equal(useExecution.getState().results[executionKey(target)]?.target.runId, target.runId, 'an error remains tied to its closed target')
   const nestedHost = state()
   nestedHost.snapshot.stopControls!.targets.push({
     ...row,
@@ -141,7 +105,7 @@ test('Force runs independently of pending Stop; echoes and old epochs cannot pub
   })
   await runExecution(nested, 'force', 'not-approved')
   hostStore.setState({ snapshot: { ...hostStore.getState().snapshot, stopControls: { ...nestedHost.snapshot.stopControls!, targets: [nestedHost.snapshot.stopControls!.targets[0]!] } } })
-  assert.equal(executionFeedbackRows(executionTargets(hostStore.getState()), useExecution.getState().results).find(({ target }) => target.agentId === nested.agentId)?.active, false)
+  assert.equal(useExecution.getState().results[executionKey(nested)]?.target.agentId, nested.agentId)
   assert.deepEqual(sent!.target, { home: '/isolated', epoch: 'host:1', kind: 'agent', runId: 'turn:1', agentId: 'owned:uuid:5' })
   assert.equal(sent!.how, undefined)
   hostStore.setState(initialHostState, true)
@@ -169,7 +133,7 @@ test('main recovery applies once after closure, preserving later draft and newly
   useChat.setState({ outbox: { ...useChat.getState().outbox, entries: [entry, { ...entry, id: 2 }] } })
   hostStore.setState({ snapshot: { stopControls: { ...state().snapshot.stopControls!, targets: [] } } })
   finish(); await new Promise<void>(done => setImmediate(done))
-  assert.equal(executionFeedbackRows([], useExecution.getState().results)[0]?.active, false, 'feedback remains after the main target closes before its receipt')
+  assert.equal(latestMainExecutionResult(undefined, useExecution.getState().results)?.target.runId, row.runId, 'feedback remains after the main target closes before its receipt')
   assert.match(useChat.getState().draft.text, /queued/)
   assert.match(useChat.getState().draft.text, /later draft/)
   assert.deepEqual(useChat.getState().outbox.entries.map(e => e.id), [2])

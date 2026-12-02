@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { requestCanvasFocus } from '@/app/focus.ts'
@@ -10,17 +9,15 @@ import { AgentHood } from '@/components/Mark.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { OpenArrow } from '@/components/ui/open-arrow.tsx'
 import { cn } from '@/lib/utils.ts'
-import { sameFields, sameLists } from '@/lib/host/frame.ts'
-import { hostStore, useHost, useHostEqual } from '@/lib/host/index.ts'
+import { hostStore, useHost } from '@/lib/host/index.ts'
 import type { RunChild } from '#shared/protocol/snapshot.ts'
 import { ChildFaces, ChildHood } from './ChildAgents.tsx'
 import { childHue, childrenSummary, describeChild, helpersNow, HOBKIN_HUE, satellitesOf } from './child-summary.ts'
 import { useMainChildren, useRunChildren } from './children.ts'
 import { mapPlaces } from './map-places.ts'
 import { SaidLine } from './parts.tsx'
-import { confirmExecution, createStopConfirmationAuthority, executionFeedbackRows, executionKey, executionTargets, type ExecutionControl } from './actions.ts'
-import { runExecution, runWork, useExecution, useWorkUi } from './store.ts'
-import { useChat } from '../chat/chat-store.ts'
+import { createStopConfirmationAuthority } from './actions.ts'
+import { runWork, useWorkUi } from './store.ts'
 
 /**
  * hobkin delegating to many: hobkin on the left, wired to every agent and routine running now, each a node with
@@ -224,7 +221,6 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
         </div>
       </div>
 
-      <OwnedExecutionControls />
       <AnimatePresence>{stopping ? <StopQuestion key={stopping.id} agent={stopping} still={still} onAnswer={(how) => {
         setStopping(null)
         requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(`[data-agent-node="${CSS.escape(stopping.id)}"]`)?.focus())
@@ -237,114 +233,6 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
       ) : null}
     </div>
   )
-}
-
-const sameControls = (left: readonly ExecutionControl[], right: readonly ExecutionControl[]) => sameLists(left, right, sameFields)
-
-/** Authoritative owned rows are separate from the decorative, name-only observations above. */
-function OwnedExecutionControls() {
-  // The controls alone: the host's other messages do not draw them again.
-  const targets = useHostEqual(executionTargets, sameControls)
-  const epoch = useHost(state => state.epoch)
-  const state = useExecution()
-  const rows = executionFeedbackRows(targets, state.results)
-  // With nothing to control there is nothing to show: no empty block (the user, 2026-11-24, of "Owned execution controls 0": "i also dont need to see this").
-  if (targets.length === 0) return null
-  return <details className="group/owned rounded-2xl bg-background text-[13px]">
-    <summary className="pressable flex h-10 list-none items-center gap-2 rounded-2xl px-4 font-heading text-[12.5px] font-medium text-muted-foreground outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
-      <ChevronRight aria-hidden="true" className="size-3.5 transition-transform duration-[160ms] group-open/owned:rotate-90" />
-      Owned execution controls
-      <span className="tabular-nums">{targets.length}</span>
-    </summary>
-    {rows.length ? (
-      <ul className="flex flex-col gap-1 px-4 pb-3">
-        {rows.map(({ target, active, result }) => (
-          <OwnedExecutionRow
-            key={executionKey(target)}
-            target={target}
-            source={epoch}
-            active={active}
-            result={result}
-            pending={state.pending}
-          />
-        ))}
-      </ul>
-    ) : null}
-  </details>
-}
-function OwnedExecutionRow({ target, source, active, result, pending }: { target: ExecutionControl; source: number; active: boolean; result?: import('./actions.ts').ExecutionResult; pending: Record<string, true> }) {
-  const [question, setQuestion] = useState<{ mode: 'stop' | 'force'; answer: (yes: boolean) => void } | null>(null)
-  const opener = useRef<HTMLButtonElement | null>(null)
-  const first = useRef<HTMLButtonElement | null>(null)
-  useEffect(() => { if (question) first.current?.focus() }, [question])
-  useEffect(() => { if (!active) setQuestion(null) }, [active])
-  const ask = (mode: 'stop' | 'force', button: HTMLButtonElement) => {
-    opener.current = button
-    const answer = confirmExecution(
-      target,
-      () => hostStore.getState().epoch === source
-        ? executionTargets(hostStore.getState())
-        : [],
-      () => {
-        if (target.kind === 'main') {
-          useChat.getState().stop(mode, target)
-        } else {
-          void runExecution(target, mode).catch(() => {})
-        }
-      },
-    )
-    setQuestion({ mode, answer })
-  }
-  const answer = (yes: boolean) => {
-    question?.answer(yes)
-    setQuestion(null)
-    opener.current?.focus()
-  }
-  return <li className="flex flex-col gap-1.5 border-t border-border/60 py-2.5 first:border-t-0" aria-label={`${target.label}, ${target.agentId ?? target.runId}, root ${target.rootId}`}>
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <p className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
-        <span className="font-medium text-foreground">{target.label}</span> · {target.agentId ?? target.runId} · root {target.rootId} · parent {target.parentId ?? 'none'}
-      </p>
-      {active ? (
-        <span className="flex shrink-0 items-center gap-1">
-          {(['stop', 'force'] as const).map((mode) => (
-            <Button
-              key={mode}
-              variant={mode === 'force' ? 'ghost' : 'outline'}
-              size="sm"
-              className={mode === 'force' ? 'text-bad-fg' : undefined}
-              disabled={!(mode === 'force' ? target.canForce : target.canStop) || pending[executionKey(target, mode)]}
-              onClick={(event) => ask(mode, event.currentTarget)}
-            >
-              {mode === 'force' ? 'End' : 'Stop Agent'}
-            </Button>
-          ))}
-        </span>
-      ) : null}
-    </div>
-    {active && question ? (
-      <div
-        role="group"
-        aria-label={`Confirm ${question.mode} ${target.label}`}
-        className="flex flex-wrap items-center gap-2 rounded-xl bg-tone-1 px-3 py-2"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation()
-            answer(false)
-          }
-        }}
-      >
-        <p className="min-w-0 flex-1 text-[12.5px]">{question.mode === 'force' ? 'End' : 'Stop'} this exact execution? Detached cleanup remains unknown.</p>
-        <Button ref={first} variant="ghost" size="sm" onClick={() => answer(false)}>
-          Cancel
-        </Button>
-        <Button variant="destructive" size="sm" onClick={() => answer(true)}>
-          Confirm {question.mode}
-        </Button>
-      </div>
-    ) : null}
-    {result ? <p role="status" className="text-[12.5px] text-muted-foreground">{result.text}</p> : null}
-  </li>
 }
 
 /**

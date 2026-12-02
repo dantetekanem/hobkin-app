@@ -54,23 +54,6 @@ export function executionTargets(state: Pick<HostState, 'link' | 'home' | 'owner
   ) return []
   return controls.targets.map(target => ({ ...target, home: controls.home, epoch: controls.epoch }))
 }
-export function confirmExecution(target: ExecutionControl, current: () => ExecutionControl[], send: () => void) {
-  let consumed = false
-  return (yes: boolean) => {
-    if (consumed) return
-    consumed = true
-    if (
-      yes &&
-      current().some(
-        now =>
-          executionKey(now) === executionKey(target) &&
-          now.label === target.label &&
-          now.rootId === target.rootId &&
-          now.parentId === target.parentId,
-      )
-    ) send()
-  }
-}
 export const startupKey = (target: StartupTarget | null) => target ? JSON.stringify([target.home, target.epoch, target.token, target.sessionId]) : null
 export function startupTarget(state: HostState): StartupTarget | null {
   const target = state.owner?.startup?.target
@@ -96,15 +79,6 @@ export interface ExecutionResult {
   text: string
   receipt?: StopExecutionReceipt
   order: number
-}
-export function executionFeedbackRows(targets: ExecutionControl[], results: Record<string, ExecutionResult>) {
-  const live = new Set(targets.map(target => executionKey(target)))
-  const rows = targets.map(target => ({ target, active: true, result: results[executionKey(target)] }))
-  for (const [key, result] of Object.entries(results)) {
-    if (live.has(key) || executionKey(result.target) !== key) continue
-    rows.push({ target: result.target, active: false, result })
-  }
-  return rows
 }
 export function latestMainExecutionResult(main: ExecutionControl | undefined, results: Record<string, ExecutionResult>) {
   if (main) return results[executionKey(main)]
