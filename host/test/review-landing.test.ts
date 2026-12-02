@@ -188,6 +188,17 @@ test('refresh and merge preview follow the open PR even when a failed merge pinn
   assert.deepEqual([open.review.change.head, open.status.head, open.status.stale], [published, reviewed, true])
 })
 
+test('late assessment notices recheck the reviewed range even when the cached status still says pending', async (t) => {
+  const { reviews, git, reviewed } = await seat(t)
+  const target = { kind: 'change', slug: 'shop', item: 'f07742' } as const
+  const base = git('rev-parse', 'main')
+  assert.equal(await reviews.currentAssessment(target, reviewed, base), true)
+  git('update-ref', 'refs/remotes/origin/main', reviewed)
+  assert.equal(reviews.status(ID).comparison, 'pending')
+  for (let i = 0; i < 2; i++) assert.equal(await reviews.currentAssessment(target, reviewed, base), false)
+  assert.equal(reviews.status(ID).comparison, 'integrated')
+})
+
 test('a merged change is a state: its status says where it landed, and any verdict on it answers so, with nothing done', async (t) => {
   const { reviews, actions, land } = await seat(t)
   land({ state: 'merged', sha: 'a1b2c3d4e5f6a7b8c9d0', at: '2026-11-12T21:13:00.000Z', into: 'main', message: 'Merged into main at a1b2c3d.' })

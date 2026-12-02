@@ -14,8 +14,8 @@ import { areaOf, isTestPath } from './patterns.mjs';
 import { offerRiskChecks } from './risk-check.mjs';
 import { readOnce } from './one-read.mjs';
 import { modelsAt, sameCodeAs, specsAt } from './proofs.mjs';
-import { BRANCH_PREFIX, changesOnlyDocs, currentBranch, knownDefaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
-import { chosenProjects, fileItem, isGoal, paths, readItems, readKeptJson, runnableStates, updateItem } from './store.mjs';
+import { BRANCH_PREFIX, branchComparison, changesOnlyDocs, currentBranch, knownDefaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
+import { chosenProjects, fileItem, isGoal, paths, readItems, readKeptJson, readProject, reopenedCompletionHead, runnableStates, updateItem } from './store.mjs';
 
 export const SHIP_KIND = 'pr-fix';
 const SHORT_SHA = 7;
@@ -670,6 +670,20 @@ function outcomeOf(item, found, at, items) {
   return { state: 'branch', pr: null, closedPr: pull.url, branch: item.branch ?? pull.headRefName };
 }
 
+/** Repair only a legacy bare reopen of this exact, already integrated completion. Never invent merge or user-closure records. */
+export async function reconcileCompletedItem(root, slug, id, now = Date.now()) {
+  const item = readItems(root, slug).find(row => row.id === id);
+  if (item?.state !== 'branch' || !item.branch || !(item.completedHead || item.acceptance?.head)) return null;
+  const completed = reopenedCompletionHead(root, slug, id);
+  if (!completed) return null;
+  const repo = readProject(root, slug)?.path ?? paths(root, slug).clone;
+  const { head, status } = await branchComparison(repo, item.branch);
+  if (status !== 'integrated' || head !== completed) return null;
+  const current = readItems(root, slug).find(row => row.id === id);
+  if (current?.updatedAt !== item.updatedAt || current?.state !== 'branch' || current.branch !== item.branch) return null;
+  return updateItem(root, slug, id, { state: 'done', completedHead: head }, now);
+}
+
 // Read after the survey's waits, with none before the writes, so an item changed during a slow `gh` is judged as it stands now.
 function settleItems(root, slug, found, now) {
   const at = new Date(now).toISOString();
@@ -841,6 +855,9 @@ async function surveyHeld(root, { now = Date.now(), gh = defaultGh, reviews = re
       const settling = new Set(items.filter(item => closableStates.includes(item.state) && branchProvesMerge(item) && item.branch).map(item => item.branch));
       const found = await surveyProject({ repo: path ?? clone, trees, previous: previous[slug], now, gh, grades, finished, adoptedPulls, settling });
       projects[slug] = found.survey;
+      for (const item of items) {
+        if (item.state === 'branch' && (item.completedHead || item.acceptance?.head)) await reconcileCompletedItem(root, slug, item.id, now);
+      }
       settled.push(...settleItems(root, slug, found, now));
       await releaseBaseBlockers(root, slug, path ?? clone, found.tip, now);
       filed.push(...fileShipWork(root, slug, found, now));

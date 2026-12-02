@@ -6,14 +6,15 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { main } from '../src/cli/main.mjs';
 import { initialize } from '../src/cli/config.mjs';
-import { fillGaps, surveyAndClose } from '../src/cli/work/closing.mjs';
+import { fillGaps, restoreWaitingWork, surveyAndClose } from '../src/cli/work/closing.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { readPending, readWaiting } from '../src/cli/pending-read.mjs';
 import { askAgent, declineItem, markDone, mergeItem, mergePullRequest, openPullRequest, requestReview } from '../src/cli/work/controls.mjs';
 import { readReviewGrades } from '../src/cli/work/grades.mjs';
 import { closingItems, landingList, pullRequestRows, readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, prFile, readItems, readMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
-import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
+import { readUnmerged, reconcileCompletedItem, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
+import { branchComparison } from '../src/cli/work/tree.mjs';
 import { branched, commit, git, pull, repository, withOrigin } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -200,7 +201,7 @@ test('with this machine\'s main and origin\'s parted, a finished change holds on
   for (const name of ['hobkin/model', 'hobkin/guide']) finished(h, name);
   finished(h, 'hobkin/7-fix', { state: 'pr', pr: 'https://example.com/pull/7' });
 
-  await surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([pull(7, { headRefOid: tipOf(h, 'hobkin/7-fix') })]), reviews: h.reviews });
+  await surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([pull(7, { headRefOid: tipOf(h, 'hobkin/7-fix'), baseRefOid: tipOf(h, 'origin/main') })]), reviews: h.reviews });
 
   const own = name => {
     const { paths, size, models = [], sameCode = [] } = unit(h, name);
@@ -564,7 +565,7 @@ test('a PR merged from its card closes at once, as the survey closes one its hos
   const h = workspace(t);
   branched(h.checkout, 'hobkin/7-fix', 'feature.txt', 'feature\n');
   const item = finished(h, 'hobkin/7-fix', { state: 'pr', pr: 'https://example.com/pull/7' });
-  const opened = pull(7, { additions: 12, deletions: 3, changedFiles: 2, headRefOid: tipOf(h, 'hobkin/7-fix') });
+  const opened = pull(7, { additions: 12, deletions: 3, changedFiles: 2, headRefOid: tipOf(h, 'hobkin/7-fix'), baseRefOid: tipOf(h, 'main') });
   await surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([opened]), reviews: h.reviews });
   const merged = { ...opened, state: 'MERGED', mergedAt: '2026-06-02T00:00:00Z', mergeCommit: { oid: 'abc123' } };
   const calls = [];
@@ -1023,6 +1024,111 @@ test('a closing pass gives an item that says done its finished state back while 
   assert.equal(row(h, closed), undefined);
 });
 
+test('a scoped closing pass changes only the named item', async t => {
+  const h = workspace(t);
+  const waiting = ['hobkin/first', 'hobkin/second'].map(branch => {
+    branched(h.checkout, branch, `${branch.split('/')[1]}.txt`);
+    return finished(h, branch, { state: 'done' });
+  });
+  await survey(h);
+  await restoreWaitingWork(h.root, { only: 'api', itemId: waiting[0].id, now: NOW });
+  assert.deepEqual(waiting.map(item => read(h, item).state), ['branch', 'done']);
+});
+
+test('a done branch stays done when its patch is integrated into the local default', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/local-landed';
+  git(h.checkout, 'update-ref', 'refs/remotes/origin/main', tipOf(h, 'main'));
+  branched(h.checkout, branch, 'feature.txt', 'feature\n');
+  const head = tipOf(h, branch);
+  git(h.checkout, 'switch', '-q', 'main');
+  git(h.checkout, 'merge', '--squash', '--quiet', branch);
+  git(h.checkout, 'commit', '-qm', 'Squash feature');
+  const item = finished(h, branch, { state: 'done', acceptance: { head } });
+
+  await agentSays(h, { id: item.id, state: 'done' });
+
+  assert.equal(read(h, item).state, 'done');
+  assert.equal((await branchComparison(h.checkout, branch)).status, 'integrated');
+});
+
+test('closing does not reopen a done branch already integrated into the local default', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/closing-landed';
+  branched(h.checkout, branch, 'feature.txt', 'feature\n');
+  git(h.checkout, 'switch', '-q', 'main');
+  git(h.checkout, 'merge', '--squash', '--quiet', branch);
+  git(h.checkout, 'commit', '-qm', 'Squash feature');
+  const item = finished(h, branch, { state: 'done' });
+
+  await survey(h);
+  await restoreWaitingWork(h.root, { only: 'api', itemId: item.id, now: NOW });
+
+  assert.equal(read(h, item).state, 'done');
+});
+
+test('a done branch stays done when its patch was cherry-picked onto the local default', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/cherry-landed';
+  branched(h.checkout, branch, 'feature.txt', 'feature\n');
+  const head = tipOf(h, branch);
+  git(h.checkout, 'switch', '-q', 'main');
+  commit(h.checkout, 'other.txt', 'already on main\n');
+  git(h.checkout, 'cherry-pick', head);
+  const item = finished(h, branch, { state: 'done', acceptance: { head } });
+
+  await agentSays(h, { id: item.id, state: 'done' });
+
+  assert.equal(read(h, item).state, 'done');
+  assert.equal((await branchComparison(h.checkout, branch)).status, 'integrated');
+});
+
+test('a done branch already on the fetched default stays done until its head has a pending change', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/readiness';
+  branched(h.checkout, branch);
+  git(h.checkout, 'update-ref', 'refs/remotes/origin/main', tipOf(h, branch));
+  commit(h.checkout, 'local.txt', 'local only\n');
+  const head = tipOf(h, branch);
+  const item = finished(h, branch, { state: 'done', acceptance: { head } });
+  const sync = () => surveyAndClose(h.root, { only: 'api', now: NOW, gh: async () => '[]', reviews: h.reviews });
+
+  await sync();
+  assert.equal(read(h, item).state, 'done');
+  updateItem(h.root, 'api', item.id, { state: 'branch' }, NOW); // already reopened by an older sync
+  const repair = () => reconcileCompletedItem(h.root, 'api', item.id);
+  assert.equal((await repair()).state, 'done');
+  assert.equal(read(h, item).completedHead, head);
+  assert.equal(await repair(), null, 'repeated reconciliation writes nothing');
+  assert.equal(row(h, item), undefined);
+  updateItem(h.root, 'api', item.id, { state: 'branch' }, NOW);
+  await sync();
+  assert.equal(read(h, item).state, 'done', 'normal sync repairs a legacy reopen before treating it as a merge');
+  assert.equal(read(h, item).landed, undefined);
+
+  git(h.checkout, 'switch', '-q', branch);
+  commit(h.checkout, 'next.txt', 'new work\n');
+  git(h.checkout, 'switch', '-q', 'main');
+  await sync();
+  assert.equal(read(h, item).state, 'branch');
+  assert.equal(await repair(), null, 'the old completion does not close a new head');
+});
+
+test('a done item does not reopen when the default shares no known ancestor with its branch', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/no-common-base';
+  git(h.checkout, 'switch', '--orphan', branch);
+  commit(h.checkout, 'other.txt', 'unrelated\n');
+  git(h.checkout, 'switch', '-q', 'main');
+  const item = finished(h, branch, { state: 'done', acceptance: { head: tipOf(h, 'main') } });
+
+  await agentSays(h, { id: item.id, state: 'done' });
+  assert.equal(read(h, item).state, 'done');
+  await surveyAndClose(h.root, { now: NOW, gh: async () => '[]', reviews: h.reviews });
+  assert.equal(read(h, item).state, 'done');
+  assert.equal(row(h, item), undefined);
+});
+
 test('a user closing it keeps it closed, and the branch stays', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/abc', 'feature.txt', 'feature\n');
@@ -1186,7 +1292,7 @@ test('a PR merged on the remote keeps its merge commit and what the survey knew 
   const h = workspace(t);
   branched(h.checkout, 'hobkin/7-fix', 'feature.txt', 'feature\n');
   const item = finished(h, 'hobkin/7-fix', { state: 'pr', pr: 'https://example.com/pull/7' });
-  const opened = pull(7, { additions: 12, deletions: 3, changedFiles: 2, headRefOid: tipOf(h, 'hobkin/7-fix') });
+  const opened = pull(7, { additions: 12, deletions: 3, changedFiles: 2, headRefOid: tipOf(h, 'hobkin/7-fix'), baseRefOid: tipOf(h, 'main') });
   await surveyUnmerged(h.root, { now: NOW, gh: async () => JSON.stringify([opened]), reviews: h.reviews });
 
   const merged = { ...opened, state: 'MERGED', mergedAt: '2026-06-02T00:00:00Z', mergeCommit: { oid: 'abc123' } };

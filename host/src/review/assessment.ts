@@ -958,7 +958,7 @@ export class Assessments {
     this.set(target, head, { state: 'ready', head, summary })
     try {
       const request = this.records.get(this.key(target, head))?.request
-      this.options.onReady?.({ target, head, summary, ...(request ? { request } : {}) })
+      await this.options.onReady?.({ target, head, summary, ...(request ? { request } : {}) })
     } catch (error) {
       this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: what was told of it failed: ${messageOf(error)}`)
     }

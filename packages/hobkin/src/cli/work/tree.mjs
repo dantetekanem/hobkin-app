@@ -288,6 +288,37 @@ export async function knownDefaultBranch(repo) {
   return '';
 }
 
+/** Compare one observed branch head to both known copies of the default. Missing history is not evidence of pending work or a landing. */
+export async function branchComparison(repo, branch) {
+  const into = await knownDefaultBranch(repo);
+  const resolveRef = ref => gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  const head = branch && await resolveRef(`refs/heads/${branch}`) || null;
+  if (!head || !into) return { head, base: null, status: 'unknown' };
+  const [remote, local] = await Promise.all([resolveRef(`refs/remotes/origin/${into}`), resolveRef(`refs/heads/${into}`)]);
+  const tips = remote ? [remote] : [];
+  // A lagging local default is historical. Its tree can match a new revert that is still pending on the remote.
+  if (local && (!remote || (local !== remote && !await isMerged(repo, local, remote)))) tips.push(local);
+
+  const headTree = await gitOrNothing(repo, 'rev-parse', `${head}^{tree}`);
+  let base = null;
+  for (const tip of tips) {
+    const fork = await gitOrNothing(repo, 'merge-base', head, tip);
+    if (!fork) continue;
+    if (tip === tips[0]) base = fork;
+    if (fork === head || (headTree && headTree === await gitOrNothing(repo, 'rev-parse', `${tip}^{tree}`))) {
+      return { head, base: fork, status: 'integrated' };
+    }
+    const own = await gitOrNothing(repo, 'rev-list', '--right-only', '--cherry-mark', `${tip}...${head}`);
+    if (!own) continue;
+    const commits = own.split('\n').filter(Boolean);
+    if (commits.length && commits.every(commit => commit.startsWith('='))) return { head, base: fork, status: 'integrated' };
+  }
+
+  if (!base) return { head, base, status: 'unknown' };
+  const status = await git(repo, 'diff', '--quiet', '--no-ext-diff', base, head).then(() => 'empty', error => error.code === 1 ? 'pending' : 'unknown');
+  return { head, base, status };
+}
+
 export async function defaultBranch(repo) {
   return await knownDefaultBranch(repo) || currentBranch(repo);
 }

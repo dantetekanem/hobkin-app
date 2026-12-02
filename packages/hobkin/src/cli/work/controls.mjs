@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { codeBranchClass, noteOutcome } from '../autonomy.mjs';
-import { fileActionItem } from '../decisions.mjs';
+import { fileActionItem, latestAnswer, openDecisions, retireDecision } from '../decisions.mjs';
 import { followsUp } from './after-merge.mjs';
 import { shortPath } from './chat.mjs';
 import { surveyAndClose } from './closing.mjs';
@@ -15,12 +15,13 @@ import { userTrouble } from './launches.mjs';
 import { findItem, findProject, nameOf, projectNamed, runsNamed, stoppedSentence } from './names.mjs';
 import { itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
 import { NEEDS_AN_OWNER, weighedRows } from './reads.mjs';
+import { riskComparison } from './risk-check.mjs';
 import { layerUnder } from './stacks.mjs';
 import {
   answerAllowance, assertLevel, chooseProject, doableKinds, dropProject, fileItem, holdForLudicrous, isGoal, itemTree, lookEveryHours, movesFinishedWork, ownerView, paths, pickNext, pickNow, prFile, putBackInQueue, readItems, readMode, readProject, realFolder,
   requestCancel, retryItem, runnableStates, setProjectLevel, setProjectPaused, setProjectPrMode, setProjectPriority, setTrust, skipInQueue, skipProject, slugOf, startWork, tokenLabel, updateItem, writeDirections, writeMode,
 } from './store.mjs';
-import { BRANCH_PREFIX, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, startRepository, worktreeOn } from './tree.mjs';
+import { BRANCH_PREFIX, branchComparison, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, startRepository, worktreeOn } from './tree.mjs';
 import { AFTER_MERGE, changeFacts, closeMergedPull, ghWithin, landedRecord, landingTip, pullNow, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 import { explicitPullHolds } from './yolo-pulls.mjs';
 
@@ -848,10 +849,12 @@ export async function trueOutcome(root, slug, change) {
   const left = change.left ?? (change.left === null || item?.acceptanceGap ? null : item?.left);
   if (typeof left === 'string' && left.trim() && !/^(?:none|nothing(?: remains)?|n\/a)[.!]?$/i.test(left.trim())) return { ...change, state: 'open', left, acceptanceGap: null };
   const checks = acceptanceCriteria(item?.brief);
+  let comparison = null;
   if (checks.length) {
     const repo = project?.path ?? paths(root, slug).clone;
     const needsHead = !isGoal(project) && Boolean(branch || change.state !== 'done');
-    const head = branch && needsHead ? await gitOrNothing(repo, 'rev-parse', '--verify', `refs/heads/${branch}`) : null;
+    comparison = branch && needsHead ? await branchComparison(repo, branch) : null;
+    const head = comparison?.head ?? null;
     const requiresStrictProof = checks.some(line => line.includes('hobkin proof check') && /strict TLAPS/i.test(line));
     const gap = acceptanceGap(checks, change.acceptance, head, needsHead)
       || (requiresStrictProof && await strictProofGap(root, slug, item.id, repo, head));
@@ -862,9 +865,13 @@ export async function trueOutcome(root, slug, change) {
   if (!branch || !project || item?.kind === SHIP_KIND) return change;
 
   const repo = project.path ?? paths(root, slug).clone;
-  const tip = await landingTip(repo, await defaultBranch(repo));
-  const ahead = tip && await gitOrNothing(repo, 'rev-list', '--count', `${tip}..refs/heads/${branch}`);
-  return Number(ahead) > 0 ? { ...change, state: 'branch', branch } : change;
+  comparison ??= await branchComparison(repo, branch);
+  if (comparison.status === 'unknown') return change;
+  if (change.acceptance?.head && change.acceptance.head !== comparison.head) {
+    throw Error('Acceptance evidence does not match the current branch head.');
+  }
+  if (comparison.status === 'integrated') return { ...change, completedHead: comparison.head };
+  return comparison.status === 'pending' ? { ...change, state: 'branch', branch } : change;
 }
 
 /** A no or a branch sent back counts against its pattern, so this keeps the area it had, which nothing else will once the survey moves on. */
@@ -1068,6 +1075,23 @@ export function whyProjectWaits(root, project, now = Date.now()) {
   return whyWorkModeWaits(readMode(root), now) ?? (project.paused ? `${nameOf(project)} is paused` : null);
 }
 
+/** Re-read Work after checking git: a late callback is not permission to reopen a closed item. */
+async function currentRiskItem(root, project, id, head, { retry = false } = {}) {
+  const { slug } = project;
+  const previous = findItem(root, project, id);
+  const { branch } = previous;
+  const repo = project.path ?? paths(root, slug).clone;
+  const comparison = await riskComparison(repo, previous);
+  const tip = previous.pr && !retry ? comparison.head : branch && await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+  const item = findItem(root, project, id);
+  assertNotRunning(root, project, item);
+  if (!isFinished(item) || !item.branch) throw Error(`"${item.title}" is ${item.state}, so there is no finished branch to fix.`);
+  if (movesFinishedWork(item)) throw Error(`An agent is already going back to "${item.title}".`);
+  if (!head || item.pr !== previous.pr || item.branch !== branch || tip !== head || comparison.head !== head) throw Error(`"${item.title}" moved since the review of ${head?.slice(0, 7) || 'its commit'}, so a newer review speaks for it.`);
+  if (comparison.status !== 'pending') throw Error(`"${item.title}" has no verified pending comparison for this review.`);
+  return item;
+}
+
 /**
  * Sends an agent back to a finished branch or PR that hobkin's own review found risky to deploy at `head`, with what it found, first in the queue
  * as a note goes. The words are hobkin's, not the user's: nothing counts against its pattern and nothing is told as the user's doing. While work
@@ -1076,17 +1100,9 @@ export function whyProjectWaits(root, project, now = Date.now()) {
  */
 export async function fixRisk(root, reference, id, { head, findings } = {}, now = Date.now()) {
   const project = findProject(root, reference);
-  const item = findItem(root, project, id);
-  assertNotRunning(root, project, item);
-  if (!isFinished(item) || !item.branch) throw Error(`"${item.title}" is ${item.state}, so there is no finished branch to fix.`);
-  if (movesFinishedWork(item)) throw Error(`An agent is already going back to "${item.title}".`);
-
+  const item = await currentRiskItem(root, project, id, head, { retry: true });
   const held = whyProjectWaits(root, project, now);
   if (held) throw Error(`Nothing starts while ${held}, so no agent goes back to "${item.title}" yet.`);
-
-  const repo = project.path ?? paths(root, project.slug).clone;
-  const tip = head ? await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${item.branch}`) : '';
-  if (!head || tip !== head) throw Error(`"${item.title}" moved since the review of ${head?.slice(0, 7) || 'its commit'}, so a newer review speaks for it.`);
 
   const note = `${RISK_NOTE} at ${head.slice(0, 7)}. ${RISK_ASK}\n\n${String(findings ?? '').trim()}`;
   const reviewedRisk = { head, reason: String(findings ?? '').trim().slice(0, LONGEST_REMAINS) };
@@ -1099,10 +1115,16 @@ export async function fixRisk(root, reference, id, { head, findings } = {}, now 
  * hobkin sends no more agents to a change its review still finds risky, after its rounds or after one that left it as it was, and leaves it to the
  * user: one Action Item for the change, with what remains. Asked again, it is the one still open. The change stays where it is.
  */
-export function riskStays(root, reference, id, { head, rounds, why, findings } = {}, now = Date.now()) {
+export async function riskStays(root, reference, id, { head, rounds, why, findings } = {}, now = Date.now()) {
   const project = findProject(root, reference);
-  const item = findItem(root, project, id);
+  const item = await currentRiskItem(root, project, id, head);
   const named = `"${item.title}" on ${nameOf(project)}`;
+  const key = `risk:${project.slug}:${item.id}`;
+  const previous = openDecisions(root).find(card => card.key === key);
+  if (previous && (previous.answerTo?.risk?.head ?? item.reviewedRisk?.head) !== head) {
+    retireDecision(root, previous.id, `Superseded by the review of ${head}.`, now);
+  }
+  if (latestAnswer(root, key)?.answerTo?.risk?.head === head) return reply(`The risk offer for ${named} at this revision was already answered.`);
   const after = why === 'unchanged' ? 'its agent went back to it and left it as it was.' : `after ${rounds} round${rounds === 1 ? '' : 's'} of fixes.`;
   const remains = String(findings ?? '').trim();
   const reason = remains.slice(0, LONGEST_REMAINS);
@@ -1119,9 +1141,9 @@ export function riskStays(root, reference, id, { head, rounds, why, findings } =
     title: `Still risky to deploy: ${item.title}`,
     detail,
     why: 'hobkin sends an agent back to a risky change at most twice, so the rest is yours: fix it, merge it anyway or say no to it from its review.',
-    key: `risk:${project.slug}:${item.id}`,
+    key,
     from: `hobkin's review, ${nameOf(project)}`,
-    answerTo: { kind: 'action', risk: { slug: project.slug, item: item.id } },
+    answerTo: { kind: 'action', risk: { slug: project.slug, item: item.id, head } },
   }, now);
   return reply(`${named} is still risky to deploy, so it waits in Action Items.`, { action });
 }

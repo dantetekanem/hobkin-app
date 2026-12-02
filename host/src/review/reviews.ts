@@ -710,20 +710,7 @@ export class Reviews {
     if (!step) return work.held ? 'later' : 'done'
 
     const base = this.startFor(id, head)?.start
-    const source = this.options.sources.change
-    if (source.start) {
-      // Recheck before sending an agent: the base can integrate or retarget the head while a review runs.
-      try {
-        if (await source.head(target) !== head) return 'later'
-        const now = await source.start(target, head)
-        if (!now) return 'later'
-        await this.keepStart(id, head, now)
-        if (now !== base || !this.decisionRange(target, head)) return 'later'
-      } catch {
-        this.lookedStart.delete(id)
-        return 'later'
-      }
-    }
+    if (this.options.sources.change.start && !await this.currentAssessment(target, head, base)) return 'later'
     const findings = fixBrief(assessments.read(target, head, base)?.units ?? { units: [] }) ?? deployWhy(known.summary)
     const at = new Date(this.now()).toISOString()
     try {
@@ -762,6 +749,24 @@ export class Reviews {
       void this.riskTurn(id).then((done) => {
         if (done === 'done' && this.riskLooked.get(id)?.head === head) this.riskLooked.set(id, { head, at: Number.POSITIVE_INFINITY })
       })
+    }
+  }
+
+  /** A finished review can arrive after its branch was integrated; cached status alone cannot authorize a notice or retry. */
+  async currentAssessment(target: ReviewTarget, head: string, base?: string): Promise<boolean> {
+    if (!this.currentPullHead(target, head) || this.closedOn(target) || this.landingOf(target)) return false
+    if (target.kind !== 'change') return true
+    const id = reviewIdOf(target)
+    const source = this.options.sources.change
+    try {
+      if (!base || await source.head(target) !== head) return false
+      const start = await source.start?.(target, head)
+      if (!start) return false
+      await this.keepStart(id, head, start)
+      return start === base && this.decisionRange(target, head) && this.status(id).head === head && !this.isClosed(target) && !this.isBackAtWork(target)
+    } catch {
+      this.lookedStart.delete(id)
+      return false
     }
   }
 

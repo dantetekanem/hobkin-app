@@ -745,6 +745,13 @@ export function writeDirections(root, slug, words) {
 
 export const readItems = (root, slug) => readWorkRecords(paths(root, slug).items, 'id');
 
+/** The old closer wrote only state:branch. Only a preceding completion pinned to a commit can be restored. */
+export function reopenedCompletionHead(root, slug, id) {
+  const [done, reopened] = parseLog(paths(root, slug).items).filter(event => event.id === id && event.state).slice(-2);
+  if (done?.state !== 'done' || reopened?.state !== 'branch' || Object.keys(reopened).some(key => !['id', 'state', 'updatedAt'].includes(key))) return null;
+  return done.completedHead ?? done.acceptance?.head ?? null;
+}
+
 /** `issue` is the GitHub issue the item came from, which only hobkin's own issue actions name. */
 export function fileItem(root, slug, item, now = Date.now()) {
   const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec, goal } = item;

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { pulseLaunches } from './launches.mjs';
 import { readyItems, saysDoneButWaits } from './reads.mjs';
 import { chosenProjects, fileItem, itemTree, paths, readItems, updateItem } from './store.mjs';
-import { realPlace, retireTree } from './tree.mjs';
+import { branchComparison, realPlace, retireTree } from './tree.mjs';
 import { readUnmerged, surveyUnmerged } from './unmerged.mjs';
 
 // The rows the user sees next. Filling in any more would pay for work they may never ship.
@@ -41,15 +41,22 @@ export function fillGaps(root, now = Date.now()) {
  * ever since. Left as it was, every card action refused it and it sat in the list for good, so it gets the state a card can act on.
  * One the user closed stays closed.
  */
-function restoreWaitingWork(root, now = Date.now()) {
+export async function restoreWaitingWork(root, { only, itemId, now = Date.now() }) {
+  if (itemId && !only) throw Error('An item needs its project.');
   const { projects } = readUnmerged(root);
-  return chosenProjects(root).flatMap(({ slug }) => {
+  for (const { slug, path } of chosenProjects(root)) {
+    if (only && only !== slug) continue;
     const items = readItems(root, slug);
     const units = projects[slug]?.open ?? [];
-    return items
-      .filter(item => saysDoneButWaits(item, items, units))
-      .map(item => updateItem(root, slug, item.id, { state: 'branch' }, now));
-  });
+    for (const item of items.filter(row => (!itemId || row.id === itemId) && saysDoneButWaits(row, items, units))) {
+      const { head, status } = await branchComparison(path ?? paths(root, slug).clone, item.branch);
+      if (status !== 'pending' || !units.some(unit => unit.branch === item.branch && unit.sha === head)) continue;
+      const latest = readItems(root, slug);
+      const current = latest.find(row => row.id === item.id);
+      if (!current || current.updatedAt !== item.updatedAt || current.branch !== item.branch) continue;
+      if (saysDoneButWaits(current, latest, units)) updateItem(root, slug, item.id, { state: 'branch' }, now);
+    }
+  }
 }
 
 /**
@@ -58,7 +65,7 @@ function restoreWaitingWork(root, now = Date.now()) {
  */
 export async function surveyAndClose(root, options = {}) {
   const survey = await surveyUnmerged(root, options);
-  restoreWaitingWork(root, options.now);
+  await restoreWaitingWork(root, options);
   const filled = fillGaps(root, options.now);
   const pulse = await pulseLaunches(root, options);
   return { ...survey, filed: [...survey.filed, ...filled], pulse };

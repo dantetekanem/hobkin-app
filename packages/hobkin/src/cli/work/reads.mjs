@@ -321,13 +321,15 @@ function readyRow(root, project, item, items, openUnits = []) {
 }
 
 /**
- * An item that says `done` with work still on its branch, which an agent recorded before `done` meant no change was needed. The survey lists a branch only while it
- * holds commits the default branch lacks. A fix's work is its maker's, and a branch another item stands for is already on the list.
+ * Older agents called finished branches `done`. Only a surveyed pending diff counts, not the branch name or an already verified completion.
+ * A fix's work is its maker's, and a branch another item stands for is already on the list.
  */
 export function saysDoneButWaits(item, items, units) {
   const { state, kind, branch, closedByUser } = item;
   if (state !== 'done' || !branch || closedByUser || [SHIP_KIND, 'yours'].includes(kind)) return false;
-  const surveyed = units.some(unit => unit.kind === 'branch' && unit.branch === branch);
+  const surveyed = units.some(unit => unit.kind === 'branch' && unit.branch === branch
+    && unit.sha && unit.sha !== item.completedHead
+    && unit.diffBase && unit.homeActionable === true);
   return surveyed && !items.some(other => other.branch === branch && finishedOnBranch.includes(other.state));
 }
 

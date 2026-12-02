@@ -9,7 +9,7 @@ import { answerDeploy } from './work/deploys.mjs';
 import { answerPair } from './work/pairs.mjs';
 import { answerPickUp } from './work/pick-up.mjs';
 import { findItem, findProject } from './work/names.mjs';
-import { answerRiskCheck } from './work/risk-check.mjs';
+import { answerRiskCheck, currentRiskAction } from './work/risk-check.mjs';
 import { paths } from './work/store.mjs';
 import { readUnmerged } from './work/unmerged.mjs';
 import { answerSubscriptionPause } from './work/subscription.mjs';
@@ -63,6 +63,7 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
   const choice = words ? null : chosen(decision, value);
   const { question, answerTo, at, from } = decision;
   const kind = answerTo?.kind;
+  if (kind === 'action' && answerTo.risk && !await currentRiskAction(root, decision, now)) throw Error('This risk offer no longer has a verified pending change. Nothing was sent.');
   // The desktop path must not acknowledge a choice that has no route. Typed words can still go to Chat.
   const hasHandler = ['work', 'routine', 'outside', 'reminder', 'merge', 'pair', 'deploy', 'risk-check', 'pickup', 'subscription', 'chat', 'routines', 'land', 'read'].includes(kind)
     || (kind === 'action' && (answerTo.id || ['done', 'drop', 'hobkin'].includes(value)));

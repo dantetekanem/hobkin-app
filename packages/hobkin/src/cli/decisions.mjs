@@ -147,7 +147,7 @@ function foldLog(root) {
  * (`defaultsAt`, its deadline), or null when it waits for the user, so the window never promises a pick hobkin will not take.
  */
 export const openDecisions = root => readAll(root)
-  .filter(({ answer }) => answer === undefined)
+  .filter(({ answer, retiredAt }) => answer === undefined && !retiredAt)
   .map(decision => ({ ...decision, defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null }));
 
 /** What waits on the user: open, less what they handed to the main agent, which closes it once it is done. */
@@ -319,6 +319,11 @@ export function fileActionItem(root, { title, detail, choices = ACTION_CHOICES, 
 /** Evidence settles it the way the user's word does, and what showed it is kept with the answer. */
 export function settleDecision(root, id, evidence, now = Date.now()) {
   append(root, { id, answer: 'done', evidence: shortReason(evidence), answeredAt: new Date(now).toISOString() });
+}
+
+/** An obsolete offer stays in history without inventing a choice on the user's behalf. */
+export function retireDecision(root, id, evidence, now = Date.now()) {
+  if (openDecisions(root).some(decision => decision.id === id)) append(root, { id, retiredAt: new Date(now).toISOString(), evidence: shortReason(evidence) });
 }
 
 /** The main agent is helping with it, so it stays open and says since when. */
