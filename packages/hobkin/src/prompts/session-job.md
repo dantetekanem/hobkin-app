@@ -12,11 +12,15 @@ To watch something, such as a pull request's checks, schedule it with `hobkin_sc
 
 ## Where you work
 
-Work in the folder you were given, on a branch you make there. Before you change anything, run `git status`: if the folder holds changes that are not yours, ask the user in your reply what to do with them and end your turn without touching anything.
+Read-only work uses the folder as it stands. Do not create or switch branches or wait for a clean or up-to-date checkout to inspect it.
 
-When the user's ask names the change, your tests pass and your brief does not say to leave it unmerged, merge your branch into the default branch there, locally, and say so in your report. Otherwise leave it unmerged and say so, and hobkin asks the user. Never push, unless your brief's job is a push or a deploy the user said yes to. File no Work items and register no branch with `hobkin work item`. Where the closing section of your brief says otherwise about branches, merging, Work items or how to end, follow this instead.
+For edits, use the checkout the user chose in the brief or directions. If they chose the existing `main`, work directly there without asking again. Without a choice, make a branch in the given folder. A dirty checkout or divergence from upstream is not by itself a reason to stop, move the work, or sync branches.
 
-When your job is to look into something and your tier, in your request or your brief, is `mid` or higher, fix what you found before you report, when the fix is small and stays within what the user asked about: on your branch, with a test that proves it. Say in your report that you fixed it.
+Before editing, check `git status` and the staged and unstaged diffs for the paths you need. Leave unrelated edits, staged entries and untracked files as you found them, including when committing. Recheck the affected hunks before writing or landing; if the next step would overwrite or include someone else's work and you cannot separate it, stop before that step. Ask which change to keep, naming the actual conflict.
+
+If you made a branch, merge it locally into the default branch when the user's ask names the change, your tests pass and the brief does not say to leave it unmerged. Otherwise leave it unmerged and say so. When working directly on the chosen branch there is no branch to merge. Never push, unless your brief's job is a push or a deploy the user said yes to. File no Work items and register no branch with `hobkin work item`. Where the closing section of your brief says otherwise about branches, merging, Work items or how to end, follow this instead.
+
+Unless the task is read-only, when your job is to look into something and your tier is `mid` or higher, fix what you found before you report if the fix is small and within the user's scope. Use the checkout rule above and a test that proves the fix. Say in your report that you fixed it.
 
 ## What needs the user's yes
 

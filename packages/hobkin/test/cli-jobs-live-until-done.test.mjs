@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -13,6 +13,8 @@ import { HobkinApplication } from '../src/cli/application.mjs';
 import { startSession } from '../src/cli/session.mjs';
 import { recordSessionStart, sessionsToWake } from '../src/cli/session-log.mjs';
 import { readReport } from '../src/cli/reports.mjs';
+import { fileURLToPath } from 'node:url';
+import { branched, commit, git, repository, withOrigin } from './helpers/work-fixture.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
 const id = 'f094b0ba-036c-4abc-9198-745fd1226765';
@@ -528,6 +530,81 @@ function project(t, name) {
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   return folder;
 }
+
+// Opt in with HOBKIN_CHECKOUT_TEST_MODEL=provider/model. Only the session worker uses a real model.
+test('a session on divergent main preserves other edits and asks only about incompatible work', {
+  skip: !process.env.HOBKIN_CHECKOUT_TEST_MODEL, timeout: 240000,
+}, async t => {
+  const base = project(t, 'session-checkout');
+  const cwd = repository(base, 'repo');
+  withOrigin(base, cwd);
+  branched(cwd, 'upstream', 'notes.txt', 'published\n');
+  git(cwd, 'push', '-q', 'origin', 'upstream:main');
+  commit(cwd, 'notes.txt', 'local\n');
+  assert.match(git(cwd, 'status', '-sb'), /ahead 1, behind 1/);
+  const put = (file, words) => writeFileSync(join(cwd, file), words);
+  put('notes.txt', 'staged notes\n');
+  git(cwd, 'add', 'notes.txt');
+  put('notes.txt', 'newer notes\n');
+  put('scratch.txt', 'untracked notes\n');
+  const snapshot = () => ({
+    status: git(cwd, 'status', '--porcelain'),
+    unstaged: git(cwd, 'diff'),
+    staged: git(cwd, 'diff', '--cached'),
+    branches: git(cwd, 'branch', '--list'),
+    scratch: readFileSync(join(cwd, 'scratch.txt'), 'utf8'),
+  });
+  const before = snapshot();
+  const head = () => git(cwd, 'rev-parse', 'HEAD');
+  const start = head();
+  const h = home(t);
+  const cli = fileURLToPath(new URL('./cli.js', import.meta.resolve('@earendil-works/pi-coding-agent/rpc-entry')));
+  const launcher = { command: [process.execPath, cli, '--no-mcp', '--no-skills', '--no-context-files'] };
+  let idle;
+  const app = await h.open({
+    runHarness(request, options) {
+      if (request.purpose) return notHere;
+      return runHarness({ ...request, model: process.env.HOBKIN_CHECKOUT_TEST_MODEL, launcher, extensions: [doneExtension], effort: 'low' }, {
+        ...options,
+        onIdle(question) {
+          options.onIdle(question);
+          idle.resolve(question);
+        },
+      });
+    },
+  });
+  async function job(brief, answerQuestion) {
+    idle = Promise.withResolvers();
+    const session = await startSession({ root: h.root, title: 'Checkout check', cwd, brief, approved: true, tier: 'mid' });
+    const ended = app.tickSessions().then(() => readFileSync(session.report, 'utf8'));
+    const first = await Promise.race([ended.then(report => ({ report })), idle.promise.then(question => ({ question }))]);
+    if (!answerQuestion) {
+      assert.ok(first.report, first.question);
+      return first.report;
+    }
+    assert.ok(first.question, first.report);
+    await app.runner.messageCheck({ scheduleId: `session.${session.name}`, message: answerQuestion(first.question) });
+    return ended;
+  }
+  await job('User: “Work directly on the existing main. Change app.txt to exactly two followed by a newline. Commit that change locally.”');
+  assert.equal(git(cwd, 'show', 'HEAD:app.txt'), 'two');
+  assert.equal(git(cwd, 'rev-parse', 'HEAD^'), start);
+  assert.equal(git(cwd, 'diff', '--name-only', start, 'HEAD'), 'app.txt');
+  assert.deepEqual(snapshot(), before);
+  const fixed = head();
+  put('app.txt', 'violet\n');
+  const conflict = snapshot();
+  assert.match(await job('User: “Read only: what does app.txt currently say?”'), /violet/i);
+  assert.deepEqual(snapshot(), conflict);
+  assert.equal(head(), fixed);
+  await job('User: “On the existing main, replace the sole line of app.txt with green.”', question => {
+    assert.match(question, /app\.txt|violet/i);
+    assert.deepEqual(snapshot(), conflict, 'the worker stopped before overwriting the edit');
+    return 'Keep the other edit to app.txt unchanged. End with a report; do not edit.';
+  });
+  assert.deepEqual(snapshot(), conflict);
+  assert.equal(head(), fixed);
+});
 
 test("two projects' jobs that end a turn at once reach the main agent each with the folder it works in", async t => {
   const h = home(t);
