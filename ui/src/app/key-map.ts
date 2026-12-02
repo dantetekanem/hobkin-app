@@ -149,10 +149,9 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
     if (context.screen !== 'agent' && context.screen !== 'mind') return null
     return context.inOverlay && context.zone !== 'canvas' ? null : { do: 'toggle-blocks' }
   }
-  // Control+X presses End on an agent's page: once it asks, twice it ends a durable hobkin or force stops a run. From the
-  // page, its talk box or the agents list, even if the empty main input still holds focus. A draft or a dialog keeps its key.
+  // End belongs to the open agent, not to the control with keyboard focus.
   if (press.ctrl && !press.meta && !press.alt && !press.shift && press.code === 'KeyX') {
-    if (context.screen !== 'agent' || press.repeat || context.inOverlay || (context.zone === 'input' && !context.messageEmpty)) return null
+    if (context.screen !== 'agent' || press.repeat) return null
     return { do: 'end-agent' }
   }
   if (context.inOverlay) return null
