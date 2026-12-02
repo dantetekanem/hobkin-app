@@ -1,0 +1,245 @@
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
+import { delimiter, join, resolve, sep } from 'node:path';
+import lockfile from 'proper-lockfile';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
+import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { MACHINE_NAME, REFUSALS, TOOL, UUID, WORKER_ENDED, newId, newPairingCode, tokenHash } from './protocol.mjs';
+
+/**
+ * A worker's home (085-compute-pool), `~/.hobkin-worker` by default: who the machine is and what it runs
+ * (`worker.json`), which coordinator it answers to (`pairing.json`, hashes only), and its jobs, each with a folder in
+ * `jobs/` and a record in one Pi Durable document (`worker.sqlite`). It is never a hobkin home: the Mac's hobkin
+ * database stays on the Mac. Folders are 0700 and files 0600, and every change happens under the home's lock.
+ */
+
+export const DEFAULT_AGENT = Object.freeze(['pi', '--print', '--mode', 'text', '--no-approve']);
+/** What `--tools detect` looks for on the PATH. A machine with other tools names them with `--tools`. */
+export const KNOWN_TOOLS = Object.freeze(['git', 'bun', 'node', 'npm', 'pnpm', 'python3', 'cargo', 'go', 'docker', 'make', 'gcc', 'pi', 'rg', 'jq', 'ruby', 'bundle', 'xcodebuild']);
+export const INTERRUPTED = 'The worker stopped before the job ended. It was not run again.';
+
+const CONFIG = 'worker.json';
+const PAIRING = 'pairing.json';
+const STORE = 'worker.sqlite';
+// A request holds the lock for milliseconds. One that waits this long finds another stuck, and a holder that died
+// frees it once it is `stale`, well within the wait.
+const LOCK = { realpath: false, stale: 10000, retries: { retries: 60, factor: 1.3, minTimeout: 10, maxTimeout: 300, randomize: true } };
+const context = BACKGROUND_CONTEXT;
+const WorkerDoc = defineDoc({
+  kind: 'hobkin.worker.v1',
+  version: 1,
+  scope: 'conversation',
+  history: 'latest',
+  fork: 'initial',
+  // Every request opens the store, so a full copy every 50 changes keeps that open short however many jobs ran.
+  checkpointWhen: (value, ops, { deltasSinceBase }) => deltasSinceBase >= 50,
+  initial: () => ({ jobs: {} }),
+});
+// The store runs no model: a job's agent is a process of its own, with its own login.
+const NO_MODELS = () => {
+  throw Error('The worker store runs no model.');
+};
+
+/** What a job's folder holds: what came with it, where its agent works, what the agent printed and what it left. */
+export const JOB_FILES = Object.freeze({
+  brief: 'brief.md',
+  source: 'input.bundle',
+  workspace: 'workspace',
+  session: 'agent-session.jsonl',
+  stdout: 'agent.out',
+  stderr: 'agent.err',
+  report: 'report.txt',
+  patch: 'result.patch',
+});
+
+export const isEnded = job => WORKER_ENDED.includes(job?.state);
+export const stamp = now => new Date(now()).toISOString();
+export const jobFolder = (home, jobId) => join(home, 'jobs', jobId);
+
+/**
+ * The home `--home` names, else `HOBKIN_WORKER_HOME`, else `~/.hobkin-worker`. A hobkin home, or a folder inside one,
+ * is refused before anything reads or writes there.
+ */
+export function workerHomeOf(flag, env = process.env) {
+  const home = resolve(flag || env.HOBKIN_WORKER_HOME || join(homedir(), '.hobkin-worker'));
+  const hobkins = [join(homedir(), '.hobkin'), env.HOBKIN_HOME].filter(Boolean).map(folder => resolve(folder));
+  if (hobkins.some(folder => home === folder || home.startsWith(`${folder}${sep}`))) {
+    throw Error(`${home} is a hobkin home or inside one. A worker keeps a home of its own, ~/.hobkin-worker by default.`);
+  }
+  return home;
+}
+
+/** The machine's name as a pool shows it: its hostname, lowercased, up to the first dot. */
+export function defaultName(host = hostname()) {
+  const name = String(host).toLowerCase().split('.')[0].replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 32).replace(/-+$/, '');
+  return MACHINE_NAME.test(name) ? name : 'worker';
+}
+
+const runnable = file => {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** The known tools this PATH runs. */
+export function detectTools(env = process.env) {
+  const folders = String(env.PATH ?? '').split(delimiter).filter(Boolean);
+  return KNOWN_TOOLS.filter(tool => folders.some(folder => runnable(join(folder, tool))));
+}
+
+export const toolsOf = (config, env = process.env) => (config.tools === 'detect' ? detectTools(env) : [...config.tools]);
+
+/** Whole or not at all: a reader never sees half a file. */
+export function writePrivate(file, data) {
+  writeFileSync(`${file}.tmp`, data, { mode: 0o600 });
+  renameSync(`${file}.tmp`, file);
+}
+
+const readJson = file => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
+const writeJson = (file, value) => writePrivate(file, `${JSON.stringify(value, null, 2)}\n`);
+
+/** The start of a file, at most `most` bytes of it. */
+export function readHead(file, most) {
+  const fd = openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(Math.min(fstatSync(fd).size, most));
+    let read = 0;
+    while (read < buffer.length) {
+      const count = readSync(fd, buffer, read, buffer.length - read, read);
+      if (!count) break;
+      read += count;
+    }
+    return buffer.subarray(0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The end of a file, at most `most` bytes of it. */
+export function readTail(file, most) {
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const buffer = Buffer.alloc(Math.min(size, most));
+    const count = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    return buffer.subarray(0, count);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function configProblem(config) {
+  if (!UUID.test(config?.workerId ?? '')) return 'workerId';
+  if (!MACHINE_NAME.test(config.name ?? '')) return 'name';
+  if (!Number.isSafeInteger(config.slots) || config.slots < 1) return 'slots';
+  const toolsOk = Array.isArray(config.tools) && config.tools.length <= 64 && config.tools.every(tool => typeof tool === 'string' && TOOL.test(tool));
+  if (config.tools !== 'detect' && !toolsOk) return 'tools';
+  const { command, model } = config.agent ?? {};
+  if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string' && word)) return 'agent.command';
+  if (model !== undefined && (typeof model !== 'string' || !model || model.length > 200)) return 'agent.model';
+  return null;
+}
+
+/** The worker's configuration, or null before `hobkin worker init`. */
+export function readConfig(home) {
+  const config = readJson(join(home, CONFIG));
+  if (config === null) return null;
+  const problem = configProblem(config);
+  if (problem) throw Error(`${join(home, CONFIG)} does not hold up (${problem}). Fix it, or remove it and run hobkin worker init.`);
+  return config;
+}
+
+/** The configuration `change` makes of `before`, the one in the home, or none yet. */
+function configOf(before, change) {
+  const model = change.model === undefined ? before?.agent.model : change.model || undefined;
+  const command = change.agent ?? before?.agent.command ?? DEFAULT_AGENT;
+  return {
+    workerId: before?.workerId ?? newId(),
+    name: change.name ?? before?.name ?? defaultName(),
+    slots: change.slots ?? before?.slots ?? 1,
+    tools: change.tools ?? before?.tools ?? 'detect',
+    agent: { command: Array.isArray(command) ? [...command] : command, ...(model ? { model } : {}) },
+  };
+}
+
+/** The pairing code's hash while one is out, and the paired coordinator's id and token hash, if one holds the worker. */
+export const readPairing = home => readJson(join(home, PAIRING)) ?? { code: null, coordinator: null };
+export const writePairing = (home, pairing) => writeJson(join(home, PAIRING), pairing);
+
+/**
+ * `hobkin worker init`. The first run gives the machine its identity and a pairing code; a later one keeps the
+ * identity and changes only what it is given. `newCode` issues a fresh code while no coordinator holds the worker;
+ * `reset` forgets the one that does and issues a fresh code. A code is shown once and kept only as its hash.
+ */
+export async function initWorker(home, change = {}, { now = Date.now, random } = {}) {
+  // A change that does not hold up is refused before the home is made or touched.
+  const problem = configProblem(configOf(readConfig(home), change));
+  if (problem) throw Error(`Invalid ${problem}.`);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  chmodSync(home, 0o700);
+  return withWorkerLock(home, () => {
+    const before = readConfig(home);
+    const config = configOf(before, change);
+    const problem = configProblem(config);
+    if (problem) throw Error(`Invalid ${problem}.`);
+    const pairing = before ? readPairing(home) : { code: null, coordinator: null };
+    if (change.newCode && !change.reset && pairing.coordinator) {
+      throw Error('This worker is paired already, and --new-code only replaces a code nobody used. Run hobkin worker init --reset to forget its coordinator and pair again.');
+    }
+    let pairingCode = null;
+    if (!before || change.newCode || change.reset) {
+      pairingCode = newPairingCode(random);
+      pairing.code = { hash: tokenHash(pairingCode), issuedAt: stamp(now), usedAt: null };
+      if (change.reset) pairing.coordinator = null;
+    }
+    writeJson(join(home, CONFIG), config);
+    writePairing(home, pairing);
+    return { config, pairingCode, paired: Boolean(pairing.coordinator) };
+  });
+}
+
+/** Runs `work` holding the home's lock, or fails with `busy` when another process keeps it too long. */
+export async function withWorkerLock(home, work) {
+  let release;
+  try {
+    release = await lockfile.lock(home, { ...LOCK, lockfilePath: join(home, 'worker.lock'), onCompromised: () => {} });
+  } catch (error) {
+    if (error.code === 'ELOCKED') throw Object.assign(Error(REFUSALS.busy), { code: 'busy' });
+    throw error;
+  }
+  try {
+    return await work();
+  } finally {
+    await release().catch(() => {});
+  }
+}
+
+/**
+ * Runs `work` with the job store open under the home's lock: `jobs()` reads a copy of every record, `change(update)`
+ * commits what `update` does to the document. Opened for each request and closed before the lock is let go, so a
+ * runner never holds it while its agent works.
+ */
+export async function withJobStore(home, work) {
+  return withWorkerLock(home, async () => {
+    const file = join(home, STORE);
+    const storage = await openNodeSqliteStorage(file);
+    let harness;
+    try {
+      chmodSync(file, 0o600);
+      harness = await Harness.open(storage, { models: NO_MODELS, registry: createRegistry() }, context);
+      const root = await harness.root(context, { init: async (tx, id) => { await tx.doc(WorkerDoc, id); } });
+      return await work({
+        jobs: async () => JSON.parse(JSON.stringify((await harness.snapshot(WorkerDoc, root.id, context)).jobs)),
+        change: update => root.commit(async tx => update(await tx.doc(WorkerDoc, root.id)), context),
+      });
+    } finally {
+      await (harness ?? storage).close(context);
+    }
+  });
+}
+
+export const readJobs = home => withJobStore(home, store => store.jobs());
