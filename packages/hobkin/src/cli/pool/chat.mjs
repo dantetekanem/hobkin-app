@@ -11,12 +11,21 @@ import { fingerprint, projectIdentity, wireJob } from './profile-wire.mjs';
 import { CHAT, CHILD, MACHINE_NAME, SHA256, TEST_CHAT, UUID, WORKSPACE_CHAT, safeRelative, tokenHash, validModel, validWorkspaceName } from './protocol.mjs';
 import { projectOf, resolveRevision } from './source.mjs';
 
+const threadTurn = (compute, durableTurn) => durableTurn - (compute.move?.afterTurn ?? 0);
+
 const inside = (parent, child) => {
   const path = relative(parent, child);
   return path !== '..' && !path.startsWith('../') && !isAbsolute(path);
 };
 
 export const workspaceGrantOf = (root, cwd, compute) => fingerprint({ root, cwd, compute });
+
+// A window confirms this real checkout root at its current HEAD, not a path/commit chosen by an agent.
+export function checkProjectCheckout(root, home, cwd, revision) {
+  const project = projectOf(cwd), data = realpathSync(root);
+  if (!project.git || project.key !== cwd || inside(cwd, realpathSync(home)) || inside(cwd, data) || inside(data, cwd)
+    || resolveRevision(cwd, 'HEAD') !== revision) throw Error('The approved project checkout or revision changed. Review it again.');
+}
 
 function checkTarget(root, target, project, capability, emptyThread) {
   if (!MACHINE_NAME.test(target?.name ?? '') || !UUID.test(target?.workerId ?? '') || !SHA256.test(target?.pairingId ?? '') || typeof target.pairedAt !== 'string') throw Error('Choose the paired worker again.');
@@ -93,11 +102,12 @@ export function admitChatTurn(state, record, asked, at, noteId) {
   state.runs[record.run] = { id: record.run, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
     cwd: record.cwd, ...binding, hobkin: { id: record.id, turn, asked, ...(noteId ? { noteId } : {}) },
     ...(record.workspaceGrant ? { workspaceGrant: record.workspaceGrant } : {}),
-    poolChatJob: chatTurnJobId(thread, turn), status: 'running', cost: null, startedAt: at };
+    poolChatJob: chatTurnJobId(thread, threadTurn(record.compute, turn)), status: 'running', cost: null, startedAt: at };
 }
 
-function profileOf({ thread, relativeCwd, workspace }, turn) {
-  return { kind: workspaceKind(workspace), thread, turn, relativeCwd,
+function profileOf(compute, durableTurn) {
+  const { thread, relativeCwd, workspace } = compute;
+  return { kind: workspaceKind(workspace), thread, turn: threadTurn(compute, durableTurn), relativeCwd,
     ...(workspace ? { workspaceName: workspace.name, source: workspace.source } : {}) };
 }
 
@@ -106,10 +116,13 @@ export const windowWorkspaceSpec = (root, spec) => workspaceSpecs.get(spec) === 
 const briefFor = (root, { thread, turn }) => join(poolFolder(root), 'chat', thread, `${turn}.txt`);
 
 function checkWorkspaceTurn(root, record, run) {
+  const move = record?.compute?.move;
+  if (move && (record.handoff?.run !== turnRunId(record.id, move.afterTurn + 1) || record.handoff.intent !== move.intent
+    || (run?.hobkin?.turn === move.afterTurn + 1 && fingerprint(run.hobkin.asked) !== move.taskHash))) throw Error('The window project approval or its task changed. Nothing was sent.');
   if (!record?.compute?.workspace || !record.workspaceGrant || run?.workspaceGrant !== record.workspaceGrant || workspaceGrantOf(root, record.cwd, record.compute) !== record.workspaceGrant
     || run.model !== record.compute.binding.model || run.effort !== record.compute.binding.effort || run.harness !== 'pi'
     || !record.compute.machine || record.compute.subagentMachine || run.hobkin?.from || run.hobkin?.id !== record.id || run.hobkin.turn !== record.turns
-    || run.id !== turnRunId(record.id, record.turns) || run.id !== record.run || run.poolChatJob !== chatTurnJobId(record.compute.thread, record.turns)) {
+    || run.id !== turnRunId(record.id, record.turns) || run.id !== record.run || run.poolChatJob !== chatTurnJobId(record.compute.thread, threadTurn(record.compute, record.turns))) {
     throw Error('The window no longer owns this named workspace turn. Nothing was sent.');
   }
 }
@@ -130,11 +143,23 @@ function checkPrior(root, record, run, profile, prior) {
   if (!sameOwner || !sameTurn || !sameWorker || !actualWorker || !sameInput || prior.project !== project || prior.revision !== revision || prior.model !== run.model || prior.effort !== run.effort) throw Error('The stored job does not match this chat turn; its outcome is unknown. Nothing was run again.');
 }
 
+// Moving a worker chat spends a completed empty-workspace turn, not a cached copy of its worker selector.
+export function checkEmptyChatSource(root, record, run) {
+  if (record.compute.workspace?.source !== 'empty' || !record.workspaceGrant || run.workspaceGrant !== record.workspaceGrant
+    || !record.engineSession || run.result.sessionId !== record.engineSession) throw Error('The original empty workspace grant or session is unavailable.');
+  checkChatGrant(root, record);
+  const profile = profileOf(record.compute, run.hobkin.turn);
+  const job = storedJob(root, chatTurnJobId(profile.thread, profile.turn));
+  if (job?.state !== 'finished' || job.result?.text !== run.result.text) throw Error('The proposing worker turn has no matching completed receipt.');
+  checkPrior(root, record, run, profile, job);
+}
+
 /** The live window's committed run and words must authorize this exact transfer, including after a restart. */
 export function checkWorkspaceDispatch(root, job, state) {
   const run = state.runs[job.caller?.run], record = state.hobkins?.[run?.hobkin?.id];
   checkWorkspaceTurn(root, record, run);
   if (record.state !== 'working' || run.status !== 'running' || run.poolChatStopping) throw Error('This window turn is no longer accepting dispatch.');
+  if (record.handoff?.run === run.id && resolveRevision(record.cwd, 'HEAD') !== record.compute.revision) throw Error('The approved project revision changed before transfer.');
   checkPrior(root, record, run, profileOf(record.compute, record.turns), job);
   return run.poolChatSubmitted ? 'allow' : 'wait';
 }

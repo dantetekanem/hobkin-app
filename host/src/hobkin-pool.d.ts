@@ -24,5 +24,6 @@ declare module 'hobkin/src/cli/pool/jobs.mjs' {
 }
 
 declare module 'hobkin/src/cli/pool/source.mjs' {
-  export function projectOf(cwd: string): { key: string }
+  export function projectOf(cwd: string): { key: string; top: string; git: boolean }
+  export function resolveRevision(top: string, rev: string): string
 }

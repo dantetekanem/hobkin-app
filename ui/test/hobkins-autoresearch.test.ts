@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { checkArguments } from '#shared/commands/registry.ts'
 import type { ModelChoice } from '#shared/tiers/tiers.ts'
 import { LEAD_FOLLOWS, type TiersView } from '../src/features/tiers/host-tiers.ts'
-import { autoresearchCommand, engineOf, engineOffers, shownChoice, startArgs, type EngineChoice } from '../src/features/hobkins/rules.ts'
+import { engineOf, engineOffers, shownChoice, startArgs, type EngineChoice } from '../src/features/hobkins/rules.ts'
 import { choiceOnTab } from '../src/features/hobkins/sheet-keyboard.ts'
 
 const models: ModelChoice[] = [
@@ -42,20 +42,14 @@ test('Autoresearch is offered last, with every tier on its own Pi model, even a 
   assert.deepEqual(shownChoice(high, offers), high, 'the last Autoresearch is shown again')
 })
 
-test('Start needs a goal, and starts the hobkin in Autoresearch mode with /autoresearch and the goal as its first message', () => {
+test('Autoresearch starts normal Home chat without automatically starting an experiment', () => {
   const choice: EngineChoice = { kind: 'autoresearch', tier: 'high' }
   const engine = engineOf(choice, models)
-  const args = startArgs({ cwd: '~', choice, engine, goal: '  optimize unit test runtime, monitor correctness \n' })
-  assert.deepEqual(args, { cwd: '~', engine: { kind: 'tier', tier: 'high' }, mode: 'autoresearch', text: '/autoresearch optimize unit test runtime, monitor correctness' })
+  const args = startArgs({ choice, engine })
+  assert.deepEqual(args, { cwd: '~', engine: { kind: 'tier', tier: 'high' }, mode: 'autoresearch', discussGoal: true })
   assert.deepEqual(checkArguments('hobkin.start', args), { ok: true })
-  for (const goal of [undefined, '', '   ']) assert.equal(startArgs({ cwd: '~', choice, engine, goal }), null, `no goal: ${JSON.stringify(goal)}`)
-
-  // A goal the user wrote as the command, or a subcommand of it, goes as typed.
-  assert.equal(autoresearchCommand('/autoresearch resume'), '/autoresearch resume')
-  assert.equal(autoresearchCommand('make the bundle smaller'), '/autoresearch make the bundle smaller')
-  // Any other choice ignores a goal and keeps its own first message.
-  const tier: EngineChoice = { kind: 'tier', tier: 'mid' }
-  assert.deepEqual(startArgs({ cwd: '~', choice: tier, engine: engineOf(tier, models), goal: 'ignored', text: 'Fix the build' }), { cwd: '~', engine: tier, text: 'Fix the build' })
+  assert.deepEqual(startArgs({ choice, engine, text: '  optimize test runtime  ' }),
+    { ...args, text: 'optimize test runtime' })
 })
 
 test('Tab on Start cycles the Autoresearch tier and keeps Autoresearch chosen', () => {

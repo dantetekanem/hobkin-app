@@ -966,6 +966,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // Durable hobkins (034-durable-hobkins): hobkin's runtime keeps them, and the host checks only what it knows.
     ...hobkinHandlers({
       app: hobkin,
+      data: () => hobkin().runtime.directory,
       externalCompute: live && real,
       images: imagesForAgents,
       models: async () => (await signIn.refresh(), signIn.models ?? null),

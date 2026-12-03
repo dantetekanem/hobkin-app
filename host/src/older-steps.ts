@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { hobkinSessionName } from '#shared/protocol/hobkins.ts'
 import { runStepOutput, runStepsBefore } from 'hobkin/src/cli/run-steps.mjs'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
@@ -10,7 +11,7 @@ interface SavedRun {
   harnessId?: string
   legacy?: boolean
   /** A durable hobkin's turn: the hobkin it belongs to. */
-  hobkin?: { id?: string }
+  hobkin?: { id?: string; turn?: number; projectSessionTurn?: number }
   startedAt?: string
   finishedAt?: string
 }
@@ -23,7 +24,6 @@ export interface OlderStepsSeat {
 }
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
-const HOBKIN_ID = /^[\da-f]{8}$/
 
 /** Where a run's steps are saved: its session file and, for a turn that shares it with other turns, when the turn began and ended. */
 interface Saved {
@@ -46,17 +46,17 @@ async function ownFile(seat: OlderStepsSeat, folderName: string, name: string, w
 }
 
 /**
- * A durable hobkin's turn, read from the hobkin's one conversation (`hobkins/<id>.jsonl`, `034-durable-hobkins`) between the turn's
+ * A durable hobkin's turn, read from its own workspace session (034, 085) between the turn's
  * start and end, as hobkin recorded them. A turn on Claude Code saves no Pi conversation.
  */
 async function turnOf(seat: OlderStepsSeat, run: SavedRun): Promise<Saved> {
-  const id = run.hobkin?.id ?? ''
+  const name = hobkinSessionName(run.hobkin?.id ?? '', run.hobkin?.projectSessionTurn)
   const since = Date.parse(run.startedAt ?? '')
-  if (run.kind !== 'background' || run.harness !== 'pi' || !HOBKIN_ID.test(id) || !Number.isFinite(since)) {
+  if (run.kind !== 'background' || run.harness !== 'pi' || !name || !Number.isFinite(since)) {
     throw new Unavailable('This turn has no saved Pi conversation to read its steps from.')
   }
   const why = "The hobkin's saved conversation is missing or unavailable: only a regular file in its own hobkins folder is read."
-  const file = await ownFile(seat, 'hobkins', `${id}.jsonl`, why)
+  const file = await ownFile(seat, 'hobkins', name, why)
   const until = Date.parse(run.finishedAt ?? '')
   return { file, since, ...(Number.isFinite(until) ? { until } : {}) }
 }

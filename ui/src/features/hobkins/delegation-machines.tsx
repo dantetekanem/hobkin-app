@@ -30,6 +30,12 @@ function valid(reading: PoolReading, target: PoolTarget | null, capability: Pool
   return !target || reading.snapshot?.machines.some(machine => same(machine, target) && available(machine, capability, allowed, projectGrant)) === true
 }
 
+export function soleAvailableWorker(reading: PoolReading, allowed: boolean): PoolTarget | null {
+  if (reading.status !== 'live') return null
+  const candidates = reading.snapshot?.machines.filter(machine => available(machine, 'workspace-chat-v1', allowed, false)) ?? []
+  return candidates.length === 1 ? poolTargetOf(candidates[0]) : null
+}
+
 /** A named folder can be usable before its worker has a verified test runner. */
 export function hasTestRunner(reading: PoolReading, target: PoolTarget | null) {
   return !!target && reading.snapshot?.machines.some(machine => same(machine, target) && !machine.revoked && machine.capabilities?.includes('test-chat-v1')) === true
@@ -62,8 +68,8 @@ export function useComputeChoices(scope: ComputeScope) {
   return [choices, (next: ComputeChoices) => setDraft({ key, choices: next })] as const
 }
 
-export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, onChoose }: {
-  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; onChoose: (target: PoolTarget | null) => void
+export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, externalOnly = false, onChoose }: {
+  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; externalOnly?: boolean; onChoose: (target: PoolTarget | null) => void
 }) {
   const machines = reading.snapshot?.machines ?? []
   const missing = target && !machines.some(machine => same(machine, target))
@@ -71,16 +77,16 @@ export function ComputePicker({ label, reading, target, capability, allowed, pro
     <label className="flex min-w-0 flex-col gap-1.5">
       <span className="eyebrow">{label}</span>
       <select className="h-9 rounded-lg border border-border bg-background px-2 text-sm" value={valueOf(target)} onChange={event => {
-        if (event.target.value === 'local') return onChoose(null)
+        if (event.target.value === 'local') { if (!externalOnly) onChoose(null); return }
         const option = machines.find(machine => valueOf(poolTargetOf(machine)) === event.target.value)
         if (option && available(option, capability, allowed, projectGrant)) onChoose(poolTargetOf(option))
       }}>
-        <option value="local">{capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)'}</option>
+        {externalOnly ? <option disabled value="local">Choose a worker</option> : <option value="local">{capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)'}</option>}
         <optgroup label="External compute">
           {missing ? <option disabled value={valueOf(target)}>{target.name} · Unavailable (choose again)</option> : null}
           {machines.map(machine => {
             const pairing = poolTargetOf(machine)
-            const status = (projectGrant && !machine.eligible) || machine.revoked ? 'Not allowed for this folder'
+            const status = (projectGrant && !machine.eligible) || machine.revoked ? (externalOnly ? 'Not allowed' : 'Not allowed for this folder')
               : !machine.capabilities?.includes(capability) || !pairing ? 'Worker update or setup required'
               : !allowed ? 'Unavailable for this launch' : capacity(machine)
             return <option key={machine.name} value={pairing ? valueOf(pairing) : `unsupported:${machine.name}`} disabled={!available(machine, capability, allowed, projectGrant)}>{machine.name} · {status}</option>

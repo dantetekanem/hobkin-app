@@ -1,6 +1,11 @@
-import { statSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
+import { listMachines } from 'hobkin/src/cli/pool/machines.mjs'
+import { projectOf, resolveRevision } from 'hobkin/src/cli/pool/source.mjs'
+import { readProjects } from 'hobkin/src/cli/work/store.mjs'
+import { projectSuggestion, type ProjectOffer } from '#shared/protocol/hobkin-project.ts'
+import { poolTargetOf, type PoolTarget } from '#shared/protocol/pool.ts'
 import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
 import type { CommandName } from '#shared/commands/registry.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
@@ -19,6 +24,8 @@ import { changeFrom } from './model-name.ts'
 export interface HobkinsSeat {
   /** Only the live host serving the user's own home can authorize remote work. */
   externalCompute?: boolean
+  /** Data directory of this live home's project registry. */
+  data?: () => string
   /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
   app: () => { hobkins?: DurableHobkins }
   /** Why Claude Code cannot run now, in plain words, or null when it can. */
@@ -40,7 +47,7 @@ type Names = Extract<CommandName, `hobkin.${string}`>
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
 
-export function hobkinHandlers({ app, externalCompute = false, claudeMissing, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
+export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -72,7 +79,64 @@ export function hobkinHandlers({ app, externalCompute = false, claudeMissing, mo
     return path
   }
 
+  const sameWorker = (a?: PoolTarget, b?: PoolTarget) => {
+    if (!a || !b) return a === b
+    return a.name === b.name && a.workerId === b.workerId && a.pairedAt === b.pairedAt && a.pairingId === b.pairingId
+  }
+  const contains = (parent: string, child: string) => {
+    const path = relative(parent, child)
+    return path !== '..' && !path.startsWith('../') && !isAbsolute(path)
+  }
+  const eligibleWorker = (root: string, cwd: string, worker: PoolTarget) => {
+    if (!externalCompute || !listMachines(root).some(machine => !machine.revokedAt && machine.projects?.includes(cwd) && sameWorker(poolTargetOf(machine) ?? undefined, worker))) {
+      throw new Unavailable('The selected worker pairing or project access is no longer eligible.')
+    }
+  }
+  const registeredFolder = (root: string, slug: string) => {
+    const matches = readProjects(root).filter(project => project.slug === slug && project.state === 'chosen' && project.kind !== 'goal')
+    const path = matches.length === 1 && matches[0].path
+    if (!path || !isAbsolute(path)) throw new Unavailable('This must be a uniquely registered code project.')
+    return realpathSync(path)
+  }
+  async function offer(hobkins: DurableHobkins, id: string, fromRun: string): Promise<ProjectOffer> {
+    if (!data || !hobkins.continueInProject) throw new Unavailable('Restart the app to load project handoffs.')
+    const { hobkin, turns } = await hobkins.read(id)
+    const turn = turns.at(-1)
+    const suggested = turn?.reply ? projectSuggestion(turn.reply) : null
+    if (hobkin.state !== 'waiting' || hobkin.run || turn?.run !== fromRun || turn.n !== hobkin.turns || turn.status !== 'completed' || turn.from?.kind !== 'user' || !suggested) {
+      throw new Unavailable('This chat no longer has that project suggestion. Nothing was sent.')
+    }
+    if (hobkin.cwd !== home && realpathSync(hobkin.cwd) !== realpathSync(home)) throw new Unavailable('This chat already has a project workspace.')
+    const root = data()
+    const cwd = registeredFolder(root, suggested.project)
+    let revision: string
+    try {
+      const dataRoot = realpathSync(root)
+      const checkout = projectOf(cwd)
+      if (contains(cwd, realpathSync(home)) || contains(cwd, dataRoot) || contains(dataRoot, cwd) || !checkout.git || checkout.top !== cwd) throw Error('Not a project checkout')
+      revision = resolveRevision(cwd, 'HEAD')
+    } catch { throw new Unavailable('The project must have its own Git checkout and commit. Home and Hobkin’s data folder cannot be used.') }
+    const machine = hobkin.machine
+    if (machine) eligibleWorker(root, cwd, machine)
+    if (hobkin.mode === 'autoresearch') {
+      const missing = autoresearchMissing ? await autoresearchMissing(cwd) : 'This host cannot check the Autoresearch extension.'
+      if (missing) throw new Unavailable(missing)
+      if (registeredFolder(root, suggested.project) !== cwd) throw new Unavailable('The project folder changed. Review it again.')
+    }
+    return { ...suggested, cwd, revision, ...(machine ? { machine } : {}), ...(hobkin.mode === 'autoresearch' ? { autoresearch: true } : {}) }
+  }
+
   return {
+    'hobkin.projectOffer': ({ id, fromRun }) => ask(all => offer(all, id, fromRun)),
+    'hobkin.projectContinue': ({ id, fromRun, project, task, cwd, revision, expectedWorker, testing, subagentMachine }) => ask(async all => {
+      const approved = await offer(all, id, fromRun)
+      if (project !== approved.project || task !== approved.task || cwd !== approved.cwd || revision !== approved.revision || !sameWorker(expectedWorker, approved.machine)) {
+        throw new Unavailable('The task, project or worker changed. Review the updated suggestion before continuing.')
+      }
+      if (testing && !expectedWorker || subagentMachine && expectedWorker) throw new Unavailable('The selected execution options do not match this conversation.')
+      if (subagentMachine) eligibleWorker(data!(), approved.cwd, subagentMachine)
+      return all.continueInProject!(id, { fromRun, cwd: approved.cwd, revision: approved.revision, task: approved.task, ...(expectedWorker ? { expectedWorker } : {}), ...(testing !== undefined ? { testing } : {}), ...(subagentMachine ? { subagentMachine } : {}) })
+    }),
     'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
@@ -91,8 +155,12 @@ export function hobkinHandlers({ app, externalCompute = false, claudeMissing, mo
       }
       // Without the extension `/autoresearch` would reach the model as words, so it is refused before anything starts.
       if (mode === 'autoresearch') {
-        const missing = await autoresearchMissing?.(path)
-        if (missing) throw new Unavailable(missing)
+        if (path === home || realpathSync(path) === realpathSync(home)) {
+          if (!hobkins.continueInProject) throw new Unavailable('Restart Hobkin to open Autoresearch as a conversation. Nothing started.')
+        } else {
+          const missing = await autoresearchMissing?.(path)
+          if (missing) throw new Unavailable(missing)
+        }
       }
       const options = { cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }
       const started = await ask(all => {

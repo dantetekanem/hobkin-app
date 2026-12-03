@@ -7,6 +7,7 @@ import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appe
 import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
 import { MOST_STEPS } from '../protocol/question.ts'
+import { PROJECT_SLUG, PROJECT_TASK_MAX, type ProjectOffer } from '../protocol/hobkin-project.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
@@ -853,7 +854,7 @@ export const COMMANDS = {
   // user asks it to.
   'hobkin.start': {
     description:
-      'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` runs the pi-autoresearch loop, on a tier or a Pi model, with `/autoresearch <goal>` as its first message.',
+      'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` uses Pi: a new Home chat discusses the goal; the experiment starts in its approved project.',
     runs: 'host',
     args: Type.Object(
       {
@@ -868,10 +869,13 @@ export const COMMANDS = {
         text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
         title: Type.Optional(words(HOBKIN_TITLE_MAX)),
         mode: Type.Optional(oneOf(HOBKIN_MODES)),
+        // An older host must refuse a folderless Autoresearch chat, not send its first words to the loop.
+        discussGoal: Type.Optional(Type.Literal(true)),
       },
       { additionalProperties: false },
     ),
-    rule: ({ cwd, engine, selectedTier, mode, machine, subagentMachine, workspace }) => {
+    rule: ({ cwd, engine, selectedTier, mode, machine, subagentMachine, workspace, discussGoal }) => {
+      if (discussGoal && (cwd !== '~' || mode !== 'autoresearch')) return 'discussGoal is only for an Autoresearch chat starting in Home'
       const { kind } = engine as { kind: string }
       if (workspace && !machine) return 'a worker workspace requires an external chat destination'
       if ((workspace as PoolWorkspace | undefined)?.source === 'empty' && cwd !== '~') return 'an empty worker workspace takes no Mac folder'
@@ -882,6 +886,20 @@ export const COMMANDS = {
       if (selectedTier === undefined) return null
       return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
     },
+  },
+  'hobkin.projectOffer': {
+    description: 'Read the current project suggestion from this conversation without starting work.',
+    runs: 'host',
+    args: Type.Object({ id: hobkinId, fromRun: words(200) }, { additionalProperties: false }),
+  },
+  'hobkin.projectContinue': {
+    description: 'Approve the displayed project handoff from the window and continue the same conversation.',
+    runs: 'host',
+    args: Type.Object({
+      id: hobkinId, fromRun: words(200), project: Type.String({ pattern: PROJECT_SLUG.source }), task: words(PROJECT_TASK_MAX),
+      cwd: words(1024), revision: Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }),
+      expectedWorker: Type.Optional(poolTarget), testing: Type.Optional(Type.Boolean()), subagentMachine: Type.Optional(poolTarget),
+    }, { additionalProperties: false }),
   },
   'hobkin.subagent': {
     description: "Message a running subagent, interrupt its tool or stop it in this custom agent window.",
@@ -2001,6 +2019,8 @@ export interface CommandResults {
   'canvas.save': CanvasSaved
   /** The new hobkin's id, and the run of its first turn, or null when it was started with no first message. */
   'hobkin.start': { id: string; run: string | null; warning?: string }
+  'hobkin.projectOffer': ProjectOffer
+  'hobkin.projectContinue': { id: string; run: string | null }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
   'hobkin.subagent': { message: string }

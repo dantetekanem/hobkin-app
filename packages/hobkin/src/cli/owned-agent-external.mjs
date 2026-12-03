@@ -1,10 +1,10 @@
 import { realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isTurnRunId } from './hobkin-ids.mjs';
+import { isTurnRunId, turnRunId } from './hobkin-ids.mjs';
 import { requestCancel, submitJob } from './pool/coordinator.mjs';
 import { coordinatorIdentity } from './pool/machines.mjs';
-import { CHILD } from './pool/profile-wire.mjs';
+import { CHILD, fingerprint } from './pool/profile-wire.mjs';
 import { readJob, poolFolder, writePrivate } from './pool/jobs.mjs';
 import { MACHINE_NAME, REVISION, UUID, SHA256, newJobId } from './pool/protocol.mjs';
 
@@ -15,7 +15,9 @@ export function currentChildGrant(doc, runId, harnessId, cwd, grant) {
     || !SHA256.test(grant.pairingId) || !isAbsolute(grant.project ?? '')) return false;
   const run = doc?.runs?.[runId], parent = doc?.hobkins?.[runId.split(':')[1]], compute = parent?.compute;
   const fields = ['name', 'workerId', 'pairedAt', 'pairingId'];
-  if (run?.status !== 'running' || run.harnessId !== harnessId || run.hobkin?.from || run.hobkin?.turn !== 1 || runId !== `hobkin:${parent?.id}:1` || run.hobkin?.id !== parent?.id
+  const turn = run?.hobkin?.turn;
+  const approvedMove = parent?.handoff?.run === runId && compute?.subagentMachine && parent.handoff.childGrant === fingerprint(compute);
+  if (run?.status !== 'running' || run.harnessId !== harnessId || run.hobkin?.from || (turn !== 1 && !approvedMove) || runId !== turnRunId(parent?.id, turn) || run.hobkin?.id !== parent?.id
     || parent?.state !== 'working' || parent.run !== runId || compute?.machine || !compute?.subagentMachine
     || ![...fields, 'project', 'relativeCwd', 'revision'].every(key => run.subagentCompute?.[key] === grant[key])
     || !fields.every(key => compute.subagentMachine[key] === grant[key])

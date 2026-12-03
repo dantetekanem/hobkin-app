@@ -54,6 +54,7 @@ declare module 'hobkin/src/cli/application.mjs' {
       engine: { kind: 'pi'; model: string; effort: string } | { kind: 'claude'; model?: string; effort?: string }
       turn: null | { run: string; took: true; model: string | null; effort: string | null } | { run: string; took: false; reason: string }
     }>
+    continueInProject?(id: string, args: { fromRun: string; cwd: string; revision: string; task: string; expectedWorker?: PoolTarget; testing?: boolean; subagentMachine?: PoolTarget }): Promise<{ id: string; run: string | null }>
     read(id: string): Promise<HobkinConversation>
     /**
      * The main hobkin's message to one, never the user's words. While it waits they start its next turn, recorded as

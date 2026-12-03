@@ -74,10 +74,14 @@ function testReceipt(argv, result) {
 /** Real Pi history and model execution, never an arbitrary configured command. Only the current turn's user text is prompted. */
 export async function runProfileSession({ cwd, workspace, job, brief, sessionFile, previousSessionId, modelRuntime, signal, authorizePrompt }, runTest = runProjectCommand) {
   const sessionManager = sessionFor(sessionFile, cwd, isChatKind(job.profile.kind) && job.profile.turn > 1, previousSessionId);
-  const { system, writable } = await setupOf(workspace, job);
+  const setup = await setupOf(workspace, job);
+  // An empty chat can suggest a project. Only the Mac window can approve sending its files.
+  const system = isChatKind(job.profile.kind) && job.profile.source === 'empty'
+    ? `${setup.system}\n\n${readFileSync(new URL('../../prompts/project-handoff.md', import.meta.url), 'utf8').trim()}`
+    : setup.system;
   const runtime = modelRuntime ?? await runtimeOf();
   const model = exactModel(runtime, job.model, job.effort);
-  const customTools = workspaceTools(workspace, cwd, writable);
+  const customTools = workspaceTools(workspace, cwd, setup.writable);
   const receipts = [];
   let total = 0;
   if (job.profile.kind === TEST_CHAT) customTools.push({

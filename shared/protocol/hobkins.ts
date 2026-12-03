@@ -24,8 +24,7 @@ export type HobkinEngine =
 
 /**
  * What a durable hobkin does beyond talking, chosen once when it starts. `autoresearch` runs pi-autoresearch's loop in
- * its folder, on Pi (_specs/080-autoresearch): its first message is `/autoresearch <goal>` and its page draws the loop's
- * dashboard. A hobkin without one is one the user talks to.
+ * its approved project, on Pi (_specs/080-autoresearch). In Home, it first discusses the goal.
  */
 export const HOBKIN_MODES = ['autoresearch'] as const
 export type HobkinMode = (typeof HOBKIN_MODES)[number]
@@ -45,6 +44,8 @@ export interface HobkinSummary {
   cwd: string
   engine: HobkinEngine
   machine?: PoolTarget
+  /** First turn using the local project session after a confirmed move from Home. */
+  projectSessionTurn?: number
   subagentMachine?: PoolTarget
   /** Left out for a hobkin the user talks to, and by a runtime from before 2026-11-28. */
   mode?: HobkinMode
@@ -109,6 +110,12 @@ export interface HobkinConversation {
 }
 
 export const HOBKIN_ID = /^[0-9a-f]{8}$/
+/** Local Pi history is kept per workspace. Never take a filename from a command or a model reply. */
+export function hobkinSessionName(id: string, firstProjectTurn?: number): string | null {
+  if (!HOBKIN_ID.test(id)) return null
+  if (firstProjectTurn === undefined) return `${id}.jsonl`
+  return Number.isSafeInteger(firstProjectTurn) && firstProjectTurn > 0 ? `${id}-${firstProjectTurn}.jsonl` : null
+}
 /** The most durable hobkins kept at once, as hobkin's `MOST_HOBKINS` in `src/cli/hobkins.mjs` has it. */
 export const MOST_HOBKINS = 48
 /** The longest message a durable hobkin takes, in characters. */

@@ -31,7 +31,9 @@ if (action === 'op') {
     const last = messages.at(-1), first = messages.find(m => m.role === 'user');
     const word = JSON.stringify(first.content).match(/remember (\w+)/)?.[1];
     let part;
-    if (!word) part = { type: 'text', text: `Leaf runner ${process.pid} completed its delegated task.` };
+    if (JSON.stringify(first.content).includes('Inspect the handoff sample.')) {
+      part = { type: 'text', text: 'I need its committed files.\n```hobkin-project\n{"project":"sample","task":"Please remember amber."}\n```' };
+    } else if (!word) part = { type: 'text', text: `Leaf runner ${process.pid} completed its delegated task.` };
     else if (last.role === 'user') {
       const continuing = messages.some(m => m.role === 'assistant');
       part = { type: 'toolCall', name: continuing ? 'workspace_read' : 'workspace_write', id: `call-${process.pid}`,

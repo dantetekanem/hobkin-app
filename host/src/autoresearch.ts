@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { extensionPaths } from 'hobkin/src/cli/pi-extensions.mjs'
 import { parseLog } from '#shared/autoresearch/log.ts'
+import { hobkinSessionName } from '#shared/protocol/hobkins.ts'
 import type { AutoresearchPhase, AutoresearchView } from '#shared/protocol/autoresearch.ts'
 import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
 import { Unavailable, type HostHandlers } from './commands.ts'
@@ -233,7 +234,7 @@ export async function readAutoresearch(
 export interface AutoresearchSeat {
   /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
   app: () => { hobkins?: DurableHobkins }
-  /** hobkin's data folder, where each durable hobkin keeps its conversation (`hobkins/<id>.jsonl`). */
+  /** Hobkin's data folder; a local chat's sessions live under `hobkins/`. */
   data: () => string
   home?: string
 }
@@ -258,9 +259,11 @@ export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pic
       if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
 
       const hobkin = await summaryOf(hobkins, id)
-      if (hobkin.engine.kind === 'claude') return null
+      if (hobkin.machine || hobkin.engine.kind === 'claude' || (hobkin.mode === 'autoresearch' && canonical(hobkin.cwd) === canonical(home ?? homedir()))) return null
 
-      const conversation = join(data(), 'hobkins', `${id}.jsonl`)
+      const name = hobkinSessionName(id, hobkin.projectSessionTurn)
+      if (!name) throw new Unavailable('This chat has no valid local project session.')
+      const conversation = join(data(), 'hobkins', name)
       return readAutoresearch(hobkin.cwd, conversation, home === undefined ? {} : { home })
     },
   }

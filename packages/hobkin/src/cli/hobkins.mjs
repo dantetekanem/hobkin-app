@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { presidentialBrief } from './presidential-brief.mjs';
@@ -9,7 +10,8 @@ import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
-import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
+import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkEmptyChatSource, checkProjectCheckout, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
+import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
@@ -80,7 +82,7 @@ export { turnRunId };
  * names them, and the index of hobkin's memories when there are any (057-shared-memory).
  */
 export function durableDirections(id, { directions = '', memories = '' } = {}) {
-  const own = `${prompt('durable').trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${presidentialBrief()}\n`;
+  const own = `${prompt('durable').trim()}\n\n${prompt('project-handoff').trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${presidentialBrief()}\n`;
   return [own, ...[directions && directionsSection(directions.trim()), memories].filter(Boolean).map(part => `\n${part}\n`)].join('');
 }
 
@@ -168,6 +170,14 @@ function namingWords(asked, mode) {
   return goal || asked;
 }
 
+function isHome(cwd, home) {
+  if (cwd === home) return true;
+  try { return realpathSync(cwd) === realpathSync(home); } catch { return false; }
+}
+
+const homeBinding = (record, binding) => fingerprint({ engine: engineOf(record.engine), mode: record.mode, cwd: record.cwd, binding });
+const goalInHome = asked => `Autoresearch goal (no project selected):\n${namingWords(asked.trimStart(), 'autoresearch')}`;
+
 function named(title) {
   if (typeof title !== 'string') throw Error('The name must be text.');
   const name = oneLine(title);
@@ -242,6 +252,7 @@ const summaryOf = record => ({
   title: record.title,
   cwd: record.cwd,
   engine: copy(record.engine),
+  ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}),
   ...(record.mode ? { mode: record.mode } : {}),
   ...(record.compute?.machine ? { machine: targetOf(record.compute.machine) } : {}),
   ...(record.compute?.subagentMachine ? { subagentMachine: targetOf(record.compute.subagentMachine) } : {}),
@@ -295,8 +306,7 @@ export class Hobkins {
   mail = {};
   // Each running turn's token and the turn it names. A token names nothing outside its turn.
   tokens = new Map();
-  // Each hobkin's token, the same for all its turns while hobkin runs, so a Pi process kept between turns keeps the
-  // environment it was started with and `hobkin tell` from it names whichever of its turns is running.
+  // A kept process has one token per engine session, never shared with the next project session on the same page.
   hobkinTokens = new Map();
   // The main agent's turn and the counts it may spend from: `from` each sender's it was woken for, `own` a fresh one.
   mainChain = null;
@@ -305,7 +315,7 @@ export class Hobkins {
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below).
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home }) {
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir() }) {
     Object.assign(this, { runtime, runner, root, config, now, warms, home });
     // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
@@ -432,10 +442,70 @@ export class Hobkins {
     return { id: record.id, run: record.run };
   }
 
-  /** A hobkin's token: the same for all its turns while hobkin runs, so a process kept between them keeps its environment. */
-  tokenOf(id) {
-    const token = this.hobkinTokens.get(id) ?? turnToken();
-    this.hobkinTokens.set(id, token);
+  /** Only the window calls this, after matching the final proposal to one registered project and getting confirmation. */
+  async continueInProject(id, { fromRun, cwd, revision, task, expectedWorker, testing = false, subagentMachine } = {}) {
+    message(task);
+    if (task.trimStart().startsWith('/') || task.length > 8192) throw Error('The approved task must be bounded, ordinary text.');
+    if (typeof testing !== 'boolean' || (testing && !expectedWorker) || (expectedWorker && subagentMachine)) throw Error('The execution options do not match this destination.');
+    const intent = fingerprint({ id, fromRun, cwd, revision, task, expectedWorker, testing, subagentMachine });
+    const accepted = await this.change((_, state) => {
+      this.starting();
+      const record = live(state, id);
+      if (this.closing.has(id)) throw Error('This conversation is closing.');
+      const latest = turnRunId(id, record.turns);
+      if (record.handoff) {
+        if (record.handoff.intent !== intent || record.handoff.run !== latest) throw Error('That project approval is stale or conflicts with the accepted task.');
+        if (!record.run && !state.runs[latest]) throw Error('The continuation outcome is unknown. Nothing was run again.');
+        return { run: latest };
+      }
+      const source = state.runs[fromRun];
+      if (record.state !== 'waiting' || record.run || record.last?.status !== 'completed' || latest !== fromRun || source?.id !== fromRun
+        || source?.hobkin?.id !== id || source.hobkin.turn !== record.turns || source.hobkin.from || source.status !== 'completed'
+        || !source.result?.text?.trim() || source.cwd !== record.cwd || Object.values(state.hobkinMail ?? {}).some(mail => mail.to === id)) {
+        throw Error('That suggestion is no longer the latest completed user turn. Nothing was started.');
+      }
+      checkDisplayedWorker(record.compute, expectedWorker);
+      const machine = record.compute?.machine;
+      const binding = record.compute?.binding ?? this.binding(record.engine);
+      if (machine) {
+        checkEmptyChatSource(this.root, record, source);
+      } else if (record.compute || record.workspaceGrant || source.poolChatJob || source.workspaceGrant || !isHome(record.cwd, this.home)
+        || source.homeBinding !== homeBinding(record, binding)) {
+        throw Error('The Home conversation or its selected engine changed. Review the project again.');
+      }
+      checkProjectCheckout(this.root, this.home, cwd, revision);
+      const compute = (machine || subagentMachine) && chatGrant(this.root, { cwd, mode: record.mode, machine, subagentMachine,
+        ...(machine ? { workspace: { name: 'project', source: 'project', testing } } : {}) }, binding, this.home);
+      if (compute && compute.revision !== revision) throw Error('The approved project revision changed.');
+      const turns = record.turns + 1, run = turnRunId(id, turns), oldSession = record.sessionFile;
+      if (state.runs[run]) throw Error('A continuation already occupies that turn. Nothing was run again.');
+      if (machine) {
+        compute.move = { afterTurn: record.turns, intent, taskHash: fingerprint(task) };
+        record.workspaceGrant = workspaceGrantOf(this.root, cwd, compute);
+      }
+      if (compute) record.compute = compute;
+      record.handoff = { intent, run, revision, binding, ...(subagentMachine ? { childGrant: fingerprint(compute) } : {}) };
+      Object.assign(record, { cwd, turns, run, state: 'working', waiting: null, count: randomUUID(), engineSession: null,
+        ...(!machine ? { projectSessionTurn: turns, sessionFile: join(this.root, 'hobkins', `${id}-${turns}.jsonl`) } : {}) });
+      delete record.context;
+      if (machine) admitChatTurn(state, record, task, this.at());
+      return { run, ...(!machine ? { record, oldSession } : {}) };
+    });
+    if (accepted.record) {
+      // The old engine file stays readable. Its process, token and Claude resume id do not enter the project.
+      this.tokens.delete(this.hobkinTokens.get(accepted.oldSession));
+      this.hobkinTokens.delete(accepted.oldSession);
+      this.memoryPrompts.delete(id);
+      await closeKept(accepted.oldSession);
+      this.startTurn(accepted.record, task);
+    }
+    return { id, run: accepted.run };
+  }
+
+  /** Calls from a kept process belong to its engine session, not just its durable chat id. */
+  tokenOf(sessionFile) {
+    const token = this.hobkinTokens.get(sessionFile) ?? turnToken();
+    this.hobkinTokens.set(sessionFile, token);
     return token;
   }
 
@@ -453,7 +523,7 @@ export class Hobkins {
       purpose: 'durable',
       directions: durableDirections(record.id, { directions: usersDirections(this.root), memories: this.keptMemories(record).memories() }),
       // The token says who the process is, and the home is where `hobkin tell` reaches hobkin.
-      env: { [TURN_TOKEN]: this.tokenOf(record.id), [TURN_HOME]: this.root },
+      env: { [TURN_TOKEN]: this.tokenOf(record.sessionFile), [TURN_HOME]: this.root },
       // It keeps schedules for itself, which wake it with a turn or a message (056-agent-schedules).
       schedules: true,
       // On Pi it reads and saves hobkin's memories with their tools, the first one too, since the user talks to it
@@ -468,7 +538,7 @@ export class Hobkins {
    * said: the turn starts its own process, as it did before.
    */
   warm(record) {
-    if (record.compute || record.workspaceGrant || !this.warms || this.runner.stopped) return;
+    if (record.compute || record.workspaceGrant || !this.warms || this.runner.stopped || this.records[record.id]?.sessionFile !== record.sessionFile) return;
     try {
       const binding = this.binding(record.engine);
       if (binding.harness !== 'pi') return;
@@ -502,9 +572,15 @@ export class Hobkins {
     const unsendable = imagesProblem(images);
     if (unsendable) throw Error(unsendable);
     const pictures = images?.length ? { images } : {};
+    let originalContext;
+    const checkContext = record => {
+      if (record?.handoff?.intent !== originalContext) throw Error('The project context changed. Review your message before sending it there.');
+    };
     for (let tries = 0; tries < SAY_TRIES; tries++) {
       const state = await this.runtime.state();
       const record = live(state, id);
+      if (tries === 0) originalContext = record.handoff?.intent;
+      else checkContext(record);
       if (record.workspaceGrant && !record.compute?.workspace) throw Error('The original workspace grant is unavailable. Nothing was sent.');
       checkDisplayedWorker(record.compute, expectedWorker);
       if (record.compute) {
@@ -524,6 +600,7 @@ export class Hobkins {
         this.starting();
         const next = await this.change((hobkins, state) => {
           const current = hobkins[id];
+          checkContext(current);
           if (current?.state !== 'waiting') return null;
           checkDisplayedWorker(current.compute, expectedWorker);
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
@@ -542,7 +619,7 @@ export class Hobkins {
           scheduleId: turnSchedule(id),
           runId: record.run,
           ...(noteId === undefined ? {} : { noteId }),
-          message: asked,
+          message: record.mode === 'autoresearch' && isHome(record.cwd, this.home) ? goalInHome(asked) : asked,
           ...pictures,
           ...(queue === undefined ? {} : { queue }),
         };
@@ -630,8 +707,11 @@ export class Hobkins {
   startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
-    const { harness, model, effort, tier } = record.compute?.binding ?? this.binding(record.engine);
-    const token = this.tokenOf(record.id);
+    const moving = record.handoff?.run === runId;
+    const binding = record.compute?.binding ?? (moving ? record.handoff.binding : this.binding(record.engine));
+    const { harness, model, effort, tier } = binding;
+    const inHome = !record.compute && isHome(record.cwd, this.home);
+    const token = this.tokenOf(record.sessionFile);
     this.tokens.set(token, { id: record.id, run: runId });
     const resume = record.engine.kind === 'claude' && record.engineSession ? record.engineSession : undefined;
     // What the user chose for Claude Code, for the host that runs it. None when they chose nothing.
@@ -647,23 +727,34 @@ export class Hobkins {
     const request = {
       id: runId, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
       harness, model, effort, ...(tier ? { tier } : {}), cwd: record.cwd, harnessId,
-      hobkin: { id: record.id, turn: n, asked, ...(from ? { from } : {}) },
-      ...(!from && n === 1 && record.compute?.subagentMachine ? { subagentCompute: { ...record.compute.subagentMachine, project: record.compute.project, revision: record.compute.revision, relativeCwd: record.compute.relativeCwd } } : {}),
+      hobkin: { id: record.id, turn: n, asked, ...(from ? { from } : {}),
+        ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}) },
+      ...(inHome && !from ? { homeBinding: homeBinding(record, binding) } : {}),
+      ...(!from && (n === 1 || moving) && record.compute?.subagentMachine ? { subagentCompute: { ...record.compute.subagentMachine, project: record.compute.project, revision: record.compute.revision, relativeCwd: record.compute.relativeCwd } } : {}),
     };
     const { work } = this.runner.startTracked(request, async signal => {
       const admitted = Date.now();
       // An end that came before this run was admitted had nothing to stop, so the turn stops itself.
-      if ((await this.runtime.state()).hobkins?.[record.id]?.run !== runId) {
+      const current = (await this.runtime.state()).hobkins?.[record.id];
+      if (current?.run !== runId) {
         return { status: 'interrupted', noModel: true, error: 'The hobkin ended before this turn began.' };
+      }
+      if (moving) {
+        if (current.cwd !== record.cwd || current.handoff?.intent !== record.handoff.intent
+          || fingerprint(current.engine) !== fingerprint(record.engine) || fingerprint(current.compute ?? null) !== fingerprint(record.compute ?? null)) throw Error('The approved continuation changed before it started.');
+        checkProjectCheckout(this.root, this.home, record.cwd, record.handoff.revision);
+        if (record.compute) checkChatGrant(this.root, current);
       }
       mkdirSync(join(this.root, 'hobkins'), { recursive: true, mode: 0o700 });
       const start = this.processStart(record, { harness, model, effort });
       // What changed in hobkin's memories since its index was written goes ahead of the words, once (057-shared-memory).
       // The user's slash command goes in as typed, so Pi runs it, and the news waits for the next turn.
-      const news = !from && asked.startsWith('/') ? null : this.keptMemories(record).news();
+      // A schedule's wake is its own block already (`scheduleWakeBlock`). Home goals are conversation, never Pi commands.
+      let words = from && from.kind !== 'schedule' ? messageBlock(from, asked) : asked;
+      if (record.mode === 'autoresearch' && inHome) words = goalInHome(words);
+      else if (record.mode === 'autoresearch' && moving) words = `/autoresearch ${asked}`;
+      const news = moving || (!from && words.startsWith('/')) ? null : this.keptMemories(record).news();
       news?.told();
-      // A schedule's wake is its own block already (`scheduleWakeBlock`).
-      const words = from && from.kind !== 'schedule' ? messageBlock(from, asked) : asked;
       return this.runner.runHarness({
         ...start,
         id: harnessId,
@@ -762,7 +853,7 @@ export class Hobkins {
     if (ended.pending) throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
     if (ended.run) await this.runner.kill(ended.run, { source: 'user', reason: 'The user ended this hobkin.' });
     await this.ending.get(id);
-    this.hobkinTokens.delete(id);
+    this.hobkinTokens.delete(sessionFile);
     this.memoryPrompts.delete(id);
     await closeKept(sessionFile);
     try {

@@ -2,6 +2,7 @@ import { ArrowDown } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
+import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, hobkinAgentId, hobkinOfAgent, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
@@ -71,6 +72,7 @@ import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/c
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
+import { ProjectHandoff } from './ProjectHandoff.tsx'
 import { renderTaskFilesReply, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
@@ -746,6 +748,9 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
   const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, finished) : null, [turn, finished])
   const canSend = (state: ReturnType<typeof hostStore.getState>) => state.link === 'open' && state.snapshot.hobkins?.some(h => h.id === id && h.state === 'waiting' && h.turns === turn.n) === true
   const current = useHost(canSend)
+  const allowChildren = useHost(state => state.snapshot.hobkins?.some(h => h.id === id && !h.machine && !h.mode && h.engine.kind !== 'claude') === true)
+  const suggestion = useMemo(() => turn.status === 'completed' && turn.from?.kind === 'user' && turn.reply ? projectSuggestion(turn.reply) : null, [turn])
+  const reply = suggestion && turn.reply ? turn.reply.slice(0, turn.reply.lastIndexOf('```hobkin-project')).trimEnd() : summary?.text ?? turn.reply
   const request = async (action: 'pr' | 'push') => {
     if (!canSend(hostStore.getState())) throw new Error('This task is no longer the latest reply.')
     const verb = action === 'pr' ? 'Open a Pull Request' : 'Commit and push'
@@ -756,11 +761,12 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
   return (
     <li data-step="says" tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP, arrival)}>
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
-        {turn.reply ? (
+        {reply ? (
           <div className={TRANSCRIPT_PROSE}>
-            <MessageText text={summary?.text ?? turn.reply} role="assistant" />
+            <MessageText text={reply} role="assistant" />
           </div>
         ) : null}
+        {suggestion && current && <ProjectHandoff id={id} fromRun={turn.run} allowChildren={allowChildren} />}
         {summary?.files.length ? <TaskFiles summary={summary} current={current} request={request} /> : null}
         {why ? <p className={cn('text-[13px] leading-snug', wentWrong ? 'text-bad-fg' : 'text-muted-foreground', turn.reply && 'mt-1.5')}>{why}</p> : null}
       </Stamped>

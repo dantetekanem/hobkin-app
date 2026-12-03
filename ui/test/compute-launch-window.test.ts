@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createElement, useReducer, type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes } from 'react'
+import { createElement, useReducer, type ButtonHTMLAttributes } from 'react'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WorkProject } from '#shared/protocol/work.ts'
 import { SAMPLE_LUDICROUS } from '../src/features/work/ludicrous-sample.ts'
@@ -12,9 +12,11 @@ const machine = { ...target, eligible: true, revoked: false, free: 1, slots: 1, 
 const cwd = '/project', home = '/test-home'
 const state = { home, epoch: 1, link: 'open', snapshot: { work: { projects: [{ name: 'Project', slug: 'project', path: cwd }] } } }
 const launches: unknown[][] = []
+const openedChats: string[] = []
 const inventory: (string | undefined)[] = []
-let workerFolder: InputHTMLAttributes<HTMLInputElement> | undefined
-const last = { cwd, engine: { kind: 'tier', tier: 'mid' } }
+const last: { cwd: string; engine: import('../src/features/hobkins/rules.ts').EngineChoice } = { cwd, engine: { kind: 'tier', tier: 'mid' } }
+const claudeCode = { status: { installed: true }, settings: { tiers: { max: { model: 'opus', effort: 'max' } } } }
+const models = [{ id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['medium'] }]
 const command = async (...args: unknown[]) => {
   if (args[0] === 'work.ludicrous.folder') return { clean: true, reason: null }
   launches.push(args)
@@ -28,17 +30,13 @@ readViews({
   'motion/react': { motion: stillMotion, AnimatePresence: passing },
   'components/ui/select.tsx': { Select: passing, SelectContent: passing, SelectItem: passing, SelectTrigger: (props: ButtonHTMLAttributes<HTMLButtonElement>) => createElement('button', props), SelectValue: passing },
   'components/ui/button.tsx': { Button: button },
-  'components/ui/input.tsx': { Input: (props: InputHTMLAttributes<HTMLInputElement>) => {
-    workerFolder = props
-    return createElement('input', props)
-  } },
-  'app/view-store.ts': { useView: selectStore({ openAgentCanvas() {} }) },
+  'app/view-store.ts': { useView: selectStore({ openAgentCanvas(id: string) { openedChats.push(id) } }) },
   'app/still.ts': { useStill: () => true, holdStill: (value: unknown) => value },
   'features/hobkins/intro.ts': { introSeen: () => true, markIntroSeen() {} },
   'features/hobkins/store.ts': { useNewHobkin: selectStore({ open: true, last, closeSheet() {}, remember() {} }) },
-  'features/settings/claude-code-store.ts': { readClaudeCode: async () => null, useClaudeCode: selectStore({ state: null }) },
+  'features/settings/claude-code-store.ts': { readClaudeCode: async () => null, useClaudeCode: selectStore({ state: claudeCode }) },
   'features/tiers/store.ts': { useTiers: selectStore(tiers) },
-  'features/tiers/models.ts': { useModelChoices: () => [] },
+  'features/tiers/models.ts': { useModelChoices: () => models },
   'lib/host/client.ts': { readTiers: async () => tiers, runCommand: command },
   'lib/host/hooks.ts': { useHost: selectStore(state), useLudicrous: () => null },
   'app/stops.ts': { useStops() {} },
@@ -67,10 +65,10 @@ function checkbox(node: Node, name: string): Node {
   return input
 }
 
-test('the ⌘N checkbox reveals workers without launching and Start uses the chosen pairing', async () => {
+test('normal launch starts in Home and a sole eligible destination is selected only after opting in', async () => {
   launches.length = 0
   inventory.length = 0
-  last.cwd = '~'
+  openedChats.length = 0
   const storage = new Map<string, string>()
   const saved = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) } }
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: saved })
@@ -78,113 +76,65 @@ test('the ⌘N checkbox reveals workers without launching and Start uses the cho
   const view = await mountView(() => createElement(NewHobkin))
   try {
     expect(inventory).toEqual([])
-    expect(rows(view.container, 'SELECT')).toHaveLength(0)
-    expect(checkbox(view.container, 'Use external compute').checked).toBe(false)
+    expect(rows(view.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')).toBeUndefined()
     await view.change(() => checkbox(view.container, 'Use external compute').click())
-    expect(checkbox(view.container, 'Use external compute').checked).toBe(true)
-    expect(rows(view.container, 'BUTTON').find(row => row.textContent === 'Choose a worker')?.attributes.disabled).toBeDefined()
-    const picker = rows(view.container, 'SELECT')[0]!
-    const option = picker.options.find(row => row.textContent.includes('studio'))!
-    expect(option.attributes.disabled).toBeUndefined()
-    await view.change(() => picker.choose(option.attributes.value!))
-    expect(rows(view.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')?.attributes.disabled).not.toBeUndefined()
-    expect(rows(view.container, 'SELECT')).toHaveLength(2)
-    expect(workerFolder?.['aria-label']).toBe('Worker folder name')
-    await view.change(() => workerFolder!.onChange!({ target: { value: 'custom_WORK' } } as ChangeEvent<HTMLInputElement>))
-    const testing = checkbox(view.container, 'Allow builds and tests')
-    expect(testing.checked).toBe(false)
-    await view.change(() => testing.click())
-    await view.change(() => workerFolder!.onChange!({ target: { value: 'sample-app' } } as ChangeEvent<HTMLInputElement>))
-    expect(testing.checked).toBe(false) // A different workspace needs its own test permission.
-    await view.change(() => testing.click())
-    const start = rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')!
-    expect(start.attributes.disabled).toBeUndefined()
+    expect(rows(view.container, 'SELECT')).toHaveLength(1)
+    expect(rows(view.container, 'SELECT')[0]!.options.some(row => row.textContent.includes('This Mac'))).toBe(false)
     expect(launches).toEqual([])
-    await view.change(() => start.click())
-    const workspace = { name: 'sample-app', source: 'empty' as const, testing: false }
-    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace: { ...workspace, testing: true } }]])
+    expect(openedChats).toEqual([])
+    await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')!.click())
+    expect(openedChats).toEqual(['hobkin:a1b2c3d4'])
+    const workspace = { name: 'workspace', source: 'empty' as const, testing: false }
+    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace }]])
     expect(lastCompute({ home, project: null, form: 'chat' }, saved)).toEqual({ machine: target, subagents: null, workspace })
     const next = await mountView(() => createElement(NewHobkin))
     try {
-      expect(rows(next.container, 'BUTTON').some(row => row.textContent === 'Start on This Mac')).toBe(true)
       await next.change(() => checkbox(next.container, 'Use external compute').click())
-      expect(rows(next.container, 'BUTTON').some(row => row.textContent === 'Start on studio')).toBe(true)
-      const custom = rows(next.container, 'INPUT').find(row => row.attributes['aria-label'] === 'Worker folder name')!
-      expect(custom.value).toBe('sample-app')
-      expect(checkbox(next.container, 'Allow builds and tests').checked).toBe(false)
-      await next.change(() => rows(next.container, 'SELECT')[1]!.choose(cwd))
-      expect(inventory.at(-1)).toBe(cwd)
-      expect(launches).toHaveLength(1)
+      expect(rows(next.container, 'BUTTON').find(row => row.textContent === 'Start on studio')?.attributes.disabled).toBeUndefined()
+      machine.revoked = true
       await next.change(() => checkbox(next.container, 'Use external compute').click())
-      expect(checkbox(next.container, 'Use external compute').checked).toBe(false)
-      expect(rows(next.container, 'SELECT')).toHaveLength(0)
-      expect(rows(next.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')?.attributes.disabled).toBeUndefined()
+      await next.change(() => checkbox(next.container, 'Use external compute').click())
+      expect(rows(next.container, 'BUTTON').find(row => row.textContent === 'Start on studio')?.attributes.disabled).toBeDefined()
+      await next.change(() => checkbox(next.container, 'Use external compute').click())
       await next.change(() => rows(next.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac')!.click())
       expect(launches[1]).toEqual(['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' } }])
     } finally { await next.unmount() }
   } finally {
+    machine.revoked = false
     await view.unmount()
-    last.cwd = cwd
     Reflect.deleteProperty(globalThis, 'localStorage')
     Reflect.deleteProperty(globalThis, 'document')
   }
 })
 
-test('a file-only worker can start from Home but cannot authorize project commands', async () => {
-  launches.length = 0
-  last.cwd = '~'
-  const capabilities = machine.capabilities
-  machine.capabilities = capabilities.filter(role => role !== 'test-chat-v1')
+test('every selected mode opens normal Home chat and unsupported remote modes refuse launch', async () => {
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
-  const view = await mountView(() => createElement(NewHobkin))
+  const cases = [
+    [{ kind: 'tier', tier: 'fast' }, { cwd: '~', engine: { kind: 'tier', tier: 'fast' } }, true, 'Start'],
+    [{ kind: 'tier', tier: 'max' }, { cwd: '~', selectedTier: 'max', engine: { kind: 'claude', model: 'opus', effort: 'max' } }, false, 'Start Claude Code'],
+    [{ kind: 'claude', model: 'sonnet', effort: 'high' }, { cwd: '~', engine: { kind: 'claude', model: 'sonnet', effort: 'high' } }, false, 'Start Claude Code'],
+    [{ kind: 'pi', model: 'openai/gpt', effort: 'medium' }, { cwd: '~', selectedTier: null, engine: { kind: 'pi', model: 'openai/gpt', effort: 'medium' } }, true, 'Start'],
+    [{ kind: 'autoresearch', tier: 'high' }, { cwd: '~', mode: 'autoresearch', discussGoal: true, engine: { kind: 'tier', tier: 'high' } }, false, 'Start Autoresearch'],
+  ] as const
   try {
-    const { container, change } = view
-    await change(() => checkbox(container, 'Use external compute').click())
-    const picker = rows(container, 'SELECT')[0]!
-    await change(() => picker.choose(picker.options.find(row => row.textContent.includes('studio'))!.attributes.value!))
-    const testing = checkbox(container, 'Allow builds and tests')
-    expect(testing.attributes.disabled).toBeDefined()
-    await change(() => testing.click())
-    expect(testing.checked).toBe(false)
-    expect(launches).toEqual([])
-    await change(() => rows(container, 'BUTTON').find(row => row.textContent === 'Start on studio')!.click())
-    expect(launches[0]?.[1]).toMatchObject({ cwd: '~', machine: target, workspace: { source: 'empty', testing: false } })
+    for (const [choice, expected, remote, label] of cases) {
+      last.engine = choice
+      launches.length = 0
+      openedChats.length = 0
+      const view = await mountView(() => createElement(NewHobkin))
+      try {
+        await view.change(() => checkbox(view.container, 'Use external compute').click())
+        const external = rows(view.container, 'BUTTON').find(row => row.textContent === (remote ? label + ' on studio' : 'Choose a worker'))!
+        expect(external.attributes.disabled !== undefined).toBe(!remote)
+        expect(launches).toEqual([])
+        await view.change(() => checkbox(view.container, 'Use external compute').click())
+        await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === label + ' on This Mac')!.click())
+        expect(launches).toEqual([['hobkin.start', expected]])
+        expect(openedChats).toEqual(['hobkin:a1b2c3d4'])
+      } finally { await view.unmount() }
+    }
   } finally {
-    machine.capabilities = capabilities
-    last.cwd = cwd
-    await view.unmount()
-    Reflect.deleteProperty(globalThis, 'document')
-  }
-})
-
-test('a committed source and local project helper use different explicit routes', async () => {
-  launches.length = 0
-  last.cwd = cwd
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
-  const view = await mountView(() => createElement(NewHobkin))
-  try {
-    await view.change(() => checkbox(view.container, 'Use external compute').click())
-    const [, helper] = rows(view.container, 'SELECT')
-    const targetValue = helper!.options.find(row => row.textContent.includes('studio'))!.attributes.value!
-    await view.change(() => helper!.choose(targetValue))
-    await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac · authorize subagents on studio')!.click())
-    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, subagentMachine: target }]])
-  } finally { await view.unmount() }
-  const seeded = await mountView(() => createElement(NewHobkin))
-  try {
-    await seeded.change(() => checkbox(seeded.container, 'Use external compute').click())
-    const picker = rows(seeded.container, 'SELECT')[0]!
-    await seeded.change(() => picker.choose(picker.options.find(row => row.textContent.includes('studio'))!.attributes.value!))
-    const testing = checkbox(seeded.container, 'Allow builds and tests')
-    await seeded.change(() => testing.click())
-    expect(testing.checked).toBe(true)
-    await seeded.change(() => rows(seeded.container, 'SELECT')[1]!.choose(cwd))
-    expect(testing.checked).toBe(false) // Permission for an empty folder does not cover running a different project.
-    expect(launches).toHaveLength(1)
-    await seeded.change(() => rows(seeded.container, 'BUTTON').find(row => row.textContent === 'Start on studio')!.click())
-    expect(launches[1]).toEqual(['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace: { name: 'workspace', source: 'project', testing: false } }])
-  } finally {
-    await seeded.unmount()
+    last.engine = { kind: 'tier', tier: 'mid' }
     Reflect.deleteProperty(globalThis, 'document')
   }
 })

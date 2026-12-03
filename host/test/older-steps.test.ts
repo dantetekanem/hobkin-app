@@ -82,12 +82,12 @@ async function durableTurns(t: Parameters<typeof temporaryDirectory>[0], change:
   const file = join(data, 'hobkins', `${HOBKIN}.jsonl`)
   const pi = (await loadPiCodingAgent()) as unknown as { SessionManager: { open(file: string, cwd: string, folder: string): Session } }
   const session = pi.SessionManager.open(file, data, join(data, 'hobkins'))
-  const turn = async (n: number, calls: string[]) => {
+  const turn = async (n: number, calls: string[], saved = session) => {
     const feed = new JobActivity({ most: MOST_STEPS, mostOutput: MOST_OUTPUT })
     const say = (message: Record<string, unknown>) => {
       feed.accept({ type: 'message_start', message })
       feed.accept({ type: 'message_end', message })
-      session.appendMessage(message)
+      saved.appendMessage(message)
     }
     const startedAt = Date.now()
     say({ role: 'user', content: `message ${n}`, timestamp: Date.now() })
@@ -108,7 +108,9 @@ async function durableTurns(t: Parameters<typeof temporaryDirectory>[0], change:
   const first = await turn(1, ['a', 'b'])
   const second = await turn(2, ['c', 'd', 'e'])
   const { finishedAt: _, ...working } = second.run
-  const runs = change({ [turnJob(1)]: first.run, [turnJob(2)]: working })
+  const project = pi.SessionManager.open(join(data, 'hobkins', `${HOBKIN}-3.jsonl`), data, join(data, 'hobkins'))
+  const third = await turn(3, ['project-edit'], project)
+  const runs = change({ [turnJob(1)]: first.run, [turnJob(2)]: working, [turnJob(3)]: { ...third.run, hobkin: { ...third.run.hobkin, projectSessionTurn: 3 } } })
   const seat: OlderStepsSeat = { data: () => data, state: async () => ({ runs }) }
   return { data, file, first: first.feed, second: second.feed, handlers: olderStepsHandlers(seat) }
 }
@@ -133,6 +135,7 @@ test("a durable hobkin's turn reads its own steps from the hobkin's conversation
   const two = await read({ job: turnJob(2), before: oldest.id, ...(oldest.at ? { at: oldest.at } : {}) })
   assert.deepEqual([two.found, two.steps.map(({ id }) => id)], [true, second.slice(0, 2).map(({ id }) => id)])
   assert.deepEqual(await runCommand(handlers, 'activity.output', { job: turnJob(1), id: 'tool:b' }), { ok: true, value: { id: 'tool:b', output: 'ok b', length: 4 } })
+  assert.deepEqual(await runCommand(handlers, 'activity.output', { job: turnJob(3), id: 'tool:project-edit' }), { ok: true, value: { id: 'tool:project-edit', output: 'ok project-edit', length: 15 } })
 })
 
 test("a durable turn on Claude Code, one with no hobkin id or no start, and a conversation that is not a file in the hobkins folder are refused", async (t) => {

@@ -185,47 +185,26 @@ export function folderOffers(projects: readonly unknown[] | undefined): FolderOf
   return offers
 }
 
-/** The folder the form starts on: the last one chosen while it is still offered, or home. */
-export function chosenFolder(offers: readonly FolderOffer[], last: string | null | undefined): string {
-  return offers.find(({ cwd }) => cwd === last)?.cwd ?? HOME_FOLDER
-}
-
 export interface StartForm {
   /** The selected radio row, distinct from the engine it launches. */
   choice?: EngineChoice
-  cwd: string
   engine: HobkinEngine | null
   /** The prompt the sheet carries from the full prompt editor, if any. */
   text?: string
-  /** What Autoresearch is to optimize: the carried prompt, or what the user wrote in the sheet. */
-  goal?: string
-}
-
-const AUTORESEARCH = '/autoresearch'
-
-/** The first message of an Autoresearch hobkin: the goal after `/autoresearch`, or the command as the user wrote it. */
-export function autoresearchCommand(goal: string): string {
-  const words = goal.trim()
-  return words === AUTORESEARCH || words.startsWith(`${AUTORESEARCH} `) ? words : `${AUTORESEARCH} ${words}`
 }
 
 /**
- * What `hobkin.start` sends for the form, or null until it has a folder and something to run on. It takes no name, and
+ * What the new-chat sheet sends, or null until there is an engine. It takes no folder or name, and
  * no first message unless the sheet carries a prompt: then that prompt is its first message. Without one the hobkin waits
  * for its first message on its page, and that message names it.
  */
-export function startArgs({ cwd, engine, choice, text, goal }: StartForm): CommandArgs<'hobkin.start'> | null {
-  const folder = cwd.trim()
-  if (!folder || !engine) return null
-  // Autoresearch starts on its goal, as `/autoresearch <goal>` starts the loop in Pi, and the runtime names it from the goal.
-  if (choice?.kind === 'autoresearch') {
-    const aim = (goal ?? text)?.trim()
-    return aim ? { cwd: folder, engine, mode: 'autoresearch', text: autoresearchCommand(aim) } : null
-  }
+export function startArgs({ engine, choice, text }: StartForm): CommandArgs<'hobkin.start'> | null {
+  if (!engine) return null
   const words = text?.trim()
+  if (choice?.kind === 'autoresearch') return { cwd: HOME_FOLDER, engine, mode: 'autoresearch', discussGoal: true, ...(words ? { text: words } : {}) }
   const selection = choice?.kind === 'tier' && engine.kind === 'claude' ? { selectedTier: choice.tier }
     : choice?.kind === 'pi' ? { selectedTier: null } : {}
-  return { cwd: folder, engine, ...selection, ...(words ? { text: words } : {}) }
+  return { cwd: HOME_FOLDER, engine, ...selection, ...(words ? { text: words } : {}) }
 }
 
 /** What a durable hobkin runs on, in a few words. */

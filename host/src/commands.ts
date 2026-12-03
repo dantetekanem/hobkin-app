@@ -33,6 +33,11 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   const given = args ?? {}
   const check = checkArguments(name, given)
   if (!check.ok) return failed(check.code, check.message)
+  // The approval and its private task never enter integration hooks. Only the native window dispatches these.
+  if (name === 'hobkin.projectOffer' || name === 'hobkin.projectContinue') {
+    if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window may request a project handoff.')
+    return perform(handlers, name, given, log)
+  }
   if (!hooks) return perform(handlers, name, given, log)
 
   // Integrations can persist the whole call as workflow input. They may veto a destination, but the code is only for the worker.

@@ -33,6 +33,7 @@ function fixture(t: Parameters<typeof temporaryDirectory>[0], seat: Partial<Hobk
   const calls: [string, ...unknown[]][] = []
   const runtime = hobkins === undefined
     ? {
+        continueInProject: async () => { throw Error('Not expected while opening the chat.') },
         start: async (args: unknown) => {
           calls.push(['start', args])
           return { id: 'a1b2c3d4', run: 'hobkin:a1b2c3d4:1' }
@@ -208,20 +209,24 @@ test('the folder is expanded against the home, and must be an absolute folder th
   assert.equal(calls.length, 2, 'a refused folder starts nothing')
 })
 
-test('an Autoresearch hobkin starts with its mode where Pi loads pi-autoresearch, and is refused with the reason where it does not', async (t) => {
+test('a Home Autoresearch conversation keeps its mode without checking the extension until a project is selected', async (t) => {
   const asked: string[] = []
   const missing = 'pi-autoresearch is not installed, so Autoresearch cannot run. Settings › Check this Mac installs it.'
   const { handlers, calls, home } = fixture(t, { autoresearchMissing: async (cwd) => (asked.push(cwd), cwd.endsWith('work') ? missing : null) })
   const autoresearch = (cwd: string) => ({ ...start(cwd), text: '/autoresearch optimize the sort', mode: 'autoresearch' })
 
-  await handlers['hobkin.start']!(autoresearch('~') as never)
-  assert.deepEqual(calls, [['start', { cwd: home, engine: { kind: 'tier', tier: 'fast' }, text: '/autoresearch optimize the sort', mode: 'autoresearch' }]])
+  await handlers['hobkin.start']!({ ...autoresearch('~'), text: 'Where should I optimize the sort?' } as never)
+  assert.deepEqual(calls, [['start', { cwd: home, engine: { kind: 'tier', tier: 'fast' }, text: 'Where should I optimize the sort?', mode: 'autoresearch' }]])
   await assert.rejects(Promise.resolve(handlers['hobkin.start']!(autoresearch('~/work') as never)), (error: Error) => error instanceof Unavailable && error.message === missing)
   assert.equal(calls.length, 1, 'a refused folder starts nothing')
 
+  const old = fixture(t, {}, { start: async () => { throw Error('must not start an experiment in Home') } })
+  const legacy = await runCommand(old.handlers, 'hobkin.start', { ...autoresearch('~'), discussGoal: true })
+  assert.ok(!legacy.ok && legacy.error.code === 'unavailable', JSON.stringify(legacy))
+
   // Only Autoresearch asks.
   await handlers['hobkin.start']!(start('~/work') as never)
-  assert.deepEqual(asked, [home, join(home, 'work')])
+  assert.deepEqual(asked, [join(home, 'work')])
   assert.equal('mode' in (calls[1]![1] as object), false)
 })
 

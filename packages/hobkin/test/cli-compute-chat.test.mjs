@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { initialize } from '../src/cli/config.mjs';
 import { HobkinRuntime } from '../src/cli/runtime.mjs';
 import { Hobkins } from '../src/cli/hobkins.mjs';
+import { currentChildGrant } from '../src/cli/owned-agent-external.mjs';
 import { poolFolder, readJob, readJobs, writeJob, writePrivate } from '../src/cli/pool/jobs.mjs';
 import { submitJob, tickPool } from '../src/cli/pool/coordinator.mjs';
 import { tokenHash } from '../src/cli/pool/protocol.mjs';
@@ -24,6 +25,7 @@ async function fixture(t, { checkout = true } = {}) {
   writeFileSync(join(cwd, 'readme'), 'committed');
   const git = (...args) => execFileSync('git', args, { cwd: project });
   if (checkout) {
+    mkdirSync(metadataHome);
     git('init', '-q'); git('add', 'src'); git('-c', 'user.name=fixture', '-c', 'user.email=test@invalid', 'commit', '-qm', 'fixture');
   }
   const config = initialize(root, { cwd });
@@ -41,12 +43,12 @@ async function fixture(t, { checkout = true } = {}) {
   const open = async () => {
     await runtime?.close();
     runtime = await HobkinRuntime.open(root, config, {});
-    const h = new Hobkins({ root, runtime, config: () => config, runner, warms: true, ...(!checkout && { home: metadataHome }) });
+    const h = new Hobkins({ root, runtime, config: () => config, runner, warms: true, home: metadataHome });
     await h.open();
     return h;
   };
   t.after(() => runtime?.close());
-  return { root, project, target, metadataHome, localCalls, args:{cwd, engine, machine:target}, advertise, pair, open, h: await open() };
+  return { root, project, target, metadataHome, localCalls, args:{cwd, engine, machine:target}, revision:checkout && git('rev-parse', 'HEAD').toString().trim(), advertise, pair, open, h: await open() };
 }
 
 function finish(root, job, text) {
@@ -285,6 +287,203 @@ test('Stop before the first tick cancels locally without submitting; an unknown 
   await reopened.tick();
   assert.match((await reopened.read(started.id)).turns[0].error,/unknown/i);
   assert.equal(readJobs(f.root).length,0);
+});
+
+const task = 'Check the project parser';
+const proposal = `That needs the repo.\n\n\`\`\`hobkin-project\n${JSON.stringify({ project: 'repo', task })}\n\`\`\``;
+const move = (f, fromRun) => ({ fromRun, cwd: f.project, revision: f.revision, task });
+
+async function remoteProposal(f) {
+  f.advertise('workspace-chat-v1', 'test-chat-v1', 'owned-subagent-v1');
+  const { id, run } = await f.h.startWorkspaceOnCompute({ ...f.args, cwd: f.metadataHome,
+    workspace: { name: 'initial', source: 'empty', testing: false }, text: 'Private first conversation' });
+  await f.h.tick();
+  const [job] = readJobs(f.root);
+  finish(f.root, job, proposal);
+  await f.h.tick();
+  return { id, job, args: { ...move(f, run), expectedWorker: f.target, testing: true } };
+}
+
+test('confirming in the same worker chat starts exactly one fresh pinned project thread and resumes that thread after restart', async t => {
+  const f = await fixture(t);
+  const { id, job, args } = await remoteProposal(f);
+  const first = await Promise.all([f.h.continueInProject(id, args), f.h.continueInProject(id, args)]);
+  assert.deepEqual(first, [{ id, run: `hobkin:${id}:2` }, { id, run: `hobkin:${id}:2` }]);
+  await assert.rejects(f.h.continueInProject(id, { ...args, task: 'Different task' }));
+  const h = await f.open();
+  assert.deepEqual(await h.continueInProject(id, args), first[0]);
+  await h.tick();
+  const seeded = readJobs(f.root).find(j => j.id !== job.id);
+  assert.ok(seeded, (await h.read(id)).turns.at(-1).error ?? 'No project job was submitted.');
+  assert.deepEqual([seeded.caller.run, seeded.profile.turn, seeded.profile.source, seeded.profile.kind], [first[0].run, 1, 'project', 'test-chat-v1']);
+  assert.notEqual(seeded.profile.thread, job.profile.thread);
+  assert.deepEqual([seeded.cwd, seeded.revision, seeded.pin, seeded.pairingId, seeded.endpointId], [f.project, f.revision, job.pin, job.pairingId, job.endpointId]);
+  assert.equal(readFileSync(seeded.briefFile, 'utf8'), task);
+  const worker = chatWorker(f, 'test-chat-v1');
+  assert.deepEqual((await worker.tick()).sent, [seeded.id]);
+  const reopened = await f.open();
+  assert.deepEqual((await worker.tick()).ended, [seeded.id]);
+  await reopened.tick();
+  await reopened.sayOnCompute(id, { text: 'Next project question' }, f.target);
+  await reopened.tick(); await worker.tick(); await worker.tick(); await reopened.tick();
+  assert.deepEqual(worker.calls.map(c => [c.profile.thread, c.profile.turn, c.source, c.brief]), [
+    [seeded.profile.thread, 1, true, task], [seeded.profile.thread, 2, false, 'Next project question'],
+  ]);
+  const { hobkin, turns } = await reopened.read(id);
+  assert.deepEqual([hobkin.id, hobkin.cwd, hobkin.machine, hobkin.engine], [id, f.project, f.target, f.args.engine]);
+  assert.deepEqual(turns.map(turn => turn.reply), [proposal, task, `${task} then Next project question`]);
+  assert.equal(readFileSync(job.briefFile, 'utf8'), 'Private first conversation');
+  assert.deepEqual(f.localCalls, []);
+});
+
+test('a project move refuses stale turns, source, pairing, extra capabilities and lost window grants without another dispatch', async t => {
+  const f = await fixture(t);
+  const { id, args } = await remoteProposal(f);
+  for (const change of [{ fromRun: `hobkin:${id}:8` }, { cwd: f.args.cwd }, { cwd: f.root }, { revision: 'a'.repeat(40) },
+    { expectedWorker: undefined }, { expectedWorker: { ...f.target, workerId: randomUUID() } }, { subagentMachine: f.target }, { task: '/run something' }]) {
+    await assert.rejects(f.h.continueInProject(id, { ...args, ...change }));
+  }
+  for (const change of [{ token: 'cd'.repeat(32) }, { link: { kind: 'local', home: join(f.project, 'other') } }, { projects: [] }, { revokedAt: Date.now() }]) {
+    f.pair(change);
+    await assert.rejects(f.h.continueInProject(id, args));
+  }
+  f.pair();
+  f.advertise('workspace-chat-v1');
+  await assert.rejects(f.h.continueInProject(id, args));
+  f.advertise('workspace-chat-v1', 'test-chat-v1');
+  await f.h.runtime.change(state => { delete state.runs[args.fromRun].workspaceGrant; });
+  await assert.rejects(f.h.continueInProject(id, args));
+  assert.equal((await f.h.read(id)).hobkin.turns, 1);
+  assert.equal(readJobs(f.root).length, 1);
+  assert.deepEqual(f.localCalls, []);
+});
+
+for (const interrupt of ['stop', 'new HEAD', 'lost approval']) {
+  test(`a confirmed move rechecks ${interrupt} after the worker probe and transfers nothing`, async t => {
+    const f = await fixture(t), { id, args } = await remoteProposal(f);
+    const { run } = await f.h.continueInProject(id, args);
+    await f.h.tick();
+    const worker = chatWorker(f, 'test-chat-v1', () => {
+      if (interrupt === 'stop') return f.h.stopOnCompute(id, run);
+      if (interrupt === 'lost approval') return f.h.runtime.change(state => { delete state.hobkins[id].handoff; });
+      execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@invalid', 'commit', '--allow-empty', '-qm', 'new HEAD'], { cwd: f.project });
+    });
+    assert.deepEqual((await worker.tick()).sent, []);
+    await f.h.tick();
+    assert.equal((await f.h.read(id)).turns.at(-1).status, interrupt === 'stop' ? 'interrupted' : 'failed');
+    assert.deepEqual(worker.calls, []);
+    assert.deepEqual(f.localCalls, []);
+  });
+}
+
+function localTurns(h, reply) {
+  const calls = [];
+  h.warms = false;
+  h.runner.inboxes = new Map();
+  h.runner.startTracked = (request, effect) => ({ work: h.runtime.dispatch(request, effect) });
+  h.runner.runHarness = async request => {
+    calls.push(request);
+    return { status: 'completed', text: await reply(request), sessionId: request.resume ?? randomUUID() };
+  };
+  return calls;
+}
+
+for (const engine of [{ kind: 'claude', model: 'opus', effort: 'high' }, { kind: 'tier', tier: 'mid' }]) {
+  test(`a ${engine.kind} project move resets the engine context, keeps all turns, and rejects stale and duplicate approvals`, async t => {
+    const f = await fixture(t);
+    const h = f.h, calls = localTurns(h, () => proposal);
+    const { id } = await h.start({ cwd: f.metadataHome, engine, text: 'First home context' });
+    await h.idle();
+    const { run } = await h.say(id, { text: 'Another home question' });
+    await h.idle();
+    await assert.rejects(h.continueInProject(id, move(f, `hobkin:${id}:1`)));
+    const args = move(f, run);
+    await Promise.all([h.continueInProject(id, args), h.continueInProject(id, args)]);
+    await h.idle();
+    const { turns, hobkin } = await h.read(id);
+    assert.deepEqual(turns.map(turn => turn.asked), ['First home context', 'Another home question', task]);
+    assert.deepEqual([hobkin.id, hobkin.engine, hobkin.cwd, hobkin.projectSessionTurn], [id, engine, f.project, 3]);
+    const [first, second, moved] = calls;
+    assert.equal(calls.length, 3);
+    assert.equal(first.sessionFile, second.sessionFile);
+    assert.notEqual(moved.sessionFile, second.sessionFile);
+    assert.deepEqual([moved.cwd, moved.prompt, moved.resume, moved.harness, moved.claude, moved.model, moved.effort],
+      [f.project, task, undefined, first.harness, first.claude, first.model, first.effort]);
+    assert.deepEqual(await h.continueInProject(id, args), { id, run: `hobkin:${id}:3` });
+    await assert.rejects(h.continueInProject(id, { ...args, task: 'Different task' }));
+    await h.say(id, { text: 'Stay here' }); await h.idle();
+    assert.equal(calls[3].sessionFile, join(f.root, 'hobkins', `${id}-3.jsonl`));
+    assert.equal(calls[3].sessionFile, moved.sessionFile);
+    assert.equal(calls[3].cwd, f.project);
+    const state = await h.runtime.state();
+    assert.deepEqual([1, 2, 3, 4].map(n => state.runs[`hobkin:${id}:${n}`].hobkin.projectSessionTurn), [undefined, undefined, 3, 3]);
+    assert.equal(second.env.HOBKIN_TURN, first.env.HOBKIN_TURN);
+    assert.notEqual(moved.env.HOBKIN_TURN, first.env.HOBKIN_TURN);
+    assert.equal(calls[3].env.HOBKIN_TURN, moved.env.HOBKIN_TURN);
+    if (engine.kind === 'claude') assert.notEqual(calls[3].resume, second.resume);
+    await h.end(id);
+    await assert.rejects(h.continueInProject(id, args), /ended/i);
+  });
+}
+
+test('a folderless Autoresearch chat discusses goals in Home and starts its loop only in the approved checkout', async t => {
+  const f = await fixture(t), h = f.h;
+  const calls = localTurns(h, () => proposal);
+  const alias = join(f.root, 'home-alias');
+  symlinkSync(f.metadataHome, alias, 'dir');
+  const { id } = await h.start({ cwd: alias, engine: f.args.engine, mode: 'autoresearch' });
+  await h.say(id, { text: 'Optimize this parser' }); await h.idle();
+  const { run } = await h.say(id, { text: '/autoresearch optimize the parser' }); await h.idle();
+  for (const call of calls) {
+    assert.equal(realpathSync(call.cwd), f.metadataHome);
+    assert.doesNotMatch(call.prompt.trimStart(), /^\//);
+    assert.match(call.prompt, /project/i);
+  }
+  await h.continueInProject(id, move(f, run)); await h.idle();
+  assert.deepEqual([calls[2].cwd, calls[2].prompt, (await h.read(id)).hobkin.mode], [f.project, `/autoresearch ${task}`, 'autoresearch']);
+});
+
+test('a Home message racing with project approval is not admitted to the project session', async t => {
+  const f = await fixture(t), h = f.h;
+  const calls = localTurns(h, () => proposal);
+  const { id, run } = await h.start({ cwd: f.metadataHome, engine: f.args.engine, text: 'First question' }); await h.idle();
+  const state = h.runtime.state.bind(h.runtime), old = await state(), release = Promise.withResolvers();
+  h.runtime.state = () => { h.runtime.state = state; return release.promise; };
+  const pending = h.say(id, { text: 'This was meant for Home' });
+  await h.continueInProject(id, move(f, run)); await h.idle();
+  release.resolve(old);
+  await assert.rejects(pending, /changed|project/i);
+  assert.deepEqual(calls.map(c => c.prompt), ['First question', task]);
+});
+
+test('neither changing the proposing engine nor an agent-origin turn can authorize a project continuation', async t => {
+  const f = await fixture(t), h = f.h;
+  const calls = localTurns(h, () => proposal);
+  const { id, run } = await h.start({ cwd: f.metadataHome, engine: f.args.engine, text: 'Propose a project' }); await h.idle();
+  await h.changeEngine(id, { effort: 'high' });
+  await assert.rejects(h.continueInProject(id, move(f, run)), /engine/i);
+  const told = await h.tell(id, { text: 'Suggest a project' }); await h.idle();
+  await assert.rejects(h.continueInProject(id, move(f, told.run)), /user turn/i);
+  assert.deepEqual(calls.map(c => c.cwd), [f.metadataHome, f.metadataHome]);
+});
+
+test('only the approved project turn can use its optional child grant; worker capability failures never start a local continuation', async t => {
+  const f = await fixture(t), h = f.h, started = Promise.withResolvers(), release = Promise.withResolvers();
+  const calls = localTurns(h, request => { if (request.cwd !== f.project) return proposal; started.resolve(request); return release.promise; });
+  const { id, run } = await h.start({ cwd: f.metadataHome, engine: f.args.engine, text: 'This needs the repo' }); await h.idle();
+  const args = { ...move(f, run), subagentMachine: f.target };
+  f.pair({ projects: [] });
+  await assert.rejects(h.continueInProject(id, args));
+  assert.equal(calls.length, 1);
+  f.pair();
+  const accepted = await h.continueInProject(id, args);
+  const request = await started.promise;
+  const doc = await h.runtime.state(), grant = doc.runs[accepted.run].subagentCompute;
+  assert.equal(currentChildGrant(doc, accepted.run, request.id, request.cwd, grant), true);
+  release.resolve('Done'); await h.idle();
+  assert.equal((await h.read(id)).hobkin.subagentMachine, undefined);
+  const next = await h.say(id, { text: 'No child this time' }); await h.idle();
+  assert.equal((await h.runtime.state()).runs[next.run].subagentCompute, undefined);
 });
 
 test('ending an active chat requests cancellation without pretending it stopped', async t => {

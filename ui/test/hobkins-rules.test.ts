@@ -9,7 +9,6 @@ import {
   CLAUDE_EFFORT_CHOICES,
   CLAUDE_MODEL_CHOICES,
   HOME_FOLDER,
-  chosenFolder,
   claudeStart,
   engineLabel,
   engineOf,
@@ -50,16 +49,16 @@ test('the selected tier follows a saved override changed while the form is open'
   assert.deepEqual([max.model, max.effort, max.claude], ['Claude Code · opus', 'max', opus])
   assert.deepEqual(engineOf(choice, models, before), choice)
   assert.deepEqual(after.slice(0, 3), before.slice(0, 3))
-  const args = startArgs({ cwd: '~', choice, engine: engineOf(choice, models, after) })
+  const args = startArgs({ choice, engine: engineOf(choice, models, after) })
   assert.deepEqual(checkArguments('hobkin.start', args), { ok: true })
   assert.deepEqual(args, { cwd: '~', selectedTier: 'max', engine: { kind: 'claude', ...opus } })
   const custom = { kind: 'pi', model: models[0]!.id, effort: 'medium' } as const
-  const explicit = startArgs({ cwd: '~', choice: custom, engine: engineOf(custom, models, after) })
+  const explicit = startArgs({ choice: custom, engine: engineOf(custom, models, after) })
   assert.deepEqual(explicit, { cwd: '~', selectedTier: null, engine: custom })
   assert.deepEqual(checkArguments('hobkin.start', explicit), { ok: true })
 })
 
-test('the form offers what can run and starts with a folder alone', () => {
+test('the form starts the selected engine without asking for a folder', () => {
   // The four tiers, each with what it runs on now; Custom with Pi's models; Claude Code only while it is installed.
   const offers = engineOffers({ tiers, models, claudeInstalled: false })
   assert.deepEqual(
@@ -100,15 +99,11 @@ test('the form offers what can run and starts with a folder alone', () => {
     ['/Users/someone/code/api', 'Billing API'],
   ])
   assert.deepEqual(folderOffers(undefined).map(({ cwd }) => cwd), [HOME_FOLDER], 'home is there without projects')
-  assert.equal(chosenFolder(folders, '/Users/someone/code/api'), '/Users/someone/code/api', 'the last folder chosen, while it is offered')
-  assert.equal(chosenFolder(folders, '/Users/someone/code/old'), HOME_FOLDER, 'or home')
 
-  // A folder and something to run on are all it needs: no first message and no name, so Command+N and Enter start one.
+  // Command+N and Enter open the selected agent before its first message.
   const engine = { kind: 'tier', tier: 'mid' } as const
-  assert.deepEqual(startArgs({ cwd: HOME_FOLDER, engine }), { cwd: HOME_FOLDER, engine })
-  assert.deepEqual(startArgs({ cwd: ' /Users/someone/code/site ', engine }), { cwd: '/Users/someone/code/site', engine })
-  assert.equal(startArgs({ cwd: ' ', engine }), null, 'not without a folder')
-  assert.equal(startArgs({ cwd: HOME_FOLDER, engine: null }), null, 'nor without something to run on')
+  assert.deepEqual(startArgs({ engine }), { cwd: HOME_FOLDER, engine })
+  assert.equal(startArgs({ engine: null }), null)
 
   // How the page names what it runs on.
   assert.equal(engineLabel({ kind: 'tier', tier: 'max' }), 'Max')
