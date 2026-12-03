@@ -871,8 +871,13 @@ test('steering dispositions, pending limits and run-end cleanup stay bounded', {
   response = Object.assign(Error('Rejected'), { commandRejected: true });
   await assert.rejects(send(0), error => error.notQueued === true);
   assert.equal(runner.pendingNotes.size, 0);
+  response = Object.assign(Error('That check has finished.'), { notQueued: true });
+  await assert.rejects(send(0), /has finished/);
+  response = { disposition: 'handled' };
+  assert.equal((await send(0)).status, 'handled', 'a refused note can be retried with its original id');
   response = Error('Connection lost');
   await assert.rejects(send(1), /Connection lost/);
+  await assert.rejects(send(1), /already submitted/, 'an uncertain delivery is not sent twice');
   response = undefined;
   assert.equal((await send(2)).status, 'unconfirmed');
   response = { disposition: 'queued' };

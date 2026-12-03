@@ -234,7 +234,7 @@ test("starts claude headless with the run's settings", async (t) => {
   assert.equal(options.cwd, run.request.cwd)
   assert.equal(options.detached, true, 'its own process group, so a signal reaches Claude and what it starts in that group')
   assert.deepEqual(options.stdio, ['pipe', 'pipe', 'pipe'])
-  assert.deepEqual(options.env, { PATH: '/usr/bin:/bin', HOME: '/Users/someone' }, 'a Claude Code that started the host does not make this one its child session')
+  assert.deepEqual(options.env, { PATH: '/usr/bin:/bin', HOME: '/Users/someone', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }, 'ask for session state without inheriting a parent Claude session')
   assert.deepEqual(withoutUuid(run.fake.written[0]!), userLine('Fix the flaky cache test.'))
   run.fake.print(init(), result('Done.'))
   run.fake.exit(0)
@@ -352,6 +352,23 @@ test('a message sent any other way does not stop the turn, and the first result 
   await until(() => run.fake.inputClosed, 'the input to close')
   run.fake.exit(0)
   assert.equal((await run.finished).status, 'completed')
+})
+
+test('a result while Claude is still working leaves the conversation open for steering', async (t) => {
+  const run = launch(t)
+  const state = (state: string) => ({ type: 'system', subtype: 'session_state_changed', session_id: RUN_ID, state })
+  run.fake.print(init(), state('running'), result('Waiting for a helper.'))
+  const note = '[hobkin-note:7d1f]\nChange the description.'
+  assert.deepEqual(await run.send()!(note), { disposition: 'queued' })
+  assert.deepEqual(withoutUuid(run.fake.written.at(-1)!), userLine(note))
+  run.fake.print(state('idle')) // The idle event for the result before our note.
+  assert.equal(run.fake.inputClosed, false)
+  run.fake.print(state('running'), replay(note), result('Changed the description.'))
+  assert.equal(run.fake.inputClosed, false)
+  run.fake.print(state('idle'))
+  await until(() => run.fake.inputClosed)
+  run.fake.exit(0)
+  assert.equal((await run.finished).text, 'Changed the description.')
 })
 
 test('an interrupting message Claude never takes does not hold the run open for good', async (t) => {

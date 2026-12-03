@@ -771,7 +771,7 @@ export class HobkinRunner {
       await this.keepNotes(run.id, { added, takenBack: unsent });
       return { scheduleId, status, ...(unsent ? { unsent } : {}) };
     } catch (error) {
-      if (error.commandRejected) {
+      if (error.commandRejected || error.notQueued === true) {
         this.pendingNotes.delete(key);
         throw notQueued(error.message);
       }
