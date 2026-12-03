@@ -55,14 +55,16 @@ Live checkpoint, 2026-12-02: Proxmox VM 102, `hobkin-pool-102`, runs Debian 13. 
 
 The VM has 2.5 GiB RAM, 4 GiB guest swap, 32 GiB thin disk and two low-priority vCPUs capped at one core in total. On 2026-12-02, 2 GiB moved from Home Assistant (6 to 4 GiB) to the idle worker (512 MiB to 2.5 GiB). Home Assistant's API and all eight previously running add-ons came back. Docker stayed up at 4 GiB. After the worker restarted, strict SSH and `pool refresh` confirmed the same worker ID, project grant and free slot. No job was in flight, so this does not prove A5.
 
-After the restart, `pi auth check` returned `not_ready` for the mid-tier OpenAI Codex model. For this already-paired VM, skip steps 1–2: sign in on the worker with `ssh -t hobkin-pool-102 /home/hobkin/.local/bin/pi auth login openai-codex --no-browser`, then start at step 3 using its paired name. No real job, returned patch, reconnect or ten-machine run is claimed here.
+After worker-local sign-in, `pi auth check` returned `ready`. The main conversation sent `job-e65e2aed4559` to `hobkin-pool-102`; the live host dispatched it without a manual tick. Real Pi returned the hostname and `fbdc57d44951fb93800ed45839c064f5efe397ec`. A separate SSH read of `hostname` and the job workspace's `git rev-parse HEAD` matched both. The worker reported one execution, no patch; the Mac recorded one start, one end and one posted notice.
+
+There is still only one eligible machine. At 19:46 EST the Mac and VM each listed only the A1 job. No fixture-edit or cancellation job reached the pool, so neither a remote patch nor in-flight recovery was tested. No connection was cut. After disarming the test, the Mac SSH config matched its pre-test digest and the worker answered over the original strict SSH route.
 
 For another explicitly authorized machine, the general setup is:
 
 1. On the VM, as an unprivileged user (here `hobkin`), with git, Bun 1.4.5 and Pi installed and Pi signed in to the user's own model account: check out hobkin-app at the Mac's revision, run `bun install --frozen-lockfile` in `packages/hobkin`, then `hobkin worker init --name proxmox-1 --slots 1`. It prints the worker id and a pairing code. If `hobkin` or `pi` is not on the PATH a non-interactive SSH login gets, use absolute paths: `--agent '["/home/hobkin/.bun/bin/pi","--print","--mode","text","--no-approve"]'` here, and `--remote-command` below.
 2. On the Mac: make sure `ssh hobkin@proxmox-1 true` works with a key and the VM's host key is in `known_hosts` (the link refuses unknown host keys). Then `hobkin pool pair proxmox-1 --ssh hobkin@proxmox-1 --code <code>`, adding for example `--remote-command '/home/hobkin/.bun/bin/bun /home/hobkin/hobkin-app/packages/hobkin/src/cli/main.mjs worker op'` when `hobkin` is not on that PATH, and `hobkin pool allow proxmox-1 <checkout path>`.
 3. A1: `hobkin session --tier mid --machine proxmox-1 --revision HEAD --cwd <checkout> --title "Where am I"` with the brief "Report this machine's hostname and the project's git revision." Compare the report with `hostname` and `git rev-parse HEAD` on the VM and on the Mac. Observe the host's automatic dispatch first. A manual `hobkin pool tick` does not prove automatic dispatch.
-4. A4 and A5 over SSH, on the same VM: a brief that edits a tracked file (its patch comes back, and the Mac checkout stays as it was), and a long brief whose VM loses its network after the job starts (the report arrives once it is back, from one execution).
+4. A4 and A5 over SSH, on the same VM: a brief that edits a tracked file (its patch comes back, and the Mac checkout stays as it was), and a naturally running task whose dedicated test SSH connection drops after acceptance. Keep the VM network, other jobs and interactive logins working; verify the original job ID and one execution on reconnect.
 5. A2 needs ten such machines with one slot each, and the release-signal run from the Proof section.
 
 ## Evidence kinds
@@ -73,7 +75,7 @@ On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a 
 
 ## Open
 
-- Automatic dispatch is unverified. During the VM resize the Mac host kept its PID; its 19:04 EST start on 2026-12-02 corresponds to checkout `a5ae1c9cf` (pool dispatch present). Plain `/usr/bin/git` still refused to run without the Xcode license; Git works with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. Check the host's job outcome rather than assuming its environment matches the CLI's.
+- A1 proves automatic dispatch and delivery for an uninterrupted SSH job. Recovery after an interrupted connection remains open. Plain Mac Git was working at the A1 check (`2.54.0`); `DEVELOPER_DIR=/Library/Developer/CommandLineTools` also worked (`2.50.1`).
 - A brief sent to another machine stays under 120 KB: the worker hands Pi the prompt as one command-line argument, and Linux takes at most 128 KB in one.
 - Job folders on a worker, workspaces included, are never removed.
 - A pool session has no row in the agents list while it runs; `hobkin pool jobs` and `hobkin pool job <id>` show it. Pairing is by command only.
