@@ -178,7 +178,7 @@ Not run: a real model behind the scouts, the review's agent or Make it brief, an
 - [x] S7 (A13, A14). Scouts for a large change, and its story. 06b4fa6e; the areas not read in the review's notes d1029999.
 - [x] S9 (A15, A16, A17). The description beside the panel, its pictures and Make it brief. 9d6da319.
 - [x] S10 (A18). The description in the review map and the Reviewer's data, read from the prepared review.
-- [ ] S8 (all). In the app's window, with a real review, after the host restarts.
+- [ ] S8 (A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18). In the app's window, with a real review, after the host restarts.
 
 ## Open questions
 

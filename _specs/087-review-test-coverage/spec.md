@@ -84,4 +84,4 @@ Not run: a real install, a real GitHub log, and the window. The host loads all o
 - [x] S2 (A3). Every runner the project has, and bun test scripts with flags. aea922cf, eb2eb27f.
 - [x] S3 (A4, A5). CI test results from GitHub Actions job logs. b965e704, fb422d28, bbd39143.
 - [x] S4 (A6). Where each test ran, in the window. bbd39143.
-- [ ] S5 (all). After the host restarts, a review of an rpgmenace change shows its JavaScript tests run, here or in CI, and one of a change that adds a package installs it.
+- [ ] S5 (A1, A2, A3, A4, A5, A6). After the host restarts, a review of an rpgmenace change shows its JavaScript tests run, here or in CI, and one of a change that adds a package installs it.
