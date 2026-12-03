@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { LudicrousRun } from '#shared/protocol/ludicrous.ts'
-import { pathOf } from '../src/features/work/ludicrous-page.ts'
+import { pathOf, phaseLine } from '../src/features/work/ludicrous-page.ts'
 
 const observations = [
   [null, 'idea', []],
@@ -25,6 +25,16 @@ test('the path projection matches each modeled display observation', () => {
   for (const [run, at, passed] of observations) {
     checkPath(pathOf(run as LudicrousRun | null), at, passed)
   }
+})
+
+test('Stop stays pending while any external packet is queued, running or unconfirmed', () => {
+  const run = { phase: 'compiling', compiling: 'stop', packetWorkers: { queued: 0, running: 0, unknown: 0 } } as LudicrousRun
+  for (const status of ['queued', 'running', 'unknown'] as const) {
+    const pending = { ...run, packetWorkers: { ...run.packetWorkers!, [status]: 1 } }
+    assert.deepEqual(pathOf(pending), { at: 'building', passed: ['idea', 'planning', 'plan'], working: false })
+    assert.match(phaseLine(pending), /waiting.*worker/i)
+  }
+  assert.equal(pathOf(run).at, 'stopped')
 })
 
 test('the trace comparison rejects a detour marked as completed building', () => {

@@ -1,4 +1,6 @@
-import type { PoolMachine } from '#shared/protocol/pool.ts'
+import { useState } from 'react'
+import { poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget } from '#shared/protocol/pool.ts'
+import { lastCompute, type ComputeChoices, type ComputeScope } from './last-compute.ts'
 import type { PoolReading } from '@/lib/host/pool.ts'
 
 function capacity({ reachable, free, slots }: PoolMachine): string {
@@ -15,24 +17,65 @@ function emptyMessage(status: PoolReading['status']): string {
   return 'No destinations paired yet.'
 }
 
-/** Workers shown here can take delegated tasks, not host the new conversation. */
-export function MachineAvailability({ reading, homeFolder }: { reading: PoolReading; homeFolder: boolean }) {
-  const machines = reading.snapshot?.machines.filter(machine => !machine.revoked) ?? []
-  const status = (machine: PoolMachine) => homeFolder || machine.eligible ? capacity(machine) : 'Not allowed for this folder'
+const valueOf = (target: PoolTarget | null) => target ? JSON.stringify([target.name, target.workerId, target.pairedAt, target.pairingId]) : 'local'
+const same = (machine: PoolMachine, target: PoolTarget) => valueOf(poolTargetOf(machine)) === valueOf(target)
+export const destinationName = (target: PoolTarget | null) => target?.name ?? 'This Mac'
 
+function available(machine: PoolMachine, capability: PoolCapability, allowed: boolean) {
+  if (!allowed || machine.revoked || !machine.eligible || !poolTargetOf(machine)) return false
+  return machine.reachable === true && machine.free > 0 && machine.capabilities?.includes(capability) === true
+}
+
+function valid(reading: PoolReading, target: PoolTarget | null, capability: PoolCapability, allowed: boolean) {
+  return !target || reading.snapshot?.machines.some(machine => same(machine, target) && available(machine, capability, allowed)) === true
+}
+
+export function chatComputeArgs(reading: PoolReading, { machine, subagents }: ComputeChoices, allowed: boolean) {
+  if (machine && subagents) return null
+  if (!valid(reading, machine, 'durable-chat-v1', allowed)) return null
+  if (!valid(reading, subagents, 'owned-subagent-v1', allowed)) return null
+  return { ...(machine ? { machine } : {}), ...(subagents ? { subagentMachine: subagents } : {}) }
+}
+
+export function packetComputeArgs(reading: PoolReading, workerMachine: PoolTarget | null, runId: string, allowed: boolean) {
+  if (!workerMachine) return {}
+  return runId && valid(reading, workerMachine, 'ludicrous-packet-v1', allowed) ? { workerMachine, runId } : null
+}
+
+/** Keep temporary choices scoped to this form; stored choices never submit anything. */
+export function useComputeChoices(scope: ComputeScope) {
+  const key = JSON.stringify(scope)
+  const [draft, setDraft] = useState<{ key: string; choices: ComputeChoices } | null>(null)
+  const choices = draft?.key === key ? draft.choices : lastCompute(scope)
+  return [choices, (next: ComputeChoices) => setDraft({ key, choices: next })] as const
+}
+
+export function ComputePicker({ label, reading, target, capability, allowed, onChoose }: {
+  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; onChoose: (target: PoolTarget | null) => void
+}) {
+  const machines = reading.snapshot?.machines ?? []
+  const missing = target && !machines.some(machine => same(machine, target))
   return (
-    <section aria-labelledby="new-hobkin-workers" className="flex min-w-0 flex-col gap-1.5">
-      <h3 id="new-hobkin-workers" className="eyebrow">External compute</h3>
-      <p className="text-sm font-medium">For delegated tasks only</p>
-      {machines.length ? (
-        <ul className="space-y-1 text-[13px]">
-          {machines.map(machine => (
-            <li key={machine.name} className="break-words">
-              {machine.name} <span className="text-muted-foreground">· {status(machine)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="text-[12px] text-muted-foreground">{emptyMessage(reading.status)}</p>}
-    </section>
+    <label className="flex min-w-0 flex-col gap-1.5">
+      <span className="eyebrow">{label}</span>
+      <select className="h-9 rounded-lg border border-border bg-background px-2 text-sm" value={valueOf(target)} onChange={event => {
+        if (event.target.value === 'local') return onChoose(null)
+        const option = machines.find(machine => valueOf(poolTargetOf(machine)) === event.target.value)
+        if (option && available(option, capability, allowed)) onChoose(poolTargetOf(option))
+      }}>
+        <option value="local">{capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)'}</option>
+        <optgroup label="External compute">
+          {missing ? <option disabled value={valueOf(target)}>{target.name} · Unavailable (choose again)</option> : null}
+          {machines.map(machine => {
+            const pairing = poolTargetOf(machine)
+            const status = !machine.eligible || machine.revoked ? 'Not allowed for this folder'
+              : !machine.capabilities?.includes(capability) || !pairing ? 'Worker update or setup required'
+              : !allowed ? 'Unavailable for this launch' : capacity(machine)
+            return <option key={machine.name} value={pairing ? valueOf(pairing) : `unsupported:${machine.name}`} disabled={!available(machine, capability, allowed)}>{machine.name} · {status}</option>
+          })}
+        </optgroup>
+      </select>
+      {reading.status !== 'live' || machines.length === 0 ? <span className="text-[12px] text-muted-foreground">{emptyMessage(reading.status)}</span> : null}
+    </label>
   )
 }

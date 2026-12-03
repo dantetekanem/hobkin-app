@@ -6,6 +6,7 @@
 declare module 'hobkin/src/cli/application.mjs' {
   import type { ExecutionTarget, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
   import type { HobkinConversation, HobkinEngine, HobkinMode, HobkinReach, HobkinSummary } from '#shared/protocol/hobkins.ts'
+  import type { PoolTarget } from '#shared/protocol/pool.ts'
   import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
   import type { QuestionStep, StepReply } from '#shared/protocol/question.ts'
 
@@ -21,6 +22,8 @@ declare module 'hobkin/src/cli/application.mjs' {
   export interface DurableHobkins {
     /** With no `text` it starts waiting, and `run` is null: its first turn is the first message sent to it. */
     start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }): Promise<{ id: string; run: string | null }>
+    /** Separate entry: an older runtime must not discard the external selection and run locally. */
+    startOnCompute?(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; machine?: PoolTarget; subagentMachine?: PoolTarget }): Promise<{ id: string; run: string | null }>
     /** Atomically updates the native records and refreshes the runtime's record cache. */
     change?<T>(update: (records: Record<string, { engine: HobkinEngine }>) => T): Promise<T>
     /**
@@ -28,6 +31,8 @@ declare module 'hobkin/src/cli/application.mjs' {
      * for a working hobkin's turn; an interrupting message gives back what that turn never read (`unsent`).
      */
     say(id: string, args: { text: string; noteId?: string; sentAt?: number; images?: ImageContent[]; queue?: TalkQueue }): Promise<{ started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }>
+    /** Accepts external turns only through the live window's command, not agent messages or a scheduler. */
+    sayOnCompute?(id: string, args: Parameters<DurableHobkins['say']>[1], expectedWorker: PoolTarget): ReturnType<DurableHobkins['say']>
     subagent?(id: string, run: string, target: { action: 'message' | 'interrupt' | 'stop'; lifecycle: string; name: string; text?: string }): Promise<{ message: string }>
     /** What waits for a working hobkin's turn, as the user typed it, taken out of Pi's queue. Absent in a runtime from before. */
     takeBack?(id: string): Promise<{ unsent: TakenBack[] }>

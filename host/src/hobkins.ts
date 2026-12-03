@@ -17,6 +17,8 @@ import { changeFrom } from './model-name.ts'
  */
 
 export interface HobkinsSeat {
+  /** Only the live host serving the user's own home can authorize remote work. */
+  externalCompute?: boolean
   /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
   app: () => { hobkins?: DurableHobkins }
   /** Why Claude Code cannot run now, in plain words, or null when it can. */
@@ -38,7 +40,7 @@ type Names = Extract<CommandName, `hobkin.${string}`>
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
 
-export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
+export function hobkinHandlers({ app, externalCompute = false, claudeMissing, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -71,7 +73,7 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchM
   }
 
   return {
-    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode }) => {
+    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine }) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
       const path = folder(cwd)
@@ -79,7 +81,7 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchM
         const missing = await claudeMissing()
         if (missing) throw new Unavailable(missing)
       }
-      if (engine.kind === 'pi') {
+      if (!machine && engine.kind === 'pi') {
         const problem = await modelProblem(engine.model, engine.effort)
         if (problem) throw new Unavailable(problem)
       }
@@ -88,9 +90,12 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchM
         const missing = await autoresearchMissing?.(path)
         if (missing) throw new Unavailable(missing)
       }
-      const started = await ask((all) => all.start({
-        cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }), ...(mode === undefined ? {} : { mode }),
-      }))
+      const options = { cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }
+      const started = await ask(all => {
+        if (!machine && !subagentMachine) return all.start({ ...options, ...(mode ? { mode } : {}) })
+        if (!externalCompute || !all.startOnCompute) throw new Unavailable('This host cannot launch on an external worker. Nothing started.')
+        return all.startOnCompute({ ...options, ...(machine ? { machine } : {}), ...(subagentMachine ? { subagentMachine } : {}) })
+      })
       if (selectedTier === undefined) return started
       try {
         await hobkins.change!((records) => {
@@ -105,17 +110,19 @@ export function hobkinHandlers({ app, claudeMissing, modelProblem, autoresearchM
       }
       return started
     },
-    'hobkin.say': ({ id, text, images = [], noteId, sentAt, queue }) => ask(async (hobkins) => {
+    'hobkin.say': ({ id, text, images = [], noteId, sentAt, queue, expectedWorker }) => ask(async (hobkins) => {
       // The images attached for it go with the words, and a message of pictures alone gets hobkin's own words.
       const pictures = images.length ? { images: imageContents(attached, images) } : {}
       const words = text?.trim() ? text : attached?.wordsAlone() ?? ''
-      const said = await hobkins.say(id, {
+      if (expectedWorker && (!externalCompute || !hobkins.sayOnCompute)) throw new Unavailable('This host cannot send this turn to the selected worker. Nothing was sent.')
+      const args = {
         text: words,
         ...pictures,
         ...(noteId === undefined ? {} : { noteId }),
         ...(sentAt === undefined ? {} : { sentAt }),
         ...(queue === undefined ? {} : { queue }),
-      })
+      }
+      const said = expectedWorker ? await hobkins.sayOnCompute!(id, args, expectedWorker) : await hobkins.say(id, args)
       // The hobkin has them now, so they leave the draft.
       if (images.length) attached?.given(images)
       return said

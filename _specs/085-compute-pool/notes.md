@@ -51,7 +51,11 @@ Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made
 
 ## Seeing delegation in the window
 
-Press ⌘N. The title and Start button both say **This Mac**. Beside **Folder**, **External compute** lists workers for delegated tasks only. It is a status list, not a machine picker, and no folder choice is needed. When a project is selected, workers without its grant are marked **Not allowed for this folder** rather than offered for its code. Start still opens the conversation on This Mac; this list does not dispatch work or change Ludicrous mode. **Delegated agents** below the chat lists active jobs; a pin is a requested machine, not an assignment. Finished jobs leave the list and their results stay in Reports.
+Press ⌘N. **Conversation runs on**, beside **Folder**, selects **This Mac (local)** or a paired worker. The title and Start button name the selected machine. Inside a chat, only an external conversation has a location badge; hover or focus it for the worker name. A project grant and the right worker capability are required before Start; opening the form sends no work. **Subagent authorization** is separate: a local Pi parent can use the selected worker for owned helpers during its first turn only. A worker chat cannot start its own external children. Worker chats and helpers have only workspace list/read/write tools, not a shell or the Mac’s tools. Existing local Pi and Claude Code launches keep their own tools.
+
+In Ludicrous mode, choose **Packet workers run on** for the project. Planning and the conductor stay on the Mac. Only **Go Ludicrous** on the reviewed plan authorizes that pairing for its run. The window remembers its last successful choices separately for each home, project and launch form. A remembered worker that was removed, re-paired, revoked or became unsupported blocks submission rather than switching to This Mac.
+
+**Delegated agents** below the chat lists active pool jobs; a pin is a requested machine, not an assignment. Finished jobs leave the list. Ordinary delegation still returns a report and an unapplied patch; a worker conversation receives its own replies in its original window.
 
 In **Settings → External compute → Manage workers**, **Pair another machine** adds a prepared SSH worker under its own name. Pairing grants no projects: use **Grant access** on that worker to allow a checkout. Removing an unreachable worker forgets the Mac entry but does not confirm the worker unpaired.
 
@@ -79,9 +83,17 @@ For another explicitly authorized machine, the general setup is:
 4. A4 and A5 over SSH, on the same VM: a brief that edits a tracked file (its patch comes back, and the Mac checkout stays as it was), and a naturally running task whose dedicated test SSH connection drops after acceptance. Keep the VM network, other jobs and interactive logins working; verify the original job ID and one execution on reconnect.
 5. A2 needs ten such machines with one slot each, and the release-signal run from the Proof section.
 
+### Enabling a paired worker for window launches
+
+Upgrade the worker runtime and its pinned Pi SDK together. On a worker with a custom ordinary launcher, run `hobkin worker init --profiles sdk` as the existing worker user, in the same worker home. Do not reset the pairing or change its agent command. On the Mac, `hobkin pool refresh <name>` reads the newly advertised roles. To turn the roles off again, use `hobkin worker init --profiles off` on the worker and refresh on the Mac. None of these steps authorizes a job.
+
+On 2026-12-03 the Mac still listed only `hobkin-pool-102`, last seen on `0.4.1` with one free slot and no protected roles. It was **not upgraded** for the local verification. The VM’s real ordinary job and returned patch do not prove the new launch routes.
+
 ## Evidence kinds
 
 Tests in `packages/hobkin/test/pool-*.test.mjs` run real worker processes on this Mac in temporary folders, over the local link, with a stub agent (`test/fixtures/pool-agent.mjs`). That is simulated evidence: it proves the coordinator, the protocol and the worker, not SSH, a Linux VM, Pi on another machine or ten real computers. Real-machine checks are listed in the report and stay open until someone runs them.
+
+For A9–A11 the protected-role tests use separate worker processes, the installed Pi SDK and synthetic model replies. The Mac window command handler and real coordinator returned two messages to the same conversation, reopening the coordinator between them. A scripted local parent received one owned child’s result, and its second turn could not reuse the grant. For Ludicrous mode, the conductor accepted one authenticated, scoped proposal on the run branch; an unknown stop did not count as settled. The integrated check passed 62 host/window tests, 143 runtime tests and the TypeScript check. These are local process and mounted UI checks, not native-window or Linux SSH observations.
 
 On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a row: acceptance A1–A6 (7), the coordinator against in-memory workers (10), the worker (14), placement (8) and source (5). An export of that commit passed them again with cli-session, cli-session-log, cli-main and cli-application (182 of 182).
 
@@ -90,4 +102,4 @@ On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a 
 - A1 proves automatic dispatch and delivery for an uninterrupted SSH job. Recovery after an interrupted connection remains open. Plain Mac Git was working at the A1 check (`2.54.0`); `DEVELOPER_DIR=/Library/Developer/CommandLineTools` also worked (`2.50.1`).
 - A brief sent to another machine stays under 120 KB: the worker hands Pi the prompt as one command-line argument, and Linux takes at most 128 KB in one.
 - Job folders on a worker, workspaces included, are never removed.
-- Settings manages destinations; it does not provision machines or start, stop or reassign pool jobs. A continuing ⌘N conversation still runs on the Mac.
+- Settings manages destinations; it does not provision machines or start, stop or reassign pool jobs. The original live VM proofs above are for ordinary delegation only. A9–A11 still require an updated worker, explicit UI approval and live verification.

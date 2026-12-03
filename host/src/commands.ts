@@ -40,6 +40,9 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   if (name === 'pool.pair') {
     const { name, destination } = given as CommandArgs<'pool.pair'>
     publicArgs = { name, destination }
+  } else if (name === 'hobkin.start' || name === 'hobkin.say' || name === 'execution.stop' || name === 'work.ludicrous.go') {
+    // Hooks can observe or veto a launch; only the window chooses its destination and child permissions.
+    publicArgs = structuredClone(given)
   }
   const call = { name, args: publicArgs, from: hooks.from }
   const refusal = await hooks.before(call)

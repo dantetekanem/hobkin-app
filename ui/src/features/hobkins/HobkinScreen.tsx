@@ -419,7 +419,8 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       title={title}
       rename={hobkin ? rename : undefined}
       agent={agent}
-      end={hobkin ? { ready: true, why: HOBKIN_END } : null}
+      externalWorker={hobkin?.machine?.name}
+      end={hobkin ? { ready: true, why: hobkin.machine && hobkin.run ? `Hobkin requests a stop on ${hobkin.machine.name}. The conversation stays open until the worker answers.` : HOBKIN_END } : null}
       status={status}
       context={context}
     />
@@ -800,7 +801,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const { hobkin, state, connected, fresh } = useHobkin(id)
   // Images pasted or dropped on the box go with the words, as in the main input.
   const agent = hobkinAgentId(id)
-  const images = useAgentImageInput(agent, true)
+  const images = useAgentImageInput(agent, !hobkin?.machine)
   const [draft, setDraft] = useAgentDraft(agent)
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
@@ -817,7 +818,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const name = hobkin?.title ?? 'the new hobkin'
   const working = hobkin?.state === 'working'
   const text = draft.trim()
-  const canSend = connected && !busy && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
+  const canSend = connected && !busy && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
   const box = useRef<HTMLFormElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
@@ -826,14 +827,15 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     agent: { hobkin: id },
     text: draft,
     setText: setDraft,
-    open: connected && talkOpen(state),
+    open: connected && talkOpen(state) && !hobkin?.machine,
     setProblem,
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
     onShown: setAnswer,
   })
   // The keys and the button every message box shares, with this hobkin's own commands behind them.
-  const talkAgent = useMemo<TalkAgent>(() => ({ kind: 'hobkin', id }), [id])
+  const expectedWorker = hobkin?.machine ?? hobkin?.subagentMachine
+  const talkAgent = useMemo<TalkAgent>(() => ({ kind: 'hobkin', id, expectedWorker }), [id, expectedWorker])
   const rows = useMemo(() => {
     const notes = sending ? [...sent, sending] : sent
     return waitingRows(notes.map((note) => ({ ...note, id: String(note.at), text: note.text || imagesLine(note.images?.length ?? 0), waiting: waitsForTurn(note, hobkin) })))
@@ -857,6 +859,9 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const send = async (words?: string, queue?: TalkQueue) => {
     if (words === undefined ? !canSend : !connected || busy) return
     const text = (words ?? draft).trim()
+    if (hobkin?.machine && (working || images.attachments.length || text.startsWith('/'))) {
+      return setProblem(working ? 'Wait for this worker to finish its turn.' : 'Worker conversations take text, without images or slash commands.')
+    }
     setSaid(null)
     useAgentImages.getState().clearProblem(agent)
     // Pi's terminal opens pi-autoresearch's fullscreen dashboard for this, so the page opens every run of its own
@@ -915,7 +920,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   }
 
   const label = working ? `Add to what ${name} is doing` : `Message ${name}`
-  const placeholder = images.dropping ? 'Drop the image to attach it' : fresh && !working ? 'What should it do first?' : label
+  const placeholder = hobkin?.machine && working ? `Waiting for ${hobkin.machine.name} to finish…` : images.dropping ? 'Drop the image to attach it' : fresh && !working ? 'What should it do first?' : label
 
   return (
     <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">

@@ -7,6 +7,7 @@ import { AGENT_PAGE_TOP } from '@/app/screen-layout.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { endingOf, pressEndOf, takeBackEnd, useEnding } from '@/features/work/end-agent.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -69,6 +70,7 @@ interface PageHeaderProps {
   /** A durable hobkin is renamed in place: the name is a button that opens a field. Its own command, which throws when refused. */
   rename?: { max: number; send: (title: string) => Promise<void> }
   agent?: RunningAgent
+  externalWorker?: string
   /** End is drawn while the agent is there to end; `false` draws it off, as for a run the host cannot force stop now. */
   end: { ready: boolean; why: string } | null
   /** What the last stop of its turn did, in the host's words. */
@@ -84,7 +86,7 @@ interface PageHeaderProps {
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.
  */
-export function PageHeader({ agentId, split, face, title, rename, agent, end, status = null, context = null }: PageHeaderProps) {
+export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null }: PageHeaderProps) {
   const still = useStill()
   const top = split ? 56 : AGENT_PAGE_TOP
   const [naming, setNaming] = useState<string | null>(null)
@@ -194,6 +196,17 @@ export function PageHeader({ agentId, split, face, title, rename, agent, end, st
             </p>
           ) : null}
         </div>
+        {externalWorker && (
+          <Tooltip>
+            <TooltipTrigger
+              render={<span tabIndex={0} className="shrink-0 cursor-default rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring" />}
+              aria-label={`External compute: ${externalWorker}`}
+            >
+              External
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Running on {externalWorker}</TooltipContent>
+          </Tooltip>
+        )}
         <ContextMeter context={context} />
         {end && !asking ? (
           <Button data-end-agent={agentId} variant="ghost" size="sm" className="-mr-2.5" disabled={!end.ready} onClick={pressEnd}>

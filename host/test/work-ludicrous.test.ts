@@ -51,6 +51,23 @@ test('only the window starts or stops Ludicrous', async (t) => {
   assert.equal(!refused.ok && refused.error.code, 'invalid-arguments')
 })
 
+test('remote workers require the displayed run and an external-aware conductor on the live host', async t => {
+  const { conductor, calls } = fakeConductor()
+  const remoteCalls: unknown[] = []
+  const capable = { ...conductor, goOnCompute: async (args: unknown) => { remoteCalls.push(args) } }
+  const keeper = new LudicrousKeeper({ conductor: () => capable, onChange: () => {} })
+  t.after(() => keeper.close())
+  const host = (seat: LudicrousConductor, externalCompute = true) => ludicrousHandlers({ conductor: () => seat, root: () => '/fixture', keeper, externalCompute })
+  const workerMachine = { name: 'studio', workerId: '05950f7f-63f2-448a-a677-b51625f257ac', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const args = { answers: {}, runId: 'ludicrous:test-run', workerMachine }
+  assert.equal((await runCommand(host(capable), 'work.ludicrous.go', { workerMachine })).ok, false)
+  assert.equal((await runCommand(host(conductor), 'work.ludicrous.go', args)).ok, false)
+  assert.equal((await runCommand(host(capable, false), 'work.ludicrous.go', args)).ok, false)
+  assert.equal((await runCommand(host(capable), 'work.ludicrous.go', args)).ok, true)
+  assert.deepEqual(remoteCalls, [args])
+  assert.deepEqual(calls, [])
+})
+
 test('Ludicrous agents are not running agents', async (t) => {
   // hobkin's real conductor, building, with fake Pi processes for its agents.
   const h = ludicrousHome(t)

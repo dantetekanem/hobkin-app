@@ -63,11 +63,15 @@ test("each agent's own commands are behind one way to talk to it", async () => {
 
   assert.deepEqual(interrupted, { queued: true, started: false, run: 'once:recap', unsent: [{ text: 'Only weekdays' }] })
   assert.deepEqual(followed, { queued: true, started: false, run: 'hobkin:a1b2c3d4:2', unsent: [] })
+  const expectedWorker = { name: 'studio', workerId: '281062ff-8c17-4cb1-86b6-a0c778b403b1', pairedAt: '2026-12-03T00:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const remote = agentTalk({ kind: 'hobkin', id: 'abcd5678', expectedWorker }, run as never)
+  await remote.say({ text: 'Continue in the same workspace.' })
   assert.deepEqual(await toHobkin.takeBack(), [{ noteId: 'n1', text: 'Then sum it up' }])
   assert.deepEqual(await toRun.takeBack(), [{ noteId: 'n1', text: 'Then sum it up' }])
   assert.deepEqual(asked, [
     ['agent.say', { run: 'once:recap', text: 'Do this instead', noteId: 'n2', queue: 'interrupt' }],
     ['hobkin.say', { id: 'a1b2c3d4', text: 'Then sum it up', noteId: 'n1', sentAt: 5, queue: 'follow-up' }],
+    ['hobkin.say', { id: 'abcd5678', text: 'Continue in the same workspace.', expectedWorker }],
     ['hobkin.dequeue', { id: 'a1b2c3d4' }],
     ['agent.dequeue', { run: 'once:recap' }],
   ])

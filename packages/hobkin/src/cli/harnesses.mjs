@@ -11,6 +11,7 @@ import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
 import { BRIDGE, serveBridge } from './bridge.mjs';
+import { ownedParentExtension } from './owned-agent-parent-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { assertPromptBytes, promptByteLimit } from './prompt-bounds.mjs';
 import { recordEvent } from './events.mjs';
@@ -209,7 +210,7 @@ export function buildInvocation(request, root) {
       '--no-context-files', '--no-approve',
       '--system-prompt', system,
     ] : [
-      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...launcherTools(request), ...skillArguments(root), '--append-system-prompt', system,
+      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...(durable && request.ownedParent === true ? ['--extension', ownedParentExtension] : []), ...launcherTools(request), ...skillArguments(root), '--append-system-prompt', system,
       // Work keeps the launcher's normal project-trust decision.
       ...(isWork ? [] : ['--approve']),
     ]),

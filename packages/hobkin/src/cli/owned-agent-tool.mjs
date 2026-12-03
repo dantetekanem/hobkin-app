@@ -7,7 +7,7 @@ import { actionParameters } from './action-parameters.mjs';
 export function createOwnedAgentSessionTool(hostCallback) {
   const id = Type.String({ minLength: 1, maxLength: 200 });
   const { parameters, refusal } = actionParameters({
-    spawn: { name: Type.String({ minLength: 1, maxLength: 120 }), allowHelpers: Type.Optional(Type.Boolean()) },
+    spawn: { name: Type.String({ minLength: 1, maxLength: 120 }), brief: Type.Optional(Type.String({ minLength: 1, maxLength: 8192 })), allowHelpers: Type.Optional(Type.Boolean()) },
     list: {},
     status: { id },
     cancel: { id },
@@ -15,7 +15,7 @@ export function createOwnedAgentSessionTool(hostCallback) {
   return defineTool({
     name: 'owned_agent',
     label: 'Owned agents',
-    description: 'Spawn a named owned helper, list descendants, inspect status or cancel an exact owned ID. The host binds parent, root, task, role and model; requests cannot choose them. allowHelpers can restrict further delegation. Availability and admission are decided by the host.',
+    description: 'Spawn a named owned helper, list descendants, inspect status or cancel an exact owned ID. For an external helper, give a brief containing only its delegated task, not private context. It cannot delegate. The host binds the parent, destination, role and model. Availability and admission are decided by the host.',
     parameters,
     async execute(_id, request, signal, _update, ctx) {
       if (!Check(parameters, request)) throw Error('Invalid owned-agent request');
@@ -35,7 +35,7 @@ export function createOwnedAgentSessionTool(hostCallback) {
 export function createOwnedAgentTool(tree, parentId) {
   tree.status(parentId, parentId);
   return function ownedAgentRequest(request) {
-    const fields = { spawn: ['action', 'name', 'allowHelpers'], list: ['action'], status: ['action', 'id'], cancel: ['action', 'id'] };
+    const fields = { spawn: ['action', 'name', 'allowHelpers', 'brief'], list: ['action'], status: ['action', 'id'], cancel: ['action', 'id'] };
     const allowed = request && fields[request.action];
     if (!allowed || Object.keys(request).some(key => !allowed.includes(key))
       || (['status', 'cancel'].includes(request.action) && typeof request.id !== 'string')) throw Error('Invalid owned-agent request');

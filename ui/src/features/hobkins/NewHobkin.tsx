@@ -21,7 +21,8 @@ import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { MachineAvailability } from './delegation-machines.tsx'
+import { chatComputeArgs, ComputePicker, destinationName, useComputeChoices } from './delegation-machines.tsx'
+import { rememberCompute } from './last-compute.ts'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
   CLAUDE_EFFORT_CHOICES,
@@ -256,23 +257,33 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const args = startArgs({ cwd, choice, engine, text: prompt?.text, goal: prompt ? undefined : goal })
   const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
   const chooseAgain = wanted !== null && wanted.kind !== choice.kind
-  const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && args !== null
+  const home = useHost((state) => state.home)
+  const open = useNewHobkin((state) => state.open)
+  const scope = { home, project: cwd === HOME_FOLDER ? null : cwd, form: 'chat' as const }
+  const [compute, setCompute] = useComputeChoices(scope)
+  const reading = usePoolVisibility(scope.project ?? undefined, open)
+  const allowed = !!scope.project && !!engine && engine.kind !== 'claude' && !autoresearch
+  const computeArgs = chatComputeArgs(reading, compute, allowed)
+  const destination = destinationName(compute.machine)
+  const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
+  const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
   const folder = useRef<HTMLButtonElement | null>(null)
-  // Start is disabled until the model settings are read, so the sheet opened with the keyboard on itself
+  // Start is disabled until the model settings and selected destination are ready, so the sheet opened with the keyboard on itself
   // (`sheet-keyboard.ts`): once Start can be pressed it takes it, unless the user moved it to a field.
   useEffect(() => {
     if (canStart && startTakesKeyboard(document.activeElement, form.current)) first.current?.focus()
   }, [canStart, first])
 
   const start = async () => {
-    if (!canStart || !args) return
+    if (!canStart || !args || !computeArgs) return
     setBusy(true)
     setProblem(null)
     try {
-      const started = await runCommand('hobkin.start', args)
+      const started = await runCommand('hobkin.start', { ...args, ...computeArgs })
+      rememberCompute(scope, compute)
       remember(started, cwd, choice)
       onStarted(started.id)
     } catch (error) {
@@ -287,6 +298,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     loaded !== source ? 'Reading model settings…' :
     claudeMissing ? 'Claude Code is not installed.' :
     chooseAgain ? 'The last engine is unavailable. Choose another model or mode.' :
+    computeArgs === null ? 'Choose compatible, available compute for this project and engine. Remote chat and remote subagents cannot be combined.' :
     autoresearch && !args ? 'Write what Autoresearch should optimize.' : null
   )
 
@@ -295,10 +307,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       ref={form}
       tabIndex={-1}
       className="flex min-h-0 flex-col"
-      onSubmit={(event) => {
-        event.preventDefault()
-        void start()
-      }}
+      onSubmit={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return
         if (event.target === first.current || event.target === form.current) {
@@ -314,11 +323,9 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             return
           }
         }
-        // Enter starts it from anywhere in the form, the choices of what it runs on included. A control with an Enter of its
-        // own keeps it: a button does what it says, a select opens or chooses, and Start submits the form itself.
+        // Only the destination-labeled button can grant external compute. Keep ordinary local shortcuts.
+        if (compute.machine || compute.subagents || engine?.kind === 'claude') return
         if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-        // Enter on a Claude radio may select it, but only the named Start action approves the unattended launch.
-        if (engine?.kind === 'claude') return
         if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), select, [role="combobox"], [role="listbox"], [role="option"]')) return
         event.preventDefault()
         void start()
@@ -326,7 +333,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     >
       <header className="flex items-start gap-4 px-7 pt-7">
         <div className="min-w-0 flex-1">
-          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin on This Mac</Dialog.Title>
+          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin on {destination}</Dialog.Title>
           <Dialog.Description className="mt-1 text-[14px] text-muted-foreground">A worker you talk to directly. It keeps its conversation until you end it.</Dialog.Description>
         </div>
         <button
@@ -358,7 +365,24 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
               </SelectContent>
             </Select>
           </Field>
-          <DelegationMachines cwd={cwd} />
+          <ComputePicker
+            label="Conversation runs on" reading={reading} target={compute.machine} capability="durable-chat-v1" allowed={allowed}
+            onChoose={machine => setCompute({ machine, subagents: machine ? null : compute.subagents })}
+          />
+          {compute.machine && !compute.subagents ? (
+            <Field label="Subagent authorization"><span className="text-sm text-muted-foreground">Worker chats cannot start subagents.</span></Field>
+          ) : (
+            <ComputePicker
+              label="Subagent authorization" reading={reading} target={compute.subagents} capability="owned-subagent-v1" allowed={allowed && !compute.machine}
+              onChoose={subagents => setCompute({ ...compute, subagents })}
+            />
+          )}
+          <p className="self-end text-[12px] text-muted-foreground">
+            {!scope.project ? 'Choose a project folder to use external compute. Your home folder stays on this Mac.'
+              : compute.subagents ? 'For this first turn, subagents may receive a task and the committed project files on that worker.'
+              : compute.machine ? 'The worker starts from your last commit. It can read and edit that copy, but cannot run shell commands or change files on your Mac.'
+              : 'Subagents stay on this Mac unless you choose a worker for them.'}
+          </p>
         </div>
 
         <Field label="Model or mode">
@@ -392,21 +416,15 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           ref={(element: HTMLButtonElement | null) => {
             first.current = element
           }}
-          type="submit"
+          type="button"
           disabled={!canStart}
+          onClick={() => void start()}
         >
-          {busy ? 'Starting on This Mac…' : engine?.kind === 'claude' ? 'Start Claude Code on This Mac' : autoresearch ? 'Start Autoresearch on This Mac' : 'Start on This Mac'}
+          {busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
         </Button>
       </footer>
     </form>
   )
-}
-
-function DelegationMachines({ cwd }: { cwd: string }) {
-  const open = useNewHobkin((state) => state.open)
-  const homeFolder = cwd === HOME_FOLDER
-  const reading = usePoolVisibility(homeFolder ? undefined : cwd, open)
-  return <MachineAvailability reading={reading} homeFolder={homeFolder} />
 }
 
 /** The prompt the sheet carries, on one line whatever its length, so the sheet keeps its size. */

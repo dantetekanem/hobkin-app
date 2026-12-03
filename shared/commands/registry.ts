@@ -141,6 +141,12 @@ export interface StopExecutionReceipt {
 
 const nothing = Type.Object({}, { additionalProperties: false })
 const poolMachineName = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,31}$' })
+const poolTarget = Type.Object({
+  name: poolMachineName,
+  workerId: Type.String({ pattern: '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' }),
+  pairedAt: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$' }),
+  pairingId: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+}, { additionalProperties: false })
 const words = (maxLength: number) => Type.String({ minLength: 1, maxLength, pattern: '\\S' })
 /** Pi's id for a provider. Plain enough to name in a shell command. */
 const provider = Type.Object({ provider: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}$' }) }, { additionalProperties: false })
@@ -853,6 +859,8 @@ export const COMMANDS = {
       {
         cwd: words(1024),
         engine: hobkinEngine,
+        machine: Type.Optional(poolTarget),
+        subagentMachine: Type.Optional(poolTarget),
         selectedTier: Type.Optional(Type.Union([tierName, Type.Null()])),
         text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
         title: Type.Optional(words(HOBKIN_TITLE_MAX)),
@@ -860,8 +868,10 @@ export const COMMANDS = {
       },
       { additionalProperties: false },
     ),
-    rule: ({ engine, selectedTier, mode }) => {
+    rule: ({ engine, selectedTier, mode, machine, subagentMachine }) => {
       const { kind } = engine as { kind: string }
+      if ((machine || subagentMachine) && (kind === 'claude' || mode)) return 'external compute requires an ordinary Pi chat'
+      if (machine && subagentMachine) return 'external subagents require a parent chat on This Mac'
       if (mode !== undefined && kind === 'claude') return 'autoresearch runs on Pi, so its engine is a tier or a Pi model'
       if (selectedTier === undefined) return null
       return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
@@ -881,6 +891,7 @@ export const COMMANDS = {
     args: Type.Object(
       {
         id: hobkinId,
+        expectedWorker: Type.Optional(poolTarget),
         text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
         images: Type.Optional(Type.Array(words(64), { maxItems: 16 })),
         noteId: Type.Optional(Type.String({ maxLength: 36, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })),
@@ -1433,7 +1444,12 @@ export const COMMANDS = {
     description:
       "Go Ludicrous: the user's approval of the plan, with their answers to the planners' questions, or after a stop the word to carry on. It fills the machine tier with agents that commit to the run's one branch until the project is done, then pushes that branch and opens one pull request. It never merges, deploys or sends anything else.",
     runs: 'host',
-    args: Type.Object({ answers: Type.Optional(Type.Record(Type.String({ maxLength: 40 }), Type.String({ maxLength: 40 }))) }, { additionalProperties: false }),
+    args: Type.Object({
+      answers: Type.Optional(Type.Record(Type.String({ maxLength: 40 }), Type.String({ maxLength: 40 }))),
+      workerMachine: Type.Optional(poolTarget),
+      runId: Type.Optional(words(200)),
+    }, { additionalProperties: false }),
+    rule: ({ workerMachine, runId }) => Boolean(workerMachine) === Boolean(runId) ? null : 'external approval must identify the worker and the displayed run',
     outside: true,
   },
   'work.ludicrous.stop': {

@@ -1,5 +1,5 @@
 import { JOB_ID, MACHINE_NAME, REFUSALS, TOOL, encodeReply, readRequest, refusal } from './protocol.mjs';
-import { initWorker, readConfig, readPairing, toolsOf, workerHomeOf } from './worker-home.mjs';
+import { capabilitiesOf, initWorker, readConfig, readPairing, toolsOf, workerHomeOf } from './worker-home.mjs';
 import { answerOp } from './worker-ops.mjs';
 import { runJob } from './worker-runner.mjs';
 
@@ -11,15 +11,17 @@ import { runJob } from './worker-runner.mjs';
  */
 
 const USAGE = `Usage: hobkin worker <command> [--home folder]
-  init [--name name] [--slots n] [--tools a,b | detect] [--agent '["pi","--print"]'] [--model name | ''] [--new-code | --reset]
+  init [--name name] [--slots n] [--tools a,b | detect] [--agent '["pi","--print"]'] [--model name | ''] [--profiles sdk|off] [--new-code | --reset]
        make this machine a worker the Mac can pair with, or change it, and print it as JSON: the first run, --new-code and
        --reset print a one-time pairing code, and --reset forgets the coordinator that holds it
+       --profiles sdk enables the bundled, file-tool-only Pi for external chats, children and packets, independently
+       of the ordinary --agent command; --profiles off disables those roles. A fixed model must match exactly.
   show  print the worker and whether a coordinator holds it, never a secret
   op    answer one request from the coordinator, read on stdin, as the Mac sends it over SSH
 The home is ~/.hobkin-worker unless --home or HOBKIN_WORKER_HOME names another. Run it as an unprivileged user, never as root.
 `;
 
-const VALUE_FLAGS = { init: ['--home', '--name', '--slots', '--tools', '--agent', '--model'], show: ['--home'], op: ['--home'], run: ['--home'] };
+const VALUE_FLAGS = { init: ['--home', '--name', '--slots', '--tools', '--agent', '--model', '--profiles'], show: ['--home'], op: ['--home'], run: ['--home'] };
 const SWITCHES = { init: ['--new-code', '--reset'] };
 
 /** A command's flags and the words that are not flags. A flag that takes a value takes the next word, which may be ''. */
@@ -77,6 +79,10 @@ function changeOf(flags) {
     if (flags.model.length > 200) throw Error('--model takes a model name of up to 200 characters, or \'\' for the job\'s own.');
     change.model = flags.model;
   }
+  if (flags.profiles !== undefined) {
+    if (!['sdk', 'off'].includes(flags.profiles)) throw Error('--profiles takes sdk or off.');
+    change.profiles = flags.profiles;
+  }
   if (flags['new-code']) change.newCode = true;
   if (flags.reset) change.reset = true;
   return change;
@@ -88,7 +94,7 @@ async function init({ flags }, { output, env }) {
   const change = changeOf(flags);
   const home = workerHomeOf(flags.home, env);
   const { config, pairingCode, paired } = await initWorker(home, change);
-  print(output, { workerId: config.workerId, name: config.name, home, pairingCode, slots: config.slots, tools: toolsOf(config, env), paired });
+  print(output, { workerId: config.workerId, name: config.name, home, pairingCode, slots: config.slots, tools: toolsOf(config, env), capabilities: capabilitiesOf(config), paired });
   return 0;
 }
 
@@ -99,7 +105,7 @@ function show({ flags }, { output, env }) {
   const pairing = readPairing(home);
   print(output, {
     workerId: config.workerId, name: config.name, home, slots: config.slots, tools: toolsOf(config, env), detectsTools: config.tools === 'detect',
-    agent: config.agent, paired: Boolean(pairing.coordinator), open: !pairing.coordinator && Boolean(pairing.code && !pairing.code.usedAt),
+    agent: config.agent, profiles: config.profiles ?? 'default', capabilities: capabilitiesOf(config), paired: Boolean(pairing.coordinator), open: !pairing.coordinator && Boolean(pairing.code && !pairing.code.usedAt),
   });
   return 0;
 }

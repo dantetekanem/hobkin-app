@@ -1,4 +1,5 @@
 import type { CommandArgs, CommandResults, TakenBack } from '#shared/commands/registry.ts'
+import type { PoolTarget } from '#shared/protocol/pool.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { draftAfterStop } from '../chat/outbox.ts'
@@ -12,7 +13,7 @@ import { executionTargets, type ExecutionControl } from './actions.ts'
  */
 
 /** The agent a talk box speaks to. */
-export type TalkAgent = { kind: 'run'; run: string } | { kind: 'hobkin'; id: string }
+export type TalkAgent = { kind: 'run'; run: string } | { kind: 'hobkin'; id: string; expectedWorker?: PoolTarget }
 
 /** How a message waits for the agent's turn in flight, as Pi's keys queue it: Enter steers, Alt+Enter follows up, Control+Enter interrupts. */
 export type TalkQueue = 'steer' | 'follow-up' | 'interrupt'
@@ -72,7 +73,7 @@ export function agentTalk(agent: TalkAgent, run: TalkRun): AgentTalk {
   return {
     say: async (message) => {
       const sentAt = message.sentAt === undefined ? {} : { sentAt: message.sentAt }
-      const said = await run('hobkin.say', { id: agent.id, ...words(message), ...sentAt })
+      const said = await run('hobkin.say', { id: agent.id, ...words(message), ...sentAt, ...(agent.expectedWorker ? { expectedWorker: agent.expectedWorker } : {}) })
       return { queued: said.queued, started: said.started, run: said.run, unsent: said.unsent ?? [] }
     },
     takeBack: async () => (await run('hobkin.dequeue', { id: agent.id })).unsent,

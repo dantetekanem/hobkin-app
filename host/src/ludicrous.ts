@@ -1,3 +1,4 @@
+import type { PoolTarget } from '#shared/protocol/pool.ts'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import { folderState } from 'hobkin/src/cli/ludicrous/run.mjs'
 import { Unavailable, type HostHandlers } from './commands.ts'
@@ -13,6 +14,7 @@ export interface LudicrousConductor {
   view(): LudicrousState
   plan(asked: { slug: string; idea: string; tier: 30 | 50 | 100 }): Promise<unknown>
   go(asked: { answers?: Record<string, string> }): Promise<unknown>
+  goOnCompute?(asked: { runId: string; workerMachine: PoolTarget; answers: Record<string, string> }): Promise<unknown>
   stop(): Promise<unknown>
 }
 
@@ -85,7 +87,7 @@ export class LudicrousKeeper {
 type LudicrousCommand = 'work.ludicrous.plan' | 'work.ludicrous.go' | 'work.ludicrous.stop' | 'work.ludicrous.folder'
 
 /** The window's Ludicrous commands. Each answers the run as it stands once the conductor took it, and the window gets a frame at once. */
-export function ludicrousHandlers({ conductor, root, keeper }: { conductor: () => LudicrousConductor | null; root: () => string; keeper: LudicrousKeeper }): Pick<HostHandlers, LudicrousCommand> {
+export function ludicrousHandlers({ conductor, root, keeper, externalCompute = false }: { conductor: () => LudicrousConductor | null; root: () => string; keeper: LudicrousKeeper; externalCompute?: boolean }): Pick<HostHandlers, LudicrousCommand> {
   const seat = () => {
     const found = conductor()
     if (!found) throw new Unavailable('Ludicrous mode needs hobkin running.')
@@ -98,9 +100,14 @@ export function ludicrousHandlers({ conductor, root, keeper }: { conductor: () =
       await taken.plan({ slug, idea, tier })
       return after(taken)
     },
-    'work.ludicrous.go': async ({ answers }) => {
+    'work.ludicrous.go': async ({ answers = {}, workerMachine, runId }) => {
       const taken = seat()
-      await taken.go({ answers: answers ?? {} })
+      if (workerMachine) {
+        if (!externalCompute || !taken.goOnCompute || !runId) throw new Unavailable('This host cannot launch external packet workers. Nothing started.')
+        await taken.goOnCompute({ answers, runId, workerMachine })
+      } else {
+        await taken.go({ answers })
+      }
       return after(taken)
     },
     'work.ludicrous.stop': async () => {

@@ -54,8 +54,7 @@ export interface TalkControls {
  * turn's run as the host's stop controls have it (`talkTurn`).
  */
 export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
-  const agentKey = agent.kind === 'run' ? agent.run : agent.id
-  const talk = useMemo(() => agentTalk(agent, runCommand), [agent.kind, agentKey])
+  const talk = useMemo(() => agentTalk(agent, runCommand), [agent])
   const target = useHostEqual((state) => talkTurn(state, agent), sameFields)
   const stopped = useHost((state) => stoppedTurn(state, agent))
   const execution = useExecution()

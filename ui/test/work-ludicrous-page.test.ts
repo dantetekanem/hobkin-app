@@ -24,11 +24,11 @@ test('an existing project says nobody else should work on it, and a folder with 
 
   const dirty = page({ clean: false, reason: DIRTY })
   assert.ok(shown(dirty, NOBODY_ELSE), 'the page says nobody else should work on the project, and why')
-  assert.match(dirty, /<button[^>]*\sdisabled=""[^>]*>Let(&#x27;|')s plan this<\/button>/)
+  assert.match(dirty, /<button[^>]*\sdisabled=""[^>]*>Let(&#x27;|')s plan this on This Mac<\/button>/)
   assert.ok(shown(dirty, DIRTY))
 
   const clean = page({ clean: true, reason: null })
-  assert.match(clean, /<button(?![^>]*\sdisabled="")[^>]*>Let(&#x27;|')s plan this<\/button>/)
+  assert.match(clean, /<button(?![^>]*\sdisabled="")[^>]*>Let(&#x27;|')s plan this on This Mac<\/button>/)
   assert.ok(!shown(clean, DIRTY))
 
   // No project picked: nothing to warn about yet, and the button says what it waits for.

@@ -940,7 +940,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // TLA+ proof runs: read, stopped and repeated through hobkin's own proof functions, when the runtime running has them.
     ...proofHandlers({ keeper: proofs, home: () => hobkin().runtime.directory }),
     // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
-    ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous }),
+    ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous, externalCompute: live && real }),
     ...poolHandlers(() => hobkin().runtime.directory, { live, real }),
     // Its agents and routines, stopped or told something while they work, by run id (011-work).
     ...agentHandlers({
@@ -963,6 +963,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // Durable hobkins (034-durable-hobkins): hobkin's runtime keeps them, and the host checks only what it knows.
     ...hobkinHandlers({
       app: hobkin,
+      externalCompute: live && real,
       images: imagesForAgents,
       models: async () => (await signIn.refresh(), signIn.models ?? null),
       claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),

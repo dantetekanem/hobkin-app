@@ -41,7 +41,7 @@ export const OPENING: { lead: string; paragraphs: Words[][] } = {
       b('a single pull request'),
       plain(" at the end, maybe a million lines long. You won't see what each agent is doing. You'll see how many are working in each part of the project, and how far each part has come."),
     ],
-    [b('Stop kills every agent instantly.'), plain(' hobkin keeps what they finished and puts it in the pull request.')],
+    [b('Stop ends local agents immediately.'), plain(' If you use an external worker, Hobkin waits for it to confirm. Finished work goes into the pull request.')],
     [b('Save it for your most ambitious work. Don\'t think "add a feature". Think "create the whole platform".')],
   ],
 }
@@ -78,6 +78,11 @@ export interface Path {
   working: boolean
 }
 
+function awaitingWorkerStop(run: LudicrousRun): boolean {
+  const packets = run.packetWorkers
+  return run.compiling === 'stop' && !!packets && packets.queued + packets.running + packets.unknown > 0
+}
+
 const before = (step: PathStep) => PATH_STEPS.slice(0, PATH_STEPS.findIndex(({ id }) => id === step)).map(({ id }) => id)
 
 /** Where a run is on its path. A run stopped while it planned is back at its idea, since Let's plan this picks up from its round files. */
@@ -93,6 +98,7 @@ export function pathOf(run: LudicrousRun | null): Path {
     case 'waiting':
       return { at: 'waiting', passed: before('building'), working: false }
     case 'compiling':
+      if (awaitingWorkerStop(run)) return { at: 'building', passed: before('building'), working: false }
       return run.compiling === 'done' ? { at: 'done', passed: before('done'), working: true } : { at: 'stopped', passed: before('building'), working: true }
     case 'stopped':
       return run.planned ? { at: 'stopped', passed: before('building'), working: false } : { at: 'idea', passed: [], working: false }
@@ -125,6 +131,7 @@ export function phaseLine(run: LudicrousRun): string {
     case 'waiting':
       return run.waitingUntil ? `Waiting for the subscription. Ludicrous starts again at ${clock(run.waitingUntil)}.` : 'Waiting for the subscription.'
     case 'compiling':
+      if (awaitingWorkerStop(run)) return 'Stop requested. Waiting for the external worker to confirm the outcome.'
       return 'Compiling what the agents finished into the pull request.'
     case 'stopped':
       return run.planned ? 'Stopped. Go Ludicrous carries on from where it stopped.' : "Planning stopped. Let's plan this picks up from what the planners wrote."
@@ -208,7 +215,7 @@ export function numbersOf(run: LudicrousRun): { label: string; figure: string; a
   return [
     { label: 'Running now', figure: String(run.running), after: `/ ${run.tier}` },
     { label: 'Spawned this run', figure: String(run.spawned) },
-    { label: 'Tokens used', figure: compact(run.tokens) },
+    { label: run.workerMachine ? 'Tokens used on This Mac' : 'Tokens used', figure: compact(run.tokens) },
     { label: 'Running for', figure: duration(run.buildingMs) },
   ]
 }

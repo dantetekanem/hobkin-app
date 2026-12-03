@@ -1,54 +1,32 @@
 import { expect, test } from 'bun:test'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import type { PoolMachine } from '#shared/protocol/pool.ts'
-import { MachineAvailability } from '../src/features/hobkins/delegation-machines.tsx'
+import type { PoolMachine, PoolTarget } from '#shared/protocol/pool.ts'
+import { chatComputeArgs, packetComputeArgs } from '../src/features/hobkins/delegation-machines.tsx'
 
-const studio: PoolMachine = { name: 'studio', eligible: true, revoked: false, reachable: true, occupied: 1, slots: 3, free: 2 }
+const target: PoolTarget = { name: 'studio', workerId: 'c1c7a037-7b55-4c8a-b643-c09016bce890', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: 'a'.repeat(64) }
+const capable: PoolMachine = { ...target, eligible: true, revoked: false, reachable: true, occupied: 1, slots: 3, free: 2, capabilities: ['durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1'] }
+const reading = (machine: PoolMachine = capable) => ({ status: 'live' as const, snapshot: { machines: [machine], jobs: [] } })
 
-function withMachines(...machines: PoolMachine[]) {
-  return renderToStaticMarkup(createElement(MachineAvailability, {
-    reading: { status: 'live', snapshot: { machines, jobs: [] } }, homeFolder: false,
-  }))
-}
-
-test('Cmd+N lists destinations independently of the folder but offers project capacity only with a grant', () => {
-  const sheet = withMachines(studio, { ...studio, name: 'other-project', eligible: false }, { ...studio, name: 'revoked', revoked: true })
-  expect(sheet).toContain('studio')
-  expect(sheet).toContain('2 of 3 slots free')
-  expect(sheet).toContain('other-project')
-  expect(sheet).toContain('Not allowed for this folder')
-  expect(sheet.match(/2 of 3 slots free/g)).toHaveLength(1)
-  expect(sheet).not.toContain('revoked')
+test('launch arguments retain exact worker identity and separate parent and child authorization', () => {
+  expect(chatComputeArgs(reading(), { machine: target, subagents: null }, true)).toEqual({ machine: target })
+  expect(chatComputeArgs(reading(), { machine: null, subagents: target }, true)).toEqual({ subagentMachine: target })
+  expect(chatComputeArgs(reading(), { machine: target, subagents: target }, true)).toBeNull()
+  expect(chatComputeArgs(reading(), { machine: target, subagents: null }, false)).toBeNull()
+  expect(chatComputeArgs({ status: 'older-host', snapshot: null }, { machine: null, subagents: null }, false)).toEqual({})
 })
 
-test('External compute lists paired destinations without choosing a project or implying it has a grant', () => {
-  const machines = [
-    { ...studio, eligible: false },
-    { ...studio, name: 'mini', eligible: false },
-    { ...studio, name: 'retired', revoked: true },
-  ]
-  const panel = renderToStaticMarkup(createElement(MachineAvailability, {
-    reading: { status: 'live', snapshot: { machines, jobs: [] } }, homeFolder: true,
-  }))
-  expect(panel).toContain('studio')
-  expect(panel).toContain('mini')
-  expect(panel).not.toContain('retired')
-  expect(panel.match(/2 of 3 slots free/g)).toHaveLength(2)
+test('saved targets must never launch after their identity, capability or grant stops matching', () => {
+  const choices = { machine: target, subagents: null }
+  for (const change of [{ workerId: 'changed' }, { pairedAt: '2026-12-04T00:00:00.000Z' }, { pairingId: 'b'.repeat(64) }, { pairingId: undefined }, { name: 'renamed' }, { eligible: false }, { revoked: true }, { reachable: null }, { reachable: false }, { free: 0 }, { capabilities: undefined }, { workerId: undefined }]) {
+    expect(chatComputeArgs(reading({ ...capable, ...change }), choices, true)).toBeNull()
+  }
+  expect(chatComputeArgs(reading({ ...capable, capabilities: ['owned-subagent-v1'] }), choices, true)).toBeNull()
+  expect(chatComputeArgs({ status: 'loading', snapshot: null }, choices, true)).toBeNull()
 })
 
-test('an offline or unchecked worker does not offer its nominally free slots', () => {
-  const sheet = withMachines({ ...studio, reachable: false }, { ...studio, name: 'mini', reachable: null })
-  expect(sheet).toContain('Offline · 3 slots')
-  expect(sheet).toContain('Status unknown · 3 slots')
-  expect(sheet).not.toContain('slots free')
-  expect(withMachines({ ...studio, free: 0, occupied: 3 })).toContain('0 of 3 slots free · Busy')
-})
-
-test('missing host support is not presented as an empty pool', () => {
-  const sheet = renderToStaticMarkup(createElement(MachineAvailability, {
-    reading: { status: 'older-host', snapshot: null }, homeFolder: false,
-  }))
-  expect(sheet).toContain('newer host')
-  expect(sheet).not.toContain('No destinations paired yet')
+test('remote packet submission must bind the approved exact run and current worker', () => {
+  expect(packetComputeArgs(reading(), target, 'run-1', true)).toEqual({ workerMachine: target, runId: 'run-1' })
+  expect(packetComputeArgs(reading(), null, 'run-1', true)).toEqual({})
+  expect(packetComputeArgs(reading(), target, '', true)).toBeNull()
+  expect(packetComputeArgs(reading({ ...capable, reachable: false }), target, 'run-1', true)).toBeNull()
+  expect(packetComputeArgs(reading({ ...capable, capabilities: ['durable-chat-v1'] }), target, 'run-1', true)).toBeNull()
 })

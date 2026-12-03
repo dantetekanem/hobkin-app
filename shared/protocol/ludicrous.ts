@@ -3,6 +3,8 @@
  * and its areas, and the machine tiers the computer fits. Nothing in it says what any single agent is doing.
  */
 
+import type { PoolTarget } from './pool.ts'
+
 export type LudicrousPhase = 'planning' | 'plan-ready' | 'building' | 'waiting' | 'compiling' | 'stopped' | 'done'
 export type LudicrousTierAgents = 30 | 50 | 100
 /** Planning's steps in order: round 1 is drafts, 2 critiques, 3 the plan and the specs, 4 the checks and the settling. */
@@ -44,6 +46,10 @@ export interface LudicrousMinute {
 
 export interface LudicrousRun {
   id: string
+  /** Explicit destination for packet workers only. Planners and the conductor remain on the Mac. */
+  workerMachine?: PoolTarget
+  /** Separate known activity from a worker whose outcome has not been confirmed. */
+  packetWorkers?: { queued: number; running: number; unknown: number }
   slug: string
   name: string
   branch: string

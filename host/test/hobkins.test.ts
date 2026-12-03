@@ -90,6 +90,59 @@ test('the main hobkin reads a hobkin\'s turns and cannot start one or speak as t
   }
 })
 
+test('a named compute choice can only start via the external-aware runtime, never the local fallback', async t => {
+  const machine = { name: 'studio', workerId: '05950f7f-63f2-448a-a677-b51625f257ac', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const calls: unknown[] = []
+  const runtime = {
+    start: () => { throw Error('must not start locally') },
+    startOnCompute: async (args: unknown) => { calls.push(args); return { id: 'a1b2c3d4', run: null } },
+  }
+  const { handlers, home } = fixture(t, { externalCompute: true }, runtime)
+  const args = { ...start(join(home, 'work')), machine }
+  assert.deepEqual(await runCommand(handlers, 'hobkin.start', args), { ok: true, value: { id: 'a1b2c3d4', run: null } })
+  const { pairedAt: _oldPairing, ...unpinned } = machine
+  assert.equal((await runCommand(handlers, 'hobkin.start', { ...args, machine: unpinned })).ok, false)
+  const { machine: _, ...local } = args
+  assert.equal((await runCommand(handlers, 'hobkin.start', { ...local, subagentMachine: machine })).ok, true)
+  assert.deepEqual(calls, [args, { ...local, subagentMachine: machine }])
+
+  await runCommand(handlers, 'hobkin.start', args, {
+    from: 'window',
+    before: async call => {
+      assert.deepEqual(call.args, args)
+      assert.notStrictEqual((call.args as typeof args).machine, machine)
+      return null
+    },
+    after: () => {},
+  })
+
+  const old = fixture(t, { externalCompute: true })
+  const simulation = fixture(t, {}, runtime)
+  for (const denied of [old.handlers, simulation.handlers]) {
+    const outcome = await runCommand(denied, 'hobkin.start', args)
+    assert.equal(!outcome.ok && outcome.error.code, 'unavailable')
+  }
+  assert.deepEqual(old.calls, [])
+  assert.equal(calls.length, 3)
+})
+
+test('only the live window can submit the next externally authorized turn', async t => {
+  const calls: string[] = []
+  const response = { started: true, queued: false, run: 'hobkin:a1b2c3d4:2' }
+  const runtime = {
+    say: async () => { calls.push('ordinary'); return response },
+    sayOnCompute: async () => { calls.push('window'); return response },
+  }
+  const args = { id: 'a1b2c3d4', text: 'Next turn' }
+  const expectedWorker = { name: 'studio', workerId: '05950f7f-63f2-448a-a677-b51625f257ac', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const { handlers } = fixture(t, { externalCompute: true }, runtime)
+  assert.equal((await runCommand(handlers, 'hobkin.say', { ...args, expectedWorker })).ok, true)
+  assert.equal((await runCommand(handlers, 'hobkin.say', args)).ok, true)
+  for (const denied of [fixture(t, {}, runtime).handlers, fixture(t, { externalCompute: true }, { say: runtime.say }).handlers])
+    assert.equal((await runCommand(denied, 'hobkin.say', { ...args, expectedWorker })).ok, false)
+  assert.deepEqual(calls, ['window', 'ordinary'])
+})
+
 test('the main hobkin lists and messages hobkins through the client tool', async (t) => {
   const calls: unknown[][] = []
   const reached = { hobkins: [{ id: 'a1b2c3d4', title: 'Fix the tests', state: 'waiting' as const }] }

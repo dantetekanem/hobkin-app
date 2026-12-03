@@ -1,6 +1,7 @@
+import { CAPABILITIES, pairingGeneration } from './profile-wire.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOLDS_SLOT, MACHINE_NAME, PAIRING_CODE, PROTOCOL, REFUSALS, UUID, newId, newToken } from './protocol.mjs';
+import { HOLDS_SLOT, MACHINE_NAME, PAIRING_CODE, PROTOCOL, REFUSALS, UUID, newId, newToken, tokenHash } from './protocol.mjs';
 import { poolFolder, readJson, stamp, storedJobs, writePrivate } from './jobs.mjs';
 import { checkLinkSpec, createLink, linkWords } from './link.mjs';
 
@@ -52,6 +53,7 @@ function machineOf(machines, name) {
 export const factsOf = reply => ({
   hostname: reply.hostname ?? null, user: reply.user ?? null, uid: reply.uid ?? null, platform: reply.platform ?? null,
   arch: reply.arch ?? null, hobkin: reply.hobkin ?? null, tools: Array.isArray(reply.tools) ? reply.tools : [],
+  capabilities: CAPABILITIES.filter(kind => Array.isArray(reply.capabilities) && reply.capabilities.includes(kind)),
   slots: Number.isSafeInteger(reply.slots) ? reply.slots : null,
 });
 
@@ -64,7 +66,7 @@ export function poolMachines(root) {
   const contact = readContact(root);
   return Object.fromEntries(Object.entries(machines).map(([name, machine]) => {
     const seen = contact[name];
-    return [name, { ...machine, tools: seen?.facts?.tools ?? machine.tools ?? [], ...(seen ? { contact: seen } : {}) }];
+    return [name, { ...machine, pairingId: pairingGeneration(tokenHash(machine.token)), tools: seen?.facts?.tools ?? machine.tools ?? [], ...(seen ? { contact: seen } : {}) }];
   }));
 }
 
@@ -74,6 +76,7 @@ export function machineView(machine, { contact, jobs = [] } = {}) {
   const occupied = jobs.filter(job => job.machine === machine.name && HOLDS_SLOT.includes(job.state)).length;
   return {
     ...shown,
+    pairingId: pairingGeneration(tokenHash(token)),
     reachable: contact ? contact.reachable : null,
     ...(contact?.message ? { contactMessage: contact.message } : {}),
     ...(contact?.since ? { contactSince: stamp(contact.since) } : {}),

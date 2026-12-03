@@ -43,7 +43,7 @@ Work mode has a Ludicrous page beside YOLO mode. It builds a whole project as fa
   >
   > **Nothing waits for your review.** Agents commit to one branch as they go, and you get **a single pull request** at the end, maybe a million lines long. You won't see what each agent is doing. You'll see how many are working in each part of the project, and how far each part has come.
   >
-  > **Stop kills every agent instantly.** hobkin keeps what they finished and puts it in the pull request.
+  > **Stop ends local agents immediately.** If you use an external worker, Hobkin waits for it to confirm. Finished work goes into the pull request.
   >
   > **Save it for your most ambitious work. Don't think "add a feature". Think "create the whole platform".**
 
@@ -54,6 +54,12 @@ Work mode has a Ludicrous page beside YOLO mode. It builds a whole project as fa
 - At the top, the run's path is one line of steps: Your idea, Planning, Plan ready, Building and Done. Building is a stretch of the line. Waiting for the subscription and Stopped are detours off that stretch, one above and one below, that leave it and join it again. Steps passed are solid, steps ahead are dotted, the detours are fainter, and the step at work glows, with a live flow along its line while agents work on it.
 - While building, the page shows the map, the numbers and the history, and nothing about what any single agent is doing. Ludicrous agents never appear in the running agents list, the Work map (`DelegationMap.tsx`) or an agent page.
 - The map draws each area of the plan as a region, laid out by code from the plan's dependencies, with the foundation in the middle. Each region shows its name, the agents in it now, its leader, and its steps done of total. The numbers above it are agents running of the tier, agents spawned this run, tokens used, and time running. Below it is the history: agents running over time and the spawned total. The phase line says planning (with its round), plan ready, building, waiting for the subscription (with when it starts again), compiling, stopped, or done.
+
+### External compute (085)
+
+- The local run described below stays the default. At plan approval the user can instead name a paired worker for **build packets only**. The Mac still plans, owns the branch, runs leader checks, compiles and publishes. Opening the page or remembering a previous choice grants nothing; the approval must name this run and this project’s worker.
+- A remote packet works in a detached checkout of the approved revision. Only the Mac conductor may land its owned paths on this run’s branch, through the same conflict and check gates as a local packet. An unavailable worker is not replaced with a local process. Stop requests cancellation by job ID; a disconnected worker is **not confirmed stopped**. Ordinary delegated patches remain return-only.
+- Delivery and verification of this extension are tracked in 085, A10; the local behavior documented here is not proof of external execution.
 
 ### The machine tier
 

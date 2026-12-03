@@ -36,6 +36,7 @@ import { resumeSessionJob, startKeptSession, startSessionJob, takeSessionRequest
 import { MOST_WAITS, WAITING } from './run-waits.mjs';
 import { AgentScheduleRunner } from './agent-schedule-runner.mjs';
 import { scheduledText, scheduleWakeBlock } from './agent-schedules.mjs';
+import { externalChildrenForTurn } from './owned-agent-external.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { tierBinding } from './tiers.mjs';
 import { TeamsTiers } from './teams-tiers.mjs';
@@ -596,7 +597,8 @@ export class HobkinApplication {
       // it had, so a start after a wait (`waits` on the request, 053-run-waits) has a root of its own beside its run's.
       const scopeId = admission && (request.waits > 0 ? `${admission.id}:after-wait:${request.waits}` : admission.id);
       const binding = app.config.providerExtensions ? { ...request, providerExtensions: app.config.providerExtensions } : request;
-      const ownedScope = admission && app.runtime.ownedLifecycle.register({ id: scopeId, allowHelpers: false, binding, beforeSpawn: options?.beforeSpawn });
+      const external = admission && isTurnRunId(admission.id) ? await externalChildrenForTurn(app.runtime, admission.id, request) : undefined;
+      const ownedScope = admission && app.runtime.ownedLifecycle.register({ id: scopeId, allowHelpers: Boolean(external), external, binding, beforeSpawn: options?.beforeSpawn });
       // A session run and a durable hobkin's turn keep schedules for themselves (056-agent-schedules).
       const owner = admission && request.schedules === true ? scheduleOwnerOf(admission.id) : null;
       const schedules = owner ? app.scheduleHandler(owner, request.cwd, { waits: request.waits, lives: request.untilDone === true }) : undefined;
@@ -620,7 +622,7 @@ export class HobkinApplication {
       request.signal?.addEventListener('abort', cancel, { once: true });
       try {
         request.signal?.throwIfAborted();
-        return await run(started, { ...options, metricsRoot, ownedScope, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
+        return await run(external ? { ...started, ownedParent: true } : started, { ...options, metricsRoot, ownedScope, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
           onControl: child => { if (admission) app.runtime.bindHarness(admission.id, request.id, child); },
         });
       } finally {
@@ -1018,7 +1020,7 @@ export class HobkinApplication {
       ...helpers,
       // The main chat runs as long as hobkin does, so its teams agents are never taken for those of a run that ended.
       teamsAgents: this.teamsAgents?.snapshot(new Set([...active, MAIN_AGENT])) ?? {},
-      stopControls: this.runtime.stopControls(),
+      stopControls: this.stopControls(),
       steeringReceipts: this.runner.steeringReceipts(),
       completedJobReports,
       counts: loaded.counts,
@@ -1549,13 +1551,30 @@ export class HobkinApplication {
     return { status: 'confirmed', unsent: alreadyReturned ? [] : turn.unread.map(text => typedPart(text).text), ...(alreadyReturned ? { alreadyReturned: true } : {}) };
   }
 
+  externalTurns() {
+    return Object.values(this.hobkins?.records ?? {}).filter(record => record.compute?.machine && record.state === 'working' && record.run);
+  }
+
+  stopControls() {
+    const local = this.runtime.stopControls();
+    const external = this.externalTurns().map(({ run, title }) => ({ kind: 'run', runId: run, parentId: null, rootId: run, label: title, canStop: true, canForce: false }));
+    return external.length ? { targets: [...local.targets, ...external] } : local;
+  }
+
   async stopExecution({ kind, runId, agentId, mode, attemptId, how }) {
-    if (!['stop', 'force'].includes(mode) || !this.runtime.stopControls().targets.some(target => target.kind === kind && target.runId === runId && target.agentId === agentId)) throw Error('Stale execution target.');
+    const external = kind === 'run' && agentId === undefined && this.externalTurns().find(turn => turn.run === runId);
+    if (external && mode !== 'stop') throw Error('A worker turn cannot be force-stopped from this Mac.');
+    if (!['stop', 'force'].includes(mode) || (!external && !this.runtime.stopControls().targets.some(target => target.kind === kind && target.runId === runId && target.agentId === agentId))) throw Error('Stale execution target.');
     if (how !== undefined && (kind !== 'run' || !this.runtime.active.get(runId)?.request.work || !['for-now', 'not-approved'].includes(how))) throw Error('Stop disposition requires a Work parent.');
     const receipt = { target: { kind, runId, ...(agentId ? { agentId } : {}) }, mode, attemptId,
       stop: { status: 'not-attempted' }, closure: { status: 'not-attempted' },
       descendants: { status: 'not-attempted', agents: [], cleanupScope: 'none', detachedCleanup: 'unknown' }, queueRecovery: { status: 'not-attempted' } };
-    if (kind === 'main') {
+    if (external) {
+      // Rechecked against the durable record inside the transaction. Delivery of a request proves no stop or closure.
+      await this.hobkins.stopOnCompute(external.id, runId);
+      receipt.stop.status = 'unknown';
+      receipt.message = `Stop requested on ${external.compute.machine.name}; waiting for worker confirmation.`;
+    } else if (kind === 'main') {
       const turn = this.runtime.mainTurn;
       const forced = mode === 'force' ? this.runtime.forceMain(turn) : null;
       const stopped = this.runtime.stopTurn(turn).catch(error => { if (error.code !== 'STOP_UNCONFIRMED') throw error; });

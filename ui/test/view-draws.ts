@@ -81,15 +81,21 @@ class Node {
   removeAttribute(name: string) {
     delete this.attributes[name]
   }
-  private bubbleClick?: (event: object) => void
+  get options(): Node[] {
+    return this.childNodes.flatMap(child => child.tagName === 'OPTION' ? [child] : child.options)
+  }
+  value = ''
+  private listeners: Record<string, (event: object) => void> = {}
   addEventListener(type: string, listener: (event: object) => void, capture = false) {
-    if (type === 'click' && !capture) this.bubbleClick = listener
+    if (!capture && (type === 'click' || type === 'change')) this.listeners[type] = listener
   }
   removeEventListener() {}
-  click() {
-    const event = { type: 'click', button: 0, target: this }
-    for (let node: Node | null = this; node; node = node.parentNode) node.bubbleClick?.(event)
+  private bubble(type: 'click' | 'change') {
+    const event = { type, button: 0, target: this }
+    for (let node: Node | null = this; node; node = node.parentNode) node.listeners[type]?.(event)
   }
+  click() { this.bubble('click') }
+  choose(value: string) { this.value = value; this.bubble('change') }
 }
 
 /**

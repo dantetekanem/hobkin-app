@@ -5,6 +5,7 @@ import lockfile from 'proper-lockfile';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { CAPABILITIES } from './profile-wire.mjs';
 import { MACHINE_NAME, REFUSALS, TOOL, UUID, WORKER_ENDED, newId, newPairingCode, tokenHash } from './protocol.mjs';
 
 /**
@@ -15,6 +16,21 @@ import { MACHINE_NAME, REFUSALS, TOOL, UUID, WORKER_ENDED, newId, newPairingCode
  */
 
 export const DEFAULT_AGENT = Object.freeze(['pi', '--print', '--mode', 'text', '--no-approve']);
+// Check the SDK this worker will import, not the name of a binary on PATH. Missing peers or a mismatched SDK never advertise roles.
+function pinnedSdkInstalled() {
+  const name = '@earendil-works/pi-coding-agent';
+  try {
+    const expected = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).peerDependencies[name];
+    const installed = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve(name)), 'utf8'));
+    return installed.name === name && installed.version === expected;
+  } catch { return false; }
+}
+export function capabilitiesOf(config) {
+  const enabled = config?.profiles === 'sdk' || (config?.profiles === undefined && !config?.agent?.model && JSON.stringify(config?.agent?.command) === JSON.stringify(DEFAULT_AGENT));
+  return enabled && ['darwin', 'linux'].includes(process.platform) && pinnedSdkInstalled() ? [...CAPABILITIES] : [];
+}
+export const modelAllowed = (config, model) => !config?.agent?.model || config.agent.model === model;
+
 /** What `--tools detect` looks for on the PATH. A machine with other tools names them with `--tools`. */
 export const KNOWN_TOOLS = Object.freeze(['git', 'bun', 'node', 'npm', 'pnpm', 'python3', 'cargo', 'go', 'docker', 'make', 'gcc', 'pi', 'rg', 'jq', 'ruby', 'bundle', 'xcodebuild']);
 export const INTERRUPTED = 'The worker stopped before the job ended. It was not run again.';
@@ -138,6 +154,7 @@ function configProblem(config) {
   if (!Number.isSafeInteger(config.slots) || config.slots < 1) return 'slots';
   const toolsOk = Array.isArray(config.tools) && config.tools.length <= 64 && config.tools.every(tool => typeof tool === 'string' && TOOL.test(tool));
   if (config.tools !== 'detect' && !toolsOk) return 'tools';
+  if (config.profiles !== undefined && !['sdk', 'off'].includes(config.profiles)) return 'profiles';
   const { command, model } = config.agent ?? {};
   if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string' && word)) return 'agent.command';
   if (model !== undefined && (typeof model !== 'string' || !model || model.length > 200)) return 'agent.model';
@@ -157,7 +174,9 @@ export function readConfig(home) {
 function configOf(before, change) {
   const model = change.model === undefined ? before?.agent.model : change.model || undefined;
   const command = change.agent ?? before?.agent.command ?? DEFAULT_AGENT;
+  const profiles = change.profiles ?? before?.profiles;
   return {
+    ...(profiles !== undefined ? { profiles } : {}),
     workerId: before?.workerId ?? newId(),
     name: change.name ?? before?.name ?? defaultName(),
     slots: change.slots ?? before?.slots ?? 1,

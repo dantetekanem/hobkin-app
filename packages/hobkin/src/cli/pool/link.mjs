@@ -16,7 +16,7 @@ const WORKER_MAIN = fileURLToPath(new URL('./worker-main.mjs', import.meta.url))
 const SSH_FAILED = 255;
 const MOST_ERROR_BYTES = 64 * 1024;
 // An accept carries the source, and a cancel waits for the agent to stop.
-const WAIT_MS = { accept: 180000, cancel: 60000 };
+const WAIT_MS = { accept: 180000, 'accept-profile': 180000, cancel: 60000, 'cancel-profile': 60000 };
 const DEFAULT_WAIT_MS = 30000;
 export const DEFAULT_REMOTE_COMMAND = 'hobkin worker op';
 // A destination as ssh reads one, [user@]host, with no option, space or shell character in it.

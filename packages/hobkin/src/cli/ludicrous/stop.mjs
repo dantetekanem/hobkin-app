@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
+import { check, gitAt, headOf, onBranch } from './packet-scope.mjs';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { queueOf } from './areas.mjs';
+import { assertPlan, PLAN_FILE, queueOf, trailsOf } from './areas.mjs';
 
 /**
  * What Stop leaves (076, Stop, compile, resume): every agent is killed at once, so the shared folder holds their unfinished edits. Each
@@ -50,7 +51,7 @@ async function takeOut(folder, head, specs) {
   await git(folder, ['clean', '-fdq', '--', ...specs]).catch(() => '');
 }
 
-export async function saveUnfinished(run, { directory, packets }) {
+export async function saveUnfinished(run, { directory, packets, leadersOnly = false }) {
   const head = (await git(run.folder, ['rev-parse', '--verify', `refs/heads/${run.branch}^{commit}`])).trim();
   const saved = [];
   const scratch = mkdtempSync(join(tmpdir(), 'ludicrous-stop-'));
@@ -68,16 +69,25 @@ export async function saveUnfinished(run, { directory, packets }) {
       saved.push({ packet, area, patch: file, applies: await applies(run.folder, head, file, scratch) });
       await takeOut(run.folder, head, paths.map(literal));
     }
-    // What no packet owns: a leader's queue it had not landed, a planner's half-written file. Kept, and out of the branch.
-    const rest = await patchOf(run.folder, head, ['.'], scratch);
+    // With external workers, no packet has edits on this Mac. Save only local leader paths; never scoop up the user's other work.
+    const restPaths = leadersOnly ? assertPlan(JSON.parse(gitAt(run.folder, ['show', `${head}:${PLAN_FILE}`]))).areas.flatMap(area => [
+      `_specs/${area.id}`, ...['queue.jsonl', 'status.json', 'leader.md'].map(name => `${trailsOf(area.id)}/${name}`),
+      ...(area.leaderPaths ?? []).filter(path => typeof path === 'string' && /^(?:[\w+-][\w .+-]*\/)*[\w+-][\w .+-]*$/.test(path)),
+    ]) : ['.'];
+    const rest = await patchOf(run.folder, head, restPaths, scratch);
     if (rest.trim()) {
       const file = join(unfinished, 'rest.patch');
       writeFileSync(file, rest, { mode: 0o600 });
       saved.push({ packet: null, area: null, patch: file, applies: await applies(run.folder, head, file, scratch) });
-      await takeOut(run.folder, head, ['.']);
+      if (leadersOnly) {
+        onBranch(run.folder, run.branch);
+        check(headOf(run.folder) === head && !gitAt(run.folder, ['diff', '--cached', '--name-only', head, '--', ...restPaths]), 'The head or staged leader files changed during Stop. Local edits were left untouched.');
+        // Reverse exactly the observed hunks, not every file under a directory. Preserve the shared index and refuse a conflicting edit.
+        gitAt(run.folder, ['apply', '--reverse', '--whitespace=nowarn', file]);
+      } else await takeOut(run.folder, head, ['.']);
     }
     // The shared index lagged behind every commit `land` made; now it matches the head.
-    await git(run.folder, ['reset', '-q', head]);
+    if (!leadersOnly) await git(run.folder, ['reset', '-q', head]);
     return { head, saved };
   } finally {
     rmSync(scratch, { recursive: true, force: true });

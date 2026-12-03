@@ -1,5 +1,32 @@
+/** Public worker identity. A name can be reused after a machine is removed and paired again. */
+export interface PoolTarget {
+  name: string
+  workerId: string
+  pairedAt: string
+  /** Public identifier for this pairing, not a credential. */
+  pairingId: string
+}
+
+/** Older hosts may name the worker but not the exact pairing. Such a machine is inventory only. */
+export function poolTargetOf(value: unknown): PoolTarget | null {
+  if (!value || typeof value !== 'object') return null
+  const { name, workerId, pairedAt, pairingId } = value as Partial<PoolTarget>
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)
+    || typeof workerId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(workerId)
+    || typeof pairedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(pairedAt)
+    || typeof pairingId !== 'string' || !/^[0-9a-f]{64}$/.test(pairingId)) return null
+  return { name, workerId, pairedAt, pairingId }
+}
+
+export const POOL_CAPABILITIES = ['durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1'] as const
+export type PoolCapability = (typeof POOL_CAPABILITIES)[number]
+
 export interface PoolMachine {
   name: string
+  workerId?: string
+  pairedAt?: string
+  pairingId?: string
+  capabilities?: PoolCapability[]
   /** Allowed for the selected checkout and not revoked. False when no checkout is selected. */
   eligible: boolean
   revoked: boolean

@@ -6,7 +6,7 @@ declare module 'hobkin/src/cli/pool/machines.mjs' {
     >
   }
   export function listMachines(root: string): Array<{
-    name: string; link: MachineLink; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
+    name: string; workerId?: string; pairedAt?: string; pairingId?: string; facts?: { capabilities?: unknown }; link: MachineLink; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
     occupied: number; slots: number; free: number
   }>
   export function pairMachine(root: string, machine: { name: string; link: MachineLink; code: string }, options?: { link?: PoolLink }): Promise<unknown>

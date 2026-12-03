@@ -1,4 +1,5 @@
 import type { ClaudeModel } from './claude-code.ts'
+import type { PoolTarget } from './pool.ts'
 import type { AgentContext } from './context.ts'
 import type { Effort, TierId } from '../tiers/tiers.ts'
 
@@ -43,6 +44,8 @@ export interface HobkinSummary {
   /** The folder it works in. */
   cwd: string
   engine: HobkinEngine
+  machine?: PoolTarget
+  subagentMachine?: PoolTarget
   /** Left out for a hobkin the user talks to, and by a runtime from before 2026-11-28. */
   mode?: HobkinMode
   /** `working` while a turn runs, `waiting` between turns. An ended hobkin is not listed. */

@@ -1,7 +1,7 @@
 import { allowProject, denyProject, listMachines, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
 import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
 import { projectOf } from 'hobkin/src/cli/pool/source.mjs'
-import type { PoolOverview, PoolJobState } from '#shared/protocol/pool.ts'
+import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 const isActive = (state: string): state is PoolJobState =>
@@ -19,8 +19,10 @@ function projectKey(cwd?: string): string | null {
 /** Only the last known facts the window needs. Reading this never contacts a worker. */
 function overview(root: string, cwd?: string): PoolOverview {
   const project = projectKey(cwd)
-  const machines = registeredMachines(root).map(({ name, projects, revokedAt, reachable, occupied, slots, free }) => ({
+  const machines = registeredMachines(root).map(({ name, workerId, pairedAt, pairingId, facts, projects, revokedAt, reachable, occupied, slots, free }) => ({
     name,
+    ...(workerId && pairedAt && pairingId ? { workerId, pairedAt, pairingId } : {}),
+    ...(Array.isArray(facts?.capabilities) ? { capabilities: POOL_CAPABILITIES.filter(cap => (facts.capabilities as unknown[]).includes(cap)) } : {}),
     eligible: !revokedAt && project !== null && (projects ?? []).includes(project),
     revoked: Boolean(revokedAt),
     reachable: reachable ?? null,

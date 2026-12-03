@@ -124,7 +124,12 @@ async function freeBranch(folder, wanted) {
   }
 }
 
-const runIdOf = (now, slug) => `${iso(now).replace(/\D/g, '').slice(0, 12)}-${slug}`;
+function runIdOf(root, now, slug) {
+  const prefix = `${iso(now).replace(/\D/g, '').slice(0, 12)}-${slug}`;
+  let id = prefix;
+  for (let n = 2; existsSync(runDirectory(root, id)); n++) id = `${prefix}-${n}`;
+  return id;
+}
 
 function assertProject(project, slug) {
   if (!project || project.state !== 'chosen') throw Error(`${slug} is not a project Work has.`);
@@ -163,7 +168,7 @@ export async function planRun(root, { slug, idea, tier }, { now = Date.now(), me
   await git(folder, 'switch', '-q', '-c', branch, baseCommit);
   const remote = (await gitOrNothing(folder, 'remote', 'get-url', 'origin')) || null;
   const run = {
-    id: runIdOf(now, slug), slug, name: nameOf(project), folder, remote, base, baseCommit, branch, idea: words, tier,
+    id: runIdOf(root, now, slug), slug, name: nameOf(project), folder, remote, base, baseCommit, branch, idea: words, tier,
     phase: 'planning', step: 'drafts', round: 1, planned: false, approved: false, answers: {},
     startedAt: iso(now), buildingSince: null, builtMs: 0, waitingUntil: null, stoppedAt: null, doneAt: null,
     spawned: 0, tokens: 0, pr: null, lines: remote ? [] : ['This project has no remote, so its branch stays on this computer and no pull request opens.'],
@@ -178,13 +183,13 @@ export async function planRun(root, { slug, idea, tier }, { now = Date.now(), me
  * Go Ludicrous: the user's approval of the plan, and after a stop the word to carry on. Its answers to the planners' questions stand in for
  * their picks. Only the window says it, and it is the user's word for this run alone (076, Building).
  */
-export function approveRun(root, { answers = {} } = {}, now = Date.now()) {
+export function approveRun(root, { answers = {}, workerGrant = null } = {}, now = Date.now()) {
   const run = readRun(root);
   if (!run) throw Error('Plan a run first, with Let\'s plan this.');
   const resumes = run.phase === 'stopped' && run.planned;
   if (run.phase !== 'plan-ready' && !resumes) throw Error(`Go Ludicrous waits for a plan, and this run is ${run.phase}.`);
   return changeRun(root, run, {
-    approved: true, answers: { ...run.answers, ...answers }, phase: 'building', buildingSince: iso(now), stoppedAt: null, waitingUntil: null,
+    approved: true, workerGrant, answers: { ...run.answers, ...answers }, phase: 'building', buildingSince: iso(now), stoppedAt: null, waitingUntil: null,
   });
 }
 

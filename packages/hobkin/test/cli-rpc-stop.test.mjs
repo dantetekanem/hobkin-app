@@ -438,6 +438,27 @@ function application(h) {
 }
 const control = (mode, attemptId = '11111111-1111-4111-8111-111111111111') => ({ kind: 'main', runId: 'original', mode, attemptId });
 
+test('an external turn offers Stop, never local Force, and a stop request is not a worker acknowledgement', options, async () => {
+  const app = application({ runtime: { active: new Map(), stopControls: () => ({ targets: [] }) } });
+  const runId = 'hobkin:a1b2c3d4:1', record = { id: 'a1b2c3d4', title: 'My chat', state: 'working', run: runId, compute: { machine: { name: 'studio' } } };
+  const calls = [];
+  app.hobkins = { records: { [record.id]: record }, async stopOnCompute(id, run) { calls.push([id, run]); return { pending: true }; } };
+  const args = { ...control('stop'), kind: 'run', runId };
+  const target = app.stopControls().targets.find(row => row.runId === runId);
+  assert.equal(target?.canStop, true);
+  assert.equal(target.canForce, false);
+  await assert.rejects(app.stopExecution({ ...args, mode: 'force' }), /force|external/i);
+  await assert.rejects(app.stopExecution({ ...args, runId: `${runId}-old` }), /stale/i);
+  const receipt = await app.stopExecution(args);
+  assert.deepEqual(calls, [[record.id, runId]]);
+  assert.equal(receipt.stop.status, 'unknown');
+  assert.notEqual(receipt.closure.status, 'confirmed');
+  assert.match(receipt.message, /studio.*confirm/i);
+  record.state = 'waiting'; record.run = null;
+  assert.ok(!app.stopControls().targets.some(row => row.runId === runId));
+  await assert.rejects(app.stopExecution(args), /stale/i);
+});
+
 test('main Force starts parent and descendants during pending Stop; drafts and notice are claimed once', options, async t => {
   const h = fixture(t), abort = Promise.withResolvers(), calls = [], app = application(h);
   h.cleanup.push(() => abort.resolve()); h.session.abort = () => abort.promise;

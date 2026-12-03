@@ -6,6 +6,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     if (!Number.isSafeInteger(limit) || limit < 1) throw Error('Invalid owned-agent limit');
   }
   if (typeof adapter?.start !== 'function') throw Error('Owned adapter required');
+  const briefs = new Map();
   const nodes = new Map(), handles = new Map(), stops = new Map(), forces = new Map();
   const occupied = node => !node.root && ['running', 'cancelling', 'unknown'].includes(node.status);
   const snapshot = node => ({ ...node });
@@ -26,8 +27,8 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     if (!within(scopeId, node)) throw Error('Identity outside owned scope');
     return node;
   }
-  function settle(node, status, report) {
-    if (node.status !== 'running') return;
+  function settle(node, status, report, confirmed = false) {
+    if (node.status !== 'running' && !(confirmed && occupied(node))) return;
     node.status = status;
     if (status === 'completed') node.report = typeof report === 'string' ? report.slice(0, 8000) : '';
     handles.delete(node.id);
@@ -36,10 +37,16 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
   function start(node) {
     node.status = 'running';
     try {
-      const handle = adapter.start(Object.freeze(snapshot(node)));
+      const brief = briefs.get(node.id);
+      briefs.delete(node.id);
+      const handle = adapter.start(Object.freeze(snapshot(node)), brief);
       if (!handle || typeof handle.cancel !== 'function' || typeof handle.result?.then !== 'function') throw Error('Invalid adapter handle');
       handles.set(node.id, handle);
-      Promise.resolve(handle.result).then(report => settle(node, 'completed', report), () => settle(node, 'failed'));
+      Promise.resolve(handle.result).then(report => settle(node, 'completed', report), error => {
+        if (error?.cleanupUnknown) { if (occupied(node)) node.status = 'unknown'; return; }
+        if (error?.closedStatus) settle(node, error.closedStatus, '', true);
+        else settle(node, 'failed');
+      });
     } catch {
       settle(node, 'failed');
     }
@@ -55,7 +62,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     nodes.set(id, { id, parentId: null, rootId: id, depth: 0, status: 'running', allowHelpers: allowHelpers === true, root: true });
     return snapshot(get(id));
   }
-  function spawn(parentId, { name, allowHelpers = true }) {
+  function spawn(parentId, { name, allowHelpers = true, brief }) {
     const parent = get(parentId);
     if (parent.status !== 'running') throw Error('Parent is not active');
     if (!parent.allowHelpers) throw Error('Direction prohibits helpers');
@@ -65,6 +72,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     if (children.filter(node => node.rootId === parent.rootId).length >= maxDescendants) throw Error('Owned descendant limit exceeded');
     if (children.filter(occupied).length >= maxRunning && children.filter(node => node.status === 'queued').length >= maxQueued) throw Error('Owned capacity exceeded');
     const node = { id: randomUUID(), parentId, rootId: parent.rootId, depth: parent.depth + 1, name: name.trim(), allowHelpers, status: 'queued' };
+    if (brief !== undefined) briefs.set(node.id, brief);
     nodes.set(node.id, node);
     drain();
     return snapshot(node);
@@ -73,21 +81,26 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     get(scopeId);
     return [...nodes.values()].filter(node => node.id !== scopeId && within(scopeId, node)).map(snapshot);
   }
+  function recordStop(node, receipt) {
+    if (!occupied(node)) return;
+    node.status = receipt === true ? 'cancelled'
+      : ['cancelled', 'completed', 'failed'].includes(receipt?.closedStatus) ? receipt.closedStatus : 'unknown';
+    if (node.status !== 'unknown') handles.delete(node.id);
+  }
   async function cancel(scopeId, id) {
     const target = scoped(scopeId, id);
     const branch = [...nodes.values()].filter(node => within(target.id, node));
     // Freeze admission and the queue before any asynchronous teardown can release capacity.
     for (const node of branch) {
-      if (node.status === 'queued' || (node.root && node.status === 'running')) node.status = 'cancelled';
+      if (node.status === 'queued' || (node.root && node.status === 'running')) { briefs.delete(node.id); node.status = 'cancelled'; }
       else if (node.status === 'running') node.status = 'cancelling';
     }
     await Promise.all(branch.map(async node => {
       if (node.status !== 'cancelling') return;
       if (!stops.has(node.id)) stops.set(node.id, (async () => {
         let confirmed = false;
-        try { confirmed = await handles.get(node.id)?.cancel() === true; } catch { /* Retain custody. */ }
-        if (occupied(node)) node.status = confirmed ? 'cancelled' : 'unknown';
-        if (node.status === 'cancelled') handles.delete(node.id);
+        try { confirmed = await handles.get(node.id)?.cancel(); } catch { /* Retain custody. */ }
+        recordStop(node, confirmed);
       })());
       await stops.get(node.id);
     }));
@@ -99,6 +112,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     const branch = [...nodes.values()].filter(node => within(target.id, node));
     for (const node of branch) {
       if (node.status === 'queued' || (node.root && node.status === 'running')) {
+        briefs.delete(node.id);
         node.status = 'cancelled';
       } else if (occupied(node)) {
         node.status = 'cancelling';
@@ -112,10 +126,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
           receipt = handles.get(node.id)?.force?.();
         } catch { receipt = false; }
         forces.set(node.id, Promise.resolve(receipt).catch(() => false)
-          .then(confirmed => {
-            if (occupied(node)) node.status = confirmed === true ? 'cancelled' : 'unknown';
-            if (node.status === 'cancelled') handles.delete(node.id);
-          })
+          .then(receipt => recordStop(node, receipt))
           .finally(() => { forces.delete(node.id); }));
       }
       return forces.get(node.id);

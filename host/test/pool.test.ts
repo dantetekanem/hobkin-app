@@ -28,11 +28,14 @@ test('pool overview projects public machine facts and only active jobs', async (
     mkdirSync(cwd)
     const machine = { slots: 2, projects: [realpathSync(cwd)], token: 'private', link: { destination: 'private' } }
     writeFileSync(join(pool, 'machines.json'), JSON.stringify({
-      alpha: { ...machine, name: 'alpha' },
+      alpha: { ...machine, name: 'alpha', workerId: '6d08943b-f091-4ac6-8dcc-0c299e88ce95', pairedAt: '2026-12-03T01:00:00.000Z' },
       beta: { ...machine, name: 'beta', revokedAt: 'yesterday' },
       gamma: { ...machine, name: 'gamma', projects: [] },
     }))
-    writeFileSync(join(pool, 'contact.json'), JSON.stringify({ alpha: { reachable: false }, beta: { reachable: true } }))
+    writeFileSync(join(pool, 'contact.json'), JSON.stringify({
+      alpha: { reachable: false, facts: { capabilities: ['durable-chat-v1', 'private-detail'] } },
+      beta: { reachable: true },
+    }))
     const record = (suffix: string, fields: object) => {
       const id = `job-00000000000${suffix}`
       writeFileSync(join(pool, 'jobs', `${id}.json`), JSON.stringify({ id, title: suffix, ...fields, briefFile: 'private' }))
@@ -46,7 +49,7 @@ test('pool overview projects public machine facts and only active jobs', async (
     const reading = await runCommand(poolHandlers(() => root), 'pool.overview', { cwd })
     expect(reading).toEqual({ ok: true, value: {
       machines: [
-        { name: 'alpha', eligible: true, revoked: false, reachable: false, occupied: 1, slots: 2, free: 1 },
+        { name: 'alpha', workerId: '6d08943b-f091-4ac6-8dcc-0c299e88ce95', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: expect.stringMatching(/^[0-9a-f]{64}$/), capabilities: ['durable-chat-v1'], eligible: true, revoked: false, reachable: false, occupied: 1, slots: 2, free: 1 },
         { name: 'beta', eligible: false, revoked: true, reachable: true, occupied: 0, slots: 2, free: 0 },
         { name: 'gamma', eligible: false, revoked: false, reachable: null, occupied: 0, slots: 2, free: 2 },
       ],

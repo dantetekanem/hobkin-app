@@ -202,7 +202,8 @@ export class HobkinRuntime {
 
   interruptAbandonedRuns() {
     return this.change(state => {
-      const stopped = Object.values(state.runs).filter(run => run.status === 'running');
+      // The pool, not this Mac process, owns an admitted external chat turn. Its durable job settles it.
+      const stopped = Object.values(state.runs).filter(run => run.status === 'running' && !run.poolChatJob);
       for (const run of stopped) {
         if (run.kind === 'main' && !run.parentRunId && run.sessionId) {
           const identity = { runId: run.id, sessionId: run.sessionId };

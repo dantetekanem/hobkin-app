@@ -15,11 +15,12 @@ import { answersChangePlan, PLANNERS, planningTasks, planView, ROUND_OF } from '
 import { factsOf, fileReport, foldTrails, plainReport, publishRun, reportFile } from './compile.mjs';
 import { systemPrompt, taskPrompt } from './prompts.mjs';
 import { saveUnfinished } from './stop.mjs';
+import { assertPacketCheckout, grantPacketWorker, packetWorkers, reservePacket, settlePackets } from './remote-packets.mjs';
 import { approveRun, buildingMs, changeRun, machineTiers, mcpServersOf, measureComputer, piAgentDirectory, planRun, readRun, runDirectory, START_SPACING_MS, underWay } from './run.mjs';
 
 /**
- * The conductor (076): the runtime code that owns a Ludicrous run. Every agent of the run is a Pi it starts, in a process group of its own,
- * and only it starts or stops one. It keeps the tier full while the queues hold ready packets, one start each spacing, with one leader for
+ * The conductor (076) owns the run. Its local agents are Pi process groups; externally approved packet workers are durable pool jobs,
+ * never local PIDs. It keeps the tier full while the queues hold ready packets, one start each spacing, with one leader for
  * each open area and a share of the workers for each by its ready packets. It writes the counts history once a minute, holds the Mac awake
  * while the run builds, and after a hobkin restart kills what is left of the run's agents and builds again from the trails.
  * hobkin's own tick calls `tick` each second.
@@ -151,6 +152,7 @@ function failureLines(final, area) {
 export class LudicrousConductor {
   constructor({ root, config, now = Date.now, start = startProcess, kill = killGroup, left = groupsLeft, sweepRun = sweep, awake = holdAwake, measure = measureComputer, spacingMs = START_SPACING_MS, piAgentDir = piAgentDirectory(), onChange = () => {}, gh } = {}) {
     Object.assign(this, { root, config, now, start, kill, left, sweepRun, awake, measure, spacingMs, piAgentDir, onChange, gh });
+    this.commands = Promise.resolve();
     this.live = new Map();
     this.ended = [];
     this.lastStartAt = -Infinity;
@@ -160,6 +162,13 @@ export class LudicrousConductor {
     this.minute = null;
     this.release = null;
     this.toolsFor = null;
+  }
+
+  // Window commands and ticks cannot race a packet reservation, landing transaction, or stop.
+  ordered(work) {
+    const next = this.commands.then(work);
+    this.commands = next.catch(() => {});
+    return next;
   }
 
   get run() {
@@ -246,8 +255,10 @@ export class LudicrousConductor {
     return agents.map(({ record }) => record);
   }
 
-  /** hobkin is closing: the run's agents end with it, with no compile, and the next start builds again from the trails. */
-  async close() {
+  /** End the Mac processes with no compile. Remote reservations survive shutdown: the next tick follows the same jobs. */
+  close() { return this.ordered(() => this.closeLocal()); }
+
+  async closeLocal() {
     const run = this.run;
     const killed = await this.killAll(run, 5000);
     this.live.clear();
@@ -278,15 +289,29 @@ export class LudicrousConductor {
 
   // The window's commands. Each one changes the run and lets the next tick act on it.
 
-  async plan(asked) {
-    const run = await planRun(this.root, asked, { now: this.now(), measure: this.measure });
-    this.onChange();
-    return run;
+  plan(asked) {
+    return this.ordered(async () => {
+      const run = await planRun(this.root, asked, { now: this.now(), measure: this.measure });
+      this.onChange();
+      return run;
+    });
   }
 
   /** Go Ludicrous: building from the plan, after one short step for the delivery planner when the user's answers change it. */
-  async go({ answers = {} } = {}) {
-    let run = approveRun(this.root, { answers }, this.now());
+  go({ answers = {}, workerMachine } = {}) {
+    return this.ordered(() => {
+      if (workerMachine) throw Error('External workers require Go with an explicit run and compute grant.');
+      if (this.run?.workerGrant && packetWorkers(this.root, this.run).length) throw Error('A remote packet still has an unresolved outcome.');
+      return this.approve(answers, null);
+    });
+  }
+
+  goOnCompute({ runId, workerMachine, answers = {} }) {
+    return this.ordered(() => this.approve(answers, grantPacketWorker(this.root, runId, workerMachine)));
+  }
+
+  approve(answers, workerGrant) {
+    let run = approveRun(this.root, { answers, workerGrant }, this.now());
     if (answersChangePlan(run.folder, run.answers)) {
       run = changeRun(this.root, run, { phase: 'planning', step: 'answers', round: ROUND_OF.answers, buildingSince: null });
     }
@@ -298,10 +323,18 @@ export class LudicrousConductor {
    * Stop (A9): every agent killed at once, its whole process group, then anything left with the run's mark, such as a dev server. A run
    * stopped while it planned compiles nothing. After building, the compile keeps what the agents finished and puts it in the pull request.
    */
-  async stop() {
+  stop() { return this.ordered(() => this.stopRun()); }
+
+  async stopRun() {
     const asked = this.run;
     if (!asked || !['planning', 'plan-ready', 'building', 'waiting'].includes(asked.phase)) throw Error('Ludicrous has nothing running to stop.');
 
+    if (asked.workerGrant && asked.planned) {
+      // Invalidate dispatch/landing before the first await. A restart here resumes cancelling the SAME pool jobs.
+      changeRun(this.root, asked, { phase: 'compiling', compile: { reason: 'stop', step: 'save', killed: [], saved: [] },
+        stoppedAt: iso(this.now()), builtMs: buildingMs(asked, this.now()), buildingSince: null, waitingUntil: null, probing: false });
+      await this.followPackets(this.run);
+    }
     const killed = await this.killAll(asked);
     this.live.clear();
     this.ended = [];
@@ -433,11 +466,19 @@ export class LudicrousConductor {
   }
 
   /** hobkin's tick: what ended first, then the run's phase, then the counts. Nothing here throws into hobkin's tick. */
-  async tick() {
+  tick() { return this.ordered(() => this.runTick()); }
+
+  followPackets(run) {
+    return settlePackets(this.root, run, { now: this.now(), mostTries: MOST_TRIES, onLimit: limit => this.subscriptionEnded(limit) });
+  }
+
+  async runTick() {
     if (!this.run) return;
     try {
       await this.settleEnded(this.run);
+      await this.followPackets(this.run);
       const run = this.run;
+      if (run.workerGrant && ['planning', 'building'].includes(run.phase)) assertPacketCheckout(this.root, run);
       if (run.phase === 'planning') await this.planning(run);
       else if (run.phase === 'building') await this.building(run);
       else if (run.phase === 'waiting') this.waiting(run);
@@ -561,7 +602,8 @@ export class LudicrousConductor {
     const areas = areasNow(run.folder, plan, readJson(packetsFile(directory), {}));
     if (areas.every(area => area.done)) return this.allDone(run);
 
-    const running = this.running();
+    // Queued packets reserve tier capacity but are not counted as running until the worker says so.
+    const running = [...this.running(), ...packetWorkers(this.root, run)];
     const full = running.length >= run.tier;
     // With no reset known, one new agent tries first, and the rest wait until it has run a while (`count`).
     const tryingFirst = run.probing && run.probe;
@@ -595,15 +637,21 @@ export class LudicrousConductor {
       paths: packet.paths.map(path => `- ${path}`).join('\n'),
       trail: `_specs/ludicrous/trails/${area.id}/${packet.id}.md`,
       fix: fixWords(packet),
-      patch: patch ? `An earlier worker on this packet was stopped. Its unfinished edits are in ${patch}: apply them first.` : '',
+      patch: patch && !run.workerGrant ? `An earlier worker on this packet was stopped. Its unfinished edits are in ${patch}: apply them first.` : '',
     });
     const tier = PACKET_TIERS.includes(packet.tier) ? packet.tier : 'mid';
+    if (run.workerGrant) {
+      const record = reservePacket(this.root, run, packet, { ...tierBinding(this.settings(), tier), tier, prompt, now: this.now() });
+      this.lastStartAt = this.now();
+      return record;
+    }
     return this.startAgent(run, { role: 'worker', tier, area: area.id, packet, prompt });
   }
 
   /** The compile, a step a tick: the unfinished work saved and taken out, the compile agent, then the report, the push and the pull request. */
   async compiling(run) {
     const compile = run.compile ?? { reason: 'stop', step: 'save', killed: [] };
+    if (run.workerGrant) assertPacketCheckout(this.root, run, { clean: compile.step !== 'save' && !this.running('compile').length });
     if (compile.step === 'save') return this.saveStep(run, compile);
     if (compile.step === 'agent') return this.compileAgentStep(run, compile);
     if (compile.step === 'publish') return this.publishStep(run, compile);
@@ -613,7 +661,8 @@ export class LudicrousConductor {
   async saveStep(run, compile) {
     const directory = this.directory(run);
     const killed = compile.killed ?? [];
-    const { saved } = await saveUnfinished(run, { directory, packets: killed });
+    if (packetWorkers(this.root, run).length) return; // A cancel request, including one to an offline worker, is not a stop receipt.
+    const { saved } = await saveUnfinished(run, { directory, packets: killed, leadersOnly: Boolean(run.workerGrant) });
 
     const packets = readJson(packetsFile(directory), {});
     for (const { packet } of killed) {
@@ -625,6 +674,9 @@ export class LudicrousConductor {
     atomicJson(packetsFile(directory), packets);
 
     const kept = saved.map(({ packet, patch, applies }) => ({ packet, patch, applies }));
+    for (const [packet, state] of Object.entries(packets)) {
+      if (state.recovery && state.patch) kept.push({ packet, patch: state.patch });
+    }
     return changeRun(this.root, run, { compile: { ...compile, step: 'agent', saved: kept } });
   }
 
@@ -703,7 +755,7 @@ export class LudicrousConductor {
     for (const agent of this.running('leader')) {
       if (!fixing.has(agent.area)) this.kill(agent.pid);
     }
-    if (this.running().some(agent => !fixing.has(agent.area))) return;
+    if (this.running().some(agent => !fixing.has(agent.area)) || packetWorkers(this.root, run).length) return;
 
     if (final?.state === 'passed') {
       const compile = { reason: 'done', step: 'save', killed: [], saved: [] };
@@ -712,6 +764,7 @@ export class LudicrousConductor {
     if (final?.state === 'running') return;
     if (final?.state === 'failed') return this.fixFinal(run, final);
 
+    if (run.workerGrant) assertPacketCheckout(this.root, run, { clean: true });
     changeRun(this.root, run, { final: { state: 'running', head, rounds: (run.final?.rounds ?? 0) + 1 } });
     return this.startAgent(run, { role: 'final', prompt: taskPrompt('ludicrous-tasks', 'final', { name: run.name }) });
   }
@@ -787,10 +840,12 @@ export class LudicrousConductor {
     if (!run || !['planning', 'building', 'waiting', 'compiling'].includes(run.phase)) return;
     const now = this.now();
     const minute = Math.floor(now / MINUTE_MS);
-    const running = this.running();
+    const remotes = packetWorkers(this.root, run).filter(each => each.status === 'running');
+    const running = [...this.running(), ...remotes];
 
     // The agent that tried has run two minutes without the limit: the subscription is back, and the tier fills again.
-    const tryHeld = run.probing && run.probe && this.live.has(run.probe.id) && now - Date.parse(run.probe.at) > PROBE_HOLDS_MS;
+    const probing = run.probing && run.probe && running.find(agent => agent.id === run.probe.id);
+    const tryHeld = probing && now - Date.parse(probing.status ? run.probe.confirmedAt : run.probe.at) > PROBE_HOLDS_MS;
     if (tryHeld) changeRun(this.root, run, { probing: false, probe: null });
 
     if (this.minute && this.minute.at !== minute) {
@@ -801,7 +856,7 @@ export class LudicrousConductor {
   }
 
   writeMinute(run, { at, most }, running) {
-    for (const record of running) this.addTokens(run, record);
+    for (const record of running) if (record.session) this.addTokens(run, record);
     const areas = {};
     for (const agent of running) {
       if (agent.area) areas[agent.area] = (areas[agent.area] ?? 0) + 1;
@@ -848,7 +903,8 @@ export class LudicrousConductor {
     const machine = this.machine();
     if (!run) return { run: null, machine };
 
-    const running = this.running();
+    const remote = packetWorkers(this.root, run);
+    const running = [...this.running(), ...remote.filter(each => each.status === 'running')];
     const showsPlan = run.phase === 'plan-ready' || (run.phase === 'stopped' && run.planned);
     return {
       run: {
@@ -862,6 +918,8 @@ export class LudicrousConductor {
         step: run.step ?? null,
         round: run.round ?? null,
         planned: run.planned,
+        ...(run.workerGrant ? { workerMachine: { name: run.workerGrant.name, workerId: run.workerGrant.workerId, pairedAt: run.workerGrant.pairedAt, pairingId: run.workerGrant.pairingId },
+          packetWorkers: Object.fromEntries(['queued', 'running', 'unknown'].map(status => [status, remote.filter(each => each.status === status).length])) } : {}),
         compiling: run.compile?.reason ?? null,
         waitingUntil: run.waitingUntil,
         pr: run.pr,

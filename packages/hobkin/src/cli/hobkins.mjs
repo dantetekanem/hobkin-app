@@ -9,6 +9,7 @@ import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
+import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkRemoteWords, stopChat } from './pool/chat.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
@@ -193,14 +194,15 @@ const turnStatus = status => {
 };
 
 /** A run stopped by nobody was stopped by hobkin stopping or crashing. */
-const cutOff = run => !run || (run.status === 'interrupted' && !run.userStop);
+const wasStopped = run => run.userStop || (run.poolChatJob && run.status === 'interrupted');
+const cutOff = run => !run || (run.status === 'interrupted' && !wasStopped(run));
 
 function lastOf(run, at) {
   if (!run) return { status: 'failed', said: 'Its turn could not start.', at };
   const status = turnStatus(run.status);
   if (status === 'completed') return { status, said: clip(run.result?.text) || 'It finished without saying anything.', at };
   if (status === 'failed') return { status, said: clip(run.result?.error ?? run.error) || clip(run.result?.text) || 'It failed without saying why.', at };
-  return { status, said: run.userStop ? STOPPED : 'It was cut off before it finished. Send it a message to carry on.', at };
+  return { status, said: wasStopped(run) ? STOPPED : 'It was cut off before it finished. Send it a message to carry on.', at };
 }
 
 function turnOf(run) {
@@ -215,11 +217,23 @@ function turnOf(run) {
     askedAt: run.startedAt,
     status,
     reply: status !== 'running' && run.result?.text?.trim() ? run.result.text : null,
-    error: status === 'interrupted' ? (run.userStop ? STOPPED : 'It was cut off before it finished.') : failure,
+    error: status === 'interrupted' ? (wasStopped(run) ? STOPPED : 'It was cut off before it finished.') : failure,
     endedAt: run.finishedAt ?? null,
     // What the user added to it while it worked, as its run keeps it (`HobkinRunner.keepNotes`).
     ...(run.notes?.length ? { notes: run.notes } : {}),
   };
+}
+
+const targetOf = ({ name, workerId, pairedAt, pairingId }) => ({ name, workerId, pairedAt, pairingId });
+function checkDisplayedWorker(compute, expected) {
+  const actual = compute?.machine ?? compute?.subagentMachine;
+  if (!expected && !actual) return;
+  if (!expected) throw Error('Only the user window can send a turn with an external compute grant.');
+  if (!actual || !Object.keys(targetOf(actual)).every(key => expected[key] === actual[key])) throw Error('The displayed worker pairing no longer matches this conversation. Nothing was sent.');
+}
+
+function expireChildGrant(record) {
+  if (record.compute?.subagentMachine) delete record.compute;
 }
 
 /** A record as the window reads it (`HobkinSummary`). */
@@ -229,6 +243,8 @@ const summaryOf = record => ({
   cwd: record.cwd,
   engine: copy(record.engine),
   ...(record.mode ? { mode: record.mode } : {}),
+  ...(record.compute?.machine ? { machine: targetOf(record.compute.machine) } : {}),
+  ...(record.compute?.subagentMachine ? { subagentMachine: targetOf(record.compute.subagentMachine) } : {}),
   state: record.state,
   turns: record.turns,
   run: record.run,
@@ -314,16 +330,18 @@ export class Hobkins {
     return result;
   }
 
-  /** After a restart no turn is running, so a hobkin that was working waits, and says it was cut off. */
+  /** Repair a thread pointer left behind by a restart. Unsettled pool turns keep their original run. */
   open() {
     const at = this.at();
     return this.change((hobkins, state) => {
       for (const record of Object.values(hobkins)) {
         const run = state.runs[record.run];
         if (record.state !== 'working' || run?.status === 'running') continue;
+        expireChildGrant(record);
         Object.assign(record, {
           state: 'waiting', run: null,
           last: cutOff(run) ? { status: 'interrupted', said: CUT_OFF, at } : lastOf(run, at),
+          ...(record.compute?.machine && run?.result?.sessionId ? { engineSession: run.result.sessionId } : {}),
           waiting: { since: at, seen: false },
         });
       }
@@ -340,7 +358,19 @@ export class Hobkins {
    * user gave is never replaced: `none` until something names it, `message` for its first message's first line. `mode`
    * `autoresearch` is kept with it for the window, which draws pi-autoresearch's dashboard on its page (`modeOf`).
    */
-  async start({ text, cwd, engine, title, mode } = {}) {
+  async start(args) {
+    if (args?.machine || args?.subagentMachine) throw Error('Only the user window may grant an external compute destination.');
+    return this.#launch(args);
+  }
+
+  // Called only by the window; selectors on the ordinary start path are not authority.
+  async startOnCompute(args) {
+    const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)));
+    if (compute.machine) checkRemoteWords(args.text, args.images);
+    return this.#launch(args, compute);
+  }
+
+  async #launch({ text, cwd, engine, title, mode } = {}, compute) {
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine);
@@ -349,13 +379,14 @@ export class Hobkins {
     const fields = {
       cwd: folder(cwd),
       engine: runsOn,
+      ...(compute ? { compute } : {}),
       ...(checkedMode ? { mode: checkedMode } : {}),
       title: given || (naming ? madeTitle(naming) : UNNAMED),
       titleBy: given ? 'user' : asked ? 'message' : 'none',
     };
     this.starting();
     const createdAt = this.at();
-    const record = await this.change(hobkins => {
+    const record = await this.change((hobkins, state) => {
       requireRoom(hobkins);
       let id;
       do id = randomBytes(4).toString('hex'); while (hobkins[id]);
@@ -371,9 +402,10 @@ export class Hobkins {
           // Nothing has happened, so there is nothing to look at.
           : { turns: 0, run: null, state: 'waiting', waiting: { since: createdAt, seen: true } }),
       };
+      if (asked && compute?.machine) admitChatTurn(state, hobkins[id], asked, createdAt);
       return hobkins[id];
     });
-    if (asked) this.startTurn(record, asked);
+    if (asked && !compute?.machine) this.startTurn(record, asked);
     // The user writes its first message next, so its process starts while they do.
     else this.warm(record);
     return { id: record.id, run: record.run };
@@ -415,7 +447,7 @@ export class Hobkins {
    * said: the turn starts its own process, as it did before.
    */
   warm(record) {
-    if (!this.warms || this.runner.stopped) return;
+    if (record.compute || !this.warms || this.runner.stopped) return;
     try {
       const binding = this.binding(record.engine);
       if (binding.harness !== 'pi') return;
@@ -434,7 +466,14 @@ export class Hobkins {
    * the turn for them and gives back what it never read (`unsent`). Either way the user's words give that turn a fresh count
    * of messages between hobkins. `images` are the pictures the user attached, as Pi's image content, and go with the words.
    */
-  async say(id, { text, noteId, sentAt, images, queue } = {}) {
+  say(id, args) { return this.#say(id, args); }
+
+  async sayOnCompute(id, args, expectedWorker) {
+    if (!expectedWorker) throw Error('The window must identify the worker pairing it displayed.');
+    return this.#say(id, args, expectedWorker);
+  }
+
+  async #say(id, { text, noteId, sentAt, images, queue } = {}, expectedWorker) {
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
     const asked = message(text);
@@ -442,19 +481,36 @@ export class Hobkins {
     if (unsendable) throw Error(unsendable);
     const pictures = images?.length ? { images } : {};
     for (let tries = 0; tries < SAY_TRIES; tries++) {
-      const record = live(await this.runtime.state(), id);
+      const state = await this.runtime.state();
+      const record = live(state, id);
+      checkDisplayedWorker(record.compute, expectedWorker);
+      if (record.compute) {
+        if (record.compute.machine) {
+          checkRemoteWords(text, images);
+          const prior = noteId && Object.values(state.runs).find(run => run.hobkin?.id === id && run.hobkin.noteId === noteId);
+          if (prior) {
+            if (prior.hobkin.asked !== asked) throw Error('This message id was already used for different words.');
+            return { started: true, queued: false, run: prior.id };
+          }
+          if (record.state !== 'waiting') throw Error('This worker is still working. Wait for its answer before sending another turn.');
+          if (record.last && record.last.status !== 'completed') throw Error('That worker session did not complete its previous turn. Start a new conversation.');
+        }
+        checkChatGrant(this.root, record);
+      }
       if (record.state === 'waiting') {
         this.starting();
-        const next = await this.change(hobkins => {
+        const next = await this.change((hobkins, state) => {
           const current = hobkins[id];
           if (current?.state !== 'waiting') return null;
+          checkDisplayedWorker(current.compute, expectedWorker);
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
           // One that nothing has named yet takes its name from the first thing it is asked.
           if (current.titleBy === 'none') Object.assign(current, { title: madeTitle(asked) || current.title, titleBy: 'message' });
+          if (current.compute?.machine) admitChatTurn(state, current, asked, this.at(), noteId);
           return current;
         });
         if (!next) continue;
-        this.startTurn(next, asked, null, began, pictures);
+        if (!next.compute?.machine) this.startTurn(next, asked, null, began, pictures);
         return { started: true, queued: false, run: next.run };
       }
       if (asked.length > NOTE_MAX) throw Error(`While it works, a message is at most ${NOTE_MAX} characters. Send the rest when it waits.`);
@@ -485,7 +541,7 @@ export class Hobkins {
   /** Pi's Alt+Up on a working hobkin: what waits for its turn comes back as the user typed it, and the turn goes on. */
   async takeBack(id) {
     const record = live(await this.runtime.state(), id);
-    if (record.state !== 'working') return { unsent: [] };
+    if (record.compute?.machine || record.state !== 'working') return { unsent: [] };
     try {
       const { unsent } = await this.runner.takeBack({ scheduleId: turnSchedule(id), runId: record.run }, { durable: true });
       return { unsent };
@@ -505,7 +561,7 @@ export class Hobkins {
    */
   async wake(id, { text, short = text, from }) {
     const record = this.records[id];
-    if (!record || record.state === 'ended') return { gone: true };
+    if (!record || record.state === 'ended' || record.compute) return { gone: true };
     if (this.runner.stopped) return null;
     if (record.state === 'waiting') {
       const next = await this.change(hobkins => {
@@ -551,7 +607,7 @@ export class Hobkins {
   startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
-    const { harness, model, effort, tier } = this.binding(record.engine);
+    const { harness, model, effort, tier } = record.compute?.binding ?? this.binding(record.engine);
     const token = this.tokenOf(record.id);
     this.tokens.set(token, { id: record.id, run: runId });
     const resume = record.engine.kind === 'claude' && record.engineSession ? record.engineSession : undefined;
@@ -569,6 +625,7 @@ export class Hobkins {
       id: runId, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
       harness, model, effort, ...(tier ? { tier } : {}), cwd: record.cwd, harnessId,
       hobkin: { id: record.id, turn: n, asked, ...(from ? { from } : {}) },
+      ...(!from && n === 1 && record.compute?.subagentMachine ? { subagentCompute: { ...record.compute.subagentMachine, project: record.compute.project, revision: record.compute.revision, relativeCwd: record.compute.relativeCwd } } : {}),
     };
     const { work } = this.runner.startTracked(request, async signal => {
       const admitted = Date.now();
@@ -615,6 +672,7 @@ export class Hobkins {
     return this.change(hobkins => {
       const record = hobkins[id];
       if (record?.state !== 'working' || record.run !== runId) return;
+      expireChildGrant(record);
       Object.assign(record, {
         state: 'waiting', run: null,
         last: stopping ? { status: 'interrupted', said: CUT_OFF, at } : lastOf(run, at),
@@ -648,7 +706,8 @@ export class Hobkins {
       if (!record) throw Error('There is no hobkin with that id.');
       if (record.state === 'ended') {
         requireRoom(records);
-        const hasSession = record.engine.kind === 'claude' ? Boolean(record.engineSession) : existsSync(record.sessionFile);
+        const externalSession = record.compute?.machine || record.engine.kind === 'claude';
+        const hasSession = externalSession ? Boolean(record.engineSession) : existsSync(record.sessionFile);
         if (record.turns && !hasSession) {
           throw Error('The saved session is unavailable. You can still read this conversation.');
         }
@@ -667,11 +726,17 @@ export class Hobkins {
       const record = hobkins[id];
       if (!record || record.state === 'ended') return null;
       const { run } = record;
+      if (record.compute?.machine && run) {
+        stopChat(this.root, record, state.runs[run]);
+        return { pending: true };
+      }
+      expireChildGrant(record);
       Object.assign(record, { state: 'ended', run: null, waiting: null, endedAt });
       for (const mail of Object.values(state.hobkinMail ?? {})) if (mail.to === id) delete state.hobkinMail[mail.id];
       return { run };
     });
     if (!ended) throw Error('That hobkin has ended.');
+    if (ended.pending) throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
     if (ended.run) await this.runner.kill(ended.run, { source: 'user', reason: 'The user ended this hobkin.' });
     await this.ending.get(id);
     this.hobkinTokens.delete(id);
@@ -694,6 +759,7 @@ export class Hobkins {
   async changeEngine(id, change) {
     const state = await this.runtime.state();
     const record = live(state, id);
+    if (record.compute) throw Error('The binding for this external compute grant was chosen at launch.');
     if (record.engine.kind === 'claude') return this.changeClaudeEngine(record, change);
     const asked = bindingChange(change);
     const turn = record.state === 'working' && record.run ? state.runs[record.run] : null;
@@ -777,7 +843,7 @@ export class Hobkins {
     if (index?.toTitle === false) return [];
     const state = await this.runtime.state();
     return Object.values(state.hobkins ?? {})
-      .filter(record => record.state !== 'ended' && record.titleBy === 'message')
+      .filter(record => !record.compute?.machine && record.state !== 'ended' && record.titleBy === 'message')
       .flatMap(record => {
         const first = state.runs[turnRunId(record.id, 1)];
         const asked = first?.hobkin?.asked;
@@ -819,6 +885,7 @@ export class Hobkins {
    */
   async commands(id) {
     const record = live(await this.runtime.state(), id);
+    if (record.compute?.machine) return [];
     if (record.state === 'working' && record.run) return this.runtime.runCommands(record.run);
     return (await keptCommands(record.sessionFile)) ?? [];
   }
@@ -915,6 +982,7 @@ export class Hobkins {
     const kept = await this.change((hobkins, state) => {
       if (to !== 'main') {
         if (typeof to !== 'string' || !Object.hasOwn(hobkins, to)) return { refused: NO_SUCH };
+        if (hobkins[to].compute) return { refused: 'Only the user window can send turns with this external compute grant.' };
         if (hobkins[to].state === 'ended') return { refused: 'Nothing was sent: that hobkin has ended.' };
       }
       state.hobkinMail ??= {};
@@ -951,7 +1019,7 @@ export class Hobkins {
       const next = await this.change((hobkins, state) => {
         const record = hobkins[to];
         const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
-        if (record?.state !== 'waiting' || !mail || this.runner.stopped) return null;
+        if (record?.state !== 'waiting' || record.compute || !mail || this.runner.stopped) return null;
         delete state.hobkinMail[mail.id];
         // The turn holds the message's count, so what it sends follows from the same word of the user.
         Object.assign(record, { state: 'working', turns: record.turns + 1, run: turnRunId(to, record.turns + 1), waiting: null, count: mail.count });
@@ -1053,12 +1121,50 @@ export class Hobkins {
   /** Each tick: what `hobkin tell` and `hobkin memory` asked, then messages for durable hobkins that wait. Trouble costs this tick only. */
   async tick() {
     try {
+      await this.reconcileCompute();
       await this.takeTells();
       this.takeMemoryRequests();
       await this.deliver();
     } catch {
       // Nothing is taken from the store before it is delivered, so the next tick looks again.
     }
+  }
+
+  async reconcileCompute() {
+    for (const record of Object.values(this.records)) {
+      if (!record.compute?.machine || !record.run) continue;
+      const run = (await this.runtime.state()).runs[record.run];
+      if (!run) continue;
+      if (run.status !== 'running') { await this.finishTurn(record.id, run.id, run); continue; }
+      let result;
+      try {
+        // Serialize the initial queue write against Stop. After a crash an existing (even archived) job wins;
+        // once submitted, a missing receipt can never be permission to submit this turn again.
+        if (run.poolChatSubmitted) result = chatResult(chatJob(this.root, record, run));
+        else result = await this.runtime.change(state => {
+          const current = state.runs[run.id];
+          if (current.status !== 'running') return null;
+          const job = chatJob(this.root, record, current);
+          if (job.id) current.poolChatSubmitted = true;
+          return chatResult(job);
+        });
+      } catch (error) {
+        result = { status: 'failed', error: String(error.message ?? error), cost: null };
+      }
+      if (result) {
+        const ended = await this.runtime.finish(run.id, result);
+        if (ended) await this.finishTurn(record.id, run.id, ended);
+      }
+    }
+  }
+
+  async stopOnCompute(id, runId) {
+    return this.runtime.change(state => {
+      const record = live(state, id);
+      if (!record.compute?.machine || !runId || record.run !== runId) throw Error('That external turn is no longer working.');
+      stopChat(this.root, record, state.runs[runId]);
+      return { pending: true };
+    });
   }
 
   /** Resolves once every turn that has ended has its record updated. */

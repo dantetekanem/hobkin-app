@@ -1,10 +1,12 @@
+import { admitProfile, finalOwnerGuard, forgetParent, needsSource, profileCall, profileProblem, waitingForParent } from './profile-coordinator.mjs';
+import { CHILD, PACKET, fingerprint, wireJob } from './profile-wire.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import lockfile from 'proper-lockfile';
-import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, newJobId } from './protocol.mjs';
+import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, UUID, newJobId, sha256 } from './protocol.mjs';
 import { place } from './placement.mjs';
 import { makeBundle, projectOf } from './source.mjs';
-import { askCancel, askedCancels, forgetCancel, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
+import { askCancel, askedCancel, askedCancels, forgetCancel, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
 import { coordinatorIdentity, factsOf, poolMachines, readContact, readMachines, writeContact } from './machines.mjs';
 import { createLink, linkWords } from './link.mjs';
 
@@ -39,13 +41,15 @@ function briefOf(file) {
  * revoked, or that no machine it may use is allowed to work on, is refused here, before anything leaves this Mac, and
  * `onEnd` hears of it. Otherwise it waits for the tick, with the reason when it cannot go yet. Nothing is sent here.
  */
-export function submitJob(root, spec, { now = Date.now(), onEnd } = {}) {
+export function submitJob(root, spec, { now = Date.now(), onEnd, authorizeDispatch } = {}) {
   const { title = 'pool job', briefFile, pin = null, tools = [], cwd = process.cwd(), revision = null, tier, model, effort, caller = { kind: 'cli' } } = spec;
   if (pin !== null && !MACHINE_NAME.test(pin)) throw Error('A pool job goes to a paired machine by its name, or to any machine.');
   if (!Array.isArray(tools) || !tools.every(tool => typeof tool === 'string' && TOOL.test(tool))) throw Error('A pool job names its tools such as git or cargo.');
   if (revision !== null && !REVISION.test(revision)) throw Error('A pool job names its revision by the whole name of a commit.');
-  briefOf(briefFile);
+  if (!spec.profile && (spec.id !== undefined || spec.expectedWorkerId !== undefined)) throw Error('A reserved external job needs an explicit execution profile.');
+  const brief = briefOf(briefFile);
   const project = projectOf(cwd);
+  if (spec.profile && project.key !== spec.expectedProject) throw Error('The authorized project no longer matches this checkout.');
   if (revision && !project.git) throw Error(`A revision needs a git checkout, and ${cwd} is not in one.`);
   const job = {
     id: newJobId(), title: String(title).slice(0, 200), createdAt: stamp(now), state: 'queued', reason: null,
@@ -53,12 +57,18 @@ export function submitJob(root, spec, { now = Date.now(), onEnd } = {}) {
     ...(tier ? { tier } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
     briefFile: resolve(briefFile), caller, executions: 0, contact: null, cancel: null, result: null, patch: null,
   };
-  const decision = place(job, poolMachines(root), storedJobs(root));
-  if (decision.kind === 'refuse') Object.assign(job, { state: 'refused', reason: decision.reason, endedAt: stamp(now) });
-  else if (decision.kind === 'wait') job.reason = decision.reason;
-  writeJob(root, job);
-  if (job.state === 'refused' && onEnd) tell({ root, now, onEnd }, job);
-  return { job };
+  function create() {
+    const machines = poolMachines(root);
+    const machine = machines[job.pin];
+    const problem = job.profile && profileProblem(job, machine, machine?.contact?.facts, coordinatorIdentity(root).id);
+    const decision = problem ? { kind: 'refuse', reason: problem } : place(job, machines, storedJobs(root));
+    if (decision.kind === 'refuse') Object.assign(job, { state: 'refused', reason: decision.reason, endedAt: stamp(now) });
+    else if (decision.kind === 'wait') job.reason = decision.reason;
+    writeJob(root, job);
+    if (job.state === 'refused' && onEnd) tell({ root, now, onEnd }, job);
+    return { job };
+  }
+  return spec.profile ? admitProfile(root, spec, job, brief, authorizeDispatch, create) : create();
 }
 
 /**
@@ -144,7 +154,8 @@ function keepContact(tick) {
 /** Whoever asked hears of an ended job once; when that fails the next turn tries again. */
 function tell(tick, job) {
   try {
-    tick.onEnd(job);
+    if (job.profile) forgetParent(tick.root, job.id); // Its owner reads the archived job, not a generic pool session report.
+    else tick.onEnd(job);
   } catch {
     return;
   }
@@ -237,7 +248,8 @@ async function check(tick, machine) {
  * One request about a job, with this hobkin's token: the worker's reply, or null when the machine was not reached or did
  * not answer as the paired worker, which is recorded on the machine and its jobs.
  */
-async function workerCall(tick, machine, body, source = null) {
+async function workerCall(tick, machine, body, source = null, job = null) {
+  if (job?.profile) return profileCall(tick, machine, job, { ...body, op: body.op === 'profile-probe' ? body.op : `${body.op}-profile` }, source, message => noContact(tick, machine, message) || null);
   const answer = await ask(tick, machine, { ...body, coordinator: { id: tick.coordinator.id, token: machine.token } }, source);
   if (!answer.ok) return noContact(tick, machine, answer.message) || null;
   const { reply } = answer;
@@ -260,7 +272,7 @@ async function visit(tick, machine) {
  */
 async function follow(tick, machine, job) {
   const stopping = job.cancel?.state === 'pending';
-  let reply = await workerCall(tick, machine, { op: stopping && job.state !== 'sending' ? 'cancel' : 'status', jobId: job.id });
+  let reply = await workerCall(tick, machine, { op: stopping && job.state !== 'sending' ? 'cancel' : 'status', jobId: job.id }, null, job);
   if (!reply) return false;
   if (!reply.ok && reply.code === 'unknown-job') {
     if (job.state !== 'sending') return vanished(tick, machine, job);
@@ -271,14 +283,21 @@ async function follow(tick, machine, job) {
     }
     return send(tick, machine, job);
   }
-  if (!reply.ok) return true;
+  if (!reply.ok) {
+    if (job.profile && ['id-conflict', 'lost-receipt'].includes(reply.code)) return noContact(tick, machine, 'The original worker no longer has a matching job receipt.');
+    return true;
+  }
   if (stopping && job.state === 'sending' && !WORKER_ENDED.includes(reply.job?.state)) {
-    reply = await workerCall(tick, machine, { op: 'cancel', jobId: job.id });
+    reply = await workerCall(tick, machine, { op: 'cancel', jobId: job.id }, null, job);
     if (!reply) return false;
     if (!reply.ok) return true;
   }
   adopt(tick, machine, job, reply.job ?? {});
-  return WORKER_ENDED.includes(reply.job?.state) ? collect(tick, machine, job) : true;
+  if (!WORKER_ENDED.includes(reply.job?.state)) return true;
+  const problem = currentProfileProblem(tick, job);
+  // Status and stop on the original pairing remain possible after revocation. Do not fetch content from a revoked role.
+  if (problem) return withhold(tick, job, reply.job, problem);
+  return collect(tick, machine, job);
 }
 
 /** What the worker's record says, kept on the Mac's job, short of its end, which `collect` records with the result. */
@@ -310,16 +329,44 @@ function keepPatch(tick, job, patch) {
   const files = Array.isArray(patch.files) ? patch.files.slice(0, MOST_PATCH_FILES)
     .filter(entry => typeof entry?.path === 'string').map(({ status, path }) => ({ status: String(status ?? '?').slice(0, 8), path })) : [];
   const cut = Boolean(patch.cut) || body.length < patch.text.length;
-  return { file, base: job.revision, files, bytes: Buffer.byteLength(body), ...(cut ? { cut: true } : {}) };
+  return { file, base: job.revision, files, bytes: Buffer.byteLength(body), ...(job.profile ? { sha256: sha256(body) } : {}), ...(cut ? { cut: true } : {}) };
+}
+
+function currentProfileProblem(tick, job) {
+  return job.profile && profileProblem(job, readMachines(tick.root)[job.pin], tick.contact[job.pin]?.facts, coordinatorIdentity(tick.root).id);
+}
+
+function withhold(tick, job, record, problem) {
+  const reason = `${problem} The worker's result was withheld.`;
+  if (record.state !== 'cancelled') fail(tick, job, reason);
+  else {
+    Object.assign(job, { state: 'cancelled', reason, endedAt: record.endedAt, result: { outcome: 'cancelled', text: '', error: reason } });
+    save(tick, job);
+    tick.ended.push(job.id);
+  }
+  return true;
 }
 
 /** An ended job's result, kept with its patch beside it. The patch is only saved: nothing applies it. */
 async function collect(tick, machine, job) {
-  const reply = await workerCall(tick, machine, { op: 'result', jobId: job.id });
+  const reply = await workerCall(tick, machine, { op: 'result', jobId: job.id }, null, job);
   if (!reply) return false;
   if (!reply.ok || !WORKER_ENDED.includes(reply.result?.outcome)) return true;
   const { result } = reply;
   const record = reply.job ?? {};
+  if (job.profile) {
+    const problem = currentProfileProblem(tick, job);
+    if (record.state !== result.outcome || (result.outcome === 'finished' && !UUID.test(record.sessionId))) {
+      noContact(tick, machine, 'The protected result did not match its job state or session.');
+      return false;
+    }
+    job.profileReceipt = { workerId: job.expectedWorkerId, fingerprint: job.fingerprint, sessionId: record.sessionId ?? null };
+    if (problem) return withhold(tick, job, record, problem);
+    if (result.patch && (result.patch.base !== job.revision || typeof result.patch.text !== 'string' || result.patch.bytes !== Buffer.byteLength(result.patch.text)
+      || result.patch.bytes > MOST_PATCH_BYTES || result.patch.cut || (job.profile.kind !== PACKET && job.profile.kind !== CHILD))) {
+      fail(tick, job, 'The protected result had an unexpected, incomplete or mismatched patch.'); return true;
+    }
+  }
   job.result = { outcome: result.outcome, text: text(result.text, MOST_RESULT_CHARS), error: typeof result.error === 'string' ? text(result.error, MOST_RESULT_CHARS) : null };
   job.patch = keepPatch(tick, job, result.patch);
   job.state = result.outcome;
@@ -356,7 +403,10 @@ function placeQueued(tick) {
   const sends = [];
   for (const job of tick.jobs.filter(each => each.state === 'queued')) {
     if (job.notBefore > tick.now) continue;
-    const decision = place(job, machines, tick.jobs);
+    const machine = machines[job.pin];
+    const problem = job.profile && profileProblem(job, machine, machine?.contact?.facts, tick.coordinator.id);
+    const decision = problem ? { kind: 'refuse', reason: problem } : waitingForParent(tick.root, job)
+      ? { kind: 'wait', reason: 'Waiting for the parent session to authorize this child.' } : place(job, machines, tick.jobs);
     if (decision.kind === 'refuse') {
       Object.assign(job, { state: 'refused', reason: decision.reason, endedAt: stamp(tick.now) });
       tick.ended.push(job.id);
@@ -384,6 +434,12 @@ function requeue(tick, job, reason, { turnedAway = false } = {}) {
   save(tick, job);
 }
 
+function refuse(tick, job, reason) {
+  Object.assign(job, { state: 'refused', reason, endedAt: stamp(tick.now) });
+  save(tick, job);
+  tick.ended.push(job.id);
+}
+
 function fail(tick, job, reason) {
   Object.assign(job, { state: 'failed', reason, endedAt: stamp(tick.now), result: { outcome: 'failed', text: '', error: reason } });
   save(tick, job);
@@ -403,6 +459,25 @@ async function sendAll(tick, machine, jobs) {
   }
 }
 
+/** No task bytes have left yet, even when a profile/model probe is lost. Revalidate after both bundle and asynchronous consent. */
+async function transferFence(tick, machine, job, sent) {
+  if (fingerprint(sent) !== job.fingerprint) { fail(tick, job, 'The immutable input changed. Nothing was sent.'); return 'skip'; }
+  const before = currentProfileProblem(tick, job);
+  if (before) { refuse(tick, job, before); return 'skip'; }
+  const probe = await workerCall(tick, machine, { op: 'profile-probe', kind: job.profile.kind, model: job.model, effort: job.effort }, null, job);
+  if (!probe) { requeue(tick, job, job.contact?.message); return 'offline'; }
+  if (!probe.ok) { refuse(tick, job, probe.message); return 'skip'; }
+  try {
+    if (projectOf(job.cwd).key !== job.project) throw Error('The authorized checkout changed before transfer.');
+    if (await finalOwnerGuard(tick.root, job) === 'wait') { requeue(tick, job, 'Waiting for the authorizing parent session.'); return 'skip'; }
+  } catch (error) { refuse(tick, job, error.message); return 'skip'; }
+  const after = currentProfileProblem(tick, job);
+  if (after) { refuse(tick, job, after); return 'skip'; }
+  const cancel = askedCancel(tick.root, job.id);
+  if (cancel) { stopUnsent(tick, job, cancel.requestedAt, 'Cancelled before transfer. Nothing was sent.'); save(tick, job); return 'skip'; }
+  return 'send';
+}
+
 /**
  * Sends a job to the machine placement chose. Right before anything leaves, the user's settings are read again, so a
  * machine revoked or a project taken back meanwhile gets nothing. False when no answer came: the job keeps the machine and
@@ -410,6 +485,8 @@ async function sendAll(tick, machine, jobs) {
  */
 async function send(tick, machine, job) {
   const current = readMachines(tick.root)[machine.name];
+  const roleProblem = currentProfileProblem(tick, job);
+  if (roleProblem) { refuse(tick, job, roleProblem); return true; }
   if (!current || current.revokedAt || current.workerId !== machine.workerId || !(current.projects ?? []).includes(job.project)) {
     requeue(tick, job, null);
     return true;
@@ -423,17 +500,23 @@ async function send(tick, machine, job) {
   }
   let bundle = null;
   try {
-    if (job.revision) bundle = await makeBundle({ top: job.top, revision: job.revision });
+    if (needsSource(job)) bundle = await makeBundle({ top: job.top, revision: job.revision });
   } catch (error) {
     fail(tick, job, `Its revision could not be bundled: ${sentence(error.message)} Nothing was sent.`);
     return true;
   }
   try {
-    const sent = { id: job.id, title: job.title, brief, tools: job.tools, revision: job.revision ?? null, ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) };
-    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}) },
-      bundle ? readFileSync(bundle.file) : null);
+    const sent = job.profile ? wireJob(job, brief) : { id: job.id, title: job.title, brief, tools: job.tools, revision: job.revision ?? null, ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) };
+    const source = bundle ? readFileSync(bundle.file) : null;
+    if (job.profile) {
+      const fence = await transferFence(tick, machine, job, sent);
+      if (fence !== 'send') return fence !== 'offline';
+    }
+    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}) }, source, job);
     if (!reply) return false;
     if (!reply.ok) {
+      if (job.profile && reply.code === 'unsent-cancel') { stopUnsent(tick, job, reply.requestedAt, 'Cancelled before transfer. Nothing was sent.'); save(tick, job); return true; }
+      if (job.profile && !['no-slot', 'busy'].includes(reply.code)) { refuse(tick, job, reply.message); return true; }
       requeue(tick, job, `${machine.name} did not take it: ${reply.message}`, { turnedAway: true });
       return true;
     }

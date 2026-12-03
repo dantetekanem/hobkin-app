@@ -4,7 +4,10 @@ import { useStill } from '@/app/still.ts'
 import { useStops } from '@/app/stops.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { runCommand } from '@/lib/host/client.ts'
-import { useLudicrous } from '@/lib/host/hooks.ts'
+import { useHost, useLudicrous } from '@/lib/host/hooks.ts'
+import { usePoolVisibility } from '@/lib/host/pool.ts'
+import { ComputePicker, destinationName, packetComputeArgs, useComputeChoices } from '@/features/hobkins/delegation-machines.tsx'
+import { rememberCompute } from '@/features/hobkins/last-compute.ts'
 import { cn } from '@/lib/utils.ts'
 import type { LudicrousArea, LudicrousFolder, LudicrousMinute, LudicrousPlan, LudicrousRun, LudicrousState, LudicrousTierAgents } from '#shared/protocol/ludicrous.ts'
 import type { WorkProject } from '#shared/protocol/work.ts'
@@ -74,6 +77,22 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
   const read = useFolder(live, slug)
   const folder = start.folder ?? read
   const controls = controlsOf({ state, slug, idea, folder })
+  const approving = controls.main.action === 'go' && !controls.main.disabled && !!run
+  const projectSlug = controls.box ? slug : run?.slug
+  const home = useHost(state => state.home)
+  const cwd = useHost(state => {
+    const projects = (state.snapshot.work as { projects?: { slug?: string; path?: string }[] } | undefined)?.projects
+    return projects?.find(project => project.slug === projectSlug)?.path
+  })
+  const scope = { home, project: cwd ?? null, form: 'ludicrous' as const }
+  const [compute, setCompute] = useComputeChoices(scope)
+  // A choice made while drafting the plan is a preference, not a grant. Only Go sends it.
+  const boundWorker = !controls.box ? run?.workerMachine : null
+  const choosing = live && !!cwd && (controls.box || approving) && !boundWorker
+  const reading = usePoolVisibility(cwd, live && !!cwd && (choosing || approving))
+  const worker = boundWorker ?? (choosing ? compute.machine : null)
+  const computeArgs = packetComputeArgs(reading, worker, run?.id ?? '', !!cwd)
+  const destination = destinationName(worker)
 
   // A run on the page names its project, and the box opens again on it after a stop in planning.
   useEffect(() => {
@@ -92,8 +111,13 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
       setSending(false)
     }
   }
-  const press = () =>
-    send(() => (controls.main.action === 'plan' && slug ? runCommand('work.ludicrous.plan', { slug, idea: idea.trim(), tier }) : runCommand('work.ludicrous.go', { answers })))
+  const press = () => send(async () => {
+    if (controls.main.action === 'plan' && slug) return runCommand('work.ludicrous.plan', { slug, idea: idea.trim(), tier })
+    if (!approving || !computeArgs) return
+    const result = await runCommand('work.ludicrous.go', { answers, ...computeArgs })
+    rememberCompute(scope, { machine: worker, subagents: null })
+    return result
+  })
   const stop = () => send(() => runCommand('work.ludicrous.stop', {}))
   const picked = projects.find((project) => project.slug === slug) ?? null
 
@@ -154,14 +178,23 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
               ))}
             </div>
           ) : null}
+          {choosing ? <ComputePicker label="Packet workers run on" reading={reading} target={worker} capability="ludicrous-packet-v1" allowed={!!cwd} onChoose={machine => setCompute({ machine, subagents: null })} /> : null}
+          {controls.box && choosing ? <p className="text-[12px] text-muted-foreground">Planning stays on This Mac. Go Ludicrous authorizes the packet workers after you review the plan.</p> : null}
+          {boundWorker ? (
+            <p className="text-[13px]">
+              Packet workers: {destinationName(boundWorker)}
+              {run?.packetWorkers && ` · ${run.packetWorkers.queued} queued · ${run.packetWorkers.running} running · ${run.packetWorkers.unknown} unconfirmed`}
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" data-stop="" disabled={controls.main.disabled || sending} onClick={() => void press()}>
-              {controls.main.label}
+            <Button type="button" data-stop="" disabled={controls.main.disabled || sending || (approving && computeArgs === null)} onClick={() => void press()}>
+              {controls.main.action === 'go' ? `${controls.main.label} · packet workers on ${destination}` : `${controls.main.label} on This Mac`}
             </Button>
             <Button type="button" variant="outline" data-stop="" disabled={controls.stop.disabled || sending} onClick={() => void stop()}>
               Stop
             </Button>
             {controls.main.reason ? <span className="text-[12.5px] text-muted-foreground">{controls.main.reason}</span> : null}
+            {approving && computeArgs === null ? <span className="text-[12.5px] text-muted-foreground">The selected packet worker is unavailable or not allowed for this project.</span> : null}
             {problem ? <span className="text-[12.5px] text-destructive">{problem}</span> : null}
           </div>
         </section>

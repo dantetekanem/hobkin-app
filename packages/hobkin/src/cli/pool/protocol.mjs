@@ -8,7 +8,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 export const PROTOCOL = 1;
 export const REPLY_MARK = 'HOBKIN-WORKER-REPLY ';
 
-export const OPS = Object.freeze(['hello', 'pair', 'unpair', 'accept', 'status', 'result', 'cancel', 'list']);
+export const PROFILE_OPS = Object.freeze(['profile-probe', 'accept-profile', 'status-profile', 'result-profile', 'cancel-profile']);
+export const OPS = Object.freeze(['hello', 'pair', 'unpair', 'accept', 'status', 'result', 'cancel', 'list', ...PROFILE_OPS]);
 /** The ops a worker answers without its coordinator's token: who it is, and the pairing that hands the token over. */
 export const OPEN_OPS = Object.freeze(['hello', 'pair']);
 
@@ -83,6 +84,43 @@ const toolsOk = tools => Array.isArray(tools) && tools.length <= 64 && tools.eve
 const coordinatorOk = (coordinator, withToken) => isObject(coordinator) && UUID.test(coordinator.id ?? '')
   && (!withToken || TOKEN.test(coordinator.token ?? ''));
 
+export const CHAT = 'durable-chat-v1';
+export const CHILD = 'owned-subagent-v1';
+export const PACKET = 'ludicrous-packet-v1';
+export const CAPABILITIES = Object.freeze([CHAT, CHILD, PACKET]);
+
+const keysOnly = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
+const name = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(value);
+export const safeRelative = path => typeof path === 'string' && (path === '.' || (path.length <= 1024 && !/[\\:\u0000-\u001f\u007f]/.test(path)
+  && path.split('/').every(part => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git')));
+
+export function validProfile(profile, id) {
+  switch (profile?.kind) {
+    case CHAT: return keysOnly(profile, ['kind', 'thread', 'turn', 'relativeCwd']) && typeof profile.thread === 'string' && UUID.test(profile.thread) && Number.isSafeInteger(profile.turn) && profile.turn > 0 && safeRelative(profile.relativeCwd);
+    case CHILD: return keysOnly(profile, ['kind', 'relativeCwd']) && (profile.relativeCwd === undefined || safeRelative(profile.relativeCwd));
+    case PACKET: return keysOnly(profile, ['kind', 'runId', 'grantId', 'area', 'packet', 'attempt', 'packetHash']) && name(profile.runId) && typeof profile.grantId === 'string' && UUID.test(profile.grantId)
+      && name(profile.area) && name(profile.packet) && profile.attempt === id && SHA256.test(profile.packetHash);
+    default: return false;
+  }
+}
+
+export const validModel = (model, effort) => typeof model === 'string' && model.length <= 200 && /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._+:/-]+$/.test(model)
+  && ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort);
+
+function profileHeaderProblem(header) {
+  const common = ['v', 'op', 'coordinator', 'workerId', 'nonce', 'mac'];
+  const fields = header.op === 'profile-probe' ? ['kind', 'model', 'effort']
+    : header.op === 'accept-profile' ? ['fingerprint', 'job', 'source'] : ['fingerprint', 'jobId'];
+  if (!keysOnly(header, [...common, ...fields]) || (header.source && !keysOnly(header.source, ['bytes', 'sha256']))) return 'profile fields';
+  if (!keysOnly(header.coordinator, ['id']) || !UUID.test(header.coordinator.id) || !UUID.test(header.workerId) || !UUID.test(header.nonce) || !SHA256.test(header.mac)) return 'profile authentication';
+  if (header.op === 'profile-probe') return CAPABILITIES.includes(header.kind) && validModel(header.model, header.effort) && !header.source ? null : 'profile probe';
+  if (!SHA256.test(header.fingerprint)) return 'profile fingerprint';
+  if (header.op !== 'accept-profile') return JOB_ID.test(header.jobId) && !header.source ? null : 'job id';
+  const job = header.job;
+  return keysOnly(job, ['id', 'title', 'brief', 'tools', 'revision', 'model', 'effort', 'profile', 'projectId']) && validModel(job.model, job.effort)
+    && typeof job.id === 'string' && validProfile(job.profile, job.id) && SHA256.test(job.projectId) && !(job.profile.kind === PACKET && !job.revision) ? null : 'protected job';
+}
+
 /** What a job carries to a worker, checked the same way on both sides. */
 function jobProblem(job) {
   if (!isObject(job) || !JOB_ID.test(job.id ?? '')) return 'job.id';
@@ -104,15 +142,21 @@ export function checkRequest(header) {
   if (!isObject(header)) return refusal('bad-request');
   if (header.v !== PROTOCOL) return refusal('version');
   if (!OPS.includes(header.op)) return refusal('bad-request', `Unknown op: ${String(header.op).slice(0, 40)}.`);
+  if (header.source !== undefined && !['accept', 'accept-profile'].includes(header.op)) return refusal('bad-request', 'Only an accept carries source.');
   const open = OPEN_OPS.includes(header.op);
   if (header.op === 'hello') {
     if (header.coordinator !== undefined && !coordinatorOk(header.coordinator, false)) return refusal('bad-request', 'coordinator');
     return null;
   }
-  if (!coordinatorOk(header.coordinator, true)) return refusal('bad-request', 'coordinator');
+  if (PROFILE_OPS.includes(header.op)) {
+    const problem = profileHeaderProblem(header);
+    if (problem) return refusal('bad-request', `Invalid ${problem}.`);
+    if (header.op !== 'accept-profile') return null;
+  } else if (!coordinatorOk(header.coordinator, true)) return refusal('bad-request', 'coordinator');
   if (header.op === 'pair' && (typeof header.code !== 'string' || !PAIRING_CODE.test(header.code))) return refusal('bad-code');
   if (open) return null;
-  if (header.op === 'accept') {
+  if (header.op === 'accept' || header.op === 'accept-profile') {
+    if (header.op === 'accept' && header.job?.profile !== undefined) return refusal('bad-request', 'A protected profile needs its own operation.');
     const problem = jobProblem(header.job);
     if (problem) return refusal('bad-request', `Invalid ${problem}.`);
     if (header.source !== undefined) {
@@ -152,7 +196,7 @@ export async function readRequest(input) {
     if (headerEnd < 0) {
       const joined = Buffer.concat(chunks);
       headerEnd = joined.indexOf(10);
-      if (headerEnd < 0 && joined.length > MOST_HEADER_BYTES) return { refused: refusal('bad-request', 'The request header is too large.') };
+      if (headerEnd >= MOST_HEADER_BYTES || (headerEnd < 0 && joined.length > MOST_HEADER_BYTES)) return { refused: refusal('bad-request', 'The request header is too large.') };
       if (headerEnd >= 0) {
         try {
           header = JSON.parse(joined.subarray(0, headerEnd).toString('utf8'));

@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { MOST_RESULT_CHARS } from './protocol.mjs';
-import { INTERRUPTED, JOB_FILES, isEnded, jobFolder, readConfig, readHead, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
+import { CHAT, PACKET, pairingGeneration } from './profile-wire.mjs';
+import { MOST_RESULT_CHARS, sha256 } from './protocol.mjs';
+import { INTERRUPTED, JOB_FILES, capabilitiesOf, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
 
 /**
  * A job's runner (085-compute-pool): `hobkin worker run <job>`, started detached by the accept that took the job, so it
@@ -127,6 +128,7 @@ function listenForStop(graceMs) {
   let agent = null;
   let timer = null;
   let over = false;
+  const controller = new AbortController();
   const stopAgent = () => {
     // A runner that leads no group, as one started by hand can, signals its agent alone.
     if (!signal(-process.pid, 'SIGTERM')) signal(agent?.pid, 'SIGTERM');
@@ -136,11 +138,13 @@ function listenForStop(graceMs) {
     // The runner's own SIGTERM to its group comes back to it.
     if (stop.requested || over) return;
     stop.requested = true;
+    controller.abort();
     if (agent) stopAgent();
     else signal(-process.pid, 'SIGTERM');
   };
   const stop = {
     requested: false,
+    signal: controller.signal,
     watch(child) {
       agent = child;
       if (stop.requested) stopAgent();
@@ -222,6 +226,55 @@ async function work(home, job, env, stop) {
   }
 }
 
+/** A profile never executes the generic agent. Chat owns one checkout and Pi history outside the per-job folder. */
+async function profileWork(home, job, env, stop, modelRuntime) {
+  const authorizePrompt = () => {
+    const config = readConfig(home), pairing = readPairing(home).coordinator;
+    if (!capabilitiesOf(config).includes(job.profile.kind) || !modelAllowed(config, job.model) || config.workerId !== job.expectedWorkerId || !pairing
+      || pairing.id !== job.coordinator || pairingGeneration(pairing.tokenHash) !== job.pairingId) throw Error('The worker profile or pairing changed before execution.');
+  };
+  authorizePrompt();
+  const folder = jobFolder(home, job.id);
+  const chat = job.profile.kind === CHAT, continuing = chat && job.profile.turn > 1;
+  let sessionFolder = folder;
+  if (chat) {
+    const threads = join(home, 'threads', job.coordinator, job.pairingId);
+    sessionFolder = join(threads, job.profile.thread);
+    if (!continuing) {
+      mkdirSync(threads, { recursive: true, mode: 0o700 });
+      mkdirSync(sessionFolder, { mode: 0o700 }); // Never adopt an earlier abandoned workspace.
+    }
+  }
+  let workspace = join(sessionFolder, JOB_FILES.workspace);
+  const sessionFile = join(sessionFolder, JOB_FILES.session);
+  if (!continuing) {
+    mkdirSync(workspace, { mode: 0o700 });
+    if (job.revision) await checkOut(folder, workspace, job.revision, env);
+  }
+  const stat = lstatSync(workspace);
+  const workspaceIdentity = `${stat.dev}:${stat.ino}`;
+  if (!stat.isDirectory() || (continuing && (job.previousWorkspace !== workspaceIdentity || sha256(readFileSync(sessionFile)) !== job.previousSessionDigest
+    || (job.revision && (await git(workspace, ['rev-parse', '--verify', 'HEAD'], env)).trim() !== job.revision)))) throw Error('The preceding session or checkout is unavailable or changed.');
+  workspace = realpathSync(workspace);
+  const { workspacePath } = await import('./profile-tools.mjs');
+  const cwd = workspacePath(workspace, workspace, job.profile.relativeCwd ?? '.');
+  if (!lstatSync(cwd).isDirectory()) throw Error('The requested working directory was not in the snapshot.');
+  const { runProfileSession } = await import('./profile-session.mjs');
+  const brief = readFileSync(join(folder, JOB_FILES.brief), 'utf8');
+  let answer;
+  try {
+    answer = await runProfileSession({ workspace, cwd, job, brief, sessionFile, previousSessionId: job.previousSessionId, modelRuntime, signal: stop.signal, authorizePrompt });
+  } catch (error) {
+    if (!stop.requested) throw error;
+  }
+  stop.ended();
+  writePrivate(join(folder, JOB_FILES.report), answer?.text ?? '');
+  const end = { stopped: stop.requested, reported: true, sessionId: answer?.sessionId ?? null, workspaceIdentity,
+    sessionDigest: chat && answer ? sha256(readFileSync(sessionFile)) : null };
+  if (!chat && job.revision && (!end.stopped || job.profile.kind === PACKET)) end.patch = await patchOf(folder, workspace, job.revision, env);
+  return end;
+}
+
 /** The move to running, once: what the runner needs, or null for a job not this runner's to run, or one a cancel stopped first. */
 function begin(job, now) {
   if (job?.state !== 'accepted' || job.runner?.pid !== process.pid) return null;
@@ -233,7 +286,9 @@ function begin(job, now) {
     return null;
   }
   Object.assign(job, { state: 'running', startedAt: at, executions: 1 });
-  return { id: job.id, revision: job.revision, model: job.model, effort: job.effort };
+  return { id: job.id, revision: job.revision, model: job.model, effort: job.effort,
+    ...(job.profile ? { profile: { ...job.profile }, coordinator: job.coordinator, pairingId: job.pairingId, expectedWorkerId: job.expectedWorkerId,
+      previousWorkspace: job.previousWorkspace ?? null, previousSessionId: job.previousSessionId ?? null, previousSessionDigest: job.previousSessionDigest ?? null } : {}) };
 }
 
 /**
@@ -244,8 +299,9 @@ function finish(job, end, now) {
   if (!job || isEnded(job)) return;
   const at = stamp(now);
   job.endedAt = at;
+  if (job.profile) Object.assign(job, { sessionId: end.sessionId ?? null, sessionDigest: end.sessionDigest ?? null, workspaceIdentity: end.workspaceIdentity ?? null });
   if (end.stopped && job.cancel?.requestedAt) {
-    Object.assign(job, { state: 'cancelled', result: end.reported ? { patch: null } : null });
+    Object.assign(job, { state: 'cancelled', result: end.reported ? { patch: end.patch ?? null } : null, ...(job.profile && end.error ? { error: end.error } : {}) });
     job.cancel.stoppedAt = at;
     job.cancel.outcome = 'stopped';
   } else if (end.stopped) {
@@ -257,16 +313,17 @@ function finish(job, end, now) {
 }
 
 /** `hobkin worker run <job>`: runs one accepted job to its end, once. */
-export async function runJob(home, jobId, { env = process.env, now = Date.now, graceMs = STOP_GRACE_MS } = {}) {
+export async function runJob(home, jobId, { env = process.env, now = Date.now, graceMs = STOP_GRACE_MS, modelRuntime } = {}) {
   const stop = listenForStop(graceMs);
   try {
     const job = await withJobStore(home, store => store.change(doc => begin(doc.jobs[jobId], now)));
     if (!job) return;
     let end;
     try {
-      end = await work(home, job, env, stop);
+      end = job.profile ? await profileWork(home, job, env, stop, modelRuntime) : await work(home, job, env, stop);
     } catch (error) {
-      end = { stopped: stop.requested, error: `The worker failed while running the job: ${error.message}` };
+      const detail = job.profile && typeof error.code === 'string' ? `The private session or checkout was unavailable (${error.code}).` : error.message;
+      end = { stopped: stop.requested, error: `The worker failed while running the job: ${detail}` };
     }
     await withJobStore(home, store => store.change(doc => finish(doc.jobs[jobId], end, now)));
   } finally {

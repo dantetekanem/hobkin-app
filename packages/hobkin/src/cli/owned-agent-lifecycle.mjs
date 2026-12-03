@@ -25,7 +25,8 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
     changed = Promise.withResolvers();
     onChange();
   };
-  const fact = ({ id, parentId, status, report }) => ({ id, parentId, status, report: (report ?? partial.get(id) ?? '').slice(0, 512) });
+  const fact = ({ id, parentId, status, report }) => ({ id, parentId, status, report: (report ?? partial.get(id) ?? '').slice(0, 512),
+    ...(scopes.get(id)?.remote ? { remote: scopes.get(id).handle?.snapshot().remote } : {}) });
   const adapter = createOwnedAgentAdapter({ startProcess, stopMs, onStats,
     bindingFor: identity => scopes.get(identity.id)?.binding,
     ownedAgent: (identity, request, signal) => scopes.get(identity.id).request(request, signal),
@@ -47,10 +48,12 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
     onUnconfirmed: identity => { void scopes.get(identity.id).cancel(); },
     onEvent: (identity, event) => { if (event.type === 'message_end') partial.set(identity.id, event.text); onEvent(identity, event); },
   });
-  const tree = createOwnedAgents({ maxRunning, maxDepth, adapter: { start(identity) {
+  const tree = createOwnedAgents({ maxRunning, maxDepth, adapter: { start(identity, brief) {
     const parent = scopes.get(identity.parentId);
-    if (!scopes.has(identity.id)) scope(identity.id, { ...parent.binding, parentRole: parent.binding.role, allowHelpers: identity.allowHelpers }, identity.rootId);
-    const handle = adapter.start(identity);
+    if (!scopes.has(identity.id)) scope(identity.id, parent.external ? {} : { ...parent.binding, parentRole: parent.binding.role, allowHelpers: identity.allowHelpers }, identity.rootId);
+    const child = scopes.get(identity.id);
+    child.remote = Boolean(parent.external);
+    const handle = parent.external ? parent.external.start(identity, brief, () => child.valid && parent.valid) : adapter.start(identity);
     scopes.get(identity.id).handle = handle;
     const settled = () => { scopes.get(identity.id).finish(); queueMicrotask(notify); };
     const failed = () => {
@@ -74,6 +77,10 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
           ) {
             throw Error('Theme permits one nondelegating child');
           }
+          if (value.external) {
+            if (id !== rootId || request.allowHelpers === true || typeof request.brief !== 'string' || !request.brief.trim() || request.brief.length > 8192) throw Error('Give a task brief for one nondelegating external child');
+            request = { ...request, allowHelpers: false };
+          } else if (request.brief !== undefined) throw Error('A delegated brief is for an authorized external child');
           if (!accepting) throw Error('Owned parent is joining');
           const policy = scopes.get(rootId).beforeSpawn;
           const decision = policy === undefined ? true : policy({ rootId, parentId: id });
@@ -89,7 +96,7 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
           return scopes.get(request.id).cancel();
         }
         const result = tool(request);
-        if (request.action === 'spawn' && result.status === 'queued') scope(result.id, { ...binding, parentRole: binding.role, allowHelpers: result.allowHelpers }, rootId);
+        if (request.action === 'spawn' && result.status === 'queued') scope(result.id, value.external ? {} : { ...binding, parentRole: binding.role, allowHelpers: result.allowHelpers }, rootId);
         notify(); return result;
       },
       async join() {
@@ -130,20 +137,21 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
     scopes.set(id, value); return value;
   }
   return {
-    register({ id, binding, allowHelpers = false, beforeSpawn, customStyle }) {
+    register({ id, binding, allowHelpers = false, beforeSpawn, customStyle, external }) {
       if (closing) throw Error('Owned lifecycle is closed');
       if (typeof allowHelpers !== 'boolean') throw Error('Invalid owned host direction');
       const theme = binding?.role === 'theme';
       if (Object.hasOwn(binding ?? {}, 'customStyle') || (theme
         ? !allowHelpers || binding.parentRole !== 'theme' || typeof customStyle !== 'function' || binding.launcher !== undefined
         : customStyle !== undefined)) throw Error('Invalid theme host authority');
-      if (allowHelpers && (!isAbsolute(binding?.cwd ?? '') || typeof binding?.prompt !== 'string' || !binding.prompt.trim()
+      if (external !== undefined && (!allowHelpers || typeof external?.start !== 'function' || theme || customStyle)) throw Error('Invalid external child authority');
+      if (allowHelpers && !external && (!isAbsolute(binding?.cwd ?? '') || typeof binding?.prompt !== 'string' || !binding.prompt.trim()
         || Buffer.byteLength(binding.prompt) > 524288 || (!theme && (!['read', 'write'].includes(binding.role)
         || !['read', 'write'].includes(binding.parentRole) || (binding.parentRole === 'read' && binding.role !== 'read')))
         || !/^[^/\s]+\/\S+$/.test(binding.model ?? '') || !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(binding.effort))) throw Error('Invalid owned host authority');
       tree.registerRoot({ id, allowHelpers }); roots.add(id);
       if (theme) themeCapabilities.set(id, customStyle);
-      return Object.assign(scope(id, { ...binding, allowHelpers }), { beforeSpawn });
+      return Object.assign(scope(id, external ? { model: binding.model, effort: binding.effort } : { ...binding, allowHelpers }), { beforeSpawn, external });
     },
     snapshot(rootId) {
       if (rootId !== undefined && !roots.has(rootId)) return null;

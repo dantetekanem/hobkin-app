@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOBKIN_VERSION } from '../version.mjs';
-import { MOST_PATCH_BYTES, refusal, sameDigest, tokenHash } from './protocol.mjs';
-import { INTERRUPTED, JOB_FILES, isEnded, jobFolder, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
+import { CHAT, authenticatedRequest, fingerprint, pairingGeneration, signReply, validProfile } from './profile-wire.mjs';
+import { PROFILE_OPS, MOST_PATCH_BYTES, refusal, sameDigest, tokenHash } from './protocol.mjs';
+import { INTERRUPTED, JOB_FILES, capabilitiesOf, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
 
 /**
  * A worker's answer to each op of the pool protocol (085-compute-pool), one function per op. `hello` and `pair` answer
@@ -22,10 +23,10 @@ const CANCEL_POLL_MS = 50;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** What a coordinator reads of a job: never its brief, report or patch. */
-export const publicJob = ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel }) =>
-  ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel });
+export const publicJob = ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, fingerprint, sessionId }) =>
+  ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, ...(fingerprint ? { fingerprint, sessionId: sessionId ?? null } : {}) });
 
-const receiptOf = job => ({ jobId: job.id, state: job.state, acceptedAt: job.acceptedAt });
+const receiptOf = job => ({ jobId: job.id, state: job.state, acceptedAt: job.acceptedAt, ...(job.fingerprint ? { fingerprint: job.fingerprint } : {}) });
 const byAcceptance = (a, b) => a.acceptedAt.localeCompare(b.acceptedAt) || a.id.localeCompare(b.id);
 
 /** Whether anything is left of a runner's process group: the runner, its agent or what the agent started. */
@@ -68,7 +69,10 @@ async function settledJobs(store, now) {
   return store.jobs();
 }
 
-const mine = (jobs, coordinator, jobId) => (jobs[jobId]?.coordinator === coordinator.id ? jobs[jobId] : null);
+const mine = (jobs, coordinator, jobId) => {
+  const job = jobs[jobId];
+  return job?.coordinator === coordinator.id && (job.pairingId ?? null) === (coordinator.pairingId ?? null) ? job : null;
+};
 const readJob = (home, coordinator, jobId, now) => withJobStore(home, async store => mine(await settledJobs(store, now), coordinator, jobId));
 
 const holds = (pairing, coordinator) => Boolean(pairing.coordinator) && pairing.coordinator.id === coordinator?.id
@@ -97,6 +101,7 @@ function hello({ config, env, uid }, pairing, coordinatorId) {
     user: userOf(env, uid),
     tools: toolsOf(config, env),
     slots: config.slots,
+    capabilities: capabilitiesOf(config),
   };
 }
 
@@ -127,7 +132,7 @@ function unpair({ home }, { coordinator }) {
 function makeFolder(home, job, source) {
   const folder = jobFolder(home, job.id);
   mkdirSync(join(home, 'jobs'), { recursive: true, mode: 0o700 });
-  rmSync(folder, { recursive: true, force: true });
+  if (!job.profile) rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { mode: 0o700 });
   writePrivate(join(folder, JOB_FILES.brief), job.brief);
   if (source) writePrivate(join(folder, JOB_FILES.source), source);
@@ -147,16 +152,35 @@ function startRunner(home, jobId, env) {
  * nothing new is kept or run. A new job is refused when it lacks its source, needs a tool this worker lacks, or finds
  * every slot busy; otherwise its folder is made, its runner started and its record kept, all under the home's lock.
  */
-async function accept({ home, config, env, now }, { coordinator, job }, source) {
+async function accept({ home, config, env, now, launchRunner = startRunner }, { coordinator, job, fingerprint: hash, workerId }, source) {
   return withJobStore(home, async store => {
+    if (job.profile) {
+      config = readConfig(home);
+      const pairing = readPairing(home).coordinator;
+      if (config?.workerId !== workerId || !pairing || pairing.id !== coordinator.id || pairingGeneration(pairing.tokenHash) !== coordinator.pairingId) return refusal('unpaired');
+      if (!capabilitiesOf(config).includes(job.profile.kind)) return refusal('unsupported-profile', 'This worker is not configured to execute the requested Pi profile.');
+      if (!modelAllowed(config, job.model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
+      if (!validProfile(job.profile, job.id) || fingerprint(job) !== hash) return refusal('bad-request', 'The execution profile or immutable payload did not match.');
+    }
     const jobs = await settledJobs(store, now);
     const known = jobs[job.id];
     if (known) {
-      return known.coordinator === coordinator.id
+      return mine(jobs, coordinator, job.id) && (hash ?? null) === (known.fingerprint ?? null)
         ? { ok: true, duplicate: true, receipt: receiptOf(known) }
-        : refusal('bad-request', 'Another coordinator sent a job with this id.');
+        : refusal('bad-request', 'This job id already belongs to another coordinator, pairing or input.');
     }
-    if (job.revision && !source) return refusal('bad-request', 'A job at a revision needs its source.');
+    if (job.profile && existsSync(jobFolder(home, job.id))) return refusal('lost-receipt', 'An earlier attempt left a workspace without a receipt. Its outcome is unknown; it was not repeated.');
+    let prior = null;
+    if (job.profile?.kind === CHAT) {
+      prior = Object.values(jobs).filter(other => other.profile?.kind === CHAT && other.profile.thread === job.profile.thread && other.coordinator === coordinator.id)
+        .sort((a, b) => b.profile.turn - a.profile.turn)[0];
+      if (prior ? prior.state !== 'finished' || prior.pairingId !== coordinator.pairingId || job.profile.turn !== prior.profile.turn + 1 || prior.projectId !== job.projectId
+        || prior.revision !== job.revision || prior.profile.relativeCwd !== job.profile.relativeCwd || !prior.sessionDigest : job.profile.turn !== 1) {
+        return refusal('wrong-turn', 'This worker conversation has no matching completed preceding turn, or already has this turn.');
+      }
+      if (prior && source) return refusal('bad-request', 'A continuing worker conversation does not take a new checkout.');
+    }
+    if (job.revision && !source && !prior) return refusal('bad-request', 'A job at a revision needs its source.');
     const have = toolsOf(config, env);
     const missing = [...new Set(job.tools ?? [])].filter(tool => !have.includes(tool));
     if (missing.length) return { ...refusal('missing-tools', `This worker lacks ${missing.join(', ')}.`), missing };
@@ -167,10 +191,12 @@ async function accept({ home, config, env, now }, { coordinator, job }, source) 
       id: job.id, title: job.title, coordinator: coordinator.id, state: 'accepted', acceptedAt: stamp(now), startedAt: null, endedAt: null,
       executions: 0, revision: job.revision ?? null, tools: [...(job.tools ?? [])], model: job.model ?? null, effort: job.effort ?? null,
       error: null, cancel: null, runner: null, result: null,
+      ...(job.profile ? { profile: job.profile, projectId: job.projectId, pairingId: coordinator.pairingId, expectedWorkerId: workerId, fingerprint: hash,
+        ...(prior ? { previousSessionId: prior.sessionId, previousSessionDigest: prior.sessionDigest, previousWorkspace: prior.workspaceIdentity } : {}) } : {}),
     };
     try {
       // The runner waits for this lock, so it reads the record with its pid in it.
-      record.runner = { pid: startRunner(home, job.id, env) };
+      record.runner = { pid: launchRunner(home, job.id, env) };
       await store.change(doc => { doc.jobs[job.id] = record; });
     } catch (error) {
       if (record.runner) {
@@ -194,13 +220,14 @@ async function status({ home, now }, { coordinator, jobId }) {
 
 async function list({ home, now }, { coordinator }) {
   const jobs = await withJobStore(home, store => settledJobs(store, now));
-  return { ok: true, jobs: Object.values(jobs).filter(job => job.coordinator === coordinator.id).sort(byAcceptance).map(publicJob) };
+  return { ok: true, jobs: Object.values(jobs).filter(job => mine(jobs, coordinator, job.id)).sort(byAcceptance).map(publicJob) };
 }
 
 /** The patch its runner saved, at most `MOST_PATCH_BYTES` of it. */
-function patchOf(file, { base, files }) {
-  const text = readHead(file, MOST_PATCH_BYTES).toString('utf8');
-  return { base, files, bytes: Buffer.byteLength(text), text, ...(statSync(file).size > MOST_PATCH_BYTES ? { cut: true } : {}) };
+function patchOf(file, { base, files }, protectedJob) {
+  const original = readHead(file, MOST_PATCH_BYTES), text = original.toString('utf8');
+  const cut = statSync(file).size > MOST_PATCH_BYTES || (protectedJob && !Buffer.from(text).equals(original));
+  return { base, files, bytes: Buffer.byteLength(text), text, ...(cut ? { cut: true } : {}) };
 }
 
 /** What an ended job left, read from the files its runner wrote before it recorded the end, so the same every time. */
@@ -210,7 +237,7 @@ function resultOf(home, job) {
     outcome: job.state,
     text: job.result ? readFileSync(join(folder, JOB_FILES.report), 'utf8') : '',
     error: job.error,
-    patch: job.result?.patch ? patchOf(join(folder, JOB_FILES.patch), job.result.patch) : null,
+    patch: job.result?.patch ? patchOf(join(folder, JOB_FILES.patch), job.result.patch, job.profile) : null,
   };
 }
 
@@ -226,10 +253,10 @@ async function result({ home, now }, { coordinator, jobId }) {
  * is told to stop and records the stop once its agent has exited; one still starting reads the cancel in its record and
  * never starts the agent. The answer waits a little for that record, then says whatever the record says.
  */
-async function cancel({ home, now }, { coordinator, jobId }) {
+async function cancel({ home, now }, { coordinator, jobId, stillPaired }) {
   let job = await withJobStore(home, async store => {
     const found = mine(await settledJobs(store, now), coordinator, jobId);
-    if (!found) return null;
+    if (!found || (stillPaired && !stillPaired())) return null;
     if (!found.cancel) {
       found.cancel = { requestedAt: stamp(now), stoppedAt: null, outcome: isEnded(found) ? 'already-ended' : null };
       await store.change(doc => { doc.jobs[jobId].cancel = found.cancel; });
@@ -253,14 +280,47 @@ async function cancel({ home, now }, { coordinator, jobId }) {
 
 const BY_TOKEN = { unpair, accept, status, result, cancel, list };
 
+async function answerProfile(context, header, source) {
+  const { home, config } = context;
+  const pairing = readPairing(home).coordinator;
+  if (!pairing || config.workerId !== header.workerId || pairing.id !== header.coordinator.id || !authenticatedRequest(pairing.tokenHash, header)) return refusal('unpaired');
+  const coordinator = { id: pairing.id, pairingId: pairingGeneration(pairing.tokenHash) };
+  const stillPaired = () => sameDigest(readPairing(home).coordinator?.tokenHash, pairing.tokenHash);
+  const run = async () => {
+    if (header.op === 'profile-probe' || header.op === 'accept-profile') {
+      const { kind, model, effort } = header.job ? { ...header.job, kind: header.job.profile.kind } : header;
+      if (!capabilitiesOf(config).includes(kind)) return refusal('unsupported-profile', 'This worker is not configured for that protected profile.');
+      if (!modelAllowed(config, model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
+      try {
+        const check = context.checkModel ?? (await import('./profile-session.mjs')).checkProfileModel;
+        if (!await check(model, effort)) throw Error();
+      } catch { return refusal('unsupported-model', 'The requested Pi SDK, model, login or thinking level is unavailable on this worker.'); }
+      const latest = readConfig(home);
+      if (!modelAllowed(latest, model) || !capabilitiesOf(latest).includes(kind)) return refusal('unsupported-profile', 'The worker profile changed during negotiation.');
+      return header.op === 'profile-probe' ? { ok: true } : accept(context, { ...header, coordinator }, source);
+    }
+    const job = await readJob(home, coordinator, header.jobId, context.now);
+    if (!job) return existsSync(jobFolder(home, header.jobId))
+      ? refusal('lost-receipt', 'There is a workspace but no matching job receipt; it will not run again.') : refusal('unknown-job');
+    if (header.fingerprint !== job.fingerprint) return refusal('id-conflict', 'The job id belongs to a different input.');
+    if (header.op === 'status-profile') return { ok: true, job: publicJob(job) };
+    if (header.op === 'result-profile') return isEnded(job) ? { ok: true, job: publicJob(job), result: resultOf(home, job) } : refusal('not-ended');
+    return cancel(context, { ...header, coordinator, stillPaired });
+  };
+  const reply = await run();
+  return stillPaired() ? signReply(pairing.tokenHash, header, reply) : refusal('unpaired');
+}
+
 /**
  * The reply to one request that holds up, for the worker whose home and configuration are given. `uid` is the user it
  * runs as, which `hello` reports.
  */
-export function answerOp(header, source, { home, config, env = process.env, uid, now = Date.now }) {
-  const context = { home, config, env, uid, now };
+export function answerOp(header, source, { home, config, env = process.env, uid, now = Date.now, launchRunner, checkModel }) {
+  const context = { home, config, env, uid, now, launchRunner, checkModel };
+  if (PROFILE_OPS.includes(header.op)) return answerProfile(context, header, source);
   if (header.op === 'hello') return hello(context, readPairing(home), header.coordinator?.id);
   if (header.op === 'pair') return pair(context, header);
   if (!holds(readPairing(home), header.coordinator)) return refusal('unpaired');
-  return BY_TOKEN[header.op](context, header, source);
+  const { id, token } = header.coordinator;
+  return BY_TOKEN[header.op](context, { ...header, coordinator: { id, token } }, source);
 }
