@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Review } from '#shared/review/types.ts'
-import { pressKey } from '../src/features/review/keys.ts'
 import { filterOutline, outlineItems, outlineOf } from '../src/features/review/outline/outline.ts'
 import { largeReview } from '../src/features/review/sample/large.ts'
 import { createReviewMemory } from '../src/features/review/state/memory.ts'
@@ -67,15 +66,4 @@ test('a review that says nothing of attention lists every unit and file under on
   const sections = outlineOf(sample, open(sample).getState().view)
   assert.deepEqual(sections.map((section) => section.title), ['In this change'])
   assert.deepEqual(sections[0]!.rows.map((row) => row.id), sample.nodes.filter(isPart).map((node) => node.id))
-})
-
-test('L opens the outline and closes it; a review in Focus opens with it open', () => {
-  const keys = { panelKey: () => false, toggleSteps: () => {}, verdict: () => {}, proofKey: () => {} }
-  const small = open(sample)
-  assert.equal(small.getState().outline, false, 'a small review opens as it did')
-  assert.equal(pressKey(small.getState(), { key: 'l', shift: false, alt: false }, keys), true)
-  assert.equal(small.getState().outline, true)
-  pressKey(small.getState(), { key: 'l', shift: false, alt: false }, keys)
-  assert.equal(small.getState().outline, false)
-  assert.equal(open(large).getState().outline, true)
 })

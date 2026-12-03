@@ -101,9 +101,14 @@ export interface Session {
    * opened, or Z marked them. Kept in the review's memory for each commit.
    */
   seen: ReadonlySet<string>
-  /** The outline is open at the left (`outline/Outline.tsx`). A review in Focus opens with it open, any other without. */
+  /**
+   * Whether the outline takes room beside the steps panel, which the camera frames around. Since spec 086 it never
+   * does, so this is always false: the outline is a card tucked behind the panel that floats over the graph when it
+   * comes out (`outline/peek.ts`), and every review opens with it tucked, a review in Focus and one that comes back from
+   * another page too. Kept until the camera's last readers of that room drop it.
+   */
   outline: boolean
-  /** How many times L opened the outline: each time, its filter takes the keyboard (`outline/asked-focus.ts`). */
+  /** How many times L asked for the outline: each time, it comes out with the keyboard in its filter (`outline/asked-focus.ts`). */
   outlineAsked: number
   /** A short word to the reviewer, said again on each press that asks: `key` goes up each time it is said. */
   notice: { key: number; text: string } | null
@@ -213,7 +218,7 @@ export interface Session {
    * pointed at, else the focus. A group card, or a card of tests, stands for every node it holds. False when nothing is.
    */
   toggleSeen(nodeId?: string): boolean
-  /** L: opens the outline, or closes it. */
+  /** L: asks for the outline, which comes out with the keyboard in its filter. L never tucks it: Escape or a row chosen does. */
   toggleOutline(): void
   /**
    * U, and Shift+U back: goes to the next node that needs the reviewer and is not seen, in the host's rank, round from the
@@ -535,7 +540,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       diff: { file: firstFile, at: null, ask: 0 },
       fold,
       seen: seenNow(),
-      outline: back ? kept!.outline : firstView.plan.active,
+      outline: false,
       outlineAsked: 0,
       notice: null,
       // A place not taken brings nothing back: not its proof, and not its camera (`resumedCamera`).
@@ -842,7 +847,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         markSeen(ids, !ids.every((id) => seen.has(id)))
         return true
       },
-      toggleOutline: () => set(get().outline ? { outline: false } : { outline: true, outlineAsked: get().outlineAsked + 1 }),
+      toggleOutline: () => set({ outlineAsked: get().outlineAsked + 1 }),
       placeNow: () => {
         const { story, mode, history, outline, code, proof, view, look, diff, fromGraph } = get()
         const stepId = (step: number) => view.story[step]?.id ?? ''

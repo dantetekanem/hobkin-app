@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, ChevronDown, ChevronRight, Circle, ListTree, Search, X } from 'lucide-react'
-import { animate, motion, useMotionValueEvent, useTransform } from 'motion/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Circle, ListTree, Search } from 'lucide-react'
+import { animate, motion, useMotionValue, useMotionValueEvent, useTransform, type Transition } from 'motion/react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { OpenArrow } from '@/components/ui/open-arrow.tsx'
 import { spring } from '@/lib/motion.ts'
@@ -10,73 +10,133 @@ import { useReduced, useRig, useSession, useSessionStore } from '../state/contex
 import { drawnAs } from '../state/session.ts'
 import { useAskedFocus } from './asked-focus.ts'
 import { filterOutline, outlineItems, outlineOf, type OutlineItem, type OutlineRow, type OutlineSection } from './outline.ts'
+import { OUTLINE, peekNext, peekReach, peekTimer, TUCKED, type PeekAt } from './peek.ts'
 
-/** How wide the outline is, and the room it takes beside the steps panel with its margins. */
-export const OUTLINE = { width: 272, gap: 10 } as const
+/**
+ * The room the outline took beside the steps panel while it was open, before spec 086. It takes none now: it floats
+ * over the graph, and `session.outline`, which said when to count this room, never does.
+ */
 export const OUTLINE_ROOM = OUTLINE.width + OUTLINE.gap * 2
 /** The height of each line of the list: rows are drawn only while they are in view, at these heights. */
 const LINE = { heading: 34, group: 32, row: 30 } as const
+/** The card answers the pointer quickly, comes out on the spring the panel moves on, and goes back quicker than it came. */
+const SLIDE: Record<PeekAt, Transition> = { tucked: spring.screenExit, hinted: spring.follow, out: spring.screen }
 
 const count = (value: number) => value.toLocaleString('en-US')
 
 /**
- * The outline (spec 053), opened and closed with L: a list at the left, beside the steps panel, of every unit and file of
- * the review under Needs you, Worth a look and Safe, in rank order, the safe ones in the groups the graph folds them
- * into, each row with its lines and whether it is seen. It has one list and no tabs: zones are how the graph draws
- * the change, never a second way to list it. Typing filters it, the arrows choose, and Enter moves the graph
- * to the row, opening its group when the graph folded it. Its rows are drawn only while they are in view, as the code is.
- * The room it takes counts as covered, so the camera never frames anything under it.
+ * The outline (spec 053): a list of every unit and file of the review under Needs you, Worth a look and Safe, in rank
+ * order, the safe ones in the groups the graph folds them into, each row with its lines and whether it is seen. It has
+ * one list and no tabs: zones are how the graph draws the change, never a second way to list it. Typing filters it,
+ * the arrows choose, and Enter moves the graph to the row, opening its group when the graph folded it. Its rows are
+ * drawn only while they are in view, as the code is.
  *
- * Purpose of the motion: spatial consistency. It slides out from under the steps panel on the spring the panel moves on,
- * and goes back the same way.
+ * It is a card tucked behind the steps panel (spec 086, `peek.ts`), the user, 2026-12-03: "this is not very useful to
+ * show". Tucked, only its edge shows past the panel, at the outline's own height, and none of its words. The pointer on
+ * the edge brings it out a little at once, and resting there, or a click, brings it out whole; the pointer off it a
+ * moment tucks it again. L brings it out with the keyboard in its filter, and Escape or a row chosen tucks it. Out, it
+ * floats over the graph: the camera's room never changes for it, so nothing moves when it comes or goes. It sits beside
+ * whatever part of the panel is on screen, the strip of a hidden one too.
+ *
+ * Purpose of the motion: spatial consistency. It slides out from under the panel and back the same way. Under reduced
+ * motion it is in place at once.
  */
 export function Outline({ panelHeight }: { panelHeight: number }) {
   const store = useSessionStore()
   const rig = useRig()
   const reduced = useReduced()
-  const open = useSession((session) => session.outline)
-  const [onScreen, setOnScreen] = useState(open)
+  const asked = useSession((session) => session.outlineAsked)
+  const [peek, send] = useReducer(peekNext, TUCKED)
+  const card = useRef<HTMLElement>(null)
 
-  // A review that opens with the outline open has it in place at once: only L slides it.
-  const mounted = useRef(false)
+  // Each L brings it out. The asks made before it was drawn, as before the code view, are answered: it comes back tucked.
+  const [askedBefore] = useState(asked)
+  const answered = useRef(askedBefore)
   useEffect(() => {
-    const room = open ? OUTLINE_ROOM : 0
-    const first = !mounted.current
-    mounted.current = true
-    if (reduced || first) {
-      rig.outline.jump(room)
+    if (asked !== askedBefore) send('key')
+  }, [asked, askedBefore])
+
+  // The wait the card is in: the pointer resting on the hint, or off a card that is out.
+  const wait = peekTimer(peek)
+  useEffect(() => {
+    if (wait == null) return
+    const timer = setTimeout(() => send('timer'), wait)
+    return () => clearTimeout(timer)
+  }, [peek, wait])
+
+  // How far the card stands past the panel's edge. Its words are drawn while it is out, and while it slides back in.
+  const reach = useMotionValue(peekReach(TUCKED.at))
+  useEffect(() => {
+    if (reduced) {
+      reach.jump(peekReach(peek.at))
       return
     }
-    const playing = animate(rig.outline, room, spring.screen)
+    const playing = animate(reach, peekReach(peek.at), SLIDE[peek.at])
     return () => playing.stop()
-  }, [open, reduced, rig])
-  useMotionValueEvent(rig.outline, 'change', (value) => {
-    const visible = value > 0.5
-    if (visible !== onScreen) setOnScreen(visible)
+  }, [peek.at, reach, reduced])
+  const [beyondHint, setBeyondHint] = useState(false)
+  useMotionValueEvent(reach, 'change', (value) => {
+    const beyond = value > peekReach('hinted') + 0.5
+    if (beyond !== beyondHint) setBeyondHint(beyond)
   })
-  const place = useTransform(() => `translateX(${rig.side.get() + rig.outline.get() - OUTLINE_ROOM + OUTLINE.gap}px)`)
+  const place = useTransform(() => `translateX(${rig.side.get() + reach.get() - OUTLINE.width}px)`)
+  const out = peek.at === 'out'
+
+  // The keyboard goes back to the review when it was in the card, which is about to tuck.
+  const back = () => {
+    const element = card.current
+    if (element?.contains(document.activeElement)) element.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
+  }
+  const choose = (id: string) => {
+    store.getState().reach(id)
+    back()
+    send('choose')
+  }
 
   return (
     <motion.aside
+      ref={card}
       aria-label="Outline"
-      aria-hidden={!open}
-      inert={!open}
+      aria-hidden={!out}
       data-rv-outline
-      className="rv-float rv-outline absolute top-3 left-0 z-[14] flex flex-col overflow-hidden rounded-[18px]"
-      style={{ width: OUTLINE.width, bottom: OUTLINE.gap + panelHeight, transform: place, visibility: open || onScreen ? 'visible' : 'hidden' }}
+      data-peek={peek.at}
+      className={cn('rv-float rv-outline absolute top-3 left-0 z-[14] flex flex-col overflow-hidden rounded-[18px]', !out && 'cursor-pointer')}
+      style={{ width: OUTLINE.width, bottom: OUTLINE.gap + panelHeight, transform: place }}
+      onPointerEnter={() => send('enter')}
+      onPointerLeave={() => send('leave')}
+      onClick={() => {
+        if (!out) send('click')
+      }}
+      onFocus={() => send('focus')}
+      onBlur={(event) => {
+        // The window losing the keyboard to another app leaves the card as it is.
+        if (!event.currentTarget.contains(event.relatedTarget) && document.hasFocus()) send('blur')
+      }}
+      // Escape, in the filter or on a row, gives the keyboard back to the review and tucks the card. It goes no further:
+      // the review would close what it is on.
+      onKeyDownCapture={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        back()
+        send('escape')
+      }}
     >
-      {open || onScreen ? <OutlineBody onClose={() => store.getState().toggleOutline()} /> : null}
+      {out || beyondHint ? <OutlineBody asked={asked} answered={answered} onChoose={choose} /> : null}
     </motion.aside>
   )
 }
 
-function OutlineBody({ onClose }: { onClose: () => void }) {
-  const store = useSessionStore()
+function OutlineBody({ asked, answered, onChoose }: {
+  /** How many times L asked for the outline, and how many of those asks the filter took the keyboard for. */
+  asked: number
+  answered: { current: number }
+  /** A row chosen: the graph goes to it, and the card tucks. */
+  onChoose: (id: string) => void
+}) {
   const review = useSession((session) => session.review)
   const view = useSession((session) => session.view)
   const seen = useSession((session) => session.seen)
   const focus = useSession((session) => session.focus)
-  const asked = useSession((session) => session.outlineAsked)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [active, setActive] = useState(0)
@@ -102,10 +162,9 @@ function OutlineBody({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (chosen != null) virtual.scrollToIndex(chosen, { align: 'auto' })
   }, [chosen, virtual])
-  // Opened with L, the keyboard goes to the filter, so typing filters at once and no letter reaches the review's keys.
-  useAskedFocus(asked, () => field.current)
+  // Brought out with L, the keyboard goes to the filter, so typing filters at once and no letter reaches the review's keys.
+  useAskedFocus(asked, () => field.current, answered)
 
-  const back = () => field.current?.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
   const toggle = (id: string) =>
     setExpanded((before) => {
       const next = new Set(before)
@@ -115,18 +174,15 @@ function OutlineBody({ onClose }: { onClose: () => void }) {
   const choose = (item: OutlineItem | undefined) => {
     if (!item || item.kind === 'heading') return
     if (item.kind === 'group') return toggle(item.group.id)
-    store.getState().reach(item.row.id)
+    onChoose(item.row.id)
   }
 
   return (
     <>
-      <header className="flex h-11 shrink-0 items-center gap-2 pr-1.5 pl-4">
+      <header className="flex h-11 shrink-0 items-center gap-2 pr-3 pl-4">
         <ListTree className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <h2 className="min-w-0 flex-1 truncate font-heading text-[14px] font-semibold">Outline</h2>
         <Kbd>L</Kbd>
-        <button type="button" aria-label="Close the outline" onClick={onClose} className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-[background-color,color] duration-[160ms] hover:bg-secondary hover:text-foreground [&_svg]:size-4">
-          <X />
-        </button>
       </header>
       <label className="mx-2.5 mb-2 flex h-9 shrink-0 items-center gap-2 rounded-xl bg-secondary px-3">
         <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -139,7 +195,7 @@ function OutlineBody({ onClose }: { onClose: () => void }) {
           spellCheck={false}
           autoComplete="off"
           onKeyDown={(event) => {
-            // The words belong to the field: no key typed here walks the story.
+            // The words belong to the field: no key typed here walks the story. Escape is the card's.
             event.stopPropagation()
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault()
@@ -148,10 +204,6 @@ function OutlineBody({ onClose }: { onClose: () => void }) {
             } else if (event.key === 'Enter') {
               event.preventDefault()
               choose(chosen == null ? undefined : items[chosen])
-            } else if (event.key === 'Escape') {
-              // The keyboard goes back to the review, and the outline stays open with its words.
-              event.preventDefault()
-              back()
             }
           }}
           className="min-w-0 flex-1 bg-transparent font-sans text-[13.5px] outline-none placeholder:text-muted-foreground"
@@ -182,7 +234,7 @@ function OutlineBody({ onClose }: { onClose: () => void }) {
                     seen={seen.has(item.row.id)}
                     current={current.has(drawnAs(view, item.row.id))}
                     active={line.index === chosen}
-                    onChoose={() => store.getState().reach(item.row.id)}
+                    onChoose={() => onChoose(item.row.id)}
                   />
                 )}
               </div>
