@@ -277,7 +277,9 @@ async function visit(tick, machine) {
  */
 async function follow(tick, machine, job) {
   const stopping = job.cancel?.state === 'pending';
-  let reply = await workerCall(tick, machine, { op: stopping && job.state !== 'sending' ? 'cancel' : 'status', jobId: job.id }, null, job);
+  // A withdraw ends only a job still in the line, so one that started meanwhile carries on, as after any revoke.
+  const takeBack = !stopping && job.line ? takeBackReason(tick, machine, job) : null;
+  let reply = await workerCall(tick, machine, { op: stopping && job.state !== 'sending' ? 'cancel' : takeBack ? 'withdraw' : 'status', jobId: job.id }, null, job);
   if (!reply) return false;
   if (!reply.ok && reply.code === 'unknown-job') {
     if (job.state !== 'sending') return vanished(tick, machine, job);
@@ -297,12 +299,47 @@ async function follow(tick, machine, job) {
     if (!reply) return false;
     if (!reply.ok) return true;
   }
+  if (takeBack && reply.job?.state === 'cancelled' && reply.job.executions === 0) return takenBack(tick, job, reply.job, takeBack);
   adopt(tick, machine, job, reply.job ?? {});
   if (!WORKER_ENDED.includes(reply.job?.state)) return true;
   const problem = currentProfileProblem(tick, job);
   // Status and stop on the original pairing remain possible after revocation. Do not fetch content from a revoked role.
   if (problem) return withhold(tick, job, reply.job, problem);
   return collect(tick, machine, job);
+}
+
+/**
+ * A job its worker holds in its line says so, with how many wait ahead of it there (086-work-while-asleep). It is
+ * accepted, not running, until the worker starts it. Any other job carries no such mark.
+ */
+function markLine(job, machine, record) {
+  if (job.profile || record.state !== 'waiting') {
+    delete job.line;
+    return;
+  }
+  const ahead = Number.isSafeInteger(record.ahead) && record.ahead > 0 ? record.ahead : 0;
+  job.line = { ahead };
+  job.reason = `Waiting in line on ${machine.name}, ${ahead ? `${ahead} ahead of it` : 'next to start'}. It starts there by itself when a slot frees.`;
+}
+
+/**
+ * Why a job waiting in a machine's line must come back before it starts: the user revoked the machine or took its project
+ * back since the job was sent. Null while the machine may still run it. The user's settings are read now, as before a send.
+ */
+function takeBackReason(tick, machine, job) {
+  const current = readMachines(tick.root)[machine.name];
+  if (current?.revokedAt) return `${machine.name} was revoked before this job started there, so it was taken back. It never ran.`;
+  if (current && !allowedProject(current, job)) return `${machine.name} is no longer allowed to work on ${job.project}, so this job was taken back before it started there. It never ran.`;
+  return null;
+}
+
+/** A job its worker confirmed it ended in the line, before any run: it ends here with the reason, and its caller hears it. */
+function takenBack(tick, job, record, reason) {
+  Object.assign(job, { state: 'cancelled', reason, endedAt: record.endedAt ?? stamp(tick.now), contact: null, result: { outcome: 'cancelled', text: '', error: reason } });
+  delete job.line;
+  save(tick, job);
+  tick.ended.push(job.id);
+  return true;
 }
 
 /** What the worker's record says, kept on the Mac's job, short of its end, which `collect` records with the result. */
@@ -316,6 +353,7 @@ function adopt(tick, machine, job, record) {
   else if (job.state === 'sending') job.state = 'accepted';
   job.contact = null;
   job.reason = null;
+  markLine(job, machine, record);
   if (job.cancel?.state === 'pending') {
     if (record.cancel?.stoppedAt) job.cancel = { ...job.cancel, state: 'confirmed', settledAt: record.cancel.stoppedAt };
     else if (record.cancel?.outcome === 'already-ended') job.cancel = { ...job.cancel, state: 'too-late', settledAt: stamp(tick.now) };
@@ -534,7 +572,9 @@ async function send(tick, machine, job) {
       const fence = await transferFence(tick, machine, job, sent);
       if (fence !== 'send') return fence !== 'offline';
     }
-    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}) }, source, job);
+    // A machine with a line may hold this job beyond its slots (086-work-while-asleep), once its worker said it can.
+    const line = !job.profile && current.line > 0 && tick.contact[machine.name]?.facts?.line === true ? { slots: current.slots, limit: current.line } : null;
+    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}), ...(line ? { line } : {}) }, source, job);
     if (!reply) return false;
     if (!reply.ok) {
       if (job.profile && reply.code === 'unsent-cancel') { stopUnsent(tick, job, reply.requestedAt, 'Cancelled before transfer. Nothing was sent.'); save(tick, job); return true; }
@@ -547,6 +587,7 @@ async function send(tick, machine, job) {
       state: receipt.state === 'running' ? 'running' : 'accepted', workerId: reply.worker?.id ?? machine.workerId,
       acceptedAt: receipt.acceptedAt ?? stamp(tick.now), contact: null, reason: null,
     });
+    markLine(job, machine, receipt);
     save(tick, job);
     tick.sent.push(job.id);
     return true;

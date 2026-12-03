@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { refreshMachines, requestCancel, tickPool } from './coordinator.mjs';
 import { readJob, readJobs } from './jobs.mjs';
-import { allowProject, denyProject, listMachines, pairMachine, removeMachine, revokeMachine, setSlots } from './machines.mjs';
+import { allowProject, denyProject, listMachines, pairMachine, removeMachine, revokeMachine, setLine, setSlots } from './machines.mjs';
 import { projectOf } from './source.mjs';
 
 /**
@@ -19,6 +19,8 @@ const USAGE = `hobkin pool  the compute pool on this Mac, as JSON
   allow <name> <path>                    let a machine work on the project checked out at <path>
   deny <name> <path>                     take that project back; jobs already sent carry on
   slots <name> <n>                       how many jobs the machine runs at once, shared by everyone who sends work
+  line <name> <n>                        how many more jobs the machine may hold waiting, 0 to 64; it starts each by itself
+                                         when a slot frees, also while this Mac sleeps. 0 keeps waiting jobs on this Mac
   revoke <name>                          no new job goes to the machine; jobs it has are still followed to their end
   remove <name>                          forget the machine and ask its worker to forget this hobkin
   refresh [name]                         ask each machine, or one, who it is and what it has now
@@ -55,8 +57,8 @@ function projectKey(path) {
   }
 }
 
-const summary = ({ id, title, state, machine, pin, reason, createdAt, endedAt, cancel, contact, revision }) => ({
-  id, title, state, machine: machine ?? null, pin: pin ?? null, ...(reason ? { reason } : {}), createdAt, ...(endedAt ? { endedAt } : {}),
+const summary = ({ id, title, state, machine, pin, reason, createdAt, endedAt, cancel, contact, revision, line }) => ({
+  id, title, state, machine: machine ?? null, pin: pin ?? null, ...(line ? { ahead: line.ahead } : {}), ...(reason ? { reason } : {}), createdAt, ...(endedAt ? { endedAt } : {}),
   ...(revision ? { revision } : {}), ...(cancel ? { cancel: cancel.state } : {}), ...(contact?.lost ? { contactLost: contact.since } : {}),
 });
 
@@ -93,6 +95,11 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
     case 'slots': {
       if (words.length !== 2) throw Error('hobkin pool slots takes a machine\'s name and a number.');
       print(setSlots(root, words[0], Number(words[1])));
+      return 0;
+    }
+    case 'line': {
+      if (words.length !== 2 || !/^\d{1,2}$/.test(words[1])) throw Error('hobkin pool line takes a machine\'s name and a number from 0 to 64.');
+      print(setLine(root, words[0], Number(words[1])));
       return 0;
     }
     case 'revoke':
