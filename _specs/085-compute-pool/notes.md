@@ -53,7 +53,9 @@ Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made
 
 Live checkpoint, 2026-12-02: Proxmox VM 102, `hobkin-pool-102`, runs Debian 13. The Mac pinned its SSH host key through the authenticated Proxmox guest agent before connecting as `hobkin` (uid 1000, no sudo). `hobkin pool refresh hobkin-pool-102` confirmed Linux x64 and one slot. Pairing granted zero projects; `pool allow` granted only `hobkin-app`. The nine worker source and manifest files matched commit `d2dbdc59a1dce11eb977cb7f9e864f7d304f9b41`. Bun 1.4.5 installed the frozen lockfile; Pi reports 1.6.0. No model credentials were transferred.
 
-The VM has 512 MiB RAM, 4 GiB guest swap, 32 GiB thin disk and two low-priority vCPUs capped at one core in total. Home Assistant and Docker were not resized or restarted. `pi auth check` returned `not_ready` for the mid-tier OpenAI Codex model. For this already-paired VM, skip steps 1–2: sign in on the worker with `ssh -t hobkin-pool-102 /home/hobkin/.local/bin/pi auth login openai-codex --no-browser`, then start at step 3 using its paired name. No real job, returned patch, reconnect or ten-machine run is claimed here.
+The VM has 2.5 GiB RAM, 4 GiB guest swap, 32 GiB thin disk and two low-priority vCPUs capped at one core in total. On 2026-12-02, 2 GiB moved from Home Assistant (6 to 4 GiB) to the idle worker (512 MiB to 2.5 GiB). Home Assistant's API and all eight previously running add-ons came back. Docker stayed up at 4 GiB. After the worker restarted, strict SSH and `pool refresh` confirmed the same worker ID, project grant and free slot. No job was in flight, so this does not prove A5.
+
+After the restart, `pi auth check` returned `not_ready` for the mid-tier OpenAI Codex model. For this already-paired VM, skip steps 1–2: sign in on the worker with `ssh -t hobkin-pool-102 /home/hobkin/.local/bin/pi auth login openai-codex --no-browser`, then start at step 3 using its paired name. No real job, returned patch, reconnect or ten-machine run is claimed here.
 
 For another explicitly authorized machine, the general setup is:
 
@@ -71,7 +73,7 @@ On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a 
 
 ## Open
 
-- Automatic dispatch is unverified. The Mac host started at 14:13 EST on 2026-12-02 with checkout `d2dbdc59a` (pool dispatch present). Plain `/usr/bin/git` still refused to run without the Xcode license; Git works with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. Check the host's job outcome rather than assuming its environment matches the CLI's.
+- Automatic dispatch is unverified. During the VM resize the Mac host kept its PID; its 19:04 EST start on 2026-12-02 corresponds to checkout `a5ae1c9cf` (pool dispatch present). Plain `/usr/bin/git` still refused to run without the Xcode license; Git works with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. Check the host's job outcome rather than assuming its environment matches the CLI's.
 - A brief sent to another machine stays under 120 KB: the worker hands Pi the prompt as one command-line argument, and Linux takes at most 128 KB in one.
 - Job folders on a worker, workspaces included, are never removed.
 - A pool session has no row in the agents list while it runs; `hobkin pool jobs` and `hobkin pool job <id>` show it. Pairing is by command only.
