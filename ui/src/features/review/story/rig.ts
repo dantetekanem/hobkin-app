@@ -96,9 +96,15 @@ export function createCameraRig({ animate = play }: { animate?: Animate } = {}):
     const { canvas, cover } = room.get()
     return uncoveredArea(canvas, { top: cover.top, bottom: cover.bottom + panelHeight, left: sideWidth, right: proof.get() })
   }
+  // The viewport follows the camera and everything that covers the canvas; the camera follows the glide's progress.
   const viewport = motionValue(viewportFor(camera.get(), area()))
   const place = () => viewport.set(viewportFor(camera.get(), area()))
-  for (const value of [camera, panel, side, outline, proof, room] as MotionValue<unknown>[]) value.on('change', place)
+  camera.on('change', place)
+  panel.on('change', place)
+  side.on('change', place)
+  outline.on('change', place)
+  proof.on('change', place)
+  room.on('change', place)
   progress.on('change', (p) => camera.set(glideAt(glide.from, glide.to, p)))
 
   const stop = () => {

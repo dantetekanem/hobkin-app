@@ -414,9 +414,9 @@ export function revealNode({ node, camera, area, card = null, others = [], maxZo
 /**
  * The story's zoom (086-review-rework, the user, 2026-12-03: "the graphs are still doing weird jumps"): one zoom for
  * every step of a review in the room it has beside the step's card, so walking the story never zooms in and out. It is
- * the closest from 1.2 down to 0.9 at which most steps' focus fits whole, or 0.9 when none is. A step whose focus does
- * not fit at it is framed smaller, only as far as it needs (`frameStep` with this as its `maxZoom`), and the next step
- * that fits is back at it.
+ * the closest from 1.2 down to 0.9 at which most steps' focus fits whole, else 0.9. A step whose focus does not fit at
+ * it is framed smaller, only as far as it needs (`frameStep` with this as its `maxZoom`), and the next step that fits is
+ * back at it.
  */
 export function storyZoom(focuses: readonly (readonly Rect[])[], area: Rect, { maxZoom = FRAME.maxZoom, reading = FRAME.reading }: { maxZoom?: number; reading?: number } = {}): number {
   const shown = focuses.filter((focus) => focus.length > 0)
@@ -426,7 +426,8 @@ export function storyZoom(focuses: readonly (readonly Rect[])[], area: Rect, { m
     const box = boundsOf(focus)
     return box.width * zoom <= room.width + 0.5 && box.height * zoom <= room.height + 0.5
   }
-  return readingZooms(Math.max(reading, maxZoom), reading).find((zoom) => shown.filter((focus) => fits(focus, zoom)).length * 2 > shown.length) ?? reading
+  const mostFit = (zoom: number) => shown.filter((focus) => fits(focus, zoom)).length * 2 > shown.length
+  return readingZooms(Math.max(reading, maxZoom), reading).find(mostFit) ?? reading
 }
 
 /**
