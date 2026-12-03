@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 — 2026-12-03
+
+- Each agent reads your Pi AGENTS.md once. hobkin no longer copies its rules into its own AGENTS.md: the main chat reads Pi's file as Pi does, and a Claude Code run gets it from your Claude Code memory or, when that does not import it, from hobkin.
+- Backups take your skill picks and leave out the compute pool's pairings, so a restore pairs machines again rather than carry their tokens.
+- Command+N names this Mac when a task runs locally.
+
 ## 0.4.2 — 2026-12-03
 
 - Agents load only hobkin's built-in skills and the ones you link, one folder each, in `~/.hobkin/skills/`, instead of Pi's whole catalog. A durable hobkin went from 79 skills to 5.
