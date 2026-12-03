@@ -1,4 +1,10 @@
-import './integration/loaded.ts'
+export {}
 
-// The app's modules read the integrations' window parts when they load, so they load only once the parts are in.
-await import('./start.tsx')
+try {
+  // The app reads the integrations' window parts at load time, so their order matters.
+  await import('./integration/loaded.ts')
+  await import('./start.tsx')
+} catch (error) {
+  window.hobkinRecovery?.fail('startup', error)
+  throw error
+}

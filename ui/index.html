@@ -19,6 +19,12 @@
     </script>
   </head>
   <body>
+    <section id="window-recovery" role="alert" style="position:fixed;inset:0;z-index:2147483647;padding:12vh 8vw;background:Canvas;color:CanvasText;font:16px system-ui">
+      <h1>Hobkin couldn’t draw this window</h1>
+      <p id="window-recovery-detail">The window code could not start.</p>
+      <form><button type="submit">Reload window</button></form>
+    </section>
+    <script src="/window-recovery.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

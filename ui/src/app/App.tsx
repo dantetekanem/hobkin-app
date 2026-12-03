@@ -30,6 +30,7 @@ export function App() {
   const hash = useHash()
   // The connection to the host lives as long as the window, and comes back by itself when the host restarts.
   useEffect(() => startHostConnection(), [])
+  useEffect(() => { window.hobkinRecovery?.ready() }, [])
 
   return (
     // "user" keeps opacity changes and drops movement when the system asks for reduced motion.
