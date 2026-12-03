@@ -91,6 +91,15 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 - The questions sent to it are marked asked. The main hobkin is not told and its chat does not move: Ask hobkin no longer pulls the chat into view.
 - It runs on the high tier, as the hobkin that plans a goal does. The user can change its model in its talk box (/model), as any durable hobkin's.
 
+### The description, beside the panel
+
+The user, 2026-12-03, later the same day: "description should be a whole panel like extending sidebar to the right, where it will render images and more, and with a button option 'Make it brief', which will use presidential-brief skill to reorganize (save local only for caching) the wording for easier understanding and cleaning up unnecessary things (like steps to test, just need what i am reading)".
+
+- On a pull request, Description opens the description in a panel of its own: it comes out from under the review's panel on its right, the full height of the review, 420 to 760 pixels wide, and floats over the graph, so nothing under it moves. Escape or its close button puts it away; Escape takes it after a note and the finder, before the proof.
+- It draws the description's Markdown as GitHub draws it, as far as the window can: headings, lists with their boxes, tables, code, quotes, links that open in the browser, and pictures. The HTML GitHub keeps in descriptions (a pasted picture's `<img>`, line breaks, folded sections, links and a template's comments) is read as Markdown first, since the window draws no raw HTML. Code is kept exactly as written.
+- The host fetches the pictures, since the window loads nothing from the web: only those the description names, GitHub's with gh's token, which goes to GitHub's own addresses and nowhere else, at most 8 MB each. A picture that cannot be fetched is a link to it.
+- "Make it brief" rewrites the description with hobkin's Presidential Brief guidance, on the mid tier: what it does first, the facts that matter kept, test steps, checklists, empty template headings and bot notes left out, pictures kept. The brief is kept in the home beside the review's files, for that description only, and made anew when the description changes or on "Make it again". Nothing is posted. The reader moves between Brief and As written.
+
 ### Large changes: what matters in detail, the rest in general
 
 - A change over 60 files or 4,000 changed lines is large (the graph's own limit, `SIZE_LIMIT`).
@@ -123,6 +132,9 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 - A12. H sends a question to the review's agent at once, and neither H nor anything else in the review moves the main chat into view.
 - A13. A large change is read by one scout per area, at most six, in parallel on the mid tier, before the Reviewer, and the Reviewer reads their answers. A failed scout's area is said as not read.
 - A14. The story of a large change has at most 12 detailed steps and one general step for the rest.
+- A15. On a pull request, Description opens the description beside the panel, the full height of the review and floating over the graph; Escape puts it away after a note and the finder, before the proof.
+- A16. A description's pasted pictures, line breaks, folded sections, links and template comments are drawn as Markdown, its code untouched, and the host fetches only the pictures the description names, with gh's token sent only to GitHub's own addresses.
+- A17. Make it brief asks the mid tier once, with the brief guidance and the description as data, keeps the brief in the home, gives it again without asking, and makes it anew for a changed description or on Make it again. Nothing is posted.
 
 ## Proof
 
@@ -140,8 +152,11 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 - A12. `ui/test/review-ask.test.ts` › "a message from the review opens the review's agent beside it and leaves hobkin's chat where it is…".
 - A13. `packages/change-review/test/scouts.test.ts`; `host/test/review-agent.test.ts`; `host/test/review-large-story.test.ts` › "the areas of a large change no scout could read reach the window as one notice…".
 - A14. `host/test/review-large-story.test.ts` › "a large change walks at most 12 parts in detail…".
+- A15. `ui/test/review-description-panel.test.ts`. check: in the app's window, on a pull request with pictures.
+- A16. `shared/test/review-description.test.ts`; `host/test/review-description.test.ts` › "an image the description shows comes back as a data address…" and "an image the description does not show, or an answer that is not an image, is refused". No stored pull request had a picture, so fetching one from GitHub was not run.
+- A17. `host/test/review-description.test.ts` › "Make it brief asks the model once…" and "a description that changed is made brief anew…".
 
-Not run: a real model behind the scouts or the review's agent, and the window itself. The host parts (the agent, `hobkin review`, scouts) load only once the host restarts.
+Not run: a real model behind the scouts, the review's agent or Make it brief, and the window itself. The host parts (the agent, `hobkin review`, scouts) load only once the host restarts.
 
 ## Steps
 
@@ -152,6 +167,7 @@ Not run: a real model behind the scouts or the review's agent, and the window it
 - [x] S5 (A9, A10, A11). The host's review agent: `review.discuss`, its brief, its record, ending on a verdict. 9c80c789; `hobkin review` for its turn c0bac6d0; the scouts' answers in its brief c70cf002.
 - [x] S6 (A8, A11, A12). The agent beside the review: the split, ⌘D, H, closing on a verdict. 16965967.
 - [x] S7 (A13, A14). Scouts for a large change, and its story. 06b4fa6e; the areas not read in the review's notes d1029999.
+- [x] S9 (A15, A16, A17). The description beside the panel, its pictures and Make it brief.
 - [ ] S8 (all). In the app's window, with a real review, after the host restarts.
 
 ## Open questions

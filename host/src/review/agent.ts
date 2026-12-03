@@ -137,7 +137,8 @@ export function piModelRunner({
   return async ({ pass, system, prompt, signal, cwd, reads }) => {
     const models = await runtime()
     const home = data()
-    const choice = pass === 'checker' ? checkerTier(home) : pass === 'scout' ? scoutTier(home) : reviewTier(home)
+    // A description made brief (086) runs on the mid tier, as a scout does, with no tools.
+    const choice = pass === 'checker' ? checkerTier(home) : pass === 'scout' || pass === 'brief' ? scoutTier(home) : reviewTier(home)
     if (!models || !choice) return null
     let tokens: CallTokens | null = null
     const onTokens = (counted: CallTokens) => (tokens = counted)

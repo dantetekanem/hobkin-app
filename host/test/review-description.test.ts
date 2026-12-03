@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { reviewFolder, targetOfReviewId } from '#shared/review/ids.ts'
+import { descriptionHandlers, type DescriptionSeat } from '../src/review/description.ts'
+
+const PULL = 'https://github.com/dantetekanem/rpgmenace/pull/200'
+const DESCRIPTION = [
+  'Adds the enemy turn model.',
+  '',
+  '## How to test',
+  '1. Run `bun test`.',
+  '',
+  '<img width="800" alt="The turn" src="https://github.com/user-attachments/assets/77">',
+  '![chart](https://example.com/chart.png)',
+].join('\n')
+
+/** A home of its own, a review that has the description above, and a model that answers as asked. */
+function seatWith(change: Partial<DescriptionSeat> = {}, description: string | null = DESCRIPTION) {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-description-'))
+  const asked: { system: string; prompt: string }[] = []
+  const seat: DescriptionSeat = {
+    root,
+    review: async () => ({ title: 'Model the enemy turn', description }),
+    ask: async ({ system, prompt }) => {
+      asked.push({ system, prompt })
+      return 'The enemy picks its best action and always ends its turn.\n\n![The turn](<https://github.com/user-attachments/assets/77>)'
+    },
+    guidance: async () => 'Say the answer first.',
+    ...change,
+  }
+  return { root, seat, asked, handlers: descriptionHandlers(seat), done: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+test('Make it brief asks the model once with the brief guidance and the description as data, and keeps the answer in the home', async () => {
+  const { root, handlers, asked, done } = seatWith()
+  try {
+    const first = await handlers['review.description-brief']!({ id: PULL })
+    assert.equal(first.cached, false)
+    assert.match(first.text, /^The enemy picks its best action/)
+    assert.equal(asked.length, 1)
+    assert.match(asked[0]!.system, /^Say the answer first\./)
+    assert.match(asked[0]!.system, /Leave out what they do not need while reading: how to test it/)
+    assert.match(asked[0]!.prompt, /Model the enemy turn/)
+    assert.match(asked[0]!.prompt, /<<<DESCRIPTION\n[\s\S]*## How to test[\s\S]*\nDESCRIPTION>>>/)
+
+    // Kept on this Mac, beside the review's own files, and given again without asking the model.
+    const kept = JSON.parse(readFileSync(join(root, 'client', 'reviews', reviewFolder(targetOfReviewId(PULL)!), 'description-brief.json'), 'utf8'))
+    assert.equal(kept.text, first.text)
+    const again = await handlers['review.description-brief']!({ id: PULL })
+    assert.deepEqual([again.text, again.at, again.cached, asked.length], [first.text, first.at, true, 1])
+
+    // Asked anew, it asks the model again.
+    const anew = await handlers['review.description-brief']!({ id: PULL, again: true })
+    assert.equal(anew.cached, false)
+    assert.equal(asked.length, 2)
+  } finally {
+    done()
+  }
+})
+
+test('a description that changed is made brief anew, and a brief wrapped in a fence is unwrapped', async () => {
+  let description = DESCRIPTION
+  let asked = 0
+  const { handlers, done } = seatWith({
+    review: async () => ({ title: 'Model the enemy turn', description }),
+    ask: async () => {
+      asked += 1
+      return '```markdown\nShorter now.\n```'
+    },
+  })
+  try {
+    assert.equal((await handlers['review.description-brief']!({ id: PULL })).text, 'Shorter now.')
+    description = `${DESCRIPTION}\n\nOne more line.`
+    assert.equal((await handlers['review.description-brief']!({ id: PULL })).cached, false)
+    assert.equal(asked, 2)
+  } finally {
+    done()
+  }
+})
+
+test('with no description, or no model to ask, Make it brief says so plainly', async () => {
+  const empty = seatWith({}, '')
+  const none = seatWith({ ask: async () => null })
+  try {
+    await assert.rejects(async () => empty.handlers['review.description-brief']!({ id: PULL }), /no description to make brief/)
+    await assert.rejects(async () => none.handlers['review.description-brief']!({ id: PULL }), /no mid tier model/)
+  } finally {
+    empty.done()
+    none.done()
+  }
+})
+
+/** A fetch that answers each address from a table, and the calls it got. */
+function web(table: Record<string, { status?: number; type?: string; body?: string; location?: string }>) {
+  const calls: { url: string; auth: string | null }[] = []
+  const fetch: DescriptionSeat['fetch'] = async (url, init) => {
+    const headers = new Headers(init?.headers)
+    calls.push({ url, auth: headers.get('authorization') })
+    const answer = table[url]
+    if (!answer) return new Response('missing', { status: 404 })
+    const out = new Headers()
+    if (answer.type) out.set('content-type', answer.type)
+    if (answer.location) out.set('location', answer.location)
+    return new Response(answer.body ?? null, { status: answer.status ?? 200, headers: out })
+  }
+  return { fetch, calls }
+}
+
+test("an image the description shows comes back as a data address, GitHub's with the user's token, which never leaves GitHub", async () => {
+  const signed = 'https://private-user-images.githubusercontent.com/77.png?jwt=x'
+  const { fetch, calls } = web({
+    'https://github.com/user-attachments/assets/77': { status: 302, location: signed },
+    [signed]: { type: 'image/png', body: 'PNG' },
+    'https://example.com/chart.png': { type: 'image/png', body: 'CHART' },
+  })
+  const { handlers, done } = seatWith({ fetch, token: async () => 'gho_secret' })
+  try {
+    const shown = await handlers['review.description-image']!({ id: PULL, url: 'https://github.com/user-attachments/assets/77' })
+    assert.equal(shown.data, `data:image/png;base64,${Buffer.from('PNG').toString('base64')}`)
+    assert.deepEqual(calls, [
+      { url: 'https://github.com/user-attachments/assets/77', auth: 'token gho_secret' },
+      { url: signed, auth: null },
+    ])
+    await handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' })
+    assert.deepEqual(calls.at(-1), { url: 'https://example.com/chart.png', auth: null })
+    // Asked again, it is not fetched again.
+    await handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' })
+    assert.equal(calls.length, 3)
+  } finally {
+    done()
+  }
+})
+
+test('an image the description does not show, or an answer that is not an image, is refused', async () => {
+  const { fetch, calls } = web({ 'https://example.com/chart.png': { type: 'text/html', body: '<html>' } })
+  const { handlers, done } = seatWith({ fetch })
+  try {
+    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://evil.example/steal' }), /not in this pull request's description/)
+    assert.equal(calls.length, 0)
+    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /not an image/)
+  } finally {
+    done()
+  }
+})

@@ -114,6 +114,7 @@ import { reviewBrief } from './review/guide.ts'
 import { hostReviews, refreshFacts, reviewHandlers, stackFacts, toPrepare } from './review/seat.ts'
 import { refreshHandlers } from './review/refresh-code.ts'
 import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
+import { descriptionHandlers, ghTokenOf } from './review/description.ts'
 import { takeAgentRequests, type AgentRequestsSeat } from './review/agent-requests.ts'
 import { stackHandlers } from './review/stack.ts'
 import { pullsOf } from './review/rules.ts'
@@ -1027,6 +1028,18 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       reopen: async (id) => handlers['hobkin.reopen']!({ id }),
       say: async (id, text) => handlers['hobkin.say']!({ id, text }),
       end: async (id) => handlers['hobkin.end']!({ id }),
+    }),
+    // A pull request's description beside the review (086): made brief on the mid tier and kept in the home, and its
+    // images fetched here, GitHub's with gh's token, since the window draws no image from the web itself.
+    ...descriptionHandlers({
+      root,
+      review: async (id) => {
+        const { review } = await handlers['review.get']!({ id })
+        return { title: review.change.title, description: review.change.description ?? null }
+      },
+      ask: ({ system, prompt, signal }) => quick({ pass: 'brief', system, prompt, signal }),
+      guidance: async () => (await import('hobkin/src/cli/presidential-brief.mjs')).presidentialBrief(),
+      ...(options.reviewGh ? { token: ghTokenOf(options.reviewGh) } : {}),
     }),
     'agent.session': ({ report }) => readJobSession({ data: () => hobkin().runtime.directory, snapshot: () => ({ reports: owner.snapshot?.reports, completedJobReports: owner.snapshot?.completedJobReports }), state: () => hobkin().runtime.state() }, report),
     // A run's steps its feed let go, and a tool's whole output, read back from its saved session (052 S18).

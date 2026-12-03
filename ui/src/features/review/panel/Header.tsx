@@ -1,11 +1,10 @@
-import { ChevronDown, ChevronsLeft, FolderGit2, GitPullRequest, RefreshCw, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { ChevronRight, ChevronsLeft, FolderGit2, GitPullRequest, RefreshCw, X } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { ChangeAssessment } from '#shared/review/assessment.ts'
 import { pullOfReview, pullUrl, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
 import { PAGE_TOP } from '@/app/screen-layout.ts'
-import { Markdown } from '@/features/chat/markdown.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -13,6 +12,7 @@ import { openTarget } from '@/features/home/navigate.ts'
 import { assessmentOf } from '@/features/work/review-follow.ts'
 import { cn } from '@/lib/utils.ts'
 import { underWay } from '../preparing-model.ts'
+import { useSession, useSessionStore } from '../state/context.tsx'
 import { usePullPeople } from '../use-people.ts'
 import { ByLineNames } from './ByLine.tsx'
 import { carriedLine, outdatedNotice } from './outdated.ts'
@@ -35,8 +35,8 @@ export const MENU = { width: 560, bottom: PAGE_TOP + 30, gap: 12 } as const
  * title, who the pull request is from, and the overall risk right under that, always there ("Safe", "Mid risk" or
  * "High risk", how far along the change review is, that it failed and why, or that there is none), "Merged" beside it
  * once the change merged, how many units sit at each level, its size and the commits it was built from, and for a
- * pull request from GitHub the description its author wrote, behind a button. What the change does is told under
- * "What matters".
+ * pull request from GitHub a button that opens the description its author wrote in its own panel beside this one
+ * (spec 086). What the change does is told under "What matters".
  */
 export function PanelHeader({ review, overlap, onHide, onClose, live, preparation, assessment, rebuild }: {
   review: Review
@@ -50,12 +50,13 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
   assessment: ChangeAssessment | null
   rebuild: () => void
 }) {
-  const [described, setDescribed] = useState(false)
+  const store = useSessionStore()
+  const described = useSession((session) => session.description)
   const pull = targetOfReviewId(review.id)?.kind === 'pull'
   // The pull request this review has: its own, or the one its finished change opened.
   const pullRequest = pullOfReview(review.id, preparation?.pr)
   const pullRequestPage = pullRequest ? pullUrl(pullRequest) : null
-  const { project, item, title, files, additions, deletions, description, base, head } = review.change
+  const { project, item, title, files, additions, deletions, base, head } = review.change
   const comparison = preparation?.comparison
   const historical = comparison && (comparison !== 'pending' || preparation.stale)
   const Place = pull ? GitPullRequest : FolderGit2
@@ -120,27 +121,16 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
             type="button"
             data-stop
             aria-expanded={described}
-            onClick={() => setDescribed((before) => !before)}
+            onClick={() => store.getState().toggleDescription()}
             className="flex h-7 items-center gap-1 rounded-full bg-background px-2.5 font-heading text-[13px] font-medium text-foreground transition-transform duration-[140ms] ease-[var(--ease-out)] active:scale-[0.97] [&_svg]:size-3.5"
           >
             Description
-            <ChevronDown aria-hidden="true" className={cn('transition-transform duration-[160ms] ease-[var(--ease-out)]', described && 'rotate-180')} />
+            <ChevronRight aria-hidden="true" className={cn('transition-transform duration-[160ms] ease-[var(--ease-out)]', described && 'rotate-180')} />
           </button>
         ) : null}
       </div>
       {/* Under the commits it shows, every review keeps a place for a carry, so nothing moves when one is said. */}
       <Carried status={preparation} />
-      {pull && described ? (
-        <div className="rv-scroll mt-2.5 max-h-[42vh] overflow-y-auto rounded-xl bg-background px-3 py-2.5 text-[14px] leading-[1.5] [overflow-wrap:anywhere]" aria-label="The pull request's description">
-          {description ? (
-            <Markdown text={description} />
-          ) : (
-            <p className="text-muted-foreground">
-              {description === '' ? 'This pull request has no description.' : 'This review was prepared before it kept the description. Rebuild it to read it here.'}
-            </p>
-          )}
-        </div>
-      ) : null}
       <Outdated review={review} preparation={preparation} live={live} rebuild={rebuild} />
     </header>
   )

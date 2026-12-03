@@ -70,6 +70,8 @@ export interface Session {
   panelOpen: boolean
   /** The finder is open: any node, by name, path or kind. */
   finder: boolean
+  /** A pull request's description shows in its own panel beside the review's (spec 086, `panel/DescriptionPanel.tsx`). */
+  description: boolean
   /** Digits typed toward a step number, while they wait for a second digit. */
   pendingDigits: string
   /** The places the reviewer jumped to, to go back and forward through. */
@@ -153,6 +155,9 @@ export interface Session {
   typeDigit(digit: string): void
   openFinder(): void
   closeFinder(): void
+  /** Shows the description beside the panel, or puts it away. */
+  toggleDescription(): void
+  closeDescription(): void
   /** Back and forward through the places the reviewer jumped to. False when there is nowhere to go. */
   historyBack(): boolean
   historyForward(): boolean
@@ -529,6 +534,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       // Open until the reviewer first moves: the panel is where a review is introduced.
       panelOpen: true,
       finder: false,
+      description: false,
       pendingDigits: '',
       history: back ? back.history : NO_HISTORY,
       asks: [],
@@ -644,6 +650,10 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       openFinder: () => set({ finder: true, wire: null }),
       closeFinder: () => {
         if (get().finder) set({ finder: false, hovered: null, hover: hoverLevels(get().view, null) })
+      },
+      toggleDescription: () => set({ description: !get().description }),
+      closeDescription: () => {
+        if (get().description) set({ description: false })
       },
       historyBack: () => {
         const result = goBack(get().history, entryOf(get().story))

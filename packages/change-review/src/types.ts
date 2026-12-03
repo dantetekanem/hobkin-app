@@ -971,8 +971,9 @@ export interface Progress {
 
 /**
  * Asks a model. The host decides which model each pass runs on: `review` (the Reviewer, which reviews and reorganizes
- * the map) on a high tier, `checker` on a cheap one with an empty context and no tools, and `scout` (one area of a large
+ * the map) on a high tier, `checker` on a cheap one with an empty context and no tools, `scout` (one area of a large
  * change, scouts.ts) on a mid one, with read-only tools held inside `cwd`, the review's checkout, and at most `reads`
- * file reads. Answers null when there is no model to ask.
+ * file reads, and `brief` (a pull request's description made brief for its reader, the host's own) on a mid one with no
+ * tools. Answers null when there is no model to ask.
  */
-export type ModelRunner = (call: { pass: 'review' | 'checker' | 'scout'; system: string; prompt: string; signal: AbortSignal; cwd?: string; reads?: number }) => Promise<string | null>
+export type ModelRunner = (call: { pass: 'review' | 'checker' | 'scout' | 'brief'; system: string; prompt: string; signal: AbortSignal; cwd?: string; reads?: number }) => Promise<string | null>

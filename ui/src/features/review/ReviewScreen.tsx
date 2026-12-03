@@ -44,6 +44,7 @@ import { useAskHobkin } from './panel/use-ask.ts'
 import { StackCorner } from './StackCorner.tsx'
 import { focusStackButton } from './stack-start.ts'
 import { discussWaiting, type AskCommand } from './panel/ask.ts'
+import { DescriptionPanel, type DescriptionCommand } from './panel/DescriptionPanel.tsx'
 import { celebrate } from './panel/Celebration.tsx'
 import { STEPS_STRIP, StepsPanel, stepsPanelWidth, type PanelChrome } from './panel/StepsPanel.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
@@ -149,6 +150,8 @@ export function ReviewScreen() {
   // taken its place. The sample finished change's verdict goes to its made-up host, so it can be seen to land.
   const verdict = useMemo<VerdictCommands | null>(() => (live ? commandsOnHost(home) : sampleLanding(reviewId ?? 'sample', live, sampleSource)), [home, live, reviewId])
   const ask = useMemo<AskCommand | null>(() => (live ? commandsOnHost(home) : null), [home, live])
+  // A pull request's description beside the panel asks the same host for its brief and its pictures (spec 086).
+  const describe = useMemo<DescriptionCommand | null>(() => (live ? commandsOnHost(home) : null), [home, live])
 
   // The review's own agent, beside it on the left at the chat's place, while the user has it open (086-review-rework).
   const agentShown = useReviewAgent((state) => live && agentShownFor(reviewId, state.agents))
@@ -172,7 +175,7 @@ export function ReviewScreen() {
       <div className="relative h-full min-w-0 flex-1">
         <ReviewLoad loader={loader} renderReview={(review) => (
           <ReactFlowProvider key={`${memoryKey(review)}${CODE}`}>
-            <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} />
+            <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} describe={describe} />
           </ReactFlowProvider>
         )} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
           ? <Preparing loader={loader} closeReview={closeReview} merge={live && reviewId && verdict ? { id: reviewId, command: verdict } : undefined} />
@@ -273,7 +276,7 @@ function CodeVerdict({ loader, live, verdict, ask, landed }: {
 }
 
 /** The open review. It draws again for what it shows, not each time the loader around it hears from the host. */
-const Stage = memo(function Stage({ review, source, loader, live, close: closeReview, verdict, ask }: {
+const Stage = memo(function Stage({ review, source, loader, live, close: closeReview, verdict, ask, describe }: {
   review: Review
   source: ReviewSource
   loader: ReviewLoader
@@ -281,6 +284,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   close: () => void
   verdict: VerdictCommands | null
   ask: AskCommand | null
+  describe: DescriptionCommand | null
 }) {
   const root = useRef<HTMLDivElement>(null)
   // Where the reviewer was when they left this review, at this commit, for a proof, the code or another page (spec 053).
@@ -527,8 +531,8 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
       // While the graph look waits for its change review there is no graph to walk, and no input to write in: only the
       // switch's keys work (spec 071), so nothing happens out of sight.
       if (session.getState().look === 'graph' && waitsForReview(loader.getState()) && !SWITCH_KEYS.has(event.key)) return
-      // Inside the code, Up and Down scroll it.
-      if (target.closest('[data-rv-code]') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key) && !event.shiftKey) return
+      // Inside the code and the description, Up and Down scroll it.
+      if (target.closest('[data-rv-code], [data-rv-description]') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key) && !event.shiftKey) return
       const steps = element.querySelector<HTMLElement>('[data-rv-steps]')
       const inSteps = steps?.contains(target) ?? false
       // Inside the panel, Up and Down are its own.
@@ -611,6 +615,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
                 </div>
                 <StoryLayer canvas={canvas} panelHeight={panelHeight} units={assessment?.units?.units} blind={assessment?.blind?.check ?? null} ask={ask} resume={resume} />
                 <Outline panelHeight={panelHeight} />
+                <DescriptionPanel canvas={canvas.width} command={describe} />
                 <WireCard />
               </>
             ) : (

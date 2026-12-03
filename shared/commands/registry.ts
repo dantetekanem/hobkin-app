@@ -1163,6 +1163,18 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: reviewId }, { additionalProperties: false }),
   },
+  'review.description-brief': {
+    description:
+      "A pull request's description rewritten the Presidential Brief way for the user reading its review (086): what it does first, the facts that matter, and the steps to test and the boilerplate left out. Made on the mid tier the first time and kept in the home for this description only; `again` makes it anew. Nothing is posted anywhere.",
+    runs: 'host',
+    args: Type.Object({ id: reviewId, again: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+  },
+  'review.description-image': {
+    description:
+      "One image a pull request's description shows, fetched by the host as the code host serves it to the user, and answered as a data address the window can draw (086). Only an image the description names is fetched.",
+    runs: 'host',
+    args: Type.Object({ id: reviewId, url: Type.String({ pattern: '^https?://', maxLength: 2048 }) }, { additionalProperties: false }),
+  },
   'review.people': {
     description: 'Who a prepared review’s pull request is from: its author, and who it is for when an agent opened it because they asked, each with a link to their profile when one is known. A finished change answers for the pull request it opened, and with null when it opened none.',
     runs: 'host',
@@ -2035,6 +2047,10 @@ export interface CommandResults {
   'review.discuss': { hobkin: string; started: boolean; reopened: boolean; sent: boolean }
   /** Whether the review's agent was there to end. */
   'review.discuss-end': { ended: boolean }
+  /** The description made brief, when it was made, and whether it was the one kept in the home. */
+  'review.description-brief': { text: string; at: string; cached: boolean }
+  /** The image as a data address. */
+  'review.description-image': { data: string }
   'review.people': { author: { name: string; url?: string } | null; for?: { name: string; url?: string } } | null
   'review.remove': { id: string; removed: true }
   'review.stop': ReviewStatus

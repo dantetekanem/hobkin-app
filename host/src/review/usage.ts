@@ -21,7 +21,7 @@ export interface CallTokens {
 
 /** One model call of a review. */
 export interface CallUsage extends Partial<CallTokens> {
-  pass: 'review' | 'checker' | 'scout'
+  pass: 'review' | 'checker' | 'scout' | 'brief'
   tier: string
   model: string
   /** When it answered, as an ISO time. */
