@@ -122,6 +122,15 @@ export function Outline({ panelHeight }: { panelHeight: number }) {
       }}
     >
       {out || beyondHint ? <OutlineBody asked={asked} answered={answered} onChoose={choose} /> : null}
+      {/* On the edge the pointer brought out, its name, turned as the panel's strip writes "Review" (the user, 2026-12-03:
+          "hovering the outline should have it vertically (90deg) written outline"). */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-4 right-2 font-heading text-[12.5px] font-semibold tracking-[0.08em] text-muted-foreground uppercase transition-opacity duration-[160ms] ease-out [writing-mode:vertical-rl]"
+        style={{ opacity: peek.at === 'hinted' && !beyondHint ? 1 : 0 }}
+      >
+        Outline
+      </span>
     </motion.aside>
   )
 }
