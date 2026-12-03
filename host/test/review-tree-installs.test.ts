@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import type { ProgramRun } from '../../packages/change-review/src/git.ts'
+import { lockfilesIn, readyInstalls, type ProgramRunner } from '../src/review/tree-installs.ts'
+import { temporaryDirectory } from './support.ts'
+
+const git = async (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+
+/** A project with a top package and a nested one, each with its lockfile and its own install, and the review's checkout of it. */
+function project(t: TestContext, change?: (tree: string) => void) {
+  const root = temporaryDirectory(t)
+  const repo = join(root, 'repo')
+  const write = (path: string, text: string) => {
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, text)
+  }
+  write(join(repo, '.gitignore'), 'node_modules/\n')
+  write(join(repo, 'package.json'), '{"name":"shop"}')
+  write(join(repo, 'bun.lock'), 'lock: top 1')
+  write(join(repo, 'packages/inner/package.json'), '{"name":"inner"}')
+  write(join(repo, 'packages/inner/bun.lock'), 'lock: inner 1')
+  execFileSync('git', ['init', '-q'], { cwd: repo })
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'base', '--allow-empty'], { cwd: repo })
+  execFileSync('git', ['add', '.'], { cwd: repo })
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'project'], { cwd: repo })
+  // The folder's own installs, which git ignores.
+  write(join(repo, 'node_modules/left-pad/index.js'), '')
+  write(join(repo, 'packages/inner/node_modules/zod/index.js'), '')
+  const tree = join(root, 'tree')
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', tree, 'HEAD'], { cwd: repo })
+  change?.(tree)
+  return { repo, tree, kept: join(root, 'tree.installs.json') }
+}
+
+/** A runner that answers each command as given, and the commands it got. */
+function programs(answer: (program: string, args: readonly string[]) => Partial<Extract<ProgramRun, { started: true }>> | { started: false; reason: string } = () => ({})) {
+  const ran: string[] = []
+  const run: ProgramRunner = async (program, args) => {
+    ran.push([program.endsWith('bun') ? 'bun' : program, ...args].join(' '))
+    const said = answer(program, args)
+    if ('started' in said && said.started === false) return said
+    return { started: true, code: 0, signal: null, timedOut: false, aborted: false, overflow: false, stdout: Buffer.from(''), stderr: Buffer.from(''), tail: '', seconds: 14, ...said } as ProgramRun
+  }
+  return { run, ran }
+}
+
+test('the lockfiles of a checkout are found at its top and in nested packages, never inside an install', (t) => {
+  const { tree } = project(t)
+  mkdirSync(join(tree, 'node_modules/x'), { recursive: true })
+  writeFileSync(join(tree, 'node_modules/x/bun.lock'), 'not a project')
+  assert.deepEqual(lockfilesIn(tree), [
+    { dir: '', file: 'bun.lock' },
+    { dir: 'packages/inner', file: 'bun.lock' },
+  ])
+})
+
+test("a checkout whose lockfiles are the folder's borrows its installs, nested ones too, and installs nothing", async (t) => {
+  const { repo, tree, kept } = project(t)
+  const { run, ran } = programs()
+  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), [])
+  assert.deepEqual(ran, [])
+  assert.ok(lstatSync(join(tree, 'node_modules/left-pad')).isSymbolicLink())
+  assert.ok(lstatSync(join(tree, 'packages/inner/node_modules/zod')).isSymbolicLink())
+  // The checkout stays the change: the links are ignored.
+  assert.equal(await git(tree, 'status', '--porcelain'), '')
+})
+
+test('a change that updates a dependency gets its packages installed in the checkout, frozen, once for that lockfile', async (t) => {
+  const { repo, tree, kept } = project(t, (tree) => {
+    writeFileSync(join(tree, 'bun.lock'), 'lock: top 2')
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'bump'], { cwd: tree })
+  })
+  const { run, ran } = programs()
+  const said = await readyInstalls({ repo, tree, kept, git, run })
+  assert.deepEqual(ran, ['bun install --frozen-lockfile'])
+  assert.deepEqual(said, ["Installed the change's packages in the review's checkout (bun install --frozen-lockfile, 14 s)."])
+  // The nested package's lockfile is the folder's, so it still borrows.
+  assert.ok(lstatSync(join(tree, 'packages/inner/node_modules/zod')).isSymbolicLink())
+
+  // The same lockfile is not installed again.
+  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), [])
+  assert.equal(ran.length, 1)
+})
+
+test('an install that fails, or runs out of time, says so with its last words, and is not tried again for the same lockfile', async (t) => {
+  const { repo, tree, kept } = project(t, (tree) => {
+    writeFileSync(join(tree, 'bun.lock'), 'lock: top 3')
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'bump'], { cwd: tree })
+  })
+  const { run, ran } = programs(() => ({ code: 1, tail: 'resolving...\nerror: lockfile had changes, but lockfile is frozen' }))
+  const failed = ["Installing the change's packages (bun install --frozen-lockfile) failed: resolving... error: lockfile had changes, but lockfile is frozen"]
+  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), failed)
+  // Said again for the review that needs it, and not run again.
+  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), failed)
+  assert.equal(ran.length, 1)
+
+  const slow = project(t, (tree) => {
+    writeFileSync(join(tree, 'bun.lock'), 'lock: top 4')
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'bump'], { cwd: tree })
+  })
+  const timing = programs(() => ({ timedOut: true, code: 143 }))
+  assert.deepEqual(await readyInstalls({ ...slow, git, run: timing.run }), ["Installing the change's packages (bun install --frozen-lockfile) stopped after 5 minutes."])
+})
+
+test("an install that changes the change's lockfile has it put back, and says so", async (t) => {
+  const { repo, tree, kept } = project(t, (tree) => {
+    writeFileSync(join(tree, 'bun.lock'), 'lock: top 5')
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'bump'], { cwd: tree })
+  })
+  const { run } = programs(() => {
+    writeFileSync(join(tree, 'bun.lock'), 'lock: rewritten')
+    return {}
+  })
+  const [said] = await readyInstalls({ repo, tree, kept, git, run })
+  assert.match(said!, /It changed bun\.lock, which was put back\.$/)
+  assert.equal(readFileSync(join(tree, 'bun.lock'), 'utf8'), 'lock: top 5')
+})
+
+test('Ruby: gems the change needs that are missing are installed once, and a bundle already complete runs nothing more', async (t) => {
+  const { repo, tree, kept } = project(t, (tree) => {
+    writeFileSync(join(tree, 'Gemfile'), "source 'https://rubygems.org'\n")
+    writeFileSync(join(tree, 'Gemfile.lock'), 'GEM\n  specs:\n    rack (3.2.4)\n')
+    execFileSync('git', ['add', '.'], { cwd: tree })
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'gems'], { cwd: tree })
+  })
+  let complete = false
+  const { run, ran } = programs((_, args) => (args[0] === 'check' ? { code: complete ? 0 : 1 } : {}))
+  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), ["Installed the change's gems (bundle install, 14 s)."])
+  assert.deepEqual(ran, ['bundle check', 'bundle install'])
+  complete = true
+  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), [])
+  assert.deepEqual(ran, ['bundle check', 'bundle install', 'bundle check'])
+  assert.equal(existsSync(join(tree, 'Gemfile.lock')), true)
+})

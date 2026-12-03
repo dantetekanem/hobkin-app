@@ -10,7 +10,7 @@
  * model, and reads back what it wrote.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { reviewFolder, reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
@@ -28,6 +28,7 @@ import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/
 import { tokensIn } from './usage.ts'
 import { readyHostTree } from './host-tree.ts'
 import { testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
+import { readyInstalls } from './tree-installs.ts'
 
 const run = promisify(execFile)
 const GIT_TIMEOUT_MS = 120_000
@@ -413,9 +414,10 @@ const isLinkedTree = (tree: string) => Boolean(statSync(join(tree, '.git'), { th
  * no copy of the history), detached so it holds no branch. What a review changed in it, or left behind, is thrown
  * away before the next one: it is the review's, never the user's folder. A tree that cannot be readied, such as one
  * whose link to the repository broke, would fail every review after it, so it moves aside for a new one, as hobkin's
- * own trees do. Installed dependencies of the project's own folder are linked in, so its tests run without an install.
+ * own trees do. Then it gets the packages the change needs (`tree-installs.ts`): the folder's own installs where its
+ * lockfiles are the change's, and an install of its own where they are not, with what was installed said.
  */
-export async function readyReviewTree({ repo, tree, head, git = gitIn, log }: { repo: string; tree: string; head: string; git?: GitRun; log?: (line: string) => void }): Promise<string> {
+export async function readyReviewTree({ repo, tree, head, git = gitIn, log, say }: { repo: string; tree: string; head: string; git?: GitRun; log?: (line: string) => void; say?: (line: string) => void }): Promise<string> {
   if (resolve(tree) === resolve(repo)) throw new Error('A review tree is never the project’s own folder.')
   if (existsSync(tree) && !isLinkedTree(tree)) throw new Error(`${tree} is not a review worktree, so it is left alone.`)
   const atHead = async () => {
@@ -443,43 +445,8 @@ export async function readyReviewTree({ repo, tree, head, git = gitIn, log }: { 
     await git(repo, 'worktree', 'add', '--quiet', '--detach', tree, head)
     await atHead()
   }
-  await linkInstalls({ repo, tree, git })
+  for (const line of await readyInstalls({ repo, tree, kept: `${tree}.installs.json`, git, say })) log?.(`Review tree ${tree}: ${line}`)
   return tree
-}
-
-/** Folders of installed dependencies, linked from the project's folder into the tree when git ignores them there. */
-const INSTALLS = ['node_modules']
-
-/** Caches tools keep inside an install. Never linked, so a tool run in the tree makes its own there, not in the project. */
-const CACHES = new Set(['.cache', '.vite', '.vite-temp', '.vitest'])
-
-/**
- * The tree gets a real folder of that name, holding a link to every entry of the project's own but its caches. A link
- * in place of the folder would not match an ignore rule written for a folder (`node_modules/`), so the tree would look
- * changed and the proof step, which needs a clean checkout, would refuse it. The links follow the project at every
- * review: what it gained is linked, and a link to what it lost goes. What the tree made there itself stays.
- */
-async function linkInstalls({ repo, tree, git }: { repo: string; tree: string; git: GitRun }) {
-  for (const name of INSTALLS) {
-    const from = join(repo, name)
-    const to = join(tree, name)
-    const there = lstatSync(to, { throwIfNoEntry: false })
-    if (!existsSync(from) || (there && !there.isDirectory())) continue
-    if (!there) mkdirSync(to)
-    const ignored = await git(tree, 'check-ignore', '-q', name).then(() => true, () => false)
-    if (!ignored) {
-      if (!there) rmdirSync(to)
-      continue
-    }
-    for (const entry of readdirSync(to)) {
-      const link = join(to, entry)
-      // A link whose install is gone, or one to a cache, which an older tree linked into the project.
-      if (lstatSync(link).isSymbolicLink() && (!existsSync(link) || CACHES.has(entry))) unlinkSync(link)
-    }
-    for (const entry of readdirSync(from)) {
-      if (!CACHES.has(entry) && !lstatSync(join(to, entry), { throwIfNoEntry: false })) symlinkSync(join(from, entry), join(to, entry))
-    }
-  }
 }
 
 const short = (head: string) => head.slice(0, 12)
@@ -977,7 +944,7 @@ export class Assessments {
       if (hosted) {
         if (!base) throw new Error("The code host's review tree is fitted to the change, so it needs the commit the change starts from.")
         await readyHostTree({ tree: hosted, repo: from, base, head })
-      } else await readyReviewTree({ repo: from, tree, head, git: this.options.git ?? gitIn, log: this.options.log })
+      } else await readyReviewTree({ repo: from, tree, head, git: this.options.git ?? gitIn, log: this.options.log, ...(say ? { say } : {}) })
       return await use(tree)
     } finally {
       release()
