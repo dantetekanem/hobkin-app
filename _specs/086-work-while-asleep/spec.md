@@ -55,7 +55,7 @@ Work the user sent to a paired machine keeps starting and finishing while the Ma
 
 ## Proof
 
-Formal coverage: [`WorkerLine.tla`](../tla/pool/WorkerLine.tla) and [`WorkerLine.cfg`](../tla/pool/WorkerLine.cfg) model the worker's job states with the line (`Accept`, `Promote`, `Begin`, `Finish`, `Crash`, `Cancel`, `Withdraw`) for three jobs and one slot. They check that no job begins twice, that no more jobs hold a slot than the slots allow, that a waiting job has never run, and that no job starts while one accepted before it still waits. The model is about the worker's record, not the processes behind it; the tests below run those.
+Formal coverage: [`WorkerLine.tla`](../tla/pool/WorkerLine.tla) and [`WorkerLine.cfg`](../tla/pool/WorkerLine.cfg) model the worker's job states with the line (`AcceptNow`, `AcceptToLine`, `Promote`, `Drop`, `Begin`, `Finish`, `Crash`, `Cancel`, `Withdraw`, `Reset`) for three jobs, one slot and a line of two. They check that no job begins twice (`OnceOnly`), that no more jobs hold a slot than the slots allow (`WithinSlots`), that the line stays within its limit (`WithinLimit`), that a waiting job has never run (`WaitingNeverRan`), and that no job gets a runner while one accepted before it still waits (`InOrder`). `hobkin proof check` ran it with TLC 1.7.4 in a temporary home on 2026-12-03: 1,074 distinct states, every rule holds and every action fired. It has no TLAPS proof, so it covers that small world only. The model is about the worker's record, not the processes behind it, and it leaves out jobs that ask for no line; the tests below run the real processes.
 
 The tests run real `hobkin worker` processes on this Mac in temporary homes over the local link, with the stub agent in place of Pi, and the Mac's sleep is the coordinator not being ticked. That is simulated evidence, as in 085: it proves the coordinator, the protocol and the worker, not SSH, Linux, Pi on another machine or a real sleep.
 
@@ -77,7 +77,7 @@ The tests run real `hobkin worker` processes on this Mac in temporary homes over
 - [x] S1 (A1, A2, A4, A5, A11). The worker holds a line: an accept may ask for a place in it, a waiting job starts by itself when a slot frees, a cancel or a withdraw ends one that has not started, and the hello says the worker can do this.
 - [x] S2 (A1, A2, A3, A4, A5, A6, A7, A9, A11). The Mac counts the line: the per-machine limit and `hobkin pool line`, placement, the accept that asks for a place, what the job says while it waits there, and taking waiting jobs back after a revoke or a deny.
 - [x] S3 (A8, A10). The window: a job in a line in the Delegated agents list, and the line limit beside slots in Settings → External compute.
-- [ ] S4 (A2, A5). The model of the worker's line, checked with TLC.
+- [x] S4 (A2, A5). The model of the worker's line, checked with TLC.
 - [ ] S5 (A12). The real machine: upgrade the worker on the user's word, then run the check with the Mac asleep.
 
 ## Open questions
