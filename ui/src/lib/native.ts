@@ -12,13 +12,15 @@ import type { HostAddress } from './host/connection.ts'
 /** What the Mac allows hobkin: asked and allowed, refused, not asked yet, or unknown. */
 export type ShellPermission = 'granted' | 'denied' | 'prompt' | 'unknown'
 
+export type NativeFocusAction = 'still-on-task' | 'snooze' | 'end'
+
 export interface NoticeShell {
   /** With `ask`, the Mac's own prompt shows when hobkin has not asked before. */
   permission(ask: boolean): Promise<ShellPermission>
   /** `key` comes back with a click, and nothing else of the notification does. */
-  send(notice: { key: string; title: string; body: string }): Promise<void>
+  send(notice: { key: string; title: string; body: string; chime?: boolean; focusCheck?: boolean }): Promise<void>
   /** A click on one of hobkin's notifications, once the shell has brought the window to the front. */
-  onOpen(open: (key: string) => void): Promise<() => void>
+  onOpen(open: (key: string, action?: NativeFocusAction) => void): Promise<() => void>
 }
 
 /** Where the page area is, in the window's own points from its top left. */
@@ -85,9 +87,10 @@ export const inMacWindow = () => typeof window !== 'undefined' && '__TAURI_INTER
 
 const notices: NoticeShell = {
   permission: (ask) => invoke<ShellPermission>('notice_permission', { ask }),
-  send: ({ key, title, body }) => invoke<void>('notice_send', { key, title, body }),
-  onOpen: (open) => listen<string>('notice:open', ({ payload }) => {
+  send: notice => invoke<void>('notice_send', notice),
+  onOpen: (open) => listen<string | { key: string; action: NativeFocusAction }>('notice:open', ({ payload }) => {
     if (typeof payload === 'string') open(payload)
+    else if (payload && typeof payload.key === 'string' && ['still-on-task', 'snooze', 'end'].includes(payload.action)) open(payload.key, payload.action)
   }),
 }
 

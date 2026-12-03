@@ -5,12 +5,18 @@
 
 use tauri::plugin::PermissionState;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, Webview};
-use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
 use crate::browser::{from_main, MAIN};
 
 /// A click on one of hobkin's notifications, with its key, for the main window's webview.
 const OPEN: &str = "notice:open";
+const FOCUS_CHECK: &str = "focus-check";
+const FOCUS_ACTIONS: [(&str, &str); 3] = [
+    ("still-on-task", "Still on task"),
+    ("snooze", "Snooze 30 min"),
+    ("end", "End focus block"),
+];
 const LONGEST_TITLE: usize = 80;
 const LONGEST_BODY: usize = 240;
 const LONGEST_KEY: usize = 1024;
@@ -99,17 +105,20 @@ pub async fn notice_permission<R: Runtime>(app: AppHandle<R>, webview: Webview<R
 
 /// Shows one notification with the window's words. `key` comes back to the window when it is clicked.
 #[tauri::command]
-pub fn notice_send<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, key: String, title: String, body: String) -> Result<(), String> {
+pub fn notice_send<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, key: String, title: String, body: String, chime: Option<bool>, focus_check: Option<bool>) -> Result<(), String> {
     from_main(&webview)?;
     if key.is_empty() || key.len() > LONGEST_KEY {
         return Err("A notification needs a short key.".into());
     }
-    app.notification()
+    let notice = app.notification()
         .builder()
         .title(clip(&title, LONGEST_TITLE))
         .body(clip(&body, LONGEST_BODY))
-        .extra("key", key)
-        .show()
+        .extra("key", key);
+    // Let Notification Center play (or suppress) the sound with the notice, including during Focus.
+    let notice = if chime == Some(true) { notice.sound("Pop") } else { notice };
+    let notice = if focus_check == Some(true) { notice.action_type_id(FOCUS_CHECK) } else { notice };
+    notice.show()
         .map_err(|error| error.to_string())
 }
 
@@ -139,8 +148,17 @@ pub fn clear_delivered() {}
 /// A click on a notification brings the window to the front, shown and focused, and tells the window which one it was.
 pub fn open_on_click<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
+    let actions = FOCUS_ACTIONS.map(|(id, title)| Action::builder(id, title).build()).to_vec();
+    let _ = app.notification().register_action_types(vec![ActionType::builder(FOCUS_CHECK).actions(actions).build()]);
     let _ = app.notification().on_action(move |performed| {
-        if performed.action_id() != "tap" {
+        let key = performed.notification().and_then(|shown| shown.extra().get("key")).and_then(|value| value.as_str());
+        let action = performed.action_id();
+        if action != "tap" {
+            if let Some(key) = key.filter(|key| key.len() <= LONGEST_KEY && key.starts_with("routine-alert:")) {
+                if FOCUS_ACTIONS.iter().any(|(id, _)| *id == action) {
+                    let _ = handle.emit_to(EventTarget::webview(MAIN), OPEN, serde_json::json!({ "key": key, "action": action }));
+                }
+            }
             return;
         }
         if let Some(window) = handle.get_window(MAIN) {
@@ -148,7 +166,6 @@ pub fn open_on_click<R: Runtime>(app: &AppHandle<R>) {
             let _ = window.show();
             let _ = window.set_focus();
         }
-        let key = performed.notification().and_then(|shown| shown.extra().get("key")).and_then(|key| key.as_str()).map(str::to_owned);
         if let Some(key) = key.filter(|key| key.len() <= LONGEST_KEY) {
             let _ = handle.emit_to(EventTarget::webview(MAIN), OPEN, key);
         }

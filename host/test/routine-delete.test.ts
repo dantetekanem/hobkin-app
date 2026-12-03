@@ -13,7 +13,7 @@ test('deletion projects the full server definition and forwards only the pinned 
   assert.notEqual(expectedDefinition, scheduleDefinition({ ...definition, extra: false }))
   const calls: unknown[] = []
   let receipt: unknown = { id: definition.id, deleted: true }
-  const handlers = routineHandlers({ app: () => ({ runner: { change: async (...args: unknown[]) => { calls.push(args); return receipt } }, refresh: async () => { calls.push('refresh') } }) })
+  const handlers = routineHandlers({ home: () => '/home', app: () => ({ runner: { change: async (...args: unknown[]) => { calls.push(args); return receipt } }, refresh: async () => { calls.push('refresh') } }) })
   const remove = handlers['routine.delete']
   assert.ok(remove)
   assert.deepEqual(await remove({ id: definition.id, expectedDefinition }), receipt)
@@ -21,4 +21,14 @@ test('deletion projects the full server definition and forwards only the pinned 
   receipt = { id: 'another', deleted: true }
   await assert.rejects(async () => remove({ id: definition.id, expectedDefinition }), /confirm/)
   assert.equal(checkArguments('routine.delete', { id: definition.id, expectedDefinition: '' }).ok, false)
+})
+
+test('focus answers only reach the matching live home', async () => {
+  const calls: unknown[] = []
+  const handlers = routineHandlers({ home: () => '/home', app: () => ({ runner: { answerRoutineAlert: async (answer: unknown) => { calls.push(answer) } }, refresh: async () => { calls.push('refresh') } }) })
+  const answer = { scheduleId: 'focus', runId: 'run', blockId: 'block', driftId: 'drift', action: 'still' as const }
+  await assert.rejects(async () => handlers['routine.alertAnswer']!({ home: '/elsewhere', ...answer }), /different home/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await handlers['routine.alertAnswer']!({ home: '/home', ...answer }), { ok: true })
+  assert.deepEqual(calls, [answer, 'refresh'])
 })

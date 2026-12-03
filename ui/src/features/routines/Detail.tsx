@@ -1,7 +1,14 @@
 import { ArrowLeft, Play, Reply } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useStore } from 'zustand'
 import { focusInput } from '@/app/focus.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import { shell } from '@/lib/native.ts'
+import { useSettings } from '@/features/settings/store.ts'
+import { NotificationsLine } from '@/features/notifications/NotificationsLine.tsx'
+import { useNoticePermission } from '@/features/notifications/permission.ts'
+import { getRoutineAlertPreferences, setRoutineAlertApproval, setRoutineAlertChime, subscribeRoutineAlertPreferences } from '@/features/routine-alerts/preferences.ts'
 import { replyToRoutine } from '@/features/reports/reply.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -134,6 +141,8 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
               <Fields routine={routine} now={now} />
             </Section>
 
+            {schedulesOnly ? <RoutineAlerts id={routine.id} /> : null}
+
             <Section title="Latest report" stop>
               {schedulesOnly ? (
                 <p className="text-[14px] text-muted-foreground">Open Reports to read this routine’s reports.</p>
@@ -164,6 +173,52 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
       </div>
     </div>
   )
+}
+
+function RoutineAlerts({ id }: { id: string }) {
+  const home = useStore(hostStore, (state) => state.link === 'open' && state.snapshotReady && Array.isArray(state.snapshot.schedules) && state.snapshot.schedules.some(row => row?.id === id) ? state.home : null)
+  const [openedHome] = useState(() => hostStore.getState().home)
+  return home && home === openedHome ? <RoutineAlertControls home={home} id={id} /> : null
+}
+
+function RoutineAlertControls({ home, id }: { home: string; id: string }) {
+  const [, refresh] = useState(0)
+  const [error, setError] = useState(false)
+  const soundOn = useSettings(state => state.sound)
+  useEffect(() => subscribeRoutineAlertPreferences(() => refresh(count => count + 1)), [])
+  const { approvedAt, chime } = getRoutineAlertPreferences(home, id)
+  const approved = approvedAt !== null
+  const change = (save: () => boolean) => {
+    // An old detail may still be animating offscreen during a home change.
+    const state = hostStore.getState()
+    if (state.home !== home || state.link !== 'open' || !state.snapshotReady || !Array.isArray(state.snapshot.schedules) || !state.snapshot.schedules.some(row => row?.id === id)) return false
+    const saved = save()
+    setError(!saved)
+    return saved
+  }
+  const approve = (next: boolean) => {
+    if (!change(() => setRoutineAlertApproval(home, id, next)) || !next) return
+    // Ask while the user is turning alerts on, never as a side effect of a background check.
+    void shell().then(async ({ notices }) => {
+      if (notices && getRoutineAlertPreferences(home, id).approvedAt !== null) {
+        useNoticePermission.setState({ state: await notices.permission(true) })
+      }
+    }).catch(() => {})
+  }
+  return <Section title="Alerts">
+    <p className="text-[13px] text-muted-foreground">Allow this routine to interrupt you when it finds something that needs your attention.</p>
+    <label className="flex items-center justify-between gap-3 text-[14px]">
+      Can interrupt me
+      <Switch data-stop="" checked={approved} onCheckedChange={approve} />
+    </label>
+    <label className="flex items-center justify-between gap-3 text-[14px]">
+      Play a soft chime
+      <Switch data-stop="" disabled={!approved} checked={chime} onCheckedChange={next => change(() => setRoutineAlertChime(home, id, next))} />
+    </label>
+    {approved && chime && !soundOn ? <p className="text-[13px] text-muted-foreground">Sound is off in Settings. This alert will be silent.</p> : null}
+    {approved ? <NotificationsLine /> : null}
+    {error ? <p role="status" className="text-[13px] text-warn-fg">Could not save your alert preferences.</p> : null}
+  </Section>
 }
 
 function DeleteRoutine({ id }: { id: string }) {

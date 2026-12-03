@@ -27,6 +27,7 @@ import { MemoryIndex } from './memory-index.mjs';
 import { CHROME_NOTE } from './chrome.mjs';
 import { compactionDue, nextRunIn } from './compaction.mjs';
 import { editReport } from './report-editor.mjs';
+import { currentRoutineAlerts } from './routine-alerts.mjs';
 import { ShortReports } from './short-reports.mjs';
 import { tickCatchUp } from './catch-up.mjs';
 import { moveRoutinesFolder } from './schedules.mjs';
@@ -863,6 +864,7 @@ export class HobkinApplication {
       if (triage?.level === 'nothing') continue;
       // A run the user started by hand answers them, so the desk posts its line at once.
       const byHand = run.trigger === 'manual' ? { asked: true } : {};
+      const routineOrigin = !run.work && (run.definition || run.legacy || loaded.schedules.some(schedule => schedule.id === run.scheduleId)) ? { routineOrigin: true } : {};
       // A busy project would push the conversation out of Chat, so what needs no answer takes a quiet line that folds into the next.
       if (!checkpoint && run.work?.slug && !['critical', 'blocked'].includes(triage?.level)) {
         if (triage?.level === 'useful') notices.push({ ...finishedLine(id, scheduleName, triage.message, run.finishedAt), ...byHand });
@@ -886,6 +888,7 @@ export class HobkinApplication {
         // Work stops on a work run's item until the user acts. The desk weighs it and takes it off the line.
         ...(run.work?.slug && (!checkpoint || run.result.workCheckpoint.held) ? { blocksWork: true } : {}),
         ...byHand,
+        ...routineOrigin,
       });
       noticeIds.add(id);
     }
@@ -1035,6 +1038,7 @@ export class HobkinApplication {
       completedJobReports,
       counts: loaded.counts,
       schedules: loaded.schedules,
+      routineAlerts: currentRoutineAlerts(runs, loaded.schedules, deleted),
       // The schedules agents keep for themselves, live and ended in the last hour (056-agent-schedules), not the routines above.
       agentSchedules: this.agentScheduleView(state),
       // Moves when any memory or the right-now list changes, so an open Memory page reads the list again (057-shared-memory).
@@ -2146,7 +2150,10 @@ export class HobkinApplication {
   /** The oldest decision that has not had its moment on screen. The tick awaits nothing, so a log that cannot be read costs this look and nothing more. */
   nextUnshown(root) {
     try {
-      return readActionDecisions(root).find(({ shown }) => !shown) ?? null;
+      return readActionDecisions(root).find(({ shown, answerTo }) => {
+        const fromRoutine = answerTo?.kind === 'routine' || (answerTo?.kind === 'action' && typeof answerTo.id === 'string');
+        return !shown && !fromRoutine;
+      }) ?? null;
     } catch {
       return null;
     }
@@ -2163,7 +2170,7 @@ export class HobkinApplication {
   }
 
   /**
-   * A question from a routine or work mode gets 30 seconds on screen, and after that it waits in Decisions. A choice answers it, or the user's
+   * Routine questions wait in Decisions without opening. Other filed questions get 30 seconds on screen, then wait in Decisions. A choice answers it, or the user's
    * own words. It opens only to a user who is there: one filed while they are away waits for them, and after ten minutes it waits in Decisions
    * and the next brief instead of opening to an empty room.
    */

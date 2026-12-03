@@ -1771,6 +1771,11 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: routineId }, { additionalProperties: false }),
   },
+  'routine.alertAnswer': {
+    description: 'Answer the current focus alert for its exact routine run and block. Only the user can answer.',
+    runs: 'host',
+    args: Type.Object({ home: words(4096), scheduleId: routineId, runId: words(256), blockId: words(96), driftId: words(96), action: oneOf(['end', 'still']) }, { additionalProperties: false }),
+  },
   'routine.templates': {
     description:
       "List the routine templates hobkin can set up: its own and the user's own from routines/templates, one per name with the user's winning, each with its title, what it watches, how often, the goals it serves, who it fits, what it needs, its effort and its own question. It only reads.",
@@ -2180,6 +2185,7 @@ export interface CommandResults {
   'teams.report': { text: string } | null
   /** The run hobkin started. */
   'routine.run': { run: string }
+  'routine.alertAnswer': { ok: true }
   'routine.templates': RoutineTemplatesList
   'routine.enable': { ok: true }
   'routine.events': { ok: true }

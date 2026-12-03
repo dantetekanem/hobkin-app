@@ -5,6 +5,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createModels } from '@earendil-works/pi-ai';
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { splitRoutineAlert } from './routine-alerts.mjs';
 import { compactionDue } from './compaction.mjs';
 import { allCardActions, recordCardAction } from './work/card-actions.mjs';
 import { doingAfter } from './doing.mjs';
@@ -838,8 +839,10 @@ export class HobkinRuntime {
   // Every check and work run passes here, whichever agent wrote its report, before anything saves or shows it. A durable hobkin's answer is not a report.
   edited(request, result, signal) {
     // Catch-up already summarizes reports; its failure section is assembled from execution receipts, not prose to rewrite.
-    if (request.kind !== 'background' || request.hobkin || request.scheduleId === 'catch-up' || !this.editReport) return result;
-    return this.editReport(result, { root: this.directory, signal });
+    if (request.kind !== 'background' || request.hobkin || request.scheduleId === 'catch-up') return result;
+    const report = splitRoutineAlert(request, result);
+    if (!this.editReport) return report;
+    return this.editReport(report, { root: this.directory, signal });
   }
 
   /** `resume` starts again a run that waited, under its own id, and its start is not counted twice (053-run-waits). */

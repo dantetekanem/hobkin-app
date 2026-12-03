@@ -116,17 +116,23 @@ const hobkinNeed = (hobkin: HobkinSummary, since: string): Need => ({
  * from a hobkin before the desk, tells only that a review is ready, as before.
  */
 function lineNeed(message: ChatMessage, now: number): Need | null {
-  if (message.role !== 'notice') return null
+  if (message.role !== 'notice' || message.routineOrigin) return null
   const at = timeOf(message.at)
   if (at === null || now - at > REVIEW_FRESH_MS) return null
 
   const digest = readDigest(message)
   if (digest) {
+    const items = message.digest!.items
+    const other = items.filter(item => item && item.routineOrigin !== true && !(typeof item.id === 'string' && item.id.startsWith('notice:routine:')))
+    if (!other.length) return null
+    const today = other.filter(item => item.level === 'P0' || item.level === 'P1').length
+    const later = other.length - today
+    const counts = [today && `${today} for today`, later && `${later} that can wait`].filter(Boolean).join(', ')
     return {
       id: message.id,
       kind: 'digest',
       title: 'Digest',
-      body: line(digest.point.replace(/^Digest:\s*/, '')),
+      body: line(other.length === items.length ? digest.point.replace(/^Digest:\s*/, '') : `${counts}.`),
       opens: { to: 'chat' },
       reach: 'soft',
     }
@@ -174,9 +180,14 @@ function reachOfLevel(level: NoticeLevel | null): Reach | null {
  * user put off is filed anew under Action Items; it was told as the question, so its item is not told again.
  */
 export function needsOf({ question, items, hobkins, messages, now }: NeedSources): Need[] {
-  const needs: Need[] = question ? [questionNeed(question)] : []
+  const routineRow = (row: WaitingRow) => {
+    const origin = row.item?.answerTo
+    if (!origin) return row.kind === 'routine'
+    return origin.kind === 'routine' || (origin.kind === 'action' && typeof origin.id === 'string')
+  }
+  const needs: Need[] = question && !items.some(row => row.id === question.id && routineRow(row)) ? [questionNeed(question)] : []
   for (const row of items) {
-    if (row.id === question?.id || row.item?.answerTo?.kind === 'chat') continue
+    if (routineRow(row) || row.id === question?.id || row.item?.answerTo?.kind === 'chat') continue
     needs.push(itemNeed(row))
   }
   for (const hobkin of hobkins ?? []) {

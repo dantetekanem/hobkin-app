@@ -7,7 +7,8 @@ import { changeSchedule, loadSchedules, scheduleDate, scheduleTimes } from './sc
 import { runHarness as defaultRunHarness } from './harnesses.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { buildContext } from './context.mjs';
-import { isQuietRun } from './reports.mjs';
+import { answerRoutineAlert, routineAlertDispositions } from './routine-alert-feedback.mjs';
+import { deletedReportIds, isQuietRun } from './reports.mjs';
 import { readMemory } from './memory.mjs';
 import { keepsMemories, runIndex } from './memories.mjs';
 import { imagesProblem } from './paste-image.mjs';
@@ -446,6 +447,13 @@ export class HobkinRunner {
     });
   }
 
+  answerRoutineAlert(answer) {
+    return this.serialize(() => this.runtime.change(state => {
+      const { schedules } = this.loadAll();
+      return answerRoutineAlert(state.runs, schedules, deletedReportIds(this.root), answer, this.now());
+    }));
+  }
+
   /** Changes one routine's file between ticks (`changeSchedule`), so the next snapshot already has it. */
   change(scheduleId, change) {
     return this.serialize(async () => {
@@ -506,14 +514,16 @@ export class HobkinRunner {
 
   async startNative(schedule, occurrence, state, signal, onAdmitted, { input = occurrence.occasion ? { occasion: occurrence.occasion } : undefined } = {}) {
     if (schedule.harness !== 'pi') throw Error('Execution requires an explicit Pi binding.');
-    const previous = Object.values(state.runs)
+    const history = Object.values(state.runs)
       .filter(run => run.scheduleId === schedule.id && run.status !== 'running')
-      .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))[0];
+      .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? '') || b.id.localeCompare(a.id));
+    const previous = history[0];
     const decide = hobkinCommand(this.root, `decide routine ${schedule.id}`);
     const action = hobkinCommand(this.root, `action routine ${schedule.id}`);
     // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
     const memories = keepsMemories(this.root);
     const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id,
+      routineAlertDispositions: routineAlertDispositions(history),
       ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}), ...(input === undefined ? {} : { input }) });
     const id = randomUUID();
     const directory = join(this.root, 'jobs');

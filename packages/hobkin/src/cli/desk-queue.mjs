@@ -210,7 +210,7 @@ export function digestMessage(held, { now, room = null }) {
     digest: {
       levels,
       items: items.map(({ id, level, notice }) => ({
-        id, level, content: flat(notice.content, 2048), ...(notice.memory ? { memory: notice.memory } : {}), ...(notice.review ? { review: notice.review } : {}),
+        id, level, content: flat(notice.content, 2048), ...(notice.memory ? { memory: notice.memory } : {}), ...(notice.review ? { review: notice.review } : {}), ...(notice.routineOrigin ? { routineOrigin: true } : {}),
       })),
     },
     at,

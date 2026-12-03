@@ -26,6 +26,7 @@ export interface ChatDigestItem {
   content: string
   memory?: MemoryNote
   review?: string
+  routineOrigin?: true
 }
 
 /** On the one Chat message a digest posts: how many lines of each level it holds, and the lines. */
@@ -78,6 +79,8 @@ export interface ChatMessage extends Partial<ShellFields> {
   memory?: MemoryNote
   /** On a line hobkin's desk let through by itself: how urgent it is. A hobkin from before sends none, and the line is as it always was. */
   level?: NoticeLevel
+  /** An automatic routine report, available in Chat but not itself an alert. */
+  routineOrigin?: true
   /** On a digest: what it held. A hobkin from before sends none. */
   digest?: ChatDigest
 }
@@ -238,6 +241,8 @@ export interface StopControlTarget extends Omit<ExecutionTarget, 'home' | 'epoch
 }
 
 export interface WireSnapshot {
+  /** Latest explicit alert request from each enabled routine; never an approval. */
+  routineAlerts?: readonly { routineId: string; runId: string; blockId: string; driftId: string; title: string; body: string; at: number; kind?: 'routine' }[]
   /** Live captured custody, never restored from a saved snapshot. */
   stopControls?: { home: string; epoch: string; targets: StopControlTarget[] }
   /** Whether hobkin's main conversation is connected: `connected` when live, `offline` for a saved view. */
