@@ -21,13 +21,15 @@ Use a paired Linux VM as a development machine from Hobkin. On **one VM**, the u
 | In Hobkin | What the choice means |
 | --- | --- |
 | **Settings → External compute** | Pair one or more machines. For each, set allowed projects and the maximum number of concurrent agents; see the effective limit, current use and which workloads it can actually run. “Paired”, “idle” and “ready to run this project” are different facts. |
-| **⌘N → Use external compute** | Unchecked means local. Checking reveals external destinations; show the last pairing or the sole paired machine, not **This Mac** as the selected external worker. Show an outdated worker by name with the reason Start is unavailable. Opening or selecting never dispatches. |
-| **Workspace** | From Home, name an empty worker folder, reopen an authorized project already on the worker, or explicitly copy a granted Mac project at a displayed commit. Only the last option transfers source. Disable the Mac folder picker for an external chat. Show the chosen worker workspace; edits persist there, not in the Mac checkout. |
-| **Agents** | A chat, delegated task, authorized subagent or Ludicrous packet can target the machine. The launch action names the destination and scope of approval. Remember the last choice per project without treating it as fresh permission. |
+| **⌘N → Auto** | Start with a prompt, not a workspace-source dropdown. After the first Send, the Fast agent can answer a simple question itself or hand the conversation to a suitable agent and compute pool. Opening the window or typing starts nothing. |
+| **Use external compute** | Unchecked keeps work on this Mac. When checked, Auto may choose among the workers authorized for this run. A manual override can pin a machine, tier or workspace; remember it separately from permission. If a pinned worker is unready, show why and do not substitute another. |
+| **Workspace** | For a named project, reuse its authorized workspace. For a new scratch task, create an empty workspace without copying Mac files. If two projects match, ask which project the user means. If the only source is on the Mac, ask before sending the displayed commit to the named worker. Manual source selection remains an override. For an external chat, show its worker workspace and disable the Mac folder picker; edits stay on the worker. |
+| **Agents** | The chosen agent takes over the same chat; show a small external badge with the worker name on hover or focus. Launching a subagent or sending a Ludicrous packet remains a separate, scoped approval. |
 | **Project → Run on machine** | Use the project's own commands without a Pi session or model login. Starting a persistent service requires its own approval. Show the workspace, command and machine. For a service, show which content it serves, its readiness, logs, private preview and Stop. |
 
 ## Decisions
 
+- **Agent switch:** the Fast agent interprets the first submitted prompt using the known project and allowed workspace names. It recommends a tier for the task and a place to work: prefer an authorized workspace that already has the code and required tools; among equivalent destinations, prefer one with capacity now. The coordinator enforces the current pairing, permissions and limits before handing over the original prompt and its authorized context. The Fast agent does not also run the task. One agent owns the chat and its next reply. Reopening the window or retrying the handoff must not send the prompt twice.
 - A machine is a destination; an **agent slot** is permission for one active agent job. Two slots on one VM allow two jobs to overlap there. An idle conversation keeps its history, not a slot. The effective limit must not exceed either the worker's configured maximum or the coordinator's limit. Increasing a number on the Mac alone does not create capacity. Show, for example, “0 of 2 agents running” rather than implying two machines are needed.
 - A running project is a separate workload. It uses CPU, RAM, disk and possibly private ports, but is **not** an agent and does not hold an agent slot just to stay up. Admit both kinds of work against the machine's resource budget. Queue or refuse work that does not fit and say why; do not silently run it elsewhere, starve the project, or evict another guest. Pick the operational limit from measurements, not the vCPU count. Reducing a limit drains existing work rather than killing it.
 - Each agent, build or service names its workspace and access mode. Readers can share a fixed snapshot. An editor or build that writes needs its own copy or exclusive access to the files it changes; otherwise refuse the write before it starts and show the conflict. Pin each service to the content it started with (revision plus a digest for additional inputs or built artifacts). Keep its writable state private to that run. Editing or building the same project must not replace what the preview serves; the user starts a new run to serve new content.
@@ -58,6 +60,7 @@ Pooling CPUs into one virtual machine, hosting a model, increasing provider quot
 - A14. A project runs on the VM without an active agent. The user can identify the content behind its private preview, inspect logs, revoke preview access and stop that instance. Startup failure, crash, unknown status and confirmed cleanup are distinguishable.
 - A15. A project and two agents coexist on one VM within limits recorded before the trial. During their overlap the preview must serve the expected content within its response-time budget. Stopping the project preserves the workspace and leaves other work running.
 - A16. As a separate fleet-scale check, ten eligible machines can take ten independent jobs and an eleventh can wait. This does not gate the single-VM milestone.
+- A17. In Auto, the user can send a first prompt without choosing a source, tier or worker. The switch keeps the same conversation, honors explicit pins and cannot expand permissions.
 
 ## Proof
 
@@ -84,6 +87,7 @@ Use the normal window and an actual paired Linux worker for live claims. A confi
   4. While both agents are executing, submit a third. Record its queue reason and zero worker starts. Show successful preview probes **during** the required overlap. Finish one agent; observe exactly one start for the queued job, after the release, on the same worker.
   5. Stop the service **while another agent is executing**. Confirm the preview closes and rejects a new request, the service’s processes and reservation are gone, and workspace files remain intact. Record further progress from that same agent after Stop. A breached limit, a failed probe while the preview should be ready, or an out-of-memory kill fails the trial even if all jobs finish. Report the measured constraint; do not raise the limit to obtain a pass.
 - A16. check: use ten distinct, explicitly available machines and observe overlapping execution. This check grants no authority to create or rent machines.
+- A17. check: from ⌘N, ask a simple question (no worker dispatch), then in a fresh chat ask to test a named project already authorized on a capable worker. Without using a source picker, observe one handoff, one execution, and a follow-up in the same chat and workspace. Record Send-to-first-reply time against the same launch with a manual pin so the cost of routing is visible. With external compute off or the grant revoked before handoff, no brief or source reaches the worker. An ambiguous project prompts for its name before dispatch.
 
 ## Steps
 
@@ -102,6 +106,7 @@ Existing work is the starting point. `notes.md` holds revisions, job IDs, test e
 - [ ] S11 (A14). Deliver a project run independent of Pi: project commands, managed lifetime, private preview, logs, readiness and confirmed Stop. No live proof yet.
 - [ ] S12 (A15). Run the combined milestone on the dedicated VM and measure it before proposing a higher day-to-day limit.
 - [ ] S13 (A16). Retain the fleet proof as conditional work; do not block S2 or S11 on nine more machines.
+- [ ] S14 (A17). Prove the first-prompt agent switch in ⌘N before adopting it elsewhere in Hobkin. It does not change the approval rules for subagents or Ludicrous mode.
 
 ## Rollout boundary
 
