@@ -1,11 +1,8 @@
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
-import { listMachines } from 'hobkin/src/cli/pool/machines.mjs'
 import { projectOf, resolveRevision } from 'hobkin/src/cli/pool/source.mjs'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
-import { projectSuggestion, type ProjectOffer } from '#shared/protocol/hobkin-project.ts'
-import { poolTargetOf, type PoolTarget } from '#shared/protocol/pool.ts'
 import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
 import type { CommandName } from '#shared/commands/registry.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
@@ -79,18 +76,9 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     return path
   }
 
-  const sameWorker = (a?: PoolTarget, b?: PoolTarget) => {
-    if (!a || !b) return a === b
-    return a.name === b.name && a.workerId === b.workerId && a.pairedAt === b.pairedAt && a.pairingId === b.pairingId
-  }
   const contains = (parent: string, child: string) => {
     const path = relative(parent, child)
     return path !== '..' && !path.startsWith('../') && !isAbsolute(path)
-  }
-  const eligibleWorker = (root: string, cwd: string, worker: PoolTarget) => {
-    if (!externalCompute || !listMachines(root).some(machine => !machine.revokedAt && machine.projects?.includes(cwd) && sameWorker(poolTargetOf(machine) ?? undefined, worker))) {
-      throw new Unavailable('The selected worker pairing or project access is no longer eligible.')
-    }
   }
   const registeredFolder = (root: string, slug: string) => {
     const matches = readProjects(root).filter(project => project.slug === slug && project.state === 'chosen' && project.kind !== 'goal')
@@ -124,29 +112,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     if (missing) throw new Unavailable(missing)
     if (registeredFolder(root, project) !== cwd) throw new Unavailable('The project folder changed. Review it again.')
   }
-  async function offer(hobkins: DurableHobkins, id: string, fromRun: string): Promise<ProjectOffer> {
-    const { hobkin, turn, root } = await handoffSource(hobkins, id, fromRun)
-    const suggested = turn.reply ? projectSuggestion(turn.reply) : null
-    if (!suggested) throw new Unavailable('This chat no longer has that project suggestion. Nothing was sent.')
-    const { cwd, revision } = projectCheckout(root, suggested.project)
-    const machine = hobkin.machine
-    const autoresearch = hobkin.mode === 'autoresearch'
-    if (machine) eligibleWorker(root, cwd, machine)
-    if (autoresearch) await checkAutoresearch(root, suggested.project, cwd)
-    return { ...suggested, cwd, revision, ...(machine ? { machine } : {}), ...(autoresearch ? { autoresearch: true } : {}) }
-  }
-
   return {
-    'hobkin.projectOffer': ({ id, fromRun }) => ask(all => offer(all, id, fromRun)),
-    'hobkin.projectContinue': ({ id, fromRun, project, task, cwd, revision, expectedWorker, testing, subagentMachine }) => ask(async all => {
-      const approved = await offer(all, id, fromRun)
-      if (project !== approved.project || task !== approved.task || cwd !== approved.cwd || revision !== approved.revision || !sameWorker(expectedWorker, approved.machine)) {
-        throw new Unavailable('The task, project or worker changed. Review the updated suggestion before continuing.')
-      }
-      if (testing && !expectedWorker || subagentMachine && expectedWorker) throw new Unavailable('The selected execution options do not match this conversation.')
-      if (subagentMachine) eligibleWorker(data!(), approved.cwd, subagentMachine)
-      return all.continueInProject!(id, { fromRun, cwd: approved.cwd, revision: approved.revision, task: approved.task, ...(expectedWorker ? { expectedWorker } : {}), ...(testing !== undefined ? { testing } : {}), ...(subagentMachine ? { subagentMachine } : {}) })
-    }),
     'hobkin.startExperiment': ({ id, fromRun, project, task }) => ask(async all => {
       const { hobkin, root } = await handoffSource(all, id, fromRun)
       if (hobkin.mode !== 'autoresearch' || hobkin.machine || hobkin.subagentMachine) {

@@ -7,7 +7,7 @@ import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appe
 import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
 import { MOST_STEPS } from '../protocol/question.ts'
-import { PROJECT_SLUG, PROJECT_TASK_MAX, type ProjectOffer } from '../protocol/hobkin-project.ts'
+import { PROJECT_SLUG, PROJECT_TASK_MAX } from '../protocol/hobkin-project.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
@@ -886,20 +886,6 @@ export const COMMANDS = {
       if (selectedTier === undefined) return null
       return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
     },
-  },
-  'hobkin.projectOffer': {
-    description: 'Read the current project suggestion from this conversation without starting work.',
-    runs: 'host',
-    args: Type.Object({ id: hobkinId, fromRun: words(200) }, { additionalProperties: false }),
-  },
-  'hobkin.projectContinue': {
-    description: 'Approve the displayed project handoff from the window and continue the same conversation.',
-    runs: 'host',
-    args: Type.Object({
-      id: hobkinId, fromRun: words(200), project: Type.String({ pattern: PROJECT_SLUG.source }), task: words(PROJECT_TASK_MAX),
-      cwd: words(1024), revision: Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }),
-      expectedWorker: Type.Optional(poolTarget), testing: Type.Optional(Type.Boolean()), subagentMachine: Type.Optional(poolTarget),
-    }, { additionalProperties: false }),
   },
   'hobkin.startExperiment': {
     description: 'Approve a local Home Autoresearch goal and registered project from the native window.',
@@ -2032,8 +2018,6 @@ export interface CommandResults {
   'canvas.save': CanvasSaved
   /** The new hobkin's id, and the run of its first turn, or null when it was started with no first message. */
   'hobkin.start': { id: string; run: string | null; warning?: string }
-  'hobkin.projectOffer': ProjectOffer
-  'hobkin.projectContinue': { id: string; run: string | null }
   'hobkin.startExperiment': { id: string; run: string | null }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */

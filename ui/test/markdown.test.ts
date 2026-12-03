@@ -107,6 +107,19 @@ test('the preview and the sent message render the same markdown', async () => {
   }
 })
 
+test('Home handoffs stay out of live replies and chat history, while ordinary code stays visible', async () => {
+  const { GrowingMarkdown, MessageText } = await import('../src/features/chat/markdown.ts')
+  const text = 'Continuing in hobkin-app.\n\n```js\nrun()\n```\n\n```hobkin-project\n{"project":"hobkin-app","task":"Fix routing."}\n```\n'
+  for (const view of [createElement(GrowingMarkdown, { text }), createElement(MessageText, { text, role: 'assistant' })]) {
+    const html = renderToStaticMarkup(view)
+    assert.match(html, /Continuing in hobkin-app/)
+    assert.equal(html.match(/>Code</g)?.length, 1)
+  }
+  const handoff = text.slice(text.indexOf('```hobkin-project'))
+  assert.equal(renderToStaticMarkup(createElement(MessageText, { text: handoff, role: 'assistant' })), '')
+  assert.match(renderToStaticMarkup(createElement(MessageText, { text, role: 'user' })), /language-hobkin-project/)
+})
+
 test('a reply being written uses the same Markdown as ordinary prose', async () => {
   const { GrowingMarkdown } = await import('../src/features/chat/markdown.ts')
   const text = '## Plan\n\nShip on **Friday** after the review.\n\n- Tag the build'

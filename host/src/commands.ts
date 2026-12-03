@@ -34,7 +34,7 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   const check = checkArguments(name, given)
   if (!check.ok) return failed(check.code, check.message)
   // The approval and its private task never enter integration hooks. Only the native window dispatches these.
-  if (name === 'hobkin.projectOffer' || name === 'hobkin.projectContinue' || name === 'hobkin.startExperiment') {
+  if (name === 'hobkin.startExperiment') {
     if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window may request a project handoff.')
     return perform(handlers, name, given, log)
   }

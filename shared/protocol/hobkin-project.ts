@@ -1,14 +1,6 @@
-import type { PoolTarget } from './pool.ts'
-
 export const PROJECT_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/
 export const PROJECT_TASK_MAX = 8192
 export interface ProjectSuggestion { project: string; task: string }
-export interface ProjectOffer extends ProjectSuggestion {
-  cwd: string
-  revision: string
-  machine?: PoolTarget
-  autoresearch?: true
-}
 
 /** Only a unique, standalone terminal block is a suggestion; its contents are data. */
 export function projectSuggestion(text: string): ProjectSuggestion | null {

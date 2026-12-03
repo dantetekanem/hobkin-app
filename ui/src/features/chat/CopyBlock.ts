@@ -69,13 +69,15 @@ function codeAbout(className: string | undefined, text: string): string | null {
 }
 
 /** The `pre` of Markdown: a `copy` fence as text in a quiet box, any other fence as code, each with the Copy button above its text. */
-export function Fence({ node: _node, children, className, ...props }: ComponentProps<'pre'> & { node?: unknown }): ReactElement {
+export function Fence({ node: _node, children, className, ...props }: ComponentProps<'pre'> & { node?: unknown }): ReactElement | null {
   const inReply = useContext(AgentReply)
   const [open, setOpen] = useState(false)
   const child = Array.isArray(children) ? children[0] : children
   const { copy, text } = fenceOf(child)
-  if (inReply && isValidElement<{ className?: string }>(child) && child.props.className?.split(/\s+/).includes('language-hobkin-pet')) {
-    return createElement(PetPreview, { text })
+  if (inReply && isValidElement<{ className?: string }>(child)) {
+    const classes = child.props.className?.split(/\s+/)
+    if (classes?.includes('language-hobkin-project')) return null
+    if (classes?.includes('language-hobkin-pet')) return createElement(PetPreview, { text })
   }
   if (copy) {
     return createElement(
