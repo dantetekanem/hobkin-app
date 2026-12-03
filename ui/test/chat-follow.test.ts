@@ -1,17 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { followAfter, SLACK, START, type Follow, type FollowEvent } from '../src/features/chat/follow.ts'
+import { followAfter, goesToEnd, SLACK, START, type Follow, type FollowEvent } from '../src/features/chat/follow.ts'
 
 /** The conversation's box is 600 high. */
 const CLIENT = 600
 
-/** A scroll to `top` in content `height` high: whatever moved it, the user or the layout. */
-const scrolled = (top: number, height: number): FollowEvent => ({ type: 'scroll', top, scrollHeight: height, clientHeight: CLIENT })
+/** A scroll to `top` in content `height` high: whatever moved it, the user or the layout. `keyboard`: focus moved onto a control in it. */
+const scrolled = (top: number, height: number, keyboard = false): FollowEvent => ({ type: 'scroll', top, scrollHeight: height, clientHeight: CLIENT, keyboard })
+
+/** The conversation's box, or the content, changed size: the view is at `top` in content `height` high, in a box `client` high. */
+const resized = (top: number, height: number, { client = CLIENT, grew = false } = {}): FollowEvent => ({ type: 'resize', top, scrollHeight: height, clientHeight: client, grew })
 
 const run = (events: FollowEvent[], from: Follow = START) => events.reduce(followAfter, from)
 
 /** Following, resting at the end of content 2000 high. */
 const restingAtEnd = run([scrolled(2000 - CLIENT, 2000)])
+/** Nudged up by less than a line: no longer following, still within reach of the end. */
+const nudged = run([{ type: 'wheel', deltaY: -10, top: 1400 }, scrolled(1390, 2000)], restingAtEnd)
+/** Read up past reach of the end. */
+const readUp = run([{ type: 'wheel', deltaY: -100, top: 1400 }, scrolled(1200, 2000)], restingAtEnd)
 
 test('the view starts following', () => {
   assert.equal(START.following, true)
@@ -69,4 +76,49 @@ test('a row opened in place holds the view where the user reads it, and follows 
   assert.equal(run([{ type: 'settle', top: 1400, scrollHeight: 2300, clientHeight: CLIENT }], held).following, false)
   // Closed again, or opened higher up with the end still in view: it follows again.
   assert.equal(run([{ type: 'settle', top: 1400, scrollHeight: 2000, clientHeight: CLIENT }], held).following, true)
+})
+
+test('a nudge up within reach of the end rejoins it as the box around the conversation changes size, and new messages below leave it', () => {
+  assert.equal(nudged.following, false)
+  // The input grows by a line, or the line over it comes: the conversation's box is 40 px shorter.
+  assert.equal(run([resized(1390, 2000, { client: 560 })], nudged).following, true)
+  // Content above it shrank, as a reply replaced by its stored copy.
+  assert.equal(run([resized(1340, 1950)], nudged).following, true)
+  // A new message below it leaves it where it is.
+  assert.equal(run([resized(1390, 2100, { grew: true })], nudged).following, false)
+  // Read up past reach of the end, the box changing leaves it where it is.
+  assert.equal(run([resized(1200, 2000, { client: 560 })], readUp).following, false)
+  // A row the user opened holds it, and so does a press.
+  assert.equal(run([{ type: 'unfold' }, resized(1400, 2000, { client: 560 })], restingAtEnd).following, false)
+  assert.equal(run([{ type: 'press' }, resized(1390, 2000, { client: 560 })], nudged).following, false)
+})
+
+test('a key that reads down at the end follows again, and away from it reads down', () => {
+  for (const key of ['ArrowDown', 'PageDown', 'End', ' ']) assert.equal(run([{ type: 'key', key }], nudged).following, true, key)
+  assert.equal(run([{ type: 'key', key: ' ', shiftKey: true }], nudged).following, false, 'Shift+Space reads up')
+  assert.equal(run([{ type: 'key', key: 'PageDown' }], readUp).following, false)
+})
+
+test('a following view left above its end by anything but the user goes back to it, and only then', () => {
+  const end = 2000 - CLIENT
+  // Layout, or the browser itself, moved it up a line: it still follows, and goes back to the end.
+  const moved = run([scrolled(end - 24, 2000)], restingAtEnd)
+  assert.equal(moved.following, true)
+  assert.equal(goesToEnd(moved, { top: end - 24, end }), true)
+  assert.equal(goesToEnd(restingAtEnd, { top: end, end }), false, 'at the end already')
+  // A message rising into place is drawn below its place, and the view may rest past the end a moment: it is not pulled up.
+  assert.equal(goesToEnd(restingAtEnd, { top: end + 26, end }), false)
+  // While a press is down the scroll is the user's drag, and a view read up stays where the user put it.
+  assert.equal(goesToEnd(run([{ type: 'press' }], restingAtEnd), { top: end - 24, end }), false)
+  assert.equal(goesToEnd(readUp, { top: 1200, end }), false)
+  // A row that settles within reach of the end follows again from the end, not a line short of it.
+  const settled = run([{ type: 'unfold' }, { type: 'settle', top: end - 20, scrollHeight: 2000, clientHeight: CLIENT }], restingAtEnd)
+  assert.equal(settled.following, true)
+  assert.equal(goesToEnd(settled, { top: end - 20, end }), true)
+})
+
+test('the keyboard moving onto a message above reads up, so the view stays on it', () => {
+  const tabbed = run([scrolled(1100, 2000, true)], restingAtEnd)
+  assert.equal(tabbed.following, false)
+  assert.equal(goesToEnd(tabbed, { top: 1100, end: 2000 - CLIENT }), false)
 })
