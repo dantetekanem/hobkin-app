@@ -1536,6 +1536,11 @@ export const COMMANDS = {
     runs: 'host', outside: true,
     args: Type.Object({ name: poolMachineName, cwd: absolutePath, allow: Type.Boolean() }, { additionalProperties: false }),
   },
+  'pool.line': {
+    description: 'Set how many jobs a paired worker may hold waiting beyond its slots, 0 to 64. It starts each by itself when a slot frees, also while this Mac sleeps. 0 keeps waiting jobs on this Mac.',
+    runs: 'host', outside: true,
+    args: Type.Object({ name: poolMachineName, line: Type.Integer({ minimum: 0, maximum: 64 }) }, { additionalProperties: false }),
+  },
   'pool.remove': {
     description: 'Forget a paired SSH worker and try to unpair it. Refused while it holds a job.',
     runs: 'host', outside: true,
@@ -2145,6 +2150,7 @@ export interface CommandResults {
   'pool.destinations': { destinations: PoolDestination[] }
   'pool.pair': { name: string }
   'pool.project': { name: string }
+  'pool.line': { name: string }
   'pool.remove': { name: string; unpaired: boolean }
   /** The whole run. */
   'proof.get': ProofRun

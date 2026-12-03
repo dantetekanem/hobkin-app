@@ -19,6 +19,24 @@ export function ExternalComputeTile() {
   )
 }
 
+const lineOf = (text: string) => (/^\d{1,2}$/.test(text) && Number(text) <= 64 ? Number(text) : null)
+
+/** How many jobs a worker may hold waiting beyond its slots. It starts each one itself, so they run while this Mac sleeps. */
+function WaitingLine({ worker, busy, save }: { worker: PoolDestination; busy: boolean; save: (line: number) => void }) {
+  const current = worker.line ?? 0
+  const [draft, setDraft] = useState(String(current))
+  const line = lineOf(draft)
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="flex flex-col gap-1">Waiting line (0 to 64 jobs)
+        <Input name={`line-${worker.name}`} inputMode="numeric" className="w-24" data-stop="" disabled={busy || worker.revoked} value={draft} onChange={event => setDraft(event.target.value)} />
+      </label>
+      <Button size="sm" variant="outline" data-stop="" disabled={busy || worker.revoked || line === null || line === current} onClick={() => { if (line !== null) save(line) }}>Save line</Button>
+      <p className="basis-full text-muted-foreground">Jobs beyond its slots wait on the worker and start there as a slot frees, also while this Mac sleeps. 0 keeps waiting jobs on this Mac.</p>
+    </div>
+  )
+}
+
 function Workers({ epoch, home }: { epoch: number; home: string }) {
   const projects = useHost((state) => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
   const offers = folderOffers(projects).filter(({ cwd }) => cwd.startsWith('/'))
@@ -104,7 +122,7 @@ function Workers({ epoch, home }: { epoch: number; home: string }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="font-medium break-all">{worker.name}{worker.revoked ? ' (revoked)' : ''}</p>
-                <p className="break-all text-muted-foreground">{worker.destination ?? 'Local worker'} · {worker.slots} {worker.slots === 1 ? 'slot' : 'slots'}</p>
+                <p className="break-all text-muted-foreground">{worker.destination ?? 'Local worker'} · {worker.slots} {worker.slots === 1 ? 'slot' : 'slots'} · {worker.line ? `up to ${worker.line} waiting` : 'no waiting line'}</p>
               </div>
               {!worker.destination ? <span className="text-muted-foreground">Remove with the pool command.</span> : remove === worker.name ? <div className="flex flex-wrap items-center gap-2">
                 <span>Remove this destination?</span>
@@ -112,6 +130,7 @@ function Workers({ epoch, home }: { epoch: number; home: string }) {
                 <Button size="sm" variant="ghost" data-stop="" onClick={() => setRemove(null)}>Cancel</Button>
               </div> : <Button size="sm" variant="ghost" data-stop="" disabled={busy} onClick={() => setRemove(worker.name)}>Remove destination</Button>}
             </div>
+            <WaitingLine key={worker.line ?? 0} worker={worker} busy={busy} save={line => void update(() => runCommand('pool.line', { name: worker.name, line }))} />
             <p className="font-medium">Allowed projects</p>
             {!worker.projects.length && <p className="text-muted-foreground">None</p>}
             {worker.projects.map((cwd) => <div key={cwd} className="flex flex-wrap items-center justify-between gap-2">

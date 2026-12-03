@@ -11,6 +11,8 @@ export function poolJobWords(job: PoolJob, machines: readonly PoolMachine[] = []
     return job.pin && !job.machine ? `Queued · Waiting for ${place}` : `Queued · ${place}`
   }
   if (offline) return `Contact lost · ${place}`
+  // In its machine's line: it starts there when a slot frees, and has not started.
+  if (job.ahead !== undefined) return `Waiting in line · ${place} · ${job.ahead ? `${job.ahead} ahead` : 'next to start'}`
   const state = { sending: 'Sending', accepted: 'Accepted', running: 'Running' }[job.state]
   return `${state} · ${place}`
 }

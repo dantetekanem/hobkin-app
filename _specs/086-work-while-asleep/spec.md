@@ -76,7 +76,7 @@ The tests run real `hobkin worker` processes on this Mac in temporary homes over
 
 - [x] S1 (A1, A2, A4, A5, A11). The worker holds a line: an accept may ask for a place in it, a waiting job starts by itself when a slot frees, a cancel or a withdraw ends one that has not started, and the hello says the worker can do this.
 - [x] S2 (A1, A2, A3, A4, A5, A6, A7, A9, A11). The Mac counts the line: the per-machine limit and `hobkin pool line`, placement, the accept that asks for a place, what the job says while it waits there, and taking waiting jobs back after a revoke or a deny.
-- [ ] S3 (A8, A10). The window: a job in a line in the Delegated agents list, and the line limit beside slots in Settings → External compute.
+- [x] S3 (A8, A10). The window: a job in a line in the Delegated agents list, and the line limit beside slots in Settings → External compute.
 - [ ] S4 (A2, A5). The model of the worker's line, checked with TLC.
 - [ ] S5 (A12). The real machine: upgrade the worker on the user's word, then run the check with the Mac asleep.
 

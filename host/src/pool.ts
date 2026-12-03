@@ -1,4 +1,4 @@
-import { allowProject, denyProject, listMachines, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
+import { allowProject, denyProject, listMachines, pairMachine, removeMachine, setLine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
 import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
 import { projectOf } from 'hobkin/src/cli/pool/source.mjs'
 import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
@@ -33,6 +33,7 @@ function overview(root: string, cwd?: string): PoolOverview {
   const jobs = storedJobs(root).flatMap(({ id }) => {
     const job = readJob(root, id)
     if (!job || !isActive(job.state)) return []
+    const ahead = job.state === 'accepted' ? job.line?.ahead : undefined
     return [{
       id,
       title: job.title,
@@ -41,6 +42,8 @@ function overview(root: string, cwd?: string): PoolOverview {
       pin: job.pin ?? null,
       contactLost: job.contact?.lost === true,
       cancelPending: job.cancel?.state === 'pending',
+      // In its machine's line (086): accepted there, not started.
+      ...(Number.isSafeInteger(ahead) ? { ahead } : {}),
     }]
   })
   return { machines, jobs }
@@ -56,11 +59,12 @@ function registeredMachines(root: string) {
 }
 
 function destinations(root: string) {
-  return registeredMachines(root).map(({ name, link, projects, slots, revokedAt }) => ({
+  return registeredMachines(root).map(({ name, link, projects, slots, line, revokedAt }) => ({
     name,
     destination: link?.kind === 'ssh' ? link.destination : null,
     projects: projects ?? [],
     slots,
+    ...(line ? { line } : {}),
     revoked: Boolean(revokedAt),
   }))
 }
@@ -103,6 +107,15 @@ export function poolHandlers(root: () => string, { live, real, link }: PoolSetti
       }
       return { name }
     },
+    'pool.line': ({ name, line }) => {
+      const home = writableRoot()
+      try {
+        setLine(home, name, line)
+      } catch {
+        throw new Unavailable('Could not change the waiting line. Refresh the paired workers.')
+      }
+      return { name }
+    },
     'pool.remove': async ({ name }) => {
       const home = writableRoot()
       const machine = registeredMachines(home).find(machine => machine.name === name)
@@ -110,7 +123,7 @@ export function poolHandlers(root: () => string, { live, real, link }: PoolSetti
       if (machine.link?.kind !== 'ssh' || /^root@/i.test(machine.link.destination)) {
         throw new Unavailable('Settings can only remove unprivileged SSH destinations. Manage this worker with hobkin pool remove.')
       }
-      if (machine.occupied) throw new Unavailable('This worker may still have a job. Wait for it to finish or cancel it before removing the destination.')
+      if (machine.occupied || machine.waiting) throw new Unavailable('This worker may still have a job. Wait for it to finish or cancel it before removing the destination.')
       try {
         const { unpaired } = await removeMachine(home, name, { link })
         return { name, unpaired }
