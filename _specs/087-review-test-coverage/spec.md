@@ -37,7 +37,8 @@ Across the 333 change reviews kept in the home (286 of hobkin's own changes, 47 
 ### Tests run here: every runner the project has
 
 - A project with more than one way to run tests uses each for the files it takes: a Rails app's `bin/rails test` for `_test.rb`, and its `package.json` test script for JavaScript tests.
-- A `bun test` script with flags or folders beyond `--timeout` and `--bail` runs the test files given, with its own flags that only shape the run (`--timeout`, `--bail`, `--parallel`); folders and filters are left out, since the review names the files.
+- A `bun test` script with flags or folders beyond `--timeout` and `--bail` runs the test files given, with its own flags that only shape the run (`--timeout`, `--bail`, `--parallel`, `--preload`, `--max-concurrency`, `--seed`, `--smol`, `--conditions`); its folders and files are left out, since the review names the files, and so is every other flag: one that watches never ends, and one that writes snapshots, coverage or a report changes the checkout. A script that filters its tests by name (`-t`, `--test-name-pattern`) still needs a configured runbook.
+- With no test script to name one, JavaScript tests that import `bun:test` run with Bun (finances' `test/javascript`).
 
 ### Tests in CI
 
@@ -48,7 +49,8 @@ Across the 333 change reviews kept in the home (286 of hobkin's own changes, 47 
 
 ### Where a test ran, in the window
 
-- A test's line on the step card, and the panel's Evidence, say where it ran: here, in CI, or not run with why.
+- A test that ran only in CI reads "Passed in CI" or "Failed in CI" on its card in the graph and its row on the step card, its words name the job, and the step card's how-sure line counts the tests that ran in CI ("3 tests pass, 2 in CI").
+- The panel's Evidence keeps its CI line as it was: a count of the test files CI ran there is left for later.
 
 ## Out of scope
 
@@ -63,20 +65,23 @@ Across the 333 change reviews kept in the home (286 of hobkin's own changes, 47 
 - A3. A Rails app's JavaScript tests run through its `package.json` test script, and a `bun test` script with extra flags or folders runs the review's files.
 - A4. For a commit with completed GitHub Actions jobs, the review records which test files each job ran and how each went, from the job's log; a whole-suite job that passed counts its runner's test files as passed.
 - A5. A test that ran only in CI is shown as having run there, with its job, and a changed part proven only by CI is `ci-passed`.
-- A6. The window says where each test ran: here, in CI, or not run with why.
+- A6. A test that ran only in CI says so where the window shows it: "Passed in CI" or "Failed in CI", with its job, and the how-sure line counts them.
 
 ## Proof
 
-- A1. `host/test/review-tree-installs.test.ts`.
-- A2. `host/test/review-tree-installs.test.ts` › Ruby.
-- A3. `packages/change-review/test/proof.test.ts` › runbooks.
-- A4. `packages/change-review/test/ci-receipts.test.ts`; `host/test/review-ci-logs.test.ts`.
-- A5. `packages/change-review/test/ci-receipts.test.ts` › proof.
-- A6. `ui/test/review-step-brief.test.ts` › where a test ran.
+- A1. `host/test/review-tree-installs.test.ts`; `host/test/change-review-host.test.ts` › "the review tree links the project’s installed dependencies…".
+- A2. `host/test/review-tree-installs.test.ts` › "Ruby: gems the change needs that are missing are installed once…" and "an install that fails, or runs out of time…".
+- A3. `packages/change-review/test/proof.test.ts` › "a bun test script with flags and folders…" and "JavaScript tests that import bun:test run with bun…"; `packages/change-review/test/proof-bun.test.ts` › "Bun GUI discovery ignores relative PATH and preserves explicit flags". check (2026-12-03): hobkin-app, finances and rpgmenace each get a runner for every kind of test they hold.
+- A4. `packages/change-review/test/ci-receipts.test.ts`; `host/test/review-pull-checks.test.ts` › "reads which test files each completed GitHub Actions job ran from its log, once…" and "a log longer than five megabytes is read from its end".
+- A5. `packages/change-review/test/hosted-checks.test.ts` › "marks each of a part's tests that ran only in CI with its job, and proves the part by CI…".
+- A6. `host/test/review-engine-facts.test.ts` › "a test that did not run here but ran in CI shows how it went there, with its job"; `ui/test/review-step-brief.test.ts` › "how sure says how many of the tests ran in CI rather than here".
+
+Not run: a real install, a real GitHub log, and the window. The host loads all of it after it restarts; the next review of a change shows it.
 
 ## Steps
 
-- [ ] S1 (A1, A2). The review's checkout installs what the change needs.
-- [ ] S2 (A3). Every runner the project has, and bun test scripts with flags.
-- [ ] S3 (A4, A5). CI test results from GitHub Actions job logs.
-- [ ] S4 (A6). Where each test ran, in the window.
+- [x] S1 (A1, A2). The review's checkout installs what the change needs. dcad0eea.
+- [x] S2 (A3). Every runner the project has, and bun test scripts with flags. aea922cf, eb2eb27f.
+- [x] S3 (A4, A5). CI test results from GitHub Actions job logs. b965e704, fb422d28, bbd39143.
+- [x] S4 (A6). Where each test ran, in the window. bbd39143.
+- [ ] S5 (all). After the host restarts, a review of an rpgmenace change shows its JavaScript tests run, here or in CI, and one of a change that adds a package installs it.
