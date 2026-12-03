@@ -124,7 +124,7 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
 
 /**
  * Whether a verdict takes the reviewer's comments with it, as the host marks them: every verdict but a finished change's
- * Approve and Approve and merge, which leave them for Talk to agent, and the two discards, which post no review.
+ * Approve and Approve and merge, which leave them for Request changes, and the two discards, which post no review.
  */
 export function sendsComments(id: string, verdict: Verdict): boolean {
   if (verdict === 'discard' || verdict === 'discard-branch') return false
@@ -133,8 +133,8 @@ export function sendsComments(id: string, verdict: Verdict): boolean {
 
 /**
  * The notes not sent yet that a verdict on this review can take: on a pull request only the user's own comments, since
- * hobkin's notes never go there and its questions are talked over with hobkin instead; on a finished change every
- * comment and the user's questions to discuss, for Talk to agent.
+ * hobkin's notes never go there and its questions are talked over with the review's agent instead; on a finished change
+ * every comment and the user's questions to discuss, which Request changes takes back to its agent.
  */
 export function verdictComments(id: string, notes: readonly Note[]): string[] {
   if (verdictKind(id) === 'pull') return usersComments(notes).map((note) => note.id)
@@ -205,7 +205,7 @@ export function createPanelFailure(kind: 'change' | 'pull', head: string | null 
 /** How long a choice waits for its second click, in milliseconds. */
 export const CONFIRM_MS = 10_000
 
-/** One choice of the verdict: its words, what it says while the host does it, and its key, which is the click on it. */
+/** One choice of the verdict: its words, what it says while the host does it, and its key in Submit (`panel/Submit.tsx`). */
 export interface VerdictChoice {
   verdict: Verdict
   label: string
@@ -213,24 +213,24 @@ export interface VerdictChoice {
   keys?: string
 }
 
-/** The verdict's choices in the order the panel shows them: for a finished hobkin change, and for a pull request from GitHub. */
+/** The verdict's choices in the order Submit lists them (spec 086): for a finished hobkin change, and for a pull request from GitHub. */
 export const VERDICT_CHOICES: Record<'change' | 'pull', readonly VerdictChoice[]> = {
   change: [
-    { verdict: 'approve', label: 'Approve', doing: 'Opening its pull request…', keys: 'A' },
     { verdict: 'approve-merge', label: 'Approve and merge', doing: 'Merging…', keys: 'M' },
-    // The comments and the questions to discuss go to the change's agent, as pi-coder's local review goes to its agent.
-    { verdict: 'request-changes', label: 'Talk to agent', doing: 'Sending…', keys: 'X' },
+    { verdict: 'approve', label: 'Approve', doing: 'Opening its pull request…', keys: 'A' },
+    // The comments and the questions to discuss go back to the change's agent, as pi-coder's local review goes to its agent.
+    { verdict: 'request-changes', label: 'Request changes', doing: 'Sending…', keys: 'R' },
     // The no. It has no key of its own, so it is never one slip away: it is clicked, or walked to, and then confirmed.
     { verdict: 'discard', label: 'Remove', doing: 'Removing…' },
     // The no, and its branch deleted too. Last, and with no key either.
     { verdict: 'discard-branch', label: 'Remove and delete branch', doing: 'Deleting…' },
   ],
   pull: [
-    { verdict: 'approve', label: 'Approve', doing: 'Posting…', keys: 'A' },
     { verdict: 'approve-merge', label: 'Approve and merge', doing: 'Merging…', keys: 'M' },
+    { verdict: 'approve', label: 'Approve', doing: 'Posting…', keys: 'A' },
+    { verdict: 'request-changes', label: 'Request changes', doing: 'Posting…', keys: 'R' },
     // The user's comments as one review on GitHub, their grammar checked by an agent first (`fixedPost`, as pi-coder's).
-    { verdict: 'comment', label: 'Publish comments', doing: 'Posting…' },
-    { verdict: 'request-changes', label: 'Request changes', doing: 'Posting…' },
+    { verdict: 'comment', label: 'Publish comments', doing: 'Posting…', keys: 'P' },
     { verdict: 'discard', label: 'Remove', doing: 'Closing…' },
     { verdict: 'discard-branch', label: 'Remove and delete branch', doing: 'Deleting…' },
   ],

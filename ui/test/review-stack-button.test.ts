@@ -83,13 +83,13 @@ test('with no host a press says a sample review starts nothing, and asks nobody'
   assert.deepEqual(flow.getState(), { busy: false, error: SAMPLE_STACK })
 })
 
-test('Shift+S in the review puts the keyboard on the button, and S alone still hides the panel', () => {
+test('Shift+S in the review puts the keyboard on the button, and S alone opens Submit', () => {
   const session = createSession(sample, createReviewMemory(memoryStorage()))
   const log: string[] = []
-  const heard = { ...effects, toggleSteps: () => log.push('steps'), focusStack: () => log.push('stack') }
+  const heard = { ...effects, submit: () => log.push('submit'), focusStack: () => log.push('stack') }
   assert.equal(pressKey(session.getState(), { key: 'S', shift: true, alt: false }, heard), true)
   assert.equal(pressKey(session.getState(), { key: 's', shift: false, alt: false }, heard), true)
-  assert.deepEqual(log, ['stack', 'steps'])
+  assert.deepEqual(log, ['stack', 'submit'])
   assert.equal(pressKey(session.getState(), { key: 'S', shift: true, alt: false }, effects), false, 'a window with no button leaves the key unused')
 })
 

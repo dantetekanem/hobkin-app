@@ -489,8 +489,8 @@ function HeadButton({ label, keys, pressed, onClick, children }: { label: string
 
 /**
  * The line at the bottom: the switch between the looks, the keys to start with, as pi-coder's footer has them, the
- * review's short words, each for a moment, where they move nothing, and at the right the verdict. The keys give way
- * first when the line is narrow.
+ * review's short words, each for a moment, where they move nothing, and at the right the verdict's Submit and Discuss
+ * (`panel/Actions.tsx`). The keys give way first when the line is narrow.
  */
 function Foot({ notice, verdict }: { notice: Session['notice']; verdict?: ReactNode }) {
   const [said, setSaid] = useState<string | null>(null)
@@ -521,9 +521,11 @@ function Foot({ notice, verdict }: { notice: Session['notice']; verdict?: ReactN
           moment the review's short words take their place. */}
       <span className="relative flex h-5 min-w-0 flex-1 items-center">
         <span className={cn('ml-1.5 flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-2.5 overflow-hidden', said && 'invisible')}>
-          {hint('C', 'a comment', true)}
-          {hint('D', 'discuss with the agent')}
-          {hint('⌘/', 'every key')}
+          {hint('C', 'comment', true)}
+          {hint('D', 'discuss')}
+          {hint('S', 'submit')}
+          {hint('⌘D', 'agent')}
+          {hint('⌘/', 'keys')}
         </span>
         <span role="status" className="absolute inset-0 truncate pl-1.5 font-heading text-[13px] leading-5 font-medium text-foreground">
           {said}

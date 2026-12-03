@@ -1,0 +1,689 @@
+import { CircleCheck, RefreshCw, TriangleAlert } from 'lucide-react'
+import { motion } from 'motion/react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useStore } from 'zustand'
+import type { ReviewLanding, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import type { Review } from '#shared/review/types.ts'
+import { pullOfReview } from '#shared/review/ids.ts'
+import { questionsToDiscuss, type Verdict } from '#shared/review/verdict.ts'
+import { Markdown } from '@/features/chat/markdown.ts'
+import { dayLabel, timeOf } from '@/features/reports/time.ts'
+import { Button } from '@/components/ui/button.tsx'
+import { Kbd } from '@/components/ui/kbd.tsx'
+import { assessmentOf } from '@/features/work/review-follow.ts'
+import { tween } from '@/lib/motion.ts'
+import { cn } from '@/lib/utils.ts'
+import type { Note } from '../notes/notes.ts'
+import '../preparing/preparing.css'
+import { underWay } from '../preparing-model.ts'
+import { reviewMemory, useSession } from '../state/context.tsx'
+import type { AskReview } from './ask.ts'
+import { AskLink } from './AskLink.tsx'
+import { unansweredWords, unseenNeeds, unseenWords } from './evidence.ts'
+import { headerBadge } from './sidebar.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
+import { createReviewRemoval, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoices, submitKey, submitOf, type RemoveChoice, type RemoveWays, type SubmitAction, type SubmitLine } from './foot.ts'
+
+/** What the verdict needs from the review screen, in the panel's foot and along the code view's line. */
+export interface VerdictProps {
+  review: Review
+  notes: readonly Note[]
+  live: boolean
+  /** The host's verdict commands, for a live review or a sample that has a made-up host. Without them nothing can be chosen. */
+  verdict?: VerdictCommands | null
+  /** Keeps the reviewer's notes in the host first, so what the host shows is what goes. */
+  saveNotes?: () => Promise<void>
+  /** Hears of a verdict the host did, with its words. */
+  landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
+  /** Sends the review's agent a message when explicitly asked, or null where hobkin is not connected. */
+  ask?: AskReview | null
+  /** How the host says the review stands: how its change lands, and the commit the change is at now. */
+  status?: ReviewStatus | null
+  /** Runs the review again, as Refresh review does. Without it, nothing here offers to. */
+  rebuild?: () => void
+}
+
+/** What opened Submit: S with no choice, A or M with theirs. `key` goes up with each, so the same press asks again. */
+export interface SubmitAsk {
+  choice: Verdict | null
+  key: number
+}
+
+/** The choices that send the reviewer's comments, and have nothing to send without one. */
+const needsComment = (verdict: Verdict) => verdict === 'request-changes' || verdict === 'comment'
+
+const noHost: VerdictCommands = async () => {
+  throw new Error('Hobkin is not connected here.')
+}
+const nothingToSave = async () => {}
+const inField = () => document.activeElement?.closest('input, textarea, [contenteditable="true"]') != null
+
+/** What Submit says when a review is removed, which the screen closes on. */
+const REMOVED = 'Removed the review.'
+
+/** Where a change landed, in a line: "Merged into main at e44106a · 4:13 PM", with the day when it was not today. */
+export function mergedWords({ into, sha, at }: ReviewLanding): string {
+  const where = `Merged${into ? ` into ${into}` : ''}${sha ? ` at ${sha.slice(0, 7)}` : ''}`
+  const when = timeOf(at)
+  if (when == null) return where
+  const time = new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const day = dayLabel(when, Date.now())
+  return `${where} · ${day === 'Today' ? time : `${day}, ${time}`}`
+}
+
+/** One line of what a choice does, under its name. The host says it in full once the choice is pressed. */
+function doesOf(line: SubmitLine, kind: 'change' | 'pull', ways: RemoveWays, codeHost: string): string {
+  if (line.kind === 'discuss') return `Opens the review's agent beside the review with ${line.questions === 1 ? 'your question' : `your ${line.questions} questions`}.`
+  if (line.kind === 'remove') {
+    if (ways === 'review') return 'Takes it off your list. The pull request is not touched.'
+    return kind === 'pull' ? 'Closes the pull request unmerged. You choose whether its branch goes too.' : 'Says no to the change. You choose whether its branch goes too.'
+  }
+  switch (line.verdict) {
+    case 'approve-merge':
+      return kind === 'pull' ? `Merges it on ${codeHost}, your comments posted first.` : 'Merges it into its base branch.'
+    case 'approve':
+      return kind === 'pull' ? `Approves it on ${codeHost}, with your comments.` : 'Pushes its branch and opens its pull request. Nothing is merged.'
+    case 'request-changes':
+      return kind === 'pull' ? `Asks for changes on ${codeHost}, with your comments.` : 'Sends your comments and questions back to its agent.'
+    case 'comment':
+      return `Posts your comments on ${codeHost} as one review.`
+    default:
+      return ''
+  }
+}
+
+/**
+ * Submit (spec 086), over the review, as pi-coder's `s` asks what to do: the choices this review has, each on its own
+ * line with its key and what it does (`submitOf`). "Discuss with the agent" comes first while questions wait, and opens
+ * the review's agent with them, as ⌘D does: it sends `rv-discuss`, which the review screen hears, and talks to no agent
+ * itself. Then the host's own verdicts, for the commit of the review on screen, and Remove last.
+ *
+ * A verdict's key or a click asks the host what it will do: its line then waits for a second press, with what will
+ * happen under the choices, and the same key, Enter or a second click within ten seconds does it. Approve and merge of
+ * a finished change whose branch moved since the review reads "Merge it as it is now". After ten seconds, or when the
+ * keyboard leaves Submit, the line goes back. A key held down never gives the second press. Once the host has done it,
+ * `landed` hears so. A yes is never blocked: with nodes that need the reviewer not seen, it says how many first.
+ *
+ * Remove is the review and the code. Its first click does nothing: Submit shows what will go and two ways, "Remove it and
+ * delete the branch", which has the keyboard, and "Only remove the review", which keeps the branch and the pull request.
+ * For another author's pull request there is no branch of the user's to delete: one confirm takes the review out.
+ *
+ * A change that lands is past choosing (spec 032). While an agent brings it up to date the choices wait, and Submit says
+ * so. Once it merged, where it landed takes the choices' place.
+ *
+ * Escape, or a click beside it, closes Submit with nothing done, and gives the keyboard back to the review; never while
+ * the host is doing a verdict, which nothing may take back. It floats: the graph never moves for it, and the steps panel
+ * stays as it was. Nothing in it moves on the way (the user, 2026-11-12: "approve and merge is doing a weird jump"): its
+ * lines keep their size and place whatever they say, and what it says grows below them.
+ */
+export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, status, rebuild, asked, onClose }: VerdictProps & {
+  asked: SubmitAsk
+  onClose: () => void
+}) {
+  const kind = verdictKind(review.id)
+  const codeHost = pullOfReview(review.id)?.host ?? 'GitHub'
+  const questions = questionsToDiscuss(notes).length
+  // Someone else's pull request is approved or commented on, and only its review is removed: its author merges or closes it.
+  const { lines, why, remove: ways } = submitOf(review.id, status?.owner, questions)
+  const choosable = removeChoices(ways)
+  const comments = verdictComments(review.id, notes).length
+  const landing = status?.landing ?? null
+  const merged = landing?.state === 'merged'
+  // The host merges a finished change where its branch is now, which the preview says.
+  const moved = kind === 'change' && status?.head != null && status.head !== review.change.head
+  const dialog = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  // Once the second press is given, the host is doing it: nothing may take it back.
+  const doing = useRef<Verdict | null>(null)
+  // The choice whose first press the host is answering.
+  const asking = useRef<Verdict | null>(null)
+  const buttons = useRef(new Map<string, HTMLButtonElement>())
+  // Read when a verdict lands, so a new one given later is the one that runs.
+  const onLanded = useRef(landed)
+  onLanded.current = landed
+  const onAsk = useRef(ask)
+  onAsk.current = ask
+  const head = review.change.head
+  const [failure, setFailureRequest] = useState<FailureRequest | null>(null)
+  const sendFailure = useMemo(() => async (message: string) => (await onAsk.current?.(message)) ?? false, [])
+  const reportDirect = useMemo(() => async (request: string, reason: string) => {
+    setFailureRequest(failureRequest(handOver(request, reason, 'confirmed', head), sendFailure))
+    return false
+  }, [head, sendFailure])
+  // Remove was pressed and Submit is showing what goes.
+  const [removing, setRemoving] = useState(false)
+  // A grammar suggestion taken in changes the user's own comment to it. Like any change of the notes, that takes back
+  // the choice shown, to be shown again with the words as they are now.
+  const suggestion: Suggestion = {
+    takes: (original) => suggestionNote(notes, original) != null,
+    take: (original, words) => {
+      const note = suggestionNote(reviewMemory.getState().notesOf(review), original)
+      if (note) reviewMemory.getState().editNote(review, note.id, { text: words, intent: note.intent })
+    },
+  }
+
+  const choices = useMemo(
+    () =>
+      createVerdictChoices({
+        id: review.id,
+        head,
+        command: verdict ?? noHost,
+        saveNotes: saveNotes ?? nothingToSave,
+        current: () => true,
+        comments: () => verdictComments(review.id, reviewMemory.getState().notesOf(review)),
+        markSent: (ids) => reviewMemory.getState().markSent(review, ids, Date.now()),
+        landed: (done, message) => onLanded.current?.(done, message),
+        failed: createPanelFailure(kind, head, setFailureRequest, sendFailure),
+      }),
+    [review, verdict, saveNotes, head, kind, sendFailure],
+  )
+  useEffect(() => choices.connect(), [choices])
+  const flow = useStore(choices)
+  const armed = flow.preview?.verdict ?? null
+  const removal = useMemo(
+    () => createReviewRemoval({ id: review.id, command: verdict ?? noHost, removed: () => onLanded.current?.('discard', REMOVED), failed: (reason) => reportDirect('Only remove the review', reason) }),
+    [review.id, verdict, reportDirect],
+  )
+  const removalFlow = useStore(removal)
+  // A yes is never blocked: with nodes that need the reviewer not seen, its first press says how many (spec 053).
+  const unseen = useSession((session) => unseenNeeds(session.review.nodes, session.seen))
+  // What Submit shows for Remove: what goes, with its choices, once it was pressed.
+  const removeShown = ways === 'both' ? removing && (armed === 'discard-branch' || flow.busy || flow.error != null) : removalFlow.asked || removalFlow.busy || (removing && removalFlow.error != null)
+
+  // What a shown verdict sends is the notes as they stood. When they change, it is taken back, to be shown again.
+  useEffect(() => {
+    let known = reviewMemory.getState().of(review).notes
+    return reviewMemory.subscribe((state) => {
+      const now = state.of(review).notes
+      if (now === known) return
+      known = now
+      const { preview, busy } = choices.getState()
+      if (doing.current || !(preview || busy)) return
+      choices.cancel()
+      choices.setState({ message: 'Your notes changed, so that was taken back. Choose it again to see what goes now.' })
+    })
+  }, [choices, review])
+
+  // Remove goes back to its line once nothing waits and nothing is wrong.
+  useEffect(() => {
+    if (removing && !armed && !flow.busy && flow.error == null && !removalFlow.asked && !removalFlow.busy && removalFlow.error == null) setRemoving(false)
+  }, [armed, flow.busy, flow.error, removalFlow.asked, removalFlow.busy, removalFlow.error, removing])
+  // Another choice taken takes Remove back.
+  useEffect(() => {
+    if (armed && armed !== 'discard-branch') {
+      removal.cancel()
+      setRemoving(false)
+    }
+  }, [armed, removal])
+
+  // Submit takes the keyboard as it opens, so its keys are its own and none reaches the review underneath.
+  useLayoutEffect(() => {
+    dialog.current?.focus({ preventScroll: true })
+  }, [])
+  // The line that waits for its second press holds the keyboard, so Enter gives it and leaving takes it back. A key
+  // still down from the first only repeats there, and the line stops repeats (`heldDown`): it takes a key pressed anew.
+  // Remove's default, "Remove it and delete the branch", or its one choice, holds it the same way.
+  useEffect(() => {
+    const target = armed === 'discard-branch' ? 'remove-delete' : removalFlow.asked ? 'remove-review' : armed
+    const button = target ? buttons.current.get(target) : undefined
+    if (button && !inField()) button.focus({ preventScroll: true })
+  }, [armed, removalFlow.asked])
+
+  // A change that starts to land, here or elsewhere, takes back a choice that waits. A line that held the keyboard can
+  // no longer hold it, so the keyboard goes to the box under the choices, and stays in Submit.
+  const landingState = landing?.state ?? null
+  useLayoutEffect(() => {
+    if (!landingState) return
+    if (!doing.current) choices.cancel()
+    removal.cancel()
+    if (dialog.current?.contains(document.activeElement)) (box.current ?? dialog.current).focus({ preventScroll: true })
+  }, [landingState, choices, removal])
+
+  const press = async (choice: Verdict) => {
+    if (choices.getState().busy) return
+    setFailureRequest(null)
+    if (choices.armed() === choice) doing.current = choice
+    else asking.current = choice
+    try {
+      await choices.press(choice)
+    } finally {
+      doing.current = null
+      asking.current = null
+    }
+  }
+  // Remove's first press shows what goes: the host's own words for the no that deletes the branch, or, for another
+  // author's pull request, what taking only the review out does.
+  const pressRemove = () => {
+    if (flow.busy || removalFlow.busy) return
+    setFailureRequest(null)
+    setRemoving(true)
+    if (ways === 'both') void press('discard-branch')
+    else {
+      choices.cancel()
+      removal.ask()
+    }
+  }
+  const choose = (choice: RemoveChoice) => {
+    if (choice.id === 'delete') void press('discard-branch')
+    else {
+      choices.cancel()
+      void removal.run()
+    }
+  }
+  const off = !verdict || landing != null
+  /** Whether a line can be chosen now. A key chooses only what a click could. */
+  const usable = (line: SubmitLine): boolean => {
+    if (line.kind === 'discuss') return ask != null
+    if (off) return false
+    // What sends the reviewer's comments has nothing to send without one.
+    return !(line.kind === 'verdict' && needsComment(line.verdict) && comments === 0)
+  }
+  // The keyboard goes back to the review, unless something took it meanwhile, as the review's agent takes it for Discuss.
+  const close = () => {
+    if (doing.current) return
+    choices.cancel()
+    removal.cancel()
+    const element = dialog.current
+    if (element?.contains(document.activeElement)) element.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
+    onClose()
+  }
+  const act = (action: SubmitAction) => {
+    switch (action.do) {
+      case 'press': {
+        const line = lines.find((each) => each.kind === 'verdict' && each.verdict === action.verdict)
+        if (line && usable(line)) void press(action.verdict)
+        return
+      }
+      case 'remove': {
+        const line = lines.find((each) => each.kind === 'remove')
+        if (line && usable(line)) pressRemove()
+        return
+      }
+      case 'discuss': {
+        // From its line, or from Submit for ⌘D, which opens the agent with nothing waiting too, as it does from the review.
+        if (ask == null) return
+        const from = buttons.current.get('discuss') ?? dialog.current
+        from?.dispatchEvent(new CustomEvent('rv-discuss', { bubbles: true }))
+        close()
+        return
+      }
+      case 'close':
+        close()
+        return
+      case 'walk': {
+        const stops = [...(dialog.current?.querySelectorAll<HTMLElement>('[data-submit-line]:not([disabled])') ?? [])]
+        const at = stops.indexOf(document.activeElement as HTMLElement)
+        const next = at < 0 ? stops.at(action.by > 0 ? 0 : -1) : stops[Math.max(0, Math.min(stops.length - 1, at + action.by))]
+        next?.focus({ preventScroll: true })
+        return
+      }
+      case 'none':
+        return
+    }
+  }
+  // A and M open Submit on their choice, which shows what it will do at once; pressed again while it is open, the same.
+  const actNow = useRef(act)
+  actNow.current = act
+  const opening = asked.choice
+  useEffect(() => {
+    if (opening) actNow.current({ do: 'press', verdict: opening })
+  }, [asked.key, opening])
+
+  // A yes is never held back by what hobkin's own review could not show either, as tests that did not run: its first
+  // press says so, and offers to run the review again, as the header does, unless a run is under way. That takes the yes back.
+  const answer = headerBadge(null, status ? assessmentOf(status) : undefined)
+  const unansweredSaid = unansweredWords(answer)
+  const unanswered: Unanswered | null = unansweredSaid
+    ? {
+        words: unansweredSaid,
+        again: answer.kind === 'failed' ? 'Try again' : 'Run again',
+        run:
+          rebuild && live && !off && !underWay(status)
+            ? () => {
+                choices.cancel()
+                box.current?.focus({ preventScroll: true })
+                rebuild()
+              }
+            : null,
+      }
+    : null
+  // Under the choices, Submit says something only while it has something to say.
+  const speaks = removeShown || Boolean(landing) || flow.busy || flow.error != null || flow.preview != null || flow.message != null || !live
+
+  const lineOf = (line: SubmitLine) => {
+    const key = line.kind === 'verdict' ? line.verdict : line.kind
+    const choice = line.kind === 'verdict' ? line : null
+    const waitingHere = choice ? armed === choice.verdict : line.kind === 'remove' && removeShown
+    const working = choice != null && flow.busy && (doing.current === choice.verdict || asking.current === choice.verdict)
+    const counted = line.kind === 'discuss' ? line.questions : choice && needsComment(choice.verdict) ? comments : null
+    // Under its name, what it does; while it waits for its second press, how to give it; while the host works, that it does.
+    let says = doesOf(line, kind, ways, codeHost)
+    if (choice && waitingHere) says = choice.verdict === 'approve-merge' && moved ? 'Merge it as it is now' : 'Again, or ↵, to confirm'
+    else if (choice && working) says = doing.current === choice.verdict ? choice.doing : 'Checking…'
+    return (
+      <Button
+        key={key}
+        ref={(element) => {
+          if (element) buttons.current.set(key, element)
+          else buttons.current.delete(key)
+        }}
+        data-stop
+        data-submit-line
+        data-verdict={line.kind === 'verdict' ? line.verdict : undefined}
+        data-remove={line.kind === 'remove' ? '' : undefined}
+        data-armed={waitingHere}
+        aria-pressed={line.kind === 'discuss' ? undefined : waitingHere}
+        aria-keyshortcuts={line.keys}
+        variant="ghost"
+        className={cn('rv-verdict relative h-auto w-full justify-start gap-3 overflow-hidden rounded-xl px-2.5 py-2 text-left', line.kind === 'remove' && 'text-destructive hover:text-destructive')}
+        // Not disabled while the host works: a focused line that is disabled drops the keyboard out of Submit. A press
+        // then does nothing. A change that lands is past choosing, and some choices are not this review's to give.
+        disabled={!usable(line)}
+        // A stopped key presses nothing: Enter held from the first press, or Space held while it was clicked, does not confirm.
+        onKeyDown={(event) => {
+          if (heldDown(event)) event.preventDefault()
+        }}
+        onClick={() => act(lineAction(line))}
+      >
+        <span className="grid w-6 shrink-0 place-items-center">{line.keys ? <Kbd>{line.keys}</Kbd> : null}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[14px] font-semibold">
+            {line.label}
+            {counted != null ? <span className="ml-1.5 tabular-nums">{counted}</span> : null}
+          </span>
+          <span className={cn('truncate font-sans text-[12.5px] font-normal', !waitingHere && 'text-muted-foreground')}>{says}</span>
+        </span>
+        {waitingHere ? <span className="rv-confirm-time" aria-hidden="true" style={{ animationDuration: `${CONFIRM_MS}ms` }} /> : null}
+      </Button>
+    )
+  }
+
+  // Every key pressed in Submit is heard here first, before the review underneath could take it (`submitKey`).
+  const hearKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as Element
+    const press = { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat, onButton: target.closest('button') != null }
+    const action = submitKey(press, lines, armed)
+    if (!action) return
+    event.preventDefault()
+    event.stopPropagation()
+    act(action)
+  }
+
+  const saidBox = (
+    <div
+      ref={box}
+      role="status"
+      tabIndex={-1}
+      className="rv-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3 py-2.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] outline-none"
+    >
+      <Said kind={kind} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} unanswered={unanswered} suggestion={suggestion} />
+    </div>
+  )
+
+  return (
+    // A focus or a blur in Submit is its own: the steps panel it is drawn from must not come out for it.
+    <div className="absolute inset-0 z-40 flex justify-center px-6 pt-[16vh] pb-6" onFocus={(event) => event.stopPropagation()} onBlur={(event) => event.stopPropagation()}>
+      <button type="button" tabIndex={-1} aria-label="Close Submit" className="absolute inset-0 cursor-default bg-background/40" onClick={close} />
+      <motion.div
+        ref={dialog}
+        role="dialog"
+        aria-label="Submit the review"
+        tabIndex={-1}
+        initial={{ opacity: 0, transform: 'translateY(6px) scale(0.98)' }}
+        animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: tween.enter }}
+        className="rv-float relative flex max-h-full w-full max-w-[460px] flex-col gap-1 self-start rounded-2xl p-2 outline-none"
+        onKeyDownCapture={hearKey}
+        onBlur={(event) => {
+          // The keyboard leaving Submit takes back the choice that waits, but never one the host is doing.
+          if (doing.current || event.currentTarget.contains(event.relatedTarget)) return
+          if (choices.getState().preview) choices.cancel()
+          removal.cancel()
+        }}
+      >
+        <header className="flex items-center gap-2 px-2.5 pt-1.5 pb-1">
+          <h2 className="min-w-0 flex-1 font-heading text-[15px] font-semibold">Submit</h2>
+          <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+            <Kbd>esc</Kbd> closes
+          </span>
+        </header>
+        {why ? <p className="px-2.5 pb-1 text-[13px] text-pretty text-muted-foreground">{why}</p> : null}
+        {merged ? (
+          <p className="flex items-center gap-2 px-2.5 py-2 font-heading text-[15px] leading-snug font-semibold text-pretty">
+            <CircleCheck aria-hidden="true" className="size-[18px] shrink-0 text-ok-fg" />
+            <span>{mergedWords(landing)}</span>
+          </p>
+        ) : (
+          <div className="flex flex-col gap-0.5" role="group" aria-label="What to do with the review">
+            {lines.map(lineOf)}
+          </div>
+        )}
+        {speaks ? (
+          <div className="flex max-h-[min(340px,42vh)] min-h-0 flex-col gap-1.5 pt-1">
+            {removeShown ? (
+              <RemoveSaid ways={ways} choices={choosable} flow={flow} removal={removalFlow} lines={flow.preview?.verdict === 'discard-branch' ? flow.preview.lines : null} buttons={buttons} onChoose={choose} />
+            ) : (
+              saidBox
+            )}
+            {failure && (flow.error || removalFlow.error) ? <AskLink key={failure.words} words={failure.words} ask={ask ? failure.ask : null} className="self-start" /> : null}
+          </div>
+        ) : null}
+      </motion.div>
+    </div>
+  )
+}
+
+/**
+ * What Remove says once pressed: what will go, and its choices under it, "Remove it and delete the branch" first, as the
+ * default. A choice that cannot be given yet, because the host has not said what it deletes, waits.
+ */
+function RemoveSaid({ ways, choices, flow, removal, lines, buttons, onChoose }: {
+  ways: RemoveWays
+  choices: RemoveChoice[]
+  flow: { busy: boolean; preview: VerdictPreview | null; error: string | null }
+  removal: { busy: boolean; error: string | null }
+  lines: readonly string[] | null
+  buttons: { current: Map<string, HTMLButtonElement> }
+  onChoose: (choice: RemoveChoice) => void
+}): ReactNode {
+  const error = flow.error ?? removal.error
+  const working = flow.busy || removal.busy
+  const said = ways === 'review' ? REMOVE_REVIEW_LINES : lines
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5" aria-label="What Remove will do">
+      <div role="status" tabIndex={-1} className="rv-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto rounded-xl bg-background px-3 py-2 text-[13.5px] leading-[1.4] text-pretty [overflow-wrap:anywhere] outline-none">
+        {error ? (
+          <p className="flex items-start gap-2 text-bad-fg">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{error}</span>
+          </p>
+        ) : working && !said ? (
+          <p className="text-muted-foreground">Asking the host what it will do…</p>
+        ) : (
+          <>
+            {said?.map((line, index) => <p key={index}>{line}</p>)}
+            {ways === 'both' ? <p className="text-muted-foreground">{KEEPS}</p> : null}
+          </>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col gap-1.5">
+        {choices.map((choice) => (
+          <Button
+            key={choice.id}
+            ref={(element) => {
+              if (element) buttons.current.set(`remove-${choice.id}`, element)
+              else buttons.current.delete(`remove-${choice.id}`)
+            }}
+            data-stop
+            data-remove-choice={choice.id}
+            variant={choice.id === 'delete' || ways === 'review' ? 'destructive' : 'outline'}
+            className="h-8 w-full justify-center rounded-full px-3 text-[13.5px] font-semibold"
+            disabled={working || (choice.id === 'delete' && flow.preview?.verdict !== 'discard-branch')}
+            // A stopped key presses nothing: the Enter that gave the first press does not give the second.
+            onKeyDown={(event) => {
+              if (heldDown(event)) event.preventDefault()
+            }}
+            onClick={() => onChoose(choice)}
+          >
+            <span className="truncate">{choice.label}</span>
+          </Button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const choiceOf = (kind: 'change' | 'pull', verdict: Verdict) => VERDICT_CHOICES[kind].find((choice) => choice.verdict === verdict)
+
+/**
+ * What Submit says under its choices: how the change lands, the host at work, what a choice will do while it waits for
+ * its second press, the host's reason when it will not do it, its words when it did, or the sample notice. Nothing when
+ * there is nothing to say.
+ */
+function Said({ kind, codeHost, live, flow, doing, landing, unseen, unanswered, suggestion }: {
+  suggestion: Suggestion
+  kind: 'change' | 'pull'
+  /** The code host a pull request is on, in words. */
+  codeHost: string
+  live: boolean
+  flow: { busy: boolean; preview: VerdictPreview | null; error: string | null; message: string | null }
+  doing: boolean
+  landing: ReviewLanding | null
+  /** How many nodes that need the reviewer are not seen. */
+  unseen: number
+  unanswered: Unanswered | null
+}): ReactNode {
+  if (landing?.state === 'merged') return <p className="text-pretty text-muted-foreground">Nothing is left to decide here.</p>
+  if (landing?.state === 'refreshing') {
+    return (
+      <p className="flex items-start gap-2.5 text-pretty">
+        {/* It breathes while the agent works, and holds still under reduced motion (preparing.css). */}
+        <span aria-hidden="true" className="pv-breath relative mt-[7px] size-2 shrink-0 rounded-full bg-primary" />
+        <span>An agent is bringing the branch up to date. hobkin merges it when that run ends.</span>
+      </p>
+    )
+  }
+  if (flow.busy) return <p className="text-muted-foreground">{doing ? 'The host is doing it…' : 'Asking the host what it will do…'}</p>
+  if (flow.error) {
+    return (
+      <p className="flex items-start gap-2 text-bad-fg">
+        <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        <span>{flow.error}</span>
+      </p>
+    )
+  }
+  if (flow.preview) {
+    const yes = isYes(flow.preview.verdict)
+    return <Preview kind={kind} codeHost={codeHost} preview={flow.preview} unseen={yes ? unseenWords(unseen) : null} unanswered={yes ? unanswered : null} suggestion={suggestion} />
+  }
+  if (flow.message) return <Markdown text={flow.message} />
+  if (!live) return <p className="text-muted-foreground">Sample review: nothing is sent from here.</p>
+  return null
+}
+
+/** The yeses, whose first press says what the reviewer has not seen. */
+const isYes = (verdict: Verdict) => verdict === 'approve' || verdict === 'approve-merge'
+
+/** Whether a grammar suggestion can be taken in, by the user's own comment it corrects, and taking it in. */
+interface Suggestion {
+  takes(original: string): boolean
+  take(original: string, words: string): void
+}
+
+/** What a yes is told while hobkin's own review gives it nothing to go on, and the way to run that review again. */
+interface Unanswered {
+  words: string
+  /** The words of the way to run it again. */
+  again: string
+  /** Runs it again, or null where that is not offered. */
+  run: (() => void) | null
+}
+
+/**
+ * What a choice will do, as the host says it, while the choice waits for its second press. A yes given with nodes that
+ * need the reviewer not seen says how many first, and that U goes to the next: the second press still does it.
+ */
+function Preview({ kind, codeHost, preview, unseen, unanswered, suggestion }: { kind: 'change' | 'pull'; codeHost: string; preview: VerdictPreview; unseen: string | null; unanswered: Unanswered | null; suggestion: Suggestion }) {
+  const choice = choiceOf(kind, preview.verdict)
+  return (
+    <div className="flex flex-col gap-2" aria-label={`What ${choice?.label ?? ''} will do`}>
+      {unseen ? (
+        <p className="flex items-start gap-2 text-pretty text-warn-fg">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{unseen}</span>
+        </p>
+      ) : null}
+      {unanswered ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="flex items-start gap-2 text-pretty text-warn-fg">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{unanswered.words}</span>
+          </p>
+          {unanswered.run ? (
+            <Button data-stop size="sm" variant="outline" className="h-7 self-start rounded-full px-2.5 text-[13px]" onClick={unanswered.run}>
+              <RefreshCw />
+              {unanswered.again}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="font-heading text-[12.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">{choice?.label} will</p>
+      <ul className="flex flex-col gap-1 text-pretty">
+        {preview.lines.map((line, index) => (
+          <li key={index}>{line}</li>
+        ))}
+      </ul>
+      {preview.note ? <pre className="rounded-lg bg-secondary/70 p-2.5 font-sans text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap">{preview.note}</pre> : null}
+      {preview.suggested?.length ? (
+        <div className="flex flex-col gap-1.5" aria-label="Grammar not changed">
+          <p className="text-pretty">Not changed, since it could change what you meant. Use a suggestion to change your words to it:</p>
+          {preview.suggested.map(({ original, suggestion: words }, index) => (
+            <div key={index} className="flex flex-col gap-1 rounded-lg bg-secondary/70 p-2.5">
+              <p className="text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">{original}</p>
+              <p className="text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap">{words}</p>
+              {suggestion.takes(original) ? (
+                <Button data-stop size="sm" variant="outline" className="h-7 self-start rounded-full px-2.5 text-[13px]" onClick={() => suggestion.take(original, words)}>
+                  Use it
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {preview.post ? <CodeHostPost post={preview.post} codeHost={codeHost} /> : null}
+      <p className="flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
+        {choice?.keys ? (
+          <>
+            <Kbd>{choice.keys}</Kbd> again,
+          </>
+        ) : null}
+        <Kbd>↵</Kbd> or a second click within ten seconds does it. <Kbd>esc</Kbd> closes Submit with nothing done.
+      </p>
+    </div>
+  )
+}
+
+const EVENT: Record<NonNullable<VerdictPreview['post']>['event'], string> = { APPROVE: 'an approval', COMMENT: 'a comment', REQUEST_CHANGES: 'a request for changes' }
+
+/**
+ * The review the pull request's code host will get, as the host will post it: its kind, the user's words when they
+ * wrote any, and each comment on its lines.
+ */
+function CodeHostPost({ post, codeHost }: { post: NonNullable<VerdictPreview['post']>; codeHost: string }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg bg-secondary/70 p-2.5" aria-label={`The review ${codeHost} will get`}>
+      <p className="font-heading text-[13px] font-semibold text-muted-foreground">
+        {codeHost} gets {EVENT[post.event]}, on commit {post.commit_id.slice(0, 7)}
+      </p>
+      {post.body ? <p className="text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap">{post.body}</p> : null}
+      {post.comments.map((comment, index) => (
+        <div key={index} className="flex flex-col gap-0.5 border-t border-border pt-2">
+          <p className="font-mono text-[12.5px] [overflow-wrap:anywhere] text-muted-foreground">
+            {comment.path}, {comment.start_line ? `lines ${comment.start_line} to ${comment.line}` : `line ${comment.line}`}
+            {comment.side === 'LEFT' ? ', as it was' : ''}
+          </p>
+          <p className="text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap">{comment.body}</p>
+        </div>
+      ))}
+    </div>
+  )
+}

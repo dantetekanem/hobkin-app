@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import type { Review } from '#shared/review/types.ts'
 import { inputKey, pressKey } from '../src/features/review/keys.ts'
 import { mergeHostNotes } from '../src/features/review/notes/merge.ts'
+import { panelShut, showPanel, tuckPanel, type PanelHide } from '../src/features/review/panel/StepsPanel.tsx'
 import type { Note, NoteEntry } from '../src/features/review/notes/notes.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession } from '../src/features/review/state/session.ts'
@@ -22,16 +23,6 @@ test("a note hobkin left on the host joins the window's notes, unless the window
   const merged = mergeHostNotes(local, host)
   assert.deepEqual(merged, [...local, { op: 'put', note: note('n3', 'New from hobkin.') }])
   assert.equal(mergeHostNotes(merged, host), merged, 'nothing new leaves the log as it is')
-})
-
-test('A approves, M approves and merges, and X talks to the agent', () => {
-  const session = createSession(sample, createReviewMemory(memoryStorage()))
-  const asked: string[] = []
-  for (const key of ['a', 'M', 'x']) {
-    const used = pressKey(session.getState(), { key, shift: false, alt: false }, { ...effects, verdict: (kind) => asked.push(kind) })
-    assert.equal(used, true)
-  }
-  assert.deepEqual(asked, ['approve', 'approve-merge', 'request-changes'])
 })
 
 test('T is the key of the proof beside the review, and Shift+T of its full page', () => {
@@ -54,15 +45,6 @@ test("N and C start a comment, D a question to discuss with the agent, and H a q
   }
 })
 
-test('X presses Talk to agent, and asks for the verdict itself where nothing shows Talk to agent', () => {
-  const session = createSession(sample, createReviewMemory(memoryStorage()))
-  const said: string[] = []
-  const verdict = (kind: string) => void said.push(`verdict ${kind}`)
-  assert.equal(pressKey(session.getState(), { key: 'x', shift: false, alt: false }, { ...effects, verdict, talk: () => void said.push('talk') }), true)
-  assert.equal(pressKey(session.getState(), { key: 'X', shift: false, alt: false }, { ...effects, verdict }), true)
-  assert.deepEqual(said, ['talk', 'verdict request-changes'])
-})
-
 test("in the review's input Enter sends, Shift with Enter starts a line, and Escape gives the keyboard back to the review", () => {
   assert.equal(inputKey({ key: 'Enter', shift: false }), 'send')
   assert.equal(inputKey({ key: 'Enter', shift: true }), 'type')
@@ -74,3 +56,25 @@ test("in the review's input Enter sends, Shift with Enter starts a line, and Esc
   assert.equal(inputKey({ key: 'ArrowRight', shift: false }), 'type')
 })
 
+test("while the review's agent is open the panel is tucked to its strip, \\ brings it back until the agent closes, and then it is as the reviewer had it", () => {
+  const open: PanelHide = { hidden: false, tucked: false, out: false }
+  /** \: hides the panel when it shows, and brings it back when it does not. */
+  const backslash = (state: PanelHide) => showPanel(state, panelShut(state))
+
+  const agentOpens = tuckPanel(open, true)
+  assert.equal(panelShut(agentOpens), true, 'the agent opens: the panel tucks to its strip')
+  const broughtBack = backslash(agentOpens)
+  assert.equal(panelShut(broughtBack), false, '\\ brings it back while the agent is open')
+  assert.equal(panelShut(backslash(broughtBack)), true, 'and hides it again')
+  const agentCloses = tuckPanel(broughtBack, false)
+  assert.equal(panelShut(agentCloses), false, 'the agent closes: open, as the reviewer had it')
+  assert.equal(panelShut(tuckPanel(agentCloses, true)), true, 'a choice made in one tuck does not hold for the next')
+
+  // A panel the reviewer hid stays hidden once the agent closes, whatever they did while it was open.
+  const hidden = backslash(open)
+  assert.equal(panelShut(hidden), true)
+  const shownDuringTuck = backslash(tuckPanel(hidden, true))
+  assert.equal(panelShut(shownDuringTuck), false)
+  assert.equal(panelShut(tuckPanel(shownDuringTuck, false)), true)
+  assert.equal(tuckPanel(hidden, false), hidden, 'no tuck, nothing changes')
+})

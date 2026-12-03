@@ -48,6 +48,31 @@ export interface PanelChrome {
   ask: AskCommand | null
   /** Hears of a verdict the host did. The verdict is under way until what it does next has started. */
   landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
+  /** The review's agent is open beside the review (spec 086): the panel tucks to its strip until it closes (`tuckPanel`). */
+  tucked?: boolean
+}
+
+/**
+ * Whether the panel is hidden, and why: the reviewer hid it (`hidden`), or the review's agent is open (`tucked`) and the
+ * reviewer has not brought it back meanwhile (`out`).
+ */
+export interface PanelHide {
+  hidden: boolean
+  tucked: boolean
+  out: boolean
+}
+
+/** The panel shows only its strip: while it is tucked, unless the reviewer brought it back; otherwise as they chose. */
+export const panelShut = ({ hidden, tucked, out }: PanelHide): boolean => (tucked ? !out : hidden)
+
+/** \ or a chevron: the reviewer hides the panel or brings it back. While it is tucked, that holds for the tuck alone. */
+export function showPanel(state: PanelHide, show: boolean): PanelHide {
+  return state.tucked ? { ...state, out: show } : { ...state, hidden: !show }
+}
+
+/** The review's agent opens, or closes: the panel tucks, or is again as the reviewer had it, and a choice made during the tuck goes. */
+export function tuckPanel(state: PanelHide, tucked: boolean): PanelHide {
+  return state.tucked === tucked ? state : { ...state, tucked, out: false }
 }
 
 const HEADING = 'font-heading text-[12.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase'
@@ -59,13 +84,14 @@ const HEADING = 'font-heading text-[12.5px] font-semibold tracking-[0.06em] text
  * for the whole review: which project changes, the title with its overall risk, its size and its commits. Then, in the
  * middle, the same on every step: the five scores, what needs a look, the notes written on the review and the evidence;
  * in Free Roam, where no story says it, also what the change does. The middle scrolls only when it does not fit. At its
- * foot, never scrolling and in the same places for every review, the verdict (`Actions`). A note is written, and hobkin
- * asked, in the review's input at the bottom of the canvas (`NoteInput`), and hobkin answers in its own chat: nothing
- * here imitates the chat (the user, 2026-11-12).
+ * foot, never scrolling and in the same places for every review, the verdict: Submit and Discuss (`Actions`). A note is
+ * written, and the review's agent asked, in the review's input at the bottom of the canvas (`NoteInput`), and the agent
+ * answers beside the review, in its own conversation: nothing here imitates the chat (the user, 2026-11-12).
  *
- * It stays open. The reviewer can hide it, with its chevron or S, to give the graph its width: a strip is left that
- * brings it back. Hidden, it comes back while the keyboard is in it. The part of it on screen counts as covered, so
- * nothing is ever framed under it.
+ * It stays open. The reviewer can hide it, with its chevron or \, to give the graph its width: a strip is left that
+ * brings it back. While the review's agent is open beside the review it is tucked to that strip, and \ brings it back
+ * until the agent closes; then it is as the reviewer had it. Hidden, it comes back while the keyboard is in it. The part
+ * of it on screen counts as covered, so nothing is ever framed under it.
  *
  * Purpose of the motion: spatial consistency. It slides on the same spring as the canvas grows on, so hiding it and
  * bringing it straight back turns it round from where it is. Nothing in it is dimmed or blurred on the way.
@@ -82,11 +108,15 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const notes = useSession((session) => session.notes)
   const removed = useSession((session) => session.view.removed)
   const mode = useSession((session) => session.mode)
-  const [hidden, setHidden] = useState(false)
+  const [hiding, setHiding] = useState<PanelHide>(() => ({ hidden: false, tucked: chrome.tucked === true, out: false }))
   const [within, setWithin] = useState(false)
+  // The review's agent opening or closing tucks the panel, or gives it back as the reviewer had it.
+  const tucked = chrome.tucked === true
+  if (hiding.tucked !== tucked) setHiding(tuckPanel(hiding, tucked))
+  const shut = panelShut(hiding)
 
   const width = stepsPanelWidth(canvas.width)
-  const open = !hidden || within
+  const open = !shut || within
   useEffect(() => store.getState().setPanelOpen(open), [open, store])
   // The window's drag strip starts where the part of the panel on screen ends, so its top line takes its own clicks.
   useEffect(() => {
@@ -111,7 +141,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const matters = useMemo(() => whatMatters(review, chrome.assessment, steps, nodes), [chrome.assessment, nodes, review, steps])
   // A pull request's merge and CI, as its code host last said them, show in the evidence before any press.
   const merge = useMemo(() => pullMergeOf(chrome.preparation), [chrome.preparation])
-  // A quick link's words go to hobkin at once, and hobkin's chat comes into view to answer.
+  // A quick link's words go to the review's agent at once, which answers beside the review.
   const ask = useAskHobkin(chrome.ask)
 
   // The notes in the order they were written, the newest last.
@@ -124,19 +154,20 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const under = overlap > width - 150
 
   const hide = () => {
-    setHidden(true)
+    setHiding((before) => showPanel(before, false))
     // The keyboard, which held it open, goes back to the graph.
     panel.current?.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
   }
+  const bringBack = () => setHiding((before) => showPanel(before, true))
   const toggle = useRef(hide)
-  toggle.current = hidden ? () => setHidden(false) : hide
+  toggle.current = shut ? bringBack : hide
 
   // The list keeps its newest note in view.
   useLayoutEffect(() => {
     const element = noteList.current
     if (element) element.scrollTop = element.scrollHeight
   }, [listed.length])
-  // S (`rv-toggle`) hides the panel, or brings it back.
+  // \ (`rv-toggle`) hides the panel, or brings it back.
   useEffect(() => {
     const element = panel.current
     if (!element) return
@@ -231,7 +262,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
                 type="button"
                 data-stop
                 aria-label="Show the panel"
-                onClick={() => setHidden(false)}
+                onClick={bringBack}
                 className="grid size-9 place-items-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-[160ms] ease-[var(--ease-out)] hover:bg-secondary hover:text-foreground active:scale-[0.94] [&_svg]:size-4"
               />
             }
@@ -239,7 +270,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
             <ChevronsRight />
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={6}>
-            Show the panel <Kbd>S</Kbd>
+            Show the panel <Kbd>{'\\'}</Kbd>
           </TooltipContent>
         </Tooltip>
         <span className="font-heading text-[12.5px] font-semibold tracking-[0.08em] text-muted-foreground uppercase [writing-mode:vertical-rl]">Review</span>

@@ -1,19 +1,14 @@
 /**
  * The verdict's foot, at the bottom of the review panel for every review (the user, 2026-11-24: "verdict should be fixed
- * in the bottom with my options"), and in the code view's bottom line. Only the verdicts available to the reviewer take up space. Remove is the review and the code: its first press does not act, it shows what
- * will go and offers two ways out (`removeChoices`). Pure, but for the one-confirm removal store.
+ * in the bottom with my options"), and in the code view's bottom line, and Submit, which it opens (spec 086). Submit
+ * lists only the choices available to the reviewer. Remove is the review and the code: its first press does not act,
+ * it shows what will go and offers two ways out (`removeChoices`). Pure, but for the one-confirm removal store.
  */
 import { createStore } from 'zustand/vanilla'
 import type { PullOwner } from '#shared/review/status.ts'
+import type { Verdict } from '#shared/review/verdict.ts'
+import { opensAgent } from '../keys.ts'
 import { CONFIRM_MS, ownsReview, verdictChoices, type VerdictChoice } from '../verdict.ts'
-
-/** Visible verdicts, their primary action and how Remove works. */
-export interface Foot {
-  slots: VerdictChoice[]
-  primary: 'approve' | 'approve-merge'
-  why: string | null
-  remove: RemoveWays
-}
 
 /**
  * How Remove goes. `both`: the review's own no, which closes the pull request or says no to the change and deletes the
@@ -22,11 +17,84 @@ export interface Foot {
  */
 export type RemoveWays = 'both' | 'review'
 
-export function footOf(id: string, owner?: PullOwner | null): Foot {
+/** One line of Submit: the discussion with the review's agent, one of the host's verdicts, or Remove, which has no key. */
+export type SubmitLine =
+  | { kind: 'discuss'; label: string; keys: string; questions: number }
+  | ({ kind: 'verdict' } & VerdictChoice)
+  | { kind: 'remove'; label: string; keys?: never }
+
+/** What Submit offers a review: its lines in order, why some choices are missing, and how Remove goes. */
+export interface SubmitChoices {
+  lines: SubmitLine[]
+  why: string | null
+  remove: RemoveWays
+}
+
+/**
+ * What Submit lists for a review (spec 086, as pi-coder's `s` asks): "Discuss with the agent" first while questions wait,
+ * then the verdicts the review has in the order of `VERDICT_CHOICES`, and Remove last, with no key, so it is never one
+ * slip away. Someone else's pull request has no merge, and only its review is removed.
+ */
+export function submitOf(id: string, owner: PullOwner | null | undefined, questions: number): SubmitChoices {
   const { choices, why } = verdictChoices(id, owner)
-  const slots = choices.filter(({ verdict }) => verdict !== 'discard' && verdict !== 'discard-branch')
-  const own = ownsReview(id, owner)
-  return { slots, why, primary: own ? 'approve-merge' : 'approve', remove: own ? 'both' : 'review' }
+  const remove: RemoveWays = ownsReview(id, owner) ? 'both' : 'review'
+
+  const lines: SubmitLine[] = []
+  if (questions > 0) lines.push({ kind: 'discuss', label: 'Discuss with the agent', keys: 'D', questions })
+  for (const choice of choices) {
+    // The two discards are Remove's, which offers them once pressed (`removeChoices`).
+    if (choice.verdict === 'discard' || choice.verdict === 'discard-branch') continue
+    lines.push({ kind: 'verdict', ...choice })
+  }
+  lines.push({ kind: 'remove', label: remove === 'both' ? 'Remove' : REMOVE_THE_REVIEW })
+
+  return { lines, why, remove }
+}
+
+/** A key as Submit hears it, and whether it was pressed on one of Submit's buttons, which take Enter and Space themselves. */
+export interface SubmitPress {
+  key: string
+  meta: boolean
+  ctrl: boolean
+  alt: boolean
+  shift: boolean
+  repeat: boolean
+  onButton: boolean
+}
+
+/**
+ * What a key or a click does in Submit: shows a verdict, or gives it when it is the one shown (`press`); shows what
+ * Remove takes (`remove`); opens the review's agent with the questions that wait (`discuss`); closes Submit with nothing
+ * done (`close`); moves the keyboard to the line below or above (`walk`); or nothing, for a key kept from the review.
+ */
+export type SubmitAction = { do: 'press'; verdict: Verdict } | { do: 'remove' } | { do: 'discuss' } | { do: 'close' } | { do: 'walk'; by: 1 | -1 } | { do: 'none' }
+
+/** What choosing a line does, by its key or a click. */
+export function lineAction(line: SubmitLine): SubmitAction {
+  return line.kind === 'verdict' ? { do: 'press', verdict: line.verdict } : { do: line.kind }
+}
+
+/**
+ * What a key does in Submit. Escape closes it and ⌘D opens the review's agent. A line's key chooses that line: the first
+ * press shows what it will do, and the same key again gives it, as Enter gives the verdict shown, waiting for its second
+ * press (`shown`). Up and Down walk the lines. A key held down only repeats: it never gives the second press. Every other
+ * key is Submit's and does nothing, so no letter reaches the review underneath. Null for a key that is not Submit's:
+ * Tab, Enter and Space on a button, which press it, and the window's other ⌘ keys.
+ */
+export function submitKey(press: SubmitPress, lines: readonly SubmitLine[], shown: Verdict | null): SubmitAction | null {
+  const { key, meta, ctrl, alt, shift, repeat, onButton } = press
+  if (key === 'Escape') return { do: 'close' }
+  if (opensAgent(press)) return { do: 'discuss' }
+  if (meta || ctrl || alt || key === 'Tab') return null
+  if ((key === 'Enter' || key === ' ') && onButton) return null
+  if (key === 'ArrowDown' || key === 'ArrowUp') return { do: 'walk', by: key === 'ArrowDown' ? 1 : -1 }
+  if (repeat) return { do: 'none' }
+  if (key === 'Enter') {
+    const waiting = shown == null ? undefined : lines.find((line) => line.kind === 'verdict' && line.verdict === shown)
+    return waiting ? lineAction(waiting) : { do: 'none' }
+  }
+  const chosen = shift ? undefined : lines.find((line) => line.keys?.toLowerCase() === key.toLowerCase())
+  return chosen ? lineAction(chosen) : { do: 'none' }
 }
 
 /** What Remove sends. `delete`: the host's `discard-branch` verdict, shown first and confirmed. `review`: `review.remove`. */

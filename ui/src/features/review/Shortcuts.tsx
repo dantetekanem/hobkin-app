@@ -49,7 +49,7 @@ function groupsOf(flow: GraphFlow): KeyGroup[] {
       title: 'The graph',
       keys: [
         [['/'], 'Find a node by name, path or kind'],
-        [['L'], 'The outline: every unit and file, the folded ones too. Type to filter, ↵ to go there'],
+        [['L'], 'The outline, tucked at the left: every unit and file, the folded ones too. Type to filter, ↵ to go there, esc to tuck it'],
         [['U', '⇧U'], 'The next node that needs you and is not seen, or the one before'],
         [['J', 'K'], 'The next or previous zone, on its first part that needs you'],
         [['Z'], 'Mark what you are on as seen, or take the mark off. On a group, all it holds'],
@@ -75,14 +75,15 @@ function groupsOf(flow: GraphFlow): KeyGroup[] {
       ],
     },
     {
-      title: 'Notes and Hobkin',
+      title: 'Notes and the agent',
       keys: [
         [['N', 'C'], 'A comment on what you are on, in the input at the bottom'],
-        [['D'], 'A question to discuss with the agent about what you are on. It waits with the comments for Talk to agent'],
-        [['H'], 'Ask Hobkin about what you are on, at once. Its chat comes into view to answer'],
-        [['↵'], 'In the input: keep the comment or the question to discuss, or send the question to Hobkin. ⇧↵ starts a new line'],
+        [['D'], 'A question to discuss with the agent about what you are on. It waits until you discuss it'],
+        [['H'], "Ask the review's agent about what you are on, at once. It answers beside the review"],
+        [['⌘', 'D'], "The review's agent beside the review, with the questions that wait, the keyboard in its talk box. Again, or esc there, to come back"],
+        [['↵'], 'In the input: keep the comment or the question to discuss, or send the question to the agent. ⇧↵ starts a new line'],
         [['esc'], 'In the input: back to the review, the words kept. It never stops Hobkin'],
-        [['S'], 'Hide the panel, or bring it back'],
+        [['\\'], 'Hide the panel, or bring it back'],
         [['{', '}'], 'In a stack: the review of the layer under this one, or of the layer over it'],
         [['⇧S'], 'On a change above 300 lines, put the keyboard on Make it a stack, beside Refresh review. Enter starts the agent'],
       ],
@@ -101,11 +102,12 @@ function groupsOf(flow: GraphFlow): KeyGroup[] {
       ],
     },
     {
-      title: 'The verdict',
+      title: 'Submit',
       keys: [
-        [['A'], 'Approve a hobkin change: shows how its pull request opens, and how many nodes that need you are not seen. Press again within ten seconds to open it'],
-        [['M'], 'Approve and merge a hobkin change: shows how it lands. Press again within ten seconds to land it'],
-        [['X'], "Talk to agent. On a hobkin change your comments and questions to discuss go to its agent: shows what goes, and again within ten seconds sends it. On a pull request your questions to discuss go to Hobkin at once"],
+        [['S'], 'Submit: what to do with the review, each choice with its key. A key or a click shows what it does, and the same key, ↵ or a second click within ten seconds does it. esc closes it with nothing done'],
+        [['A', 'M'], 'Submit on Approve, or on Approve and merge, showing what it does and how many parts that need you are not seen'],
+        [['R', 'P'], 'In Submit: Request changes, and on a pull request Publish comments'],
+        [['D'], 'In Submit: discuss the questions that wait with the agent'],
       ],
     },
     {

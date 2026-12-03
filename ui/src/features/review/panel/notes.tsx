@@ -3,9 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Unit } from '#shared/review/assessment.ts'
 import type { Review } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { inputKey } from '../keys.ts'
+import { inputKey, opensAgent } from '../keys.ts'
 import { targetLabel, type Note, type NoteIntent } from '../notes/notes.ts'
 import { reviewMemory, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
 import type { SessionStore } from '../state/session.ts'
@@ -95,32 +94,32 @@ export function NoteRow({ note, review }: { note: Note; review: Review }) {
   )
 }
 
-const SAYS: Partial<Record<PendingAsk['state'], string>> = { sending: 'Sending to hobkin…', queued: 'Hobkin reads it after what it is doing now.' }
+const SAYS: Partial<Record<PendingAsk['state'], string>> = { sending: 'Sending to the agent…' }
 
-/** What a note in the input is: a comment (C), a question to discuss with the agent (D), or a question for hobkin now (H). */
+/** What a note in the input is: a comment (C), a question to discuss with the agent (D), or a question for the review's agent now (H). */
 type NoteMode = 'comment' | 'discuss' | 'ask'
 const MODES: { mode: NoteMode; label: string }[] = [
   { mode: 'comment', label: 'Comment' },
   { mode: 'discuss', label: 'Discuss' },
-  { mode: 'ask', label: 'Ask hobkin' },
+  { mode: 'ask', label: 'Ask agent' },
 ]
 const intentOf = (mode: NoteMode): NoteIntent => (mode === 'comment' ? 'comment' : 'question')
 /** How the field names itself to a screen reader, before what the note is on. */
-const FIELD_WORDS: Record<NoteMode, string> = { comment: 'A comment on', discuss: 'A question to discuss with the agent about', ask: 'Ask hobkin about' }
+const FIELD_WORDS: Record<NoteMode, string> = { comment: 'A comment on', discuss: 'A question to discuss with the agent about', ask: 'Ask the agent about' }
 /** The tallest the review's input grows with its words, as the chat's does, in pixels. */
 const INPUT_HEIGHT = 200
 
 /**
  * The review's input, at the bottom of the canvas under the step pager, there for as long as the review is open: where
- * a comment is written on what the reviewer is on, a question to discuss with the agent, or a question for hobkin. N or
- * C starts a comment, D a question to discuss, H a question for hobkin, a note's pencil in the panel opens it here to
- * change, and a click starts what was chosen last.
+ * a comment is written on what the reviewer is on, a question to discuss with the agent, or a question for the review's
+ * agent now. N or C starts a comment, D a question to discuss, H a question for the agent, a note's pencil in the panel
+ * opens it here to change, and a click starts what was chosen last.
  *
- * Enter keeps a comment or a question to discuss, for "Talk to agent", and the keyboard goes back to the review. Enter
- * sends a question for hobkin to hobkin: hobkin's own chat comes into view beside the review to answer it, the keyboard
- * stays here for the next one, and it never goes to the chat's input. Shift with Enter starts a new line. Escape gives the keyboard back to the review with
- * the words kept as a draft, and goes no further, so it never reaches the chat, where it would stop hobkin. A click
- * here leaves the chat where it is, so an answer being read stays in view.
+ * Enter keeps a comment or a question to discuss, for Submit, and the keyboard goes back to the review. Enter sends a
+ * question for the agent to the review's own agent (spec 086): it opens on the left of the window and answers there,
+ * while the keyboard stays here for the next one. Shift with Enter starts a new line. Escape gives the keyboard back to
+ * the review with the words kept as a draft, and goes no further, so it never reaches the chat, where it would stop
+ * hobkin. ⌘D goes on to the review, which moves the keyboard to the agent and back.
  */
 export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: readonly Unit[] | undefined }) {
   const store = useSessionStore()
@@ -134,7 +133,6 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
     return id ? session.nodeOf.get(id) : undefined
   })
   const newest = useSession((session) => session.asks.at(-1))
-  const busy = useHost((state) => state.snapshot.busy === true)
   const draft = useReviewMemory((memory) => memory.of(review).draft)
   const send = useAskHobkin(ask)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -150,7 +148,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
   const target = editor ? targetLabel(review, editor.target) : null
   const text = draft?.text ?? ''
   const asking = mode === 'ask'
-  const said = newest?.state === 'failed' ? `Not sent. ${newest.error ?? ''}` : newest && (newest.state !== 'queued' || busy) ? SAYS[newest.state] : undefined
+  const said = newest?.state === 'failed' ? `Not sent. ${newest.error ?? ''}` : newest ? SAYS[newest.state] : undefined
 
   const set = (change: { text?: string; intent?: NoteIntent }, asks = asking) => {
     // Words typed with no note open, as after a question went, are about what the reviewer is on now.
@@ -253,6 +251,8 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
             }}
             onChange={(event) => set({ text: event.target.value })}
             onKeyDown={(event) => {
+              // ⌘D goes on to the review, which puts the keyboard in its agent's talk box, so it works while a question is written.
+              if (opensAgent({ key: event.key, shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey })) return
               // The words belong to the field: no key typed here walks the story, and none goes on to the chat.
               event.stopPropagation()
               const does = inputKey({ key: event.key, shift: event.shiftKey, composing: event.nativeEvent.isComposing })
@@ -269,8 +269,8 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
           />
           <button
             type="button"
-            aria-label={asking && send ? 'Send to hobkin' : 'Keep this note'}
-            title={asking && send ? 'Send to hobkin (Enter)' : 'Keep this note (Enter)'}
+            aria-label={asking && send ? 'Send to the agent' : 'Keep this note'}
+            title={asking && send ? 'Send to the agent (Enter)' : 'Keep this note (Enter)'}
             disabled={!text.trim()}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void submit()}
@@ -297,13 +297,19 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
         ) : (
           <>
             <span className="flex shrink-0 items-center gap-1">
-              <Kbd>C</Kbd> a comment
+              <Kbd>C</Kbd> comment
             </span>
             <span className="flex shrink-0 items-center gap-1">
-              <Kbd>D</Kbd> discuss with the agent
+              <Kbd>D</Kbd> discuss
             </span>
             <span className="flex shrink-0 items-center gap-1">
-              <Kbd>H</Kbd> ask hobkin
+              <Kbd>S</Kbd> submit
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <Kbd>⌘D</Kbd> agent
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <Kbd>⌘/</Kbd> keys
             </span>
           </>
         )}

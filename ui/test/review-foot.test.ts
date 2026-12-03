@@ -1,28 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createReviewRemoval, footOf, removeChoices } from '../src/features/review/panel/foot.ts'
+import { createReviewRemoval, removeChoices, submitOf } from '../src/features/review/panel/foot.ts'
 
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
 
-test('the review shows only available verdicts, with approval primary when merging is not yours', () => {
-  const places = (id: string, mine?: boolean) => {
-    const foot = footOf(id, mine === undefined ? undefined : { author: 'dev', mine })
-    return [foot.primary, foot.slots.map(({ verdict }) => verdict)]
-  }
-  const reviewer = ['approve', ['approve', 'comment', 'request-changes']]
-  assert.deepEqual(places(PULL, false), reviewer)
-  assert.deepEqual(places(PULL), reviewer)
-  assert.deepEqual(places(PULL, true), ['approve-merge', ['approve', 'approve-merge', 'comment', 'request-changes']])
-  assert.deepEqual(places(CHANGE), ['approve-merge', ['approve', 'approve-merge', 'request-changes']])
-  assert.deepEqual(places(CHANGE, false), ['approve', ['approve', 'request-changes']])
-})
-
 test('Remove deletes the branch too for hobkin\'s own change and the user\'s own pull request, and only the review for another author\'s', () => {
-  assert.equal(footOf(CHANGE).remove, 'both')
-  assert.equal(footOf(PULL, { author: 'me', mine: true }).remove, 'both')
-  assert.equal(footOf(PULL, { author: 'dev', mine: false }).remove, 'review')
-  assert.equal(footOf(PULL).remove, 'review', 'a review from before the owner was recorded reads as someone else\'s')
+  assert.equal(submitOf(CHANGE, undefined, 0).remove, 'both')
+  assert.equal(submitOf(PULL, { author: 'me', mine: true }, 0).remove, 'both')
+  assert.equal(submitOf(PULL, { author: 'dev', mine: false }, 0).remove, 'review')
+  assert.equal(submitOf(PULL, undefined, 0).remove, 'review', 'a review from before the owner was recorded reads as someone else\'s')
 
   assert.deepEqual(removeChoices('both').map(({ label, sends }) => [label, sends]), [
     ['Remove it and delete the branch', { command: 'review.verdict', verdict: 'discard-branch' }],

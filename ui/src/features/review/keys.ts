@@ -27,15 +27,12 @@ export interface KeyPress {
 export interface KeyEffects {
   /** Keys of the code panel, handled by it when it is open. True when it used the key. */
   panelKey(key: string, shift: boolean): boolean
-  /** Goes to the steps panel, or back from it to the graph. */
+  /** \: hides the steps panel, or brings it back. */
   toggleSteps(): void
-  /** Shows what a verdict would do, ready for the reviewer's yes. */
+  /** A and M: open Submit on that choice, which shows what it will do, ready for the reviewer's yes. */
   verdict(kind: Verdict): void
-  /**
-   * X: Talk to agent, the host's verdict that takes the notes to a finished change's agent, or on a pull request the
-   * questions to discuss handed to hobkin. Missing where nothing shows it, and X then asks for the verdict itself.
-   */
-  talk?(): void
+  /** S: opens Submit, which asks what to do with the review (`panel/Submit.tsx`). Missing where nothing shows it. */
+  submit?(): void
   /**
    * T, and Shift+T when `shift`: opens the proof beside the review on the change's first model that needs a look, or
    * closes it; Shift+T opens the full page (053-work-control-room, `proof/beside.ts`).
@@ -85,6 +82,10 @@ export function inProofPanel(target: unknown): boolean {
  */
 export const listsKeys = (press: Pick<HeardKey, 'key' | 'meta' | 'ctrl'>): boolean => press.meta && !press.ctrl && (press.key === '/' || press.key === '?')
 
+/** ⌘D opens the review's agent beside the review, and gives the keyboard back from it (spec 086): from Submit and the review's input too. */
+export const opensAgent = (press: Pick<HeardKey, 'key' | 'shift' | 'meta' | 'ctrl' | 'alt'>): boolean =>
+  press.meta && !press.ctrl && !press.alt && !press.shift && press.key.toLowerCase() === 'd'
+
 /**
  * Who gets a key (053-work-control-room, "Proofs"). With the keyboard in the proof beside the review, every key is the
  * proof's: J and K, F, 1 2 3, /, R, the arrows, Enter, and every letter the review would take, so none approves or
@@ -117,9 +118,12 @@ function nextWire(session: Session): string | null {
 /** The keys of the panel, the review's input and the verdict. Null for any other. */
 function panelKeys(session: Session, key: string, effects: KeyEffects): boolean | null {
   switch (key) {
-    // S for the steps panel: 1 now goes to step 1.
+    // S submits the review, as pi-coder's `s` does: Submit asks what to do with it (spec 086).
     case 's':
     case 'S':
+      return effects.submit?.(), true
+    // \ hides the steps panel, or brings it back, as S did.
+    case '\\':
       return effects.toggleSteps(), true
     // A comment in the review's input, kept for the verdict. N is the key 009 promises, and C is the one pi-coder uses.
     case 'n':
@@ -135,22 +139,20 @@ function panelKeys(session: Session, key: string, effects: KeyEffects): boolean 
     case 'h':
     case 'H':
       return session.startNote('question', { ask: true }), true
-    // The verdicts, each shown first and done only on a second press: A approves, M approves and merges, X talks to the agent.
+    // A and M open Submit on Approve and on Approve and merge, which show what they will do and are given on a second
+    // press. X, which talked to the agent, is no key of the review now (the user, 2026-12-03: "X to discuss with agents is terrible").
     case 'a':
     case 'A':
       return effects.verdict('approve'), true
     case 'm':
     case 'M':
       return effects.verdict('approve-merge'), true
-    case 'x':
-    case 'X':
-      return effects.talk ? effects.talk() : effects.verdict('request-changes'), true
-    // L for the outline at the left: every unit and file, the folded ones too (spec 053).
+    // L brings out the outline tucked at the left: every unit and file, the folded ones too (spec 053, 086).
     case 'l':
     case 'L':
       return session.toggleOutline(), true
-    // Z marks what the reviewer is on as seen, and again takes the mark off (spec 053). S, which the spec names, is the
-    // steps panel's; Z is the free key beside it.
+    // Z marks what the reviewer is on as seen, and again takes the mark off (spec 053). S, which the spec names, is
+    // Submit's; Z is the free key beside it.
     case 'z':
     case 'Z':
       return session.toggleSeen(), true
@@ -226,7 +228,7 @@ export function pressKey(session: Session, press: KeyPress, effects: KeyEffects)
   }
   // { and } go to the layer under and over, in a review that is a layer of a stack. [ and ] are the code panel's, which has them open.
   if ((key === '{' || key === '}') && effects.moveLayer) return effects.moveLayer(key === '{' ? -1 : 1), true
-  // Shift+S puts the keyboard on "Make it a stack", and Enter presses it, so no single key starts an agent. S alone hides the panel.
+  // Shift+S puts the keyboard on "Make it a stack", and Enter presses it, so no single key starts an agent. S alone opens Submit.
   if (shift && key === 'S' && effects.focusStack) return effects.focusStack(), true
   if (shift) return false
 
