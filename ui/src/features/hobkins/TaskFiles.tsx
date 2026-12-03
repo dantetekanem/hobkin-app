@@ -1,6 +1,7 @@
 import { Files } from 'lucide-react'
 import { useState } from 'react'
-import { ACTIVITY_FRAME, FoldRow, LineCounts } from '@/features/agent-activity/StepView.tsx'
+import { MessageText } from '@/features/chat/markdown.ts'
+import { ACTIVITY_FRAME, FoldRow, LineCounts, TRANSCRIPT_PROSE } from '@/features/agent-activity/StepView.tsx'
 import { familyOf, pathOf, stepsOf } from '../agent-activity/steps.ts'
 import { placesOf } from '../agent-activity/change-parts.ts'
 import type { TurnActivity } from './conversation.ts'
@@ -89,7 +90,17 @@ export function taskFilesForTurn(turn: FileTurn, finished: Readonly<Record<strin
   return summary
 }
 
-export function TaskFiles({ summary, current, request }: { summary: Summary; current: boolean; request: (action: Action) => Promise<void> }) {
+/** An activity reply can outlive its turn. Only the finished answer owns a shipping action. */
+export function renderTaskFilesReply(text: string) {
+  const summary = taskFilesOf(text)
+  if (!summary) return null
+  return <>
+    <div className={TRANSCRIPT_PROSE}><MessageText text={summary.text} role="assistant" /></div>
+    <TaskFiles summary={summary} />
+  </>
+}
+
+export function TaskFiles({ summary, current, request }: { summary: Summary; current?: boolean; request?: (action: Action) => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState('')
@@ -99,6 +110,7 @@ export function TaskFiles({ summary, current, request }: { summary: Summary; cur
   const totals = measured.reduce((sum, lines) => ({ added: sum.added + lines.added, removed: sum.removed + lines.removed }), { added: 0, removed: 0 })
 
   async function send(action: Action) {
+    if (!request) return
     setSent(true)
     setError('')
     try {
@@ -129,7 +141,7 @@ export function TaskFiles({ summary, current, request }: { summary: Summary; cur
           </ul>
         </div>
       </div>
-      {current && action !== 'local' ? (
+      {current && request && action !== 'local' ? (
         <button type="button" disabled={sent} onClick={() => void send(action)} className="mt-2 rounded-md border border-border px-2 py-1 hover:bg-secondary disabled:opacity-50">
           {labels[action]}
         </button>

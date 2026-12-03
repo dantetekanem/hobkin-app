@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { readViews } from './view-draws.ts'
 
 readViews({})
-const { taskFilesOf, taskFilesForTurn, TaskFiles } = await import('../src/features/hobkins/TaskFiles.tsx')
+const { StepItem } = await import('../src/features/agent-activity/StepView.tsx')
+const { taskFilesOf, taskFilesForTurn, TaskFiles, renderTaskFilesReply } = await import('../src/features/hobkins/TaskFiles.tsx')
 const files = Array.from({ length: 11 }, (_, n) => `src/file-${n}.ts`)
 const reply = (action: string) => 'Updated the importer.\n\n```hobkin-files\n' + JSON.stringify({ project: 'shop', branch: 'import', action, files: [...files, files[0]] }) + '\n```'
 
@@ -20,6 +21,16 @@ test('a completed task shows its eleven distinct files and only its project acti
     assert.equal((html.match(/Open a Pull Request|Commit and push/g) ?? []).length, button ? 1 : 0)
     if (button) assert.ok(html.includes(button))
     assert.doesNotMatch(show(false), /Open a Pull Request|Commit and push/)
+  }
+})
+
+test('a durable activity reply shows the file summary before or after the turn ends, without a shipping action', () => {
+  const step = { kind: 'says', key: 'reply', entries: [], text: reply('push') } as const
+  for (const ended of [false, true]) {
+    const html = renderToStaticMarkup(createElement(StepItem, { step, ended, timeOf: () => undefined, renderSays: renderTaskFilesReply }))
+    assert.match(html, /Updated the importer/)
+    assert.match(html, /11 files changed/)
+    assert.doesNotMatch(html, /Commit and push|hobkin-files|<pre/)
   }
 })
 

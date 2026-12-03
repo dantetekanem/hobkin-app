@@ -72,8 +72,9 @@ const StepEntries = createContext<readonly ActivityEntry[]>([])
  * and a new step blank at a guessed height, so the page flickered while steps came in.
  */
 export const StepItem = memo(
-  function StepItem({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: boolean }) {
+  function StepItem({ step, timeOf, ended, renderSays }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode }) {
     const arrival = useArrival()
+    const reply = step.kind === 'says' ? renderSays?.(step.text) : null
     return (
       <li
         data-step={step.kind}
@@ -87,13 +88,13 @@ export const StepItem = memo(
         {/* On a page that shows times, the step's first row has its time beside it. A group of commands times each of its rows. */}
         <Stamped at={step.kind === 'shell' ? undefined : atOf(step)} line={step.kind === 'says' ? 'text' : 'row'}>
           <StepEntries.Provider value={step.entries}>
-            <StepBody step={step} timeOf={timeOf} ended={ended} />
+            {reply ?? <StepBody step={step} timeOf={timeOf} ended={ended} />}
           </StepEntries.Provider>
         </Stamped>
       </li>
     )
   },
-  (before, after) => before.timeOf === after.timeOf && before.ended === after.ended && sameStep(before.step, after.step),
+  (before, after) => before.timeOf === after.timeOf && before.ended === after.ended && before.renderSays === after.renderSays && sameStep(before.step, after.step),
 )
 
 /**

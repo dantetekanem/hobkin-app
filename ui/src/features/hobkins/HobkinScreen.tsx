@@ -71,7 +71,7 @@ import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/c
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
-import { TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
+import { renderTaskFilesReply, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
 import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
@@ -533,7 +533,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
               ) : row.kind === 'step' ? (
                 // The same element whether its turn is in flight or over, so a step keeps its place as its turn ends.
                 <StepJob.Provider key={row.key} value={jobOf(row.run)}>
-                  <StepItem step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
+                  <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
                 </StepJob.Provider>
               ) : row.kind === 'answer' ? (
                 <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} />
@@ -645,7 +645,7 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
       ) : row.kind === 'step' ? (
         // A step reads a whole output from its own turn's run, and its times as that run's.
         <StepJob.Provider value={row.run === run ? job : live ? row.run : null}>
-          <StepItem step={row.step} timeOf={row.run === run && timeOf ? timeOf : timeOfTurn(row.run)} ended={row.ended} />
+          <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={row.run === run && timeOf ? timeOf : timeOfTurn(row.run)} ended={row.ended} />
         </StepJob.Provider>
       ) : row.kind === 'answer' ? (
         <Answer id={id} turn={row.turn} finished={finished} at={row.at} />
