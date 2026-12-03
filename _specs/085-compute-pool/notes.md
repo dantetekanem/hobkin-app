@@ -1,6 +1,12 @@
 # Compute pool: working notes
 
-Decisions made while building S1–S4 (2026-12-02). The spec records intent; this file records how it was built.
+The spec defines the target: one machine can run multiple agents **and** a project independently of a chat. This file records what was built and measured, beginning with S1–S4 on 2026-12-02.
+
+### Scope correction, 2026-12-03
+
+VM 102’s one-slot setting was a conservative bring-up limit, not a benchmark. The Mac currently reports configured slots minus active reservations (`pool/machines.mjs`, `machineView`); the worker enforces its own limit on acceptance. Neither figure measures spare CPU or RAM. The revised A2 tests two agents on **one** worker; the former ten-machine test is A16. No limit was changed for this rescope.
+
+A13’s offline test runner is not A14’s project runtime. It terminates a command and discards its copy. A14 needs a separately owned project process with readiness, private preview, logs and confirmed stop. A15 requires seeing it serve the project while two real agent jobs overlap. None of A2, A14 or A15 is proven on the VM. The next proof should use an approved sample project and the existing machine, not additional VMs.
 
 ## Shape
 
@@ -83,7 +89,7 @@ For another explicitly authorized machine, the general setup is:
 2. On the Mac: make sure `ssh hobkin@proxmox-1 true` works with a key and the VM's host key is in `known_hosts` (the link refuses unknown host keys). Then `hobkin pool pair proxmox-1 --ssh hobkin@proxmox-1 --code <code>`, adding for example `--remote-command '/home/hobkin/.bun/bin/bun /home/hobkin/hobkin-app/packages/hobkin/src/cli/main.mjs worker op'` when `hobkin` is not on that PATH, and `hobkin pool allow proxmox-1 <checkout path>`.
 3. A1: `hobkin session --tier mid --machine proxmox-1 --revision HEAD --cwd <checkout> --title "Where am I"` with the brief "Report this machine's hostname and the project's git revision." Compare the report with `hostname` and `git rev-parse HEAD` on the VM and on the Mac. Observe the host's automatic dispatch first. A manual `hobkin pool tick` does not prove automatic dispatch.
 4. A4 and A5 over SSH, on the same VM: a brief that edits a tracked file (its patch comes back, and the Mac checkout stays as it was), and a naturally running task whose dedicated test SSH connection drops after acceptance. Keep the VM network, other jobs and interactive logins working; verify the original job ID and one execution on reconnect.
-5. A2 needs ten such machines with one slot each, and the release-signal run from the Proof section.
+5. For A2 use one suitably sized worker with an effective limit of at least two. The older ten-machine procedure belongs to A16 only, and only when those machines are explicitly available.
 
 ### Enabling a paired worker for window launches
 
@@ -107,7 +113,7 @@ Tests in `packages/hobkin/test/pool-*.test.mjs` run real worker processes on thi
 
 For A9–A11 the protected-role tests use separate worker processes, the installed Pi SDK and synthetic model replies. The Mac window command handler and real coordinator returned two messages to the same conversation, reopening the coordinator between them. A scripted local parent received one owned child’s result, and its second turn could not reuse the grant. For Ludicrous mode, the conductor accepted one authenticated, scoped proposal on the run branch; an unknown stop did not count as settled. The integrated check passed 62 host/window tests, 143 runtime tests and the TypeScript check. These are local process and mounted UI checks, not native-window or Linux SSH observations.
 
-On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a row: acceptance A1–A6 (7), the coordinator against in-memory workers (10), the worker (14), placement (8) and source (5). An export of that commit passed them again with cli-session, cli-session-log, cli-main and cli-application (182 of 182).
+On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a row: acceptance under the original A1–A6 definitions (7; the old A2 corresponds to today’s A16), the coordinator against in-memory workers (10), the worker (14), placement (8) and source (5). An export of that commit passed them again with cli-session, cli-session-log, cli-main and cli-application (182 of 182).
 
 ## Open
 
