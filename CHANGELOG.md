@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.2 — 2026-12-03
+
+- Agents load only hobkin's built-in skills and the ones you link, one folder each, in `~/.hobkin/skills/`, instead of Pi's whole catalog. A durable hobkin went from 79 skills to 5.
+- A review advises and never blocks your verdict. Approve and Approve and merge work when hobkin could not run the tests, and a merge whose rules hobkin could not read goes to GitHub, which applies its own. Run again re-runs a review that gave no deployment verdict on the first press.
+- Before you press anything, a pull request's review shows whether it conflicts with its base or is behind it, and whether its CI is running, passed or failed.
+- The "No deployment verdict" badge stays short, with its reason underneath, inside the review sidebar.
+- Change Review reports missing evidence as missing: nothing is rated high for what it could not see, CI that passed on the exact commit counts as tests that ran but never as safe, and the card and the map agree.
+- Each turn sends less. Rare guides moved behind `hobkin guide`, AGENTS.md is sent once, and editing it no longer resets the main chat's prompt cache. Under a launcher, `launcherExcludeTools` leaves out tools per agent kind.
+- Agent pages and the chat column stay on the newest message while you are at the end.
+- Compute pool, first version: pair machines you own and send a hobkin session to one with `hobkin session --machine`. Command+N, the Agents dock and Settings → External compute show them.
+- Routine learning suggestions can be declined for good, an agent's page shows the model its Claude run reports, and hobkin offers to turn on a skill it cannot load.
+- Nerd stats show recent usage by model and harness, and an agent's reply shows the files it changed as a card.
+
 ## 0.4.1 — 2026-12-01
 
 - Sidebar agents and top-level sessions now use the built-in Presidential Brief for replies, reports and pull-request descriptions. Reports and pull requests keep their existing formats. Nested helpers do not receive the brief automatically.
