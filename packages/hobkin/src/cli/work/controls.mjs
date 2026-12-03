@@ -656,6 +656,9 @@ function recordExplicitHead(root, project, item, head, now, verified = false) {
   if (queuedReviewOnly(current)) updateItem(root, project.slug, item.id, { reviewAsked: false, state: current.pr ? 'pr' : 'branch' }, now);
 }
 
+/** A hold of `explicitPullHolds` that is only hobkin failing to read its host, with what it could not read. */
+const UNREAD = /^(.+) could not be read$/;
+
 /** An explicit order lands the named change without a native review gate, but never bypasses its host's protection. */
 export async function mergeExplicit(root, reference, id, { head = null, requirePr = false, expectedPr = null, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
   const project = findProject(root, reference);
@@ -697,9 +700,13 @@ export async function mergeExplicit(root, reference, id, { head = null, requireP
     verifyIdentity(view);
   }
   const why = await explicitPullHolds({ gh, repo, view, address, head });
-  if (why) throw Error(`"${item.title}" did not merge: ${why}.`);
+  // What hobkin could not read of its host does not hold the user's order: the host's own clean state, read next, decides
+  // it, and the host enforces its rules at the merge itself.
+  const unread = why ? UNREAD.exec(why)?.[1] : null;
+  if (why && !unread) throw Error(`"${item.title}" did not merge: ${why}.`);
   if (view.mergeable !== 'MERGEABLE' || view.isDraft !== false || view.mergeStateStatus !== 'CLEAN') throw Error(`"${item.title}" did not merge: its host has not confirmed it is ready and clean to merge (${view.mergeStateStatus}).`);
-  return mergePullRequest(root, reference, id, { head, url: address, verifyHead: true, gh, now });
+  const merged = await mergePullRequest(root, reference, id, { head, url: address, verifyHead: true, gh, now });
+  return unread ? { ...merged, message: `${merged.message} hobkin could not read ${unread}, so its host's own state decided the merge.` } : merged;
 }
 
 /** Opens an item's PR in the browser, to read or comment on it there. */

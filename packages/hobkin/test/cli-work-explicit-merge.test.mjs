@@ -33,8 +33,9 @@ test('explicit CLI merge lands an ungraded PR on its host at the named commit', 
   assert.equal(state(), 'merged');
 });
 
-test('no checks reported needs matching branch, plan and queue evidence before the confirmed PR merges', async t => {
-  const { host, head, merge } = fixture(t);
+// What hobkin could not read of its host is hobkin's problem, not the user's: an explicit order goes on the host's own
+// clean state, which the host enforces at the merge, and the reply says what hobkin could not read.
+const unreadRules = host => {
   host.view.statusCheckRollup = [];
   host.checksError = Object.assign(Error('gh'), { code: 1, stdout: '', stderr: `no checks reported on the '${host.view.headRefName}' branch` });
   const summary = { name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } };
@@ -46,24 +47,40 @@ test('no checks reported needs matching branch, plan and queue evidence before t
     }
     return host.gh(args);
   };
-  for (const [branch, rules] of [[summary, { ...denied, message: 'Resource not accessible' }], [{ ...summary, protected: true }, denied], [{ ...summary, name: 'old' }, denied], [{ ...summary, protection: {} }, denied]]) {
-    await assert.rejects(merge(head, probe(branch, rules)), /could not be read/);
+  return [[summary, { ...denied, message: 'Resource not accessible' }], [{ ...summary, protected: true }, denied], [{ ...summary, name: 'old' }, denied], [{ ...summary, protection: {} }, denied]]
+    .map(([branch, rules]) => probe(branch, rules));
+};
+
+test('an explicit merge hobkin cannot read the branch rules of goes on its host\'s clean state, and says so', async t => {
+  for (const index of [0, 1, 2, 3]) {
+    const { host, head, merge, state } = fixture(t);
+    const done = await merge(head, unreadRules(host)[index]);
+    assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
+    assert.equal(state(), 'merged');
+    assert.match(done.message, /hobkin could not read its required checks or branch protection, so its host's own state decided the merge\./);
   }
-  host.graphqlError = true;
-  await assert.rejects(merge(head, probe(summary, denied)), /could not be read/);
-  host.graphqlError = false;
-  assert.deepEqual(host.merges(), []);
-  await merge(head, probe(summary, denied));
-  assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
 });
 
-test('unrecognized branch rules and unreadable check app pins hold even a green PR', async t => {
-  const { host, head, merge } = fixture(t);
+test('unrecognized branch rules and unreadable check app pins leave a green PR to its host\'s clean state', async t => {
   for (const rule of [{ type: 'new_required_gate' }, { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'test', integration_id: 'unreadable' }] } }]) {
+    const { host, head, merge, state } = fixture(t);
     const gh = args => args.at(-1).endsWith('/rules/branches/main') ? Promise.resolve(JSON.stringify([[rule]])) : host.gh(args);
-    await assert.rejects(merge(head, gh), /could not be read/);
-    assert.deepEqual(host.merges(), []);
+    const done = await merge(head, gh);
+    assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
+    assert.equal(state(), 'merged');
+    assert.match(done.message, /hobkin could not read/);
   }
+});
+
+test('what hobkin could not read never lets through a PR its host does not call clean', async t => {
+  const { host, head, merge, state } = fixture(t);
+  host.view.mergeStateStatus = 'BLOCKED';
+  await assert.rejects(merge(head, unreadRules(host)[0]), /has not confirmed it is ready and clean to merge \(BLOCKED\)/);
+  host.view.mergeStateStatus = 'CLEAN';
+  host.view.mergeable = 'CONFLICTING';
+  await assert.rejects(merge(head, unreadRules(host)[0]), /conflicts with its base branch/);
+  assert.deepEqual(host.merges(), []);
+  assert.equal(state(), 'pr');
 });
 
 test('explicit CLI merge refuses a moved head or unfinished checks', async t => {
