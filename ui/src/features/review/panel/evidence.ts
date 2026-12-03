@@ -8,7 +8,7 @@ import type { AssessmentStatus, ChangeAssessment } from '#shared/review/assessme
 import type { ReviewNode } from '#shared/review/types.ts'
 import type { Tone } from '../../proofs/run/run-view.ts'
 import type { ModelRow } from '../story/node-models.ts'
-import { headerBadge, type UnitMatter } from './sidebar.ts'
+import { headerBadge, NO_VERDICT, type HeaderBadge, type UnitMatter } from './sidebar.ts'
 
 export interface EvidenceFacts {
   /** Every node of the review, the folded ones too. */
@@ -138,4 +138,15 @@ export function evidenceLines(facts: EvidenceFacts): EvidenceLine[] {
 export function unseenWords(unseen: number): string | null {
   if (unseen <= 0) return null
   return unseen === 1 ? '1 node that needs you is not seen yet. U goes to it.' : `${unseen} nodes that need you are not seen yet. U goes to the next.`
+}
+
+/**
+ * What the first press of a yes says while hobkin's own review gives it nothing to go on: it stopped, or finished with
+ * no deployment verdict, as when its tests could not run. It advises and never holds the yes back. Null when the review
+ * answered, is under way, or was never asked for.
+ */
+export function unansweredWords(badge: HeaderBadge): string | null {
+  if (badge.kind === 'failed') return "hobkin's review stopped before its answer, so this goes ahead on your word alone."
+  if (badge.kind === 'none' && badge.label === NO_VERDICT) return "hobkin's review gave no deployment verdict, so this goes ahead on your word alone."
+  return null
 }

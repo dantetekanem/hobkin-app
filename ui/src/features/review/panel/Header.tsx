@@ -1,5 +1,5 @@
-import { Check, ChevronDown, ChevronsLeft, FolderGit2, GitCommitHorizontal, GitPullRequest, Hand, Inbox, RefreshCw, TriangleAlert, Wrench, X } from 'lucide-react'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { ChevronDown, ChevronsLeft, FolderGit2, GitPullRequest, RefreshCw, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import type { ChangeAssessment } from '#shared/review/assessment.ts'
 import { pullOfReview, pullUrl, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
@@ -12,12 +12,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { openTarget } from '@/features/home/navigate.ts'
 import { assessmentOf } from '@/features/work/review-follow.ts'
 import { cn } from '@/lib/utils.ts'
+import { underWay } from '../preparing-model.ts'
 import { usePullPeople } from '../use-people.ts'
 import { ByLineNames } from './ByLine.tsx'
 import { carriedLine, outdatedNotice } from './outdated.ts'
+import { Risk } from './Risk.tsx'
 import { StackStrip } from './StackStrip.tsx'
 import { StoryPlace } from './StoryPlace.tsx'
-import { headerBadge, type HeaderBadge, type HeaderFix } from './sidebar.ts'
+import { headerBadge } from './sidebar.ts'
 
 /**
  * The frame's menu floats over the top middle of the canvas: about this wide, reaching this far down. Where it lies over
@@ -90,12 +92,19 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
       <StackStrip reviewId={review.id} head={review.change.head} live={live} />
       <h2 className="mt-1 font-heading text-[17px] leading-[1.28] font-semibold tracking-[-0.02em] text-pretty [overflow-wrap:anywhere]">{title}</h2>
       {pullRequest && live ? <ByLine id={review.id} /> : null}
-      {/* A change that lands is never reviewed again, so its review offers no "Try again". */}
+      {/* A change that lands is never reviewed again, so its review offers no "Try again", nor does one with a run under way. */}
       {historical ? (
         <p className="mt-2 text-sm text-muted-foreground">
           {comparison === 'integrated' || comparison === 'empty' ? 'No pending changes.' : 'This range is not verified for the current change.'} Historical comparison:
         </p>
-      ) : <Risk badge={headerBadge(assessment, preparation ? assessmentOf(preparation) : undefined)} live={live && !preparation?.landing} merged={preparation?.landing?.state === 'merged'} rebuild={rebuild} />}
+      ) : (
+        <Risk
+          badge={headerBadge(assessment, preparation ? assessmentOf(preparation) : undefined)}
+          merged={preparation?.landing?.state === 'merged'}
+          rerun={live && !preparation?.landing && !underWay(preparation) ? rebuild : null}
+          onOpenAction={openAction}
+        />
+      )}
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px] text-muted-foreground">
         <span>
           {files} {files === 1 ? 'file' : 'files'}
@@ -162,126 +171,8 @@ function ByLine({ id }: { id: string }) {
   )
 }
 
-/**
- * The review's one answer for the whole change, as a badge under the title, which is always there. Rated: Risky to
- * deploy or Safe to deploy, Critical beside it when something is, what hobkin does about a risky answer on its own
- * change, and why in a sentence under it. Under way: how
- * far along it is, the badge filling as it goes, and what it is doing. Failed: why, in plain words, and a way to try
- * again. None: "Not reviewed". A change that merged says "Merged" beside it, whatever it says.
- */
-function Risk({ badge, live, merged, rebuild }: { badge: HeaderBadge; live: boolean; merged: boolean; rebuild: () => void }) {
-  const landed = merged ? <MergedChip /> : null
-  if (badge.kind === 'rated') {
-    return (
-      <div className="mt-2 flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rv-risk" data-level={badge.deploy === 'risky' ? 'high' : 'safe'} title="The review's answer for the whole change">
-            {badge.label}
-          </span>
-          {badge.critical ? <span className="rv-risk rv-risk-critical">Critical</span> : null}
-          {landed}
-          {badge.fix?.opens ? <ActionItemButton action={badge.fix.opens.action} /> : null}
-        </div>
-        {badge.fix ? <FixLine fix={badge.fix} /> : null}
-        {/* Why, for the whole change. What a part is shows on the part; risk is said here only. */}
-        <p className="text-[13.5px] leading-snug text-pretty [overflow-wrap:anywhere]">{badge.why}</p>
-        {badge.since ? <p className="text-[12.5px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{badge.since}</p> : null}
-        {badge.again ? <p className="text-[12.5px] text-muted-foreground">{badge.again}</p> : null}
-      </div>
-    )
-  }
-  if (badge.kind === 'reviewing') {
-    const { percent } = badge
-    return (
-      <Status
-        badge={
-          <>
-            <span className="rv-risk" data-level="none" data-progress={percent != null} style={percent != null ? ({ '--rv-progress': `${percent}%` } as CSSProperties) : undefined}>
-              {badge.label}
-            </span>
-            {landed}
-          </>
-        }
-      >
-        {badge.now ? <span className="truncate" title={badge.now}>{badge.now}</span> : null}
-      </Status>
-    )
-  }
-  if (badge.kind === 'failed') {
-    return (
-      <div className="mt-2 flex flex-col gap-1.5" role="status">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rv-risk gap-1.5" data-level="none">
-            <TriangleAlert aria-hidden="true" className="size-3.5" />
-            {badge.label}
-          </span>
-          {landed}
-          {live ? (
-            <Button size="sm" variant="outline" data-stop className="h-7 px-2.5 text-[13px]" onClick={rebuild}>
-              <RefreshCw />
-              Try again
-            </Button>
-          ) : null}
-        </div>
-        <p className="text-[13.5px] leading-snug text-pretty text-bad-fg [overflow-wrap:anywhere]">{badge.reason}</p>
-      </div>
-    )
-  }
-  return (
-    <Status
-      badge={
-        <>
-          <span className="rv-risk" data-level="none">
-            {badge.label}
-          </span>
-          {landed}
-        </>
-      }
-    />
-  )
-}
-
-const FIX_ICON = { fixing: Wrench, fixed: GitCommitHorizontal, waiting: Hand } as const
-
-/** What hobkin does about a risky answer on its own change, right under the answer: fixing it with the round, fixed in a newer commit, or waiting on the user. */
-function FixLine({ fix }: { fix: HeaderFix }) {
-  const Icon = FIX_ICON[fix.state]
-  return (
-    <p className="flex min-w-0 items-start gap-1.5 text-[13.5px] leading-snug font-medium text-pretty [overflow-wrap:anywhere]" role="status">
-      <Icon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />
-      <span>{fix.words}</span>
-    </p>
-  )
-}
-
-/** Once the change is the user's, its Action Item is a click away, beside the answer as "Try again" is beside a failed one. */
-function ActionItemButton({ action }: { action: string | null }) {
-  return (
-    <Button size="sm" variant="outline" data-stop className="h-7 px-2.5 text-[13px]" onClick={() => openTarget(action ? { to: 'action', id: action } : { to: 'screen', screen: 'actions' })}>
-      <Inbox />
-      Open in Action Items
-    </Button>
-  )
-}
-
-/** "Merged", beside the risk: calm, with the check of a change that is done. */
-function MergedChip() {
-  return (
-    <span className="rv-risk gap-1.5" data-level="none">
-      <Check aria-hidden="true" className="size-3.5 text-ok-fg" />
-      Merged
-    </span>
-  )
-}
-
-function Status({ badge, children }: { badge: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="mt-2 flex min-w-0 flex-col gap-1.5" role="status">
-      <div className="flex flex-wrap items-center gap-1.5">{badge}</div>
-      {children ? <p className="flex min-w-0 text-[13px] text-muted-foreground">{children}</p> : null}
-    </div>
-  )
-}
+/** An Action Item opened from the review: by its id, or Action Items as a whole when there is none. */
+const openAction = (action: string | null) => openTarget(action ? { to: 'action', id: action } : { to: 'screen', screen: 'actions' })
 
 /** A quiet round button, its name and key in a tooltip. */
 function QuietButton({ label, keys, onClick, children }: { label: string; keys: string; onClick: () => void; children: ReactNode }) {

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
 import type { ReviewNode } from '#shared/review/types.ts'
-import { evidenceLines, unseenNeeds, unseenWords, type EvidenceFacts } from '../src/features/review/panel/evidence.ts'
+import { evidenceLines, unansweredWords, unseenNeeds, unseenWords, type EvidenceFacts } from '../src/features/review/panel/evidence.ts'
+import { headerBadge } from '../src/features/review/panel/sidebar.ts'
 
 type Node = EvidenceFacts['nodes'][number]
 const testNode = (id: string, status: ReviewNode['status']): Node => ({ id, kind: 'test', status })
@@ -96,4 +97,15 @@ test('the first press of a yes says how many nodes that need the reviewer are no
   assert.equal(unseenWords(1), '1 node that needs you is not seen yet. U goes to it.')
   assert.equal(unseenNeeds(nodes, new Set(['u1', 'u2', 'u3'])), 0)
   assert.equal(unseenWords(0), null)
+})
+
+test("the first press of a yes says when hobkin's own review gives it nothing to go on, and holds nothing back", () => {
+  const badge = (assessment: Parameters<typeof headerBadge>[1]) => headerBadge(null, assessment)
+  // Its tests did not run, or it stopped: the yes goes ahead, and says so.
+  assert.ok(unansweredWords(badge({ state: 'ready', head: 'h', summary: summary({ deploy: null, why: 'Baseline: tests did not run.' }) })))
+  assert.ok(unansweredWords(badge({ state: 'failed', head: 'h', error: 'It stopped.' })))
+  // An answer, one under way, or none asked for: nothing to say.
+  for (const status of [{ state: 'ready', head: 'h', summary: summary() }, { state: 'running', head: 'h', percent: 40 }, { state: 'idle', head: 'h' }, null] as const) {
+    assert.equal(unansweredWords(badge(status)), null, status?.state ?? 'none asked for')
+  }
 })

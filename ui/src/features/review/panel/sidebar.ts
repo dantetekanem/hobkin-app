@@ -15,13 +15,17 @@ import { unitAsk } from './ask.ts'
  * The badge beside the title, which is always there. `rated`: the review's one answer for the whole change, risky or
  * safe to deploy, why, what happened since the review before it, and whether anything is critical, with `again` while
  * it is reviewed once more, and `fix` for what hobkin does about a risky answer on its own change. `reviewing`: none yet,
- * how far along the first one is and what it is doing. `failed`: it stopped, and why. `none`: there is none.
+ * how far along the first one is and what it is doing. `failed`: it stopped, and why. `none`: there is none, or the
+ * review finished without one (`NO_VERDICT`), with `why` apart from the badge, so the badge stays short.
  */
 export type HeaderBadge =
   | { kind: 'rated'; deploy: Deploy; label: string; why: string; since: string | null; critical: boolean; again: string | null; fix?: HeaderFix }
   | { kind: 'reviewing'; label: string; percent: number | null; now: string | null }
   | { kind: 'failed'; label: string; reason: string }
-  | { kind: 'none'; label: string }
+  | { kind: 'none'; label: string; why?: string }
+
+/** The badge of a review that finished without a deployment verdict, such as when its tests could not run. */
+export const NO_VERDICT = 'No deployment verdict'
 
 /** What hobkin does about a risky answer on its own change, as the header says it, and the Action Item it opens once the change is the user's. */
 export interface HeaderFix {
@@ -55,7 +59,9 @@ export function headerBadge(assessment: Pick<ChangeAssessment, 'summary'> | null
   }
   if (badge?.kind === 'failed') return { kind: 'failed', label: 'Review failed', reason: badge.error?.trim() || 'The change review stopped without saying why.' }
   const summary = assessment?.summary ?? status?.summary
-  return { kind: 'none', label: summary?.deploy === null ? `No deployment verdict: ${summary.why}` : 'Not reviewed' }
+  if (summary?.deploy !== null) return { kind: 'none', label: 'Not reviewed' }
+  const why = summary.why?.trim()
+  return { kind: 'none', label: NO_VERDICT, ...(why ? { why } : {}) }
 }
 
 /** The sentences of some words. A stop ends one only where a space follows it, and never inside code, so `amount.round(2)` stays whole. */

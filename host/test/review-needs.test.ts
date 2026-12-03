@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
-import type { Review } from '#shared/review/types.ts'
+import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
+import type { GhOutcome } from '../src/review/gh.ts'
 import { engineNeeds, monitoringLines, withHobkinRate } from '../src/review/ratings.ts'
 import { Reviews } from '../src/review/reviews.ts'
 import { reviewStore } from '../src/review/store.ts'
@@ -124,7 +126,6 @@ test('a legacy baseline without a runner verdict cannot answer a review or publi
     writeFileSync(join(folder, 'summary.json'), JSON.stringify({ at: '2026-12-02', deploy: 'risky', why: 'Some tests failed.', range: { base, head: HEAD } }))
     writeFileSync(join(folder, 'story.md'), 'Some tests failed.')
     assert.equal(assessments.status(target, HEAD, base).state, 'idle')
-    assert.match(assessments.assessmentBlock(target, HEAD, base) ?? '', /without a verified outcome/)
     assert.equal(assessments.read(target, HEAD, base), null)
     assert.equal(assessments.needsOf(target, HEAD, base), null)
   }
@@ -160,7 +161,52 @@ test('a focused pass cannot publish a grade over a failed, skipped or unexecuted
     assert.equal(assessments.status(target, HEAD).state, 'ready', 'the assessment itself is complete')
     assert.equal(Boolean(assessments.needsOf(target, HEAD)?.rate), outcome === 'passed', outcome)
     assert.equal(Boolean(assessments.notRatedOf(target, HEAD)?.why), outcome !== 'passed', outcome)
-    assert.equal(Boolean(assessments.assessmentBlock(target, HEAD, 'b'.repeat(40))), outcome !== 'passed', outcome)
+  }
+})
+
+const sample = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
+const sampleFiles = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/files.json', import.meta.url), 'utf8')) as ReviewFileContents[]
+
+test('a change review whose tests did not run holds back no verdict: a pull request is approved, and a finished change approved and merged', async (t) => {
+  const { base, head } = sample.change
+  const unrun = { kind: 'baseline', tests: ['test/cart_test.rb'], failed: [], outcome: 'not-run', exit_code: 1, not_run: 'Could not find rack-3.2.9 (Bundler::GemNotFound).' }
+  for (const [id, verdict] of [['pr:acme/shop/482', 'approve'], ['change:shop:a1', 'approve-merge']] as const) {
+    const root = temporaryDirectory(t)
+    const target = targetOfReviewId(id)!
+    reviewStore(root).write(target, sample, sampleFiles)
+    const folder = assessmentFolder(root, target, head)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'model', at: '2026-12-02T10:00:00.000Z', deploy: null, why: 'Baseline: tests did not run.', range: { base, head } }))
+    writeFileSync(join(folder, 'graph.json'), JSON.stringify({ base, head, runs: [unrun] }))
+    const assessments = new Assessments({ root, run: async () => Promise.reject(new Error('not run here')), repoOf: () => null })
+    assert.ok(assessments.notRatedOf(target, head, base), 'its tests did not run, so it is not rated')
+    const sent: unknown[][] = []
+    const reviews = new Reviews({
+      store: reviewStore(root),
+      sources: { change: { head: async () => head, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => null, read: async () => Promise.reject(new Error('no')) } },
+      work: () => ({ workAction: async (...args: unknown[]) => (sent.push(args), { message: 'hobkin merged it.' }) }),
+      card: () => ({ landing: 'merge', yes: 'Merge it on this machine.', branch: null, pr: null }),
+      gh: async (args): Promise<GhOutcome> => {
+        if (args.includes('--method')) sent.push([args[args.indexOf('--method') + 1], args.find((arg) => arg.startsWith('repos/'))])
+        return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
+      },
+      assessments,
+      now: () => Date.parse('2026-12-02T11:00:00.000Z'),
+    })
+    t.after(() => reviews.close())
+
+    const preview = await reviews.preview(id, verdict, '', head)
+    const { message } = await reviews.verdict(id, verdict, '', preview.confirm, head)
+
+    if (verdict === 'approve') {
+      assert.equal(preview.post?.event, 'APPROVE')
+      assert.equal(message, 'Posted to GitHub: https://github.com/acme/shop/pull/482#pullrequestreview-1')
+      assert.deepEqual(sent, [['POST', 'repos/acme/shop/pulls/482/reviews']])
+    } else {
+      assert.equal(preview.lines[0], 'Merge it on this machine.')
+      assert.equal(message, 'hobkin merged it.')
+      assert.deepEqual(sent, [['merge', 'shop', 'a1', { head }]])
+    }
   }
 })
 

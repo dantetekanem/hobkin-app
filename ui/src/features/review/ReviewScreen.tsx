@@ -225,7 +225,7 @@ function CodeVerdict({ loader, live, verdict, ask, landed }: {
   const notes = useSession((session) => session.notes)
   const status = useStore(loader, (state) => state.preparation)
   const askHobkin = useAskHobkin(ask)
-  return <Actions layout="line" review={review} notes={notes} live={live} verdict={verdict} saveNotes={loader.saveNotes} status={status} ask={askHobkin} {...(landed ? { landed } : {})} />
+  return <Actions layout="line" review={review} notes={notes} live={live} verdict={verdict} saveNotes={loader.saveNotes} status={status} rebuild={() => void loader.refresh()} ask={askHobkin} {...(landed ? { landed } : {})} />
 }
 
 /** The open review. It draws again for what it shows, not each time the loader around it hears from the host. */

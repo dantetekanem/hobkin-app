@@ -55,6 +55,20 @@ test('the badge beside the title always says where the change review stands: its
   assert.deepEqual(headerBadge(undefined, { state: 'idle', head: 'h' }), { kind: 'none', label: 'Not reviewed' })
 })
 
+test('a review that gave no deployment verdict keeps its badge short and says why apart from it', () => {
+  const why = 'Baseline: setup failed; tests did not run. The test command could not start here (Could not find rack-3.2.9).'
+  const unrun = { ...summary, deploy: null, why: `  ${why}\n` }
+  const said = { kind: 'none', label: 'No deployment verdict', why }
+  assert.deepEqual(headerBadge({ summary: unrun }, { state: 'ready', head: 'h', summary: unrun }), said)
+  // The status carries it before the story is fetched.
+  assert.deepEqual(headerBadge(null, { state: 'ready', head: 'h', summary: unrun }), said)
+  // A blank why adds nothing to the badge: no colon, no "undefined".
+  for (const blank of [{ ...summary, deploy: null }, { ...summary, deploy: null, why: '  ' }]) {
+    assert.deepEqual(headerBadge({ summary: blank }, null), { kind: 'none', label: 'No deployment verdict' })
+  }
+  assert.deepEqual(headerBadge(null, null), { kind: 'none', label: 'Not reviewed' })
+})
+
 test("the panel says what the change does, the same on every step and short, then one line for each unit that needs a look, then how many questions are open", () => {
   const does = "Rounds each line's tax behind `:per_line_tax_rounding`, and changes `round_money` for every caller."
   const matters = whatMatters(sample, { story: opening(does), summary, units }, steps, nodes)

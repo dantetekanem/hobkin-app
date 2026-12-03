@@ -1,4 +1,4 @@
-import { CircleCheck, TriangleAlert } from 'lucide-react'
+import { CircleCheck, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { ReviewLanding, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
@@ -10,13 +10,16 @@ import { Markdown } from '@/features/chat/markdown.ts'
 import { dayLabel, timeOf } from '@/features/reports/time.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { assessmentOf } from '@/features/work/review-follow.ts'
 import { cn } from '@/lib/utils.ts'
 import type { Note } from '../notes/notes.ts'
 import '../preparing/preparing.css'
+import { underWay } from '../preparing-model.ts'
 import { reviewMemory, useSession } from '../state/context.tsx'
 import type { AskReview } from './ask.ts'
 import { AskLink } from './AskLink.tsx'
-import { unseenNeeds, unseenWords } from './evidence.ts'
+import { unansweredWords, unseenNeeds, unseenWords } from './evidence.ts'
+import { headerBadge } from './sidebar.ts'
 import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, footOf, KEEPS, REMOVE_REVIEW_LINES, removeChoices, type RemoveChoice } from './foot.ts'
 
@@ -65,7 +68,7 @@ function mergedWords({ into, sha, at }: ReviewLanding): string {
  * Nothing moves on the way (the user, 2026-11-12: "approve and merge is doing a weird jump"): the choices keep their
  * size and place whatever they say, and what the foot says keeps its height, scrolling what does not fit.
  */
-export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, status, layout = 'panel' }: {
+export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, status, rebuild, layout = 'panel' }: {
   /** In the panel's foot, a grid with what it says under it; along the code view's bottom line, a row with what it says over it. */
   layout?: 'panel' | 'line'
   review: Review
@@ -81,6 +84,8 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   ask?: AskReview | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */
   status?: ReviewStatus | null
+  /** Runs the review again, as Refresh review does. Without it, nothing here offers to. */
+  rebuild?: () => void
 }) {
   const kind = verdictKind(review.id)
   const codeHost = pullOfReview(review.id)?.host ?? 'GitHub'
@@ -253,6 +258,24 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
   }
   const waiting = armed != null || removalFlow.asked
   const off = !verdict || landing != null
+  // A yes is never held back by what hobkin's own review could not show either, as tests that did not run: its first
+  // press says so, and offers to run the review again, as the header does, unless a run is under way. That takes the yes back.
+  const answer = headerBadge(null, status ? assessmentOf(status) : undefined)
+  const unansweredSaid = unansweredWords(answer)
+  const unanswered: Unanswered | null = unansweredSaid
+    ? {
+        words: unansweredSaid,
+        again: answer.kind === 'failed' ? 'Try again' : 'Run again',
+        run:
+          rebuild && live && !off && !underWay(status)
+            ? () => {
+                choices.cancel()
+                box.current?.focus({ preventScroll: true })
+                rebuild()
+              }
+            : null,
+      }
+    : null
   // Under the choices, the foot has a box only while it has something to say.
   const says = Boolean(landing) || flow.busy || flow.error != null || flow.preview != null || flow.message != null || !live
 
@@ -269,7 +292,7 @@ export function Actions({ review, notes, live, verdict, saveNotes, landed, ask, 
       tabIndex={-1}
       className={cn('rv-scroll min-h-0 flex-1 overflow-y-auto rounded-xl px-3 py-2.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] outline-none', says && 'bg-background')}
     >
-      <Said kind={kind} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} why={foot.why} suggestion={suggestion} />
+      <Said kind={kind} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} unanswered={unanswered} why={foot.why} suggestion={suggestion} />
     </div>
   )
   const saidContent = removeShown ? (
@@ -493,7 +516,7 @@ const labelOf = (kind: 'change' | 'pull', verdict: Verdict) => VERDICT_CHOICES[k
  * its second click, the host's reason when it will not do it, its words when it did, or the sample notice. Nothing
  * when there is nothing to say.
  */
-function Said({ kind, codeHost, live, flow, doing, landing, unseen, why, suggestion }: {
+function Said({ kind, codeHost, live, flow, doing, landing, unseen, unanswered, why, suggestion }: {
   suggestion: Suggestion
   kind: 'change' | 'pull'
   /** The code host a pull request is on, in words. */
@@ -504,6 +527,7 @@ function Said({ kind, codeHost, live, flow, doing, landing, unseen, why, suggest
   landing: ReviewLanding | null
   /** How many nodes that need the reviewer are not seen. */
   unseen: number
+  unanswered: Unanswered | null
   /** Why a choice is off, for someone else's pull request. */
   why: string | null
 }): ReactNode {
@@ -526,7 +550,10 @@ function Said({ kind, codeHost, live, flow, doing, landing, unseen, why, suggest
       </p>
     )
   }
-  if (flow.preview) return <Preview kind={kind} codeHost={codeHost} preview={flow.preview} unseen={isYes(flow.preview.verdict) ? unseenWords(unseen) : null} suggestion={suggestion} />
+  if (flow.preview) {
+    const yes = isYes(flow.preview.verdict)
+    return <Preview kind={kind} codeHost={codeHost} preview={flow.preview} unseen={yes ? unseenWords(unseen) : null} unanswered={yes ? unanswered : null} suggestion={suggestion} />
+  }
   if (flow.message) return <Markdown text={flow.message} />
   if (!live) return <p className="text-muted-foreground">Sample review: nothing is sent from here.</p>
   return (
@@ -556,7 +583,16 @@ interface Suggestion {
   take(original: string, words: string): void
 }
 
-function Preview({ kind, codeHost, preview, unseen, suggestion }: { kind: 'change' | 'pull'; codeHost: string; preview: VerdictPreview; unseen: string | null; suggestion: Suggestion }) {
+/** What a yes is told while hobkin's own review gives it nothing to go on, and the way to run that review again. */
+interface Unanswered {
+  words: string
+  /** The words of the way to run it again. */
+  again: string
+  /** Runs it again, or null where that is not offered. */
+  run: (() => void) | null
+}
+
+function Preview({ kind, codeHost, preview, unseen, unanswered, suggestion }: { kind: 'change' | 'pull'; codeHost: string; preview: VerdictPreview; unseen: string | null; unanswered: Unanswered | null; suggestion: Suggestion }) {
   return (
     <div className="flex flex-col gap-2" aria-label={`What ${labelOf(kind, preview.verdict)} will do`}>
       {unseen ? (
@@ -564,6 +600,20 @@ function Preview({ kind, codeHost, preview, unseen, suggestion }: { kind: 'chang
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{unseen}</span>
         </p>
+      ) : null}
+      {unanswered ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="flex items-start gap-2 text-pretty text-warn-fg">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{unanswered.words}</span>
+          </p>
+          {unanswered.run ? (
+            <Button data-stop size="sm" variant="outline" className="h-7 self-start rounded-full px-2.5 text-[13px]" onClick={unanswered.run}>
+              <RefreshCw />
+              {unanswered.again}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       <p className="font-heading text-[12.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">{labelOf(kind, preview.verdict)} will</p>
       <ul className="flex flex-col gap-1 text-pretty">

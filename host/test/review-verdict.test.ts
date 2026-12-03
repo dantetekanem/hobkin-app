@@ -328,6 +328,8 @@ function pullSeat(
     owner = { author: 'dev', mine: true } as PullOwner | null,
     unreviewed = false,
     rulesDenied = false,
+    /** gh cannot read the pull request's checks at all. */
+    viewUnread = false,
     mergeable = 'MERGEABLE',
     mergeStateStatus = 'CLEAN',
   } = {},
@@ -346,7 +348,7 @@ function pullSeat(
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
     calls.push({ args, input })
     const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
-    if (args[1] === 'view') return done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, statusCheckRollup: [], mergeable, mergeStateStatus })
+    if (args[1] === 'view') return viewUnread ? { kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' } : done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, statusCheckRollup: [], mergeable, mergeStateStatus })
     if (args.at(-1) === 'repos/acme/shop/branches/main') return done({ name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } })
     if (args.at(-1) === 'repos/acme/shop/rules/branches/main') {
       const message = 'Upgrade to GitHub Pro or make this repository public to enable this feature.'
@@ -433,11 +435,17 @@ test('a conflicting pull request reports the conflict before branch-protection c
   }
 })
 
-test('an ordinary rules permission failure never posts the approval or merge', async (t) => {
-  const { id, reviews, sent } = pullSeat(t, { rulesDenied: true })
-  const preview = await reviews.preview(id, 'approve-merge', '')
-  await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /could not be read|cannot be verified/)
-  assert.deepEqual(sent(), [])
+test("checks hobkin could not read hold back no merge: GitHub, which enforces its own rules, decides it, and the user is told", async (t) => {
+  for (const [unread, words] of [
+    [{ rulesDenied: true }, 'hobkin could not read its required checks or branch protection'],
+    [{ viewUnread: true }, 'hobkin could not read its checks'],
+  ] as const) {
+    const { id, reviews, sent } = pullSeat(t, unread)
+    const preview = await reviews.preview(id, 'approve-merge', '')
+    const { message } = await reviews.verdict(id, 'approve-merge', '', preview.confirm)
+    assert.equal(message, `Merged acme/shop#482 into main, after approving it. ${words}, so GitHub's own rules decided the merge. https://github.com/acme/shop/pull/482#pullrequestreview-1`)
+    assert.deepEqual(sent().map((call) => call.args[4]), ['POST', 'PUT'], 'the approval, then the merge GitHub can still refuse')
+  }
 })
 
 test('the exact merge order does not suppress a newer head', async (t) => {

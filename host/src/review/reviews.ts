@@ -70,6 +70,8 @@ const COSTS_AGAIN = 'Nothing changed since this review: building it again costs 
 const AGAIN_WITHIN_MS = 10 * 60_000
 /** Why a pull request the background does not watch is not reviewed again by itself: it waits for the user's ask. */
 const PULL_ASKED = 'A pull request is reviewed again when you start its review.'
+/** A hold before an explicit merge that is only hobkin's own read failing, as `explicitPullHolds` says it, with what it could not read. */
+const UNREAD = /^(.+) could not be read$/
 
 /** What a finished change's card says a yes does, from the Work screen (`011-work`). */
 export interface ChangeCard {
@@ -1780,9 +1782,9 @@ export class Reviews {
       const said = landing.message ?? 'It is being brought up to date already, and hobkin merges it once that run ends well.'
       return { review, card: null, done: said, preview: { verdict, lines: [said], confirm: token('refreshing') } }
     }
+    // The change review advises the reviewer and never holds back their verdict: one whose tests did not run, that
+    // stopped or has not finished leaves a yes to them. What the comparison and the code host say still holds.
     if (verdict === 'approve' || verdict === 'approve-merge') {
-      const blocked = this.options.assessments?.assessmentBlock?.(target, at, review.change.base)
-      if (blocked) throw new Unavailable(`This assessment cannot support approval: ${blocked}`)
       const source = this.options.sources[target.kind]
       if (target.kind === 'change' && source.start) {
         const current = await source.head(target)
@@ -2274,10 +2276,14 @@ export class Reviews {
           if (result.kind === 'done') return result.stdout
           throw Object.assign(new Unavailable('GitHub required checks cannot be verified.'), result)
         }
-        const view = JSON.parse(await read(['pr', 'view', url, '--json', 'headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup,mergeStateStatus']))
-        if (view.baseRefName !== merge.base) throw new Unavailable('The confirmed base branch has changed.')
-        const held = await explicitPullHolds({ gh: read, address: url, head: merge.head, view })
-        if (held) throw new Unavailable(held)
+        // What GitHub reports holds the merge back; what hobkin could not read of it does not. GitHub, which enforces its
+        // own rules, decides the merge then, and the user is told.
+        const view = await read(['pr', 'view', url, '--json', 'headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup,mergeStateStatus']).then((text) => JSON.parse(text)).catch(() => null)
+        if (view && view.baseRefName !== merge.base) throw new Unavailable('The confirmed base branch has changed.')
+        const held = view ? await explicitPullHolds({ gh: read, address: url, head: merge.head, view }) : 'its checks could not be read'
+        const unread = held ? UNREAD.exec(held) : null
+        if (held && !unread) throw new Unavailable(held)
+        const advice = unread ? ` hobkin could not read ${unread[1]}, so GitHub's own rules decided the merge.` : ''
         if ((await readHead()).draft) throw new Unavailable('GitHub still reports this pull request as a draft.')
         // A merge that failed after its review went is tried again with that same yes: the review does not go twice.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null
@@ -2291,7 +2297,7 @@ export class Reviews {
             // The bottom of a stack GitHub keeps for its own endpoint, which merges it and says when it is done.
             if (!/asynchronous merge endpoint/i.test(messageOf(error))) throw error
             const queued = await this.mergedAsync(api, target, body)
-            if (queued) return { message: `${queued} ${name} waits there.`, waiting: queued }
+            if (queued) return { message: `${queued} ${name} waits there.${advice}`, waiting: queued }
           }
         } catch (error) {
           if (merge.post) throw new Error(`${merge.mine ? 'Your comments went' : 'It was approved'} on GitHub, but it was not merged: ${messageOf(error)}`)
@@ -2299,7 +2305,7 @@ export class Reviews {
         }
         const before = merge.post ? (merge.mine ? ', after your comments' : ', after approving it') : ''
         this.merged(id)
-        return { message: `Merged ${name} into ${merge.base}${before}.${posted ? ` ${posted}` : ''}` }
+        return { message: `Merged ${name} into ${merge.base}${before}.${advice}${posted ? ` ${posted}` : ''}` }
       }
       if (this.posted.has(confirm)) throw new Unavailable('This was posted already, so it is not posted again.')
       const posted = await post(preview.post!)

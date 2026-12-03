@@ -651,7 +651,7 @@ export class Assessments {
   /** Files read at a reviewed commit for the tests the change review found, each once, null when git had none. */
   private readonly heads = new Map<string, string | null>()
   /** A finished graph's range and ratings are read together. */
-  private readonly ratings = new Map<string, { at: number; summaryAt: number; obsolete: boolean; why: string | null; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
+  private readonly ratings = new Map<string, { at: number; summaryAt: number; obsolete: boolean; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
   /** The last one waiting for each review tree, so a tree has one user at a time. */
   private readonly turns = new Map<string, Promise<void>>()
   private readonly controller = new AbortController()
@@ -1089,21 +1089,6 @@ export class Assessments {
     return read && (!base || read.base === base) ? read.needs : null
   }
 
-  /** Why the saved review cannot supply an approval, without turning missing tests into failed assertions. */
-  assessmentBlock(target: ReviewTarget, head: string, base: string): string | null {
-    const live = this.live.get(this.key(target, head))
-    if (live && live.state !== 'ready') return live.error ?? 'The current assessment has not finished.'
-    const read = this.ratingsOf(target, head)
-    if (read) {
-      if (read.base !== base || read.head !== head) return 'The saved assessment does not verify this comparison.'
-      return read.why
-    }
-    const folder = assessmentFolder(this.options.root, target, head)
-    if (existsSync(join(folder, 'summary.json'))) return 'The saved assessment has no verified graph for this comparison.'
-    const status = this.status(target, head, base)
-    return status.state === 'failed' ? status.error ?? 'The assessment did not finish.' : null
-  }
-
   private matches(target: ReviewTarget, head: string, base: string | undefined, summary: AssessmentSummary): boolean {
     const old = this.ratingsOf(target, head)
     if (old?.obsolete || (!old && existsSync(join(assessmentFolder(this.options.root, target, head), 'graph.json')))) return false
@@ -1142,7 +1127,7 @@ export class Assessments {
     const coverage = graph?.needs?.proofCoverage
     const fresh = target.kind === 'change' && summary.storyBy === 'model' && !summary.carried && !sent && at <= summaryAt && summary.range?.head === head && graph?.head === head && graph.base === summary.range.base && rated?.head === head && rated.rate != null
     const needs = rated ? { ...rated, at: summary.at, ...(fresh && coverage ? { proofCoverage: coverage } : {}) } : null
-    const read = { at, summaryAt, obsolete, why, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
+    const read = { at, summaryAt, obsolete, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
     this.ratings.set(key, read)
     return read
   }

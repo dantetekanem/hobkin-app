@@ -210,7 +210,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
 
         {/* The verdict never scrolls: its foot is the same place for every review. */}
         <div className="shrink-0 border-t border-border px-4 pt-3 pb-3.5">
-          <Actions review={review} notes={notes} live={chrome.live} verdict={chrome.verdict} saveNotes={chrome.saveNotes} status={chrome.preparation} ask={ask} {...(chrome.landed ? { landed: chrome.landed } : {})} />
+          <Actions review={review} notes={notes} live={chrome.live} verdict={chrome.verdict} saveNotes={chrome.saveNotes} status={chrome.preparation} rebuild={chrome.rebuild} ask={ask} {...(chrome.landed ? { landed: chrome.landed } : {})} />
         </div>
       </div>
 
