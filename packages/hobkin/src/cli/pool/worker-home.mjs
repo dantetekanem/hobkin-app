@@ -5,8 +5,8 @@ import lockfile from 'proper-lockfile';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { CAPABILITIES } from './profile-wire.mjs';
-import { MACHINE_NAME, REFUSALS, TOOL, UUID, WORKER_ENDED, newId, newPairingCode, tokenHash } from './protocol.mjs';
+import { CAPABILITIES, TEST_CHAT } from './profile-wire.mjs';
+import { MACHINE_NAME, REFUSALS, SHA256, TOOL, UUID, validTestImage, WORKER_ENDED, newId, newPairingCode, tokenHash } from './protocol.mjs';
 
 /**
  * A worker's home (085-compute-pool), `~/.hobkin-worker` by default: who the machine is and what it runs
@@ -25,9 +25,18 @@ function pinnedSdkInstalled() {
     return installed.name === name && installed.version === expected;
   } catch { return false; }
 }
-export function capabilitiesOf(config) {
+export function capabilitiesOf(config, readyImage = null) {
   const enabled = config?.profiles === 'sdk' || (config?.profiles === undefined && !config?.agent?.model && JSON.stringify(config?.agent?.command) === JSON.stringify(DEFAULT_AGENT));
-  return enabled && ['darwin', 'linux'].includes(process.platform) && pinnedSdkInstalled() ? [...CAPABILITIES] : [];
+  if (!enabled || !['darwin', 'linux'].includes(process.platform) || !pinnedSdkInstalled()) return [];
+  const testsReady = readyImage && readyImage === config.testImage && SHA256.test(config.testImageProof);
+  return CAPABILITIES.filter(kind => kind !== TEST_CHAT || testsReady);
+}
+export async function readyTestImage(config, probe) {
+  if (!validTestImage(config?.testImage) || !SHA256.test(config.testImageProof) || !capabilitiesOf(config).length) return null;
+  try {
+    const ready = probe ?? (await import('./project-runner.mjs')).testImageReady;
+    return await ready(config.testImage, config.testImageProof) ? config.testImage : null;
+  } catch { return null; } // A missing sandbox does not take the worker's ordinary roles offline.
 }
 export const modelAllowed = (config, model) => !config?.agent?.model || config.agent.model === model;
 
@@ -155,6 +164,7 @@ function configProblem(config) {
   const toolsOk = Array.isArray(config.tools) && config.tools.length <= 64 && config.tools.every(tool => typeof tool === 'string' && TOOL.test(tool));
   if (config.tools !== 'detect' && !toolsOk) return 'tools';
   if (config.profiles !== undefined && !['sdk', 'off'].includes(config.profiles)) return 'profiles';
+  if (config.testImage !== undefined && !validTestImage(config.testImage)) return 'testImage';
   const { command, model } = config.agent ?? {};
   if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string' && word)) return 'agent.command';
   if (model !== undefined && (typeof model !== 'string' || !model || model.length > 200)) return 'agent.model';
@@ -171,11 +181,13 @@ export function readConfig(home) {
 }
 
 /** The configuration `change` makes of `before`, the one in the home, or none yet. */
-function configOf(before, change) {
+function configOf(before, change, verifiedProof) {
   const model = change.model === undefined ? before?.agent.model : change.model || undefined;
   const command = change.agent ?? before?.agent.command ?? DEFAULT_AGENT;
   const profiles = change.profiles ?? before?.profiles;
+  const testImage = change.testImage === 'off' ? undefined : change.testImage ?? before?.testImage;
   return {
+    ...(testImage !== undefined ? { testImage, testImageProof: change.testImage === undefined ? before?.testImageProof : verifiedProof } : {}),
     ...(profiles !== undefined ? { profiles } : {}),
     workerId: before?.workerId ?? newId(),
     name: change.name ?? before?.name ?? defaultName(),
@@ -194,15 +206,25 @@ export const writePairing = (home, pairing) => writeJson(join(home, PAIRING), pa
  * identity and changes only what it is given. `newCode` issues a fresh code while no coordinator holds the worker;
  * `reset` forgets the one that does and issues a fresh code. A code is shown once and kept only as its hash.
  */
-export async function initWorker(home, change = {}, { now = Date.now, random } = {}) {
-  // A change that does not hold up is refused before the home is made or touched.
-  const problem = configProblem(configOf(readConfig(home), change));
+export async function initWorker(home, change = {}, { now = Date.now, random, verifyTestImage } = {}) {
+  // Do the sandbox smoke outside the configuration lock and before changing an existing worker.
+  const initial = readConfig(home);
+  const problem = configProblem(configOf(initial, change));
   if (problem) throw Error(`Invalid ${problem}.`);
+  let proof;
+  if (validTestImage(change.testImage)) {
+    const verify = verifyTestImage ?? (await import('./project-runner.mjs')).verifyProjectRunner;
+    proof = await verify(change.testImage);
+    if (typeof proof !== 'string' || !SHA256.test(proof)) throw Error('The test environment did not pass its self-test.');
+  }
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
   return withWorkerLock(home, () => {
     const before = readConfig(home);
-    const config = configOf(before, change);
+    if (proof && (before?.workerId !== initial?.workerId || before?.testImage !== initial?.testImage || before?.testImageProof !== initial?.testImageProof)) {
+      throw Error('The worker test configuration changed during its self-test. Check it and enable the image again.');
+    }
+    const config = configOf(before, change, proof);
     const problem = configProblem(config);
     if (problem) throw Error(`Invalid ${problem}.`);
     const pairing = before ? readPairing(home) : { code: null, coordinator: null };

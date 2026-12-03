@@ -1,10 +1,13 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { clampThinkingLevel } from '@earendil-works/pi-ai';
 import { createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
-import { CHAT, PACKET } from './profile-wire.mjs';
+import { Type } from 'typebox';
+import { TEST_CHAT, isChatKind, PACKET } from './profile-wire.mjs';
 import { MOST_RESULT_CHARS } from './protocol.mjs';
 import { workspaceTools } from './profile-tools.mjs';
+import { runProjectCommand } from './project-runner.mjs';
 
 // No models.json overrides, virtual routes, extensions or project resource resolution. Only worker-owned credentials for a built-in provider.
 const runtimeOf = () => ModelRuntime.create({ modelsPath: null, allowModelNetwork: false });
@@ -31,7 +34,11 @@ const resources = system => ({
 
 async function setupOf(workspace, job) {
   if (job.profile.kind === PACKET) return (await import('../ludicrous/packet-worker.mjs')).packetWorkerSetup({ workspace, job });
-  const system = job.profile.kind === CHAT
+  if (job.profile.kind === TEST_CHAT) return {
+    system: 'This conversation and its files continue in this worker workspace. You can list, read and write files, and use project_test to run a command on an isolated copy of the workspace. Commands have no network and their changes are not saved. You cannot spawn helpers or publish.',
+    writable: null,
+  };
+  const system = isChatKind(job.profile.kind)
     ? 'This conversation runs on the selected worker. Your workspace and conversation continue across turns here. Your answer goes directly to the user. You can list, read and write workspace files, but cannot run commands, spawn helpers or publish. Your edits remain in this workspace.'
     : 'You are one delegated child on the selected worker. Answer the assigned task for your parent. You can list, read and write workspace files, but cannot run commands, start another agent, or publish. Your final answer returns to your parent; a separate patch may be saved, never applied automatically.';
   return { system, writable: null };
@@ -51,13 +58,46 @@ function sessionFor(file, cwd, continuation, previousId) {
   return manager;
 }
 
+/** Worker output is data: indent every line, including possible Markdown fences, and bound both streams. */
+function testReceipt(argv, result) {
+  const status = result?.timedOut ? 'timed out' : result?.truncated ? 'stopped at the output limit'
+    : Number.isInteger(result?.exitCode) ? `exit ${result.exitCode}` : 'no exit status received';
+  const lines = [`${JSON.stringify(argv).slice(0, 256)} — ${status}`];
+  for (const stream of ['stdout', 'stderr']) {
+    if (!result?.[stream]) continue;
+    const value = stripVTControlCharacters(result[stream]).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+    lines.push(`${stream}:`, value.length > 2048 ? value.slice(0, 2048) + '\n[output shortened]' : value);
+  }
+  return lines.join('\n').split('\n').map(line => `    ${line}`).join('\n');
+}
+
 /** Real Pi history and model execution, never an arbitrary configured command. Only the current turn's user text is prompted. */
-export async function runProfileSession({ cwd, workspace, job, brief, sessionFile, previousSessionId, modelRuntime, signal, authorizePrompt }) {
-  const sessionManager = sessionFor(sessionFile, cwd, job.profile.kind === CHAT && job.profile.turn > 1, previousSessionId);
+export async function runProfileSession({ cwd, workspace, job, brief, sessionFile, previousSessionId, modelRuntime, signal, authorizePrompt }, runTest = runProjectCommand) {
+  const sessionManager = sessionFor(sessionFile, cwd, isChatKind(job.profile.kind) && job.profile.turn > 1, previousSessionId);
   const { system, writable } = await setupOf(workspace, job);
   const runtime = modelRuntime ?? await runtimeOf();
   const model = exactModel(runtime, job.model, job.effort);
   const customTools = workspaceTools(workspace, cwd, writable);
+  const receipts = [];
+  let total = 0;
+  if (job.profile.kind === TEST_CHAT) customTools.push({
+    name: 'project_test', label: 'Run project test',
+    description: 'Run a command in an isolated, offline copy of the workspace at the current working directory. Pass the executable and its arguments separately.',
+    parameters: Type.Object({ argv: Type.Array(Type.String(), { minItems: 1 }) }, { additionalProperties: false }),
+    async execute(_, { argv }, toolSignal) {
+      let result;
+      try {
+        authorizePrompt();
+        result = await runTest({ workspace, cwd: job.profile.relativeCwd, image: job.testImage, argv,
+          signal: signal && toolSignal ? AbortSignal.any([signal, toolSignal]) : signal ?? toolSignal });
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
+      } finally {
+        total++;
+        if (receipts.length === 4) receipts.shift();
+        receipts.push(testReceipt(argv, result));
+      }
+    },
+  });
   const names = customTools.map(tool => tool.name);
   const { session } = await createAgentSession({
     cwd, agentDir: dirname(sessionFile), sessionManager,
@@ -90,7 +130,9 @@ export async function runProfileSession({ cwd, workspace, job, brief, sessionFil
     }
     const text = session.getLastAssistantText();
     if (!text?.trim() || text.length > MOST_RESULT_CHARS) throw Error('The worker produced no complete answer within the return limit.');
-    return { sessionId: session.sessionId, text };
+    const checks = receipts.length ? `Worker test results${total > receipts.length ? ` (last ${receipts.length} of ${total})` : ''}:\n\n${receipts.join('\n\n')}\n\n` : '';
+    const room = MOST_RESULT_CHARS - checks.length;
+    return { sessionId: session.sessionId, text: checks + (text.length > room ? text.slice(0, room - 1) + '…' : text) };
   } finally {
     signal?.removeEventListener('abort', abort);
     session.dispose();

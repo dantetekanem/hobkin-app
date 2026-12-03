@@ -73,10 +73,14 @@ export function hobkinHandlers({ app, externalCompute = false, claudeMissing, mo
   }
 
   return {
-    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine }) => {
+    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
-      const path = folder(cwd)
+      if (workspace !== undefined && (!workspace || !externalCompute || !machine || subagentMachine || mode || engine.kind === 'claude'
+        || (workspace.source === 'empty' && cwd !== '~') || !hobkins.startWorkspaceOnCompute)) {
+        throw new Unavailable('This host cannot start the selected worker workspace. Nothing started.')
+      }
+      const path = workspace?.source === 'empty' ? home : folder(cwd)
       if (engine.kind === 'claude') {
         const missing = await claudeMissing()
         if (missing) throw new Unavailable(missing)
@@ -92,6 +96,7 @@ export function hobkinHandlers({ app, externalCompute = false, claudeMissing, mo
       }
       const options = { cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }
       const started = await ask(all => {
+        if (workspace && machine) return all.startWorkspaceOnCompute!({ ...options, machine, workspace })
         if (!machine && !subagentMachine) return all.start({ ...options, ...(mode ? { mode } : {}) })
         if (!externalCompute || !all.startOnCompute) throw new Unavailable('This host cannot launch on an external worker. Nothing started.')
         return all.startOnCompute({ ...options, ...(machine ? { machine } : {}), ...(subagentMachine ? { subagentMachine } : {}) })

@@ -9,7 +9,7 @@ import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
-import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkRemoteWords, stopChat } from './pool/chat.mjs';
+import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
@@ -276,6 +276,15 @@ export function hobkinSummaries(state) {
     .map(summaryOf);
 }
 
+// A standalone pool process cannot authorize a new workspace turn. Only the open durable store can confirm its owner.
+const openWindows = new Map();
+export async function workspaceDispatch(root, job) {
+  const runtime = openWindows.get(root)?.deref();
+  if (!runtime || runtime.closing) return 'wait';
+  const state = await runtime.document();
+  return runtime.closing ? 'wait' : checkWorkspaceDispatch(root, job, state);
+}
+
 export class Hobkins {
   // Each hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
@@ -296,8 +305,8 @@ export class Hobkins {
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below).
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper }) {
-    Object.assign(this, { runtime, runner, root, config, now, warms });
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home }) {
+    Object.assign(this, { runtime, runner, root, config, now, warms, home });
     // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
     // Each hobkin's index of memories as its process was first started with it while hobkin runs, and what it was told since.
@@ -331,9 +340,9 @@ export class Hobkins {
   }
 
   /** Repair a thread pointer left behind by a restart. Unsettled pool turns keep their original run. */
-  open() {
+  async open() {
     const at = this.at();
-    return this.change((hobkins, state) => {
+    await this.change((hobkins, state) => {
       for (const record of Object.values(hobkins)) {
         const run = state.runs[record.run];
         if (record.state !== 'working' || run?.status === 'running') continue;
@@ -346,6 +355,7 @@ export class Hobkins {
         });
       }
     });
+    openWindows.set(this.root, new WeakRef(this.runtime));
   }
 
   starting() {
@@ -359,13 +369,23 @@ export class Hobkins {
    * `autoresearch` is kept with it for the window, which draws pi-autoresearch's dashboard on its page (`modeOf`).
    */
   async start(args) {
-    if (args?.machine || args?.subagentMachine) throw Error('Only the user window may grant an external compute destination.');
+    if (args?.machine || args?.subagentMachine || args?.workspace !== undefined) throw Error('Only the user window may grant an external compute destination.');
     return this.#launch(args);
   }
 
   // Called only by the window; selectors on the ordinary start path are not authority.
   async startOnCompute(args) {
-    const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)));
+    if (args?.workspace !== undefined) throw Error('Choose a named workspace through the workspace-aware window.');
+    return this.#startExternal(args);
+  }
+
+  async startWorkspaceOnCompute(args) {
+    if (!args?.workspace || !args.machine || args.subagentMachine) throw Error('A worker workspace requires an explicitly selected external chat.');
+    return this.#startExternal(args);
+  }
+
+  async #startExternal(args) {
+    const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)), this.home);
     if (compute.machine) checkRemoteWords(args.text, args.images);
     return this.#launch(args, compute);
   }
@@ -377,7 +397,8 @@ export class Hobkins {
     const checkedMode = modeOf(mode, runsOn);
     const naming = namingWords(asked, checkedMode);
     const fields = {
-      cwd: folder(cwd),
+      cwd: compute?.workspace?.source === 'empty' ? cwd : folder(cwd),
+      ...(compute?.workspace ? { workspaceGrant: workspaceGrantOf(this.root, cwd, compute) } : {}),
       engine: runsOn,
       ...(compute ? { compute } : {}),
       ...(checkedMode ? { mode: checkedMode } : {}),
@@ -447,7 +468,7 @@ export class Hobkins {
    * said: the turn starts its own process, as it did before.
    */
   warm(record) {
-    if (record.compute || !this.warms || this.runner.stopped) return;
+    if (record.compute || record.workspaceGrant || !this.warms || this.runner.stopped) return;
     try {
       const binding = this.binding(record.engine);
       if (binding.harness !== 'pi') return;
@@ -473,7 +494,8 @@ export class Hobkins {
     return this.#say(id, args, expectedWorker);
   }
 
-  async #say(id, { text, noteId, sentAt, images, queue } = {}, expectedWorker) {
+  async #say(id, { text, noteId, sentAt, images, queue, workspace } = {}, expectedWorker) {
+    if (workspace !== undefined) throw Error('A workspace is chosen only when the conversation starts.');
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
     const asked = message(text);
@@ -483,6 +505,7 @@ export class Hobkins {
     for (let tries = 0; tries < SAY_TRIES; tries++) {
       const state = await this.runtime.state();
       const record = live(state, id);
+      if (record.workspaceGrant && !record.compute?.workspace) throw Error('The original workspace grant is unavailable. Nothing was sent.');
       checkDisplayedWorker(record.compute, expectedWorker);
       if (record.compute) {
         if (record.compute.machine) {
@@ -1144,7 +1167,7 @@ export class Hobkins {
         else result = await this.runtime.change(state => {
           const current = state.runs[run.id];
           if (current.status !== 'running') return null;
-          const job = chatJob(this.root, record, current);
+          const job = chatJob(this.root, state.hobkins[record.id], current);
           if (job.id) current.poolChatSubmitted = true;
           return chatResult(job);
         });

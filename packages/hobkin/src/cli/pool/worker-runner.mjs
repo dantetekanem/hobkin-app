@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHAT, PACKET, pairingGeneration } from './profile-wire.mjs';
+import { PACKET, TEST_CHAT, isChatKind, validProfile, pairingGeneration } from './profile-wire.mjs';
 import { MOST_RESULT_CHARS, sha256 } from './protocol.mjs';
-import { INTERRUPTED, JOB_FILES, capabilitiesOf, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
+import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
 
 /**
  * A job's runner (085-compute-pool): `hobkin worker run <job>`, started detached by the accept that took the job, so it
@@ -226,27 +226,44 @@ async function work(home, job, env, stop) {
   }
 }
 
+// Walk one component at a time; recursive mkdir would follow an existing link in the private tree.
+function threadFolder(home, job, continuing) {
+  let folder = realpathSync(home);
+  for (const part of ['threads', job.coordinator, job.pairingId]) {
+    folder = join(folder, part);
+    if (!continuing) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    if (!lstatSync(folder).isDirectory()) throw Error('The worker thread parent is not a directory.');
+  }
+  const thread = join(folder, job.profile.thread);
+  if (!continuing) mkdirSync(thread, { mode: 0o700 }); // Never adopt a pre-existing thread.
+  if (!lstatSync(thread).isDirectory()) throw Error('The worker thread folder changed.');
+  return thread;
+}
+
 /** A profile never executes the generic agent. Chat owns one checkout and Pi history outside the per-job folder. */
 async function profileWork(home, job, env, stop, modelRuntime) {
+  if (!validProfile(job.profile, job.id)) throw Error('Invalid saved execution profile.');
+  const readyImage = job.profile.kind === TEST_CHAT ? await readyTestImage(readConfig(home)) : null;
   const authorizePrompt = () => {
     const config = readConfig(home), pairing = readPairing(home).coordinator;
-    if (!capabilitiesOf(config).includes(job.profile.kind) || !modelAllowed(config, job.model) || config.workerId !== job.expectedWorkerId || !pairing
+    if (!capabilitiesOf(config, readyImage).includes(job.profile.kind) || (job.profile.kind === TEST_CHAT && job.testImage !== readyImage) || !modelAllowed(config, job.model) || config.workerId !== job.expectedWorkerId || !pairing
       || pairing.id !== job.coordinator || pairingGeneration(pairing.tokenHash) !== job.pairingId) throw Error('The worker profile or pairing changed before execution.');
   };
   authorizePrompt();
   const folder = jobFolder(home, job.id);
-  const chat = job.profile.kind === CHAT, continuing = chat && job.profile.turn > 1;
-  let sessionFolder = folder;
-  if (chat) {
-    const threads = join(home, 'threads', job.coordinator, job.pairingId);
-    sessionFolder = join(threads, job.profile.thread);
-    if (!continuing) {
-      mkdirSync(threads, { recursive: true, mode: 0o700 });
-      mkdirSync(sessionFolder, { mode: 0o700 }); // Never adopt an earlier abandoned workspace.
-    }
-  }
+  const chat = isChatKind(job.profile.kind), continuing = chat && job.profile.turn > 1;
+  const sessionFolder = chat ? threadFolder(home, job, continuing) : folder;
   let workspace = join(sessionFolder, JOB_FILES.workspace);
+  if (job.profile.workspaceName) {
+    if (!continuing) mkdirSync(workspace, { mode: 0o700 });
+    if (!lstatSync(workspace).isDirectory()) throw Error('The worker workspace parent changed.');
+    workspace = join(workspace, job.profile.workspaceName);
+  }
   const sessionFile = join(sessionFolder, JOB_FILES.session);
+  if (continuing) {
+    const info = lstatSync(sessionFile);
+    if (!info.isFile() || info.nlink !== 1) throw Error('The preceding worker session has changed.');
+  }
   if (!continuing) {
     mkdirSync(workspace, { mode: 0o700 });
     if (job.revision) await checkOut(folder, workspace, job.revision, env);
@@ -288,7 +305,7 @@ function begin(job, now) {
   Object.assign(job, { state: 'running', startedAt: at, executions: 1 });
   return { id: job.id, revision: job.revision, model: job.model, effort: job.effort,
     ...(job.profile ? { profile: { ...job.profile }, coordinator: job.coordinator, pairingId: job.pairingId, expectedWorkerId: job.expectedWorkerId,
-      previousWorkspace: job.previousWorkspace ?? null, previousSessionId: job.previousSessionId ?? null, previousSessionDigest: job.previousSessionDigest ?? null } : {}) };
+      testImage: job.testImage ?? null, previousWorkspace: job.previousWorkspace ?? null, previousSessionId: job.previousSessionId ?? null, previousSessionDigest: job.previousSessionDigest ?? null } : {}) };
 }
 
 /**

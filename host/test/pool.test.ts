@@ -35,6 +35,7 @@ test('pool overview projects public machine facts and only active jobs', async (
     writeFileSync(join(pool, 'contact.json'), JSON.stringify({
       alpha: { reachable: false, facts: { capabilities: ['durable-chat-v1', 'private-detail'] } },
       beta: { reachable: true },
+      gamma: { reachable: true, facts: { capabilities: ['workspace-chat-v1', 'test-chat-v1', 'private-detail'] } },
     }))
     const record = (suffix: string, fields: object) => {
       const id = `job-00000000000${suffix}`
@@ -51,7 +52,7 @@ test('pool overview projects public machine facts and only active jobs', async (
       machines: [
         { name: 'alpha', workerId: '6d08943b-f091-4ac6-8dcc-0c299e88ce95', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: expect.stringMatching(/^[0-9a-f]{64}$/), capabilities: ['durable-chat-v1'], eligible: true, revoked: false, reachable: false, occupied: 1, slots: 2, free: 1 },
         { name: 'beta', eligible: false, revoked: true, reachable: true, occupied: 0, slots: 2, free: 0 },
-        { name: 'gamma', eligible: false, revoked: false, reachable: null, occupied: 0, slots: 2, free: 2 },
+        { name: 'gamma', capabilities: ['workspace-chat-v1', 'test-chat-v1'], eligible: false, revoked: false, reachable: true, occupied: 0, slots: 2, free: 2 },
       ],
       jobs: [
         { id: 'job-000000000001', title: '1', state: 'running', machine: 'alpha', pin: null, contactLost: true, cancelPending: true },

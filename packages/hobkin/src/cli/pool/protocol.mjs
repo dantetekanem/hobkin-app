@@ -85,9 +85,14 @@ const coordinatorOk = (coordinator, withToken) => isObject(coordinator) && UUID.
   && (!withToken || TOKEN.test(coordinator.token ?? ''));
 
 export const CHAT = 'durable-chat-v1';
+export const WORKSPACE_CHAT = 'workspace-chat-v1';
+export const TEST_CHAT = 'test-chat-v1';
+export const isChatKind = kind => [CHAT, WORKSPACE_CHAT, TEST_CHAT].includes(kind);
+export const validTestImage = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
+export const validWorkspaceName = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(value);
 export const CHILD = 'owned-subagent-v1';
 export const PACKET = 'ludicrous-packet-v1';
-export const CAPABILITIES = Object.freeze([CHAT, CHILD, PACKET]);
+export const CAPABILITIES = Object.freeze([CHAT, CHILD, PACKET, WORKSPACE_CHAT, TEST_CHAT]);
 
 const keysOnly = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
 const name = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(value);
@@ -96,7 +101,15 @@ export const safeRelative = path => typeof path === 'string' && (path === '.' ||
 
 export function validProfile(profile, id) {
   switch (profile?.kind) {
-    case CHAT: return keysOnly(profile, ['kind', 'thread', 'turn', 'relativeCwd']) && typeof profile.thread === 'string' && UUID.test(profile.thread) && Number.isSafeInteger(profile.turn) && profile.turn > 0 && safeRelative(profile.relativeCwd);
+    case CHAT:
+    case WORKSPACE_CHAT:
+    case TEST_CHAT: {
+      const named = profile.kind !== CHAT;
+      return keysOnly(profile, ['kind', 'thread', 'turn', 'relativeCwd', ...(named ? ['workspaceName', 'source'] : [])])
+        && typeof profile.thread === 'string' && UUID.test(profile.thread) && Number.isSafeInteger(profile.turn) && profile.turn > 0
+        && safeRelative(profile.relativeCwd) && (!named || (validWorkspaceName(profile.workspaceName)
+          && (profile.source === 'project' || (profile.source === 'empty' && profile.relativeCwd === '.'))));
+    }
     case CHILD: return keysOnly(profile, ['kind', 'relativeCwd']) && (profile.relativeCwd === undefined || safeRelative(profile.relativeCwd));
     case PACKET: return keysOnly(profile, ['kind', 'runId', 'grantId', 'area', 'packet', 'attempt', 'packetHash']) && name(profile.runId) && typeof profile.grantId === 'string' && UUID.test(profile.grantId)
       && name(profile.area) && name(profile.packet) && profile.attempt === id && SHA256.test(profile.packetHash);
@@ -117,6 +130,11 @@ function profileHeaderProblem(header) {
   if (!SHA256.test(header.fingerprint)) return 'profile fingerprint';
   if (header.op !== 'accept-profile') return JOB_ID.test(header.jobId) && !header.source ? null : 'job id';
   const job = header.job;
+  if ([WORKSPACE_CHAT, TEST_CHAT].includes(job?.profile?.kind)) {
+    if (job.profile.source === 'empty' && (job.revision != null || header.source !== undefined)) return 'empty workspace source';
+    if (job.profile.source === 'project' && (typeof job.revision !== 'string' || !REVISION.test(job.revision)
+      || (header.source !== undefined) !== (job.profile.turn === 1))) return 'project workspace source';
+  }
   return keysOnly(job, ['id', 'title', 'brief', 'tools', 'revision', 'model', 'effort', 'profile', 'projectId']) && validModel(job.model, job.effort)
     && typeof job.id === 'string' && validProfile(job.profile, job.id) && SHA256.test(job.projectId) && !(job.profile.kind === PACKET && !job.revision) ? null : 'protected job';
 }

@@ -55,7 +55,7 @@ import {
 import { PI_PACKAGES } from '../setup/pi-packages.ts'
 import type { ProofRun } from '../protocol/proofs.ts'
 import type { LudicrousFolder, LudicrousState } from '../protocol/ludicrous.ts'
-import type { PoolDestination, PoolOverview } from '../protocol/pool.ts'
+import type { PoolDestination, PoolOverview, PoolWorkspace } from '../protocol/pool.ts'
 import type { RoutineTemplatesList } from '../protocol/routine-templates.ts'
 import { METRICS_DAYS_MAX, type WorkMetrics } from '../protocol/metrics.ts'
 import type { ActivityEntry } from '../protocol/activity.ts'
@@ -861,6 +861,9 @@ export const COMMANDS = {
         engine: hobkinEngine,
         machine: Type.Optional(poolTarget),
         subagentMachine: Type.Optional(poolTarget),
+        workspace: Type.Optional(Type.Object({
+          name: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$' }), source: oneOf(['empty', 'project'] as const), testing: Type.Boolean(),
+        }, { additionalProperties: false })),
         selectedTier: Type.Optional(Type.Union([tierName, Type.Null()])),
         text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
         title: Type.Optional(words(HOBKIN_TITLE_MAX)),
@@ -868,8 +871,11 @@ export const COMMANDS = {
       },
       { additionalProperties: false },
     ),
-    rule: ({ engine, selectedTier, mode, machine, subagentMachine }) => {
+    rule: ({ cwd, engine, selectedTier, mode, machine, subagentMachine, workspace }) => {
       const { kind } = engine as { kind: string }
+      if (workspace && !machine) return 'a worker workspace requires an external chat destination'
+      if ((workspace as PoolWorkspace | undefined)?.source === 'empty' && cwd !== '~') return 'an empty worker workspace takes no Mac folder'
+      if ((workspace as PoolWorkspace | undefined)?.source === 'project' && !(cwd as string).startsWith('/')) return 'a seeded worker workspace requires a full checkout path'
       if ((machine || subagentMachine) && (kind === 'claude' || mode)) return 'external compute requires an ordinary Pi chat'
       if (machine && subagentMachine) return 'external subagents require a parent chat on This Mac'
       if (mode !== undefined && kind === 'claude') return 'autoresearch runs on Pi, so its engine is a tier or a Pi model'

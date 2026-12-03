@@ -29,6 +29,15 @@ test('a new launch remembers the exact worker and child choice for this home, pr
   expect(lastCompute(ludicrous, storage)).toEqual(local)
 })
 
+test('Home remembers worker workspace defaults but not an executable authorization', () => {
+  const storage = windowStorage()
+  const scope = { ...chat, project: null }
+  const workspace = { name: 'custom', source: 'empty' as const, testing: true }
+  rememberCompute(scope, { machine: worker, subagents: null, workspace }, storage)
+  expect(lastCompute(scope, storage)).toEqual({ machine: worker, subagents: null, workspace: { ...workspace, testing: false } })
+  expect(lastCompute(chat, storage)).toEqual(local)
+})
+
 test('without storage or a complete scope a form still opens locally', () => {
   const blocked = { getItem() { throw Error('Storage unavailable') }, setItem() { throw Error('Storage unavailable') } }
   expect(() => rememberCompute(chat, { machine: worker, subagents: worker }, blocked)).not.toThrow()

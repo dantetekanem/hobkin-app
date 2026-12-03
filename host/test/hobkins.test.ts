@@ -126,6 +126,29 @@ test('a named compute choice can only start via the external-aware runtime, neve
   assert.equal(calls.length, 3)
 })
 
+test('only a live workspace-aware window can start a named worker folder', async t => {
+  const machine = { name: 'studio', workerId: '05950f7f-63f2-448a-a677-b51625f257ac', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const workspace = { name: 'Unit_tests-2', source: 'empty', testing: false }
+  const args = { ...start('~', { kind: 'pi', model: 'fixture/test', effort: 'low' }), machine, workspace }
+  const calls: unknown[] = []
+  const runtime = { startWorkspaceOnCompute: async (spec: unknown) => { calls.push(spec); return { id: summary.id, run: null } } }
+  const home = join(temporaryDirectory(t), 'metadata-only-home') // No directory to stat or checkout to discover.
+  const { handlers } = fixture(t, { externalCompute: true, home }, runtime)
+  assert.equal((await runCommand(handlers, 'hobkin.start', args)).ok, true)
+  for (const change of [
+    { machine: undefined }, { machine: undefined, subagentMachine: machine }, { subagentMachine: machine },
+    { mode: 'autoresearch' }, { engine: { kind: 'claude' } }, { cwd: '/tmp' },
+    ...[null, false, { ...workspace, name: '../escape' }, { ...workspace, name: 'x'.repeat(49) },
+      { ...workspace, testing: 'true' }, { name: 'scratch', source: 'empty' },
+      { ...workspace, source: 'other' }, { ...workspace, cwd: '/' }].map(workspace => ({ workspace })),
+  ]) assert.equal((await runCommand(handlers, 'hobkin.start', { ...args, ...change })).ok, false)
+  const legacy = { start: runtime.startWorkspaceOnCompute, startOnCompute: runtime.startWorkspaceOnCompute }
+  for (const denied of [fixture(t, { externalCompute: true }, legacy), fixture(t, {}, runtime)]) {
+    assert.equal((await runCommand(denied.handlers, 'hobkin.start', args)).ok, false)
+  }
+  assert.deepEqual(calls, [{ ...args, cwd: home }])
+})
+
 test('only the live window can submit the next externally authorized turn', async t => {
   const calls: string[] = []
   const response = { started: true, queued: false, run: 'hobkin:a1b2c3d4:2' }

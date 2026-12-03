@@ -85,6 +85,8 @@ class Node {
     return this.childNodes.flatMap(child => child.tagName === 'OPTION' ? [child] : child.options)
   }
   value = ''
+  type = ''
+  checked = false
   private listeners: Record<string, (event: object) => void> = {}
   addEventListener(type: string, listener: (event: object) => void, capture = false) {
     if (!capture && (type === 'click' || type === 'change')) this.listeners[type] = listener
@@ -94,7 +96,11 @@ class Node {
     const event = { type, button: 0, target: this }
     for (let node: Node | null = this; node; node = node.parentNode) node.listeners[type]?.(event)
   }
-  click() { this.bubble('click') }
+  click() {
+    if (this.attributes.disabled !== undefined) return
+    if (this.type === 'checkbox') this.checked = !this.checked
+    this.bubble('click')
+  }
   choose(value: string) { this.value = value; this.bubble('change') }
 }
 

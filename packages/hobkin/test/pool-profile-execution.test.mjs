@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLink } from '../src/cli/pool/link.mjs';
 import { submitJob, tickPool } from '../src/cli/pool/coordinator.mjs';
 import { allowProject, pairMachine } from '../src/cli/pool/machines.mjs';
-import { JOB_FILES, initWorker, readJobs as workerJobs } from '../src/cli/pool/worker-home.mjs';
+import { fingerprint, signRequest } from '../src/cli/pool/profile-wire.mjs';
+import { JOB_FILES, initWorker, readPairing, readJobs as workerJobs } from '../src/cli/pool/worker-home.mjs';
 import { UUID, newId, newJobId } from '../src/cli/pool/protocol.mjs';
+import { makeBundle } from '../src/cli/pool/source.mjs';
 import { readJob } from '../src/cli/pool/jobs.mjs';
 
 const workerMain = fileURLToPath(new URL('./fixtures/pool-profile-worker.mjs', import.meta.url));
@@ -41,7 +43,7 @@ async function fixture(t) {
     }
     return readJob(root, job.id);
   }
-  return { execute, root, home, cwd, paired, sent, git };
+  return { execute, root, home, cwd, paired, sent, git, link };
 }
 
 test('the selected worker process keeps real Pi history and uncommitted edits across turns on the original checkout', async t => {
@@ -70,6 +72,50 @@ test('the selected worker process keeps real Pi history and uncommitted edits ac
   assert.equal(missing.state, 'failed'); assert.equal(existsSync(join(thread, JOB_FILES.session)), false);
   const stale = await f.execute('Never restart a missing session.', { ...profile, turn: 2 });
   assert.equal(stale.state, 'refused');
+});
+
+for (const source of ['empty', 'project']) test(`a signed ${source} workspace chat creates and resumes only its named folder`, async t => {
+  const { home, paired, link, cwd, git } = await fixture(t);
+  const revision = source === 'project' ? git('rev-parse', 'HEAD') : null;
+  const bundle = revision && await makeBundle({ top: cwd, revision });
+  if (bundle) t.after(bundle.cleanup);
+  const relativeCwd = revision ? 'sub' : '.';
+  const { id, tokenHash } = readPairing(home).coordinator;
+  const thread = newId(), name = 'My_Project-2';
+  const base = { kind: 'workspace-chat-v1', thread, relativeCwd, workspaceName: name, source };
+  async function turn(number, brief, changes = {}) {
+    const job = { id: newJobId(), title: 'workspace', brief, tools: [], model: 'openai/gpt-4.1', effort: 'off', revision,
+      projectId: 'f'.repeat(64), profile: { ...base, turn: number, ...changes } };
+    const send = number === 1 && bundle;
+    const header = signRequest(tokenHash, { op: 'accept-profile', coordinator: { id }, workerId: paired.workerId, job, fingerprint: fingerprint(job),
+      ...(send ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}) });
+    const result = await link.call(paired, header, send ? readFileSync(bundle.file) : null);
+    return { reply: result.reply, job };
+  }
+  const first = await turn(1, 'Please remember amber');
+  assert.equal(first.reply.ok, true, JSON.stringify(first.reply));
+  const record = (await workerJobs(home))[first.job.id];
+  assert.equal(record.state, 'finished', record.error);
+  const folder = join(home, 'threads', id, record.pairingId, thread);
+  const named = join(folder, 'workspace', name), working = join(named, relativeCwd);
+  assert.equal(readFileSync(join(working, 'kept.txt'), 'utf8'), 'amber');
+  assert.equal(existsSync(join(named, '.git')), Boolean(revision));
+  if (revision) assert.equal(readFileSync(join(working, 'committed.txt'), 'utf8'), 'at R');
+  const lines = readFileSync(join(folder, JOB_FILES.session), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(lines[0].cwd, working);
+  assert.deepEqual(lines.flatMap(line => line.message?.toolsAdded?.map(tool => tool.name) ?? []).sort(), ['workspace_list', 'workspace_read', 'workspace_write']);
+  assert.equal((await turn(2, 'different folder', { workspaceName: 'other' })).reply.code, 'wrong-turn');
+  assert.equal((await turn(2, 'need tests', { kind: 'test-chat-v1' })).reply.code, 'unsupported-profile');
+  const second = await turn(2, 'Recall the first answer.');
+  assert.equal(second.reply.ok, true);
+  const resumed = (await workerJobs(home))[second.job.id];
+  assert.equal(resumed.state, 'finished', resumed.error);
+  assert.equal(resumed.sessionId, record.sessionId);
+  const moved = join(folder, 'relocated');
+  renameSync(named, moved); symlinkSync(moved, named);
+  const changed = await turn(3, 'Recall the first answer.');
+  assert.equal((await workerJobs(home))[changed.job.id].state, 'failed');
+  assert.equal(readFileSync(join(moved, relativeCwd, 'kept.txt'), 'utf8'), 'amber');
 });
 
 test('an authorized leaf gets a distinct worker Pi session with a signed parent result and no child-launch tool', async t => {

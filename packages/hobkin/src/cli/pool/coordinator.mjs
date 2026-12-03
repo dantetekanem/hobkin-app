@@ -3,8 +3,9 @@ import { CHILD, PACKET, fingerprint, wireJob } from './profile-wire.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import lockfile from 'proper-lockfile';
-import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, UUID, newJobId, sha256 } from './protocol.mjs';
-import { place } from './placement.mjs';
+import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, UUID, newJobId, sha256, validProfile } from './protocol.mjs';
+import { allowedProject, emptyScope, emptyWorkspace, namedWorkspace, place } from './placement.mjs';
+import { windowWorkspaceSpec } from './chat.mjs';
 import { makeBundle, projectOf } from './source.mjs';
 import { askCancel, askedCancel, askedCancels, forgetCancel, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
 import { coordinatorIdentity, factsOf, poolMachines, readContact, readMachines, writeContact } from './machines.mjs';
@@ -47,13 +48,17 @@ export function submitJob(root, spec, { now = Date.now(), onEnd, authorizeDispat
   if (!Array.isArray(tools) || !tools.every(tool => typeof tool === 'string' && TOOL.test(tool))) throw Error('A pool job names its tools such as git or cargo.');
   if (revision !== null && !REVISION.test(revision)) throw Error('A pool job names its revision by the whole name of a commit.');
   if (!spec.profile && (spec.id !== undefined || spec.expectedWorkerId !== undefined)) throw Error('A reserved external job needs an explicit execution profile.');
+  if (spec.profile !== undefined && !validProfile(spec.profile, spec.id)) throw Error('Invalid external worker profile.');
+  if (spec.workspace !== undefined || (namedWorkspace(spec.profile) && !windowWorkspaceSpec(root, spec))) throw Error('Only the window that owns a workspace turn can submit it.');
+  const blank = emptyWorkspace(spec.profile);
+  if (blank && (cwd !== null || revision !== null)) throw Error('An empty workspace takes no checkout or revision.');
   const brief = briefOf(briefFile);
-  const project = projectOf(cwd);
+  const project = blank ? { key: emptyScope(spec.profile.thread), top: null } : projectOf(cwd);
   if (spec.profile && project.key !== spec.expectedProject) throw Error('The authorized project no longer matches this checkout.');
   if (revision && !project.git) throw Error(`A revision needs a git checkout, and ${cwd} is not in one.`);
   const job = {
     id: newJobId(), title: String(title).slice(0, 200), createdAt: stamp(now), state: 'queued', reason: null,
-    pin, machine: null, workerId: null, project: project.key, top: project.top, cwd: resolve(cwd), revision, tools: [...new Set(tools)],
+    pin, machine: null, workerId: null, project: project.key, top: project.top, cwd: blank ? null : resolve(cwd), revision, tools: [...new Set(tools)],
     ...(tier ? { tier } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
     briefFile: resolve(briefFile), caller, executions: 0, contact: null, cancel: null, result: null, patch: null,
   };
@@ -459,6 +464,24 @@ async function sendAll(tick, machine, jobs) {
   }
 }
 
+function stoppedBeforeTransfer(tick, job) {
+  const cancel = askedCancel(tick.root, job.id);
+  if (!cancel) return false;
+  stopUnsent(tick, job, cancel.requestedAt, 'Cancelled before transfer. Nothing was sent.');
+  save(tick, job);
+  return true;
+}
+
+async function ownerAllows(tick, job) {
+  try {
+    if (await finalOwnerGuard(tick.root, job) === 'allow') return true;
+    requeue(tick, job, namedWorkspace(job.profile) ? 'Waiting for the window that owns this workspace turn.' : 'Waiting for the authorizing parent session.');
+  } catch (error) {
+    if (!stoppedBeforeTransfer(tick, job)) refuse(tick, job, error.message);
+  }
+  return false;
+}
+
 /** No task bytes have left yet, even when a profile/model probe is lost. Revalidate after both bundle and asynchronous consent. */
 async function transferFence(tick, machine, job, sent) {
   if (fingerprint(sent) !== job.fingerprint) { fail(tick, job, 'The immutable input changed. Nothing was sent.'); return 'skip'; }
@@ -468,14 +491,12 @@ async function transferFence(tick, machine, job, sent) {
   if (!probe) { requeue(tick, job, job.contact?.message); return 'offline'; }
   if (!probe.ok) { refuse(tick, job, probe.message); return 'skip'; }
   try {
-    if (projectOf(job.cwd).key !== job.project) throw Error('The authorized checkout changed before transfer.');
-    if (await finalOwnerGuard(tick.root, job) === 'wait') { requeue(tick, job, 'Waiting for the authorizing parent session.'); return 'skip'; }
+    if (!emptyWorkspace(job.profile) && projectOf(job.cwd).key !== job.project) throw Error('The authorized checkout changed before transfer.');
   } catch (error) { refuse(tick, job, error.message); return 'skip'; }
+  if (!await ownerAllows(tick, job)) return 'skip';
   const after = currentProfileProblem(tick, job);
   if (after) { refuse(tick, job, after); return 'skip'; }
-  const cancel = askedCancel(tick.root, job.id);
-  if (cancel) { stopUnsent(tick, job, cancel.requestedAt, 'Cancelled before transfer. Nothing was sent.'); save(tick, job); return 'skip'; }
-  return 'send';
+  return stoppedBeforeTransfer(tick, job) ? 'skip' : 'send';
 }
 
 /**
@@ -487,10 +508,11 @@ async function send(tick, machine, job) {
   const current = readMachines(tick.root)[machine.name];
   const roleProblem = currentProfileProblem(tick, job);
   if (roleProblem) { refuse(tick, job, roleProblem); return true; }
-  if (!current || current.revokedAt || current.workerId !== machine.workerId || !(current.projects ?? []).includes(job.project)) {
+  if (!current || current.revokedAt || current.workerId !== machine.workerId || !allowedProject(current, job)) {
     requeue(tick, job, null);
     return true;
   }
+  if (namedWorkspace(job.profile) && !await ownerAllows(tick, job)) return true;
   let brief;
   try {
     brief = briefOf(job.briefFile);

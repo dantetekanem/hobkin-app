@@ -6,7 +6,7 @@
 declare module 'hobkin/src/cli/application.mjs' {
   import type { ExecutionTarget, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
   import type { HobkinConversation, HobkinEngine, HobkinMode, HobkinReach, HobkinSummary } from '#shared/protocol/hobkins.ts'
-  import type { PoolTarget } from '#shared/protocol/pool.ts'
+  import type { PoolTarget, PoolWorkspace } from '#shared/protocol/pool.ts'
   import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
   import type { QuestionStep, StepReply } from '#shared/protocol/question.ts'
 
@@ -24,6 +24,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }): Promise<{ id: string; run: string | null }>
     /** Separate entry: an older runtime must not discard the external selection and run locally. */
     startOnCompute?(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; machine?: PoolTarget; subagentMachine?: PoolTarget }): Promise<{ id: string; run: string | null }>
+    /** Old runtimes that ignore workspace fields must not silently select an ordinary chat. */
+    startWorkspaceOnCompute?(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; machine: PoolTarget; workspace: PoolWorkspace }): Promise<{ id: string; run: string | null }>
     /** Atomically updates the native records and refreshes the runtime's record cache. */
     change?<T>(update: (records: Record<string, { engine: HobkinEngine }>) => T): Promise<T>
     /**

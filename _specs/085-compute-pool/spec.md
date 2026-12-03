@@ -41,6 +41,9 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 - A10. Ludicrous mode can use an explicitly selected worker for build packets. Planning, packet ownership, checks and landing remain under the conductor’s control. Stop cannot claim a remote packet stopped before confirmation.
 - A11. External subagents need a separate, visible authorization for this run, worker and project. An ordinary local Pi parent can receive it for its first turn. A remote chat cannot grant its own children permission. In each launch form, remember its last choice for that project, but do not treat opening a form or a stored preference as permission to send anything. A missing, replaced, unsupported or disallowed worker is not permission to use a different one.
 
+- A12. ⌘N starts with an unchecked **Use external compute** checkbox beside Folder. Checking it shows the available destinations but creates nothing. While checked, Start requires a selected external destination for the chat or its helpers. Unchecking it restores local launch. From Home, the user can name an empty folder on the chosen worker instead of choosing a Mac checkout. Starting there sends no Mac files. Bringing an existing project is a distinct choice and still requires its grant.
+- A13. The user can authorize builds and tests in an external workspace. Commands get a disposable, offline copy of its current files, not the worker’s login, the Mac, or either machine’s home. The conversation receives the exit status and bounded output. An unavailable test environment must not fall back to running commands directly on the worker or Mac.
+
 ## Proof
 
 - A1. check: delegate locally, then pair a Linux VM with one slot and ask Pi there to report the hostname and project revision. Compare both to the VM and inspect the result on the Mac.
@@ -53,6 +56,8 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 - A8. check: pair two different workers in Settings, reopen the list, grant a project to only one, then remove it. The other worker and its permissions must stay unchanged. The pairing code must not reach integration hooks, workflows or logs.
 
 - A9–A11. Check two turns on the selected worker, including a change in the first turn visible in the second. Submit only from the window; an unsupported host, expired permission or different pairing must refuse before a brief, source or local fallback is launched. Check a Ludicrous packet through landing in its run branch only. Exercise child delegation both with and without permission. Reopen each form and check the last choice is shown without sending a job; change the project or replace the worker and check the previous authorization does not travel.
+
+- A12–A13. From Home, open and dismiss the control: no launch or folder is created. Start a named empty workspace; verify no checkout or bundle left the Mac. In a separate authorized project workspace, run a passing and a failing test against a worker edit. Check the reported results, that the test’s generated files stay in its disposable copy, and that a chat without testing permission cannot run code. Repeat on the paired Linux worker before calling testing live.
 
 ## Steps
 
@@ -67,6 +72,8 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 - [ ] S7 (A9). ⌘N routes to the selected machine. The window command, coordinator and detached test worker completed two turns in one Pi session; a worker edit survived reopening the coordinator and the Mac checkout stayed unchanged. Left: two turns in the native window on the Proxmox worker.
 - [ ] S8 (A10). An approved Ludicrous packet ran on a local test worker and landed once on its run branch. Stop kept unconfirmed packets pending. Ordinary delegation still returns patches without applying them. Left: a window-approved run on the actual worker.
 - [ ] S9 (A11). The forms remember their last successful choices by project without granting access on open. A local test parent used one authorized external child, joined its report and lost the grant before turn two. Left: observe an explicitly authorized child on Proxmox.
+
+- [ ] S10 (A12, A13). The mounted ⌘N form and local workers exercised named empty and project folders. Test results include the command's own exit and output, separate from the model's wording. A runner fixture exercised the disposable copy, timeout and output limits; the native Linux test was skipped. Left: enable the test environment with permission and verify passing and failing commands on Proxmox.
 
 ## Open questions
 

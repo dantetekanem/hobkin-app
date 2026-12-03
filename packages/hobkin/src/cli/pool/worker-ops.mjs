@@ -4,9 +4,9 @@ import { hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOBKIN_VERSION } from '../version.mjs';
-import { CHAT, authenticatedRequest, fingerprint, pairingGeneration, signReply, validProfile } from './profile-wire.mjs';
+import { TEST_CHAT, WORKSPACE_CHAT, isChatKind, authenticatedRequest, fingerprint, pairingGeneration, signReply, validProfile } from './profile-wire.mjs';
 import { PROFILE_OPS, MOST_PATCH_BYTES, refusal, sameDigest, tokenHash } from './protocol.mjs';
-import { INTERRUPTED, JOB_FILES, capabilitiesOf, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
+import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
 
 /**
  * A worker's answer to each op of the pool protocol (085-compute-pool), one function per op. `hello` and `pair` answer
@@ -87,7 +87,7 @@ function userOf(env, uid) {
 }
 
 /** Who the worker is and what it runs. Never job data. */
-function hello({ config, env, uid }, pairing, coordinatorId) {
+async function hello({ config, env, uid, checkImage }, pairing, coordinatorId) {
   return {
     ok: true,
     worker: { id: config.workerId, name: config.name },
@@ -101,7 +101,7 @@ function hello({ config, env, uid }, pairing, coordinatorId) {
     user: userOf(env, uid),
     tools: toolsOf(config, env),
     slots: config.slots,
-    capabilities: capabilitiesOf(config),
+    capabilities: capabilitiesOf(config, await readyTestImage(config, checkImage)),
   };
 }
 
@@ -152,13 +152,13 @@ function startRunner(home, jobId, env) {
  * nothing new is kept or run. A new job is refused when it lacks its source, needs a tool this worker lacks, or finds
  * every slot busy; otherwise its folder is made, its runner started and its record kept, all under the home's lock.
  */
-async function accept({ home, config, env, now, launchRunner = startRunner }, { coordinator, job, fingerprint: hash, workerId }, source) {
+async function accept({ home, config, env, now, launchRunner = startRunner }, { coordinator, job, fingerprint: hash, workerId, source: bundle }, source, readyImage = null) {
   return withJobStore(home, async store => {
     if (job.profile) {
       config = readConfig(home);
       const pairing = readPairing(home).coordinator;
       if (config?.workerId !== workerId || !pairing || pairing.id !== coordinator.id || pairingGeneration(pairing.tokenHash) !== coordinator.pairingId) return refusal('unpaired');
-      if (!capabilitiesOf(config).includes(job.profile.kind)) return refusal('unsupported-profile', 'This worker is not configured to execute the requested Pi profile.');
+      if (!capabilitiesOf(config, readyImage).includes(job.profile.kind)) return refusal('unsupported-profile', 'This worker is not configured to execute the requested Pi profile.');
       if (!modelAllowed(config, job.model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
       if (!validProfile(job.profile, job.id) || fingerprint(job) !== hash) return refusal('bad-request', 'The execution profile or immutable payload did not match.');
     }
@@ -166,16 +166,20 @@ async function accept({ home, config, env, now, launchRunner = startRunner }, { 
     const known = jobs[job.id];
     if (known) {
       return mine(jobs, coordinator, job.id) && (hash ?? null) === (known.fingerprint ?? null)
+        && (job.profile?.kind !== TEST_CHAT || known.testImage === readyImage)
+        && (![WORKSPACE_CHAT, TEST_CHAT].includes(job.profile?.kind) || known.sourceDigest === (bundle?.sha256 ?? null))
         ? { ok: true, duplicate: true, receipt: receiptOf(known) }
         : refusal('bad-request', 'This job id already belongs to another coordinator, pairing or input.');
     }
     if (job.profile && existsSync(jobFolder(home, job.id))) return refusal('lost-receipt', 'An earlier attempt left a workspace without a receipt. Its outcome is unknown; it was not repeated.');
     let prior = null;
-    if (job.profile?.kind === CHAT) {
-      prior = Object.values(jobs).filter(other => other.profile?.kind === CHAT && other.profile.thread === job.profile.thread && other.coordinator === coordinator.id)
+    if (isChatKind(job.profile?.kind)) {
+      prior = Object.values(jobs).filter(other => isChatKind(other.profile?.kind) && other.profile.thread === job.profile.thread && other.coordinator === coordinator.id)
         .sort((a, b) => b.profile.turn - a.profile.turn)[0];
       if (prior ? prior.state !== 'finished' || prior.pairingId !== coordinator.pairingId || job.profile.turn !== prior.profile.turn + 1 || prior.projectId !== job.projectId
-        || prior.revision !== job.revision || prior.profile.relativeCwd !== job.profile.relativeCwd || !prior.sessionDigest : job.profile.turn !== 1) {
+        || prior.revision !== (job.revision ?? null) || prior.profile.kind !== job.profile.kind || prior.profile.source !== job.profile.source
+        || prior.profile.workspaceName !== job.profile.workspaceName || (job.profile.kind === TEST_CHAT && prior.testImage !== readyImage)
+        || prior.profile.relativeCwd !== job.profile.relativeCwd || !prior.sessionDigest : job.profile.turn !== 1) {
         return refusal('wrong-turn', 'This worker conversation has no matching completed preceding turn, or already has this turn.');
       }
       if (prior && source) return refusal('bad-request', 'A continuing worker conversation does not take a new checkout.');
@@ -192,6 +196,8 @@ async function accept({ home, config, env, now, launchRunner = startRunner }, { 
       executions: 0, revision: job.revision ?? null, tools: [...(job.tools ?? [])], model: job.model ?? null, effort: job.effort ?? null,
       error: null, cancel: null, runner: null, result: null,
       ...(job.profile ? { profile: job.profile, projectId: job.projectId, pairingId: coordinator.pairingId, expectedWorkerId: workerId, fingerprint: hash,
+        ...(job.profile.kind === TEST_CHAT ? { testImage: readyImage } : {}),
+        ...([WORKSPACE_CHAT, TEST_CHAT].includes(job.profile.kind) ? { sourceDigest: bundle?.sha256 ?? null } : {}),
         ...(prior ? { previousSessionId: prior.sessionId, previousSessionDigest: prior.sessionDigest, previousWorkspace: prior.workspaceIdentity } : {}) } : {}),
     };
     try {
@@ -289,15 +295,16 @@ async function answerProfile(context, header, source) {
   const run = async () => {
     if (header.op === 'profile-probe' || header.op === 'accept-profile') {
       const { kind, model, effort } = header.job ? { ...header.job, kind: header.job.profile.kind } : header;
-      if (!capabilitiesOf(config).includes(kind)) return refusal('unsupported-profile', 'This worker is not configured for that protected profile.');
+      const readyImage = kind === TEST_CHAT ? await readyTestImage(config, context.checkImage) : null;
+      if (!capabilitiesOf(config, readyImage).includes(kind)) return refusal('unsupported-profile', 'This worker is not configured for that protected profile.');
       if (!modelAllowed(config, model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
       try {
         const check = context.checkModel ?? (await import('./profile-session.mjs')).checkProfileModel;
         if (!await check(model, effort)) throw Error();
       } catch { return refusal('unsupported-model', 'The requested Pi SDK, model, login or thinking level is unavailable on this worker.'); }
       const latest = readConfig(home);
-      if (!modelAllowed(latest, model) || !capabilitiesOf(latest).includes(kind)) return refusal('unsupported-profile', 'The worker profile changed during negotiation.');
-      return header.op === 'profile-probe' ? { ok: true } : accept(context, { ...header, coordinator }, source);
+      if (!modelAllowed(latest, model) || !capabilitiesOf(latest, readyImage).includes(kind)) return refusal('unsupported-profile', 'The worker profile changed during negotiation.');
+      return header.op === 'profile-probe' ? { ok: true } : accept(context, { ...header, coordinator }, source, readyImage);
     }
     const job = await readJob(home, coordinator, header.jobId, context.now);
     if (!job) return existsSync(jobFolder(home, header.jobId))
@@ -315,8 +322,8 @@ async function answerProfile(context, header, source) {
  * The reply to one request that holds up, for the worker whose home and configuration are given. `uid` is the user it
  * runs as, which `hello` reports.
  */
-export function answerOp(header, source, { home, config, env = process.env, uid, now = Date.now, launchRunner, checkModel }) {
-  const context = { home, config, env, uid, now, launchRunner, checkModel };
+export function answerOp(header, source, { home, config, env = process.env, uid, now = Date.now, launchRunner, checkModel, checkImage }) {
+  const context = { home, config, env, uid, now, launchRunner, checkModel, checkImage };
   if (PROFILE_OPS.includes(header.op)) return answerProfile(context, header, source);
   if (header.op === 'hello') return hello(context, readPairing(home), header.coordinator?.id);
   if (header.op === 'pair') return pair(context, header);

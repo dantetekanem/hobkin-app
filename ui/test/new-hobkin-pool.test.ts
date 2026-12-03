@@ -23,6 +23,18 @@ test('saved targets must never launch after their identity, capability or grant 
   expect(chatComputeArgs({ status: 'loading', snapshot: null }, choices, true)).toBeNull()
 })
 
+test('empty workspaces need a current pairing and workspace capability, not a Mac project grant', () => {
+  const workspace = { name: 'my_workspace', source: 'empty' as const, testing: false }
+  const choices = { machine: target, subagents: null }
+  const worker = { ...capable, eligible: false, capabilities: ['workspace-chat-v1'] as PoolMachine['capabilities'] }
+  expect(chatComputeArgs(reading(worker), choices, true, workspace)).toEqual({ machine: target, workspace })
+  expect(chatComputeArgs(reading(worker), choices, true, { ...workspace, source: 'project' })).toBeNull()
+  expect(chatComputeArgs(reading(worker), choices, true, { ...workspace, testing: true })).toBeNull()
+  expect(chatComputeArgs(reading(worker), choices, true, { ...workspace, name: '../bad' })).toBeNull()
+  expect(chatComputeArgs(reading({ ...worker, revoked: true }), choices, true, workspace)).toBeNull()
+  expect(chatComputeArgs(reading({ ...worker, capabilities: ['test-chat-v1'] }), choices, true, { ...workspace, testing: true })).toEqual({ machine: target, workspace: { ...workspace, testing: true } })
+})
+
 test('remote packet submission must bind the approved exact run and current worker', () => {
   expect(packetComputeArgs(reading(), target, 'run-1', true)).toEqual({ workerMachine: target, runId: 'run-1' })
   expect(packetComputeArgs(reading(), null, 'run-1', true)).toEqual({})

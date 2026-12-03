@@ -1,4 +1,12 @@
-import { HOLDS_SLOT } from './protocol.mjs';
+import { isTurnRunId } from '../hobkin-ids.mjs';
+import { pairingGeneration } from './profile-wire.mjs';
+import { HOLDS_SLOT, TEST_CHAT, WORKSPACE_CHAT, sha256, tokenHash, validProfile } from './protocol.mjs';
+
+export const namedWorkspace = profile => profile?.kind === WORKSPACE_CHAT || profile?.kind === TEST_CHAT;
+export const advertises = (facts, kind) => Array.isArray(facts?.capabilities) && facts.capabilities.includes(kind);
+export const emptyWorkspace = profile => namedWorkspace(profile) && profile.source === 'empty';
+export const emptyScope = thread => `worker-workspace:${thread}`;
+export const chatTurnJobId = (thread, turn) => `job-${sha256(`${thread}:${turn}`).slice(0, 12)}`;
 
 /**
  * Where a pool job goes (085-compute-pool), worked out from the job, the paired machines and the jobs alone, so the same
@@ -12,7 +20,16 @@ const at = time => (Number.isFinite(time) ? `${new Date(time).toISOString().slic
 
 const limitOf = machine => (Number.isSafeInteger(machine.slots) && machine.slots > 0 ? machine.slots : 1);
 const toolsOf = machine => (Array.isArray(machine.tools) ? machine.tools : []);
-const allowed = (machine, job) => Array.isArray(machine.projects) && machine.projects.includes(job.project);
+// The only grant-free scope is not a Mac path. It cannot carry a revision, select another worker, or go unpinned.
+// The coordinator separately checks the window's persisted turn before it can send a named workspace job.
+export function allowedProject(machine, job) {
+  if (!emptyWorkspace(job.profile)) return Array.isArray(machine.projects) && machine.projects.includes(job.project);
+  const { thread, turn } = job.profile;
+  return validProfile(job.profile, job.id) && job.project === emptyScope(thread) && job.revision === null && job.top === null && job.cwd === null
+    && job.id === chatTurnJobId(thread, turn) && job.caller?.kind === 'chat' && typeof job.caller.run === 'string' && isTurnRunId(job.caller.run) && job.caller.run.endsWith(`:${turn}`)
+    && job.pin === machine.name && job.expectedWorkerId === machine.workerId && job.expectedPairedAt === machine.pairedAt
+    && !!machine.token && job.pairingId === pairingGeneration(tokenHash(machine.token));
+}
 // A machine nobody has heard from yet counts as reachable: the hello that comes first finds out.
 const online = machine => machine.contact?.reachable !== false;
 const missingOn = (machine, job) => (job.tools ?? []).filter(tool => !toolsOf(machine).includes(tool));
@@ -35,7 +52,7 @@ function placePinned(job, machines, jobs) {
   const machine = Object.hasOwn(machines, job.pin) ? machines[job.pin] : null;
   if (!machine) return { kind: 'refuse', reason: `No machine named ${job.pin} is paired with this hobkin.` };
   if (machine.revokedAt) return { kind: 'refuse', reason: `${machine.name} was revoked on ${at(machine.revokedAt)} and takes no new jobs.` };
-  if (!allowed(machine, job)) {
+  if (!allowedProject(machine, job)) {
     return { kind: 'refuse', reason: `${machine.name} is not allowed to work on ${job.project}. Allow it with hobkin pool allow ${machine.name} ${job.project}.` };
   }
   const why = [];
@@ -48,7 +65,7 @@ function placePinned(job, machines, jobs) {
 
 function placeAnywhere(job, machines, jobs) {
   const byName = Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
-  const candidates = byName.filter(machine => !machine.revokedAt && allowed(machine, job));
+  const candidates = byName.filter(machine => !machine.revokedAt && allowedProject(machine, job));
   if (!candidates.length) {
     return { kind: 'refuse', reason: `No paired machine is allowed to work on ${job.project}. Allow one with hobkin pool allow <machine> ${job.project}.` };
   }
@@ -73,5 +90,8 @@ function placeAnywhere(job, machines, jobs) {
  * job, given the machines by name and every job, whose occupied slots count against their machines.
  */
 export function place(job, machines, jobs) {
+  if (namedWorkspace(job.profile) && (!job.pin || !advertises(machines[job.pin]?.contact?.facts, job.profile.kind))) {
+    return { kind: 'refuse', reason: `The selected worker must advertise ${job.profile.kind} for this workspace.` };
+  }
   return job.pin ? placePinned(job, machines, jobs) : placeAnywhere(job, machines, jobs);
 }

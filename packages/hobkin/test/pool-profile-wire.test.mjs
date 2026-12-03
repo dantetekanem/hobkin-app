@@ -11,6 +11,8 @@ import { allowProject, denyProject, pairMachine, poolMachines, removeMachine, se
 import { projectOf } from '../src/cli/pool/source.mjs';
 import { initWorker, readConfig, readPairing, withJobStore } from '../src/cli/pool/worker-home.mjs';
 import { runWorkerCommand } from '../src/cli/pool/worker-command.mjs';
+import { fingerprint, signRequest } from '../src/cli/pool/profile-wire.mjs';
+import { runJob } from '../src/cli/pool/worker-runner.mjs';
 import { answerOp } from '../src/cli/pool/worker-ops.mjs';
 
 async function fixture(t, custom = false) {
@@ -44,6 +46,26 @@ async function fixture(t, custom = false) {
   const tick = () => tickPool({ root, link, pollMs: 0, onEnd: () => { throw Error('profile job reached generic session delivery'); } });
   return { home, root, spec, hooks, calls, grant, tick, link, submit: (more, options) => submitJob(root, { ...spec, ...more }, options).job };
 }
+
+test('named chat headers bind the source mode and grant only one safe worker folder name', () => {
+  const revision = 'a'.repeat(40), source = { bytes: 1, sha256: 'a'.repeat(64) };
+  const thread = newId();
+  for (const kind of ['workspace-chat-v1', 'test-chat-v1']) {
+    const profile = { kind, thread, turn: 1, relativeCwd: '.', workspaceName: 'Build_2-x', source: 'empty' };
+    function check(change = {}, rev = null, bundle) {
+      return checkRequest({ v: 1, nonce: newId(), mac: 'a'.repeat(64), op: 'accept-profile', workerId: newId(),
+        coordinator: { id: newId() }, fingerprint: 'b'.repeat(64), ...(bundle ? { source: bundle } : {}),
+        job: { brief: 'test', title: 'test', id: newJobId(), projectId: 'c'.repeat(64), revision: rev,
+          model: 'openai/gpt-4.1', effort: 'off', profile: { ...profile, ...change } } });
+    }
+    assert.equal(check(), null);
+    for (const workspaceName of ['', '.', '..', 'foo/bar', '/tmp', '.git', 'x'.repeat(49), ['folder']]) assert.ok(check({ workspaceName }));
+    assert.ok(check({ relativeCwd: 'sub' })); assert.ok(check({}, revision)); assert.ok(check({}, revision, source));
+    assert.ok(check({ source: 'project' }, revision)); assert.ok(check({ source: 'project', turn: 2 }, revision, source));
+    assert.equal(check({ source: 'project', relativeCwd: 'sub' }, revision, source), null);
+    assert.equal(check({ source: 'project', turn: 2 }, revision), null);
+  }
+});
 
 test('repeat admission binds the brief, destination, role and private caller to the same id without rewriting its state', async t => {
   const f = await fixture(t);
@@ -97,6 +119,47 @@ test('an already-paired custom Pi command can opt into the separate SDK profile 
   await configure('off');
   assert.equal(f.submit({ id: newJobId() }).state, 'refused');
   assert.equal(f.calls.filter(call => call.header.job).length, 1);
+});
+
+test('test chats require an operator-selected runnable image and never replay or run under a changed image', async t => {
+  const f = await fixture(t), pairing = readPairing(f.home).coordinator;
+  const image = 'sha256:' + 'c'.repeat(64), other = 'sha256:' + 'd'.repeat(64);
+  const job = { id: newJobId(), title: 'test chat', brief: 'test', model: f.spec.model, effort: 'off', revision: null,
+    projectId: 'a'.repeat(64), profile: { ...f.spec.profile, kind: 'test-chat-v1', workspaceName: 'Checks', source: 'empty' } };
+  const signed = op => signRequest(pairing.tokenHash, { op, workerId: f.spec.expectedWorkerId, coordinator: { id: pairing.id },
+    ...(op === 'accept-profile' ? { job, fingerprint: fingerprint(job) } : { jobId: job.id, fingerprint: fingerprint(job) }) });
+  let runnable = true;
+  const proofFor = imageId => fingerprint({ imageId, runner: 'fixture-1' });
+  const context = () => ({ home: f.home, config: readConfig(f.home), uid: 1000,
+    launchRunner: () => process.pid, checkModel: async () => true, checkImage: async (id, proof) => runnable && proof === proofFor(id) });
+  const accept = () => answerOp(signed('accept-profile'), null, context());
+  const configure = async (value, expected = 0) => {
+    const sink = { write() {} };
+    const verifyTestImage = async id => {
+      if (!runnable) throw Error('The fixture command could not finish.');
+      return proofFor(id);
+    };
+    assert.equal(await runWorkerCommand(['init', '--home', f.home, '--test-image', value], { output: sink, errors: sink, uid: 1000, verifyTestImage }), expected);
+  };
+  assert.equal((await accept()).code, 'unsupported-profile');
+  await configure('latest', 1);
+  assert.equal(readConfig(f.home).testImage, undefined);
+  await configure(image);
+  runnable = false;
+  await configure(other, 1);
+  assert.equal(readConfig(f.home).testImage, image, 'A failed self-test must preserve the previous image.');
+  assert.equal((await accept()).code, 'unsupported-profile');
+  runnable = true;
+  assert.equal((await accept()).duplicate, false);
+  assert.equal((await accept()).duplicate, true);
+  await configure(other);
+  assert.equal((await accept()).ok, false);
+  await configure('off');
+  assert.equal((await accept()).code, 'unsupported-profile');
+  await runJob(f.home, job.id);
+  const status = await answerOp(signed('status-profile'), null, context());
+  assert.equal(status.job.state, 'failed'); assert.match(status.job.error, /profile or pairing changed/);
+  assert.deepEqual(readPairing(f.home).coordinator, pairing);
 });
 
 test('a changed grant after the model probe prevents the bundled source and words from leaving', async t => {

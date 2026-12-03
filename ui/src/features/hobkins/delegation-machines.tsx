@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget } from '#shared/protocol/pool.ts'
+import { poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget, type PoolWorkspace } from '#shared/protocol/pool.ts'
 import { lastCompute, type ComputeChoices, type ComputeScope } from './last-compute.ts'
 import type { PoolReading } from '@/lib/host/pool.ts'
 
@@ -21,20 +21,32 @@ const valueOf = (target: PoolTarget | null) => target ? JSON.stringify([target.n
 const same = (machine: PoolMachine, target: PoolTarget) => valueOf(poolTargetOf(machine)) === valueOf(target)
 export const destinationName = (target: PoolTarget | null) => target?.name ?? 'This Mac'
 
-function available(machine: PoolMachine, capability: PoolCapability, allowed: boolean) {
-  if (!allowed || machine.revoked || !machine.eligible || !poolTargetOf(machine)) return false
+function available(machine: PoolMachine, capability: PoolCapability, allowed: boolean, projectGrant = true) {
+  if (!allowed || machine.revoked || (projectGrant && !machine.eligible) || !poolTargetOf(machine)) return false
   return machine.reachable === true && machine.free > 0 && machine.capabilities?.includes(capability) === true
 }
 
-function valid(reading: PoolReading, target: PoolTarget | null, capability: PoolCapability, allowed: boolean) {
-  return !target || reading.snapshot?.machines.some(machine => same(machine, target) && available(machine, capability, allowed)) === true
+function valid(reading: PoolReading, target: PoolTarget | null, capability: PoolCapability, allowed: boolean, projectGrant = true) {
+  return !target || reading.snapshot?.machines.some(machine => same(machine, target) && available(machine, capability, allowed, projectGrant)) === true
 }
 
-export function chatComputeArgs(reading: PoolReading, { machine, subagents }: ComputeChoices, allowed: boolean) {
+/** A named folder can be usable before its worker has a verified test runner. */
+export function hasTestRunner(reading: PoolReading, target: PoolTarget | null) {
+  return !!target && reading.snapshot?.machines.some(machine => same(machine, target) && !machine.revoked && machine.capabilities?.includes('test-chat-v1')) === true
+}
+
+export const validWorkerFolder = (name: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(name)
+
+export function workspaceCapability(workspace: PoolWorkspace): PoolCapability {
+  return workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1'
+}
+
+export function chatComputeArgs(reading: PoolReading, { machine, subagents }: ComputeChoices, allowed: boolean, workspace?: PoolWorkspace) {
   if (machine && subagents) return null
-  if (!valid(reading, machine, 'durable-chat-v1', allowed)) return null
+  if (workspace && machine && !validWorkerFolder(workspace.name)) return null
+  if (!valid(reading, machine, workspace ? workspaceCapability(workspace) : 'durable-chat-v1', allowed, workspace?.source !== 'empty')) return null
   if (!valid(reading, subagents, 'owned-subagent-v1', allowed)) return null
-  return { ...(machine ? { machine } : {}), ...(subagents ? { subagentMachine: subagents } : {}) }
+  return { ...(machine ? { machine, ...(workspace ? { workspace } : {}) } : {}), ...(subagents ? { subagentMachine: subagents } : {}) }
 }
 
 export function packetComputeArgs(reading: PoolReading, workerMachine: PoolTarget | null, runId: string, allowed: boolean) {
@@ -50,8 +62,8 @@ export function useComputeChoices(scope: ComputeScope) {
   return [choices, (next: ComputeChoices) => setDraft({ key, choices: next })] as const
 }
 
-export function ComputePicker({ label, reading, target, capability, allowed, onChoose }: {
-  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; onChoose: (target: PoolTarget | null) => void
+export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, onChoose }: {
+  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; onChoose: (target: PoolTarget | null) => void
 }) {
   const machines = reading.snapshot?.machines ?? []
   const missing = target && !machines.some(machine => same(machine, target))
@@ -61,17 +73,17 @@ export function ComputePicker({ label, reading, target, capability, allowed, onC
       <select className="h-9 rounded-lg border border-border bg-background px-2 text-sm" value={valueOf(target)} onChange={event => {
         if (event.target.value === 'local') return onChoose(null)
         const option = machines.find(machine => valueOf(poolTargetOf(machine)) === event.target.value)
-        if (option && available(option, capability, allowed)) onChoose(poolTargetOf(option))
+        if (option && available(option, capability, allowed, projectGrant)) onChoose(poolTargetOf(option))
       }}>
         <option value="local">{capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)'}</option>
         <optgroup label="External compute">
           {missing ? <option disabled value={valueOf(target)}>{target.name} · Unavailable (choose again)</option> : null}
           {machines.map(machine => {
             const pairing = poolTargetOf(machine)
-            const status = !machine.eligible || machine.revoked ? 'Not allowed for this folder'
+            const status = (projectGrant && !machine.eligible) || machine.revoked ? 'Not allowed for this folder'
               : !machine.capabilities?.includes(capability) || !pairing ? 'Worker update or setup required'
               : !allowed ? 'Unavailable for this launch' : capacity(machine)
-            return <option key={machine.name} value={pairing ? valueOf(pairing) : `unsupported:${machine.name}`} disabled={!available(machine, capability, allowed)}>{machine.name} · {status}</option>
+            return <option key={machine.name} value={pairing ? valueOf(pairing) : `unsupported:${machine.name}`} disabled={!available(machine, capability, allowed, projectGrant)}>{machine.name} · {status}</option>
           })}
         </optgroup>
       </select>

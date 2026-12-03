@@ -1,5 +1,5 @@
 import { JOB_ID, MACHINE_NAME, REFUSALS, TOOL, encodeReply, readRequest, refusal } from './protocol.mjs';
-import { capabilitiesOf, initWorker, readConfig, readPairing, toolsOf, workerHomeOf } from './worker-home.mjs';
+import { capabilitiesOf, readyTestImage, initWorker, readConfig, readPairing, toolsOf, workerHomeOf } from './worker-home.mjs';
 import { answerOp } from './worker-ops.mjs';
 import { runJob } from './worker-runner.mjs';
 
@@ -11,17 +11,19 @@ import { runJob } from './worker-runner.mjs';
  */
 
 const USAGE = `Usage: hobkin worker <command> [--home folder]
-  init [--name name] [--slots n] [--tools a,b | detect] [--agent '["pi","--print"]'] [--model name | ''] [--profiles sdk|off] [--new-code | --reset]
+  init [--name name] [--slots n] [--tools a,b | detect] [--agent '["pi","--print"]'] [--model name | ''] [--profiles sdk|off] [--test-image sha256:<image ID>|off] [--new-code | --reset]
        make this machine a worker the Mac can pair with, or change it, and print it as JSON: the first run, --new-code and
        --reset print a one-time pairing code, and --reset forgets the coordinator that holds it
        --profiles sdk enables the bundled, file-tool-only Pi for external chats, children and packets, independently
-       of the ordinary --agent command; --profiles off disables those roles. A fixed model must match exactly.
+       of the ordinary --agent command; --test-image runs a short offline self-test in the pinned local image before
+       enabling isolated tests for new testing chats. A failed self-test leaves the configuration alone; off disables tests.
+       --profiles off disables those roles. A fixed model must match exactly.
   show  print the worker and whether a coordinator holds it, never a secret
   op    answer one request from the coordinator, read on stdin, as the Mac sends it over SSH
 The home is ~/.hobkin-worker unless --home or HOBKIN_WORKER_HOME names another. Run it as an unprivileged user, never as root.
 `;
 
-const VALUE_FLAGS = { init: ['--home', '--name', '--slots', '--tools', '--agent', '--model', '--profiles'], show: ['--home'], op: ['--home'], run: ['--home'] };
+const VALUE_FLAGS = { init: ['--home', '--name', '--slots', '--tools', '--agent', '--model', '--profiles', '--test-image'], show: ['--home'], op: ['--home'], run: ['--home'] };
 const SWITCHES = { init: ['--new-code', '--reset'] };
 
 /** A command's flags and the words that are not flags. A flag that takes a value takes the next word, which may be ''. */
@@ -83,6 +85,7 @@ function changeOf(flags) {
     if (!['sdk', 'off'].includes(flags.profiles)) throw Error('--profiles takes sdk or off.');
     change.profiles = flags.profiles;
   }
+  if (flags['test-image'] !== undefined) change.testImage = flags['test-image'];
   if (flags['new-code']) change.newCode = true;
   if (flags.reset) change.reset = true;
   return change;
@@ -90,22 +93,22 @@ function changeOf(flags) {
 
 const print = (output, value) => output.write(`${JSON.stringify(value, null, 2)}\n`);
 
-async function init({ flags }, { output, env }) {
+async function init({ flags }, { output, env, verifyTestImage }) {
   const change = changeOf(flags);
   const home = workerHomeOf(flags.home, env);
-  const { config, pairingCode, paired } = await initWorker(home, change);
-  print(output, { workerId: config.workerId, name: config.name, home, pairingCode, slots: config.slots, tools: toolsOf(config, env), capabilities: capabilitiesOf(config), paired });
+  const { config, pairingCode, paired } = await initWorker(home, change, { verifyTestImage });
+  print(output, { workerId: config.workerId, name: config.name, home, pairingCode, slots: config.slots, tools: toolsOf(config, env), capabilities: capabilitiesOf(config, await readyTestImage(config)), paired });
   return 0;
 }
 
-function show({ flags }, { output, env }) {
+async function show({ flags }, { output, env }) {
   const home = workerHomeOf(flags.home, env);
   const config = readConfig(home);
   if (!config) throw Error(REFUSALS['not-initialized']);
   const pairing = readPairing(home);
   print(output, {
     workerId: config.workerId, name: config.name, home, slots: config.slots, tools: toolsOf(config, env), detectsTools: config.tools === 'detect',
-    agent: config.agent, profiles: config.profiles ?? 'default', capabilities: capabilitiesOf(config), paired: Boolean(pairing.coordinator), open: !pairing.coordinator && Boolean(pairing.code && !pairing.code.usedAt),
+    agent: config.agent, profiles: config.profiles ?? 'default', testImage: config.testImage ?? null, capabilities: capabilitiesOf(config, await readyTestImage(config)), paired: Boolean(pairing.coordinator), open: !pairing.coordinator && Boolean(pairing.code && !pairing.code.usedAt),
   });
   return 0;
 }
@@ -155,7 +158,7 @@ async function replyTo(words, { input, env, uid }) {
 }
 
 /** `hobkin worker <command>`: the exit code. An `op` always answers, with exit code 0, even when it refuses. */
-export async function runWorkerCommand(args, { input = process.stdin, output = process.stdout, errors = process.stderr, env = process.env, uid = process.getuid?.() } = {}) {
+export async function runWorkerCommand(args, { input = process.stdin, output = process.stdout, errors = process.stderr, env = process.env, uid = process.getuid?.(), verifyTestImage } = {}) {
   const [action, ...words] = args;
   if (action === 'op') {
     output.write(encodeReply(await replyTo(words, { input, env, uid })));
@@ -175,7 +178,7 @@ export async function runWorkerCommand(args, { input = process.stdin, output = p
     return 1;
   }
   try {
-    return await commands[action](parseFlags(action, words), { output, env });
+    return await commands[action](parseFlags(action, words), { output, env, verifyTestImage });
   } catch (error) {
     errors.write(`hobkin worker ${action}: ${error.message}\n`);
     return 1;

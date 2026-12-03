@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { newId, sameDigest, sha256 } from './protocol.mjs';
-export { CHAT, CHILD, PACKET, CAPABILITIES, validProfile, validModel, safeRelative } from './protocol.mjs';
+export { CHAT, WORKSPACE_CHAT, TEST_CHAT, isChatKind, validWorkspaceName, CHILD, PACKET, CAPABILITIES, validProfile, validModel, safeRelative } from './protocol.mjs';
 
 const sorted = (_, value) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;

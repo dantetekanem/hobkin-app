@@ -51,7 +51,9 @@ Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made
 
 ## Seeing delegation in the window
 
-Press ⌘N. **Conversation runs on**, beside **Folder**, selects **This Mac (local)** or a paired worker. The title and Start button name the selected machine. Inside a chat, only an external conversation has a location badge; hover or focus it for the worker name. A project grant and the right worker capability are required before Start; opening the form sends no work. **Subagent authorization** is separate: a local Pi parent can use the selected worker for owned helpers during its first turn only. A worker chat cannot start its own external children. Worker chats and helpers have only workspace list/read/write tools, not a shell or the Mac’s tools. Existing local Pi and Claude Code launches keep their own tools.
+Press ⌘N. Next to **Folder**, **Use external compute** opens the worker choices; the closed form does not query inventory. Selecting a worker disables the Mac folder picker. Give its private folder a name and start empty, even from Home, or explicitly select a granted project’s committed files. The Start button names the destination. Opening the controls creates nothing. A remote chat has a small **External** badge; hover or focus it for the machine name.
+
+**Allow builds and tests** is a separate permission and resets for the next launch. A worker without a verified test environment offers only file tools. For a local project chat, the separate subagent control can authorize an external file-only helper for its first turn. Remote chats cannot grant their own children permission. Existing local Pi and Claude Code launches keep their own tools.
 
 In Ludicrous mode, choose **Packet workers run on** for the project. Planning and the conductor stay on the Mac. Only **Go Ludicrous** on the reviewed plan authorizes that pairing for its run. The window remembers its last successful choices separately for each home, project and launch form. A remembered worker that was removed, re-paired, revoked or became unsupported blocks submission rather than switching to This Mac.
 
@@ -88,6 +90,16 @@ For another explicitly authorized machine, the general setup is:
 Upgrade the worker runtime and its pinned Pi SDK together. On a worker with a custom ordinary launcher, run `hobkin worker init --profiles sdk` as the existing worker user, in the same worker home. Do not reset the pairing or change its agent command. On the Mac, `hobkin pool refresh <name>` reads the newly advertised roles. To turn the roles off again, use `hobkin worker init --profiles off` on the worker and refresh on the Mac. None of these steps authorizes a job.
 
 On 2026-12-03 the Mac still listed only `hobkin-pool-102`, last seen on `0.4.1` with one free slot and no protected roles. It was **not upgraded** for the local verification. The VM’s real ordinary job and returned patch do not prove the new launch routes.
+
+### Named workspaces and project tests: rollout boundary
+
+An empty worker folder and a copy of a Mac project are different inputs. Only the latter needs a project grant and a committed revision. A project snapshot can contain secrets that were committed to that project; selecting a folder is not a secret scanner. The testing option is for builds and checks in a disposable offline copy, not a shell logged into the worker, a deployment or a long-running server. Dependencies must already be available to the test environment. Existing file-only chats and helpers do not gain command execution when a worker is upgraded.
+
+The ⌘N checkbox reads inventory only when checked. The local worker tests used an empty workspace with a nonexistent Mac home and no project grant; two turns kept their files without sending a bundle. For a granted project, only its committed source went on the first turn. Changing workspace name, source or worker clears the build/test selection. The model sees command output; the user’s chat independently shows the exit and bounded output for the latest four commands. The local integrated run passed 96 runtime and 55 host/window checks, plus typechecking. Native Podman execution is not included in those counts.
+
+On a prepared Linux worker, use its existing non-root account and worker home: `hobkin worker init --profiles sdk --test-image sha256:<local image ID>` runs the offline check before enabling testing chats. A tag is not an image ID. Refresh that destination on the Mac. `hobkin worker init --test-image off` followed by another refresh removes testing without unpairing the worker. A successful setup check enables the option; the user must still select **Allow builds and tests** for a new chat.
+
+Read-only preflight on 2026-12-03: VM 102 runs Debian 13, with about 25 GiB available, cgroup v2 and subordinate UID/GID ranges for the unprivileged worker. Podman, uidmap and crun were not installed. Its normal Pi sign-in is separate from that test environment. A local fixture or an advertised capability does not establish that a real Linux project test has run.
 
 ## Evidence kinds
 

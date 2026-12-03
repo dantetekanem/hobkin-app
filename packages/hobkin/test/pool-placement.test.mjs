@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { place } from '../src/cli/pool/placement.mjs';
+import { chatTurnJobId, emptyScope, place } from '../src/cli/pool/placement.mjs';
+import { pairingGeneration } from '../src/cli/pool/profile-wire.mjs';
+import { newId, tokenHash } from '../src/cli/pool/protocol.mjs';
 
 const PROJECT = '/work/app';
 const T0 = Date.UTC(2026, 11, 2, 13, 5);
@@ -89,6 +91,23 @@ test('a job whose machine fell silent still holds its slot, and an ended one doe
   assert.equal(place(job('job-a', { pin: 'vm1' }), machines, [lost]).kind, 'wait');
   assert.equal(place(job('job-a'), machines, [lost]).kind, 'wait');
   assert.equal(place(job('job-a'), machines, [{ ...lost, state: 'interrupted' }]).kind, 'send');
+});
+
+test('only a pinned, source-free window chat fits a worker with no project grants', () => {
+  const thread = newId();
+  const worker = machine('lab', { workerId: newId(), pairedAt: new Date(T0).toISOString(), token: 'ab'.repeat(32), projects: [] });
+  const profile = { kind: 'workspace-chat-v1', source: 'empty', workspaceName: 'sandbox', relativeCwd: '.', turn: 1, thread };
+  worker.contact.facts = { capabilities: [profile.kind] };
+  const pinned = job(chatTurnJobId(thread, 1), { project: emptyScope(thread), pin: worker.name, profile, top: null, cwd: null, revision: null,
+    expectedPairedAt: worker.pairedAt, expectedWorkerId: worker.workerId, pairingId: pairingGeneration(tokenHash(worker.token)),
+    caller: { kind: 'chat', run: 'hobkin:a1b2c3d4:1' } });
+  const decision = change => place({ ...pinned, ...change }, { lab: worker }, []).kind;
+  assert.equal(decision({}), 'send');
+  for (const change of [{ pin: null }, { profile: undefined }, { caller: { kind: 'cli' } }, { project: PROJECT }, { revision: 'a'.repeat(40) },
+    { top: PROJECT }, { cwd: PROJECT }, { expectedWorkerId: newId() }, { pairingId: '0'.repeat(64) }, { id: 'job-000000000000' },
+    { profile: { ...profile, kind: 'owned-subagent-v1' } }, { profile: { ...profile, source: 'project' } }]) assert.equal(decision(change), 'refuse');
+  worker.contact.facts.capabilities = ['durable-chat-v1'];
+  assert.equal(decision({}), 'refuse');
 });
 
 test('a job is refused when its machine is unknown, revoked or not allowed its project, and when no machine may take its project', () => {

@@ -10,6 +10,7 @@ import { useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { Input } from '@/components/ui/input.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
 import { readClaudeCode, useClaudeCode } from '@/features/settings/claude-code-store.ts'
@@ -21,7 +22,7 @@ import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { chatComputeArgs, ComputePicker, destinationName, useComputeChoices } from './delegation-machines.tsx'
+import { chatComputeArgs, ComputePicker, destinationName, hasTestRunner, useComputeChoices, validWorkerFolder } from './delegation-machines.tsx'
 import { rememberCompute } from './last-compute.ts'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
@@ -260,13 +261,23 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const home = useHost((state) => state.home)
   const open = useNewHobkin((state) => state.open)
   const scope = { home, project: cwd === HOME_FOLDER ? null : cwd, form: 'chat' as const }
-  const [compute, setCompute] = useComputeChoices(scope)
-  const reading = usePoolVisibility(scope.project ?? undefined, open)
-  const allowed = !!scope.project && !!engine && engine.kind !== 'claude' && !autoresearch
-  const computeArgs = chatComputeArgs(reading, compute, allowed)
+  const [external, setExternal] = useState(false)
+  const [draft, setCompute] = useComputeChoices(scope)
+  const workspace = draft.workspace ?? { name: 'workspace', source: 'empty' as const, testing: false }
+  const compute = external ? draft : { machine: null, subagents: null }
+  const projectSource = workspace.source === 'project' ? draft.projectSource ?? scope.project : null
+  const sourceFolder = folders.find(folder => folder.cwd !== HOME_FOLDER && folder.cwd === projectSource)?.cwd
+  const inventoryProject = compute.machine ? sourceFolder : scope.project ?? undefined
+  const reading = usePoolVisibility(inventoryProject, open && external)
+  const allowed = !!engine && engine.kind !== 'claude' && !autoresearch
+  const testRunnerReady = hasTestRunner(reading, compute.machine)
+  const workerCwd = workspace.source === 'empty' ? HOME_FOLDER : sourceFolder
+  const launchCwd = compute.machine ? workerCwd : cwd
+  const computeArgs = chatComputeArgs(reading, compute, allowed && (!!compute.machine || !!scope.project), compute.machine ? workspace : undefined)
   const destination = destinationName(compute.machine)
   const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
-  const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && args !== null && computeArgs !== null
+  const needsWorker = external && !compute.machine && !compute.subagents
+  const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && !needsWorker && launchCwd !== undefined && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
@@ -278,12 +289,12 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   }, [canStart, first])
 
   const start = async () => {
-    if (!canStart || !args || !computeArgs) return
+    if (!canStart || !launchCwd || !args || !computeArgs) return
     setBusy(true)
     setProblem(null)
     try {
-      const started = await runCommand('hobkin.start', { ...args, ...computeArgs })
-      rememberCompute(scope, compute)
+      const started = await runCommand('hobkin.start', { ...args, cwd: launchCwd, ...computeArgs })
+      if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
       remember(started, cwd, choice)
       onStarted(started.id)
     } catch (error) {
@@ -298,7 +309,10 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     loaded !== source ? 'Reading model settings…' :
     claudeMissing ? 'Claude Code is not installed.' :
     chooseAgain ? 'The last engine is unavailable. Choose another model or mode.' :
-    computeArgs === null ? 'Choose compatible, available compute for this project and engine. Remote chat and remote subagents cannot be combined.' :
+    needsWorker ? 'Choose a worker or uncheck Use external compute to stay on This Mac.' :
+    compute.machine && !validWorkerFolder(workspace.name) ? 'Use a folder name of up to 48 letters, numbers, dashes or underscores, starting with a letter or number.' :
+    compute.machine && workspace.testing && !testRunnerReady ? 'Testing is unavailable. Turn it off to work with files only, or choose another worker.' :
+    (!launchCwd || computeArgs === null) ? 'Choose an available worker that supports this setup. To send committed files, allow the project in Settings → External compute.' :
     autoresearch && !args ? 'Write what Autoresearch should optimize.' : null
   )
 
@@ -324,16 +338,16 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           }
         }
         // Only the destination-labeled button can grant external compute. Keep ordinary local shortcuts.
-        if (compute.machine || compute.subagents || engine?.kind === 'claude') return
+        if (external || engine?.kind === 'claude') return
         if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-        if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), select, [role="combobox"], [role="listbox"], [role="option"]')) return
+        if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), input[type="checkbox"], select, [role="combobox"], [role="listbox"], [role="option"]')) return
         event.preventDefault()
         void start()
       }}
     >
       <header className="flex items-start gap-4 px-7 pt-7">
         <div className="min-w-0 flex-1">
-          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin on {destination}</Dialog.Title>
+          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin{!needsWorker && ` on ${destination}`}</Dialog.Title>
           <Dialog.Description className="mt-1 text-[14px] text-muted-foreground">A worker you talk to directly. It keeps its conversation until you end it.</Dialog.Description>
         </div>
         <button
@@ -349,8 +363,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         {prompt ? <FirstMessage text={prompt.text} images={prompt.images} /> : null}
         <div className="grid grid-cols-2 items-start gap-3">
           <Field label="Folder">
-            <Select items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
-              <SelectTrigger ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
+            <Select disabled={!!compute.machine} items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
+              <SelectTrigger disabled={!!compute.machine} ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -365,24 +379,55 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
               </SelectContent>
             </Select>
           </Field>
-          <ComputePicker
-            label="Conversation runs on" reading={reading} target={compute.machine} capability="durable-chat-v1" allowed={allowed}
-            onChoose={machine => setCompute({ machine, subagents: machine ? null : compute.subagents })}
-          />
-          {compute.machine && !compute.subagents ? (
-            <Field label="Subagent authorization"><span className="text-sm text-muted-foreground">Worker chats cannot start subagents.</span></Field>
-          ) : (
+          <label className="flex h-9 cursor-pointer items-center gap-2 self-end text-sm">
+            <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} onChange={event => {
+              setExternal(event.target.checked)
+              if (!event.target.checked) setCompute({ ...draft, workspace: { ...workspace, testing: false } })
+            }} />
+            Use external compute
+          </label>
+          {external && <>
             <ComputePicker
-              label="Subagent authorization" reading={reading} target={compute.subagents} capability="owned-subagent-v1" allowed={allowed && !compute.machine}
-              onChoose={subagents => setCompute({ ...compute, subagents })}
+              label="Conversation runs on" reading={reading} target={compute.machine} capability="workspace-chat-v1" allowed={allowed}
+              projectGrant={workspace.source === 'project'}
+              onChoose={machine => setCompute({
+                ...draft, machine, subagents: machine ? null : compute.subagents,
+                workspace: { ...workspace, source: machine ? workspace.source : 'empty', testing: false },
+                projectSource: machine ? draft.projectSource : undefined,
+              })}
             />
-          )}
-          <p className="self-end text-[12px] text-muted-foreground">
-            {!scope.project ? 'Choose a project folder to use external compute. Your home folder stays on this Mac.'
-              : compute.subagents ? 'For this first turn, subagents may receive a task and the committed project files on that worker.'
-              : compute.machine ? 'The worker starts from your last commit. It can read and edit that copy, but cannot run shell commands or change files on your Mac.'
-              : 'Subagents stay on this Mac unless you choose a worker for them.'}
-          </p>
+            {compute.machine ? <>
+              <Field label="Worker folder name">
+                <Input aria-label="Worker folder name" aria-invalid={!validWorkerFolder(workspace.name)} maxLength={48}
+                  className="h-9" value={workspace.name} onChange={event => setCompute({ ...draft, workspace: { ...workspace, name: event.target.value, testing: false } })} />
+              </Field>
+              <label className="flex min-w-0 flex-col gap-1.5">
+                <span className="eyebrow">Workspace source</span>
+                <select className="h-9 rounded-lg border border-border bg-background px-2 text-sm" value={projectSource ?? ''} onChange={event => {
+                  const projectSource = event.target.value || undefined
+                  setCompute({ ...draft, workspace: { ...workspace, source: projectSource ? 'project' : 'empty', testing: false }, projectSource })
+                }}>
+                  <option value="">New empty workspace</option>
+                  {projectSource && !sourceFolder && <option disabled value={projectSource}>{projectSource} (unavailable)</option>}
+                  {folders.filter(folder => folder.cwd !== HOME_FOLDER).map(folder => <option key={folder.cwd} value={folder.cwd}>{folder.label} (committed files)</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="flex items-center gap-2">
+                  <input type="checkbox" checked={workspace.testing} disabled={!workspace.testing && !testRunnerReady}
+                    onChange={event => setCompute({ ...draft, workspace: { ...workspace, testing: event.target.checked } })} />
+                  Allow builds and tests
+                </span>
+                <span className="text-[12px] text-muted-foreground">
+                  {testRunnerReady ? 'Commands run in a disposable offline copy. Their output returns here.' : 'This worker has not reported a verified test environment.'}
+                </span>
+              </label>
+            </> : scope.project && <>
+              <ComputePicker label="Subagent authorization" reading={reading} target={compute.subagents} capability="owned-subagent-v1" allowed={allowed}
+                onChoose={subagents => setCompute({ ...draft, machine: null, subagents })} />
+              {compute.subagents && <p className="col-span-2 text-[12px] text-muted-foreground">For this first turn, subagents may receive a task and the committed project files on that worker.</p>}
+            </>}
+          </>}
         </div>
 
         <Field label="Model or mode">
@@ -420,7 +465,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           disabled={!canStart}
           onClick={() => void start()}
         >
-          {busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
+          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
         </Button>
       </footer>
     </form>

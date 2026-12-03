@@ -2,7 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { JOB_ID, SHA256, UUID, tokenHash } from './protocol.mjs';
-import { CHAT, CHILD, PACKET, authenticatedReply, fingerprint, pairingGeneration, projectIdentity, signRequest, validModel, validProfile, wireJob } from './profile-wire.mjs';
+import { CHILD, PACKET, authenticatedReply, fingerprint, isChatKind, pairingGeneration, projectIdentity, signRequest, validModel, wireJob } from './profile-wire.mjs';
+import { advertises, allowedProject, emptyWorkspace, namedWorkspace } from './placement.mjs';
 import { coordinatorIdentity, readMachines } from './machines.mjs';
 import { askedCancel, poolFolder, storedJob } from './jobs.mjs';
 
@@ -18,7 +19,7 @@ export function admitProfile(root, spec, job, brief, guard, create) {
     || typeof spec.expectedPairedAt !== 'string' || !spec.expectedPairedAt || typeof spec.expectedPairingId !== 'string' || !SHA256.test(spec.expectedPairingId)) {
     throw Error('A protected job needs its reserved job id, named worker, worker identity and pairing generation.');
   }
-  if (!validModel(job.model, job.effort) || !validProfile(spec.profile, spec.id) || (spec.profile.kind === PACKET && !job.revision)) throw Error('Invalid external worker profile, model, effort or revision.');
+  if (!validModel(job.model, job.effort) || (spec.profile.kind === PACKET && !job.revision)) throw Error('Invalid external worker profile, model, effort or revision.');
   const { id, expectedWorkerId, expectedPairedAt, expectedPairingId, profile } = spec;
   Object.assign(job, { id, profile, expectedWorkerId, expectedPairedAt });
   const intent = fingerprint({ id, profile, expectedWorkerId, expectedPairedAt, expectedPairingId, model: job.model, effort: job.effort,
@@ -56,12 +57,16 @@ export function profileProblem(job, machine, facts, coordinatorId, { existing = 
   if (!machine || machine.name !== job.pin || machine.workerId !== job.expectedWorkerId || machine.pairedAt !== job.expectedPairedAt || coordinatorId !== job.coordinatorId
     || fingerprint(machine.link) !== job.endpointId || pairingGeneration(tokenHash(machine.token)) !== job.pairingId) return 'The selected worker or its pairing has changed.';
   if (existing) return null; // The original identity may still answer control-only requests for work already in flight.
-  if (machine.revokedAt || !machine.projects?.includes(job.project)) return 'The worker is no longer allowed to receive this project.';
-  if (!facts?.capabilities?.includes(job.profile.kind)) return `The worker does not advertise ${job.profile.kind}. Update or configure its Pi worker before starting this role.`;
+  if (machine.revokedAt || !allowedProject(machine, job)) return 'The worker is no longer allowed to receive this project.';
+  if (!advertises(facts, job.profile.kind)) return `The worker does not advertise ${job.profile.kind}. Update or configure its Pi worker before starting this role.`;
   return null;
 }
 
 export async function finalOwnerGuard(root, job) {
+  if (namedWorkspace(job.profile)) {
+    const { workspaceDispatch } = await import('../hobkins.mjs');
+    return workspaceDispatch(root, job);
+  }
   if (job.profile.kind === CHILD) {
     const guard = parentGuards.get(guardKey(root, job.id));
     if (!guard) return 'wait';
@@ -101,4 +106,4 @@ export async function profileCall(tick, machine, job, body, source, lost) {
   return reply;
 }
 
-export const needsSource = job => job.revision && !(job.profile?.kind === CHAT && job.profile.turn > 1);
+export const needsSource = job => !emptyWorkspace(job.profile) && job.revision && !(isChatKind(job.profile?.kind) && job.profile.turn > 1);

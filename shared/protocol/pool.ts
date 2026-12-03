@@ -18,7 +18,16 @@ export function poolTargetOf(value: unknown): PoolTarget | null {
   return { name, workerId, pairedAt, pairingId }
 }
 
-export const POOL_CAPABILITIES = ['durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1'] as const
+/** A folder private to this conversation on the worker. Empty workspaces never receive Mac files. */
+export interface PoolWorkspace {
+  name: string
+  source: 'empty' | 'project'
+  testing: boolean
+}
+
+export const POOL_CAPABILITIES = [
+  'durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1', 'workspace-chat-v1', 'test-chat-v1',
+] as const
 export type PoolCapability = (typeof POOL_CAPABILITIES)[number]
 
 export interface PoolMachine {
