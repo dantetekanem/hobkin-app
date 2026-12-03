@@ -76,6 +76,7 @@ import { agentHandlers } from './agents.ts'
 import { AgentScheduleReader, scheduleEnvironmentOf, scheduleHandlers, scheduleOperationsOf, scheduleRunsOf } from './schedules.ts'
 import { memoryHandlers, memoryOperationsAt } from './memories.ts'
 import { hobkinHandlers } from './hobkins.ts'
+import { autoLaunchHandlers } from './auto-launch.ts'
 import { autoresearchHandlers, autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
@@ -942,6 +943,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
     ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous, externalCompute: live && real }),
     ...poolHandlers(() => hobkin().runtime.directory, { live, real }),
+    ...autoLaunchHandlers(hobkin, live && real, tier => !!claudeCode.read().tiers[tier]),
     // Its agents and routines, stopped or told something while they work, by run id (011-work).
     ...agentHandlers({
       app: hobkin,

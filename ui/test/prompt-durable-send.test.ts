@@ -30,6 +30,17 @@ test('Start sends the prompt as the first message, and with no prompt it sends n
   assert.deepEqual(startArgs({ cwd: '~', engine, text: '  ' }), { cwd: '~', engine })
 })
 
+test('Auto records its sent first turn without replacing the saved Manual engine', () => {
+  const store = useNewHobkin.getState()
+  const last = store.last
+  const started = store.started
+
+  store.rememberAuto('auto-chat')
+  assert.equal(useNewHobkin.getState().last, last)
+  assert.deepEqual(useNewHobkin.getState().started, { id: 'auto-chat', onClaude: false, firstMessageSent: true })
+  useNewHobkin.setState({ started })
+})
+
 test('the words leave the editor only once the hobkin started, and its images stay in the draft', () => {
   const editor = after(emptyDraft, { type: 'typed', text: 'Plan the release' }, { type: 'attached', attachment: picture }, { type: 'editor-toggled' })
   const gone = after(editor, { type: 'handed-off', text: 'Plan the release' })

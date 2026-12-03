@@ -181,7 +181,7 @@ export function buildInvocation(request, root) {
     throw Error('Invalid harness request identity, cwd or bounded prompt.');
   }
   if (!warm) assertPromptBytes(request.prompt, maxPromptBytes, 'harness prompt');
-  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'catch-up', 'durable', ...workPurposes].includes(request.purpose)) {
+  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'catch-up', 'auto-route', 'durable', ...workPurposes].includes(request.purpose)) {
     throw Error('Unsupported harness purpose.');
   }
   if (workPromptOf(request) === null) throw Error('Unsupported work prompt.');
@@ -204,6 +204,7 @@ export function buildInvocation(request, root) {
     // Tool-enabled jobs keep Pi's normal prompt, tool guidance and extension guidelines.
     ...(noTools ? [
       '--no-tools',
+      ...(request.purpose === 'auto-route' ? ['--no-mcp'] : []),
       // Some managed Pi installations load required extensions and refuse --no-extensions.
       ...(request.launcher?.managedExtensions ? [] : ['--no-extensions']),
       '--no-skills', '--no-prompt-templates', '--no-themes',

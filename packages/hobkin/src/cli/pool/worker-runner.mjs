@@ -69,15 +69,16 @@ function git(cwd, args, env, toFile = null) {
 
 /**
  * The job's code in its workspace: the one commit its bundle holds, checked out detached. The bundle has none of the
- * commit's parents, so the commit is marked shallow before it is fetched. The bundle goes once its commit is in.
+ * commit's parents, so the commit is marked shallow before it is fetched. Explicit project seeds keep only their
+ * original bundle outside the chat workspace for fresh, isolated checkouts on this pairing.
  */
-async function checkOut(folder, workspace, revision, env) {
+async function checkOut(folder, workspace, revision, env, { keepSource = false } = {}) {
   await git(workspace, ['init', '-q', '--template=', ...(revision.length === 64 ? ['--object-format=sha256'] : [])], env);
   writePrivate(join(workspace, '.git', 'shallow'), `${revision}\n`);
   const bundle = join(folder, JOB_FILES.source);
   await git(workspace, ['fetch', '-q', '--no-tags', bundle, 'refs/heads/job:refs/heads/job'], env);
   await git(workspace, ['checkout', '-q', '--detach', revision], env);
-  rmSync(bundle, { force: true });
+  if (!keepSource) rmSync(bundle, { force: true });
 }
 
 /** `git diff --name-status -z`, as the files a patch changes. */
@@ -266,7 +267,7 @@ async function profileWork(home, job, env, stop, modelRuntime) {
   }
   if (!continuing) {
     mkdirSync(workspace, { mode: 0o700 });
-    if (job.revision) await checkOut(folder, workspace, job.revision, env);
+    if (job.revision) await checkOut(folder, workspace, job.revision, env, { keepSource: job.profile.source === 'project' });
   }
   const stat = lstatSync(workspace);
   const workspaceIdentity = `${stat.dev}:${stat.ino}`;

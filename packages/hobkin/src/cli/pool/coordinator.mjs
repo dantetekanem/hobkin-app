@@ -487,9 +487,12 @@ async function transferFence(tick, machine, job, sent) {
   if (fingerprint(sent) !== job.fingerprint) { fail(tick, job, 'The immutable input changed. Nothing was sent.'); return 'skip'; }
   const before = currentProfileProblem(tick, job);
   if (before) { refuse(tick, job, before); return 'skip'; }
-  const probe = await workerCall(tick, machine, { op: 'profile-probe', kind: job.profile.kind, model: job.model, effort: job.effort }, null, job);
+  const workspace = job.profile.source === 'existing' && job.profile.turn === 1
+    ? { projectId: job.projectId, revision: job.revision, workspaceName: job.profile.workspaceName } : null;
+  const probe = await workerCall(tick, machine, { op: 'profile-probe', kind: job.profile.kind, model: job.model, effort: job.effort, ...(workspace ? { workspace } : {}) }, null, job);
   if (!probe) { requeue(tick, job, job.contact?.message); return 'offline'; }
   if (!probe.ok) { refuse(tick, job, probe.message); return 'skip'; }
+  if (workspace && probe.workspaceName !== workspace.workspaceName) { refuse(tick, job, 'The worker did not confirm the selected project snapshot. Nothing was sent.'); return 'skip'; }
   try {
     if (!emptyWorkspace(job.profile) && projectOf(job.cwd).key !== job.project) throw Error('The authorized checkout changed before transfer.');
   } catch (error) { refuse(tick, job, error.message); return 'skip'; }

@@ -7,8 +7,9 @@ import { requestCancel, submitJob } from './coordinator.mjs';
 import { isEnded, poolFolder, storedJob, writePrivate } from './jobs.mjs';
 import { coordinatorIdentity, poolMachines } from './machines.mjs';
 import { advertises, chatTurnJobId, emptyScope, namedWorkspace } from './placement.mjs';
-import { fingerprint, projectIdentity, wireJob } from './profile-wire.mjs';
-import { CHAT, CHILD, MACHINE_NAME, SHA256, TEST_CHAT, UUID, WORKSPACE_CHAT, safeRelative, tokenHash, validModel, validWorkspaceName } from './protocol.mjs';
+import { authenticatedReply, fingerprint, projectIdentity, signRequest, wireJob } from './profile-wire.mjs';
+import { createLink } from './link.mjs';
+import { CHAT, CHILD, EXISTING_WORKSPACE, MACHINE_NAME, REVISION, SHA256, TEST_CHAT, UUID, WORKSPACE_CHAT, safeRelative, tokenHash, validModel, validWorkspaceName } from './protocol.mjs';
 import { projectOf, resolveRevision } from './source.mjs';
 
 const inside = (parent, child) => {
@@ -18,24 +19,51 @@ const inside = (parent, child) => {
 
 export const workspaceGrantOf = (root, cwd, compute) => fingerprint({ root, cwd, compute });
 
-function checkTarget(root, target, project, capability, emptyThread) {
+function checkTarget(root, target, project, capability, { emptyThread, source, machine = poolMachines(root)[target?.name] } = {}) {
   if (!MACHINE_NAME.test(target?.name ?? '') || !UUID.test(target?.workerId ?? '') || !SHA256.test(target?.pairingId ?? '') || typeof target.pairedAt !== 'string') throw Error('Choose the paired worker again.');
-  const machine = poolMachines(root)[target.name];
   if (!machine || machine.workerId !== target.workerId || machine.pairedAt !== target.pairedAt || machine.pairingId !== target.pairingId || machine.revokedAt) throw Error('That worker pairing changed or was revoked.');
   const named = namedWorkspace({ kind: capability });
   const noSource = named && UUID.test(emptyThread ?? '') && project === emptyScope(emptyThread);
   if (!noSource && !machine.projects?.includes(project)) throw Error('That worker is not allowed this project.');
   if (!advertises(machine.contact?.facts, capability)) throw Error(`The selected worker does not support ${capability}.`);
+  if (source === 'existing' && !advertises(machine.contact?.facts, EXISTING_WORKSPACE)) throw Error('The selected worker does not support reusing project snapshots.');
   const endpointId = named && fingerprint(machine.link);
-  if (named && target.endpointId !== undefined && target.endpointId !== endpointId) throw Error('The selected worker endpoint changed. Choose the pairing again.');
+  const expectedEndpoint = target.endpointId ?? (target.link ? fingerprint(target.link) : undefined);
+  if (named && expectedEndpoint !== undefined && expectedEndpoint !== endpointId) throw Error('The selected worker endpoint changed. Choose the pairing again.');
   return { name: target.name, workerId: target.workerId, pairedAt: target.pairedAt, pairingId: machine.pairingId,
     ...(named ? { endpointId, projectId: projectIdentity(tokenHash(machine.token), project) } : {}) };
+}
+
+function checkCurrentRevision(cwd, project, revision) {
+  const checkout = projectOf(cwd);
+  if (!checkout.git || checkout.key !== project || resolveRevision(project, 'HEAD') !== revision) throw Error('The selected project or commit changed. Choose the project again; nothing was sent.');
+}
+
+/** A current signed inventory answer, never a project grant or the old chat's files. No words or files leave here. */
+export async function availableWorkspace(root, { machine, project, revision, testing }, { link = createLink() } = {}) {
+  try {
+    if (typeof testing !== 'boolean' || typeof revision !== 'string' || !REVISION.test(revision) || !isAbsolute(project)) return null;
+    const kind = testing ? TEST_CHAT : WORKSPACE_CHAT;
+    const current = poolMachines(root)[machine.name];
+    const target = checkTarget(root, machine, project, kind, { source: 'existing', machine: current });
+    checkCurrentRevision(project, project, revision);
+    const data = realpathSync(root);
+    if (inside(project, realpathSync(homedir())) || inside(project, data) || inside(data, project)) return null;
+    const coordinator = coordinatorIdentity(root), key = tokenHash(current.token);
+    const request = signRequest(key, { op: 'profile-probe', coordinator, workerId: target.workerId, kind, workspace: { projectId: target.projectId, revision } });
+    const { ok, reply } = await link.call(current, request);
+    if (!ok || !reply?.ok || !authenticatedReply(key, request, reply) || !validWorkspaceName(reply.workspaceName)) return null;
+    checkTarget(root, target, project, kind, { source: 'existing' });
+    checkCurrentRevision(project, project, revision);
+    if (coordinatorIdentity(root).id !== coordinator.id) return null;
+    return { name: reply.workspaceName, source: 'existing', testing };
+  } catch { return null; }
 }
 
 function workspaceKind(workspace) {
   if (workspace === undefined) return CHAT;
   if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace) || !validWorkspaceName(workspace.name)
-    || !['empty', 'project'].includes(workspace.source) || typeof workspace.testing !== 'boolean'
+    || !['empty', 'existing', 'project'].includes(workspace.source) || typeof workspace.testing !== 'boolean'
     || Object.keys(workspace).length !== 3 || !['name', 'source', 'testing'].every(key => Object.hasOwn(workspace, key))) throw Error('Invalid worker workspace name, source or testing permission.');
   return workspace.testing ? TEST_CHAT : WORKSPACE_CHAT;
 }
@@ -52,7 +80,7 @@ export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, w
     if (cwd !== homePath) throw Error('An empty worker workspace takes no Mac folder.');
     const project = emptyScope(thread);
     return { coordinator: coordinatorIdentity(root).id, project, revision: null, relativeCwd: '.', binding,
-      machine: checkTarget(root, machine, project, kind, thread), thread, workspace: { ...workspace } };
+      machine: checkTarget(root, machine, project, kind, { emptyThread: thread }), thread, workspace: { ...workspace } };
   }
   const home = realpathSync(homePath), data = realpathSync(root);
   if (workspace && (!isAbsolute(cwd) || realpathSync(cwd) === home)) throw Error('A seeded worker workspace requires a project checkout, never Home.');
@@ -63,7 +91,7 @@ export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, w
   const revision = resolveRevision(project.top, 'HEAD');
   return { coordinator: coordinatorIdentity(root).id, project: project.key, revision, relativeCwd, binding,
     ...(workspace ? { workspace: { ...workspace } } : {}),
-    ...(machine ? { machine: checkTarget(root, machine, project.key, kind), thread } : {}),
+    ...(machine ? { machine: checkTarget(root, machine, project.key, kind, { source: workspace?.source }), thread } : {}),
     ...(subagentMachine ? { subagentMachine: checkTarget(root, subagentMachine, project.key, CHILD) } : {}) };
 }
 
@@ -74,11 +102,11 @@ export function checkChatGrant(root, { cwd, compute, workspaceGrant }) {
   if ((workspace || workspaceGrant) && (!workspace || !machine || subagentMachine || workspaceGrant !== workspaceGrantOf(root, cwd, compute))) throw Error('The original worker workspace grant changed. Start a new conversation.');
   if (workspace?.source === 'empty') {
     if (!UUID.test(thread) || project !== emptyScope(thread) || revision !== null || relativeCwd !== '.') throw Error('The empty workspace scope changed.');
-    checkTarget(root, machine, project, kind, thread);
+    checkTarget(root, machine, project, kind, { emptyThread: thread });
     return;
   }
   if (projectOf(cwd).key !== project || (relative(project, realpathSync(cwd)) || '.') !== relativeCwd || resolveRevision(project, revision) !== revision) throw Error('The authorized checkout or revision is unavailable.');
-  checkTarget(root, machine ?? subagentMachine, project, machine ? kind : CHILD);
+  checkTarget(root, machine ?? subagentMachine, project, machine ? kind : CHILD, { source: workspace?.source });
 }
 
 export function checkRemoteWords(text, images) {
@@ -136,6 +164,7 @@ export function checkWorkspaceDispatch(root, job, state) {
   checkWorkspaceTurn(root, record, run);
   if (record.state !== 'working' || run.status !== 'running' || run.poolChatStopping) throw Error('This window turn is no longer accepting dispatch.');
   checkPrior(root, record, run, profileOf(record.compute, record.turns), job);
+  if (record.turns === 1 && job.revision && (record.autoTurn || job.profile.source === 'existing')) checkCurrentRevision(record.cwd, job.project, job.revision);
   return run.poolChatSubmitted ? 'allow' : 'wait';
 }
 

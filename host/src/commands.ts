@@ -33,6 +33,7 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   const given = args ?? {}
   const check = checkArguments(name, given)
   if (!check.ok) return failed(check.code, check.message)
+  if (name === 'hobkin.auto' && hooks?.from !== 'window') return failed('unavailable', 'Only the window can route a first prompt.')
   if (!hooks) return perform(handlers, name, given, log)
 
   // Integrations can persist the whole call as workflow input. They may veto a destination, but the code is only for the worker.
@@ -40,6 +41,9 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   if (name === 'pool.pair') {
     const { name, destination } = given as CommandArgs<'pool.pair'>
     publicArgs = { name, destination }
+  } else if (name === 'hobkin.auto') {
+    // A workflow can veto Auto; it doesn't receive the user's prompt or a reusable approval option.
+    publicArgs = { allowExternal: (given as CommandArgs<'hobkin.auto'>).allowExternal }
   } else if (name === 'hobkin.start' || name === 'hobkin.say' || name === 'execution.stop' || name === 'work.ludicrous.go') {
     // Hooks can observe or veto a launch; only the window chooses its destination and child permissions.
     publicArgs = structuredClone(given)
@@ -49,7 +53,8 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   const outcome = refusal === null
     ? await perform(handlers, name, given, log)
     : failed('unavailable', name === 'pool.pair' ? 'Pairing was declined by an integration.' : refusal)
-  hooks.after({ ...call, outcome })
+  // The option ids in a routing question belong only to the window that requested it.
+  hooks.after({ ...call, outcome: name === 'hobkin.auto' && outcome.ok ? { ok: true, value: null } : outcome })
   return outcome
 }
 

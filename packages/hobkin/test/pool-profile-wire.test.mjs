@@ -64,6 +64,9 @@ test('named chat headers bind the source mode and grant only one safe worker fol
     assert.ok(check({ source: 'project' }, revision)); assert.ok(check({ source: 'project', turn: 2 }, revision, source));
     assert.equal(check({ source: 'project', relativeCwd: 'sub' }, revision, source), null);
     assert.equal(check({ source: 'project', turn: 2 }, revision), null);
+    assert.equal(check({ source: 'existing' }, revision), null);
+    assert.ok(check({ source: 'existing' }));
+    assert.ok(check({ source: 'existing' }, revision, source), 'a worker-only checkout never accepts source bytes');
   }
 });
 

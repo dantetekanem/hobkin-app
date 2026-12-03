@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import lockfile from 'proper-lockfile';
-import { JOB_ID, SHA256, UUID, tokenHash } from './protocol.mjs';
+import { EXISTING_WORKSPACE, JOB_ID, SHA256, UUID, tokenHash } from './protocol.mjs';
 import { CHILD, PACKET, authenticatedReply, fingerprint, isChatKind, pairingGeneration, projectIdentity, signRequest, validModel, wireJob } from './profile-wire.mjs';
 import { advertises, allowedProject, emptyWorkspace, namedWorkspace } from './placement.mjs';
 import { coordinatorIdentity, readMachines } from './machines.mjs';
@@ -58,6 +58,7 @@ export function profileProblem(job, machine, facts, coordinatorId, { existing = 
     || fingerprint(machine.link) !== job.endpointId || pairingGeneration(tokenHash(machine.token)) !== job.pairingId) return 'The selected worker or its pairing has changed.';
   if (existing) return null; // The original identity may still answer control-only requests for work already in flight.
   if (machine.revokedAt || !allowedProject(machine, job)) return 'The worker is no longer allowed to receive this project.';
+  if (job.profile.source === 'existing' && !advertises(facts, EXISTING_WORKSPACE)) return 'The selected worker does not advertise project snapshot reuse.';
   if (!advertises(facts, job.profile.kind)) return `The worker does not advertise ${job.profile.kind}. Update or configure its Pi worker before starting this role.`;
   return null;
 }
@@ -106,4 +107,4 @@ export async function profileCall(tick, machine, job, body, source, lost) {
   return reply;
 }
 
-export const needsSource = job => !emptyWorkspace(job.profile) && job.revision && !(isChatKind(job.profile?.kind) && job.profile.turn > 1);
+export const needsSource = job => !emptyWorkspace(job.profile) && job.profile?.source !== 'existing' && job.revision && !(isChatKind(job.profile?.kind) && job.profile.turn > 1);

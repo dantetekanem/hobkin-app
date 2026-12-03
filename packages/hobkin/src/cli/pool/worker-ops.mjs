@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOBKIN_VERSION } from '../version.mjs';
 import { TEST_CHAT, WORKSPACE_CHAT, isChatKind, authenticatedRequest, fingerprint, pairingGeneration, signReply, validProfile } from './profile-wire.mjs';
-import { PROFILE_OPS, MOST_PATCH_BYTES, refusal, sameDigest, tokenHash } from './protocol.mjs';
+import { EXISTING_WORKSPACE, PROFILE_OPS, MOST_PATCH_BYTES, refusal, sameDigest, tokenHash } from './protocol.mjs';
+import { missingWorkspace, retainedWorkspace } from './workspace-source.mjs';
 import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
 
 /**
@@ -158,7 +159,9 @@ async function accept({ home, config, env, now, launchRunner = startRunner }, { 
       config = readConfig(home);
       const pairing = readPairing(home).coordinator;
       if (config?.workerId !== workerId || !pairing || pairing.id !== coordinator.id || pairingGeneration(pairing.tokenHash) !== coordinator.pairingId) return refusal('unpaired');
-      if (!capabilitiesOf(config, readyImage).includes(job.profile.kind)) return refusal('unsupported-profile', 'This worker is not configured to execute the requested Pi profile.');
+      const capabilities = capabilitiesOf(config, readyImage);
+      if (!capabilities.includes(job.profile.kind) || (job.profile.source === 'existing' && !capabilities.includes(EXISTING_WORKSPACE))) return refusal('unsupported-profile', 'This worker is not configured to execute the requested Pi profile.');
+      if (job.profile.source === 'existing' && (!job.revision || bundle || source)) return refusal('bad-request', 'Worker-only reuse takes a revision, never source bytes.');
       if (!modelAllowed(config, job.model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
       if (!validProfile(job.profile, job.id) || fingerprint(job) !== hash) return refusal('bad-request', 'The execution profile or immutable payload did not match.');
     }
@@ -184,12 +187,17 @@ async function accept({ home, config, env, now, launchRunner = startRunner }, { 
       }
       if (prior && source) return refusal('bad-request', 'A continuing worker conversation does not take a new checkout.');
     }
-    if (job.revision && !source && !prior) return refusal('bad-request', 'A job at a revision needs its source.');
+    if (job.revision && !source && !prior && job.profile?.source !== 'existing') return refusal('bad-request', 'A job at a revision needs its source.');
     const have = toolsOf(config, env);
     const missing = [...new Set(job.tools ?? [])].filter(tool => !have.includes(tool));
     if (missing.length) return { ...refusal('missing-tools', `This worker lacks ${missing.join(', ')}.`), missing };
     const busy = Object.values(jobs).filter(other => HOLDING.includes(other.state)).length;
     if (busy >= config.slots) return refusal('no-slot', `Every slot on this worker is busy: ${busy} of ${config.slots}.`);
+    if (!prior && job.profile?.source === 'existing') {
+      const seed = retainedWorkspace(home, jobs, coordinator, workerId, { projectId: job.projectId, revision: job.revision, workspaceName: job.profile.workspaceName });
+      if (!seed) return refusal('missing-workspace', missingWorkspace);
+      source = seed.bytes;
+    }
     makeFolder(home, job, source);
     const record = {
       id: job.id, title: job.title, coordinator: coordinator.id, state: 'accepted', acceptedAt: stamp(now), startedAt: null, endedAt: null,
@@ -295,8 +303,17 @@ async function answerProfile(context, header, source) {
   const run = async () => {
     if (header.op === 'profile-probe' || header.op === 'accept-profile') {
       const { kind, model, effort } = header.job ? { ...header.job, kind: header.job.profile.kind } : header;
+      const workspaceProbe = header.op === 'profile-probe' && header.workspace;
       const readyImage = kind === TEST_CHAT ? await readyTestImage(config, context.checkImage) : null;
-      if (!capabilitiesOf(config, readyImage).includes(kind)) return refusal('unsupported-profile', 'This worker is not configured for that protected profile.');
+      const capabilities = capabilitiesOf(config, readyImage);
+      if (!capabilities.includes(kind) || (workspaceProbe && !capabilities.includes(EXISTING_WORKSPACE))) return refusal('unsupported-profile', 'This worker is not configured for that protected profile.');
+      let workspaceName;
+      if (workspaceProbe) {
+        workspaceName = await withJobStore(home, async store => retainedWorkspace(home, await store.jobs(), coordinator, header.workerId, workspaceProbe)?.name);
+        if (!capabilitiesOf(readConfig(home), readyImage).includes(kind)) return refusal('unsupported-profile', 'The worker profile changed during negotiation.');
+        if (!workspaceName) return refusal('missing-workspace', missingWorkspace);
+        if (model === undefined) return { ok: true, workspaceName }; // Discovery never starts or authenticates a model.
+      }
       if (!modelAllowed(config, model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
       try {
         const check = context.checkModel ?? (await import('./profile-session.mjs')).checkProfileModel;
@@ -304,7 +321,7 @@ async function answerProfile(context, header, source) {
       } catch { return refusal('unsupported-model', 'The requested Pi SDK, model, login or thinking level is unavailable on this worker.'); }
       const latest = readConfig(home);
       if (!modelAllowed(latest, model) || !capabilitiesOf(latest, readyImage).includes(kind)) return refusal('unsupported-profile', 'The worker profile changed during negotiation.');
-      return header.op === 'profile-probe' ? { ok: true } : accept(context, { ...header, coordinator }, source, readyImage);
+      return header.op === 'profile-probe' ? { ok: true, ...(workspaceName ? { workspaceName } : {}) } : accept(context, { ...header, coordinator }, source, readyImage);
     }
     const job = await readJob(home, coordinator, header.jobId, context.now);
     if (!job) return existsSync(jobFolder(home, header.jobId))
