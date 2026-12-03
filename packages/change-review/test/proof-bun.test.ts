@@ -27,11 +27,15 @@ test('Bun GUI discovery ignores relative PATH and preserves explicit flags', (t)
   const book = detectRunbooks(dir)[0]
   assert.ok(book?.command[0]?.startsWith('/'))
   assert.deepEqual(book?.command.slice(1), ['test', '--timeout', '4000', '--bail'])
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'bun test --test-name-pattern "only this"' } }))
-  assert.equal(detectRunbooks(dir).length, 0, 'complex scripts need an override, not silently dropped filters')
-  for (const args of ['other.test.ts', '--watch', '--update-snapshots', '--reporter-outfile report.xml']) {
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: `bun test ${args}` } }))
-    assert.equal(detectRunbooks(dir).length, 0)
+  for (const filter of ['--test-name-pattern "only this"', '-t slow']) {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: `bun test ${filter}` } }))
+    assert.equal(detectRunbooks(dir).length, 0, 'a script that filters its tests by name needs an override, not a silently dropped filter')
+  }
+  // The review names the files, so a script's own files and folders go, and so does every flag that does not only shape
+  // the run: one that watches never ends, and one that writes snapshots or a report changes the checkout (spec 087).
+  for (const args of ['other.test.ts ./test', '--watch', '--update-snapshots', '--reporter-outfile report.xml', '--coverage']) {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: `bun test --timeout 4000 ${args}` } }))
+    assert.deepEqual(detectRunbooks(dir)[0]?.command.slice(1), ['test', '--timeout', '4000'], args)
   }
 })
 

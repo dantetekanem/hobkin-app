@@ -89,7 +89,7 @@ test('a repository has a test command for each kind of test file it holds, so a 
 
 test('a bun test script with flags and folders runs the review\'s files with the flags that shape the run, and none of its folders or filters', (t) => {
   const dir = tempDir(t, 'bun-script')
-  writeIn(dir, { 'package.json': JSON.stringify({ scripts: { test: 'bun test --timeout 30000 --parallel=4 --preload ./test/setup.ts -t slow ./shared/test ./host/test ./integrations/*/test' } }) })
+  writeIn(dir, { 'package.json': JSON.stringify({ scripts: { test: 'bun test --timeout 30000 --parallel=4 --preload ./test/setup.ts --coverage ./shared/test ./host/test ./integrations/*/test' } }) })
   const book = detectRunbook(dir)!
   assert.deepEqual(book.command.slice(1), ['test', '--timeout', '30000', '--parallel=4', '--preload', './test/setup.ts'])
   assert.equal(book.report?.runner, 'bun')

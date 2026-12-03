@@ -137,7 +137,10 @@ function packageRunbook(cwd: string): Runbook | null {
     // A script that chains other commands needs an explicit runbook. One that is only `bun test` keeps the flags that
     // shape its run and drops its folders and filters, since the review names the files (spec 087).
     if (/[;&|<>`$()]/.test(script)) return null
-    const flags = bunTestFlags(script.trim().split(/\s+/).slice(2))
+    const words = script.trim().split(/\s+/).slice(2)
+    // A script that runs only the tests a name matches says which tests the project means: that needs an override.
+    if (words.some((word) => BUN_FILTER_FLAGS.has(word.split('=', 1)[0]!))) return null
+    const flags = bunTestFlags(words)
     const bun = bunProgram()
     return bun ? runbook([bun, 'test', ...flags], SCRIPT_TEST_FILES, 'the test script in package.json runs bun test', { runner: 'bun' }) : null
   }
@@ -159,11 +162,17 @@ function packageRunbook(cwd: string): Runbook | null {
 }
 
 /** Bun's flags that take a value in the next word, when not written `--flag=value`. */
-const BUN_VALUE_FLAGS = new Set(['--timeout', '--preload', '-r', '--rerun-each', '--test-name-pattern', '-t', '--coverage-reporter', '--coverage-dir', '--reporter', '--reporter-outfile', '--max-concurrency', '--seed'])
-/** Bun's flags that choose which tests run, which the review does itself by naming files. */
-const BUN_FILTER_FLAGS = new Set(['--test-name-pattern', '-t', '--only', '--todo'])
+const BUN_VALUE_FLAGS = new Set(['--timeout', '--preload', '-r', '--rerun-each', '--test-name-pattern', '-t', '--coverage-reporter', '--coverage-dir', '--reporter', '--reporter-outfile', '--max-concurrency', '--seed', '--conditions'])
+/** Bun's flags that choose which tests run by their names. */
+const BUN_FILTER_FLAGS = new Set(['--test-name-pattern', '-t'])
+/**
+ * Bun's flags that only shape a run, which the review keeps: how long a test may take, when to stop, how many run at
+ * once, what loads first. Every other goes: one that watches never ends, and one that writes snapshots, coverage or a
+ * report changes the checkout.
+ */
+const BUN_RUN_FLAGS = new Set(['--timeout', '--bail', '--parallel', '--preload', '-r', '--max-concurrency', '--seed', '--smol', '--conditions'])
 
-/** The flags of a `bun test` script, in order, without its folders, files and filters. */
+/** The flags of a `bun test` script that only shape its run, in order, without its folders, files and other flags. */
 function bunTestFlags(words: readonly string[]): string[] {
   const kept: string[] = []
   for (let at = 0; at < words.length; at += 1) {
@@ -172,8 +181,7 @@ function bunTestFlags(words: readonly string[]): string[] {
     const name = word.split('=', 1)[0]!
     const value = !word.includes('=') && BUN_VALUE_FLAGS.has(name) ? words[at + 1] : undefined
     if (value !== undefined) at += 1
-    if (BUN_FILTER_FLAGS.has(name)) continue
-    kept.push(word, ...(value !== undefined ? [value] : []))
+    if (BUN_RUN_FLAGS.has(name)) kept.push(word, ...(value !== undefined ? [value] : []))
   }
   return kept
 }
