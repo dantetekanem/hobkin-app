@@ -286,7 +286,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     !connected ? 'hobkin is not connected, so nothing can start.' :
     loaded !== source ? 'Reading model settings…' :
     claudeMissing ? 'Claude Code is not installed.' :
-    chooseAgain ? 'The last engine is unavailable. Choose what to run on.' :
+    chooseAgain ? 'The last engine is unavailable. Choose another model or mode.' :
     autoresearch && !args ? 'Write what Autoresearch should optimize.' : null
   )
 
@@ -326,7 +326,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     >
       <header className="flex items-start gap-4 px-7 pt-7">
         <div className="min-w-0 flex-1">
-          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin</Dialog.Title>
+          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin on This Mac</Dialog.Title>
           <Dialog.Description className="mt-1 text-[14px] text-muted-foreground">A worker you talk to directly. It keeps its conversation until you end it.</Dialog.Description>
         </div>
         <button
@@ -361,7 +361,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           <DelegationMachines cwd={cwd} />
         </div>
 
-        <Field label="Runs on">
+        <Field label="Model or mode">
           <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} onChoose={setChosen} /> : null}
@@ -395,7 +395,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           type="submit"
           disabled={!canStart}
         >
-          {busy ? 'Starting' : engine?.kind === 'claude' ? 'Start with Claude Code' : autoresearch ? 'Start autoresearch' : 'Start'}
+          {busy ? 'Starting on This Mac…' : engine?.kind === 'claude' ? 'Start Claude Code on This Mac' : autoresearch ? 'Start Autoresearch on This Mac' : 'Start on This Mac'}
         </Button>
       </footer>
     </form>
@@ -483,7 +483,7 @@ function EngineGroup({ offers, choice, onChoose }: { offers: readonly EngineOffe
   }
 
   return (
-    <div role="radiogroup" aria-label="Runs on" className="grid gap-1 sm:grid-cols-2" onKeyDown={(event) => moveIn(event, offers.length, at, (index) => pick(offers[index]!))}>
+    <div role="radiogroup" aria-label="Model or mode" className="grid gap-1 sm:grid-cols-2" onKeyDown={(event) => moveIn(event, offers.length, at, (index) => pick(offers[index]!))}>
       {offers.map((offer, index) => {
         const selected = index === at
         return (

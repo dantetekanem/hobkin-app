@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { PoolMachine } from '#shared/protocol/pool.ts'
 import type { PoolReading } from '@/lib/host/pool.ts'
 
@@ -16,24 +15,24 @@ function emptyMessage(status: PoolReading['status']): string {
   return 'No destinations paired yet.'
 }
 
-/** A selection inspects a worker. It never grants access or silently changes where Start runs. */
+/** Workers shown here can take delegated tasks, not host the new conversation. */
 export function MachineAvailability({ reading, homeFolder }: { reading: PoolReading; homeFolder: boolean }) {
-  const [wanted, choose] = useState('')
   const machines = reading.snapshot?.machines.filter(machine => !machine.revoked) ?? []
-  const selected = machines.find(machine => machine.name === wanted) ?? (machines.length === 1 ? machines[0] : undefined)
   const status = (machine: PoolMachine) => homeFolder || machine.eligible ? capacity(machine) : 'Not allowed for this folder'
 
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <label className="eyebrow" htmlFor="new-hobkin-worker">External compute</label>
-      <select id="new-hobkin-worker" aria-describedby="new-hobkin-worker-help"
-        className="h-9 w-full min-w-0 rounded-full border-[1.5px] border-border-strong bg-background px-3.5 text-sm"
-        value={selected?.name ?? ''} disabled={!machines.length} onChange={event => choose(event.target.value)}>
-        {!selected && <option value="">{machines.length ? 'Choose a worker to inspect' : 'No selection'}</option>}
-        {machines.map(machine => <option key={machine.name} value={machine.name}>{machine.name} · {status(machine)}</option>)}
-      </select>
-      {!machines.length && <p className="text-[12px] text-muted-foreground">{emptyMessage(reading.status)}</p>}
-      <p id="new-hobkin-worker-help" className="text-[12px] text-muted-foreground">Delegation status only. Start opens the chat on This Mac.</p>
-    </div>
+    <section aria-labelledby="new-hobkin-workers" className="flex min-w-0 flex-col gap-1.5">
+      <h3 id="new-hobkin-workers" className="eyebrow">External compute</h3>
+      <p className="text-sm font-medium">For delegated tasks only</p>
+      {machines.length ? (
+        <ul className="space-y-1 text-[13px]">
+          {machines.map(machine => (
+            <li key={machine.name} className="break-words">
+              {machine.name} <span className="text-muted-foreground">· {status(machine)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-[12px] text-muted-foreground">{emptyMessage(reading.status)}</p>}
+    </section>
   )
 }

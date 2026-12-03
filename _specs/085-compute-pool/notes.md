@@ -51,7 +51,7 @@ Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made
 
 ## Seeing delegation in the window
 
-Press ⌘N. **External compute** is a destination list beside **Folder**. It selects the only paired worker when there’s one; with several, choose the worker whose status you want to see. No folder choice is needed. When a project is selected, workers without its grant are marked **Not allowed for this folder** rather than offered for its code. Start still opens the conversation on This Mac; this list does not dispatch work or change Ludicrous mode. **Delegated agents** below the chat lists active jobs; a pin is a requested machine, not an assignment. Finished jobs leave the list and their results stay in Reports.
+Press ⌘N. The title and Start button both say **This Mac**. Beside **Folder**, **External compute** lists workers for delegated tasks only. It is a status list, not a machine picker, and no folder choice is needed. When a project is selected, workers without its grant are marked **Not allowed for this folder** rather than offered for its code. Start still opens the conversation on This Mac; this list does not dispatch work or change Ludicrous mode. **Delegated agents** below the chat lists active jobs; a pin is a requested machine, not an assignment. Finished jobs leave the list and their results stay in Reports.
 
 In **Settings → External compute → Manage workers**, **Pair another machine** adds a prepared SSH worker under its own name. Pairing grants no projects: use **Grant access** on that worker to allow a checkout. Removing an unreachable worker forgets the Mac entry but does not confirm the worker unpaired.
 
