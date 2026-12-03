@@ -57,7 +57,9 @@ The VM has 2.5 GiB RAM, 4 GiB guest swap, 32 GiB thin disk and two low-priority 
 
 After worker-local sign-in, `pi auth check` returned `ready`. The main conversation sent `job-e65e2aed4559` to `hobkin-pool-102`; the live host dispatched it without a manual tick. Real Pi returned the hostname and `fbdc57d44951fb93800ed45839c064f5efe397ec`. A separate SSH read of `hostname` and the job workspace's `git rev-parse HEAD` matched both. The worker reported one execution, no patch; the Mac recorded one start, one end and one posted notice.
 
-There is still only one eligible machine. At 19:46 EST the Mac and VM each listed only the A1 job. No fixture-edit or cancellation job reached the pool, so neither a remote patch nor in-flight recovery was tested. No connection was cut. After disarming the test, the Mac SSH config matched its pre-test digest and the worker answered over the original strict SSH route.
+At 19:48 EST, ordinary job `job-7485dec836e7` ran once on the VM over the original SSH connection. At the same detached revision as A1 it appended exactly `hobkin pool 085 plain patch proof` to `packages/hobkin/test/fixtures/tlc/sany-ok.out`. The saved 483-byte patch matched the worker's diff (SHA-256 `1d87c6edc56a34219855fe206840ccde73bcdbf0665f5b7e32c670b44c1df3dc`). The Mac ran `git apply --check` only. Its fixture stayed at the original blob `977bb23e673cad788d97507f9ab5ded3e5ba45e9`, its HEAD was `4816bae1` at both acceptance and delivery, and GitHub main stayed at `7a77dad1`. One report reached the originating conversation.
+
+A4 did not exercise A5: no connection was cut and no cancellation job was sent. Before the plain edit, the Mac SSH config matched its pre-test digest and strict SSH worked. Ten-machine concurrency also remains unproved: there is one eligible machine.
 
 For another explicitly authorized machine, the general setup is:
 
