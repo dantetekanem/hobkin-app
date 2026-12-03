@@ -72,6 +72,18 @@ async function fixture(t, options = {}) {
   return { root, schedule, save, runtime: new MemoryRuntime() };
 }
 
+test('the next routine provider request includes the user’s exact focus disposition', async t => {
+  const h = await fixture(t);
+  const clock = new Date('2026-01-02T09:00:00Z');
+  h.runtime.data.runs.prior = { id: 'prior', kind: 'background', scheduleId: 'check', definition: scheduleDefinition(h.schedule), status: 'completed', finishedAt: '2026-01-01T09:00:00Z', result: { routineAlert: { blockId: 'block', driftId: 'drift' } } };
+  let received;
+  const runner = new HobkinRunner({ ...h, config, now: () => clock, runHarness: async ({ prompt }) => { received = JSON.parse(prompt); return { status: 'completed', text: 'Ok' }; } });
+  await runner.answerRoutineAlert({ scheduleId: 'check', runId: 'prior', blockId: 'block', driftId: 'drift', action: 'still' });
+  await runner.trigger('check', 'focus-next');
+  await h.runtime.idle();
+  assert.deepEqual(received.routineAlertDispositions, [{ blockId: 'block', driftId: 'drift', action: 'still', answeredAt: clock.toISOString() }]);
+});
+
 test('enabling a routine admits no slot that had already passed, only the next one', async t => {
   const h = await fixture(t, { enabledAt: '2026-01-02T19:00:00Z' });
   let clock = new Date('2026-01-02T20:00:00Z');

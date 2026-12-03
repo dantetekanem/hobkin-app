@@ -1726,17 +1726,20 @@ test('parking a question nobody saw never throws from the tick, even when the sc
   }
 });
 
-test('a question on screen has a row for the user\'s own words, and their words reach whoever asked', async t => {
+test('a routine question remains available without opening a question sheet, and work questions still open', async t => {
   const h = fixture(t);
   const asked = [];
   const app = await h.openApp({ askQuestion: async request => { asked.push(request); return { typed: 'only if it is under $50' }; } });
   try {
-    fileDecision(h.root, { from: 'Routine mail', question: 'Pay the bank fee?', choices: yesNo, answerTo: { kind: 'routine', id: 'mail' } });
+    const { id } = fileDecision(h.root, { from: 'Routine mail', question: 'Pay the bank fee?', choices: yesNo, answerTo: { kind: 'routine', id: 'mail' } });
     await app.presentDecision();
-
+    assert.deepEqual(asked, []);
+    assert.deepEqual((await app.refresh()).decisions.map(decision => decision.id), [id]);
+    const work = fileDecision(h.root, { from: 'Work mode', question: 'Proceed with the work?', choices: yesNo });
+    await app.presentDecision();
+    assert.equal(asked[0].requestId, work.id);
     assert.equal(asked[0].other, true);
-    assert.deepEqual(openDecisions(h.root), []);
-    assert.match(openCheck(h.root, 'mail').memory.text, /in their own words: only if it is under \$50/);
+    assert.deepEqual(openDecisions(h.root).map(decision => decision.id), [id]);
   } finally {
     await app.close();
   }
@@ -2824,6 +2827,25 @@ test("the main chat's teams agents travel in teamsAgents under #main, and stay r
   await app.refresh();
   assert.deepEqual(shown(), [['scout', 'running', 'Find it']]);
   assert.equal(app.snapshot.mainActivity.at(-1).name, 'spawn_agent', "the main chat's own feed still has the call as a step");
+});
+
+test('focus check projects only its latest request from a real routine receipt, separate from the edited report', async t => {
+  const h = fixture(t);
+  const alert = { blockId: 'release-am', driftId: 'away-from-draft', title: 'Still working on the release notes?', body: 'Is this part of the work?' };
+  let text = `Useful: Away from the draft.\n\n\`\`\`hobkin-alert\n${JSON.stringify({ type: 'focus-check', ...alert, routineId: 'someone-else', chime: true })}\n\`\`\``;
+  const app = await h.openApp({ intervalMs: 60000, runHarness: async request => ({ status: 'completed', text: request.purpose ? 'Useful: Away from the draft.' : text }) });
+  t.after(() => app.close());
+  const schedule = { id: 'check', title: 'Check', at: '09:00', timezone: 'UTC', cwd: h.root, context: [], enabled: true, harness: 'pi', model: 'fixture/check', effort: 'medium' };
+  writeFileSync(join(h.root, 'routines/daily/check.md'), `---\n${JSON.stringify(schedule)}\n---\nCheck the focus block.\n`);
+  const { id } = await app.runner.trigger('check', 'first-focus');
+  await app.runtime.idle();
+  const at = Date.parse((await app.runtime.state()).runs[id].finishedAt);
+  assert.deepEqual((await app.refresh()).routineAlerts, [{ ...alert, routineId: 'check', runId: id, at }]);
+  assert.doesNotMatch(readReport(h.root, id), /hobkin-alert/);
+  text = 'Nothing new.';
+  await app.runner.trigger('check', 'back-on-task');
+  await app.runtime.idle();
+  assert.deepEqual((await app.refresh()).routineAlerts, []);
 });
 
 test("a check whose Pi crashed in its code tool is restarted once on its own session and ends as the restart does", async t => {

@@ -2,6 +2,7 @@ import { MotionConfig } from 'motion/react'
 import { Suspense, useEffect, useSyncExternalStore } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip.tsx'
 import { LinkLayer } from '@/features/viewer/LinkLayer.tsx'
+import { RoutineAlertBanner } from '@/features/routine-alerts/RoutineAlertBanner.tsx'
 import { startHostConnection } from '@/lib/host/index.ts'
 import { Frame } from './Frame.tsx'
 import { PhotoCredit } from './PhotoCredit.tsx'
@@ -43,7 +44,10 @@ export function App() {
             <AvatarGallery />
           </Suspense>
         ) : (
-          <Frame />
+          <>
+            <Frame />
+            <RoutineAlertBanner />
+          </>
         )}
       </TooltipProvider>
     </MotionConfig>

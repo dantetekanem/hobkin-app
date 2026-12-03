@@ -20,11 +20,12 @@ export interface RoutinesApp {
 /** hobkin's runner, as far as routines call it. `hobkin-work.d.ts` types it only as far as Work calls it. */
 interface RoutineRunner {
   trigger(scheduleId: string, requestId: string): Promise<{ id: string }>
+  answerRoutineAlert(answer: Omit<CommandArgs<'routine.alertAnswer'>, 'home'>): Promise<void>
   change(scheduleId: string, change: RoutineChange): Promise<unknown>
 }
 const runnerOf = (hobkin: RoutinesApp) => hobkin.runner as RoutineRunner
 
-export function routineHandlers({ app }: { app: () => RoutinesApp }): Pick<HostHandlers, 'routine.run' | 'routine.enable' | 'routine.times' | 'routine.events' | 'routine.delete'> {
+export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: () => string }): Pick<HostHandlers, 'routine.run' | 'routine.enable' | 'routine.times' | 'routine.events' | 'routine.delete' | 'routine.alertAnswer'> {
   const change = async (id: string, to: RoutineChange) => {
     const hobkin = app()
     await runnerOf(hobkin).change(id, to)
@@ -39,6 +40,13 @@ export function routineHandlers({ app }: { app: () => RoutinesApp }): Pick<HostH
       const started = await runnerOf(hobkin).trigger(id, `client:${randomUUID()}`)
       await hobkin.refresh()
       return { run: started.id }
+    },
+    'routine.alertAnswer': async ({ home: expectedHome, ...answer }) => {
+      if (expectedHome !== home()) throw Error('This routine alert is from a different home.')
+      const hobkin = app()
+      await runnerOf(hobkin).answerRoutineAlert(answer)
+      await hobkin.refresh()
+      return { ok: true }
     },
     'routine.delete': async ({ id, expectedDefinition }) => {
       const hobkin = app()

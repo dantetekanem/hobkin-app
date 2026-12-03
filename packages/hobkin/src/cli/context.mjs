@@ -60,6 +60,7 @@ export async function buildContext(schedule, latestOutcome = null, memory = [], 
     ...(work ? { work } : { decide: check.decide, action: check.action, reportId: check.reportId }),
     // What started a workflow handed its run (065-integration-drops), such as a command's arguments and answer.
     ...(check.input === undefined ? {} : { input: check.input }),
+    ...(check.routineAlertDispositions?.length ? { routineAlertDispositions: check.routineAlertDispositions } : {}),
   };
   let prompt = JSON.stringify(envelope);
   assertPromptBytes(prompt, maxPromptBytes, 'context envelope');

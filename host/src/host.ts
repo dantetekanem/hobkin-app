@@ -988,7 +988,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...reportHandlers({ app: hobkin }),
     ...reminderHandlers({ root: () => hobkin().runtime.directory, changed: publish }),
     // A routine's switch, its times and Run now, each through hobkin's own runner (010-routines).
-    ...routineHandlers({ app: hobkin }),
+    ...routineHandlers({ app: hobkin, home: () => root }),
     // The templates the Routines screen offers, hobkin's and the user's own, read as setup reads them.
     ...routineTemplateHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
     // Change Review: prepared reviews, the reviewer's notes, and verdicts (005, 009).

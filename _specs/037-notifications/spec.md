@@ -11,7 +11,7 @@
 # Notifications for what needs the user
 
 ## Outcome
-When something needs the user and the window is not in front (it is hidden, minimized, or another app is active), the Mac shows one notification for it, from hobkin, with a title and one line. Each thing is told once, across reconnects and restarts of the window. Nothing is told while the window is in front, and nothing for what merely happened. A click brings the window to the front and opens the place that answers it. The first time there is something to tell, the Mac asks for permission; a refusal is respected and Settings says how to turn notifications on.
+When something needs the user and the window is not in front (it is hidden, minimized, or another app is active), the Mac shows one notification for it, from hobkin, with a title and one line. Each thing is told once, across reconnects and restarts of the window. Ordinary notifications stay quiet while the window is in front. An explicitly approved routine may request an in-app banner instead. A click brings the window to the front and opens the place that answers it. The first time there is something to tell, the Mac asks for permission; a refusal is respected and Settings says how to turn notifications on.
 
 ## Decisions
 
@@ -25,6 +25,13 @@ When something needs the user and the window is not in front (it is hidden, mini
 | A review that just became ready | `Review ready` | hobkin's line about it | The review |
 
 - Nothing else notifies: reports, finished runs, notices and chat lines are things that happened, except the lines hobkin's desk levels (below).
+
+### Routine alerts
+A routine's detail offers **Can interrupt me**, off by default, and **Play a soft chime**. A report can request an alert, never authorize it or choose its sound. Routine-generated reports and questions remain available to read without automatically interrupting. The window keeps the approval, chime choice and delivery receipts separately for each home.
+
+For an approved, enabled routine's fresh request, show a banner without moving keyboard focus when the window is in front. Otherwise send one macOS notification if allowed. A change of focus never resends it. The Mac notification offers the same three focus actions. Choosing one leaves the window in the background. Clicking the body instead opens the choices without another chime. At most one sound accompanies the selected surface, subject to the app's Sound setting and the Mac's notification settings.
+
+For **Focus check**, “Still on task” marks this activity intentional for this block, “Snooze 30 min” silences checks for the current block for half an hour without pausing the routine, and “End focus block” ends this occurrence rather than disabling tomorrow's routine. Repeated checks of the same drift do not alert again, including after reload. A generic routine alert offers Dismiss instead.
 
 ### Lines by level (075-chief-of-staff S5)
 hobkin's desk puts a `level` on a line it lets through by itself and posts what it held as one digest. Within ten minutes of the line:
@@ -66,10 +73,10 @@ hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - The shell (`src-tauri/src/notices.rs`): `tauri-plugin-notification` sends, `notice_permission` asks the Mac, `notice_send` shows one notification, and a click emits `notice:open` with the key to the main window's webview. Both commands answer the main window's webview only.
 
 ## Out of scope
-- Notifying while the window is in front, or for anything that is not in the table.
-- Buttons on a notification, replies typed into it, grouping, sounds of hobkin's own, badges on the Dock icon.
+- System notifications while the window is in front.
+- Replies typed into a notification, grouping and Dock badges.
 - Taking a notification back once its thing is answered: the plugin cannot remove one on a Mac.
-- A setting to turn some kinds off.
+- Per-kind settings for non-routine notifications.
 
 ## Acceptance
 - A1. A question on the sheet, a new action item, a durable hobkin waiting unseen and a review just ready each make one need with its title, one line and its place. Seen hobkins, old review lines, other notices and chat lines make none.
@@ -79,7 +86,7 @@ hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - A5. A refusal tells nothing, then or later, and Settings shows a line saying how to turn notifications on. Only a refusal shows it.
 - A6. A click opens the need's own place while it still waits, a question that left the sheet opens Action Items, and anything else opens nothing.
 - A7. A change of home, connection or state during any step stops the notification, and a failure is tried again.
-- A8. With the window hidden or another app in front, a question from a routine shows a Mac notification from hobkin; a click brings the window up with the question on the sheet. (Native patch needed.)
+- A8. With the window hidden or another app in front, a question from the main agent shows a Mac notification from hobkin; a click brings the window up with the question on the sheet. (Native patch needed.)
 - A9. The first notification of a built hobkin.app shows the Mac's own permission prompt first; after "Don't Allow", Settings shows the line. (Native patch and a built app needed.)
 - A10. With the window in front, the same question shows no notification. (Native patch needed.)
 - A11. A fresh `P0` line notifies with the chime, a fresh lone `P1` line plays the nudge alone, a fresh digest is one notification with the nudge, and `P2`, `P3` and old lines tell nothing. A line without a level is as before. A cue asks the Mac nothing and plays after a refusal, and nothing sounds with the window in front.
@@ -97,7 +104,7 @@ Shared boundaries still to prove: identity and dismissal from [012](../012-repor
 - A5. `ui/test/request-notifications.test.ts` › "a refusal is respected, while an unavailable shell or a dispatch that failed is tried again"; `ui/test/notification-rules.test.ts` › "only a refusal shows a line in Settings"
 - A6. `ui/test/request-notifications.test.ts` › "the listener comes before the first notification; a click opens only what still waits, and dispose removes it"
 - A7. `ui/test/request-notifications.test.ts` › "home, generation, reset and closed requests invalidate pending permission checks" and "async listener, window and send steps recheck freshness; failures remain retryable"
-- A8. check: after the native patch, hide the window and run a routine that files a question. One notification shows; click it.
+- A8. check: after the native patch, hide the window and have the main agent ask a question. One notification shows; click it.
 - A9. check: in a built hobkin.app never allowed before, cause a first question with the window hidden; answer the prompt "Don't Allow" and open Settings.
 - A10. check: after the native patch, with the window in front, cause a question. No notification shows.
 - A11. `ui/test/notification-rules.test.ts` › "levels set how a line reaches the user: P0 with the chime, a lone P1 as a soft cue alone, a digest as one soft notification", "a review that is ready keeps its notification without a level, and follows its level with one" and "a leveled line or a digest is news only while it is fresh, and needs nobody once it is history"; `ui/test/request-notifications.test.ts` › "a refusal stops the notifications, never a cue beside them" and "a cue asks the Mac nothing, a digest is one soft notification that opens the chat, and in front nothing sounds"; `ui/test/sound.test.ts` › "what cannot wait chimes, and what can wait a little nudges: one bell, softer and shorter than the chime"; check: with the window hidden, a desk digest shows one notification and nudges. Not yet heard or seen.
@@ -111,6 +118,5 @@ Shared boundaries still to prove: identity and dismissal from [012](../012-repor
 - [x] S6 (A11). Lines by level, 2026-11-26: the rules, the cue without a notification, the nudge. Tested with fakes; not heard or seen in the app.
 
 ## Open questions
-- An earlier request of the user's asked for notifications for requests needing input "even while active". This spec follows the later word: nothing while the window is in front. If "active" meant the window in front, the rule in A4 is one line to change.
 - In `tauri dev` the plugin posts as Terminal (`com.apple.Terminal`), so the name, icon, permission and prompt are Terminal's, and a click may also bring Terminal forward. Only a built hobkin.app posts as hobkin.
 - The plugin sends through NSUserNotificationCenter while the permission is read from UNUserNotificationCenter. That the Mac applies the one switch to both is expected from its settings, and is to be seen in a built app.

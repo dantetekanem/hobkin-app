@@ -14,8 +14,8 @@ const question = (patch: Partial<PendingQuestion> = {}): PendingQuestion => ({
 })
 
 const row = (id: string, patch: Partial<WaitingRow> = {}): WaitingRow => ({
-  id, kind: 'routine', from: 'Routine inbox-sweep', summary: `Summary of ${id}`, at: '2026-11-13T11:00:00Z',
-  question: { id, from: 'Routine inbox-sweep', question: `Question ${id}`, choices: [] }, putOff: false, branch: false,
+  id, kind: 'work', from: 'Work mode', summary: `Summary of ${id}`, at: '2026-11-13T11:00:00Z',
+  question: { id, from: 'Work mode', question: `Question ${id}`, choices: [] }, putOff: false, branch: false,
   pick: null, changed: null, links: [], item: null, answers: { by: 'decision', id }, ...patch,
 })
 
@@ -74,7 +74,7 @@ test('what merely happened, or was already seen, needs nobody', () => {
 
 test('a filed question keeps its own identity: on the sheet and under Action Items it is one need', () => {
   // hobkin presents a filed decision on the sheet with the decision's own id.
-  const both = needsOf(sources({ question: question({ id: 'decision-7', from: 'Routine inbox-sweep' }), items: [row('decision-7')] }))
+  const both = needsOf(sources({ question: question({ id: 'decision-7', from: 'Work mode' }), items: [row('decision-7')] }))
   assert.deepEqual(both.map(({ id, kind }) => [id, kind]), [['decision-7', 'question']])
   // Put off, it waits under Action Items with the same id, so it is still the same need.
   const later = needsOf(sources({ items: [row('decision-7')] }))
@@ -129,8 +129,19 @@ test('levels set how a line reaches the user: P0 with the chime, a lone P1 as a 
   assert.deepEqual(needs.map(({ title, body }) => [title, body]), [
     ['Needs you now', 'Deploy check: the build is red.'],
     ['For today', 'Deploy check: the build is red.'],
-    ['Digest', '1 for today, 1 that can wait.'],
+    ['Digest', '1 for today.'],
   ])
+})
+
+test('routine items, report notices and routine-only digests do not ask for attention', () => {
+  const routine = row('routine-item', { kind: 'routine' })
+  const digest = digestOf('notice:digest:only-routine')
+  digest.digest = { items: [{ id: 'notice:report:r', content: 'Routine report', level: 'P2', routineOrigin: true }] }
+  assert.deepEqual(needsOf(sources({
+    question: question({ id: routine.id }),
+    items: [routine, row('work-item'), row('work-action', { kind: 'routine', item: { id: 'work-action', from: 'Work mode', key: null, question: 'Promote?', tldr: '', choices: [], recommended: null, why: null, changed: null, at: new Date(NOW).toISOString(), answerTo: { kind: 'action', yolo: 'project' } } })],
+    messages: [leveled('notice:report:r', 'P0', { routineOrigin: true }), digest, leveled('notice:work:urgent', 'P0')],
+  })).map(({ id }) => id), ['work-item', 'work-action', 'notice:work:urgent'])
 })
 
 test('a review that is ready keeps its notification without a level, and follows its level with one', () => {
