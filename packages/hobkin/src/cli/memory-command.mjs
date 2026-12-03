@@ -17,7 +17,7 @@ export const MEMORY_USAGE = 'Usage: hobkin memory [list [kind] | get <name> | se
 const LIST_BYTES = 65536;
 const MOST_INPUT = 16384;
 const TOKEN = /^[0-9a-f]{32}$/;
-const SAVES_IN_A_TURN = "Nothing was saved: hobkin memory saves only inside a durable hobkin's turn. From your own session, use hobkin remember <text>, which saves it at once; from a run hobkin started, use hobkin memory suggest.";
+const SAVES_IN_A_TURN = "Nothing was saved: hobkin memory saves only inside a durable hobkin's turn. From your own session, use hobkin remember <text>, which saves it at once; from a run hobkin started, use hobkin memory suggest only if asked to pass on a lasting fact about the user.";
 const SAVE_IT = 'Inside your turn you save a memory yourself: use hobkin memory add.';
 
 async function readAll(input) {

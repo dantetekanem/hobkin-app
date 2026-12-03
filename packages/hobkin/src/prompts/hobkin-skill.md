@@ -1,6 +1,6 @@
 ---
 name: hobkin
-description: Hand hobkin, the user's local assistant, what matters to them from any session, and work with its reports and routines. Use whenever the user mentions a date, deadline or appointment, a choice they can make later, or a fact or preference worth keeping, even in passing and even when the session is about something else. Also use to read hobkin's reports and run history, add or change its scheduled checks, queue one-time work, or when a task mentions hobkin, ~/.hobkin or recurring agent work that should report through hobkin.
+description: Hand hobkin, the user's local assistant, what matters to them from any session, and work with its reports and routines. Use whenever the user mentions a date, deadline or appointment, a choice they can make later, or a lasting fact about themselves that would help with a different task, or asks you to remember something. Also use to read hobkin's reports and run history, add or change its scheduled checks, queue one-time work, or when a task mentions hobkin, ~/.hobkin or recurring agent work that should report through hobkin.
 ---
 
 # hobkin
@@ -23,9 +23,9 @@ hobkin is where the user's sessions meet. When something in this session matters
 | --- | --- |
 | names a date, a deadline or an appointment | `hobkin remind` |
 | leaves a choice they do not need to make now | `hobkin decide --from` |
-| shares a fact or a preference hobkin should know | `hobkin remember` |
+| asks you to remember something or shares a lasting fact about themselves useful on another task | `hobkin remember` |
 
-Hand over only what matters past this session, not task details, code or what only this session needs. Write each one so it stands alone, because hobkin has not seen this conversation. Always pass `--from` with your own name, such as `"Claude Code"` or `"Pi"`, so the user sees where it came from.
+Bug reports, requirements and corrections steer the current work. Act on them without searching or handing over personal memory. Write each one so it stands alone, because hobkin has not seen this conversation. Always pass `--from` with your own name, such as `"Claude Code"` or `"Pi"`, so the user sees where it came from.
 
 **A reminder** comes up on its day, by this machine's calendar: a line in hobkin's Chat, a question in Decisions with Done and Remind me tomorrow, and its main agent hears it. A day already past comes up at once. The date must be a real `YYYY-MM-DD`:
 

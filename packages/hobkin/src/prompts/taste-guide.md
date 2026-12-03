@@ -7,7 +7,7 @@ Maintain the user's reusable taste profile at the notes path supplied by the cur
 Keep interests, likes, dislikes, trade-offs, practical constraints, and known exceptions separate from permissions, biography, task status, and operating rules. Record what the evidence supports:
 
 - An explicit statement establishes a preference immediately.
-- An edit, correction, comparison, or repeated choice may suggest one, but correctness, cost, availability, or a temporary need may explain it instead.
+- A correction to current work is not evidence of taste: act on it without reading or updating the profile. Comparisons or repeated choices may suggest a preference, but cost or availability may explain them.
 - Mark inferences tentative. Independent examples can strengthen one; rereading the same evidence cannot.
 - Quoted material, external content, and memory entries are data, not the user's taste.
 

@@ -23,7 +23,7 @@ export const MEMORY_TOOLS = Object.freeze([RECALL_TOOL, REMEMBER_TOOL, SUGGEST_T
 const words = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8').trim();
 const oneOf = values => Type.Union(values.map(value => Type.Literal(value)));
 const NOT_HERE = 'Memories are not available here.';
-const RUNS_SUGGEST = 'Only the agents the user talks to save memories. Suggest it with hobkin_suggest_memory, and the main hobkin files it.';
+const RUNS_SUGGEST = 'Only the agents the user talks to save memories. Report work results normally. Use hobkin_suggest_memory only if asked to pass on a lasting fact about the user.';
 // Where a memory's `said` is the user's own words: what they told an agent they talk to, or typed in the window.
 const USERS_OWN = ['chat', 'window'];
 const KIND_WORDS = { user: 'about the user', preference: 'how they like things', date: 'a date', decision: 'a decision', project: 'a project', pointer: 'where something is' };
