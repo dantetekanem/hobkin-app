@@ -593,15 +593,7 @@ function stepOf(group: Group, ended: boolean, options: ReadOptions): Step {
  */
 export function stepsOf(entries: readonly ActivityEntry[], options: ReadOptions = {}): Step[] {
   const ended = options.ended ?? false
-  return groupsOf(entries, options).flatMap((group) => {
-    if (ended) return [stepOf(group, ended, options)]
-    const pending = group.entries.findIndex(isRunning)
-    if (pending < 0) return [stepOf(group, ended, options)]
-    // Keep an already completed group visible, without adding any unfinished calls to it.
-    // Codemode is one atomic script even when individual children finish early.
-    if (pending === 0 || group.kind === 'codemode') return []
-    return [stepOf({ ...group, entries: group.entries.slice(0, pending) }, ended, options)]
-  })
+  return groupsOf(entries, options).map((group) => stepOf(group, ended, options))
 }
 
 /**

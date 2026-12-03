@@ -40,20 +40,20 @@ function counting<Value>(run: () => Value): { value: Value; diffs: number; rows:
   return { value, diffs: calls.diffOf, rows: calls.unifiedRows }
 }
 
-test('each completed edit to a file diffs only the place it changed', () => {
+test('each new edit to a file diffs only the place it changed, and the newest call finishing diffs nothing', () => {
   const five = [1, 2, 3, 4, 5].map((n) => edit(`${n}`, 'src/a.ts', `line ${n}`, `line ${n} changed`))
   const first = counting(() => partsOf(changeOf(five)))
   assert.equal(first.diffs, 5)
 
-  // A sixth edit, still running, adds no diff.
+  // A sixth edit, still running: only its own place is new.
   const sixth = counting(() => partsOf(changeOf([...five, edit('6', 'src/a.ts', 'line 6', 'line 6 changed', 'running')]), first.value))
-  assert.equal(sixth.diffs, 0)
+  assert.equal(sixth.diffs, 1)
 
-  // It finishes: its own place alone is new.
+  // It finishes: the same places, so nothing to diff.
   const finished = [...five, edit('6', 'src/a.ts', 'line 6', 'line 6 changed')]
   const done = counting(() => partsOf(changeOf(finished), sixth.value))
-  assert.equal(done.diffs, 1)
-  assert.ok(sixth.value.every((part, index) => part === done.value[index]), 'the earlier parts are the ones worked out before')
+  assert.equal(done.diffs, 0)
+  assert.ok(done.value.every((part, index) => part === sixth.value[index]), 'the parts are the ones worked out before')
 
   // An edit to text an earlier edit wrote changes that earlier place: it alone is diffed again.
   const twice = counting(() => partsOf(changeOf([...finished, edit('7', 'src/a.ts', 'line 2 changed', 'line 2 changed twice')]), done.value))

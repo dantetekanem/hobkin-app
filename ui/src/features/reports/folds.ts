@@ -108,7 +108,15 @@ function pairs(tags: readonly FoldTag[]): Fold[] {
   return folds.sort((first, second) => first.from.start - second.from.start)
 }
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+/** Matched disclosures and their source boundaries. Streaming Markdown must not split inside one. */
+export function foldRanges(text: string) {
+  return /<details[\s>]/i.test(text) ? pairs(foldTags(text)) : []
+}
+
+export function foldBody(text: string, { from, to }: Fold) {
+  const label = SUMMARY.exec(text.slice(from.end, to.start))
+  return { summary: label?.[1]?.replace(/\s+/g, ' ').trim() || NO_SUMMARY, start: from.end + (label?.[0].length ?? 0) }
+}
 
 /** The parts of one stretch of the text: its outermost folds, each read the same way inside, and the Markdown between them. */
 function partsBetween(text: string, folds: readonly Fold[], start: number, end: number): ReportPart[] {
@@ -125,11 +133,10 @@ function partsBetween(text: string, folds: readonly Fold[], start: number, end: 
 
     addMarkdown(cursor, from.start)
 
-    const label = SUMMARY.exec(text.slice(from.end, to.start))
-    const bodyStart = from.end + (label?.[0].length ?? 0)
+    const { summary, start: bodyStart } = foldBody(text, { from, to })
     parts.push({
       kind: 'fold',
-      summary: oneLine(label?.[1] ?? '') || NO_SUMMARY,
+      summary,
       open: from.open,
       parts: partsBetween(text, folds, bodyStart, to.start),
     })
@@ -143,5 +150,5 @@ function partsBetween(text: string, folds: readonly Fold[], start: number, end: 
 
 /** A report's Markdown as the reader draws it: its folds, and the Markdown before, between and after them. */
 export function foldsOf(markdown: string): ReportPart[] {
-  return partsBetween(markdown, pairs(foldTags(markdown)), 0, markdown.length)
+  return partsBetween(markdown, foldRanges(markdown), 0, markdown.length)
 }

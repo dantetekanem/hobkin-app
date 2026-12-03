@@ -60,6 +60,14 @@ const BOX = 'mb-3 w-full min-w-0 max-w-full rounded-xl pb-3 last:mb-0'
 const BODY = 'max-h-[10lh] overflow-y-auto px-3 whitespace-pre-wrap [overflow-wrap:anywhere]'
 const HEADER = 'flex h-7 items-center justify-end pr-1 pt-1'
 
+/** What closed code says after its name: its language and how many lines it holds, which grow while it is written. */
+function codeAbout(className: string | undefined, text: string): string | null {
+  const language = /(?:^|\s)language-(\S+)/.exec(className ?? '')?.[1]
+  const lines = text ? text.split('\n').length : 0
+  const parts = [language, lines ? `${lines} ${lines === 1 ? 'line' : 'lines'}` : null].filter(Boolean)
+  return parts.length ? `· ${parts.join(' · ')}` : null
+}
+
 /** The `pre` of Markdown: a `copy` fence as text in a quiet box, any other fence as code, each with the Copy button above its text. */
 export function Fence({ node: _node, children, className, ...props }: ComponentProps<'pre'> & { node?: unknown }): ReactElement {
   const inReply = useContext(AgentReply)
@@ -77,6 +85,7 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
       createElement('div', { className: BODY }, text),
     )
   }
+  const about = inReply ? codeAbout(isValidElement<{ className?: string }>(child) ? child.props.className : undefined, text) : null
   return createElement(
     'div',
     { className: `${BOX} ${inReply && !open ? 'pb-1' : ''} bg-code-bg text-code-text` },
@@ -86,7 +95,8 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
         'aria-expanded': open,
         onClick: () => setOpen(!open),
         className: 'flex h-6 min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-[12px]',
-      }, createElement(ChevronRight, { className: `size-3.5 shrink-0 ${open ? 'rotate-90' : ''}`, 'aria-hidden': true }), 'Code') : null,
+      }, createElement(ChevronRight, { className: `size-3.5 shrink-0 ${open ? 'rotate-90' : ''}`, 'aria-hidden': true }), 'Code',
+      about ? createElement('span', { className: 'min-w-0 truncate text-muted-foreground' }, about) : null) : null,
       createElement(CopyButton, { text }),
     ),
     !inReply || open ? createElement(

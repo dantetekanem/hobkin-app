@@ -34,7 +34,7 @@ test('ordinary search misses are quiet; a broken lookup or failed test remains a
 
 const kinds = (steps: readonly Step[]) => steps.map((step) => step.kind)
 
-test('slow tool calls reveal one finished step, not their arguments or partial output', () => {
+test('a tool call is a step from the moment it starts, and finishes as that same step', () => {
   const calls = [
     edit('slow-edit', 'a.ts', 'a', 'partial', 'running'),
     bash('slow-command', 'make', 'running', 'partial output'),
@@ -42,35 +42,37 @@ test('slow tool calls reveal one finished step, not their arguments or partial o
     tool('slow-report', 'agent_report', { name: 'helper' }, 'running', 'partial report'),
   ]
   for (const call of calls) {
-    assert.deepEqual(stepsOf([call]), [])
-    const updated = { ...call, output: 'more partial output' }
-    assert.deepEqual(stepsOf([updated]), [])
-    const finished: ActivityEntry = { ...updated, state: 'completed', output: 'complete' }
-    assert.deepEqual(stepsOf([finished]).map(step => step.key), [call.id])
+    assert.deepEqual(stepsOf([call]).map(step => step.key), [call.id], call.name)
+    const finished: ActivityEntry = { ...call, state: 'completed', output: 'complete' }
+    assert.deepEqual(stepsOf([finished]).map(step => step.key), [call.id], call.name)
   }
 })
 
-test('an interleaved complete step does not release a running edit or prose', () => {
-  const writing: ActivityEntry = { ...said('1', '```task-files\npartial'), state: 'running' }
+test('steps keep the order they began in while one of them still runs', () => {
+  const writing: ActivityEntry = { ...said('1', 'Checking `a.ts` now.'), state: 'running' }
   const changing = edit('slow', 'a.ts', 'a', 'b', 'running')
   const complete = tool('later', 'read', { path: 'a.ts' })
   const steps = stepsOf([writing, changing, complete])
-  assert.deepEqual(kinds(steps), ['says', 'looks'])
+  assert.deepEqual(kinds(steps), ['says', 'change', 'looks'])
   assert.ok(steps[0]?.kind === 'says' && steps[0].writing)
+  assert.ok(steps[1]?.kind === 'change' && steps[1].change.state === 'running')
   const done: ActivityEntry = { ...changing, state: 'completed' }
   assert.deepEqual(stepsOf([writing, done, complete]).map(step => step.key), [writing.id, changing.id, complete.id])
 })
 
-test('a codemode script waits for itself and all of its calls to finish', () => {
+test('a codemode script is a step while it runs, with each call it makes as the call starts', () => {
   const script = tool('script', 'codemode', {}, 'running')
   const child = { ...edit('child', 'a.ts', 'x', 'y', 'running'), parent: script.id }
-  assert.deepEqual(stepsOf([script, child]), [])
+  const [running] = stepsOf([script, child])
+  assert.ok(running?.kind === 'codemode')
+  assert.equal(running.state, 'running')
+  assert.deepEqual(running.calls.map(call => call.key), [child.id])
   const done: ActivityEntry = { ...script, state: 'completed' }
-  assert.deepEqual(stepsOf([done, child]), [])
   const childDone: ActivityEntry = { ...child, state: 'completed' }
   const [step] = stepsOf([done, childDone])
   assert.ok(step?.kind === 'codemode')
   assert.equal(step.key, script.id)
+  assert.equal(step.state, 'done')
   assert.deepEqual(step.calls.map(call => call.key), [child.id])
 })
 
@@ -143,7 +145,7 @@ test('completed commands fold together, including the last one', () => {
   assert.ok(six?.kind === 'shell')
   assert.equal(six.key, group.key, 'the group stays the same block')
   assert.equal(foldOf(six.commands).folded.length, 5)
-  assert.deepEqual(foldOf(six.commands).open, [])
+  assert.deepEqual(foldOf(six.commands).open.map((command) => [command.command, command.state]), [['pnpm test auth', 'running']])
   const [finished] = stepsOf([...five, bash('5', 'pnpm test auth')])
   assert.ok(finished?.kind === 'shell')
   assert.equal(finished.key, group.key)
@@ -188,9 +190,9 @@ test('a failed command stays out of the fold, with its exit code and its last li
   assert.deepEqual(tailOf(failed.output, 12).lines, ['FAIL src/auth/session.test.ts', '  expected 302, got 200'])
 })
 
-test('a finished command can display a limited output tail', () => {
+test('a running command keeps a tail of twelve lines', () => {
   const output = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join('\n')
-  const [group] = stepsOf([bash('1', 'pnpm test', 'completed', output)])
+  const [group] = stepsOf([bash('1', 'pnpm test', 'running', output)])
   assert.ok(group?.kind === 'shell')
   const tail = tailOf(group.commands[0]!.output, 12)
   assert.equal(tail.lines.length, 12)
@@ -243,6 +245,7 @@ test('a read keeps the text it gave back, from the line it started at, without P
   const [group] = stepsOf([
     tool('1', 'read', { path: 'src/a.ts', offset: 40, limit: 2 }, 'completed', 'const a = 1\nconst b = 2\n\n[3 more lines in file. Use offset=42 to continue.]'),
     tool('2', 'read', { path: 'b.ts' }, 'completed', '# B'),
+    tool('3', 'read', { path: 'c.ts' }, 'running'),
   ])
   assert.ok(group?.kind === 'looks')
   assert.deepEqual(
@@ -250,6 +253,7 @@ test('a read keeps the text it gave back, from the line it started at, without P
     [
       ['const a = 1\nconst b = 2', 40, '3 more lines in file. Use offset=42 to continue.'],
       ['# B', 1, undefined],
+      [undefined, undefined, undefined],
     ],
   )
 })

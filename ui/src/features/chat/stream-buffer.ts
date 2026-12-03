@@ -17,8 +17,17 @@ const MARKERS = /^(?:\s*(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s)|#{1,6}(?=\s)|\[[ xX]\
 const SPACE = /\s/
 const PUNCTUATION = /[\p{P}\p{S}]/u
 
+/** What hobkin draws as a card, not as code: its words are data, and drawn half-written they would be a broken card. */
+const CARD_FENCE = /^\s*hobkin-(?:pet|files|project)(?:\s|$)/
+
+/** Quote marks and indentation before a line's own text, as a code block in a quote has them. */
+const QUOTED = /^[ \t]*(?:>[ \t]*)*/
+
+/** Whether the line that opens a code block, as `FENCE` matched it, opens one that becomes a card. */
+const opensCard = (line: string, opening: RegExpExecArray) => CARD_FENCE.test(line.slice(opening[0].length))
+
 const closes = (line: string, fence: string) => {
-  const body = line.replace(/^[ \t]*(?:>[ \t]*)*/, '').trimEnd()
+  const body = line.replace(QUOTED, '').trimEnd()
   return body.length >= fence.length && [...body].every((char) => char === fence[0])
 }
 
@@ -43,7 +52,7 @@ export function fenceTail(text: string, done = false): { open: number | null; cl
       const opening = FENCE.exec(line)
       fence = opening?.[1] ?? null
       open = fence ? start : null
-      special = !!opening && /^\s*hobkin-(?:pet|files)(?:\s|$)/.test(line.slice(opening[0].length))
+      special = !!opening && opensCard(line, opening)
       closed = false
     }
     start = end + 1
@@ -129,13 +138,19 @@ function openAt(words: string): number | null {
 }
 
 /**
- * How much of the line still being written may show: up to its last whole word. Code blocks wait for their closing
- * fence and a table's lines wait for the whole line. A heading, list item or quote waits
- * for its first word, and emphasis, code or a link still open holds back the rest of the line from where it opens.
- * Null when nothing of the line may show yet.
+ * How much of the line still being written may show: up to its last whole word. Inside a code block that is all, but
+ * a block that becomes a card waits for its closing fence. Elsewhere a code block's opening and a table's lines wait
+ * for the whole line, a heading, list item or quote waits for its first word, and emphasis, code or a link still open
+ * holds back the rest of the line from where it opens. Null when nothing of the line may show yet.
  */
-function lineEnd(line: string, fence: string | null): number | null {
-  if (fence) return null
+function lineEnd(line: string, fence: string | null, card: boolean): number | null {
+  if (fence) {
+    if (card) return null
+    // A quote's marks alone are no word of the code.
+    const from = QUOTED.exec(line)![0].length
+    const end = wordEnd(line.slice(from))
+    return end === null ? null : from + end
+  }
   if (FENCE.test(line) || line.includes('|')) return null
   const from = MARKERS.exec(line)![0].length
   const words = line.slice(from)
@@ -148,29 +163,34 @@ function lineEnd(line: string, fence: string | null): number | null {
 
 /**
  * The places the shown text may end, in order: after each finished line, except a line that would draw
- * differently once the next one arrives, and last inside the line still being written (`lineEnd`). Blank lines and
- * table headers wait for the next reveal point. A fence releases only as a complete block.
+ * differently once the next one arrives, and last inside the line still being written (`lineEnd`). A blank line,
+ * the opening of a code block and a table's header row each wait and show with what comes after them. A block that
+ * becomes a card (`CARD_FENCE`) shows only whole, with its closing fence.
  */
 function revealPoints(text: string): number[] {
   const points: number[] = []
   let fence: string | null = null
+  let card = false
   let previous = ''
   let start = 0
   for (let end = text.indexOf('\n'); end >= 0; start = end + 1, end = text.indexOf('\n', start)) {
     const line = text.slice(start, end)
     let waits: boolean
     if (fence) {
-      if (closes(line, fence)) fence = null
-      waits = fence !== null
+      const closing = closes(line, fence)
+      waits = card && !closing
+      if (closing) fence = null
     } else {
-      fence = FENCE.exec(line)?.[1] ?? null
+      const opening = FENCE.exec(line)
+      fence = opening?.[1] ?? null
+      card = !!opening && opensCard(line, opening)
       // Without its divider, a table's header is a paragraph with bars in it.
       waits = fence !== null || !line.trim() || (line.includes('|') && !previous.includes('|'))
     }
     if (!waits) points.push(end + 1)
     previous = line
   }
-  const tail = start < text.length ? lineEnd(text.slice(start), fence) : null
+  const tail = start < text.length ? lineEnd(text.slice(start), fence, card) : null
   if (tail !== null) points.push(start + tail)
   return points
 }

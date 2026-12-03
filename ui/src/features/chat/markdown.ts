@@ -1,6 +1,8 @@
 import { createElement, Fragment, memo, type ComponentProps, type ElementType, type ReactElement } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { foldRanges } from '../reports/folds.ts'
+import { remarkFolds } from './remark-folds.ts'
 import { localPathOf, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
@@ -10,7 +12,7 @@ import { blockScan, fenceTail, finishedAssistantText, type Definition } from './
 
 /**
  * Markdown as the conversation and the prompt editor draw it. What a model writes is never markup of ours:
- * raw HTML shows as the text it is, a link keeps only a safe address, and a picture is never fetched from an
+ * apart from native details/summary folds, raw HTML stays text. A link keeps only a safe address, and a picture is never fetched from an
  * address, because an address a message chose could tell someone the message was read. A picture of a file on
  * this Mac does draw: the host reads it, and nothing leaves the Mac (`viewer/shown-file.ts`).
  *
@@ -81,12 +83,14 @@ const blockNames = Object.keys(BLOCKS) as (keyof typeof BLOCKS)[]
 const components: Components = {
   ...inline,
   ...Object.fromEntries(blockNames.map((tag) => [tag, styled(tag, BLOCKS[tag])])),
+  details: styled('details', 'mb-3 rounded-lg border border-border px-3 py-2 last:mb-0 [&[open]>summary]:mb-2'),
+  summary: styled('summary', 'cursor-pointer rounded-sm text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline'),
   pre: Fence,
   // A wide table scrolls by itself and never widens the conversation.
   table: ({ node: _node, ...props }) => createElement('div', { className: TABLE_WRAP }, createElement('table', { ...props, className: TABLE })),
 }
 
-const plugins = [remarkGfm, remarkFilePaths]
+const plugins = [remarkGfm, remarkFolds, remarkFilePaths]
 
 /** Markdown text as its elements. They depend on the text alone, so a text drawn once is kept (`markdown-kept.ts`). */
 const drawMarkdown = (text: string): ReactElement => ReactMarkdown({ remarkPlugins: plugins, components, urlTransform, children: text })
@@ -150,7 +154,9 @@ const AFTER_DEFINITIONS = '\n\n***\n\n'
  * others, and one that arrives parses the blocks again once, where they are.
  */
 export function blocksOf(text: string, minimum = BLOCK_CHARS): Block[] {
-  const { starts: found, definitions } = blockScan(text)
+  const { starts: candidates, definitions } = blockScan(text)
+  const folds = foldRanges(text)
+  const found = folds.length ? candidates.filter(at => !folds.some(({ from, to }) => from.start < at && at < to.end)) : candidates
   const whole = parsesWhole(definitions)
   const starts: number[] = []
   for (const [at, start] of (whole ? [0] : found).entries()) {
@@ -174,7 +180,7 @@ export function blocksOf(text: string, minimum = BLOCK_CHARS): Block[] {
 interface TreeRoot {
   type: string
   children?: TreeRoot[]
-  position?: { start: { offset?: number }; end?: { offset?: number } }
+  position?: { start: { offset?: number } }
 }
 
 /**
@@ -207,23 +213,9 @@ const joined = (blocks: ReactElement[]): ReactElement => createElement(Fragment,
  * One block of Markdown that may still grow, parsed after the definitions of the rest. The whole text draws as a stored
  * message does, and is kept. A block is not: the one still being written changes with every piece.
  */
-const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole, pendingCode = false }: { text: string; prefix: string; whole: boolean; pendingCode?: boolean }): ReactElement {
+const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole }: { text: string; prefix: string; whole: boolean }): ReactElement {
   if (whole) return drawnOnce(text, drawMarkdown)
-  const source = prefix + text
-  const active = pluginsAfter(prefix)
-  // An indented code block can continue across blank lines. Let Markdown identify it, even inside a list.
-  const holdLastCode = () => (tree: TreeRoot) => {
-    let parent = tree
-    while (parent.children?.length) {
-      const last = parent.children.at(-1)!
-      if (last.type === 'code' && !source.slice(last.position?.end?.offset ?? 0).trim()) {
-        parent.children.pop()
-        break
-      }
-      parent = last
-    }
-  }
-  return ReactMarkdown({ remarkPlugins: pendingCode ? [...active, holdLastCode] : active, components, urlTransform, children: source })
+  return ReactMarkdown({ remarkPlugins: pluginsAfter(prefix), components, urlTransform, children: prefix + text })
 })
 
 /** Buffered blocks appear whole, with the trailing block released when the reply finishes. */
@@ -241,14 +233,15 @@ export function BufferedMarkdown({ text, writing }: { text: string; writing: boo
 }
 
 /**
- * Markdown that may still grow, such as what an agent is saying on its page, drawn plainly as it arrives: nothing rises
- * or fades in. While it grows only its last block parses again. `whole` parses it as one, as a stored message is, once
- * it stops growing. Both are drawn by the same blocks, so the page keeps its elements when it goes from one to the other.
+ * Markdown that may still grow, such as a reply being written, drawn as it arrives: code that is still being written is
+ * code already, closed as any code in a reply. Only a block that becomes a card waits until it closes, so a card is
+ * never drawn half-written. While it grows only its last block parses again. `whole` parses it as one, as a stored
+ * message is, once it stops growing. Both are drawn by the same blocks, so the page keeps its elements when it goes
+ * from one to the other.
  */
 export function GrowingMarkdown({ text, whole = false }: { text: string; whole?: boolean }): ReactElement {
   const tail = whole ? null : fenceTail(text)
-  const visible = tail ? text.slice(0, tail.open ?? text.length) : finishedAssistantText(text)
+  const visible = tail ? text.slice(0, tail.special ? (tail.open ?? text.length) : text.length) : finishedAssistantText(text)
   const blocks = whole ? [{ key: 0, text: visible, prefix: '' }] : blocksOf(visible)
-  return createElement(AgentReply.Provider, { value: true }, joined(blocks.map(({ key, text: block, prefix }, index) =>
-    createElement(BlockMarkdown, { key, text: block, prefix, whole, pendingCode: tail?.open === null && !tail.closed && index === blocks.length - 1 }))))
+  return createElement(AgentReply.Provider, { value: true }, joined(blocks.map(({ key, text: block, prefix }) => createElement(BlockMarkdown, { key, text: block, prefix, whole }))))
 }

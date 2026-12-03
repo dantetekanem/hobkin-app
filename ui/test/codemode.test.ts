@@ -19,7 +19,7 @@ test('snapshots keep ordinal identity with duplicate pending IDs and out-of-orde
   assert.equal(final.state, 'done')
   assert.equal(final.output, pending.output)
   assert.deepEqual(pending, before)
-  assert.equal(stepsOf([outer([call('read', 'ok')], 'completed')])[0]?.kind, 'codemode')
+  assert.equal(stepsOf([pending])[0]?.kind, 'codemode')
 })
 
 test('script failure/partial output and unknown or cancelled children remain independent', () => {

@@ -14,12 +14,20 @@ afterEach(() => { snapshot.messageReveal = 'natural' })
 const render = (entries: ActivityEntry[]) => stepsOf(entries).map(step => renderToStaticMarkup(createElement(StepItem, { step, ended: false, timeOf: () => undefined }))).join('')
 
 for (const mode of ['natural', 'blocks'] as const) {
-  test(`${mode}: tools first appear folded when they finish`, () => {
+  test(`${mode}: tools appear folded the moment they start, and stay folded when they finish`, () => {
     snapshot.messageReveal = mode
     const command = 'bash ' + 'x'.repeat(250) + ' PAYLOAD_END'
     const shell: ActivityEntry = { id: 'tool:s', kind: 'tool', name: 'bash', state: 'running', input: JSON.stringify({ command }), output: 'OUTPUT_BODY' }
     const edit: ActivityEntry = { id: 'tool:e', kind: 'tool', name: 'edit', state: 'running', input: JSON.stringify({ path: 'x.ts', edits: [{ oldText: 'before', newText: 'EDIT_BODY' }] }) }
-    assert.equal(render([shell, edit]), '')
+    const running = render([shell])
+    assert.match(running, /bash x/)
+    assert.match(running, /aria-expanded="false"/)
+    assert.doesNotMatch(running, /PAYLOAD_END|OUTPUT_BODY/)
+    const editing = render([edit])
+    assert.match(editing, /Editing/)
+    assert.match(editing, /x\.ts/)
+    assert.match(editing, /aria-expanded="false"/)
+    assert.doesNotMatch(editing, /EDIT_BODY/)
     const ran = render([{ ...shell, state: 'completed' }])
     assert.match(ran, /aria-expanded="false"/)
     assert.doesNotMatch(ran, /PAYLOAD_END|OUTPUT_BODY/)
@@ -49,12 +57,17 @@ for (const mode of ['natural', 'blocks'] as const) {
     delete entry.state
     assert.match(draw(), /Second word/)
   })
-  test(`${mode}: shared agent transcript respects chunk boundaries and flushes on text end`, () => {
+  test(`${mode}: an agent's words show whole lines and words as they come, and all of them once they end`, () => {
     snapshot.messageReveal = mode
-    const entry = { id: 'a', kind: 'assistant' as const, text: 'First paragraph.\n\nSecond word' }
+    const entry = { id: 'a', kind: 'assistant' as const, text: 'First paragraph.\n\nSecond wo' }
     const live = render([entry])
     assert.match(live, /First paragraph/)
-    assert.equal(live.includes('Second word'), mode === 'natural')
-    assert.match(render([{ ...entry, state: 'completed' }]), /Second word/)
+    assert.doesNotMatch(live, /Second wo/, 'a word still being written never shows')
+    assert.match(render([{ ...entry, state: 'completed' }]), /Second wo/)
+  })
+  test(`${mode}: an agent page never shows Markdown marks before they close`, () => {
+    snapshot.messageReveal = mode
+    const live = render([{ id: 'a', kind: 'assistant' as const, text: 'Ship on **Friday after' }])
+    assert.doesNotMatch(live, /\*\*|Friday/)
   })
 }

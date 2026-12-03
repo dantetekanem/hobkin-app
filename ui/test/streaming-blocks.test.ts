@@ -125,7 +125,7 @@ const offsets = (text: string) => blocksOf(text).map((block) => block.offset)
 test('each of the 36 replies, drawn block by block once complete, is the Markdown drawn whole', () => {
   for (const [name, text] of Object.entries(CASES)) {
     assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole: true })), whole(text), name)
-    if (name !== 'unclosed fence') assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), whole(text), name)
+    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), whole(text), name)
   }
 })
 
@@ -167,24 +167,22 @@ test('a definition that arrives late parses the blocks before it again once', as
   assert.match(html, /<a href="https:\/\/example.invalid"/)
 })
 
-test('incomplete structured fences never become cards on a growing agent page', () => {
-  for (const fence of ['```ts', '```copy', '```hobkin-pet', '```hobkin-files', '~~~']) {
-    const text = `Before.\n\n${fence}\npartial body\n`
-    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), whole('Before.\n\n'))
+test('a growing reply shows its unfinished code at once, closed, and never a half-written card', () => {
+  const draw = (text: string, whole = false) => renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole }))
+  for (const fence of ['```ts', '~~~']) {
+    const growing = draw(`Before.\n\n${fence}\npartial body\n`)
+    assert.match(growing, /Before\./, fence)
+    assert.match(growing, /aria-expanded="false"/, fence)
+    assert.doesNotMatch(growing, /partial body/, `${fence} code starts closed`)
+  }
+  // Text to copy is words, not code: they read as they come.
+  assert.match(draw('Before.\n\n```copy\nDear Sam,\n'), /Dear Sam,/)
+  for (const fence of ['```hobkin-pet', '```hobkin-files', '```hobkin-project']) {
+    assert.equal(draw(`Before.\n\n${fence}\npartial body\n`), whole('Before.\n\n'), fence)
   }
   const closed = '```ts\nconst a = 1\n```'
-  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: closed })), '')
-  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: `${closed}not-a-close\n` })), '')
-  assert.match(renderToStaticMarkup(createElement(GrowingMarkdown, { text: `${closed}\n` })), /aria-expanded="false"/)
-  assert.match(renderToStaticMarkup(createElement(GrowingMarkdown, { text: closed, whole: true })), /aria-expanded="false"/)
-})
-
-test('indented code also waits across blank lines for the next paragraph or message end', () => {
-  const draw = (text: string, whole = false) => renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole }))
-  const source = 'Before.\n\n    first line\n\n    second line'
-  assert.doesNotMatch(draw(source), /aria-expanded/)
-  assert.match(draw(`${source}\nNext paragraph`), /aria-expanded="false"/)
-  assert.match(draw(source, true), /aria-expanded="false"/)
+  for (const text of [closed, `${closed}\n`, `${closed}not-a-close\n`]) assert.match(draw(text), /aria-expanded="false"/, text)
+  assert.match(draw(closed, true), /aria-expanded="false"/)
 })
 
 test('stopped special fences cannot turn into an action in either mode or saved replies', () => {

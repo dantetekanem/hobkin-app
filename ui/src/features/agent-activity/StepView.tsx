@@ -5,6 +5,8 @@ import { FilePath } from '@/components/FilePath.tsx'
 import { BufferedMarkdown, GrowingMarkdown } from '@/features/chat/markdown.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { useNow } from '@/features/chat/use-now.ts'
+import { nextReveal } from '@/features/chat/stream-buffer.ts'
+import { usePaced } from '@/features/chat/use-paced.ts'
 import { languageOf } from '@/features/review/code/languages.ts'
 import { cn } from '@/lib/utils.ts'
 import './agent-activity.css'
@@ -84,7 +86,8 @@ export const StepItem = memo(
         data-step-key={step.key}
         tabIndex={-1}
         className={cn(
-          'w-full min-w-0 rounded-[18px] text-left outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+          // Layout and style only: paint containment clips to the rounded corners, and cut the first glyph of the time beside a paragraph.
+          'w-full min-w-0 rounded-[18px] text-left outline-none [contain:layout_style] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
           !buffered && arrival,
         )}
       >
@@ -189,11 +192,18 @@ function AgentReport({ step }: { step: Extract<Step, { kind: 'report' }> }) {
   )
 }
 
-/** What the agent said, as Markdown. Only a completed message parses whole. */
+/** What shows next of words being written: as the main chat's reply, whole lines and words, with no mark shown open. */
+const revealNext = (all: string, shown: string) => nextReveal(all, shown, false)
+
+/**
+ * What the agent said, as Markdown. While it is being written it grows as the main chat's reply does (`stream-buffer.ts`):
+ * a few whole words at a time, code as it comes, and no Markdown mark before it closes. A completed message parses whole.
+ */
 function Says({ text, writing }: { text: string; writing: boolean }) {
+  const shown = usePaced(text, writing, revealNext)
   return (
     <div className={TRANSCRIPT_PROSE}>
-      <GrowingMarkdown text={text} whole={!writing} />
+      <GrowingMarkdown text={shown} whole={!writing} />
     </div>
   )
 }

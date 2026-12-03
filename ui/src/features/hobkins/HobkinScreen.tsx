@@ -701,7 +701,8 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
   )
 }
 
-const STEP = 'rounded-[18px] outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]'
+// Layout and style containment only: paint containment clips to the rounded corners, cutting the first glyph of a row's time.
+const STEP = 'rounded-[18px] outline-none [contain:layout_style] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]'
 
 /**
  * What began a turn, or what the user added while it worked. The user's own words sit on their side, marked as on an

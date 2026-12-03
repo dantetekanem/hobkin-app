@@ -38,6 +38,15 @@ test('assistant code starts folded, including while it is growing, but a draft r
   assert.doesNotMatch(draft, /aria-expanded/)
 })
 
+test('closed code says its language and how many lines it holds, so code still being written is seen to grow', () => {
+  const stored = (text: string) => renderToStaticMarkup(createElement(MessageText, { text, role: 'assistant' }))
+  const growing = (text: string) => renderToStaticMarkup(createElement(GrowingMarkdown, { text }))
+  assert.match(stored('```ts\nconst a = 1\nconst b = 2\n```'), /Code<span[^>]*>· ts · 2 lines</)
+  assert.match(stored('```\none\n```'), /Code<span[^>]*>· 1 line</)
+  assert.match(growing('```ts\nconst a = 1\n'), /· ts · 1 line</)
+  assert.match(growing('```ts\nconst a = 1\nconst b = 2\n'), /· ts · 2 lines</)
+})
+
 test('the text of a fence is whole when spans mark what just arrived', () => {
   const marked = createElement('code', { className: 'language-copy' }, 'Hi ', createElement('span', null, 'Sam'), ',\n')
   assert.equal(fenceOf(marked).text, 'Hi Sam,')

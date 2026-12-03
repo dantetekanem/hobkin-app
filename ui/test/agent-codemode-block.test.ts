@@ -81,8 +81,8 @@ test('while the script runs, the count grows with each call that arrives', () =>
   assert.equal(said(script('running'), running), '2 tool calls so far · read, bash')
   assert.equal(said(script('running'), oneMore), '3 tool calls so far · read, bash, grep')
 
-  const block = codemode(stepsOf([script(), inner(1), inner(2)]))
-  assert.equal(block.state, 'done')
+  const block = codemode(stepsOf([script('running'), ...running]))
+  assert.equal(block.state, 'running')
   assert.equal(block.calls.length, 2)
 })
 
@@ -148,10 +148,10 @@ test('between two of its calls the agent is not thinking: its script still runs'
 })
 
 test("a new call builds only its own step: the block's earlier calls are the objects they were", () => {
-  const finished = script()
-  const first = codemode(stepsOf([finished, ...twenty.slice(0, 5)]))
-  const next = codemode(stepsOf([finished, ...twenty.slice(0, 6)]))
+  const running = script('running')
+  const first = codemode(stepsOf([running, ...twenty.slice(0, 5)]))
+  const next = codemode(stepsOf([running, ...twenty.slice(0, 6)]))
   assert.notEqual(first, next)
   assert.ok(first.calls.every((call, index) => call === next.calls[index]))
-  assert.equal(codemode(stepsOf([finished, ...twenty.slice(0, 6)])), next, 'nothing new is the same block')
+  assert.equal(codemode(stepsOf([running, ...twenty.slice(0, 6)])), next, 'nothing new is the same block')
 })

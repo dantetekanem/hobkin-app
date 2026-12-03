@@ -71,6 +71,26 @@ test('renders markdown and neutralizes html', () => {
   assert.match(render('one\ntwo'), /one\s*<br\/?>\s*two|one\ntwo/)
 })
 
+test('source notes fold in chat history and streamed replies without enabling arbitrary HTML', async () => {
+  const { MessageText, GrowingMarkdown, BufferedMarkdown } = await import('../src/features/chat/markdown.ts')
+  const text = `Useful.\n\n<details> <summary>Official sources and limits</summary>\n${'Body. '.repeat(90)}\n\nhttps://london.ca/calendar\n\n<img src="https://example.invalid/pixel">\n</details>\n\nAfter.`
+  const views = [
+    createElement(MessageText, { text, role: 'assistant' }),
+    createElement(GrowingMarkdown, { text }),
+    createElement(BufferedMarkdown, { text, writing: true }),
+  ]
+  for (const view of views) {
+    const html = renderToStaticMarkup(view)
+    const disclosure = html.match(/<details\b[^>]*>([\s\S]*?)<\/details>/)
+    assert.ok(disclosure, 'the source notes are a native disclosure')
+    assert.doesNotMatch(disclosure[0], /^<details[^>]*\sopen[\s=>]/)
+    assert.match(disclosure[1]!, /<summary[^>]*>Official sources and limits<\/summary>/)
+    assert.match(disclosure[1]!, /href="https:\/\/london.ca\/calendar"/)
+    assert.doesNotMatch(html, /<img\b|&lt;details&gt;/)
+  }
+  assert.doesNotMatch(render('```html\n<details><summary>Example</summary></details>\n```'), /<details/)
+})
+
 test('the preview and the sent message render the same markdown', async () => {
   const { MessageText } = await import('../src/features/chat/markdown.ts')
   const preview = render(SAMPLE)
