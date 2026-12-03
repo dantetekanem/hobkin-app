@@ -10,6 +10,7 @@ import { useSetup } from '@/features/onboarding/store.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { AgentsDock } from './AgentsDock.tsx'
 import { Canvas } from './Canvas.tsx'
+import { ChatBoundary } from './ChatBoundary.tsx'
 import { ChatDim } from './ChatDim.tsx'
 import { ChatHeader } from './ChatHeader.tsx'
 import { ChatVeil } from './ChatVeil.tsx'
@@ -65,16 +66,18 @@ export function Frame() {
     {/* No background of its own: the page paints the one faded background, so the window's opacity is exactly the setting. */}
     <div className="flex h-full text-foreground">
       <div ref={chatSide} data-chat-side data-no-pet={noPet || undefined} className="relative flex h-full shrink-0 flex-col" style={{ width: conversationWidth }}>
-        <ChatHeader />
-        <section aria-label="Conversation" className="relative flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1">
-            <ChatColumn />
-          </div>
-          <AgentsDock />
-          <KeyHints />
-          <ChatVeil />
-        </section>
-        <ChatDim side={chatSide} />
+        <ChatBoundary>
+          <ChatHeader />
+          <section aria-label="Conversation" className="relative flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1">
+              <ChatColumn />
+            </div>
+            <AgentsDock />
+            <KeyHints />
+            <ChatVeil />
+          </section>
+          <ChatDim side={chatSide} />
+        </ChatBoundary>
       </div>
       <Divider />
       <Canvas />

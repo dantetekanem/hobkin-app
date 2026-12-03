@@ -18,4 +18,9 @@ startLearningCodeHosts()
 startWindowBackdrop(shell)
 
 // StrictMode only with VITE_STRICT=1: in the development build it draws every component twice.
-createRoot(document.getElementById('root')!).render(strictWhenAsked(<App />))
+createRoot(document.getElementById('root')!, {
+  onUncaughtError(error) {
+    console.error(error)
+    window.hobkinRecovery?.fail('window', error)
+  },
+}).render(strictWhenAsked(<App />))
