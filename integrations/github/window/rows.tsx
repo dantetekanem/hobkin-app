@@ -335,7 +335,7 @@ function AiWhen({ ai }: { ai: PullAi }) {
 }
 
 /**
- * A pull request's AI review, on its card. None yet: Start AI review, which asks the host to prepare it and opens it.
+ * A pull request's AI review, on its card. None yet: Start review, which asks the host to prepare it in the background.
  * Running: how far along it is and what it is doing now. Ready: its level, its units at each level, and Open review.
  * Failed: why, and Try again. A refusal says why on the card.
  */
@@ -347,7 +347,7 @@ function AiReview({ id, ai, live, title }: { id: string; ai: PullAi; live: boole
   const start = async (again: boolean) => {
     setStarting(true)
     setRefusal(null)
-    const why = await startAiReview(id, { live, prepare: async (reviewId) => {
+    const why = await startAiReview(id, { live, background: live && !again, prepare: async (reviewId) => {
         const answer = await runCommand('review.prepare', { id: reviewId, ...(again ? { refresh: true } : {}) })
         reviewStarted(reviewId)
         return answer
@@ -384,7 +384,10 @@ function AiReview({ id, ai, live, title }: { id: string; ai: PullAi; live: boole
       </div>
       <div className="flex h-8 items-center gap-3">
         {ai.state === 'none' ? (
-          <Button variant="outline" data-stop="" disabled={starting} focusableWhenDisabled className={AI_BUTTON_WIDTH} onClick={() => void start(false)}>
+          <Button variant="outline" data-stop="" disabled={starting} focusableWhenDisabled className={AI_BUTTON_WIDTH} onClick={(event) => {
+            event.stopPropagation()
+            void start(false)
+          }}>
             <Sparkles aria-hidden="true" />
             {starting ? 'Starting…' : 'Start review'}
           </Button>

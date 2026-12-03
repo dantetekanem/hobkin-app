@@ -155,11 +155,15 @@ test('the sample shows every state the page has: running, none, ready, failed, a
   assert.deepEqual(sections.reviewed.map(({ number }) => number), [1160, 466])
 })
 
-test('Start AI review asks the host to prepare the review and then opens it; a refusal opens nothing and says why; without a host it only opens', async () => {
+test('Start review stays on the current screen; explicit retry can open the review and a refusal says why', async () => {
   const calls: string[] = []
   const prepare = async (id: string) => void calls.push(`prepare ${id}`)
   const open = (id: string) => void calls.push(`open ${id}`)
 
+  assert.equal(await startAiReview('pr:acme/web/7', { live: true, prepare, open, background: true }), null)
+  assert.deepEqual(calls, ['prepare pr:acme/web/7'])
+
+  calls.length = 0
   assert.equal(await startAiReview('pr:acme/web/7', { live: true, prepare, open }), null)
   assert.deepEqual(calls, ['prepare pr:acme/web/7', 'open pr:acme/web/7'])
 
@@ -167,7 +171,7 @@ test('Start AI review asks the host to prepare the review and then opens it; a r
   const refuse = async () => {
     throw new Error('gh is not signed in, so the pull request cannot be read.')
   }
-  assert.equal(await startAiReview('pr:acme/web/7', { live: true, prepare: refuse, open }), 'gh is not signed in, so the pull request cannot be read.')
+  assert.equal(await startAiReview('pr:acme/web/7', { live: true, prepare: refuse, open, background: true }), 'gh is not signed in, so the pull request cannot be read.')
   assert.deepEqual(calls, [])
 
   assert.equal(await startAiReview('pr:acme/web/7', { live: false, prepare, open }), null)

@@ -147,10 +147,10 @@ export function pullSections(lists: Pick<GitHubLists, 'reviews' | 'pulls'>, rows
 }
 
 /**
- * "Start AI review": asks the host to prepare the pull request's review, which starts its AI review, and then opens it,
- * where it shows how it goes. Without a host it only opens the review. A refusal opens nothing and comes back as why.
+ * Ask the host to prepare the pull request's review. Background starts stay on the card;
+ * other starts open the review. A refusal opens nothing and comes back as why.
  */
-export async function startAiReview(id: string, { live, prepare, open }: { live: boolean; prepare: (id: string) => Promise<unknown>; open: (id: string) => void }): Promise<string | null> {
+export async function startAiReview(id: string, { live, prepare, open, background = false }: { live: boolean; prepare: (id: string) => Promise<unknown>; open: (id: string) => void; background?: boolean }): Promise<string | null> {
   if (live) {
     try {
       await prepare(id)
@@ -158,6 +158,6 @@ export async function startAiReview(id: string, { live, prepare, open }: { live:
       return error instanceof Error ? error.message : String(error)
     }
   }
-  open(id)
+  if (!background) open(id)
   return null
 }
