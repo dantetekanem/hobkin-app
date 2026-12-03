@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, cp, mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -23,27 +23,13 @@ export async function frozenInstaller(work, tools) {
   await copyFile(process.execPath, bun);
   const sandbox = (args, cwd, runtime = bun, cas = tools) => exec('/usr/bin/sandbox-exec', ['-D', `WORK=${work}`, '-D', `TOOLS=${tools}`, '-D', `CAS=${cas}`, '-p', profile, runtime, ...args], { cwd, env, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
   async function install(cwd) {
-    if (existsSync(join(cwd, 'bun.lock'))) {
-      // A private clone of the cache: the installer cannot write the owner's packages.
-      const cache = join(work, 'bun-cache');
-      if (!existsSync(cache)) await exec('/bin/cp', ['-cR', join(homedir(), '.bun/install/cache'), cache]);
-      await sandbox(['install', '--offline', '--frozen-lockfile', '--ignore-scripts', '--backend=copyfile', '--cache-dir', cache], cwd);
-      return bun;
-    }
-    // A pre-migration fallback must recover under its original runtime, not Bun renamed to node.
-    if (!existsSync(join(cwd, 'pnpm-lock.yaml'))) throw Error('No supported frozen install in this revision.');
-    const node = join(tools, 'node');
-    const store = join(homedir(), 'Library/pnpm/store/v11');
-    if (!existsSync(node)) {
-      await copyFile('/opt/homebrew/bin/node', node);
-      const installed = join(homedir(), '.local/share/mise/installs/npm-pnpm/11.12.0');
-      await cp(resolve(dirname(await realpath(join(installed, 'bin/pnpm'))), '..'), join(tools, 'pnpm'), { recursive: true });
-      await mkdir(join(work, 'store/v11'), { recursive: true });
-      await copyFile(join(store, 'index.db'), join(work, 'store/v11/index.db'));
-      await symlink(join(store, 'files'), join(work, 'store/v11/files'));
-    }
-    await sandbox([join(tools, 'pnpm/bin/pnpm.mjs'), 'install', '--offline', '--frozen-lockfile', '--trust-lockfile', '--no-runtime', '--ignore-scripts', '--ignore-pnpmfile', '--config.enable-global-virtual-store=false', '--config.verify-store-integrity=true', '--config.package-import-method=copy', `--store-dir=${work}/store`], cwd, node, join(store, 'files'));
-    return node;
+    // hobkin runs on Bun only: a revision without a Bun lockfile cannot be installed offline here.
+    if (!existsSync(join(cwd, 'bun.lock'))) throw Error('No supported frozen install in this revision.');
+    // A private clone of the cache: the installer cannot write the owner's packages.
+    const cache = join(work, 'bun-cache');
+    if (!existsSync(cache)) await exec('/bin/cp', ['-cR', join(homedir(), '.bun/install/cache'), cache]);
+    await sandbox(['install', '--offline', '--frozen-lockfile', '--ignore-scripts', '--backend=copyfile', '--cache-dir', cache], cwd);
+    return bun;
   }
   return { env, sandbox, install };
 }
