@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serveBridge } from '../src/cli/bridge.mjs';
 import { openCheck } from '../src/cli/checks.mjs';
-import { directionsPath, readDirections } from '../src/cli/directions.mjs';
+import { directionsPath, profileDirections, readDirections } from '../src/cli/directions.mjs';
 import { createMemoryExtension } from '../src/cli/memory.mjs';
 import { setProfile } from '../src/cli/profile.mjs';
 import { aboutSetup, readSetupFacts, writeSetupFacts } from '../src/cli/setup-facts.mjs';
@@ -46,6 +46,19 @@ test('what the user answered in the setup comes after who they are and before th
   assert.equal(readDirections(root), `The user's name is Ada.\n\n${setup}\n\n${long}`);
 });
 
+test('who the user is and their setup answers read on their own too, without AGENTS.md, for a run that has AGENTS.md already', t => {
+  const root = dataRoot(t);
+  writeFileSync(directionsPath(root), 'Keep reports short.\n');
+  assert.equal(profileDirections(root), '');
+
+  setProfile(root, 'name', 'Ada');
+  writeSetupFacts(root, [{ about: 'Where do your projects live?', said: '~/Code' }]);
+
+  const profile = profileDirections(root);
+  assert.equal(profile, `The user's name is Ada.\n\n${aboutSetup(readSetupFacts(root))}`);
+  assert.equal(readDirections(root), `${profile}\n\nKeep reports short.\n`);
+});
+
 test('standing directions retain complete UTF-8 through 64 KiB and reject oversize instead of truncating', t => {
   const root = dataRoot(t);
   const full = '界'.repeat(21845) + 'x';
@@ -78,6 +91,17 @@ test('the main chat reads the directions on every turn, so an edit applies at on
   const prompt = systemPromptFrom(extension);
   assert.match(prompt, /Second direction\./);
   assert.doesNotMatch(prompt, /First direction\./);
+});
+
+test("the main chat in this process puts its directions in a section of Pi's prompt when Pi gives sections", t => {
+  const root = dataRoot(t);
+  writeFileSync(directionsPath(root), 'First direction.\n');
+  let handler;
+  createMemoryExtension(root)({ on: (_event, run) => { handler = run; } });
+  const turn = { systemPrompt: 'Base.', systemPromptOptions: { sections: {} } };
+
+  assert.equal(handler(turn), undefined);
+  assert.match(turn.systemPromptOptions.sections.hobkin_context, /^## Directions\n[\s\S]*First direction\./);
 });
 
 test('every check starts with the directions', t => {

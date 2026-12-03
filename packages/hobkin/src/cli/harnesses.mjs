@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path';
 import { efforts, validateBinding } from './schedules.mjs';
 import { teamControlChannel } from './team-control.mjs';
 import { piCommand, piEnvironment } from './launcher.mjs';
+import { launcherFilterArgs } from './launcher-profile.mjs';
 import { keptEffort } from './model-settings.mjs';
 import { extensionArguments, extensionPaths, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
 import { providerExtensionBinding } from './provider-extensions.mjs';
@@ -98,19 +99,31 @@ const livesUntilDone = request => request.untilDone === true
   && (request.extensions?.includes(doneExtension) === true || launcherFindsExtensions(request));
 /**
  * A run started through a launcher still gets hobkin's own tools it needs, beside the launcher's extensions and never in
- * place of them: `hobkin_done` for a job that lives until it is done, so it does not end when a turn that asks ends
- * (072-jobs-live-until-done), and the schedule tools for one that keeps schedules, so a durable hobkin or a
- * `hobkin session` run schedules the same way with a launcher as without one (056-agent-schedules).
+ * place of them: `load_skill`, first, so the skills it offers are loaded by name as in a run without a launcher
+ * (070-load-skill), the guard against Pi's code tool crash (`code-tool-crash.mjs`), `hobkin_done` for a job that lives
+ * until it is done, so it does not end when a turn that asks ends (072-jobs-live-until-done), and the schedule tools for
+ * one that keeps schedules, so a durable hobkin or a `hobkin session` run schedules the same way with a launcher as
+ * without one (056-agent-schedules).
  */
 function launcherExtensions(request) {
   if (!launcherFindsExtensions(request)) return [];
 
   const hobkinsOwn = [
+    loadSkillExtension,
+    codeToolGuardExtension,
     cacheNoticeExtension,
     ...(request.untilDone === true ? [doneExtension] : []),
     ...(request.schedules === true ? [scheduleExtension] : []),
   ];
   return hobkinsOwn.flatMap(path => ['--extension', path]);
+}
+/**
+ * The tools a run through a launcher leaves out, as the user lists them for its kind of agent (`launcher-profile.mjs`).
+ * A run with no launcher names its extensions instead, and a run with no tools or a compatibility check leaves out none.
+ */
+function launcherTools(request) {
+  if (!request.launcher || !usesTools(request.purpose) || request.purpose === 'compatibility-check') return [];
+  return launcherFilterArgs(outwardRunKind(request), request.launcherExcludeTools);
 }
 /** A call of `hobkin_schedule` or `hobkin_schedules` that reached the host over the run's bridge (`schedule-extension.mjs`). */
 const isScheduleCall = placeholder => {
@@ -196,7 +209,7 @@ export function buildInvocation(request, root) {
       '--no-context-files', '--no-approve',
       '--system-prompt', system,
     ] : [
-      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...skillArguments(root), '--append-system-prompt', system,
+      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...launcherTools(request), ...skillArguments(root), '--append-system-prompt', system,
       // Work keeps the launcher's normal project-trust decision.
       ...(isWork ? [] : ['--approve']),
     ]),

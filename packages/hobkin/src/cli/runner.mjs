@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hobkinCommand } from './work/chat.mjs';
@@ -13,8 +14,27 @@ import { imagesProblem } from './paste-image.mjs';
 import { checkHold, keepOnceFile, openCheck, scheduleDefinition } from './checks.mjs';
 import { MOST_CONCURRENCY } from './config.mjs';
 import { hasSchedule, loadWorkflows, switchWorkflow } from './workflows.mjs';
+import { directionsPath, profileDirections } from './directions.mjs';
+import { contextFileIn } from './resource-catalog.mjs';
 
 import { annualSlots } from './annual.mjs';
+
+const realOrSame = path => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+
+/**
+ * A routine that works in the data root has AGENTS.md there from Pi, which reads the context file of the folder a run
+ * works in (`contextFileIn` names the one Pi takes). Its request then carries only the line about the user in front of
+ * the directions, so AGENTS.md is not sent twice.
+ */
+const directionsFromPi = (root, cwd) => (realOrSame(cwd) === realOrSame(root) && contextFileIn(root) === directionsPath(root)
+  ? { directions: profileDirections(root) }
+  : {});
 
 function partsAt(formatter, time) {
   return Object.fromEntries(formatter.formatToParts(time)
@@ -493,7 +513,7 @@ export class HobkinRunner {
     const action = hobkinCommand(this.root, `action routine ${schedule.id}`);
     // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
     const memories = keepsMemories(this.root);
-    const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id), decide, action, reportId: occurrence.id,
+    const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id,
       ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}), ...(input === undefined ? {} : { input }) });
     const id = randomUUID();
     const directory = join(this.root, 'jobs');

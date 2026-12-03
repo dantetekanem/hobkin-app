@@ -8,6 +8,7 @@ import { readDecided } from './decided.mjs';
 import { readDirections } from './directions.mjs';
 import { createCheckMessageTool, createScheduleTool, createSettingsTool, createStopWorkloadTool } from './hobkin-tools.mjs';
 import { piCommand, piEnvironment } from './launcher.mjs';
+import { launcherFilterArgs } from './launcher-profile.mjs';
 import { keptPrompt } from './prompt-parts.mjs';
 import { createMemoryTool, readMemory } from './memory.mjs';
 import { keptEffort, runModelSettings } from './model-settings.mjs';
@@ -416,18 +417,20 @@ export async function openRpcSession(
   if (expected && !sameDirectory(readSessionHeader(file).cwd, config.main.cwd)) {
     throw Error('Main Pi conversation was recorded in a different directory than the configured cwd.');
   }
-  // Memory and decisions stay in the prompt as last written (`prompt-parts.mjs`), so a change in them does not send the
-  // whole conversation uncached. Directions and persona are read each turn: the user changes those on purpose, and rarely.
-  // hobkin's memories go the same way: an index as first written, and what changed as a note (057-shared-memory).
+  // Memory, decisions and the user's directions stay in the prompt as last written (`prompt-parts.mjs`), so a change in
+  // them, such as an edit to AGENTS.md, does not send the whole conversation uncached: what changed goes as a note with
+  // the next message. hobkin's memories go the same way: an index as first written, and what changed as a note
+  // (057-shared-memory). The persona is read each turn: the user changes it on purpose, and rarely.
   const kept = keptPrompt({
     memory: () => readMemory(root),
     decided: () => readDecided(root),
     memories: () => memorySnapshot(root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall: 'hobkin_recall' }),
+    directions: () => readDirections(root),
   });
   const prompt = fingerprinted({
     memory: kept.memory,
     memories: kept.memories,
-    directions: () => readDirections(root),
+    directions: kept.directions,
     decided: kept.decided,
     persona: () => readPersona(root),
   });
@@ -473,6 +476,8 @@ export async function openRpcSession(
     ...(offer ? ['--extension', integrationExtension] : []),
     ...skillArguments(root),
     ...prompts.flatMap(text => ['--append-system-prompt', text]),
+    // A launcher's Pi loads its own extensions, so the main chat leaves out the tools the user listed for it there.
+    ...(config.launcher ? launcherFilterArgs('main', config.launcherExcludeTools) : []),
   ]);
   const startProcess = bootstrap ? options => startMainSessionChild(bootstrap, { ...options, startupTimeoutMs }) : startRpcProcess;
   startup?.signal.throwIfAborted();

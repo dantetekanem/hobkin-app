@@ -19,14 +19,18 @@ export const AGENTS_ENVIRONMENT = Object.freeze({ PI_EXTENDED_TEAMS_AGENT_EXTENS
  * changes one mid-task, followed by the index of hobkin's shared memories when there are any (057-shared-memory),
  * never a private one: a teams agent has no tool to read one whole, since its tools are an exact list. The home is the
  * one a `hobkin` command the agent runs would use (`defaultRoot`): hobkin on any home but the real one names it in
- * `HOBKIN_HOME` for every process it starts. Each agent also gets the guard against Pi's code tool crash
- * (`code-tool-crash.mjs`).
+ * `HOBKIN_HOME` for every process it starts. Where Pi gives its prompt's sections, they go in one of their own,
+ * `hobkin_directions`, and Pi keeps its prompt and its cached start; a Pi without them gets the prompt whole. Each agent
+ * also gets the guard against Pi's code tool crash (`code-tool-crash.mjs`).
  */
 export default function agentDirections(pi, { root = defaultRoot() } = {}) {
   guardCodeToolAbort();
   let section;
   pi.on('before_agent_start', event => {
     section ??= [directionsSection(readDirections(root)), runIndex(root)].filter(Boolean).join('\n\n');
-    return { systemPrompt: `${event.systemPrompt}\n\n${section}` };
+    const sections = event.systemPromptOptions?.sections;
+    if (!sections || typeof sections !== 'object') return { systemPrompt: `${event.systemPrompt}\n\n${section}` };
+    sections.hobkin_directions = section;
+    return undefined;
   });
 }

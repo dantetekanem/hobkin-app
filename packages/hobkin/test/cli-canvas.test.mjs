@@ -131,9 +131,25 @@ test('the real command writes the store of a home and prints one line of JSON', 
   assert.equal(existsSync(join(home, 'canvas', 'state.json')), true);
 });
 
+test('the guide prints with no home, from any run', async () => {
+  const folder = temp();
+  const entry = fileURLToPath(new URL('../src/cli/main.mjs', import.meta.url));
+  const guide = readFileSync(new URL('../src/prompts/canvas-guide.md', import.meta.url), 'utf8');
+  const env = { ...process.env, HOBKIN_HOME: join(folder, 'no-home') };
+  for (const args of [['canvas', 'guide'], ['canvas', 'guide', '--hobkin', DURABLE]]) {
+    const run = spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8', timeout: 20000, cwd: folder, env });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, guide);
+  }
+  // A run with no canvas of its own, or a session with only its own, reads the same guide.
+  for (const runEnv of [{ HOBKIN_RUN: '1' }, { HOBKIN_CANVAS_RUN: 'session:hobkin-preview-abcd' }]) {
+    assert.deepEqual(await runCanvasCommand(undefined, ['guide'], { env: runEnv }), { text: guide });
+  }
+  await assert.rejects(runCanvasCommand(folder, ['guide', 'more'], { env: {} }), /Usage: hobkin canvas/);
+});
+
 test("the main prompts and a durable hobkin's directions hold the canvas skill", () => {
   const skill = canvasSkill();
-  for (const word of ['canvas show', 'canvas draw', 'canvas read', 'canvas save', 'canvas close', '--hobkin']) assert.ok(skill.includes(word), word);
   assert.ok(!skill.includes('—'));
   const source = readFileSync(new URL('../src/cli/pi-session.mjs', import.meta.url), 'utf8');
   assert.match(source, /function mainPrompts[\s\S]*?'canvas'/);

@@ -70,7 +70,7 @@ test('empty inheritance isolates discovery but retains Hobkin prompts, hooks and
   assert.deepEqual(loader.additionalPromptTemplatePaths, []);
   assert.equal(loader.systemPromptOverride('inherited SYSTEM.md'), undefined);
   assert.deepEqual(loader.agentsFilesOverride({ agentsFiles: [{ path: '/inherited', content: 'no' }] }), { agentsFiles: [] });
-  assert.equal(loader.appendSystemPrompt.length, 9, 'main prompts include canvas, widgets, pet and the active writing skill');
+  assert.equal(loader.appendSystemPrompt.length, 7, 'main prompts are taste, the runtime, memory, canvas, widgets, pet and the active writing skill');
   const hooks = {};
   loader.extensionFactories.at(-1)({ on: (name, fn) => { hooks[name] = fn; } });
   const prompt = hooks.before_agent_start({ systemPrompt: 'base' }).systemPrompt;
@@ -167,7 +167,8 @@ for (const [scriptedMain, active] of [[false], [true], [true, []], [true, ['clie
       const answer = await handler({ ...event, systemPrompt, systemPromptOptions }, ctx);
       if (answer?.systemPrompt !== undefined) systemPrompt = answer.systemPrompt;
     }
-    return { systemPrompt };
+    // What the model reads: the prompt, and the sections Pi sends after it as late system deltas.
+    return { systemPrompt, read: [systemPrompt, ...Object.values(systemPromptOptions.sections)].join('\n\n') };
   };
   h.loader().extensionFactories.at(-1)({ registerTool: tool => tools.push(tool), on: (name, handler) => {
     (handlers[name] ??= []).push(handler);
@@ -195,7 +196,7 @@ for (const [scriptedMain, active] of [[false], [true], [true, []], [true, ['clie
     assert.equal(result.services.settingsManager, h.options().settingsManager);
     assert.equal(h.loader().settingsManager, h.options().settingsManager);
     assert.deepEqual(h.options().settingsManager.isolated, { compaction: { enabled: false }, retry: { enabled: false } });
-    assert.match((await emit('before_agent_start', { systemPrompt: 'base' })).systemPrompt, /Current memory/);
+    assert.match((await emit('before_agent_start', { systemPrompt: 'base' })).read, /Current memory/);
     await result.services.resourceLoader.reload(); result.services.assertMainInvariants();
     for (const names of [[], ['client', 'bash']]) {
       h.session.getActiveToolNames = () => names;

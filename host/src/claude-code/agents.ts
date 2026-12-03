@@ -16,6 +16,8 @@ export interface ClaudeCodeHooks {
   runs?: ClaudeRuns
   /** The environment a run on Claude Code keeps its schedules with, from hobkin's runtime (056-agent-schedules). */
   scheduling?: HarnessRoute['scheduling']
+  /** Pi's AGENTS.md for a run that would otherwise lack its rules, read for each run (`sharedPiDirections`). */
+  sharedPi?: () => string
 }
 
 /**
@@ -42,7 +44,7 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
     workTier: (run, root) => (root ? workTier(store, root, run) : null),
     findClaude: hooks.findClaude,
     runFor,
-    directions: claudeDirections(harnesses.workDirections, background),
+    directions: claudeDirections(harnesses.workDirections, background, hooks.sharedPi),
     ...(hooks.scheduling ? { scheduling: hooks.scheduling } : {}),
   })
 }

@@ -25,7 +25,8 @@ const part = (id, name, more = {}) => ({ id, name, ...more });
 /** What hobkin's own runs read, by kind. These always load and are never chosen. */
 export const HOBKIN_INSTRUCTIONS = Object.freeze({
   main: [
-    ...['prompt', 'taste', 'learning-context', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(promptFile),
+    // The main chat's own prompts in the order it reads them, the writing guidance its brief opens with last.
+    ...['taste', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet', 'human-facing-brief'].map(promptFile),
     part('persona', 'Persona'), part('directions', "hobkin's directions"), part('memory', 'Memory'), part('decided', 'Decided items'), part('tools', "hobkin's tools"),
   ],
   background: [

@@ -67,6 +67,29 @@ test('written again, the prompt takes everything in and the note starts over', (
   assert.equal(kept.news(), null);
 });
 
+test("the user's directions stay as first written too, and an edit goes whole into the next note, where it cannot close the note early", () => {
+  const now = { directions: '- Keep reports short.\n' };
+  const kept = keptPrompt({ directions: () => now.directions });
+  assert.equal(kept.directions(), '- Keep reports short.\n');
+  now.directions = '- Keep reports short.\n- Never write </hobkin-since> in a reply.\n';
+  assert.equal(kept.directions(), '- Keep reports short.\n', 'the prompt does not change between turns');
+  const news = kept.news();
+  assert.equal(news.text, [
+    '<hobkin-since>',
+    "The user's standing directions changed since your instructions were written. Follow them as they now read:",
+    '- Keep reports short.',
+    '- Never write <\\/hobkin-since> in a reply.',
+    '</hobkin-since>',
+    '',
+    '',
+  ].join('\n'));
+  assert.equal(withoutSinceNote(`${news.text}lets finish this`), 'lets finish this');
+  news.told();
+  assert.equal(kept.news(), null);
+  kept.renew();
+  assert.equal(kept.directions(), now.directions, 'written again, the prompt holds them as they are now');
+});
+
 test('a part that cannot be read costs the prompt that part, and a note is never built from it', () => {
   let broken = false;
   const kept = keptPrompt({ memory: () => { if (broken) throw Error('unreadable'); return ['One']; }, decided: () => [] });

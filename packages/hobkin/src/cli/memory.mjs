@@ -101,6 +101,37 @@ export function createMemoryTool(root) {
 
 export const memorySection = items => `## Current memory\n\n${items.length ? bulletList(items) : 'Memory is empty.'}`;
 
+const PERSONA_TAG = /^<hobkin-persona>\n([\s\S]*)\n<\/hobkin-persona>$/;
+/** The persona's text as `composePersonaPrompt` adds it, without its own tag, since Pi wraps a section in a tag of its name. */
+const personaText = persona => {
+  const added = composePersonaPrompt('', persona).trim();
+  return added.match(PERSONA_TAG)?.[1] ?? added;
+};
+
+/** One section of the prompt Pi builds, or none when its text is empty. */
+const setSection = (sections, name, text) => {
+  if (text) sections[name] = text;
+  else delete sections[name];
+};
+
+/**
+ * hobkin's part of the main agent's system prompt: `sections` (its directions, memory and the rest) and the persona. Where
+ * Pi gives its prompt's sections (`systemPromptOptions.sections`, Pi 1.6), they go in two of their own, `hobkin_context`
+ * and `hobkin_persona`, and nothing is returned: Pi sends a section that changed as a short system message after what the
+ * model already has, so the cached start of the conversation stays. A prompt returned whole replaces Pi's own, and any
+ * change in it sends the whole conversation uncached. A Pi that gives no sections gets the prompt whole, as before.
+ */
+export function applyHobkinSections(event, sections, persona) {
+  const prompt = event.systemPromptOptions?.sections;
+  if (!prompt || typeof prompt !== 'object') {
+    return { systemPrompt: composePersonaPrompt([event.systemPrompt, ...sections].join('\n\n'), persona) };
+  }
+  const voice = personaText(persona);
+  setSection(prompt, 'hobkin_context', sections.join('\n\n'));
+  setSection(prompt, 'hobkin_persona', voice);
+  return undefined;
+}
+
 /** Capture current context and style once per run; changes apply at the next before_agent_start. */
 export const createMemoryExtension = root => pi => {
   pi.on('before_agent_start', event => {
@@ -112,6 +143,6 @@ export const createMemoryExtension = root => pi => {
       memoryIndex(root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall: 'hobkin_recall' }),
       decidedSection(readDecided(root)),
     ].filter(Boolean);
-    return { systemPrompt: composePersonaPrompt([event.systemPrompt, ...sections].join('\n\n'), persona) };
+    return applyHobkinSections(event, sections, persona);
   });
 };

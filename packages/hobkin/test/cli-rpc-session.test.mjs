@@ -195,6 +195,7 @@ test('the main chat starts as `<launcher> --mode rpc` with its session, binding,
   assert.equal(args.filter(value => value.includes('# Presidential Brief')).length, 1, 'the main launcher includes the writing brief once');
   assert.ok(args.some(value => value.includes('"background"')), 'the runtime prompt carries the bindings');
   assert.ok(!args.includes('--no-extensions'));
+  assert.ok(!args.includes('--exclude-tools'), "with no list the launcher's tools all stay");
   assert.equal(options.cwd, h.root);
   assert.equal(options.shell, false);
   assert.equal(options.env.EXAMPLE_MODE, '1');
@@ -206,6 +207,16 @@ test('the main chat starts as `<launcher> --mode rpc` with its session, binding,
   assert.equal(runtime.main.model.id, 'local');
   assert.deepEqual(h.fake.received.map(record => record.type), ['get_state', 'get_state', 'get_messages', 'get_session_stats']);
   assert.equal(h.fake.received.some(record => record.type === 'prompt'), false);
+});
+
+test('the main chat behind a launcher leaves out the tools the user listed for it, and only those', async t => {
+  const h = fixture(t);
+  h.config.launcherExcludeTools = { main: ['delegate_task', 'queue_*'], routine: ['fetch_page'] };
+  await h.connected();
+  const [{ args }] = h.fake.spawned;
+  const at = args.indexOf('--exclude-tools');
+  assert.deepEqual(args.slice(at, at + 2), ['--exclude-tools', 'delegate_task,queue_*']);
+  assert.equal(args.filter(value => value === '--exclude-tools').length, 1);
 });
 
 test('a conversation is answered from a live cache that settles to Pi’s own messages and cost', async t => {

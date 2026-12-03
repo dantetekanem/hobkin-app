@@ -1,7 +1,7 @@
 import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HobkinApplication } from '../src/cli/application.mjs';
@@ -12,13 +12,13 @@ import { fakePi } from './helpers/pi-session.mjs';
 
 const launcher = { command: ['my-pi-launcher', 'pi'], env: { EXAMPLE_MODE: '1' }, managedExtensions: true };
 
-function fixture(t, withLauncher) {
+function fixture(t, withLauncher, more = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-launcher-app-')));
   removeAfterTests(root);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main = { cwd: root, model: 'fixture/local', effort: 'medium' };
   if (withLauncher) config.launcher = launcher;
-  atomicJson(join(root, 'config.json'), config);
+  atomicJson(join(root, 'config.json'), { ...config, ...more });
   const schedule = {
     id: 'email', title: 'Email follow-up', enabled: false, window: { start: '09:00', end: '10:00', everyMinutes: 60 },
     timezone: 'UTC', cwd: root, harness: 'pi', model: 'fixture/local', effort: 'high', context: [],
@@ -79,6 +79,41 @@ test('with a launcher the main chat is an RPC child and a schedule it starts run
   await app.refresh();
   assert.equal(app.snapshot.error ?? null, null);
   assert.match(app.runtime.messages().at(-1).content[0].text, /^Reply: .*are you there\?$/);
+});
+
+test('with a launcher each run is handed the tools the user leaves out there, for hobkin to leave out by its kind', async t => {
+  const excluded = { main: ['delegate_task'], routine: ['delegate_task', 'queue_*'] };
+  const h = fixture(t, true, { launcherExcludeTools: excluded });
+  const pi = fakePiRpc();
+  const app = await HobkinApplication.open(h.root, {
+    now: () => new Date('2026-04-27T23:00:00Z'),
+    intervalMs: 60000,
+    runHarness: h.runHarness,
+    createMain: options => openPiSession(options, { spawnProcess: pi.spawnProcess, graceMs: 50 }),
+  });
+  t.after(() => app.close());
+  assert.equal((await app.runner.trigger('email', 'request-1')).status, 'running');
+  await app.runtime.idle();
+  assert.deepEqual(h.requests[0].launcher, launcher);
+  assert.deepEqual(h.requests[0].launcherExcludeTools, excluded);
+});
+
+test("with a launcher hobkin does not copy Pi's AGENTS.md into Your directions, since Pi loads that file into every run itself", async t => {
+  const h = fixture(t, true);
+  const agentDir = join(h.root, 'pi-agent');
+  mkdirSync(agentDir);
+  writeFileSync(join(agentDir, 'AGENTS.md'), '# Pi\n\n- Prove claims.\n');
+  const pi = fakePiRpc();
+  const app = await HobkinApplication.open(h.root, {
+    now: () => new Date('2026-04-27T23:00:00Z'),
+    intervalMs: 60000,
+    runHarness: h.runHarness,
+    piAgentDir: agentDir,
+    createMain: options => openPiSession(options, { spawnProcess: pi.spawnProcess, graceMs: 50 }),
+  });
+  t.after(() => app.close());
+  assert.equal(app.piDirections, null);
+  assert.equal(h.requests.some(request => request.purpose === 'pi-directions'), false);
 });
 
 test('closing the application quits a main Pi that does not answer its stop', { timeout: 10000 }, async t => {

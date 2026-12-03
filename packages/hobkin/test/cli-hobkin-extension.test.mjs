@@ -11,7 +11,8 @@ import { BRIDGE, callBridge, serveBridge } from '../src/cli/bridge.mjs';
 import { readDecided } from '../src/cli/decided.mjs';
 import { createCheckMessageTool, createScheduleTool, createSettingsTool, createStopWorkloadTool } from '../src/cli/hobkin-tools.mjs';
 import hobkin from '../src/cli/hobkin-extension.mjs';
-import { createMemoryTool, readMemory } from '../src/cli/memory.mjs';
+import { applyHobkinSections, createMemoryTool, readMemory } from '../src/cli/memory.mjs';
+import { composePersonaPrompt } from '../src/cli/persona.mjs';
 import { createQuestionTool } from '../src/cli/questions.mjs';
 import { createOwnedAgentSessionTool } from '../src/cli/owned-agent-tool.mjs';
 import { createAgentScheduleTool, createAgentSchedulesTool } from '../src/cli/schedule-tools.mjs';
@@ -207,6 +208,41 @@ test('the current memory is added to every turn’s system prompt through the ho
   writeFileSync(join(root, 'memory.md'), '');
   await session.prompt('Second.', { preflightResult() {} });
   assert.match(requests.at(-1), /## Current memory\\n\\nMemory is empty\./);
+});
+
+test("hobkin's part of the prompt goes to Pi as a section of its own, so a change reaches the model as a patch after the prompt it already has", async t => {
+  const { session, root } = await fixture(t);
+  const requests = [];
+  scriptedModel(session, [], requests);
+  writeFileSync(join(root, 'memory.md'), '- Rent is due November 1\n');
+  await session.prompt('First.', { preflightResult() {} });
+  writeFileSync(join(root, 'memory.md'), '- Rent is paid\n');
+  await session.prompt('Second.', { preflightResult() {} });
+
+  const systems = requests.map(request => JSON.parse(request).messages.filter(message => message.role === 'system'));
+  const [opening] = systems[0];
+  assert.match(opening.sections.hobkin_context, /^<hobkin_context>\n## Directions\n[\s\S]*## Current memory\n\n- Rent is due November 1/);
+  assert.equal(opening.sections.hobkin_persona, undefined, 'the Normal persona adds nothing');
+  assert.deepEqual(systems.at(-1)[0], opening, 'the start the model has cached stays as it was');
+  const patch = systems.at(-1).at(-1);
+  assert.deepEqual(Object.keys(patch.sections), ['hobkin_context']);
+  assert.match(patch.sections.hobkin_context, /## Current memory\n\n- Rent is paid/);
+});
+
+test('with no sections from Pi the whole prompt comes back as before, and with them the persona goes in a section of its own', () => {
+  const parts = ['## Directions\n\nKeep reports short.', '## Current memory\n\nMemory is empty.'];
+  assert.deepEqual(applyHobkinSections({ systemPrompt: 'Base.' }, parts, 'hal'), { systemPrompt: composePersonaPrompt(`Base.\n\n${parts.join('\n\n')}`, 'hal') });
+
+  const event = { systemPrompt: 'Base.', systemPromptOptions: { sections: { skills: 'Pi skills.' } } };
+  assert.equal(applyHobkinSections(event, parts, 'hal'), undefined, 'Pi keeps its own prompt');
+  const { sections } = event.systemPromptOptions;
+  assert.equal(sections.hobkin_context, parts.join('\n\n'));
+  // Pi wraps each section in a tag of its name, so the persona's own tag is left off.
+  assert.equal(composePersonaPrompt('', 'hal'), `\n\n<hobkin-persona>\n${sections.hobkin_persona}\n</hobkin-persona>`);
+
+  assert.equal(applyHobkinSections(event, [], 'Normal'), undefined);
+  assert.deepEqual(sections, { skills: 'Pi skills.' }, 'an empty part leaves Pi nothing to send');
+  assert.throws(() => applyHobkinSections(event, parts, 'unknown'), /persona/i);
 });
 
 test('what the user decided lately ends every turn’s system prompt through the host, so a new answer applies at once', async t => {

@@ -9,6 +9,7 @@ import { scheduleDefinition } from '../src/cli/checks.mjs';
 import { loadSchedules } from '../src/cli/schedules.mjs';
 import { LegacySchedules } from '../src/cli/legacy-schedules.mjs';
 import { sha256 } from '../src/cli/migration/inventory.mjs';
+import { setProfile } from '../src/cli/profile.mjs';
 
 const base = {
   id: 'check',
@@ -223,6 +224,29 @@ test('a run receives its check memory, log and the newest outcome, even when tha
     truncated: false,
   });
   assert.deepEqual(envelope.log, ['- 2026-01-01T09:05:00.000Z | scheduled | completed | 5s | Nothing new.']);
+});
+
+test("a routine that works in the data root has AGENTS.md from Pi as that folder's own file, so its request carries only the line about the user", async t => {
+  const elsewhere = await realpath(await mkdtemp(join(tmpdir(), 'hobkin-runner-elsewhere-')));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  const directionsOf = async h => {
+    await writeFile(join(h.root, 'AGENTS.md'), '- Keep reports short.\n');
+    setProfile(h.root, 'name', 'Ada');
+    let envelope;
+    const runner = new HobkinRunner({
+      ...h, config, now: () => new Date('2026-01-02T10:00:00Z'),
+      runHarness: async request => {
+        envelope = JSON.parse(request.prompt);
+        return { status: 'completed', text: 'Nothing new.' };
+      },
+    });
+    await runner.tick();
+    await h.runtime.idle();
+    return envelope.directions;
+  };
+
+  assert.equal(await directionsOf(await fixture(t)), "The user's name is Ada.");
+  assert.equal(await directionsOf(await fixture(t, { cwd: elsewhere })), "The user's name is Ada.\n\n- Keep reports short.\n", 'Pi reads no AGENTS.md of the data root for a routine elsewhere');
 });
 
 test('a check blocked twice stops being scheduled, shows when it resumes, and still runs on request', async t => {

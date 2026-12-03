@@ -174,9 +174,14 @@ export function saveCanvas(root, owner, { path, downloads, home = homedir() } = 
   }
 }
 
-/** The canvas skill as the model reads it. */
+/** The canvas skill as the model reads it on every turn: when to draw, and where the rest is. */
 export function canvasSkill() {
   return readFileSync(new URL('../prompts/canvas.md', import.meta.url), 'utf8');
+}
+
+/** The whole guide `hobkin canvas guide` prints: the commands, the kit and the rules. */
+export function canvasGuide() {
+  return readFileSync(new URL('../prompts/canvas-guide.md', import.meta.url), 'utf8');
 }
 
 /** What the `hobkin canvas` command prints: one line a model can read. */
@@ -220,9 +225,11 @@ function readDrawingFile(file) {
   return readFileSync(file);
 }
 
-/** `hobkin canvas show|draw|read|save|close`. Writes the store files only; the running app follows them. */
+/** `hobkin canvas show|draw|read|save|close|guide`. Writes the store files only; the running app follows them. */
 export async function runCanvasCommand(root, args, { hobkin, title, input, downloads, home, env = process.env } = {}) {
   const [action, argument, ...extra] = args;
+  // The guide is the same for every canvas and every home, so it needs neither.
+  if (action === 'guide' && args.length === 1) return { text: canvasGuide() };
   const session = sessionCanvasOwner(env.HOBKIN_CANVAS_RUN);
   if (env.HOBKIN_CANVAS_RUN !== undefined && (!session || (hobkin !== undefined && hobkin !== session))) {
     throw Error('A session can only use its own canvas.');
@@ -254,5 +261,5 @@ export async function runCanvasCommand(root, args, { hobkin, title, input, downl
     closeCanvas(root, owner);
     return summary(root, owner);
   }
-  throw Error('Usage: hobkin canvas show <url> | draw <file|-> | read | save [path] | close  [--title text] [--hobkin id]');
+  throw Error('Usage: hobkin canvas show <url> | draw <file|-> | read | save [path] | close | guide  [--title text] [--hobkin id]');
 }

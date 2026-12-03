@@ -11,6 +11,7 @@ import type { OwnerState } from '#shared/protocol/messages.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
 import { agentHarness, type ClaudeCodeHooks } from './claude-code/agents.ts'
+import { sharedPiDirections } from './claude-code/directions.ts'
 import type { RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
@@ -484,8 +485,19 @@ export class HomeOwner {
   private async agentHarness(): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms'>> {
     if (!this.options.claudeCode) return {}
     try {
+      const { root, real } = this.options
+      const { piAgentDir } = await usersFolders(real)
+      const { loadConfig } = await import('hobkin/src/cli/config.mjs')
+      // Pi's own rules reach a run on Claude Code once, where nothing else carries them, as the settings stand at each run.
+      const sharedPi = () => {
+        try {
+          return sharedPiDirections({ agentDir: piAgentDir, launcher: Boolean(loadConfig(root).launcher) })
+        } catch {
+          return ''
+        }
+      }
       // A durable hobkin on Pi goes to hobkin's own harness untouched, so this one starts its process ahead as that one does.
-      return { harnessWarms: true, runHarness: await agentHarness(this.options.claudeCode, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
+      return { harnessWarms: true, runHarness: await agentHarness({ ...this.options.claudeCode, sharedPi }, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
     } catch {
       return {}
     }

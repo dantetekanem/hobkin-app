@@ -59,6 +59,16 @@ test("an agent starts with the main chat's directions section, read once as it s
   assert.match(nextAgent.systemPrompt(), /Write tersely\./);
 });
 
+test("where Pi gives its prompt's sections, an agent's directions go in one of their own and Pi keeps its prompt", t => {
+  const root = home(t, 'Write plainly.');
+  const handlers = {};
+  agentDirections({ on: (event, handler) => { handlers[event] = handler; } }, { root });
+  const turn = { type: 'before_agent_start', systemPrompt: 'Base prompt.', systemPromptOptions: { sections: {} } };
+
+  assert.equal(handlers.before_agent_start(turn), undefined);
+  assert.equal(turn.systemPromptOptions.sections.hobkin_directions, directionsSection(readDirections(root)));
+});
+
 test('an agent reads the directions of the home HOBKIN_HOME names, as a hobkin command it runs would', t => {
   const root = home(t, 'Ask before sending.');
   const before = process.env.HOBKIN_HOME;

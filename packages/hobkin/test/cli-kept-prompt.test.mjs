@@ -87,6 +87,21 @@ test('a memory added mid-conversation reaches the main agent as a note and the p
   assert.equal(h.runtime.main.promptNews(), null);
 });
 
+test("an edit to the user's directions leaves the prompt as first written, and the new directions wait as a note for the next message", { timeout: 10000 }, async t => {
+  const h = await fixture(t);
+  writeFileSync(join(h.root, 'AGENTS.md'), '- Keep replies short.\n');
+  assert.equal(await h.asked('directions'), '- Keep replies short.\n');
+  const before = h.runtime.main.promptParts.directions;
+
+  writeFileSync(join(h.root, 'AGENTS.md'), '- Keep replies short.\n- Ask before sending.\n');
+  assert.equal(await h.asked('directions'), '- Keep replies short.\n', 'the prompt does not change between turns');
+  assert.equal(h.runtime.main.promptParts.directions, before, 'so the conversation stays cached');
+  const news = h.runtime.main.promptNews();
+  assert.match(news.text, /^<hobkin-since>\nThe user's standing directions changed since your instructions were written\. Follow them as they now read:\n- Keep replies short\.\n- Ask before sending\.\n<\/hobkin-since>\n\n$/);
+  news.told();
+  assert.equal(h.runtime.main.promptNews(), null);
+});
+
 test('a compaction writes the prompt again, with everything in it', { timeout: 10000 }, async t => {
   const h = await fixture(t);
   h.remember(['Likes short answers']);

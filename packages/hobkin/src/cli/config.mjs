@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { cadences, routinesFolder, validateBinding } from './schedules.mjs';
 import { validateLauncher } from './launcher.mjs';
+import { validateLauncherExcludeTools } from './launcher-profile.mjs';
 import { validateProviderExtensions } from './provider-extensions.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { readVersioned } from './file-version.mjs';
@@ -162,6 +163,8 @@ export function validateConfig(config, { allowLegacyHarness = false } = {}) {
   validateBinding({ harness: 'pi', ...config.main }, { allowLegacyHarness });
   validateBinding(config.background, { allowLegacyHarness });
   validateLauncher(config.launcher);
+  // What each kind of agent leaves out of a launcher's tools. Only a run through a launcher reads it.
+  validateLauncherExcludeTools(config.launcherExcludeTools);
   validateProviderExtensions(config.providerExtensions);
   validatePersona(config.persona);
   // A version 2 selection is checked as one; every other value is checked as before.

@@ -1,15 +1,112 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 
 const NOTE = readFileSync(new URL('./directions.md', import.meta.url), 'utf8').trim()
+
+// The cap hobkin keeps on its own AGENTS.md. A larger file is not shared.
+const MOST_PI_BYTES = 65536
+// The one file Pi takes from its folder, in Pi's order (`loadContextFileFromDir` in Pi's resource-loader).
+const PI_CONTEXT_NAMES = ['AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD']
+
+/** The file Pi takes from its folder as the user's own directions, a linked one included, or null when there is none. */
+function piContextFile(agentDir: string): string | null {
+  for (const name of PI_CONTEXT_NAMES) {
+    const file = join(agentDir, name)
+    try {
+      if (statSync(file).isFile()) return file
+    } catch {
+      // Missing or unreadable: Pi goes on to the next name too.
+    }
+  }
+  return null
+}
+
+/**
+ * Pi's own AGENTS.md in its folder, as Pi reads it, without a byte-order mark. Empty when there is none, or when it is
+ * not a regular file, cannot be read or is over 64 KiB.
+ */
+export function readPiAgentsDirections(agentDir: string): string {
+  const file = piContextFile(agentDir)
+  if (!file) return ''
+  try {
+    if (statSync(file).size > MOST_PI_BYTES) return ''
+    const bytes = readFileSync(file)
+    return bytes.length > MOST_PI_BYTES ? '' : bytes.toString('utf8').replace(/^﻿/, '')
+  } catch {
+    return ''
+  }
+}
+
+const realOrSame = (path: string) => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/** Whether the user's Claude Code memory imports `file` with an `@` path, which Claude Code reads outside code blocks and code spans. */
+function claudeImports(memory: string, file: string, home: string): boolean {
+  let text: string
+  try {
+    if (statSync(memory).size > MOST_PI_BYTES) return false
+    text = readFileSync(memory, 'utf8')
+  } catch {
+    return false
+  }
+  const prose = text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, '').replace(/`[^`\n]*`/g, '')
+  const wanted = realOrSame(file)
+  for (const [, path = ''] of prose.matchAll(/(?:^|\s)@(\S+)/g)) {
+    const imported = path.startsWith('~/') ? join(home, path.slice(2)) : resolve(dirname(memory), path)
+    if (realOrSame(imported) === wanted) return true
+  }
+  return false
+}
+
+export interface SharedPiDirectionsOptions {
+  /** Pi's folder. hobkin names it only for the real home (`usersFolders`), so a test or development home never reads ~/.pi/agent. */
+  agentDir?: string | null
+  /**
+   * Whether hobkin starts Pi through a launcher. Without one, hobkin learns Pi's rules into its own AGENTS.md
+   * (038-resources, A23), which every run already has.
+   */
+  launcher: boolean
+  /** The user's Claude Code memory, which may import Pi's file itself. */
+  claudeMemory?: string
+  /** The folder `~` stands for in an import. */
+  home?: string
+}
+
+/**
+ * Pi's AGENTS.md for a run on Claude Code, or nothing when the run has its rules already: without a launcher hobkin's own
+ * AGENTS.md carries them, and Claude Code loads the file itself when the user's Claude Code memory imports it.
+ */
+export function sharedPiDirections({
+  agentDir,
+  launcher,
+  claudeMemory = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'CLAUDE.md'),
+  home = homedir(),
+}: SharedPiDirectionsOptions): string {
+  if (!launcher || !agentDir) return ''
+  const file = piContextFile(agentDir)
+  if (!file || claudeImports(claudeMemory, file, home)) return ''
+  return readPiAgentsDirections(agentDir)
+}
 
 /**
  * What a run on Claude Code is told: how running there differs, then the directions hobkin gives a Pi run of the same
  * purpose. `workDirections` is hobkin's own (`harnesses.mjs`); a run with no purpose gets hobkin's background directions.
+ * `shared`, read for each run, gives Pi's AGENTS.md when the run would otherwise lack its rules (`sharedPiDirections`),
+ * which go last under a heading of their own.
  */
 export const claudeDirections =
-  (workDirections: (purpose: string) => string, background: string) =>
-  (purpose: string | undefined): string =>
-    `${NOTE}\n\n${purpose ? workDirections(purpose) : background}`
+  (workDirections: (purpose: string) => string, background: string, shared: () => string = () => '') =>
+  (purpose: string | undefined): string => {
+    const pi = shared().trim()
+    const own = `${NOTE}\n\n${purpose ? workDirections(purpose) : background}`
+    return pi ? `${own}\n\n## Shared Pi Directions\n\n${pi}` : own
+  }
 
 /** The paragraphs `schedules.md` gives only some runs, each after a line `<!-- name -->`. */
 type MarkedParagraph = 'session' | 'durable' | 'wakes only'

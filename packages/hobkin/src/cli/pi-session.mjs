@@ -133,7 +133,7 @@ const promptText = name => readFileSync(new URL(`../prompts/${name}.md`, import.
 const mainPromptText = name => (name === 'memory' ? `${promptText('memory').trimEnd()}\n\n${promptText('memories')}` : promptText(name));
 
 function mainPrompts(root, config) {
-  const prompts = ['prompt', 'taste', 'learning-context', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(name =>
+  const prompts = ['taste', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(name =>
     mainPromptText(name).replace('{{runtime}}', JSON.stringify({
       root,
       notes: join(root, 'notes'),

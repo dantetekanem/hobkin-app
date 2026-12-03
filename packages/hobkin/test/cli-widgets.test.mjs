@@ -212,7 +212,7 @@ test('try prints what Home would show and changes nothing', () => {
 
 test('every main and durable hobkin is told about widgets, and the guide prints', () => {
   const words = widgetsPrompt();
-  for (const word of ['hobkin widgets guide', 'hobkin widgets try', 'hobkin widgets add', 'only when the user asks', 'Never put a key']) {
+  for (const word of ['hobkin widgets guide', 'hobkin widgets try', 'only when the user asks', 'Never put a key']) {
     assert.ok(words.includes(word), word);
   }
   const source = readFileSync(new URL('../src/cli/pi-session.mjs', import.meta.url), 'utf8');

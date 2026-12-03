@@ -54,7 +54,7 @@ Every agent hobkin starts on Pi begins with hobkin's own instructions and tools,
 
   | Kind | hobkin's own | Starts with, of Pi's |
   | --- | --- | --- |
-  | Main chat | `prompt.md`, `taste.md`, `learning-context.md`, `v2-runtime.md`, `memory.md` and `canvas.md` (`src/cli/pi-session.mjs:121-133`); the persona, the user's directions, hobkin's memory and the decided items (`src/cli/hobkin-extension.mjs:27-34`); hobkin's tools | nothing |
+  | Main chat | `taste.md`, `v2-runtime.md`, `memory.md`, `canvas.md`, `widgets.md` and `pet.md`, with the rare guides behind `hobkin guide` (`src/cli/pi-session.mjs`); the persona, the user's directions, hobkin's memory and the decided items (`src/cli/hobkin-extension.mjs:27-34`); hobkin's tools | nothing |
   | Background | `background.md`. A routine also gets the user's directions and hobkin's memory, and its own memory and log (`src/cli/checks.mjs:79-87`) | `builtin:mcp`, pi-agentic-search, pi-search-hub, pi-extended-teams |
   | Work | `background.md` and the run's `work-discover.md`, `work-look.md` or `work-do.md` (`src/cli/harnesses.mjs:60`, `:79`), with the user's directions and hobkin's memory | pi-agentic-search, pi-search-hub, pi-extended-teams |
   | Durable hobkins | `durable.md` and `canvas.md` (`src/cli/hobkins.mjs:70-71`) | pi-agentic-search, pi-search-hub, pi-extended-teams |

@@ -2,9 +2,8 @@ import { BRIDGE, callBridge } from './bridge.mjs';
 import { guardCodeToolAbort } from './code-tool-crash.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { decidedSection } from './decided.mjs';
-import { composePersonaPrompt } from './persona.mjs';
 import { directionsSection } from './directions.mjs';
-import { createMemoryTool, memorySection } from './memory.mjs';
+import { applyHobkinSections, createMemoryTool, memorySection } from './memory.mjs';
 import { createActionItemTool } from './action-item-tool.mjs';
 import { createQuestionTool } from './questions.mjs';
 import { createCheckMessageTool, createScheduleTool, createSettingsTool, createStopWorkloadTool } from './hobkin-tools.mjs';
@@ -53,8 +52,9 @@ export default function hobkin(pi) {
     (await callBridge(ctx, { op: 'tool', name: 'owned_agent', id, params }, signal)).details);
   tools.push(ownedTool);
   pi.registerTool(ownedTool);
-  // Ahead of the prompt below, which is set whole from Pi's, so it carries the list of skills load_skill words.
+  // Ahead of the prompt below, so a Pi that takes that prompt whole from it still has the list of skills load_skill words.
   tools.push(loadSkill(pi));
+  // hobkin's part of the prompt goes to Pi as sections of their own where Pi gives them (`applyHobkinSections`).
   pi.on('before_agent_start', async (event, ctx) => {
     const persona = await callBridge(ctx, { op: 'persona' });
     const sections = [
@@ -63,7 +63,7 @@ export default function hobkin(pi) {
       await memoriesSection(ctx),
       decidedSection(await callBridge(ctx, { op: 'decided' })),
     ].filter(Boolean);
-    return { systemPrompt: composePersonaPrompt([event.systemPrompt, ...sections].join('\n\n'), persona) };
+    return applyHobkinSections(event, sections, persona);
   });
   // Session start runs before Pi reads its input, so this one record is a status update, never a dialog.
   pi.on('session_start', (_event, ctx) => {

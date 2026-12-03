@@ -397,10 +397,11 @@ export class HobkinApplication {
     // hobkin's own harness starts a durable hobkin's process ahead of its turn when asked. One that is given says whether it does.
     const warms = harnessWarms ?? runHarness === undefined;
     // Every job starts its Pi through the configured launcher, which owns Pi's extensions; without one Hobkin names them.
-    const { launcher } = app.config;
+    // Beside it goes what the user lists for each kind of agent to leave out of the tools those extensions bring (`launcher-profile.mjs`).
+    const { launcher, launcherExcludeTools } = app.config;
     if (launcher) {
       const run = runHarness ?? defaultRunHarness;
-      runHarness = (request, options) => run({ ...request, launcher }, options);
+      runHarness = (request, options) => run({ ...request, launcher, ...(launcherExcludeTools ? { launcherExcludeTools } : {}) }, options);
     }
     runHarness ??= namingExtensions(readingUsage(defaultRunHarness));
     if (!launcher && app.config.providerExtensions) {
@@ -473,7 +474,8 @@ export class HobkinApplication {
       // The desk (075): what comes in for Chat waits for a digest or the user's pause, unless it cannot wait.
       app.desk = new Desk({ root: app.runtime.directory, now: app.now, waiting: () => readPending(app.runtime.directory, { now: app.now() }) });
       // Pi's own AGENTS.md, learned from when it changes and asked about in Action Items; only in the Pi folder the host names (038-resources).
-      app.piDirections = piAgentDir ? new PiDirectionsLearner({ root: app.runtime.directory, agentDir: piAgentDir, runHarness, now: app.now, onChange: () => app.requestRefresh() }) : null;
+      // Not behind a launcher: its Pi loads that file into every run itself, so its rules copied into Your directions would come twice.
+      app.piDirections = piAgentDir && !launcher ? new PiDirectionsLearner({ root: app.runtime.directory, agentDir: piAgentDir, runHarness, now: app.now, onChange: () => app.requestRefresh() }) : null;
       app.runner = new HobkinRunner({
         runtime: app.runtime,
         root: app.runtime.directory,
