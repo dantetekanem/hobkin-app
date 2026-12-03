@@ -1,19 +1,26 @@
 /**
- * Asking hobkin from the review. The review's input, the quick link beside each unit that needs a look, and the quick
- * links beside a unit's questions in the code panel all send the same way: one message into hobkin's conversation,
- * with the review, the step and the node, so hobkin knows what "this" is. hobkin answers in its chat, which comes into
- * view beside the review for it, while the keyboard stays in the review.
+ * Asking the review's own agent from the review (086-review-rework). The review's input, the quick link beside each
+ * unit that needs a look, a step's Discuss and the quick links in the code panel all send the same way: one message to
+ * the review's agent, saying where it was asked, so the agent knows what "this" is. The agent opens beside the review,
+ * on the left, and answers there, while the keyboard stays in the review. hobkin's main chat hears none of it and does
+ * not move (the user, 2026-12-03: "the main hobkin is bad for this, and the moving experience of jumping to left and
+ * keeping it up is the worst").
  */
 import type { StoreApi } from 'zustand/vanilla'
-import type { CommandArgs, CommandResults } from '#shared/commands/registry.ts'
 import type { Level, Unit } from '#shared/review/assessment.ts'
-import { useView } from '../../../app/view-store.ts'
+import { discussionMessage, whereInWords, type Note } from '#shared/review/notes.ts'
+import { questionsToDiscuss } from '#shared/review/verdict.ts'
+import { useReviewAgent, type DiscussCommand } from '../agent/agent-store.ts'
 import { PART_WORDS, type StepUnit } from '../reading/model.ts'
 import type { MemoryState } from '../state/memory.ts'
 import type { SessionStore } from '../state/session.ts'
 
-export type AskReview = (text: string, onError?: (reason: string) => void) => Promise<boolean>
-export type AskCommand = (name: 'conversation.send', args: CommandArgs<'conversation.send'>) => Promise<CommandResults['conversation.send']>
+/** Where a message was asked: a step, and what on it. */
+export type AskedAbout = Pick<Note, 'step' | 'target'>
+/** Sends words to the review's agent, about `about` when given, else about what the reviewer is on. */
+export type AskReview = (text: string, onError?: (reason: string) => void, about?: AskedAbout) => Promise<boolean>
+/** The host's command that opens the review's agent and tells it words. */
+export type AskCommand = DiscussCommand
 
 /**
  * A message the reviewer sent hobkin from the review, and where it stands. `sending`: on its way. `queued`: hobkin
@@ -51,44 +58,65 @@ export function unitAsk(unit: Pick<Unit, 'title' | 'level'>): string {
 }
 
 /**
- * Sends words to hobkin from the review, about the step the reviewer is on and a node: the one given, such as the node
- * whose code is open, else the one the reviewer pointed at, else the first in focus. hobkin's chat comes into view
- * beside the review, wide enough to read the answer. The keyboard stays where it is and never goes to the chat's
- * input, where an Escape meant for the review would stop hobkin. True once hobkin has the words.
+ * Sends words to the review's agent, saying where they were asked: `about` when given, as a note just written is, else
+ * the step the reviewer is on and a node: the one given, such as the node whose code is open, else the one the reviewer
+ * pointed at, else the first in focus. The agent opens beside the review, started the first time. The keyboard stays
+ * where it is. True once the agent has the words.
  */
-export async function askHobkin(session: SessionStore, command: AskCommand, text: string, { node, onError }: { node?: string | null; onError?: (reason: string) => void } = {}): Promise<boolean> {
+export async function askHobkin(
+  session: SessionStore,
+  command: AskCommand,
+  text: string,
+  { node, onError, about }: { node?: string | null; onError?: ((reason: string) => void) | undefined; about?: AskedAbout | undefined } = {},
+): Promise<boolean> {
   const words = text.trim()
   if (!words) return false
   const state = session.getState()
-  const step = state.view.story[state.story.step]?.id
   const on = node ?? state.pointed ?? state.focus[0]
+  const place: AskedAbout = about ?? { step: state.view.story[state.story.step]?.id ?? '', target: on ? { kind: 'node', node: on } : { kind: 'step' } }
   const key = state.startAsk(words)
-  useView.getState().disengageCanvas()
-  try {
-    const { queued } = await command('conversation.send', { text: words, review: { id: state.review.id, ...(step ? { step } : {}), ...(on ? { node: on } : {}) } })
-    session.getState().settleAsk(key, queued ? 'queued' : 'taken')
+  const agent = useReviewAgent.getState()
+  const done = await agent.discuss(state.review.id, command, `${whereInWords(state.review, place)}\n${words}`)
+  if (done?.sent) {
+    session.getState().settleAsk(key, 'taken')
     return true
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    session.getState().settleAsk(key, { error: reason })
-    onError?.(reason)
-    return false
   }
+  const reason = useReviewAgent.getState().of(state.review.id).error ?? "The review's agent did not take the words."
+  session.getState().settleAsk(key, { error: reason })
+  onError?.(reason)
+  return false
+}
+
+/**
+ * ⌘D, Discuss and Submit's "Discuss with the agent": the questions kept to discuss go to the review's agent in one
+ * message, in the story's order, each with where it was asked, as pi-coder's "Start discussion with agents" hands its
+ * DISCUSS notes over. They are marked asked once the agent has them. With none waiting the agent only opens, and reads
+ * the review by itself. True once the agent is open with what waited.
+ */
+export async function discussWaiting(session: SessionStore, memory: StoreApi<MemoryState>, command: AskCommand): Promise<boolean> {
+  const { review } = session.getState()
+  const waiting = questionsToDiscuss(memory.getState().notesOf(review))
+  const message = discussionMessage(review, waiting)
+  const done = await useReviewAgent.getState().discuss(review.id, command, message ?? undefined)
+  if (!done) return false
+  if (message && done.sent) memory.getState().markSent(review, waiting.map((note) => note.id), Date.now())
+  return !message || done.sent
 }
 
 /**
  * Keeps what the reviewer wrote in the review's input, and says where the keyboard goes next. A comment, and a question
- * to discuss with the agent (D), are kept as notes on what they are on, for "Talk to agent", and the keyboard goes back
- * to the review. A question asked of hobkin (H) is kept too and goes to hobkin at once through `send`, which marks it
- * asked once hobkin has it; the input is ready for the next question, about what the reviewer is on now, and the
- * keyboard stays in it. One that did not go waits, not asked yet, as a question to discuss. With no hobkin to send to,
- * as in a sample review, it waits too. A note being changed is only changed.
+ * to discuss with the agent (D), are kept as notes on what they are on, and the keyboard goes back to the review: the
+ * comments wait for Submit, the questions for ⌘D. A question for the agent now (H) is kept too and goes to the review's
+ * agent at once through `send`, with where the note is, which marks it asked once the agent has it; the input is ready
+ * for the next question, about what the reviewer is on now, and the keyboard stays in it. One that did not go waits, not
+ * asked yet, as a question to discuss. With no hobkin to send to, as in a sample review, it waits too. A note being
+ * changed is only changed.
  */
-export async function submitNote(session: SessionStore, memory: StoreApi<MemoryState>, send: ((text: string) => Promise<boolean>) | null): Promise<'review' | 'input'> {
+export async function submitNote(session: SessionStore, memory: StoreApi<MemoryState>, send: AskReview | null): Promise<'review' | 'input'> {
   const asksHobkin = session.getState().editor?.ask === true
   const note = session.getState().saveNote()
   if (!note || note.intent !== 'question' || !asksHobkin || !send) return 'review'
   session.getState().startNote('question', { ask: true })
-  if (await send(note.text)) memory.getState().markSent(session.getState().review, [note.id], Date.now())
+  if (await send(note.text, undefined, { step: note.step, target: note.target })) memory.getState().markSent(session.getState().review, [note.id], Date.now())
   return 'input'
 }

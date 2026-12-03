@@ -82,7 +82,7 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
           )}
         </p>
         <StoryPlace onStop={onClose} />
-        <QuietButton label="Hide the panel" keys="S" onClick={onHide}>
+        <QuietButton label="Hide the panel" keys="\\" onClick={onHide}>
           <ChevronsLeft />
         </QuietButton>
         <QuietButton label="Close the review" keys="esc" onClick={onClose}>

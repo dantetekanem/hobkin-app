@@ -21,6 +21,7 @@ import { ActionsScreen } from '@/features/actions/ActionsScreen.tsx'
 import { CanvasPane } from '@/features/canvas-panel/CanvasPane.tsx'
 import { CanvasScreen } from '@/features/canvas-panel/CanvasScreen.tsx'
 import { useSplit, useSplitSizes } from '@/features/canvas-panel/use-board.ts'
+import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useCanvasPlace } from '@/features/canvas-panel/use-place.ts'
 import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
 import { NotWiredYet } from './NotWiredYet.tsx'
@@ -194,15 +195,19 @@ export function Canvas() {
   const View = needsModel ? SignInScreen : SCREEN_VIEWS[screen as CoreScreenId] ?? partScreen(screen)?.component ?? WorkScreen
   const splitNow = useSplit()
   const split = needsModel ? null : splitNow
+  // A review with its own agent open beside it covers the chat the way a split does: the agent takes the chat's place,
+  // inside the review's screen, and the review the rest (086-review-rework).
+  const besideReview = useAgentBesideReview() && !needsModel
+  const splitting = split !== null || besideReview
   const sizes = useSplitSizes()
   const trail = useView((view) => view.trail)
-  const grow = canvasGrowth({ screen, canvasEngaged: engaged, conversationWidth, trail, split: split !== null })
+  const grow = canvasGrowth({ screen, canvasEngaged: engaged, conversationWidth, trail, split: splitting })
   // The main canvas moves the view, unless the right side covers the chat right then.
   useCanvasPlace({ covered: grow > 0, split: split ? { owner: split.owner, revision: split.canvas.revision } : null })
-  const growth = useGrowth(split !== null, enteringAgent, still, motionOf)
+  const growth = useGrowth(splitting, enteringAgent, still, motionOf)
   const pageInset = usePageInset(enteringAgent, split !== null, sizes.canvasWidth, still)
   // While the split grows the right side over the chat, what floats over the canvas moves back by as much.
-  const shift = split ? grow : 0
+  const shift = splitting ? grow : 0
   const dragEdge = useDragEdge((state) => state.edge)
   // Each agent has a key of its own, which focus and the keys go by. The agents share one section, though: moving from
   // one agent to the next, a durable hobkin or a run, keeps the canvas and its controls in place, and only the agent's

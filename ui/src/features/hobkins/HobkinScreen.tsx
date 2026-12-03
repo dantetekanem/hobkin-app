@@ -1,6 +1,6 @@
 import { ArrowDown } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
-import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, hobkinAgentId, hobkinOfAgent, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
@@ -260,13 +260,15 @@ interface PartProps {
   sending: SendingNote | null
   /** Takes what hobkin kept of the notes the user added to these turns, for those the page no longer has. */
   recall: (id: string, turns: readonly HobkinTurn[]) => void
+  /** Shown beside another screen (`HobkinBeside`): it is on screen though the agent screen is not open. */
+  beside?: boolean
 }
 
 /** The hobkin's own pieces: its header, its lines and its conversation. Leaving, they take no keyboard and no pointer. */
-function Part({ id, split, prepared, sent, sending, recall }: PartProps) {
+function Part({ id, split, prepared, sent, sending, recall, beside = false }: PartProps) {
   const present = useIsPresent()
   const { hobkin, state, connected, fresh } = useHobkin(id)
-  const onPage = useView((view) => view.screen === 'agent' && view.openAgent === hobkinAgentId(id))
+  const onPage = useView((view) => view.screen === 'agent' && view.openAgent === hobkinAgentId(id)) || beside
   useMarkSeen(hobkin, onPage && present, connected)
   usePageShown(hobkin, onPage && present, connected)
   const { conversation, problem } = useConversation(id, hobkin, connected)
@@ -1025,6 +1027,33 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
         canSend={canSend}
         turnRunning={controls.working}
         send={(queue) => void send(undefined, queue)}
+      />
+    </div>
+  )
+}
+
+/**
+ * One durable hobkin's page beside another screen, at the chat's place: the page a split draws (`040-canvas-board`),
+ * for a hobkin the agent screen did not open. A review shows its own agent so, on the left, while the review stays on
+ * the right (086-review-rework). Its header, lines, conversation and talk box are the page's own, and it counts as on
+ * screen while it shows, so the hobkin is marked seen and kept ready.
+ */
+export function HobkinBeside({ id }: { id: string }) {
+  const notes = useSentNotes()
+  return (
+    <div className="relative flex h-full flex-col" style={{ '--page-gutter': pageGutter(true) } as CSSProperties}>
+      <TurnStopAsk id={id} />
+      <div className="relative min-h-0 flex-1">
+        <Part id={id} split beside prepared={false} sent={notes.sent[id] ?? NO_NOTES} sending={notes.sending[id] ?? null} recall={notes.recall} />
+      </div>
+      <Talk
+        id={id}
+        split
+        sent={notes.sent[id] ?? NO_NOTES}
+        sending={notes.sending[id] ?? null}
+        onSending={(note) => notes.sendingTo(id, note)}
+        onSent={(note) => notes.add(id, note)}
+        onTakenBack={(noteIds) => notes.drop(id, noteIds)}
       />
     </div>
   )

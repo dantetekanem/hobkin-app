@@ -7,6 +7,9 @@ import type { ReviewNotes } from '#shared/review/status.ts'
 import type { Review, ReviewSource } from '#shared/review/types.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
 import { hostStore, runCommand, useHost } from '@/lib/host/index.ts'
+import { questionsToDiscuss } from '#shared/review/verdict.ts'
+import { AgentSide } from './agent/AgentPane.tsx'
+import { agentShownFor, useReviewAgent } from './agent/agent-store.ts'
 import { createReviewLoader, waitsForReview, type ReviewLoader } from './loader.ts'
 import { Preparing, PreparingGraph } from './Preparing.tsx'
 import { RunCard } from './preparing/RunCard.tsx'
@@ -18,7 +21,7 @@ import { useShownReview } from './shown-review.ts'
 import { escapeReview, reviewTakesEscape } from './entry.ts'
 import { handOffCanvasFocus, hearStrayKeys, takeKeyboardIfNowhere } from '@/app/focus.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
-import { useView } from '@/app/view-store.ts'
+import { DIVIDER_WIDTH, useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dock, Notice } from './Chrome.tsx'
@@ -34,13 +37,13 @@ import { planEntrance, type EntrancePlan } from './graph/entrance-plan.ts'
 import { Finder } from './graph/Finder.tsx'
 import { Graph } from './graph/Graph.tsx'
 import { WireCard } from './graph/WireCard.tsx'
-import { inProofPanel, keyOwner, listsKeys, pressKey } from './keys.ts'
+import { inProofPanel, keyOwner, listsKeys, opensAgent, pressKey } from './keys.ts'
 import { Actions } from './panel/Actions.tsx'
 import { LAYER_EVENT } from './panel/StackStrip.tsx'
 import { useAskHobkin } from './panel/use-ask.ts'
 import { StackCorner } from './StackCorner.tsx'
 import { focusStackButton } from './stack-start.ts'
-import type { AskCommand } from './panel/ask.ts'
+import { discussWaiting, type AskCommand } from './panel/ask.ts'
 import { celebrate } from './panel/Celebration.tsx'
 import { STEPS_STRIP, StepsPanel, stepsPanelWidth, type PanelChrome } from './panel/StepsPanel.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
@@ -54,7 +57,7 @@ import { placeOf, resumedCamera } from './state/place.ts'
 import { LOOK_KEY } from './state/look.ts'
 import { createSession } from './state/session.ts'
 import type { Size } from './story/camera.ts'
-import { Outline, OUTLINE_ROOM } from './outline/Outline.tsx'
+import { Outline } from './outline/Outline.tsx'
 import { proofFrom, ProofBeside, type ProofKeys } from './proof/ProofBeside.tsx'
 import { MODE_KEYS } from './story/mode.ts'
 import { StoryLayer } from './story/StoryLayer.tsx'
@@ -147,17 +150,55 @@ export function ReviewScreen() {
   const verdict = useMemo<VerdictCommands | null>(() => (live ? commandsOnHost(home) : sampleLanding(reviewId ?? 'sample', live, sampleSource)), [home, live, reviewId])
   const ask = useMemo<AskCommand | null>(() => (live ? commandsOnHost(home) : null), [home, live])
 
+  // The review's own agent, beside it on the left at the chat's place, while the user has it open (086-review-rework).
+  const agentShown = useReviewAgent((state) => live && agentShownFor(reviewId, state.agents))
+  const besideWidth = useView((view) => view.conversationWidth) + DIVIDER_WIDTH
+
   // One stage for each review, at its commit: another review, or the same one prepared again at a new commit, starts
   // again, with its entrance when it has not been opened before. A newer copy of the one on screen, as when its change
   // review lands or it is built again at the same commit, is taken in where it is (`adopt`). The code look waits only for
   // the graph and its files, which ask no model, so it says it is opening the review rather than how a review runs.
-  return <ReviewLoad loader={loader} renderReview={(review) => (
-    <ReactFlowProvider key={`${memoryKey(review)}${CODE}`}>
-      <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} />
-    </ReactFlowProvider>
-  )} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
-    ? <Preparing loader={loader} closeReview={closeReview} merge={live && reviewId && verdict ? { id: reviewId, command: verdict } : undefined} />
-    : <ReviewWaiting status={status} reason={reason} closeReview={closeReview} />} renderRun={() => <RunCard loader={loader} />} renderBeside={(review, preparation, action) => <StackCorner review={review} preparation={preparation} live={live} action={action} />} />
+  return (
+    <div className="flex h-full">
+      <AgentSide
+        review={reviewId}
+        shown={agentShown}
+        width={besideWidth}
+        onBack={backToReview}
+        onRetry={() => {
+          if (reviewId && ask) void useReviewAgent.getState().discuss(reviewId, ask)
+        }}
+      />
+      <div className="relative h-full min-w-0 flex-1">
+        <ReviewLoad loader={loader} renderReview={(review) => (
+          <ReactFlowProvider key={`${memoryKey(review)}${CODE}`}>
+            <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} />
+          </ReactFlowProvider>
+        )} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
+          ? <Preparing loader={loader} closeReview={closeReview} merge={live && reviewId && verdict ? { id: reviewId, command: verdict } : undefined} />
+          : <ReviewWaiting status={status} reason={reason} closeReview={closeReview} />} renderRun={() => <RunCard loader={loader} />} renderBeside={(review, preparation, action) => <StackCorner review={review} preparation={preparation} live={live} action={action} />} />
+      </div>
+    </div>
+  )
+}
+
+/** Gives the keyboard back to the review on screen, as the agent beside it does on Escape and ⌘D. */
+function backToReview() {
+  document.querySelector<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
+}
+
+/**
+ * Puts the keyboard in the talk box of the review's agent, once it is drawn: the agent's page comes in after the host
+ * answers, so it is looked for over the next frames, for at most two seconds.
+ */
+function focusAgentBox() {
+  const until = performance.now() + 2000
+  const look = () => {
+    const box = document.querySelector<HTMLElement>('[data-review-agent] [data-agent-input]')
+    if (box) return box.focus({ preventScroll: true })
+    if (performance.now() < until) requestAnimationFrame(look)
+  }
+  look()
 }
 
 function ReviewWaiting({ status, reason, closeReview }: { status: string; reason: string | null; closeReview: () => void }) {
@@ -203,9 +244,12 @@ function Panel({ canvas, loader, live, close, verdict, ask, landed }: {
 }) {
   const preparation = useStore(loader, (state) => state.preparation)
   const assessment = useStore(loader, (state) => state.assessment)
+  // While the review's agent is open beside it, the panel tucks to its strip and gives the graph the room (spec 086).
+  const reviewId = useSession((session) => session.review.id)
+  const tucked = useReviewAgent((state) => live && state.agents[reviewId]?.open === true)
   const chrome = useMemo<PanelChrome>(
-    () => ({ live, preparation, assessment, rebuild: () => void loader.refresh(), close, verdict, saveNotes: loader.saveNotes, ask, landed }),
-    [live, preparation, assessment, loader, close, verdict, ask, landed],
+    () => ({ live, preparation, assessment, rebuild: () => void loader.refresh(), close, verdict, saveNotes: loader.saveNotes, ask, landed, tucked }),
+    [live, preparation, assessment, loader, close, verdict, ask, landed, tucked],
   )
   return <StepsPanel canvas={canvas} chrome={chrome} />
 }
@@ -274,6 +318,9 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
       // A handoff returns the keyboard to the screen that opened the review, even during a review story.
       const handedOver = done === 'handed-over'
       if (!handedOver) useStory.getState().landed(review.id)
+      // A verdict ends the review for now, and with it the review's agent: the host ends it, and its place beside the
+      // review closes (the user, 2026-12-03: "if i merge, or approve, or request changes ... we should close the agent").
+      if (!handedOver) useReviewAgent.getState().setOpen(review.id, false)
       const closed = await afterVerdict(done, message, {
         kind: verdictKind(review.id),
         here: () => {
@@ -333,7 +380,6 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   const [windowHeight, setWindowHeight] = useState(() => innerHeight)
   const codeOpen = useStore(session, (state) => state.code != null)
   const stepsOpen = useStore(session, (state) => state.panelOpen)
-  const outlineOpen = useStore(session, (state) => state.outline)
   const share = useReviewMemory((memory) => memory.panelShare) ?? PANEL_SHARE.initial
   // The panel takes a share of the window's height, 30% until the reviewer drags it.
   const panelHeight = codeOpen ? Math.round(clampShare(share) * windowHeight) : 0
@@ -372,12 +418,14 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     return () => clearTimeout(done)
   }, [entrance, review])
 
-  // From far away the cards show only their names. Set on the root, so no card draws again for it.
-  useMotionValueEvent(camera.viewport, 'change', (viewport) => {
+  // From far away the cards show only their names. Set on the root, so no card draws again for it. Decided by where the
+  // camera lands, once as each move starts, or by the reviewer's own hand, so it never flips while the graph moves (the
+  // user, 2026-12-03: "the graphs are still doing weird jumps").
+  useMotionValueEvent(camera.landing, 'change', (zoom) => {
     const element = root.current
     if (!element) return
-    const far = String(viewport.zoom < FAR)
-    const farther = String(viewport.zoom < FARTHER)
+    const far = String(zoom < FAR)
+    const farther = String(zoom < FARTHER)
     if (element.dataset.far !== far) element.dataset.far = far
     if (element.dataset.farther !== farther) element.dataset.farther = farther
   })
@@ -402,6 +450,32 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     return () => cancelAnimationFrame(frame)
   }, [assessment])
 
+  // ⌘D, the panel's Discuss and Submit's "Discuss with the agent" (`rv-discuss`): the questions that wait go to the
+  // review's agent, which opens beside the review, and the keyboard goes to its talk box. With nothing waiting and the
+  // agent already beside the review, only the keyboard moves. A sample review has no agent.
+  // The host says which hobkin is the review's agent, and whether it ended, so the window knows it after a reload too.
+  const hostAgent = useStore(loader, useShallow((state) => state.preparation?.agent ?? null))
+  useEffect(() => {
+    if (hostAgent) useReviewAgent.getState().know(review.id, hostAgent.hobkin)
+  }, [hostAgent, review.id])
+  const discuss = useRef(async () => {})
+  discuss.current = async () => {
+    if (!ask) return
+    const agent = useReviewAgent.getState().of(review.id)
+    const waiting = questionsToDiscuss(reviewMemory.getState().notesOf(review)).length
+    // An agent that ended, as a verdict or End ends one, is reopened by the host, with its history.
+    if (agent.open && agent.hobkin && waiting === 0 && !hostAgent?.ended) return focusAgentBox()
+    await discussWaiting(session, reviewMemory, ask)
+    focusAgentBox()
+  }
+  useEffect(() => {
+    const element = root.current
+    if (!element) return
+    const onDiscuss = () => void discuss.current()
+    element.addEventListener('rv-discuss', onDiscuss)
+    return () => element.removeEventListener('rv-discuss', onDiscuss)
+  }, [])
+
   // The frame hands the keyboard to the screen's section. The review takes it from there, so its keys work.
   useEffect(() => {
     const element = root.current
@@ -418,6 +492,12 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
       if (!event.defaultPrevented && listsKeys(heard)) {
         setShortcuts((open) => !open)
         event.preventDefault()
+        return
+      }
+      // ⌘D: the review's agent, with the questions that wait, and the keyboard in its talk box (086-review-rework).
+      if (!event.defaultPrevented && opensAgent(heard)) {
+        event.preventDefault()
+        if (!event.repeat) void discuss.current()
         return
       }
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.isComposing) return
@@ -459,7 +539,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
         panelKey,
         // The code view's own keys, while it is the look (spec 071).
         codeKey: codeViewKey,
-        // S hides the panel, or brings it back. The panel does it, and keeps the keyboard where it belongs.
+        // \ hides the panel, or brings it back. The panel does it, and keeps the keyboard where it belongs.
         toggleSteps: () => steps?.dispatchEvent(new Event('rv-toggle')),
         // Shift+S puts the keyboard on "Make it a stack" in the corner beside "Refresh review", when the change has one. A key held down only repeats.
         focusStack: () => {
@@ -469,21 +549,15 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
         moveLayer: (direction) => {
           if (!event.repeat) steps?.querySelector('[data-rv-layers]')?.dispatchEvent(new CustomEvent(LAYER_EVENT, { detail: direction }))
         },
-        verdict: (kind: Verdict) => {
-          // A key held down only repeats: it never gives the second click that confirms.
-          if (event.repeat) return
-          // The key is the click on its choice, in the panel or along the code view's line: the first shows what it will
-          // do, and a second press within ten seconds does it. The keyboard goes with it, which opens the panel.
-          const choice = element.querySelector<HTMLElement>(`[data-verdict="${kind}"]:not([disabled])`)
-          choice?.focus({ preventScroll: true })
-          choice?.click()
+        // S opens Submit over the review, from the verdict in the panel's foot or along the code view's line, which hears
+        // `rv-submit` (`panel/Actions.tsx`). A key held down only repeats.
+        submit: () => {
+          if (!event.repeat) element.querySelector('[data-rv-submit]')?.dispatchEvent(new CustomEvent('rv-submit'))
         },
-        // X: Talk to agent, wherever the verdict shows it. A key held down only repeats.
-        talk: () => {
-          if (event.repeat) return
-          const choice = element.querySelector<HTMLElement>('[data-talk]:not([disabled])')
-          choice?.focus({ preventScroll: true })
-          choice?.click()
+        // A and M open Submit on their choice, which shows what it will do: the same key, Enter or a second click there
+        // within ten seconds does it. A key held down only repeats: it never gives that second press.
+        verdict: (kind: Verdict) => {
+          if (!event.repeat) element.querySelector('[data-rv-submit]')?.dispatchEvent(new CustomEvent('rv-submit', { detail: kind }))
         },
         // T opens the proof beside the review, or closes it, and Shift+T opens its full page (`proof/ProofBeside.tsx`). A
         // key held down only repeats: it never opens and closes it again and again.
@@ -505,13 +579,14 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   }, [loader, placeKey, session])
 
   const stage = useMemo(() => ({ session, source, camera }), [camera, session, source])
-  // What the review's panel and the outline leave of the canvas, at the right: the dock's room, and the proof's.
+  // What the review's panel leaves of the canvas, at the right: the dock's room, and the proof's.
   // The code view has no panel: it takes the whole width, and what centers on what the panel leaves, as the finder, centers on it all.
   const panelRoom = look === 'code' ? 0 : stepsOpen ? stepsPanelWidth(canvas.width) : STEPS_STRIP
   useEffect(() => {
     if (look === 'code') camera.side.jump(0)
   }, [camera, look])
-  const room = canvas.width - panelRoom - (outlineOpen && look === 'graph' ? OUTLINE_ROOM : 0)
+  // The outline floats over the graph (086-review-rework): it never takes room from it.
+  const room = canvas.width - panelRoom
   // The camera a review left for another page comes back to is for the graph's first showing. Once the code view has been
   // shown, the graph frames where the story is when it comes back.
   const [resume, setResume] = useState(() => resumedCamera(kept, session.getState().resumed))

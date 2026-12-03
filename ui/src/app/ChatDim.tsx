@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 import { useSplit } from '@/features/canvas-panel/use-board.ts'
+import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
 import { agentEntry } from '@/features/work/agent-entry.ts'
 import { holdLoops } from './away.ts'
@@ -13,13 +14,16 @@ import { canvasGrowth, covered, useView } from './view-store.ts'
 /**
  * While the canvas has grown over the chat, the chat steps back (`chatBack`). Over a review that has the user's attention
  * it darkens and blurs a little, in the same movement as the canvas growing, and a click on it gives the chat its room
- * back. Under a durable hobkin's split, whose page lies where the chat was, `side` is marked under the page and the chat
- * fades out (globals.css). Once the canvas covers all of the chat, `side` is marked covered.
+ * back. Under a durable hobkin's split, whose page lies where the chat was, and under a review's own agent, which lies
+ * there too, `side` is marked under the page and the chat fades out (globals.css). Once the canvas covers all of the
+ * chat, `side` is marked covered.
  */
 export function ChatDim({ side }: { side?: RefObject<HTMLElement | null> }) {
   const still = useStill()
   const reviewing = useView((view) => view.screen === 'review' && view.canvasEngaged)
-  const split = useSplit() !== null
+  // A review's own agent lies where the chat was, as a split's page does (086-review-rework).
+  const besideReview = useAgentBesideReview()
+  const split = useSplit() !== null || besideReview
   const needsModel = useNeedsSignIn()
   const back = chatBack({ reviewing, split, needsModel })
   const underPage = back === 'gone'
