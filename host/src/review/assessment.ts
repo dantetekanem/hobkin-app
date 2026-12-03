@@ -17,8 +17,8 @@ import { reviewFolder, reviewIdOf, type ReviewTarget } from '#shared/review/ids.
 import { DEPLOY_WORDS, deployOf, deployWhy, type AssessmentLogLine, type AssessmentRequest, type AssessmentStatus, type AssessmentSummary, type BlindCheck, type ChangeAssessment, type Level, type RatedNode, type StoryWords, type Unit, type Units } from '#shared/review/assessment.ts'
 import { attentionOf, fileBuckets, pathBucket, rankAttention } from '#shared/review/attention.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
-import { count, isSafePath } from '#shared/review/prose.ts'
-import type { NodeBucket, Review, ReviewFileContents, ReviewNode } from '#shared/review/types.ts'
+import { cleanProse, count, isSafePath, listed } from '#shared/review/prose.ts'
+import { PROSE_LIMIT, type NodeBucket, type Review, type ReviewFileContents, type ReviewNode } from '#shared/review/types.ts'
 import { STEP_IDS, type Effect, type Exposure, type HostedChecks, type Proof, type ReviewNode as EngineNode, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
 import { applyCiPassed, checksPending } from '../../../packages/change-review/src/hosted-checks.ts'
 import type { HostTree } from './code-hosts.ts'
@@ -302,13 +302,34 @@ function crossedThroughCallers({ nodes, edges, paths = [] }: Pick<Review, 'nodes
   return crossed
 }
 
+/** A scout's report as the change review saved it in scouts.json, as far as the notice reads it. */
+type SavedScout = { read?: unknown; area?: { label?: unknown } } | null
+
+/**
+ * The one notice for the areas of a large change its scouts could not read (spec 086), from the change review's
+ * scouts.json, read without trust: it says first what was not read, by the areas' names, then that they are unchecked.
+ * Null when every area was read, or no scout ran.
+ */
+function scoutsNotice(scouts: unknown): string | null {
+  const saved: SavedScout[] = Array.isArray(scouts) ? scouts : []
+  const unread = saved.flatMap((report) => {
+    const label = report?.read === false ? cleanProse(report.area?.label, PROSE_LIMIT.summary) : ''
+    // The area that holds every zone past the fifth is named by them.
+    return label ? [label.replace(/^The rest: (.+)$/, 'the rest ($1)')] : []
+  })
+  if (!unread.length) return null
+  const one = unread.length === 1
+  return `${count(unread.length, 'area')} of this large change ${one ? 'was' : 'were'} not read by hobkin: ${listed(unread)}. Treat ${one ? 'it' : 'them'} as unchecked.`
+}
+
 /**
  * The review made to agree with its own map before attention weighs it and its story is told. A changed node the scan
  * found nothing calling, while the map wires a caller to it, says none of its callers leads to a way in. Code that tests
  * reach only through a caller they test is named, by that caller. A blind check that did not run, unless no model was
- * asked at all, and a scan that ran without the newer options an older agentic-search refused, are said in its notices.
+ * asked at all, a scan that ran without the newer options an older agentic-search refused, and the areas of a large
+ * change no scout could read are said in its notices.
  */
-export function reconcileWithMap(review: Review, { coverage, blind }: { coverage?: { notes?: unknown } | null; blind?: ChangeAssessment['blind'] | null }): Review {
+export function reconcileWithMap(review: Review, { coverage, blind, scouts }: { coverage?: { notes?: unknown } | null; blind?: ChangeAssessment['blind'] | null; scouts?: unknown }): Review {
   const notices = [...review.notices]
   const titled = new Map(review.nodes.map((node) => [node.id, node.title]))
   const called = new Set(review.edges.flatMap((edge) => (edge.kind === 'calls' ? [edge.to] : edge.kind === 'called-by' ? [edge.from] : [])))
@@ -323,6 +344,8 @@ export function reconcileWithMap(review: Review, { coverage, blind }: { coverage
   const notes = Array.isArray(coverage?.notes) ? coverage.notes.filter((note): note is string => typeof note === 'string') : []
   notices.push(...notes.filter((note) => REFUSED_OPTIONS.test(note)))
   if (blind && !blind.ran && blind.note && blind.note !== NO_MODEL) notices.push(`The blind check did not run: ${blind.note.replace(/\.+$/, '')}.`)
+  const unread = scoutsNotice(scouts)
+  if (unread) notices.push(unread)
   return { ...review, nodes, notices: [...new Set(notices)] }
 }
 
@@ -1126,7 +1149,7 @@ export class Assessments {
     // What the change review's own walk found that the host's did not (spec 055), before attention weighs it.
     const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, (path) => this.headText(target, review.change.head, path))
     // Made to agree with its own map before anything is weighed or told: callers the map wires, what tests reach through them.
-    const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind })
+    const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind, scouts: readJson(join(folder, 'scouts.json')) })
     // What each node asks of the reviewer, once tests say how they ran (spec 053).
     const told = withAttention(reconciled, assessment, this.bucketsOf(target, review, files), testsNotRun(levelled, tested))
     const story = unitStory(told, { units: assessment.units.units, places, words, story: assessment.story, buckets: assessment.triage?.buckets ?? [] })

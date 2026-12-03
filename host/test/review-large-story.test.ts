@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Level, Unit } from '#shared/review/assessment.ts'
 import { captureChange, type ChangeReader } from '#shared/review/capture.ts'
 import { prepareReview } from '#shared/review/prepare.ts'
 import { SIZE_LIMIT, type Review } from '#shared/review/types.ts'
 import { LARGE } from '../../packages/change-review/src/scouts.ts'
+import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
 import { MAX_DETAILED, unitStory, type UnitPlace } from '../src/review/unit-story.ts'
+import { temporaryDirectory } from './support.ts'
 
 const BASE = 'b'.repeat(40)
 const HEAD = 'c'.repeat(40)
@@ -102,4 +106,33 @@ test('a small change keeps its story: every unit a step, in the order the story 
   const story = unitStory(review, { units, places, words: null, story: STORY, buckets: [] })
   assert.deepEqual(story.filter((step) => step.kind === 'walk').map((step) => step.unit), units.map((unit) => unit.id))
   assert.equal(story.some((step) => step.id === 'rest'), false)
+})
+
+test('the areas of a large change no scout could read reach the window as one notice that says what was not read', async (t) => {
+  const review = await reviewOf(3, [...generated, ...lockfiles])
+  const target = { kind: 'change' as const, slug: 'billing', item: '7' }
+  const root = temporaryDirectory(t)
+  const folder = assessmentFolder(root, target, review.change.head)
+  mkdirSync(folder, { recursive: true })
+  const write = (name: string, value: unknown) => writeFileSync(join(folder, name), typeof value === 'string' ? value : JSON.stringify(value))
+  write('summary.json', { level: 'high', critical: false, needsYou: 2, worthALook: 1, safe: 0, storyBy: 'model', at: '2026-12-03T10:00:00.000Z', range: { base: review.change.base, head: review.change.head } })
+  write('units.json', { schema: 'review-units/1', map: 'node-level', attention: { units: 3, reading_minutes: 3 }, units: unitsOf(['high', 'high', 'mid']).units })
+  write('story.md', STORY)
+  write('graph.json', { head: review.change.head, nodes: [] })
+  const area = (id: string, label: string) => ({ id, label, level: 'mid', nodes: [], paths: [], tests: [] })
+  const read = (id: string, label: string) => ({ area: area(id, label), read: true, does: 'Refunds a charge.', breaks: [], safe: [], unsettled: [] })
+  write('scouts.json', [
+    { area: area('a1', 'Services · Charge'), read: false, why: 'The model gave no answer within 10 minutes, so it was stopped.' },
+    read('a2', 'Services · Refund'),
+    { area: area('a3', 'The rest: Pricing, Jobs · Retry charge and Ui · Billing'), read: false, why: 'its answer held no JSON object that could be read' },
+  ])
+  const assessments = new Assessments({ root, run: async () => Promise.reject(new Error('not run here')), repoOf: () => null })
+
+  const notices = assessments.present(target, review)!.notices
+
+  assert.ok(notices.includes('2 areas of this large change were not read by hobkin: Services · Charge and the rest (Pricing, Jobs · Retry charge and Ui · Billing). Treat them as unchecked.'), notices.join('\n'))
+
+  // When the scouts read every area, nothing is said of them: no notice limits how far the review can be trusted.
+  write('scouts.json', [read('a1', 'Services · Charge'), read('a2', 'Services · Refund')])
+  assert.equal(assessments.present(target, review)!.notices.some((notice) => notice.includes('not read by hobkin')), false)
 })
