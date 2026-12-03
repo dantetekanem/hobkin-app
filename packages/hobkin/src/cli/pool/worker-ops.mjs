@@ -79,11 +79,16 @@ async function advance(store, jobs, { home, env, now, launchRunner = startRunner
   const pairing = readPairing(home).coordinator;
   let busy = Object.values(jobs).filter(job => HOLDING.includes(job.state)).length;
   for (const { id, coordinator, line: place } of line) {
-    if (pairing?.id !== coordinator || pairingGeneration(pairing.tokenHash) !== place.pairing) {
-      await store.change(doc => { Object.assign(doc.jobs[id], { state: 'interrupted', endedAt: stamp(now), error: NEVER_RAN }); });
+    const stillPaired = pairing?.id === coordinator && pairingGeneration(pairing.tokenHash) === place.pairing;
+    if (!stillPaired) {
+      const neverRan = { state: 'interrupted', endedAt: stamp(now), error: NEVER_RAN };
+      await store.change(doc => { Object.assign(doc.jobs[id], neverRan); });
       continue;
     }
-    if (busy >= Math.min(slots, place.slots)) break;
+
+    const slotsForJob = Math.min(slots, place.slots);
+    if (busy >= slotsForJob) break;
+
     // The runner waits for this lock, so it reads the record with its pid in it.
     const pid = launchRunner(home, id, env);
     try {
@@ -260,6 +265,15 @@ async function accept(context, { coordinator, job, fingerprint: hash, workerId, 
       return refusal('no-slot', `Every slot on this worker is busy (${busy} of ${room}) and its line is full (${waiting.length} of ${place.limit}).`);
     }
     makeFolder(home, job, source);
+    // A waiting job keeps what it may start under: the slots its coordinator named, its turn, and the pairing that sent it.
+    const lastTurn = Math.max(0, ...Object.values(jobs).map(other => other.line?.order ?? 0));
+    const placeInLine = !hold ? {} : {
+      line: {
+        slots: place.slots,
+        order: lastTurn + 1,
+        pairing: pairingGeneration(tokenHash(coordinator.token)),
+      },
+    };
     const record = {
       id: job.id, title: job.title, coordinator: coordinator.id, state: hold ? WAITING : 'accepted', acceptedAt: stamp(now), startedAt: null, endedAt: null,
       executions: 0, revision: job.revision ?? null, tools: [...(job.tools ?? [])], model: job.model ?? null, effort: job.effort ?? null,
@@ -268,9 +282,7 @@ async function accept(context, { coordinator, job, fingerprint: hash, workerId, 
         ...(job.profile.kind === TEST_CHAT ? { testImage: readyImage } : {}),
         ...([WORKSPACE_CHAT, TEST_CHAT].includes(job.profile.kind) ? { sourceDigest: bundle?.sha256 ?? null } : {}),
         ...(prior ? { previousSessionId: prior.sessionId, previousSessionDigest: prior.sessionDigest, previousWorkspace: prior.workspaceIdentity } : {}) } : {}),
-      // A waiting job keeps what it may start under: the slots its coordinator named, its turn, and the pairing that sent it.
-      ...(hold ? { line: { slots: place.slots, order: 1 + Math.max(0, ...Object.values(jobs).map(other => other.line?.order ?? 0)),
-        pairing: pairingGeneration(tokenHash(coordinator.token)) } } : {}),
+      ...placeInLine,
     };
     try {
       // The runner waits for this lock, so it reads the record with its pid in it. A waiting job gets its runner later.
@@ -324,8 +336,13 @@ async function result(context, { coordinator, jobId }) {
 /** Ends a job still in the line, which has no runner to tell: the stop is in its record at once, and it never starts. */
 async function stopWaiting(store, job, now) {
   const at = stamp(now);
-  Object.assign(job, { state: 'cancelled', endedAt: at, cancel: { requestedAt: job.cancel?.requestedAt ?? at, stoppedAt: at, outcome: 'stopped' } });
-  await store.change(doc => { Object.assign(doc.jobs[job.id], { state: job.state, endedAt: at, cancel: job.cancel }); });
+  const stopped = {
+    state: 'cancelled',
+    endedAt: at,
+    cancel: { requestedAt: job.cancel?.requestedAt ?? at, stoppedAt: at, outcome: 'stopped' },
+  };
+  Object.assign(job, stopped);
+  await store.change(doc => { Object.assign(doc.jobs[job.id], stopped); });
   return job;
 }
 

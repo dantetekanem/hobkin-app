@@ -59,8 +59,10 @@ function slotWords(machine, jobs, job) {
   const slots = limitOf(machine);
   const line = lineFor(machine, job);
   if (line) return `(${Math.min(held, slots)}/${slots}) and its line is full (${Math.max(0, held - slots)}/${line})`;
-  const unused = !job.profile && lineSet(machine) && machine.contact?.facts && !holdsLine(machine);
-  return `(${held}/${slots})${unused ? `; its worker cannot hold waiting jobs yet, so update hobkin on ${machine.name} to use its line of ${lineSet(machine)}` : ''}`;
+  const busySlots = `(${held}/${slots})`;
+  const lineUnused = !job.profile && lineSet(machine) && machine.contact?.facts && !holdsLine(machine);
+  if (!lineUnused) return busySlots;
+  return `${busySlots}; its worker cannot hold waiting jobs yet, so update hobkin on ${machine.name} to use its line of ${lineSet(machine)}`;
 }
 
 function placePinned(job, machines, jobs) {

@@ -279,7 +279,9 @@ async function follow(tick, machine, job) {
   const stopping = job.cancel?.state === 'pending';
   // A withdraw ends only a job still in the line, so one that started meanwhile carries on, as after any revoke.
   const takeBack = !stopping && job.line ? takeBackReason(tick, machine, job) : null;
-  let reply = await workerCall(tick, machine, { op: stopping && job.state !== 'sending' ? 'cancel' : takeBack ? 'withdraw' : 'status', jobId: job.id }, null, job);
+  const cancelling = stopping && job.state !== 'sending';
+  const op = cancelling ? 'cancel' : takeBack ? 'withdraw' : 'status';
+  let reply = await workerCall(tick, machine, { op, jobId: job.id }, null, job);
   if (!reply) return false;
   if (!reply.ok && reply.code === 'unknown-job') {
     if (job.state !== 'sending') return vanished(tick, machine, job);
@@ -335,7 +337,13 @@ function takeBackReason(tick, machine, job) {
 
 /** A job its worker confirmed it ended in the line, before any run: it ends here with the reason, and its caller hears it. */
 function takenBack(tick, job, record, reason) {
-  Object.assign(job, { state: 'cancelled', reason, endedAt: record.endedAt ?? stamp(tick.now), contact: null, result: { outcome: 'cancelled', text: '', error: reason } });
+  Object.assign(job, {
+    state: 'cancelled',
+    reason,
+    endedAt: record.endedAt ?? stamp(tick.now),
+    contact: null,
+    result: { outcome: 'cancelled', text: '', error: reason },
+  });
   delete job.line;
   save(tick, job);
   tick.ended.push(job.id);
@@ -573,7 +581,9 @@ async function send(tick, machine, job) {
       if (fence !== 'send') return fence !== 'offline';
     }
     // A machine with a line may hold this job beyond its slots (086-work-while-asleep), once its worker said it can.
-    const line = !job.profile && current.line > 0 && tick.contact[machine.name]?.facts?.line === true ? { slots: current.slots, limit: current.line } : null;
+    const workerHoldsLine = tick.contact[machine.name]?.facts?.line === true;
+    const mayWaitThere = !job.profile && current.line > 0 && workerHoldsLine;
+    const line = mayWaitThere ? { slots: current.slots, limit: current.line } : null;
     const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}), ...(line ? { line } : {}) }, source, job);
     if (!reply) return false;
     if (!reply.ok) {

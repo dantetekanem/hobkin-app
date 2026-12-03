@@ -26,12 +26,31 @@ function WaitingLine({ worker, busy, save }: { worker: PoolDestination; busy: bo
   const current = worker.line ?? 0
   const [draft, setDraft] = useState(String(current))
   const line = lineOf(draft)
+  const locked = busy || worker.revoked
+  const nothingToSave = line === null || line === current
+
   return (
     <div className="flex flex-wrap items-end gap-2">
       <label className="flex flex-col gap-1">Waiting line (0 to 64 jobs)
-        <Input name={`line-${worker.name}`} inputMode="numeric" className="w-24" data-stop="" disabled={busy || worker.revoked} value={draft} onChange={event => setDraft(event.target.value)} />
+        <Input
+          name={`line-${worker.name}`}
+          inputMode="numeric"
+          className="w-24"
+          data-stop=""
+          disabled={locked}
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+        />
       </label>
-      <Button size="sm" variant="outline" data-stop="" disabled={busy || worker.revoked || line === null || line === current} onClick={() => { if (line !== null) save(line) }}>Save line</Button>
+      <Button
+        size="sm"
+        variant="outline"
+        data-stop=""
+        disabled={locked || nothingToSave}
+        onClick={() => { if (line !== null) save(line) }}
+      >
+        Save line
+      </Button>
       <p className="basis-full text-muted-foreground">Jobs beyond its slots wait on the worker and start there as a slot frees, also while this Mac sleeps. 0 keeps waiting jobs on this Mac.</p>
     </div>
   )
