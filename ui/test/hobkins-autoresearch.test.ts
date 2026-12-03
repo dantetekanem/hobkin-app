@@ -39,7 +39,38 @@ test('Autoresearch is offered last, with every tier on its own Pi model, even a 
 
   const high: EngineChoice = { kind: 'autoresearch', tier: 'high' }
   assert.deepEqual(engineOf(high, models, offers), { kind: 'tier', tier: 'high' }, 'its tier runs on Pi, never on Claude Code')
-  assert.deepEqual(shownChoice(high, offers), high, 'the last Autoresearch is shown again')
+  assert.deepEqual(shownChoice(high, offers), high, 'an explicit selection stays active for this launch')
+})
+
+test('an Autoresearch launch never becomes the default, including after upgrading an old saved choice', async t => {
+  const key = 'hobkin-client-new-hobkin'
+  const research = { kind: 'autoresearch', tier: 'high' } as const
+  const claude = { kind: 'claude', model: 'sonnet', effort: 'high' } as const
+  const saved = new Map([[key, JSON.stringify({ version: 1, state: { last: { cwd: '/old', engine: research } } })]])
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const localStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, value: string) => saved.set(k, value) }
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+  const { useNewHobkin: sheet } = await import('../src/features/hobkins/store.ts')
+  const offers = engineOffers({ tiers, models, claudeInstalled: true })
+  assert.deepEqual(shownChoice(sheet.getState().last.engine, offers), { kind: 'tier', tier: 'mid' })
+  assert.equal(sheet.getState().last.cwd, '/old')
+  assert.equal(JSON.parse(saved.get(key)!).state.last.engine, null)
+
+  sheet.getState().remember({ id: 'first-experiment' }, '/old', research)
+  assert.equal(sheet.getState().last.engine, null)
+  sheet.getState().remember({ id: 'ordinary' }, '/first', claude)
+  sheet.getState().remember({ id: 'experiment' }, '/second', research)
+  sheet.getState().openSheet()
+  assert.deepEqual(sheet.getState().last.engine, claude)
+  assert.deepEqual(sheet.getState().started, { id: 'experiment', onClaude: false })
+  assert.deepEqual(JSON.parse(saved.get(key)!).state.last.engine, claude)
+  await sheet.persist.rehydrate()
+  assert.deepEqual(sheet.getState().last.engine, claude)
+  assert.equal(sheet.getState().last.cwd, '/second')
 })
 
 test('Autoresearch starts normal Home chat without automatically starting an experiment', () => {

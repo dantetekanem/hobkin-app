@@ -195,11 +195,15 @@ test('every selected mode opens normal Home chat and unsupported remote modes re
   try {
     for (const [choice, expected, remote, label] of cases) {
       last.cwd = '~'
-      last.engine = choice
+      last.engine = choice.kind === 'autoresearch' ? { kind: 'tier', tier: choice.tier } : choice
       launches.length = 0
       openedChats.length = 0
       const view = await mountView(() => createElement(NewHobkin))
       try {
+        if (choice.kind === 'autoresearch') {
+          const mode = rows(view.container, 'BUTTON').find(row => row.textContent.startsWith('Autoresearch'))!
+          await view.change(() => mode.click())
+        }
         await view.change(() => checkbox(view.container, 'Use external compute').click())
         if (remote) {
           const picker = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent.includes('studio')))!
