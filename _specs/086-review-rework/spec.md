@@ -12,7 +12,7 @@
 
 ## Outcome
 
-A review reads as one calm story. The outline waits as a card tucked behind the left panel and comes out when the pointer rests on it. The graph glides from step to step at one size, with no swoops and no jumps, and each step's card says only what the reader needs, in the same places every time: the bottom line, why, the catch and how sure. Comments and questions go to an agent of the review's own, which opens on the left of the window while the review stays in view: it reads the change, answers, researches, and on the user's own change it can make the change. One key, S, submits the review and asks what to do, as pi-coder's `s` does. ⌘D jumps into the discussion and back. A verdict closes the agent, and opening the discussion again brings back the same conversation. A change of 10,000 lines is told by what matters: its critical parts in detail, the rest in a few general lines, with fast and mid tier scouts reading parts of it in parallel for the Reviewer.
+A review reads as one calm story. The outline waits as a card tucked behind the left panel and comes out when the pointer rests on it. The graph glides from step to step at one size, with no swoops and no jumps, and each step's card says only what the reader needs, in the same places every time: the bottom line, why, the catch and how sure. Comments and questions go to an agent of the review's own, which opens on the left of the window while the review stays in view: it reads the change, answers, researches, and on the user's own change it can make the change. One key, S, submits the review and asks what to do, as pi-coder's `s` does. ⌘D jumps into the discussion and back. A verdict closes the agent, and opening the discussion again brings back the same conversation. A change of 10,000 lines is told by what matters: its critical parts in detail, the rest in a few general lines, with mid tier scouts reading parts of it in parallel for the Reviewer.
 
 The user, 2026-12-03, with a picture of a review of "Migrate React Flow to version 13" and one of the verdict panel:
 
@@ -33,7 +33,7 @@ What pi-coder does (read 2026-12-03, `~/Poetry/pi-coder/src/engine.ts`, `prompt.
 - The pointer on the edge slides the card out 24 pixels more, at once, so the reader sees it answer. Held there 1.2 seconds, the card comes out whole. A click on the edge brings it out at once.
 - Out by the pointer, it floats over the graph. The camera's room does not change for it, so the graph never moves when it comes or goes.
 - The pointer off the card for 0.4 seconds tucks it back. Choosing a row moves the graph to it and tucks the card.
-- L brings it out with the keyboard in its filter, as before, floating the same way. Escape gives the keyboard back to the review and tucks it, and so does choosing a row with Enter.
+- L brings it out with the keyboard in its filter, as before, floating the same way. While the keyboard is in the filter the pointer leaving does not tuck it. Escape gives the keyboard back to the review and tucks it, and so does choosing a row with Enter.
 - The outline's own close button goes. A review left for another page comes back with it tucked.
 
 ### A calm camera
@@ -57,15 +57,15 @@ Every card has the same parts in the same order, and a part with nothing to say 
 
 Read more keeps the rest (where it sits, why its level, who it reaches, what to watch, what it holds). Where it is run from shows on one line under the title, only for changed code.
 
-- The opening card is the BRIEF of the whole change: what it does in one sentence, the call ("Safe to merge" or "2 parts need you"), the one catch that matters most, and how sure (the tests and CI in one line). It no longer repeats the title of the pull request, the count of files and lines, which the panel's header has, or the scanner's notices.
+- The opening card is the BRIEF of the whole change: what it does in one sentence, the call ("Safe to merge" or "2 parts need you"), the one catch that matters most, and how sure (the tests in one line; CI is in the panel's evidence, which the story's layer does not read). It no longer repeats the title of the pull request, the count of files and lines, which the panel's header has, or the scanner's notices.
 - The scanner's notices ("The call-graph scan stopped early", "The life cycle around the change shows…", "This change has no spec.", "the scan found nothing that calls it") are hobkin's own limits, not facts about the change. They stay in the panel's "N notes on this review", folded. The opening's catch says one of them only when it changes how far the reader can trust the review: "Callers may be missing: the scan stopped early."
-- The closing card says what is left: questions not answered, notes not sent, parts that need you and are not seen, and "Submit (S)".
+- The closing card says what is left: questions not answered, notes not sent, parts that need you and are not seen, and "Submit (S)". Each line with a key is a button that does what its key does.
 
 ### One Submit, and keys that mean one thing
 
 - S opens Submit, over the review: the choices this review has, each on its own line with its key and what it does. A key or a click shows what the choice will do, and the same key, Enter or a second click within ten seconds does it. Escape closes Submit and keeps everything as it was.
 - The choices, in order:
-  - "Discuss with the agent", with how many questions wait, first while any wait. It opens the review's agent with them, as ⌘D does.
+  - "Discuss with the agent", with how many questions wait, first while any wait. It opens the review's agent with them, as ⌘D does. Its key there is D, and it acts on the first press, since it sends nothing outside hobkin.
   - A finished hobkin change: Approve and merge (M), Approve (A), Request changes (R: the comments and questions go back to the change's agent, as Talk to agent did), Remove.
   - The user's own pull request: Approve and merge (M), Approve (A), Request changes (R), Publish comments (P), Remove.
   - Someone else's pull request: Approve (A), Request changes (R), Publish comments (P), Remove the review.
@@ -80,7 +80,8 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 
 - Each review has at most one agent: a durable hobkin started for it the first time the user discusses, titled "Review: <the change's title>". It is the main hobkin's opposite: it hears only this review. The host keeps which hobkin belongs to which review in the home, so a restart keeps it.
 - It opens on the left of the window, in the chat's place, at the chat's width, the way a durable hobkin's page forms a split with its canvas (spec 040): the right side covers the whole chat, the agent's page takes the chat's place, and the review takes the rest. The review stays on screen and keeps the keyboard unless the user moves it. The review's own left panel tucks to its strip while the agent is open, and \ brings it back.
-- It starts with a brief: the change (title, repository, its folder, branch and commit, the pull request and its author), the review's id with the tools to read it (`review.map`, `review.code`, `review.show`, `review.note`), the rules for whose change it is, and the questions that wait, each with where it was asked (step, node or lines). Questions sent later go to it with `hobkin.say`, each with where it was asked.
+- It starts with a brief (`host/src/review/discuss.md`): the change (title, repository, its folder, branch and commit, the pull request and its author), the review's id with the commands to read it, the rules for whose change it is, and the questions that wait, each with where it was asked (step, node or lines). Questions sent later go to it with `hobkin.say`, each with where it was asked.
+- A durable hobkin has no client tool, so it reads its review from its turn's shell: `hobkin review map|code|show|note <json>`. The host answers only the four commands, only for the hobkin its record names as that review's agent, and only about that review (`host/src/review/agent-requests.ts`).
 - Whose change decides what it may do:
   - hobkin's own finished change, and the user's own pull request: it answers, and makes a change when the user asks for one, in a git worktree on the change's branch, with the project's tests run. On a pull request it pushes with a plain `git push` once the tests pass. It never force-pushes, merges or touches another branch.
   - Someone else's pull request: it explains, reads and researches, in the repository and on the web. It changes no code, pushes nothing and posts nothing.
@@ -93,8 +94,9 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 ### Large changes: what matters in detail, the rest in general
 
 - A change over 60 files or 4,000 changed lines is large (the graph's own limit, `SIZE_LIMIT`).
-- Scouts: before the Reviewer, the change review splits a large change into areas (by zone and folder, at most six), and one scout per area reads it in parallel, on the mid tier, with read-only tools held inside the review's checkout and a budget of 12 file reads. A scout answers in a fixed shape: what the area does, the parts that can break with the evidence (file and line), the parts that are safe and why, and what it could not settle. The Reviewer reads the scouts' answers with the code of the parts they flagged, in place of everything at once.
-- A scout that fails or runs out of time is said in the review, as a part not read, never as safe.
+- Scouts: before the Reviewer, the change review splits a large change into areas (by zone and folder, at most six), and one scout per area reads it in parallel, on the mid tier, with read-only tools held inside the review's checkout (read, ls and git's grep) and a budget of 12 file reads and 12 searches. A scout answers in a fixed shape: what the area does, the parts that can break with the evidence (file and line), the parts that are safe and why, and what it could not settle. The Reviewer reads the scouts' answers with the code of the parts they flagged, in place of everything at once.
+- A scout that fails or runs out of time is said in the review, as a part not read, never as safe: one notice in the panel's notes names the areas not read. With no mid model, or behind a launcher, no scout runs and the run's log says so.
+- The large change's instructions to the Reviewer are their own file (`prompts/review-large.md`), so a host still on older code keeps reading `review.md` as it was.
 - The story of a large change walks the parts that need the reader and the parts worth a look, in detail, at most 12 steps. Every other area is one general step at the end: "The other 186 files: generated clients, lockfiles and renames. Safe: nothing that runs changed." The graph folds those areas into their zones' cards, as Focus does.
 - On demand: asking the review's agent about a folded area, or opening it, is how the reader goes deeper. The agent's brief tells it to read a large change in that order: the summary, then the critical parts, then an area only when asked.
 
@@ -124,32 +126,35 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 
 ## Proof
 
-- A1. `ui/test/review-outline-peek.test.ts`; check: in the app's window, rest the pointer on the edge and leave it.
-- A2. `ui/test/review-outline-peek.test.ts` › L and Escape.
-- A3. `ui/test/review-camera.test.ts` › the story keeps one zoom, and › a move glides straight.
-- A4. `ui/test/review-camera.test.ts` › the far look is decided by where a move lands.
+- A1. `ui/test/review-outline-peek.test.ts` › "a review opens with the outline tucked behind the panel, 15 pixels of its edge in view…", "the pointer on the edge slides the card out 24 pixels more at once…", "the pointer off the card 0.4 seconds tucks it…" and "a click on the edge brings it out at once…". check: in the app's window, rest the pointer on the edge and leave it.
+- A2. `ui/test/review-outline-peek.test.ts` › "L brings it out with the keyboard in its filter…".
+- A3. `ui/test/review-camera.test.ts` › "the story keeps one zoom…" and "a move glides straight, on one spring, from where the camera is to where it lands".
+- A4. `ui/test/review-camera.test.ts` › "the far look is decided by where a move lands, before it starts, and never changes while the graph moves".
 - A5. `ui/test/review-step-brief.test.ts`.
-- A6. `ui/test/review-submit.test.ts`.
-- A7. `ui/test/review-submit.test.ts` › the keys.
-- A8. `ui/test/review-agent-pane.test.ts`; check: in the app's window.
-- A9. `host/test/review-discuss.test.ts`.
-- A10. `host/test/review-discuss.test.ts` › the brief by whose change it is.
-- A11. `host/test/review-discuss.test.ts` › a verdict ends the agent; `ui/test/review-agent-pane.test.ts` › a verdict closes the pane.
-- A12. `ui/test/review-ask.test.ts` › H goes to the review's agent.
-- A13. `packages/change-review` scout tests.
-- A14. `host/test/review-large-story.test.ts`.
+- A6. `ui/test/review-submit.test.ts` › "while questions wait, discussing them with the agent comes first" and "in Submit a key shows what its choice will do…".
+- A7. `ui/test/review-submit.test.ts` › "the keys: S opens Submit, A and M open it on their choice, X does nothing…".
+- A8. `ui/test/review-agent-pane.test.ts` › "⌘D, and an Escape nothing in the agent used, give the keyboard back to the review…"; `ui/test/review-ask.test.ts` › "⌘D hands the questions that wait to the review's agent in one message…". check: in the app's window.
+- A9. `host/test/review-discuss.test.ts` › "the first discussion starts one agent for the review…", "a later discussion tells the same agent the words…", "a restart keeps which hobkin is the review's agent" and "two asks at once start one agent…".
+- A10. `host/test/review-discuss.test.ts` › "the brief by whose change it is…"; `host/test/review-agent-requests.test.ts`; `packages/hobkin/test/cli-review-command.test.mjs`.
+- A11. `host/test/review-discuss.test.ts` › "ending the agent keeps the record, and discussing again reopens the same hobkin…"; `ui/test/review-agent-pane.test.ts` › "…hiding it keeps that hobkin".
+- A12. `ui/test/review-ask.test.ts` › "a message from the review opens the review's agent beside it and leaves hobkin's chat where it is…".
+- A13. `packages/change-review/test/scouts.test.ts`; `host/test/review-agent.test.ts`; `host/test/review-large-story.test.ts` › "the areas of a large change no scout could read reach the window as one notice…".
+- A14. `host/test/review-large-story.test.ts` › "a large change walks at most 12 parts in detail…".
+
+Not run: a real model behind the scouts or the review's agent, and the window itself. The host parts (the agent, `hobkin review`, scouts) load only once the host restarts.
 
 ## Steps
 
-- [ ] S1 (A1, A2). The outline tucked behind the panel, out by the pointer, floating.
-- [ ] S2 (A3, A4). The story's zoom, straight glides, the far look decided per move.
-- [ ] S3 (A5). The step card and the opening and closing cards, the BRIEF way.
-- [ ] S4 (A6, A7). Submit, the panel's foot and the code view's line, and the keys.
-- [ ] S5 (A9, A10, A11). The host's review agent: `review.discuss`, its brief, its record, ending on a verdict.
-- [ ] S6 (A8, A11, A12). The agent beside the review: the split, ⌘D, H, closing on a verdict.
-- [ ] S7 (A13, A14). Scouts for a large change, and its story.
-- [ ] S8 (all). In the app's window, with a real review.
+- [x] S1 (A1, A2). The outline tucked behind the panel, out by the pointer, floating. 2cf448e6.
+- [x] S2 (A3, A4). The story's zoom, straight glides, the far look decided per move. 3fd5e961, 7d6709ae; the far look in ReviewScreen.tsx went with 16965967.
+- [x] S3 (A5). The step card and the opening and closing cards, the BRIEF way. d6e699d6, e972cf65.
+- [x] S4 (A6, A7). Submit, the panel's foot and the code view's line, and the keys. ffb157ee; its keys in ReviewScreen.tsx went with 16965967.
+- [x] S5 (A9, A10, A11). The host's review agent: `review.discuss`, its brief, its record, ending on a verdict. 9c80c789; `hobkin review` for its turn c0bac6d0; the scouts' answers in its brief c70cf002.
+- [x] S6 (A8, A11, A12). The agent beside the review: the split, ⌘D, H, closing on a verdict. 16965967.
+- [x] S7 (A13, A14). Scouts for a large change, and its story. 06b4fa6e; the areas not read in the review's notes d1029999.
+- [ ] S8 (all). In the app's window, with a real review, after the host restarts.
 
 ## Open questions
 
 - None that block. Defaults taken: ⌘D (⌘C stays Copy); the agent on the high tier; scouts on mid; \ for the panel.
+- The `rest` step of a large change frames its few largest files; folding its files into their zones' cards, as Focus does, is left for later.
