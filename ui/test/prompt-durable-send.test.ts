@@ -25,9 +25,9 @@ test('the sheet gets the words as they are written and how many images stay behi
 
 test('Start sends the prompt as the first message, and with no prompt it sends none as before', () => {
   const engine = { kind: 'tier', tier: 'mid' } as const
-  assert.deepEqual(startArgs({ engine, text: '  Plan the release\n' }), { cwd: '~', engine, text: 'Plan the release' })
-  assert.deepEqual(startArgs({ engine }), { cwd: '~', engine })
-  assert.deepEqual(startArgs({ engine, text: '  ' }), { cwd: '~', engine })
+  assert.deepEqual(startArgs({ cwd: '/project', engine, text: '  Plan the release\n' }), { cwd: '/project', engine, text: 'Plan the release' })
+  assert.deepEqual(startArgs({ cwd: '~', engine }), { cwd: '~', engine })
+  assert.deepEqual(startArgs({ cwd: '~', engine, text: '  ' }), { cwd: '~', engine })
 })
 
 test('the words leave the editor only once the hobkin started, and its images stay in the draft', () => {
@@ -62,11 +62,13 @@ test('a sheet closed or refused leaves the draft alone, and Command+N later open
 
   // Started: the prompt went with it, once.
   sheet().openSheet(prompt)
-  sheet().remember({ id: 'h1' }, mid)
+  sheet().remember({ id: 'h1' }, '/project', mid)
+  assert.equal(sheet().last.cwd, '/project', 'the folder is remembered for the next opening')
   assert.equal(handedOff, 1)
 
   // Started from Command+N, there is nothing to hand off.
   sheet().openSheet()
-  sheet().remember({ id: 'h2' }, mid)
+  sheet().remember({ id: 'h2' }, '~', mid)
+  assert.equal(sheet().last.cwd, '~')
   assert.equal(handedOff, 1)
 })

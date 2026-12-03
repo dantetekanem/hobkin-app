@@ -68,8 +68,8 @@ export function useComputeChoices(scope: ComputeScope) {
   return [choices, (next: ComputeChoices) => setDraft({ key, choices: next })] as const
 }
 
-export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, externalOnly = false, onChoose }: {
-  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; externalOnly?: boolean; onChoose: (target: PoolTarget | null) => void
+export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, externalOnly = false, localLabel, onChoose }: {
+  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; externalOnly?: boolean; localLabel?: string; onChoose: (target: PoolTarget | null) => void
 }) {
   const machines = reading.snapshot?.machines ?? []
   const missing = target && !machines.some(machine => same(machine, target))
@@ -81,7 +81,7 @@ export function ComputePicker({ label, reading, target, capability, allowed, pro
         const option = machines.find(machine => valueOf(poolTargetOf(machine)) === event.target.value)
         if (option && available(option, capability, allowed, projectGrant)) onChoose(poolTargetOf(option))
       }}>
-        {externalOnly ? <option disabled value="local">Choose a worker</option> : <option value="local">{capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)'}</option>}
+        {externalOnly ? <option disabled value="local">Choose a worker</option> : <option value="local">{localLabel ?? (capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)')}</option>}
         <optgroup label="External compute">
           {missing ? <option disabled value={valueOf(target)}>{target.name} · Unavailable (choose again)</option> : null}
           {machines.map(machine => {

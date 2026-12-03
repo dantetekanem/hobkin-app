@@ -72,7 +72,6 @@ import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/c
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
-import { ProjectHandoff } from './ProjectHandoff.tsx'
 import { renderTaskFilesReply, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
@@ -747,7 +746,7 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
   const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, finished) : null, [turn, finished])
   const canSend = (state: ReturnType<typeof hostStore.getState>) => state.link === 'open' && state.snapshot.hobkins?.some(h => h.id === id && h.state === 'waiting' && h.turns === turn.n) === true
   const current = useHost(canSend)
-  const allowChildren = useHost(state => state.snapshot.hobkins?.some(h => h.id === id && !h.machine && !h.mode && h.engine.kind !== 'claude') === true)
+  // Older replies can contain a routing marker. Hide the marker in history; never act on it.
   const suggestion = useMemo(() => turn.status === 'completed' && turn.from?.kind === 'user' && turn.reply ? projectSuggestion(turn.reply) : null, [turn])
   const reply = suggestion && turn.reply ? turn.reply.slice(0, turn.reply.lastIndexOf('```hobkin-project')).trimEnd() : summary?.text ?? turn.reply
   const request = async (action: 'pr' | 'push') => {
@@ -765,7 +764,6 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
             <MessageText text={reply} role="assistant" />
           </div>
         ) : null}
-        {suggestion && current && <ProjectHandoff id={id} fromRun={turn.run} allowChildren={allowChildren} />}
         {summary?.files.length ? <TaskFiles summary={summary} current={current} request={request} /> : null}
         {why ? <p className={cn('text-[13px] leading-snug', wentWrong ? 'text-bad-fg' : 'text-muted-foreground', turn.reply && 'mt-1.5')}>{why}</p> : null}
       </Stamped>

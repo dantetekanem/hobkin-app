@@ -10,6 +10,7 @@ import { useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { Input } from '@/components/ui/input.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
 import { readClaudeCode, useClaudeCode } from '@/features/settings/claude-code-store.ts'
@@ -21,15 +22,18 @@ import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { chatComputeArgs, ComputePicker, destinationName, soleAvailableWorker, useComputeChoices } from './delegation-machines.tsx'
+import { chatComputeArgs, ComputePicker, destinationName, hasTestRunner, soleAvailableWorker, useComputeChoices, validWorkerFolder } from './delegation-machines.tsx'
 import { rememberCompute } from './last-compute.ts'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
   CLAUDE_EFFORT_CHOICES,
   CLAUDE_MODEL_CHOICES,
+  HOME_FOLDER,
+  chosenFolder,
   claudeStart,
   engineOf,
   engineOffers,
+  folderOffers,
   shownChoice,
   startArgs,
   type AutoresearchOffer,
@@ -45,7 +49,7 @@ const WORKER_HUE = 200
 /**
  * The New hobkin sheet, opened by Command+N from any screen (`034-durable-hobkins`). The first time it explains how a
  * durable hobkin differs from the main one, and one button goes on to the form. Afterwards it opens on the form with the
- * last model selected and the keyboard on Start, so Command+N and Enter start one. Start
+ * last folder and model selected and the keyboard on Start, so Command+N and Enter start one. Start
  * runs `hobkin.start` and opens the new hobkin's page with the keyboard in its talk box, where its first message goes. From
  * the full prompt editor (Shift+Control+Enter) the sheet carries the prompt, and Start sends it as that first message. It
  * takes Tab and Shift+Tab on Start to cycle tiers without launching one.
@@ -158,7 +162,7 @@ function Intro({ first, onOn }: { first: RefObject<HTMLButtonElement | null>; on
           Your companion. It remembers, plans and hands work to agents.
         </Point>
         <Point face={<AgentHood hue={WORKER_HUE} size={34} mood="working" />} title="A durable hobkin">
-          A worker you talk to directly. It keeps its conversation until you end it, and it is still there after a
+          A worker you talk to directly, in one folder. It keeps its conversation until you end it, and it is still there after a
           restart.
         </Point>
         <Point face={<AgentHood hue={WORKER_HUE} size={34} mood="idle" working={false} />} title="When it waits">
@@ -202,6 +206,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const checks = useTiers((state) => state.checks)
   const models = useModelChoices()
   const claude = useClaudeCode((state) => state.state)
+  const projects = useHost((state) => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
   const connected = useHost((state) => hasHost(state) && state.link === 'open')
   const source = useHost((state) => `${state.home}:${state.epoch}`)
   const [loaded, setLoaded] = useState<string | null>(null)
@@ -236,35 +241,47 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       }),
     [config, follows, checks, models, claude],
   )
+  const folders = useMemo(() => folderOffers(projects), [projects])
+  const [wantedFolder, setCwd] = useState(last.cwd)
+  const cwd = chosenFolder(folders, wantedFolder)
   const [wanted, setChosen] = useState<EngineChoice | null>(last.engine)
   const [busy, setBusy] = useState(false)
   const choice = shownChoice(wanted, offers, claudeStart(last.claude, claude?.settings))
   const engine = engineOf(choice, models, offers)
   const autoresearch = choice.kind === 'autoresearch'
-  const args = startArgs({ choice, engine, text: prompt?.text })
   const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
   const chooseAgain = wanted !== null && wanted.kind !== choice.kind
   const home = useHost((state) => state.home)
   const open = useNewHobkin((state) => state.open)
-  const scope = { home, project: null, form: 'chat' as const }
+  const scope = { home, project: cwd === HOME_FOLDER ? null : cwd, form: 'chat' as const }
   const [external, setExternal] = useState(false)
+  const [helpersOnly, setHelpersOnly] = useState(false)
   const [draft, setCompute] = useComputeChoices(scope)
-  const workspace = { name: 'workspace', source: 'empty' as const, testing: false }
-  const reading = usePoolVisibility(undefined, open && external)
+  const workspace = draft.workspace ?? { name: 'workspace', source: 'empty' as const, testing: false }
+  const compute = external ? draft : { machine: null, subagents: null }
+  const projectSource = workspace.source === 'project' ? draft.projectSource ?? scope.project : null
+  const sourceFolder = folders.find(folder => folder.cwd !== HOME_FOLDER && folder.cwd === projectSource)?.cwd
+  const inventoryProject = compute.machine ? sourceFolder : scope.project ?? undefined
+  const reading = usePoolVisibility(inventoryProject, open && external)
   const allowed = !!engine && engine.kind !== 'claude' && !autoresearch
-  const machine = external ? draft.machine ?? soleAvailableWorker(reading, allowed) : null
   useEffect(() => {
-    // Once a sole worker is selected, retain that exact pairing even if its status changes.
-    if (external && machine && !draft.machine) setCompute({ machine, subagents: null })
-  }, [external, machine, draft.machine, setCompute])
-  const compute = { machine, subagents: null }
-  const computeArgs = external && reading.status !== 'live' ? null : chatComputeArgs(reading, compute, allowed, machine ? workspace : undefined)
-  const destination = destinationName(machine)
-  const needsWorker = external && !machine
+    if (!external || helpersOnly || draft.machine || draft.subagents) return
+    const machine = soleAvailableWorker(reading, allowed)
+    if (machine) setCompute({ ...draft, machine })
+  }, [external, helpersOnly, draft, reading, allowed, setCompute])
+  const testRunnerReady = hasTestRunner(reading, compute.machine)
+  const workerCwd = workspace.source === 'empty' ? HOME_FOLDER : sourceFolder
+  const launchCwd = compute.machine ? workerCwd : cwd
+  const args = launchCwd ? startArgs({ cwd: launchCwd, choice, engine, text: prompt?.text }) : null
+  const computeArgs = chatComputeArgs(reading, compute, allowed && (!!compute.machine || !!scope.project), compute.machine ? workspace : undefined)
+  const destination = destinationName(compute.machine)
+  const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
+  const needsWorker = external && !compute.machine && !compute.subagents
   const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
+  const folder = useRef<HTMLButtonElement | null>(null)
   // Start is disabled until the model settings and selected destination are ready, so the sheet opened with the keyboard on itself
   // (`sheet-keyboard.ts`): once Start can be pressed it takes it, unless the user moved it to a field.
   useEffect(() => {
@@ -277,8 +294,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     setProblem(null)
     try {
       const started = await runCommand('hobkin.start', { ...args, ...computeArgs })
-      if (external) rememberCompute(scope, { ...compute, workspace })
-      remember(started, choice)
+      if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
+      remember(started, cwd, choice)
       onStarted(started.id)
     } catch (error) {
       // The host's own sentence, in place: a folder that is not there, an engine that cannot run, the most it keeps.
@@ -292,9 +309,11 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     loaded !== source ? 'Reading model settings…' :
     claudeMissing ? 'Claude Code is not installed.' :
     chooseAgain ? 'The last engine is unavailable. Choose another model or mode.' :
-    external && !allowed ? 'This mode is not supported on external compute. Uncheck Use external compute to stay on This Mac.' :
+    external && !allowed ? 'This mode runs on This Mac only. Uncheck Use external compute to start it here.' :
     needsWorker ? 'Choose a worker or uncheck Use external compute to stay on This Mac.' :
-    computeArgs === null ? 'Choose an available worker that supports this launch.' : null
+    compute.machine && !validWorkerFolder(workspace.name) ? 'Use a folder name of up to 48 letters, numbers, dashes or underscores, starting with a letter or number.' :
+    compute.machine && workspace.testing && !testRunnerReady ? 'Testing is unavailable. Turn it off to work with files only, or choose another worker.' :
+    (!launchCwd || computeArgs === null) ? 'Choose an available worker that supports this setup. To send committed files, allow the project in Settings → External compute.' : null
   )
 
   return (
@@ -310,6 +329,11 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           if (next) {
             event.preventDefault()
             setChosen(next)
+            return
+          }
+          if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault()
+            folder.current?.focus()
             return
           }
         }
@@ -337,15 +361,79 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 
       <div className="scroll-quiet flex min-h-0 flex-col gap-5 overflow-y-auto px-7 py-5">
         {prompt ? <FirstMessage text={prompt.text} images={prompt.images} /> : null}
-        <label className="flex h-9 cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} onChange={event => setExternal(event.target.checked)} />
-          Use external compute
-        </label>
-        {external && (
-          <ComputePicker label="Conversation runs on" reading={reading} target={machine} capability="workspace-chat-v1"
-            allowed={allowed} projectGrant={false} externalOnly
-            onChoose={machine => setCompute({ machine, subagents: null })} />
-        )}
+        <div className="grid grid-cols-2 items-start gap-3">
+          <Field label="Folder">
+            <Select disabled={!!compute.machine} items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
+              <SelectTrigger disabled={!!compute.machine} ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {folders.map((option) => (
+                  <SelectItem key={option.cwd} value={option.cwd} label={option.label}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{option.label}</span>
+                      <span className="truncate text-[11px] text-muted-foreground">{option.detail}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <label className="flex h-9 cursor-pointer items-center gap-2 self-end text-sm">
+            <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} onChange={event => {
+              setExternal(event.target.checked)
+              if (!event.target.checked) {
+                setHelpersOnly(false)
+                setCompute({ ...draft, workspace: { ...workspace, testing: false } })
+              }
+            }} />
+            Use external compute
+          </label>
+          {external && <>
+            <ComputePicker
+              label="Conversation runs on" reading={reading} target={compute.machine} capability="workspace-chat-v1" allowed={allowed}
+              projectGrant={workspace.source === 'project'} externalOnly={!scope.project || !allowed} localLabel="This Mac · external subagents only"
+              onChoose={machine => {
+                setHelpersOnly(!machine)
+                setCompute({ ...draft, machine, subagents: machine ? null : compute.subagents,
+                  workspace: { ...workspace, source: machine ? workspace.source : 'empty', testing: false },
+                  projectSource: machine ? draft.projectSource : undefined,
+                })
+              }}
+            />
+            {compute.machine ? <>
+              <Field label="Worker folder name">
+                <Input aria-label="Worker folder name" aria-invalid={!validWorkerFolder(workspace.name)} maxLength={48}
+                  className="h-9" value={workspace.name} onChange={event => setCompute({ ...draft, workspace: { ...workspace, name: event.target.value, testing: false } })} />
+              </Field>
+              <label className="flex min-w-0 flex-col gap-1.5">
+                <span className="eyebrow">Workspace source</span>
+                <select className="h-9 rounded-lg border border-border bg-background px-2 text-sm" value={projectSource ?? ''} onChange={event => {
+                  const projectSource = event.target.value || undefined
+                  setCompute({ ...draft, workspace: { ...workspace, source: projectSource ? 'project' : 'empty', testing: false }, projectSource })
+                }}>
+                  <option value="">New empty workspace</option>
+                  {projectSource && !sourceFolder && <option disabled value={projectSource}>{projectSource} (unavailable)</option>}
+                  {folders.filter(option => option.cwd !== HOME_FOLDER).map(option => <option key={option.cwd} value={option.cwd}>{option.label} (committed files)</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="flex items-center gap-2">
+                  <input type="checkbox" checked={workspace.testing} disabled={!workspace.testing && !testRunnerReady}
+                    onChange={event => setCompute({ ...draft, workspace: { ...workspace, testing: event.target.checked } })} />
+                  Allow builds and tests
+                </span>
+                <span className="text-[12px] text-muted-foreground">
+                  {testRunnerReady ? 'Commands run in a disposable offline copy. Their output returns here.' : 'This worker has not reported a verified test environment.'}
+                </span>
+              </label>
+            </> : scope.project && <>
+              <ComputePicker label="Subagent authorization" reading={reading} target={compute.subagents} capability="owned-subagent-v1" allowed={allowed}
+                onChoose={subagents => setCompute({ ...draft, machine: null, subagents })} />
+              {compute.subagents && <p className="col-span-2 text-[12px] text-muted-foreground">For this first turn, subagents may receive a task and the committed project files on that worker.</p>}
+            </>}
+          </>}
+        </div>
 
         <Field label="Model or mode">
           <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
@@ -382,7 +470,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           disabled={!canStart}
           onClick={() => void start()}
         >
-          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}`}
+          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
         </Button>
       </footer>
     </form>

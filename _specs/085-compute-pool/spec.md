@@ -21,15 +21,15 @@ Use a paired Linux VM as a development machine from Hobkin. On **one VM**, the u
 | In Hobkin | What the choice means |
 | --- | --- |
 | **Settings → External compute** | Pair one or more machines. For each, set allowed projects and the maximum number of concurrent agents; see the effective limit, current use and which workloads it can actually run. “Paired”, “idle” and “ready to run this project” are different facts. |
-| **⌘N** | Choose the agent and press Start. All tiers and modes open their normal chat before you type. There is no folder, source or goal picker and no preliminary routing agent. |
-| **Use external compute** | Off means This Mac. When checked, Start names the paired worker and opens a private, empty chat workspace there. Preserve the selected engine. If the worker cannot run that engine or mode, explain why and do not substitute another machine or agent. |
-| **Continue in a project** | Talk to the selected agent. If it needs a project, it can suggest one in its reply. Confirm the task and project in this chat, or stay where you are. For a worker, the approval names the machine and the committed revision to copy; Home, uncommitted files and the previous workspace do not travel. |
-| **Agents** | The chat keeps its history and agent when its workspace changes. Show a small external badge with the worker name on hover or focus. Tests, subagents and Ludicrous packets require separate, scoped approval. |
+| **⌘N** | Choose Home or a registered project in **Folder**, select the agent and press Start. The selected agent opens directly there, without a preliminary routing agent. |
+| **Use external compute** | Off means This Mac. On requires a supporting worker. A worker may use an empty workspace or a separately authorized committed project. Home and uncommitted files never travel. Never substitute another machine or engine. |
+| **Project selection** | Start uses the displayed folder. A reply is not a routing command; reading or reopening a reply cannot move the chat. |
+| **Agents** | The chat keeps its selected workspace and engine. Show a small external badge with the worker name on hover or focus. Tests, subagents and Ludicrous packets require separate, scoped approval. |
 | **Project → Run on machine** | Use the project's own commands without a Pi session or model login. Starting a persistent service requires its own approval. Show the workspace, command and machine. For a service, show which content it serves, its readiness, logs, private preview and Stop. |
 
 ## Decisions
 
-- **The selected agent owns the first reply.** Local chats begin in Home; a worker chat begins in its own empty workspace. If the task needs a project but its name is unclear, ask in the conversation. An agent’s suggestion does not authorize a move. Before proceeding, recheck the latest completed user turn, registered checkout, displayed commit, current worker pairing and project grant. Start a fresh model session with just the approved task in the new workspace, under the same visible chat and engine. A stale or repeated approval cannot start a second turn.
+- **The user chooses the folder; the selected agent owns the first reply.** On the Mac, start the chat in the displayed folder. On a worker, start in its empty workspace unless the user selects committed project files for that worker. Always check the worker pairing and project grant before transferring files. The agent’s reply does not start a second turn or select a different folder.
 - A machine is a destination; an **agent slot** is permission for one active agent job. Two slots on one VM allow two jobs to overlap there. An idle conversation keeps its history, not a slot. The effective limit must not exceed either the worker's configured maximum or the coordinator's limit. Increasing a number on the Mac alone does not create capacity. Show, for example, “0 of 2 agents running” rather than implying two machines are needed.
 - A running project is a separate workload. It uses CPU, RAM, disk and possibly private ports, but is **not** an agent and does not hold an agent slot just to stay up. Admit both kinds of work against the machine's resource budget. Queue or refuse work that does not fit and say why; do not silently run it elsewhere, starve the project, or evict another guest. Pick the operational limit from measurements, not the vCPU count. Reducing a limit drains existing work rather than killing it.
 - Each agent, build or service names its workspace and access mode. Readers can share a fixed snapshot. An editor or build that writes needs its own copy or exclusive access to the files it changes; otherwise refuse the write before it starts and show the conflict. Pin each service to the content it started with (revision plus a digest for additional inputs or built artifacts). Keep its writable state private to that run. Editing or building the same project must not replace what the preview serves; the user starts a new run to serve new content.
@@ -60,7 +60,7 @@ Pooling CPUs into one virtual machine, hosting a model, increasing provider quot
 - A14. A project runs on the VM without an active agent. The user can identify the content behind its private preview, inspect logs, revoke preview access and stop that instance. Startup failure, crash, unknown status and confirmed cleanup are distinguishable.
 - A15. A project and two agents coexist on one VM within limits recorded before the trial. During their overlap the preview must serve the expected content within its response-time budget. Stopping the project preserves the workspace and leaves other work running.
 - A16. As a separate fleet-scale check, ten eligible machines can take ten independent jobs and an eleventh can wait. This does not gate the single-VM milestone.
-- A17. Every ⌘N engine opens its normal chat without choosing a folder first. The selected agent can answer there or offer to continue in a project. Only the user's confirmation may change the workspace or send its committed files; the chat, machine and engine stay the same.
+- A17. The Folder control in ⌘N determines the working directory before the first prompt, for Pi and Claude Code alike. Model output cannot change it. Copying a project to a worker or starting an experiment requires the corresponding explicit choice.
 
 ## Proof
 
@@ -87,7 +87,7 @@ Use the normal window and an actual paired Linux worker for live claims. A confi
   4. While both agents are executing, submit a third. Record its queue reason and zero worker starts. Show successful preview probes **during** the required overlap. Finish one agent; observe exactly one start for the queued job, after the release, on the same worker.
   5. Stop the service **while another agent is executing**. Confirm the preview closes and rejects a new request, the service’s processes and reservation are gone, and workspace files remain intact. Record further progress from that same agent after Stop. A breached limit, a failed probe while the preview should be ready, or an out-of-memory kill fails the trial even if all jobs finish. Report the measured constraint; do not raise the limit to obtain a pass.
 - A16. check: use ten distinct, explicitly available machines and observe overlapping execution. This check grants no authority to create or rent machines.
-- A17. check: in ⌘N, start each supported engine without selecting a folder. With external compute off, verify it opens locally with that engine and sends no worker job. With it on, start on the named worker and send a question in the normal chat. Verify no project or Home files were sent. Ask about a registered project; inspect and decline the offer without sending anything. Approve a fresh offer, then send a follow-up: compare the chat ID, engine, worker, checkout revision and run counts. A repeated click, changed commit or revoked grant must not dispatch another turn. An unsupported combination must say why, without starting elsewhere.
+- A17. check: choose a project in ⌘N for Pi and for Claude Code. Verify the first turn runs there, the next stays there, and opening an earlier reply dispatches nothing. With Home selected, verify a local chat remains in Home. On a capable worker verify an empty launch sends no files and committed source goes only when explicitly selected for that worker. Refuse an unavailable engine, worker or project instead of switching.
 
 ## Steps
 
@@ -106,7 +106,7 @@ Existing work is the starting point. `notes.md` holds revisions, job IDs, test e
 - [ ] S11 (A14). Deliver a project run independent of Pi: project commands, managed lifetime, private preview, logs, readiness and confirmed Stop. No live proof yet.
 - [ ] S12 (A15). Run the combined milestone on the dedicated VM and measure it before proposing a higher day-to-day limit.
 - [ ] S13 (A16). Retain the fleet proof as conditional work; do not block S2 or S11 on nine more machines.
-- [ ] S14 (A17). Verify folderless launch and the in-chat project handoff in the native window on an eligible worker. Local fixture evidence is recorded in `notes.md`; the real-worker proof is still outstanding.
+- [ ] S14 (A17). Verify explicit Folder launches in the native window on an eligible worker. Local fixture evidence is recorded in `notes.md`; the real-worker proof is still outstanding.
 
 ## Rollout boundary
 

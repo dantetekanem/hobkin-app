@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createElement, useReducer, type ButtonHTMLAttributes } from 'react'
+import { createElement, useReducer, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WorkProject } from '#shared/protocol/work.ts'
 import { SAMPLE_LUDICROUS } from '../src/features/work/ludicrous-sample.ts'
@@ -14,6 +14,7 @@ const state = { home, epoch: 1, link: 'open', snapshot: { work: { projects: [{ n
 const launches: unknown[][] = []
 const openedChats: string[] = []
 const inventory: (string | undefined)[] = []
+let chooseFolder: ((value: string) => void) | undefined
 const last: { cwd: string; engine: import('../src/features/hobkins/rules.ts').EngineChoice } = { cwd, engine: { kind: 'tier', tier: 'mid' } }
 const claudeCode = { status: { installed: true }, settings: { tiers: { max: { model: 'opus', effort: 'max' } } } }
 const models = [{ id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['medium'] }]
@@ -28,7 +29,13 @@ const button = ({ children, onClick, disabled }: ButtonHTMLAttributes<HTMLButton
 readViews({
   '@base-ui/react/dialog': { Dialog: Object.fromEntries(['Root', 'Portal', 'Popup', 'Backdrop', 'Title', 'Description', 'Close'].map(key => [key, passing])) },
   'motion/react': { motion: stillMotion, AnimatePresence: passing },
-  'components/ui/select.tsx': { Select: passing, SelectContent: passing, SelectItem: passing, SelectTrigger: (props: ButtonHTMLAttributes<HTMLButtonElement>) => createElement('button', props), SelectValue: passing },
+  'components/ui/select.tsx': {
+    Select: ({ children, items, onValueChange }: { children?: ReactNode; items?: { value: string }[]; onValueChange?: (value: string) => void }) => {
+      if (items?.some(item => item.value === '~')) chooseFolder = onValueChange
+      return createElement('div', {}, children)
+    },
+    SelectContent: passing, SelectItem: passing, SelectTrigger: (props: ButtonHTMLAttributes<HTMLButtonElement>) => createElement('button', props), SelectValue: passing,
+  },
   'components/ui/button.tsx': { Button: button },
   'app/view-store.ts': { useView: selectStore({ openAgentCanvas(id: string) { openedChats.push(id) } }) },
   'app/still.ts': { useStill: () => true, holdStill: (value: unknown) => value },
@@ -65,7 +72,7 @@ function checkbox(node: Node, name: string): Node {
   return input
 }
 
-test('normal launch starts in Home and a sole eligible destination is selected only after opting in', async () => {
+test('the native folder choice is available before opting into external compute', async () => {
   launches.length = 0
   inventory.length = 0
   openedChats.length = 0
@@ -76,33 +83,102 @@ test('normal launch starts in Home and a sole eligible destination is selected o
   const view = await mountView(() => createElement(NewHobkin))
   try {
     expect(inventory).toEqual([])
-    expect(rows(view.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')).toBeUndefined()
+    expect(rows(view.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')).toBeDefined()
+    expect(chooseFolder).toBeDefined()
+    await view.change(() => chooseFolder!(cwd))
     await view.change(() => checkbox(view.container, 'Use external compute').click())
-    expect(rows(view.container, 'SELECT')).toHaveLength(1)
-    expect(rows(view.container, 'SELECT')[0]!.options.some(row => row.textContent.includes('This Mac'))).toBe(false)
+    expect(rows(view.container, 'SELECT')).toHaveLength(2)
+    const workerPicker = rows(view.container, 'SELECT')[0]!
+    expect(workerPicker.options.some(row => row.textContent.includes('subagents only'))).toBe(true)
+    // As before the folder picker was restored, one compatible pairing is selected without an extra click.
+    const startOnWorker = rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')
+    expect(startOnWorker).toBeDefined()
+    expect(startOnWorker!.attributes.disabled).toBeUndefined()
     expect(launches).toEqual([])
     expect(openedChats).toEqual([])
-    await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')!.click())
+    await view.change(() => startOnWorker!.click())
     expect(openedChats).toEqual(['hobkin:a1b2c3d4'])
     const workspace = { name: 'workspace', source: 'empty' as const, testing: false }
     expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace }]])
-    expect(lastCompute({ home, project: null, form: 'chat' }, saved)).toEqual({ machine: target, subagents: null, workspace })
+    expect(lastCompute({ home, project: cwd, form: 'chat' }, saved)).toEqual({ machine: target, subagents: null, workspace })
     const next = await mountView(() => createElement(NewHobkin))
     try {
       await next.change(() => checkbox(next.container, 'Use external compute').click())
-      expect(rows(next.container, 'BUTTON').find(row => row.textContent === 'Start on studio')?.attributes.disabled).toBeUndefined()
       machine.revoked = true
       await next.change(() => checkbox(next.container, 'Use external compute').click())
       await next.change(() => checkbox(next.container, 'Use external compute').click())
       expect(rows(next.container, 'BUTTON').find(row => row.textContent === 'Start on studio')?.attributes.disabled).toBeDefined()
       await next.change(() => checkbox(next.container, 'Use external compute').click())
       await next.change(() => rows(next.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac')!.click())
-      expect(launches[1]).toEqual(['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' } }])
+      expect(launches[1]).toEqual(['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' } }])
     } finally { await next.unmount() }
   } finally {
     machine.revoked = false
     await view.unmount()
     Reflect.deleteProperty(globalThis, 'localStorage')
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('a worker gets the selected project only when its committed files are chosen and Start is pressed', async () => {
+  launches.length = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  const view = await mountView(() => createElement(NewHobkin))
+  try {
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    const source = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent === 'New empty workspace'))!
+    await view.change(() => source.choose(cwd))
+    expect(launches).toEqual([])
+    await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')!.click())
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, machine: target,
+      workspace: { name: 'workspace', source: 'project', testing: false } }]])
+  } finally {
+    await view.unmount()
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('choosing external subagents only keeps the parent in the selected local folder', async () => {
+  launches.length = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  const view = await mountView(() => createElement(NewHobkin))
+  try {
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    const conversation = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent.includes('external subagents only')))!
+    await view.change(() => conversation.choose('local'))
+    const helpers = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent === 'Local subagents only'))!
+    await view.change(() => helpers.choose(helpers.options.find(option => option.textContent.includes('studio'))!.attributes.value!))
+    expect(launches).toEqual([])
+    await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac · authorize subagents on studio')!.click())
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, subagentMachine: target }]])
+  } finally {
+    await view.unmount()
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('changing from Home to a project starts Pi and Claude Code directly in the selected folder', async () => {
+  const cases = [
+    [{ kind: 'tier', tier: 'mid' }, 'Start on This Mac'],
+    [{ kind: 'claude', model: 'sonnet', effort: 'high' }, 'Start Claude Code on This Mac'],
+  ] as const
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  try {
+    for (const [engine, label] of cases) {
+      last.cwd = '~'
+      last.engine = engine
+      launches.length = 0
+      const view = await mountView(() => createElement(NewHobkin))
+      try {
+        await view.change(() => chooseFolder!(cwd))
+        expect(launches).toEqual([])
+        await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === label)!.click())
+        expect(launches).toEqual([['hobkin.start', { cwd, engine }]])
+      } finally { await view.unmount() }
+    }
+  } finally {
+    last.cwd = cwd
+    last.engine = { kind: 'tier', tier: 'mid' }
     Reflect.deleteProperty(globalThis, 'document')
   }
 })
@@ -118,13 +194,18 @@ test('every selected mode opens normal Home chat and unsupported remote modes re
   ] as const
   try {
     for (const [choice, expected, remote, label] of cases) {
+      last.cwd = '~'
       last.engine = choice
       launches.length = 0
       openedChats.length = 0
       const view = await mountView(() => createElement(NewHobkin))
       try {
         await view.change(() => checkbox(view.container, 'Use external compute').click())
-        const external = rows(view.container, 'BUTTON').find(row => row.textContent === (remote ? label + ' on studio' : 'Choose a worker'))!
+        if (remote) {
+          const picker = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent.includes('studio')))!
+          await view.change(() => picker.choose(picker.options.find(option => option.textContent.includes('studio'))!.attributes.value!))
+        }
+        const external = rows(view.container, 'BUTTON').find(row => row.textContent.includes(remote ? label + ' on studio' : 'Choose a worker'))!
         expect(external.attributes.disabled !== undefined).toBe(!remote)
         expect(launches).toEqual([])
         await view.change(() => checkbox(view.container, 'Use external compute').click())

@@ -186,6 +186,8 @@ export function folderOffers(projects: readonly unknown[] | undefined): FolderOf
 }
 
 export interface StartForm {
+  /** The selected folder, or Home when a remembered folder is no longer offered. */
+  cwd: string
   /** The selected radio row, distinct from the engine it launches. */
   choice?: EngineChoice
   engine: HobkinEngine | null
@@ -193,18 +195,18 @@ export interface StartForm {
   text?: string
 }
 
-/**
- * What the new-chat sheet sends, or null until there is an engine. It takes no folder or name, and
- * no first message unless the sheet carries a prompt: then that prompt is its first message. Without one the hobkin waits
- * for its first message on its page, and that message names it.
- */
-export function startArgs({ engine, choice, text }: StartForm): CommandArgs<'hobkin.start'> | null {
+export function chosenFolder(offers: readonly FolderOffer[], last: string | null | undefined): string {
+  return offers.find(({ cwd }) => cwd === last)?.cwd ?? HOME_FOLDER
+}
+
+/** Start the selected engine in the displayed folder; without a carried prompt it waits for the first message. */
+export function startArgs({ cwd, engine, choice, text }: StartForm): CommandArgs<'hobkin.start'> | null {
   if (!engine) return null
   const words = text?.trim()
-  if (choice?.kind === 'autoresearch') return { cwd: HOME_FOLDER, engine, mode: 'autoresearch', discussGoal: true, ...(words ? { text: words } : {}) }
+  if (choice?.kind === 'autoresearch') return { cwd, engine, mode: 'autoresearch', discussGoal: true, ...(words ? { text: words } : {}) }
   const selection = choice?.kind === 'tier' && engine.kind === 'claude' ? { selectedTier: choice.tier }
     : choice?.kind === 'pi' ? { selectedTier: null } : {}
-  return { cwd: HOME_FOLDER, engine, ...selection, ...(words ? { text: words } : {}) }
+  return { cwd, engine, ...selection, ...(words ? { text: words } : {}) }
 }
 
 /** What a durable hobkin runs on, in a few words. */

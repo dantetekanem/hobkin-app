@@ -45,10 +45,10 @@ test('Autoresearch is offered last, with every tier on its own Pi model, even a 
 test('Autoresearch starts normal Home chat without automatically starting an experiment', () => {
   const choice: EngineChoice = { kind: 'autoresearch', tier: 'high' }
   const engine = engineOf(choice, models)
-  const args = startArgs({ choice, engine })
+  const args = startArgs({ cwd: '~', choice, engine })
   assert.deepEqual(args, { cwd: '~', engine: { kind: 'tier', tier: 'high' }, mode: 'autoresearch', discussGoal: true })
   assert.deepEqual(checkArguments('hobkin.start', args), { ok: true })
-  assert.deepEqual(startArgs({ choice, engine, text: '  optimize test runtime  ' }),
+  assert.deepEqual(startArgs({ cwd: '~', choice, engine, text: '  optimize test runtime  ' }),
     { ...args, text: 'optimize test runtime' })
 })
 
