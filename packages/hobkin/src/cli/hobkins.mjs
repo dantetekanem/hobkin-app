@@ -1082,6 +1082,17 @@ export class Hobkins {
   }
 
   /**
+   * The durable hobkin whose turn runs with this token, `{ id, title }`, or null: a token no turn holds, or a hobkin that
+   * has ended. The client's host names who asks with it, as `hobkin review` reaches it (086-review-rework).
+   */
+  turnOf(token) {
+    const turn = typeof token === 'string' ? this.tokens.get(token) : undefined;
+    const record = turn && this.records[turn.id];
+    if (!record || record.state === 'ended') return null;
+    return { id: record.id, title: record.title };
+  }
+
+  /**
    * What `hobkin tell` asked from a turn's shell, each answered once. The sender is the turn its token names, never
    * anything the request says about itself.
    */

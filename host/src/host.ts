@@ -113,7 +113,8 @@ import type { GhCall } from './review/gh.ts'
 import { reviewBrief } from './review/guide.ts'
 import { hostReviews, refreshFacts, reviewHandlers, stackFacts, toPrepare } from './review/seat.ts'
 import { refreshHandlers } from './review/refresh-code.ts'
-import { discussHandlers } from './review/discuss.ts'
+import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
+import { takeAgentRequests, type AgentRequestsSeat } from './review/agent-requests.ts'
 import { stackHandlers } from './review/stack.ts'
 import { pullsOf } from './review/rules.ts'
 
@@ -1137,6 +1138,16 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // A durable hobkin named by its first message is given a title a little after that message, and again once it has answered.
   const hobkinTitles = setInterval(titleHobkinsNow, 5000)
   hobkinTitles.unref()
+  // What a review's own agent asks of its review with `hobkin review` from its turn's shell, answered for that review
+  // alone, through the same commands hobkin's client tool runs (086).
+  const agentAsks: AgentRequestsSeat = {
+    home: () => owner.app?.runtime.directory ?? null,
+    turnOf: (token) => owner.app?.hobkins?.turnOf?.(token) ?? null,
+    agentOf: (review) => reviewAgentOf(root, review),
+    run: (command, args) => runCommand(reviewHandlers(reviews, 'hobkin'), command, args, integrationHost?.hooks('hobkin'), log),
+  }
+  const reviewAsks = setInterval(() => void takeAgentRequests(agentAsks), 500)
+  reviewAsks.unref()
 
   // A host loads its code once. When the code on disk is newer, this one restarts itself to load it, so a fix never
   // waits unseen behind a host left running: only while nothing runs, only once the files have settled, and only when
@@ -1187,6 +1198,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         canvases.stop()
         homeWidgets.stop()
         clearInterval(hobkinTitles)
+        clearInterval(reviewAsks)
         titles.close()
         for (const socket of server.sockets()) socket.close(CLOSE.hostClosing, 'The host is closing')
         await customTheme.close()

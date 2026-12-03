@@ -63,6 +63,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     tell?(id: string, args: { text: string }): Promise<{ started: boolean; queued: boolean; run: string | null }>
     /** Every durable hobkin the main hobkin can message, newest first. */
     reach?(): Promise<{ hobkins: HobkinReach[] }>
+    /** The durable hobkin whose running turn holds a token, or null. Absent in a runtime from before `hobkin review`. */
+    turnOf?(token: string): { id: string; title: string } | null
   }
 
   export interface HobkinSnapshot {

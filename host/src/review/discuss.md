@@ -16,14 +16,20 @@ The head above is where hobkin saw the change when you started. Read the change 
 
 ## Reading the review
 
-hobkin has reviewed this change already. Read its review with these commands of hobkin's `client` tool, each given the review id above as `id`:
+hobkin has reviewed this change already. Read and work in its review from your shell with `hobkin review`. It takes its arguments as one JSON object, always with this review's id, and answers in JSON:
 
-- `review.map`, once and first: every node, wire, path and step of the review, and its notes.
-- `review.code` with a `node`: that node's lines.
-- `review.show` with a step's number as `step`, or a `node`: moves the user's view there. Do it each time you point at code, so the user sees what you are talking about.
-- `review.note` with `intent` "comment", the `text` and a `node`: keeps a finding on the review as a comment, signed as you. Only for findings the user agreed to keep.
+- `hobkin review map '{"id": "{{id}}"}'`, once and first: every node, wire, path and step of the review, and its notes.
+- `hobkin review code '{"id": "{{id}}", "node": "<a node's id from the map>"}'`: that node's lines.
+- `hobkin review show '{"id": "{{id}}", "step": 2}'`, or with a `node` in place of the `step`: moves the user's view there. Do it each time you point at code, so the user sees what you are talking about.
+- `hobkin review note -`: keeps a finding on the review as a comment on its node, signed as you, only for a finding the user agreed to keep. It reads the note from standard input, so quotes in its text are safe:
 
-If you have no `client` tool, read the change with git, from the commit it starts from to its head, and tell the user that you cannot move their view or keep comments on the review.
+```sh
+hobkin review note - <<'NOTE'
+{"id": "{{id}}", "intent": "comment", "node": "<a node's id from the map>", "text": "What you found, and the fix."}
+NOTE
+```
+
+If `hobkin review` refuses, tell the user why, and read the change with git, from the commit it starts from to its head.
 
 Read the repository with your own tools too: its files, `git log` and `git blame`, its tests, and search. Research on the web what the code relies on, when that settles a question.
 

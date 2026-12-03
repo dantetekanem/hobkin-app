@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { requestFolder } from 'hobkin/src/cli/hobkin-tell.mjs'
+import { REVIEW_REQUESTS } from 'hobkin/src/cli/review-command.mjs'
+import { answerAgentRequest, takeAgentRequests, type AgentRequestsSeat } from '../src/review/agent-requests.ts'
+import { temporaryDirectory } from './support.ts'
+
+const REVIEW = 'change:hobkin:7d02c9'
+const OTHER_REVIEW = 'pr:them/rpg/183'
+const AGENT = '00000001'
+const OTHER_AGENT = '00000002'
+const TOKEN = 'a'.repeat(32)
+const OTHER_TOKEN = 'b'.repeat(32)
+
+/**
+ * A host where two turns run: one of the review's own agent, and one of another review's agent. Its review commands
+ * answer with the command they ran, so a test sees what went.
+ */
+function seated(home: string | null = null) {
+  const ran: { command: string; args: unknown }[] = []
+  const turns: Record<string, { id: string; title: string }> = {
+    [TOKEN]: { id: AGENT, title: 'Review: Say what hobkin is doing' },
+    [OTHER_TOKEN]: { id: OTHER_AGENT, title: 'Review: Fix the rpg' },
+  }
+  const agents: Record<string, string> = { [REVIEW]: AGENT, [OTHER_REVIEW]: OTHER_AGENT }
+  const seat: AgentRequestsSeat = {
+    home: () => home,
+    turnOf: (token) => turns[token] ?? null,
+    agentOf: (review) => agents[review] ?? null,
+    run: async (command, args) => {
+      ran.push({ command, args })
+      return { ok: true, value: { ran: command } }
+    },
+  }
+  return { seat, ran }
+}
+
+test("the review's agent reads and acts on its own review: each of the four commands runs as asked", async () => {
+  const { seat, ran } = seated()
+  const asks = [
+    { command: 'review.map', args: { id: REVIEW } },
+    { command: 'review.code', args: { id: REVIEW, node: 'n1' } },
+    { command: 'review.show', args: { id: REVIEW, step: 2 } },
+    { command: 'review.note', args: { id: REVIEW, intent: 'comment', node: 'n1', text: 'It retries forever.' } },
+  ]
+
+  const answers = []
+  for (const ask of asks) answers.push(await answerAgentRequest(seat, { token: TOKEN, ...ask }))
+
+  assert.deepEqual(answers, asks.map(({ command }) => ({ ok: true, value: { ran: command } })))
+  assert.deepEqual(ran, asks)
+})
+
+test("a token that names no running turn, or the turn of another review's agent, is refused, and nothing runs", async () => {
+  const { seat, ran } = seated()
+  const ask = { command: 'review.map', args: { id: REVIEW } }
+
+  const unknown = await answerAgentRequest(seat, { token: 'c'.repeat(32), ...ask })
+  const tokenless = await answerAgentRequest(seat, ask)
+  const unreadable = await answerAgentRequest(seat, null)
+  const anotherAgent = await answerAgentRequest(seat, { token: OTHER_TOKEN, ...ask })
+
+  for (const answer of [unknown, tokenless, unreadable]) assert.deepEqual(answer, { ok: false, error: "Nothing was done: that is not a turn hobkin is running now. hobkin review works only from a review agent's own turn, while it runs." })
+  assert.deepEqual(anotherAgent, { ok: false, error: `Nothing was done: you are not the agent of ${REVIEW}. Name the review you were started for, by the id in your brief.` })
+  assert.deepEqual(ran, [])
+})
+
+test('a command outside the four is refused, and nothing runs', async () => {
+  const { seat, ran } = seated()
+
+  for (const command of ['review.verdict', 'review.remove', 'review.prepare', 'hobkin.start', 42, undefined]) {
+    const answer = await answerAgentRequest(seat, { token: TOKEN, command, args: { id: REVIEW } })
+    assert.deepEqual(answer, { ok: false, error: 'Nothing was done: hobkin review runs review.map, review.code, review.show and review.note, and nothing else.' }, String(command))
+  }
+
+  assert.deepEqual(ran, [])
+})
+
+test("another review's id is refused, even one with an agent of its own, and so is a request that names no review", async () => {
+  const { seat, ran } = seated()
+
+  const another = await answerAgentRequest(seat, { token: TOKEN, command: 'review.note', args: { id: OTHER_REVIEW, intent: 'comment', node: 'n1', text: 'x' } })
+  const unknown = await answerAgentRequest(seat, { token: TOKEN, command: 'review.map', args: { id: 'change:hobkin:nothing' } })
+  const nameless = [{}, { id: 7 }, 'map', null].map((args) => answerAgentRequest(seat, { token: TOKEN, command: 'review.map', args }))
+
+  assert.deepEqual(another, { ok: false, error: `Nothing was done: you are not the agent of ${OTHER_REVIEW}. Name the review you were started for, by the id in your brief.` })
+  assert.deepEqual(unknown, { ok: false, error: 'Nothing was done: you are not the agent of change:hobkin:nothing. Name the review you were started for, by the id in your brief.' })
+  for (const answer of await Promise.all(nameless)) assert.deepEqual(answer, { ok: false, error: 'Nothing was done: name the review by its id, as in {"id": "<the review id in your brief>"}.' })
+  assert.deepEqual(ran, [])
+})
+
+test("the command's own refusal comes back in its words", async () => {
+  const { seat } = seated()
+  seat.run = async () => ({ ok: false, error: { code: 'invalid-arguments', message: 'need "step" or "node", and only one' } })
+
+  const answer = await answerAgentRequest(seat, { token: TOKEN, command: 'review.show', args: { id: REVIEW } })
+
+  assert.deepEqual(answer, { ok: false, error: 'need "step" or "node", and only one' })
+})
+
+test('a home where no command asked is left as it is, and so is a host where hobkin is not open', async (t) => {
+  const home = temporaryDirectory(t)
+
+  await takeAgentRequests(seated(home).seat)
+  await takeAgentRequests(seated(null).seat)
+
+  assert.equal(existsSync(join(home, 'runtime', REVIEW_REQUESTS)), false)
+})
+
+test('each request waiting in the home is answered once', async (t) => {
+  const home = temporaryDirectory(t)
+  const { seat, ran } = seated(home)
+  const folder = requestFolder(home, REVIEW_REQUESTS)
+  const id = '00000000-0000-4000-8000-000000000001'
+  writeFileSync(join(folder, `${id}.json`), JSON.stringify({ token: TOKEN, command: 'review.map', args: { id: REVIEW } }))
+
+  await takeAgentRequests(seat)
+  await takeAgentRequests(seat)
+
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, `${id}.answer.json`), 'utf8')), { ok: true, value: { ran: 'review.map' } })
+  assert.equal(existsSync(join(folder, `${id}.json`)), false)
+  assert.equal(ran.length, 1)
+})

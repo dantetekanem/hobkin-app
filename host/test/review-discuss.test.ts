@@ -6,7 +6,7 @@ import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import { Unavailable } from '../src/commands.ts'
-import { discussBrief, discussHandlers, type DiscussFacts, type DiscussSeat } from '../src/review/discuss.ts'
+import { discussBrief, discussHandlers, reviewAgentOf, type DiscussFacts, type DiscussSeat } from '../src/review/discuss.ts'
 import { Reviews } from '../src/review/reviews.ts'
 import { pullSource } from '../src/review/sources.ts'
 import { reviewStore } from '../src/review/store.ts'
@@ -136,6 +136,11 @@ test("the brief by whose change it is: hobkin's own change and the user's own pu
     for (const fact of [ID, facts.title, facts.repository, FOLDER, BRANCH, START, HEAD, 'main']) assert.ok(brief.includes(fact), fact)
   }
   assert.equal(new Set([own, ownPull, mine, other]).size, 4)
+  // It reads and acts on its own review from its shell, with the review's id filled in.
+  for (const brief of [own, other]) {
+    for (const command of ['map', 'code', 'show']) assert.ok(brief.includes(`hobkin review ${command} '{"id": "${ID}"`), command)
+    assert.ok(brief.includes(`hobkin review note - <<'NOTE'\n{"id": "${ID}", "intent": "comment"`))
+  }
   assert.match(own, /It is not a pull request\./)
   assert.match(ownPull, /It is pull request #7 at https:\/\/github\.com\/me\/hobkin\/pull\/7, written by me\./)
 
@@ -245,6 +250,9 @@ test("a restart keeps which hobkin is the review's: a new host reads it from the
   assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
   assert.deepEqual(await after['review.discuss']!({ id: ID, text: '2. Later?' }), { hobkin: '00000001', started: false, reopened: false, sent: true })
   assert.equal(before.started.length, 1)
+  // What `hobkin review` is answered by reads the same record from the home.
+  assert.equal(reviewAgentOf(before.root, ID), '00000001')
+  assert.equal(reviewAgentOf(before.root, 'pr:them/rpg/183'), null)
 })
 
 test('two asks at once start one agent, and the second is told its words once it is there', async (t) => {
@@ -270,6 +278,14 @@ test('a review hobkin does not know is refused in plain words, and nothing start
 
   assert.equal(started.length, 0)
   assert.equal(reviews.status(ID).agent, null)
+})
+
+test("a change hobkin no longer has is refused in the discussion's own words, not Make it a stack's", async (t) => {
+  const { discuss, started } = discussing(t, { facts: new Unavailable('hobkin has no finished change hobkin/7d02c9 to split.') })
+
+  await assert.rejects(async () => discuss('1. Why?'), (error: unknown) => error instanceof Unavailable && error.message === 'hobkin has no finished change hobkin/7d02c9 to discuss.')
+
+  assert.equal(started.length, 0)
 })
 
 test("only the window sends them: neither is one of hobkin's own commands", () => {

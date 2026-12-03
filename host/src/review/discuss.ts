@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
-import type { HostHandlers } from '../commands.ts'
+import { Unavailable, type HostHandlers } from '../commands.ts'
 import { codeHostWords, fill, readPromptFile, titled } from './agent-prompt.ts'
 import type { Reviews } from './reviews.ts'
 
@@ -115,9 +115,12 @@ function readRecords(file: string): Record<string, Agent> {
   return records
 }
 
+/** Where the home keeps which hobkin is each review's agent. */
+const recordsFile = (root: string) => join(root, 'client', 'reviews', 'agents.json')
+
 /** Which hobkin is each review's agent, and whether it has ended: read from the home once, and written back on each change. */
 function agentRecords(root: string) {
-  const file = join(root, 'client', 'reviews', 'agents.json')
+  const file = recordsFile(root)
   let kept: Record<string, Agent> | null = null
   const all = () => (kept ??= readRecords(file))
   return {
@@ -134,6 +137,24 @@ function agentRecords(root: string) {
 function reviewName(id: string): string {
   const target = targetOfReviewId(id)
   return target ? reviewIdOf(target) : id
+}
+
+/** The hobkin that is a review's own agent, as the home keeps it now, or null when the review has none. */
+export function reviewAgentOf(root: string, id: string): string | null {
+  return readRecords(recordsFile(root))[reviewName(id)]?.hobkin ?? null
+}
+
+/** How Make it a stack's facts end their refusal of a change hobkin does not have. */
+const TO_SPLIT = / to split\.$/
+
+/** What the review's change is, with a refusal of a change hobkin does not have said in a discussion's own words. */
+async function factsFor(seat: DiscussSeat, id: string): Promise<DiscussFacts> {
+  try {
+    return await seat.facts(id)
+  } catch (error) {
+    if (!(error instanceof Unavailable) || !TO_SPLIT.test(error.message)) throw error
+    throw new Unavailable(error.message.replace(TO_SPLIT, ' to discuss.'))
+  }
 }
 
 /** Whether `work` ends well. */
@@ -180,7 +201,7 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify'>, 
     const kept = records.of(id)
     const state = kept ? await stateOf(kept.hobkin) : 'gone'
     if (!kept || state === 'gone') {
-      const facts = await seat.facts(id)
+      const facts = await factsFor(seat, id)
       const brief = discussBrief(id, facts)
       const started = await seat.start({
         cwd: facts.folder ?? '~',

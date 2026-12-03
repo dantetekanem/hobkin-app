@@ -123,6 +123,7 @@ const OWN_IN_RUNTIME: Names = [
   'presentation.json', // view.mjs
   'remote.json', // remote/credentials.mjs
   'report-attention.json', // telemetry.mjs
+  'review-requests', // review-command.mjs: what a review's own agent asks of its review (host/src/review/agent-requests.ts)
   'session-requests', // session.mjs, session-jobs.mjs
   'standing-rules.json', // standing-rules.mjs, outward-guard-extension.mjs: the user's standing decision rules
   'telemetry.jsonl', // telemetry.mjs
