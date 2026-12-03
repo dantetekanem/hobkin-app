@@ -485,13 +485,11 @@ export class HomeOwner {
   private async agentHarness(): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms'>> {
     if (!this.options.claudeCode) return {}
     try {
-      const { root, real } = this.options
-      const { piAgentDir } = await usersFolders(real)
-      const { loadConfig } = await import('hobkin/src/cli/config.mjs')
-      // Pi's own rules reach a run on Claude Code once, where nothing else carries them, as the settings stand at each run.
+      const { piAgentDir } = await usersFolders(this.options.real)
+      // Pi's own rules reach a run on Claude Code once: through the user's Claude Code memory, or else from here.
       const sharedPi = () => {
         try {
-          return sharedPiDirections({ agentDir: piAgentDir, launcher: Boolean(loadConfig(root).launcher) })
+          return sharedPiDirections({ agentDir: piAgentDir })
         } catch {
           return ''
         }

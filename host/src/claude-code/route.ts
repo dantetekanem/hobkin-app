@@ -2,7 +2,7 @@ import { CLAUDE_MODELS, type ClaudeAgentKind, type ClaudeCodeSettings, type Clau
 import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort } from '#shared/protocol/hobkins.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
-import { scheduleDirections } from './directions.ts'
+import { scheduleDirections, withSharedPi } from './directions.ts'
 
 /** hobkin's harness: a run request and the callbacks hobkin passes with it, answered by the run's result. */
 export type Harness = (request: Record<string, unknown>, options?: unknown) => Promise<unknown>
@@ -48,6 +48,8 @@ export interface HarnessRoute {
   runFor: (harnessId: string, signal?: AbortSignal) => Promise<RunFacts | undefined>
   /** What a run with this purpose is told. */
   directions: (purpose: string | undefined) => string
+  /** Pi's AGENTS.md for a durable hobkin that would otherwise lack it, read for each turn (`sharedPiDirections`). */
+  sharedPi?: () => string
   /**
    * The environment a run on Claude Code keeps its schedules with through `hobkin schedule` (056-agent-schedules), or null
    * for one that keeps none. `commands` says whether hobkin may run a command for it. Absent on a runtime without them.
@@ -187,7 +189,7 @@ export function routeHarness(route: HarnessRoute): Harness {
         chrome: true,
         ...withScheduling(
           {
-            directions: typeof request.directions === 'string' ? request.directions : '',
+            directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.sharedPi?.() ?? ''),
             // The turn's token and home, so `hobkin tell` from Claude's shell is sent as this hobkin, as on Pi.
             ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
           },

@@ -45,6 +45,7 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
     findClaude: hooks.findClaude,
     runFor,
     directions: claudeDirections(harnesses.workDirections, background, hooks.sharedPi),
+    ...(hooks.sharedPi ? { sharedPi: hooks.sharedPi } : {}),
     ...(hooks.scheduling ? { scheduling: hooks.scheduling } : {}),
   })
 }

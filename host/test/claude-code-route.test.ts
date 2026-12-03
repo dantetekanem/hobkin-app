@@ -279,6 +279,26 @@ test('durable turns use the authorized harness and explicit Claude model and eff
   assert.deepEqual(missing.calls, [])
 })
 
+test("a durable hobkin on Claude Code gets Pi's AGENTS.md after its own directions, when hobkin gives it", async () => {
+  for (const [shared, expected] of [
+    ['- Prove claims.\n', 'You are a durable hobkin.\n\n## Shared Pi Directions\n\n- Prove claims.'],
+    ['', 'You are a durable hobkin.'],
+  ] as const) {
+    const launches: ClaudeLaunch[] = []
+    const run = routeHarness({
+      pi: async () => ({ status: 'completed' }),
+      claude: async (_request, _options, launch) => (launches.push(launch), { status: 'completed' }),
+      settings: () => CLAUDE_CODE_DEFAULTS,
+      findClaude: () => '/usr/local/bin/claude',
+      runFor: async () => ({ scheduleId: 'hobkin.a1b2c3d4', title: 'Tests' }),
+      directions: (purpose) => `directions for ${purpose ?? 'a routine'}`,
+      sharedPi: () => shared,
+    })
+    await run(durableTurn, {})
+    assert.equal(launches[0]!.directions, expected)
+  }
+})
+
 test('only the agents the user talks to get Claude in Chrome: a durable hobkin and a session, not a Work run or a routine', async () => {
   const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
 

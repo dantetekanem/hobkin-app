@@ -6,7 +6,6 @@ import { readItems, readProjects } from '../work/store.mjs';
 import { gatherEvidence, rejectsReport, stillOpen } from './judge.mjs';
 import { conclude, proposalLine, proposalQuestion, proposing, renderLessons } from './lessons.mjs';
 import { learningNote, NO_LEARNING, noteInContext } from './note.mjs';
-import { DIRECTIONS_KIND, directionsMessage } from './pi-directions.mjs';
 import { appendAction, learningState, readActions, readState, saveState } from './store.mjs';
 
 const HOUR_MS = 3600000;
@@ -31,8 +30,7 @@ const putOffAt = (answers, id) => answers
   .filter(answer => answer.id === id && answer.answer === 'later')
   .reduce((last, answer) => Math.max(last, Date.parse(answer.at)), -Infinity);
 
-export const proposalMessage = proposal => (proposal.kind === DIRECTIONS_KIND ? directionsMessage(proposal)
-  : `**Learning:** ${proposalQuestion(proposal)} Say yes for a plan, later to be asked again in a week, or ${proposal.scope?.startsWith('work.') ? 'no and this will not come up again' : '“Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion'}.`);
+export const proposalMessage = proposal => `**Learning:** ${proposalQuestion(proposal)} Say yes for a plan, later to be asked again in a week, or ${proposal.scope?.startsWith('work.') ? 'no and this will not come up again' : '“Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion'}.`;
 
 const proposalOrder = (left, right) => proposing.indexOf(left.kind) - proposing.indexOf(right.kind)
   || right.seen - left.seen

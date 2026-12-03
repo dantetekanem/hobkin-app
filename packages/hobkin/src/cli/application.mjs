@@ -85,8 +85,6 @@ import { readingUsage } from './work/usage.mjs';
 import { atomicJson, learningEnabled, loadConfig, readPersona, setLearning } from './config.mjs';
 import { runLearningCommand } from './learning/commands.mjs';
 import { Learner, proposalMessage } from './learning/learner.mjs';
-import { DIRECTIONS_KIND } from './learning/pi-directions.mjs';
-import { PiDirectionsLearner } from './learning/pi-directions-learner.mjs';
 import { learningState } from './learning/store.mjs';
 import { withoutLearningNote } from './learning/note.mjs';
 import { Moods, searchingTool } from './mood.mjs';
@@ -387,7 +385,7 @@ export class HobkinApplication {
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
    */
-  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null, piAgentDir = null } = {}) {
+  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
@@ -473,9 +471,6 @@ export class HobkinApplication {
       app.learner = new Learner({ root: app.runtime.directory, telemetry: app.telemetry, now: app.now });
       // The desk (075): what comes in for Chat waits for a digest or the user's pause, unless it cannot wait.
       app.desk = new Desk({ root: app.runtime.directory, now: app.now, waiting: () => readPending(app.runtime.directory, { now: app.now() }) });
-      // Pi's own AGENTS.md, learned from when it changes and asked about in Action Items; only in the Pi folder the host names (038-resources).
-      // Not behind a launcher: its Pi loads that file into every run itself, so its rules copied into Your directions would come twice.
-      app.piDirections = piAgentDir && !launcher ? new PiDirectionsLearner({ root: app.runtime.directory, agentDir: piAgentDir, runHarness, now: app.now, onChange: () => app.requestRefresh() }) : null;
       app.runner = new HobkinRunner({
         runtime: app.runtime,
         root: app.runtime.directory,
@@ -507,7 +502,6 @@ export class HobkinApplication {
           tickRoutineCare(app.runtime.directory, { loaded: app.runner.loaded, attention: app.snapshot.reportAttention, now: app.now() });
           // The daily catch-up, a pile of unread reports, or an ask from `hobkin reports catch-up` (069-report-catch-up).
           tickCatchUp(app.runtime.directory, app);
-          app.piDirections?.tick();
           app.remote.tick();
           app.landOffers.next();
           app.lookForReturn();
@@ -2020,7 +2014,7 @@ export class HobkinApplication {
     const choices = {
       yes: 'Yes, plan it',
       later: 'No, but ask me later',
-      no: proposal.scope.startsWith('work.') ? 'No, never again for this repo' : proposal.kind === DIRECTIONS_KIND ? 'No, never again' : 'Let it continue, don’t ask me again',
+      no: proposal.scope.startsWith('work.') ? 'No, never again for this repo' : 'Let it continue, don’t ask me again',
     };
     if (!Object.hasOwn(choices, value)) throw Error('That card does not have this choice.');
     return this.runActionSelection({ id, title: card.title, choice: choices[value] }, () => this.answerLearning(target, value, true));
@@ -2336,7 +2330,7 @@ export class HobkinApplication {
     if (value === 'no') {
       const repo = /^work\.([^.]+)\./.exec(proposal.scope)?.[1];
       const message = repo ? `No more learning proposals for ${repo}.`
-        : proposal.scope.startsWith('work.') || proposal.kind === DIRECTIONS_KIND ? `"${proposal.title}" will not come up again.`
+        : proposal.scope.startsWith('work.') ? `"${proposal.title}" will not come up again.`
         : `${proposal.title} will continue as scheduled. This suggestion will not come up again.`;
       return { ok: true, message };
     }
@@ -2345,7 +2339,6 @@ export class HobkinApplication {
       this.showRow?.({ tab: 'chat' });
       void this.send('Yes, plan it.', about).catch(() => {});
     }
-    if (proposal.kind === DIRECTIONS_KIND) return { ok: true, message: 'The main agent adds them to Your directions and says what it added.' };
     return { ok: true, message: 'The main agent writes the plan, and asks before changing anything.' };
   }
 
@@ -2379,7 +2372,6 @@ export class HobkinApplication {
         clearTimeout(this.refreshTimer);
         clearTimeout(this.pulseTimer);
         this.shortReports?.close();
-        this.piDirections?.close();
         this.moods?.stop();
         this.deletionWatcher?.close();
         this.tellWatcher?.close();

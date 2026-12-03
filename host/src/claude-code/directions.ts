@@ -67,31 +67,31 @@ function claudeImports(memory: string, file: string, home: string): boolean {
 export interface SharedPiDirectionsOptions {
   /** Pi's folder. hobkin names it only for the real home (`usersFolders`), so a test or development home never reads ~/.pi/agent. */
   agentDir?: string | null
-  /**
-   * Whether hobkin starts Pi through a launcher. Without one, hobkin learns Pi's rules into its own AGENTS.md
-   * (038-resources, A23), which every run already has.
-   */
-  launcher: boolean
   /** The user's Claude Code memory, which may import Pi's file itself. */
   claudeMemory?: string
   /** The folder `~` stands for in an import. */
   home?: string
 }
-
 /**
- * Pi's AGENTS.md for a run on Claude Code, or nothing when the run has its rules already: without a launcher hobkin's own
- * AGENTS.md carries them, and Claude Code loads the file itself when the user's Claude Code memory imports it.
+ * Pi's AGENTS.md for a run on Claude Code, or nothing when the run has it already: Claude Code loads the file itself when
+ * the user's Claude Code memory imports it. hobkin copies none of Pi's rules into its own AGENTS.md, so this is how a run
+ * on Claude Code gets them otherwise.
  */
 export function sharedPiDirections({
   agentDir,
-  launcher,
   claudeMemory = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'CLAUDE.md'),
   home = homedir(),
 }: SharedPiDirectionsOptions): string {
-  if (!launcher || !agentDir) return ''
+  if (!agentDir) return ''
   const file = piContextFile(agentDir)
   if (!file || claudeImports(claudeMemory, file, home)) return ''
   return readPiAgentsDirections(agentDir)
+}
+
+/** A run's own directions, then Pi's AGENTS.md under a heading of its own when there is any. */
+export function withSharedPi(own: string, shared: string): string {
+  const pi = shared.trim()
+  return pi ? `${own}\n\n## Shared Pi Directions\n\n${pi}` : own
 }
 
 /**
@@ -102,11 +102,8 @@ export function sharedPiDirections({
  */
 export const claudeDirections =
   (workDirections: (purpose: string) => string, background: string, shared: () => string = () => '') =>
-  (purpose: string | undefined): string => {
-    const pi = shared().trim()
-    const own = `${NOTE}\n\n${purpose ? workDirections(purpose) : background}`
-    return pi ? `${own}\n\n## Shared Pi Directions\n\n${pi}` : own
-  }
+  (purpose: string | undefined): string =>
+    withSharedPi(`${NOTE}\n\n${purpose ? workDirections(purpose) : background}`, shared())
 
 /** The paragraphs `schedules.md` gives only some runs, each after a line `<!-- name -->`. */
 type MarkedParagraph = 'session' | 'durable' | 'wakes only'

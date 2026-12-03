@@ -3,7 +3,6 @@ import { dirname, join } from 'node:path';
 import { atomicJson, learningEnabled } from '../config.mjs';
 import { writePrivate } from '../reports.mjs';
 import { isLesson, isProposal, lessonsMarkdown, renderLessons } from './lessons.mjs';
-import { piDirectionsProposals } from './pi-directions.mjs';
 
 const MAX_STATE_BYTES = 1048576;
 const MAX_ACTIONS_BYTES = 1048576;
@@ -92,7 +91,7 @@ export function learningState(root) {
   return {
     ...state,
     lessons: state.lessons.filter(stands),
-    proposals: [...state.proposals, ...piDirectionsProposals(root, answers)]
+    proposals: state.proposals
       .filter(proposal => stands(proposal) && !answered(proposal) && !covered.some(({ id }) => id === proposal.id)),
   };
 }

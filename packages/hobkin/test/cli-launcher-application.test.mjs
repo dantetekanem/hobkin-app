@@ -1,7 +1,7 @@
 import { removeAfterTests } from './helpers/fixture-home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HobkinApplication } from '../src/cli/application.mjs';
@@ -96,24 +96,6 @@ test('with a launcher each run is handed the tools the user leaves out there, fo
   await app.runtime.idle();
   assert.deepEqual(h.requests[0].launcher, launcher);
   assert.deepEqual(h.requests[0].launcherExcludeTools, excluded);
-});
-
-test("with a launcher hobkin does not copy Pi's AGENTS.md into Your directions, since Pi loads that file into every run itself", async t => {
-  const h = fixture(t, true);
-  const agentDir = join(h.root, 'pi-agent');
-  mkdirSync(agentDir);
-  writeFileSync(join(agentDir, 'AGENTS.md'), '# Pi\n\n- Prove claims.\n');
-  const pi = fakePiRpc();
-  const app = await HobkinApplication.open(h.root, {
-    now: () => new Date('2026-04-27T23:00:00Z'),
-    intervalMs: 60000,
-    runHarness: h.runHarness,
-    piAgentDir: agentDir,
-    createMain: options => openPiSession(options, { spawnProcess: pi.spawnProcess, graceMs: 50 }),
-  });
-  t.after(() => app.close());
-  assert.equal(app.piDirections, null);
-  assert.equal(h.requests.some(request => request.purpose === 'pi-directions'), false);
 });
 
 test('closing the application quits a main Pi that does not answer its stop', { timeout: 10000 }, async t => {

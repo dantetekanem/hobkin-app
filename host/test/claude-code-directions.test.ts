@@ -34,18 +34,17 @@ test("Pi's AGENTS.md reads without its byte-order mark, and as nothing when it i
   }
 })
 
-test("a run on Claude Code gets Pi's AGENTS.md only behind a launcher, and only when the user's Claude Code memory does not import it", (t) => {
+test("a run on Claude Code gets Pi's AGENTS.md from hobkin unless the user's Claude Code memory imports it already", (t) => {
   const where = home(t, '- Prove claims.\n')
-  assert.equal(sharedPiDirections({ ...where, launcher: false }), '', "without a launcher hobkin's own AGENTS.md learns Pi's rules")
-  assert.equal(sharedPiDirections({ ...where, agentDir: undefined, launcher: true }), '', 'a home given no Pi folder reads none')
-  assert.equal(sharedPiDirections({ ...where, launcher: true }), '- Prove claims.\n')
+  assert.equal(sharedPiDirections({ ...where, agentDir: undefined }), '', 'a home given no Pi folder reads none')
+  assert.equal(sharedPiDirections(where), '- Prove claims.\n')
 
   writeFileSync(where.claudeMemory, '# Mine\n\n@~/.pi/agent/AGENTS.md\n')
-  assert.equal(sharedPiDirections({ ...where, launcher: true }), '', 'Claude Code already loads it through the import')
+  assert.equal(sharedPiDirections(where), '', 'Claude Code already loads it through the import')
   writeFileSync(where.claudeMemory, `- Also follow @${join(where.agentDir, 'AGENTS.md')}\n`)
-  assert.equal(sharedPiDirections({ ...where, launcher: true }), '', 'by its whole path too')
+  assert.equal(sharedPiDirections(where), '', 'by its whole path too')
   writeFileSync(where.claudeMemory, '# Mine\n\nWrite `@~/.pi/agent/AGENTS.md` to import it.\n\n```\n@~/.pi/agent/AGENTS.md\n```\n')
-  assert.equal(sharedPiDirections({ ...where, launcher: true }), '- Prove claims.\n', 'Claude Code reads no import in code')
+  assert.equal(sharedPiDirections(where), '- Prove claims.\n', 'Claude Code reads no import in code')
 })
 
 test("a run on Claude Code is told the shared Pi directions after hobkin's own, under their heading, and nothing when there are none", () => {

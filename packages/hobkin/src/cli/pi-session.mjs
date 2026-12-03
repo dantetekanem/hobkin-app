@@ -267,6 +267,14 @@ async function pickInitialModel(modelRuntime, settings) {
     defaultThinkingLevel: settings.getDefaultThinkingLevel(), modelThinkingLevels: settings.getAllModelThinkingLevels(), modelRuntime })).model;
 }
 
+/** The context file Pi takes from its own folder, ahead of the instructions the user selected, unless one of them is it. */
+function withPiAgents({ agentsFiles }, agentDir, loadContextFiles) {
+  const pi = typeof loadContextFiles === 'function'
+    ? loadContextFiles({ cwd: agentDir, agentDir }).find(file => dirname(file.path) === resolve(agentDir))
+    : undefined;
+  return { agentsFiles: pi && !agentsFiles.some(file => file.path === pi.path) ? [pi, ...agentsFiles] : agentsFiles };
+}
+
 export async function openConversation(
   { root, config, expected, file, fresh = false, customTools = [], modelSettings },
   { createSession, agentDir, resourceCandidates = [], modelRuntime: suppliedModelRuntime, deferExtensionBinding = false, rpcBridge,
@@ -293,6 +301,7 @@ export async function openConversation(
     resolveCliModel,
     SettingsManager,
     getAgentDir,
+    loadProjectContextFiles,
   } = await loadSdk();
   claimSessionFile(file, { fresh, expected });
   const manager = SessionManager.open(file, dirname(file), config.main.cwd);
@@ -313,6 +322,9 @@ export async function openConversation(
     // The loader must not resolve/install configured packages, even with discovery flags off.
     settingsManager: scriptedMain ? settingsManager : SettingsManager.inMemory({}),
     ...resources.loader,
+    // The main chat reads no context files of its own, so the user's Pi AGENTS.md comes as Pi reads it, live and once.
+    // hobkin's own AGENTS.md is not among them: it reaches the main chat in its directions.
+    agentsFilesOverride: base => withPiAgents(resources.loader.agentsFilesOverride(base), effectiveAgentDir, loadProjectContextFiles),
     additionalExtensionPaths: [...resources.loader.additionalExtensionPaths, ...(rpcBridge?.clientExtensionPath ? [rpcBridge.clientExtensionPath] : [])],
     extensionFactories: [...builtIns, rpcBridge && !scriptedMain ? hobkinBridge : createMemoryExtension(root), ...(offered ? [createIntegrationExtension(offered)] : [])],
     appendSystemPrompt,
