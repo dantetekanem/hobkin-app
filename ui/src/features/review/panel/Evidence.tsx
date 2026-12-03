@@ -9,6 +9,7 @@ import { firstToLook } from '../proof/beside.ts'
 import { useSession, useSessionStore } from '../state/context.tsx'
 import { useModelRows } from '../story/use-model-checks.ts'
 import { evidenceLines, type EvidenceFacts, type EvidenceLine, type EvidenceOpens } from './evidence.ts'
+import type { PullMerge } from './merge.ts'
 
 const DOT: Readonly<Record<Tone, string>> = { ok: 'bg-ok-fg', bad: 'bg-bad-fg', warn: 'bg-warn-fg', live: 'pf-pulse bg-sun', quiet: 'bg-muted-foreground' }
 const WORDS: Readonly<Record<Tone, string>> = { ok: 'text-foreground', bad: 'text-bad-fg', warn: 'text-warn-fg', live: 'text-foreground', quiet: 'text-muted-foreground' }
@@ -19,23 +20,26 @@ interface EvidenceProps {
   assessment: Pick<ChangeAssessment, 'summary'> | null
   status: AssessmentStatus | null | undefined
   parts: EvidenceFacts['parts']
+  /** For a pull request, its merge as its code host last said it. */
+  merge?: PullMerge | null
   /** The class of its heading, the panel's own. */
   heading: string
 }
 
 /**
  * The evidence for the verdict, right above it (053-work-control-room): the tests, the AI review's answer, the models and
- * proofs, and how many of the nodes that need the reviewer are seen, one line each. A line with something to open is a
+ * proofs, how many of the nodes that need the reviewer are seen, and for a pull request how it would merge and how its
+ * CI stands, one line each. A line with something to open is a
  * row that opens it: the test to read first, the first part that needs the reviewer, the proof beside the review, the
  * next node not seen. A line with nothing to open is plain text. Each line keeps its height and its place as the
  * evidence comes in. It reads the seen marks on its own, so a move through the review draws only this again.
  */
-export function Evidence({ assessment, status, parts, heading }: EvidenceProps) {
+export function Evidence({ assessment, status, parts, merge, heading }: EvidenceProps) {
   const store = useSessionStore()
   const nodes = useSession((session) => session.review.nodes)
   const seen = useSession((session) => session.seen)
   const models = useModelRows()
-  const lines = useMemo(() => evidenceLines({ nodes, assessment, status, parts, models, seen }), [assessment, models, nodes, parts, seen, status])
+  const lines = useMemo(() => evidenceLines({ nodes, assessment, status, parts, models, seen, merge: merge ?? null }), [assessment, merge, models, nodes, parts, seen, status])
 
   const open = (opens: EvidenceOpens) => {
     const session = store.getState()

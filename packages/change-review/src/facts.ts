@@ -429,6 +429,8 @@ function deriveExposure(input: FactsInput, effect: EffectResult, reading: Readin
   if (input.callersComplete === true && callers.length > 0 && callers.every((c) => c.guardedOn)) {
     return result('nobody-yet', `dominance proven: all ${callers.length} callers are behind the condition`)
   }
+  // Callers the scan did not finish listing say nothing of who runs it, unless work enters there itself.
+  if (input.callersComplete === false && !anchor.entry) return result('not-established', `${reason}; the caller list is incomplete, so who runs it is not established`)
   if (input.callersComplete === true && callers.length > 0) reason += `; ${callers.filter((c) => !c.guardedOn).length} of ${callers.length} callers are not behind it`
   else if (input.callersComplete === false) reason += '; the caller list is incomplete'
   return result('everyone', reason)
@@ -447,7 +449,7 @@ function deriveUndo(exposure: Exposure, effect: EffectResult, path: string, conf
  * Establishes effect, exposure and undo for one node, from the search tool's reported facts where present and from
  * patterns and indentation where not. The evidence is what was found, in words a person reviewing can read; how it was
  * found stays out of it. Pure: it reads only its input. Whatever is not proven is the worse case: `everyone`, with the
- * reason.
+ * reason; or, where the scan did not finish listing callers of what is no entry point, `not-established`.
  */
 export function deriveFacts(input: FactsInput): NodeFacts {
   const { anchor, path, config } = input

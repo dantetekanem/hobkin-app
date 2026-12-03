@@ -10,6 +10,7 @@ import type { Review, ReviewFileContents, ReviewNode } from '#shared/review/type
 import { validateReview } from '#shared/review/validate.ts'
 import type { Vicinity } from '#shared/review/vicinity.ts'
 import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
+import { readEngineFacts } from '../src/review/engine-facts.ts'
 import { temporaryDirectory } from './support.ts'
 
 const TARGET = { kind: 'change' as const, slug: 'hobkin', item: '7d02c9' }
@@ -256,6 +257,42 @@ test('a test the change review names in a file the review does not hold joins as
 
   const turn = titled(shown.nodes, 'a turn says what it does')
   assert.deepEqual([turn.change, turn.status, turn.anchors.map(({ startLine, endLine }) => [startLine, endLine])], ['unchanged', 'passed', [[2, 4]]])
+})
+
+test("how the change review found each test, and how each did at the change's commit, are read as it wrote them", () => {
+  const read = (key: 'found' | 'at_head', values: readonly string[]) =>
+    readEngineFacts({ nodes: [{ ...doingAfterNode, tests: values.map((value) => ({ path: 'test/doing.test.ts', relation: 'before', [key]: value })) }] }).parts[0]!.tests.map((test) => test[key])
+  // A word the change review does not have is no word at all.
+  assert.deepEqual(read('found', ['scan', 'import', 'convention', 'entry', 'diff', 'guessed']), ['scan', 'import', 'convention', 'entry', 'diff', undefined])
+  const atHead = ['passed', 'passed-with-skips', 'failed', 'skipped', 'timed-out', 'not-run']
+  assert.deepEqual(read('at_head', atHead), atHead)
+})
+
+test('a test file the change review matched to the code by its name alone joins only once it ran, and says just that and how it did', async (t) => {
+  const { repo, sha } = committed(t, { 'test/doing.test.ts': testFile, 'test/doing.spec.ts': testFile })
+  const { review: prepared_, files } = await prepared({ links: [] })
+  const review = { ...prepared_, change: { ...prepared_.change, head: sha } }
+  const byName = { relation: 'before', found: 'convention', lifecycle: false }
+  const tests = [
+    { path: 'test/doing.test.ts', ...byName, at_head: 'passed' },
+    { path: 'test/doing.test.ts', symbol: 'keeps idle', line: 5, ...byName, at_head: 'not-run' },
+    // Not named, not run and shown to do nothing: only its name ties it to doingAfter.
+    { path: 'test/doing.spec.ts', ...byName, at_head: 'not-run' },
+  ]
+  const assessments = reviewed(t, review, { nodes: [{ ...doingAfterNode, tests }] }, repo)
+
+  const shown = assessments.present(TARGET, review, files)!
+
+  const doingAfter = titled(shown.nodes, 'doingAfter')
+  const [file, idle] = [titled(shown.nodes, 'doing.test.ts'), titled(shown.nodes, 'keeps idle')]
+  assert.deepEqual([file.status, file.covers, idle.status, idle.covers], ['passed', [doingAfter.id], 'not-run', [doingAfter.id]])
+  assert.deepEqual([file.summary, idle.summary], [
+    "This test file did not change. Its name matches this code's file. It passes at the change's commit.",
+    "This test did not change. It is in a test file whose name matches this code's file. It did not run at the change's commit.",
+  ])
+  assert.equal(titled(shown.nodes, 'doing.spec.ts'), undefined)
+  assert.equal(shown.files.some((entry) => entry.path === 'test/doing.spec.ts'), false)
+  assert.deepEqual(validateReview(shown), [])
 })
 
 test('a test the change removed has no result at the change\'s commit, and says it was removed', async (t) => {

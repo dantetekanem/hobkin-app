@@ -23,7 +23,7 @@ type EngineRunsFrom =
   | { found: 'only-tests' }
   | { found: 'none'; stopped?: Extract<RunsFrom, { found: 'none' }>['stopped']; why: string }
   | { found: 'not-looked'; why: string }
-type EngineTest = Pick<NodeTest, 'path' | 'symbol' | 'line' | 'relation' | 'at_head' | 'shows'> & { assertionsRemoved?: number }
+type EngineTest = Pick<NodeTest, 'path' | 'symbol' | 'line' | 'relation' | 'at_head' | 'shows'> & Partial<Pick<NodeTest, 'found'>> & { assertionsRemoved?: number }
 
 /** A changed part of the engine's graph, as far as the host lays it over the review. */
 interface EnginePart {
@@ -51,8 +51,9 @@ const oneOf = <Value extends string>(allowed: readonly Value[], value: unknown):
 
 const CHANGES = ['added', 'modified', 'removed', 'none'] as const
 const RELATIONS = ['before', 'added', 'edited', 'removed'] as const
-const AT_HEAD = ['passed', 'failed', 'timed-out', 'not-run'] as const
+const AT_HEAD = ['passed', 'passed-with-skips', 'failed', 'skipped', 'timed-out', 'not-run'] as const
 const SHOWS = ['proves', 'reaches', 'still-passes', 'mocks'] as const
+const FOUND = ['scan', 'import', 'convention', 'entry', 'diff'] as const
 const STOPS = ['limit', 'time', 'failed'] as const
 const ENTRY_KIND = /^[a-z][a-z-]{0,31}$/
 
@@ -93,10 +94,10 @@ function testOf(value: unknown): EngineTest[] {
   const test = record(value)
   const [path, symbol, at, relation] = [text(test?.path), text(test?.symbol), line(test?.line), oneOf(RELATIONS, test?.relation)]
   if (!test || !path || !isSafePath(path) || !relation) return []
-  const [atHead, shows] = [oneOf(AT_HEAD, test.at_head), oneOf(SHOWS, test.shows)]
+  const [atHead, shows, found] = [oneOf(AT_HEAD, test.at_head), oneOf(SHOWS, test.shows), oneOf(FOUND, test.found)]
   const removed = record(test.weakened)?.assertions_removed
   const assertionsRemoved = Number.isInteger(removed) && (removed as number) > 0 ? (removed as number) : undefined
-  return [{ path, relation, ...(symbol ? { symbol } : {}), ...(at ? { line: at } : {}), ...(atHead ? { at_head: atHead } : {}), ...(shows ? { shows } : {}), ...(assertionsRemoved ? { assertionsRemoved } : {}) }]
+  return [{ path, relation, ...(symbol ? { symbol } : {}), ...(at ? { line: at } : {}), ...(found ? { found } : {}), ...(atHead ? { at_head: atHead } : {}), ...(shows ? { shows } : {}), ...(assertionsRemoved ? { assertionsRemoved } : {}) }]
 }
 
 /** The facts of graph.json the host lays over a review. A graph written before spec 055 has none of them. */
@@ -134,6 +135,20 @@ function resultOf(test: EngineTest): NodeStatus | undefined {
 }
 
 const RESULT_WORDS: Partial<Record<NodeStatus, string>> = { passed: "It passes at the change's commit.", failed: "It fails at the change's commit.", 'proves-change': 'It proves the change.' }
+
+/** How a test did at the change's commit when it ran there: one stopped at its deadline ran, one skipped did not. */
+const RAN: readonly EngineTest['at_head'][] = ['passed', 'passed-with-skips', 'failed', 'timed-out']
+
+/** A test the change review matched to the code by its file's name alone, and did not see prove or reach it. */
+const byNameAlone = (test: EngineTest) => test.found === 'convention' && test.shows !== 'proves' && test.shows !== 'reaches'
+
+/** What a test matched by its file's name alone is said to be: no more than that, and how it did at the change's commit. */
+function byNameWords(test: EngineTest): string {
+  const result = resultOf(test)
+  const how = result ? RESULT_WORDS[result] : RAN.includes(test.at_head) ? "It ran at the change's commit." : "It did not run at the change's commit."
+  const what = test.symbol ? "This test did not change. It is in a test file whose name matches this code's file." : "This test file did not change. Its name matches this code's file."
+  return `${what} ${how}`
+}
 
 /** Where changed code is run from in the engine's words, with the steps the review has nodes for. */
 function engineLifecycle(part: EnginePart, node: ReviewNode, stepAt: (step: { path: string; line: number }) => ReviewNode | undefined): ReviewLifecycle | undefined {
@@ -210,6 +225,8 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
   const results = new Map<string, NodeStatus>()
   const removed = new Set<string>()
   const weakened = new Map<string, number>()
+  /** The tests that joined on their file's name alone, whose own words say no more than that. */
+  const byName = new Set<string>()
 
   // Each test the engine says covers a changed part: the host's own, else an unchanged one the review can show.
   for (const part of facts.parts) {
@@ -249,7 +266,8 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
     if (removed.has(node.id)) node.summary = removedTestWords(nodes, edges, node)
     if (result) {
       node.status = result
-      node.summary = cleanProse(`${testCovers(nodes, edges, node).said} ${RESULT_WORDS[result]}`, PROSE_LIMIT.summary)
+      // One that joined on its name alone already says how it did, and is never said to cover the code.
+      if (!byName.has(node.id)) node.summary = cleanProse(`${testCovers(nodes, edges, node).said} ${RESULT_WORDS[result]}`, PROSE_LIMIT.summary)
     }
     const lost = weakened.get(node.id)
     if (!lost) continue
@@ -270,10 +288,13 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
   /**
    * An unchanged test the host's scan did not find, within the few a changed part and a review take: in a file the
    * review holds unchanged, or one read at the change's commit, which joins the review. A test the engine names is its
-   * own lines; one it found by its file alone, as a request test of a way in, is the whole file. It goes below every
-   * other node until the window lays the graph out.
+   * own lines; one it found by its file alone, as a request test of a way in, is the whole file. One matched to the code
+   * by its file's name alone says only that, and how it did at the change's commit; a whole file matched so, which did
+   * not run and showed nothing, does not join. It goes below every other node until the window lays the graph out.
    */
   function joinBefore(test: EngineTest, code: readonly ReviewNode[]): ReviewNode | undefined {
+    // A whole file matched by its name alone, which did not run and showed nothing, is no sign it covers the code.
+    if (test.found === 'convention' && !test.symbol && !test.shows && !RAN.includes(test.at_head)) return undefined
     const held = [...review.files, ...joinedFiles].find((entry) => entry.path === test.path)
     if (held && held.status !== 'unchanged') return undefined
     const text = (held ? files.find((entry) => entry.fileId === held.id)?.head : undefined) ?? readHead(test.path)
@@ -292,9 +313,10 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
     const made = testFromBefore(`b${id}`, { path: test.path, symbol: test.symbol ?? fileName(test.path) }, text, { fileId: held?.id ?? test.path, ...span }, 'not-run')
     const node = {
       ...made,
-      summary: test.symbol ? 'This test did not change. The change review found it covers this code.' : 'This test file did not change. The change review found it goes through this code.',
+      summary: byNameAlone(test) ? byNameWords(test) : test.symbol ? 'This test did not change. The change review found it covers this code.' : 'This test file did not change. The change review found it goes through this code.',
       position: { x: joined * (NODE_SIZE.test.width + 40), y: bottom + 80 },
     }
+    if (byNameAlone(test)) byName.add(node.id)
     nodes = [...nodes, node]
     return node
   }

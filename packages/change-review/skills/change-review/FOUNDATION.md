@@ -86,6 +86,7 @@ Line coverage would answer the second question and never the first, which is why
 | `mocked` | The only tests that show it replace it, or what it talks to, with a double |
 | `none` | No test fails without the change, whatever runs through it |
 | `unknown` | Tests could not be run |
+| `ci-passed` | Tests could not answer here, and the code host's CI passed at this exact commit with a test file in the change. Tests ran there; what they reach is not shown, so it is never local proof |
 
 Rules:
 
@@ -107,6 +108,7 @@ Established by search. Proven dominance only: if every path to the changed lines
 | `subset` | Behind a condition that is on for some (a ramped flag, a tenant check) |
 | `everyone` | Reached with no such condition, or the condition could not be proven on every path |
 | `at-load` | Takes effect when code loads or deploys, before any request-time condition |
+| `not-established` | The scan did not finish listing its callers, and it is no entry point itself: who runs it is not known |
 
 The flag check itself is always `everyone`: its arguments are evaluated and the flag service is consulted on every call. It is a node fact, not a footnote.
 
@@ -141,15 +143,14 @@ Deterministic, first match wins. The floor is computed from the four facts; no m
 |---|---|---|
 | 1 | Something is broken or missing: what remains refers to something removed (definition, file, constant); an expected translation key or locale is absent; or a test passes with the change undone and fails with it | `high`, critical |
 | 2 | Effect is `text`; or a removal that nothing remaining refers to; or a bucket from section 6 whose checks all passed; or a test, which is proof for the code it runs and never a change rated on its own; or a type and nothing else | `safe` |
-| 3 | Undo is `none` and exposure is not `nobody-yet` | `high` |
-| 4 | Effect is `data` or `interface`, exposure is `everyone` or `at-load`, and it is not an additive schema change. While no test goes through a request to it | `high` |
-| 4 | The same, once a test goes through a request to it (`lifecycle`, `lifecycle-observed`), or an internal signature change where the complete list of exact callers supplies the required arguments. Matching call shapes do not prove what the method does. | `mid` |
-| 5 | Proof is `none`, `mocked` or `unknown`, for code that runs in a request, job or consumer. Add the finding "no test that ran shows the change" | `mid` |
+| 3 | Undo is `none` and exposure is neither `nobody-yet` nor `not-established` | `high` |
+| 4 | Effect is `data` or `interface`, exposure is `everyone` or `at-load`, and it is not an additive schema change, nor an internal signature change where the complete list of exact callers supplies the required arguments (matching call shapes do not prove what the method does). Once a test goes through a request to it (`lifecycle`, `lifecycle-observed`), nothing more is said. With `ci-passed`, the reason says tests passed in CI at this commit and hobkin did not run them. With `unknown`, add the finding "contract change, its tests did not run"; otherwise add "contract change, not shown working". A contract nothing shows working names no break, so it is never `high` | `mid` |
+| 5 | Proof is `none`, `mocked` or `unknown`, for code that runs in a request, job or consumer. Add the finding "no test that ran shows the change". Proof `ci-passed` is said here too, with no finding: no test is missing | `mid` |
 | 6 | Proof is `isolated`, for code that runs in a request, job or consumer. Add the finding "direct tests fail without the change; no request test goes through it" | `mid` |
 | 7 | Undo is `flag-with-residue` | `mid` |
 | 8 | Effect is `load`, or an additive schema change | `mid` |
-| 9 | Effect is `behaviour`, exposure is `everyone` or `subset`, proof is `lifecycle` or `lifecycle-observed`. With `lifecycle` only, and no test of this diff showing the change, add the finding "behaviour changed, no test changed with it" | `safe` |
-| 10 | Exposure is `nobody-yet`, undo is `flag`, proof reaches the change with the condition on, and the off path is still proven by an unchanged test | `safe` |
+| 9 | Effect is `behaviour`, exposure is `everyone`, `subset` or `not-established`, proof is `lifecycle` or `lifecycle-observed`. With `lifecycle` only, and no test of this diff showing the change, add the finding "behaviour changed, no test changed with it" | `safe` |
+| 10 | Exposure is `nobody-yet`, undo is `flag`, proof (never `isolated` or `ci-passed`) reaches the change with the condition on, and the off path is still proven by an unchanged test | `safe` |
 | 11 | Anything else | `mid` |
 
 **Why missing proof is `mid` and not `high`.** The first versions of this table put missing proof near the top, at `high`: no test, tests that could not be run on this machine, tests that already failed, and direct tests alone all gave `high`. Three real reviews in a row came out `high` that way, and none named anything that breaks: a front-end controller whose JavaScript tests the tool had no way to run, an action whose test file failed for a reason the change did not cause, and a read-only helper with five direct tests. A level that says "danger" when it means "I did not check" costs the reader's trust in every other level, and it buries the one unit that does break. So what the tests did not show is said, on the unit, at `mid`, and `high` is kept for a break that is shown or named.
@@ -341,7 +342,7 @@ Defaults to start from. None is a finding.
 | 15 | Request test exists but stubs the changed service | behaviour | mocked | any | any | mid (rule 5) |
 | 16 | Comment-only change in a hot method | text | not applicable | everyone | rollback | safe (rule 2) |
 | 17 | Helper changed, no write; its direct tests fail without the change and no request test reaches it | behaviour | isolated | everyone | rollback | mid (rule 6) |
-| 18 | Same helper, but the change also writes a column | data | isolated | everyone | rollback | high (rule 4) |
+| 18 | Same helper, but the change also writes a column | data | isolated | everyone | rollback | mid (rule 4), with the finding "contract change, not shown working" |
 | 19 | New script under `bin/`, with tests that call its entry | behaviour | isolated | everyone (not in a request) | rollback | mid (rule 11) |
 | 20 | Same helper as 17, and an unchanged request test of the action whose view calls it runs through it | behaviour | lifecycle | everyone | rollback | safe (rule 9) |
 | 21 | Front-end controller changed, with tests the tool has no way to run | behaviour | unknown | everyone | rollback | mid (rule 5), and the unit says the tests could not be run here |

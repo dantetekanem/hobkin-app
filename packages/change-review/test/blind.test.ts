@@ -42,8 +42,25 @@ describe('checkerRequest', () => {
     const { blocks, around } = documents(request.prompt)
     assert.equal(blocks.length, 2)
     assert.equal(blocks[0], story.trimEnd())
-    assert.deepEqual(JSON.parse(blocks[1]!), units)
+    const sent = JSON.parse(blocks[1]!) as Unit[]
+    assert.deepEqual(sent.map(({ code: _code, ...unit }) => unit), units.map(({ code: _code, ...unit }) => unit))
+    sent.forEach((unit, index) => unit.code.forEach((shown, at) => {
+      const whole = units[index]!.code[at]!
+      assert.deepEqual({ ...shown, diff: whole.diff }, whole, 'only an excerpt\'s lines may be left out')
+      assert.ok(shown.diff === whole.diff || story.includes(whole.diff), 'and only when the story shows them')
+    }))
     assert.equal(around, documents(checkerRequest({ story: 'A one-line story.', units: [] }).prompt).around)
+  })
+
+  it('leaves out of units.json the lines of each excerpt the story already shows, keeping where they are from, and keeps every other excerpt whole', () => {
+    const told = { path: 'app/models/cart.rb', lines: [3, 4] as [number, number], why: 'the changed lines', diff: '-  total.round\n+  total.round(2)' }
+    const untold = { path: 'app/jobs/receipt_job.rb', lines: [7, 7] as [number, number], why: 'the caller `perform`', diff: '   Cart.find(id).total' }
+    const unit: Unit = { ...units[0]!, id: 'u1', code: [told, untold] }
+    const shownStory = `### 1. Totals round to cents (mid)\n\n\`app/models/cart.rb\`, the changed lines:\n\n\`\`\`diff\n${told.diff}\n\`\`\`\n`
+    const sent = JSON.parse(documents(checkerRequest({ story: shownStory, units: [unit] }).prompt).blocks[1]!) as Unit[]
+    assert.deepEqual(sent[0]!.code, [{ path: 'app/models/cart.rb', lines: [3, 4], why: 'the changed lines' }, untold])
+    const unseen = JSON.parse(documents(checkerRequest({ story: 'A story that shows no code.', units: [unit] }).prompt).blocks[1]!) as Unit[]
+    assert.deepEqual(unseen[0]!.code, [told, untold])
   })
 })
 

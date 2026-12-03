@@ -579,16 +579,22 @@ function originOf(entry: ReviewEntry, label: string, steps: readonly ReviewNode[
 /** Every call site the scan counted for it is in a test. */
 const onlyTests = (reach: VicinityReach | undefined) => (reach?.testCallers ?? 0) > 0 && reach?.callers === 0
 
-/** Why no way in was found, in a word: nothing calls it, only tests do, or the walk stopped before an entry. */
+/**
+ * Why no way in was found, in a word: nothing calls it, only tests do, or the walk stopped before an entry. A scan that
+ * stopped on its time or its limit before it found a caller did not look for one: that is said, never that none calls it.
+ */
 function noWayReason(top: ReviewNode | undefined, reach: VicinityReach | undefined): NonNullable<ReviewLifecycle['none']> {
-  if (!top) return onlyTests(reach) ? 'only-tests' : 'no-callers'
+  if (!top) return onlyTests(reach) ? 'only-tests' : (reach?.stopped ?? 'no-callers')
   return reach?.stopped ?? 'no-callers'
 }
 
 /** Why no way in was found, by how far the scan looked: the calls it may follow, the time it had, or no caller left. */
 function noWayWords(node: ReviewNode, top: ReviewNode | undefined, reach: VicinityReach | undefined): string {
   const door = /\.(?:rb|rake|erb|haml|slim|jbuilder|builder)$/.test(node.subtitle ?? '') ? 'route' : 'entry point'
-  if (!top) return onlyTests(reach) ? `No ${door} reaches it: only tests call it.` : `No ${door} reaches it: the scan found nothing that calls it.`
+  if (!top && onlyTests(reach)) return `No ${door} reaches it: only tests call it.`
+  if (!top && reach?.stopped === 'time') return 'Callers were not looked for: the scan ran out of time.'
+  if (!top && reach?.stopped === 'limit') return 'Callers were not looked for: the scan stopped before looking for them.'
+  if (!top) return `No ${door} reaches it: the scan found nothing that calls it.`
   if (reach?.stopped === 'limit') return `No ${door} reaches it within ${LIFE_CYCLE.hops} calls: the way out stops at ${top.title}.`
   if (reach?.stopped === 'time') return `No ${door} reaches it within the ${count(reach.hops, 'call')} the scans could follow: the way out stops at ${top.title}.`
   return `No ${door} reaches it: nothing the scan could find calls ${top.title}.`

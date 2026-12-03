@@ -302,8 +302,13 @@ export interface Scan {
 
 /** Most severe first: `data` and `interface` over `load` over `behaviour` over `text`. */
 export type Effect = 'text' | 'behaviour' | 'interface' | 'data' | 'load'
-export type Proof = 'lifecycle-observed' | 'lifecycle' | 'isolated' | 'mocked' | 'none' | 'unknown' | 'not-applicable'
-export type Exposure = 'nobody-yet' | 'subset' | 'everyone' | 'at-load'
+/**
+ * `ci-passed`: no test hobkin ran shows it, and the code host's CI passed at this exact commit, with a test file in the
+ * change. Tests ran there; what they reach is not shown, so it is never local proof and never safe on its own.
+ */
+export type Proof = 'lifecycle-observed' | 'lifecycle' | 'isolated' | 'mocked' | 'none' | 'unknown' | 'not-applicable' | 'ci-passed'
+/** `not-established`: the scan did not finish listing who calls it, and it is no entry point itself, so who runs it is not known. */
+export type Exposure = 'nobody-yet' | 'subset' | 'everyone' | 'at-load' | 'not-established'
 export type Undo = 'flag' | 'flag-with-residue' | 'rollback' | 'none'
 
 export interface Fact<Value extends string = string> {

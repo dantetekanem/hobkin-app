@@ -105,6 +105,14 @@ describe('effect', () => {
     const tsWrite = deriveFacts(input('function pay() {\n  queue.enqueue(job)\n}', null, { changedLines: [2], path: 'src/pay.ts' }))
     assert.equal(tsWrite.facts.effect.value, 'data')
   })
+  it('behaviour: a telemetry call that emits an event writes nothing the change keeps', () => {
+    for (const line of ['  metrics.emit("checkout.paid")', '  emit("checkout.paid", order.id)']) {
+      const f = deriveFacts(input(`function pay() {\n${line}\n}`, 'function pay() {\n}', { changedLines: [2], path: 'src/pay.ts' }))
+      assert.deepEqual([line, f.facts.effect.value], [line, 'behaviour'])
+    }
+    const published = deriveFacts(input('function pay() {\n  bus.publish("checkout.paid")\n}', 'function pay() {\n}', { changedLines: [2], path: 'src/pay.ts' }))
+    assert.equal(published.facts.effect.value, 'data', 'publishing to a bus still sends data')
+  })
   it('data: a migration or schema file', () => {
     const f = deriveFacts(input('def change\n  add_column :orders, :note, :string\nend', null, { path: 'db/migrate/20260101_add_note.rb', changedLines: [1, 2, 3], status: 'added' }))
     assert.equal(f.facts.effect.value, 'data')
@@ -201,10 +209,17 @@ describe('conditions and exposure', () => {
     const f = deriveFacts(input('def total\n  new_total\nend', 'def total\n  old_total\nend', { changedLines: [2] }, { callers, callersComplete: true }))
     assert.equal(f.facts.exposure.value, 'nobody-yet')
     assert.match(f.facts.exposure.evidence, /dominance proven/)
-    const partial = deriveFacts(input('def total\n  new_total\nend', 'def total\n  old_total\nend', { changedLines: [2] }, { callers, callersComplete: false }))
-    assert.equal(partial.facts.exposure.value, 'everyone')
     const one = deriveFacts(input('def total\n  new_total\nend', 'def total\n  old_total\nend', { changedLines: [2] }, { callers: [...callers, { path: 'app/c.rb', line: 1, guardedOn: false }], callersComplete: true }))
     assert.equal(one.facts.exposure.value, 'everyone')
+  })
+  it('not-established: a caller list the scan did not finish says nothing of who runs it, unless it is itself where work enters', () => {
+    const callers = [{ path: 'app/a.rb', line: 3, guardedOn: true }]
+    const partial = deriveFacts(input('def total\n  new_total\nend', 'def total\n  old_total\nend', { changedLines: [2] }, { callers, callersComplete: false }))
+    assert.equal(partial.facts.exposure.value, 'not-established')
+    assert.equal(partial.facts.exposure.evidence, 'line 2 is not behind any condition check; the caller list is incomplete, so who runs it is not established')
+    assert.equal(partial.facts.undo.value, 'rollback')
+    const entry = deriveFacts(input('def show\n  new_total\nend', 'def show\n  old_total\nend', { changedLines: [2], entry: { kind: 'controller', exact: true } }, { callers: [], callersComplete: false }))
+    assert.equal(entry.facts.exposure.value, 'everyone', 'work enters there, whoever else calls it')
   })
   it('everyone by default, with the reason', () => {
     const f = deriveFacts(input('def total\n  new_total\nend', 'def total\n  old_total\nend', { changedLines: [2] }))

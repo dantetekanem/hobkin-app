@@ -45,9 +45,18 @@ export function needsALook(node: Pick<ReviewNode, 'status'>): boolean {
 /**
  * The mark on a part of the change that can break: the one thing a reviewer must find. Risk itself is the whole
  * change's and is said once, in the header, so a part that only was not shown by a test, or is shown to work, carries
- * no mark at all. On a card it sits on the top edge (`.rv-level`).
+ * no mark, unless it is mid and its unit says what is missing (`unitMark`), such as a changed contract nothing shows
+ * working: then it shows those words. On a card it sits on the top edge (`.rv-level`).
  */
-export function LevelBadge({ level, critical = false, size }: { level: ReviewLevel; critical?: boolean; size?: 'large' }) {
+export function LevelBadge({ level, critical = false, mark, size }: { level: ReviewLevel; critical?: boolean; mark?: string | null; size?: 'large' }) {
+  if (level === 'mid' && mark) {
+    // Words, not a word: it may wrap inside its card rather than run past it (`.rv-level[data-mark]`).
+    return (
+      <span className="rv-level min-w-0" data-level={level} data-size={size} data-mark="">
+        {mark}
+      </span>
+    )
+  }
   if (level !== 'high') return null
   return (
     <span className="rv-level shrink-0" data-level={level} data-size={size} title={critical ? 'The review found a break here that needs a fix' : 'The review found something here that can break'}>

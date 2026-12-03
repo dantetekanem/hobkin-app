@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { testPaths } from '#shared/review/flow.ts'
 import type { ReviewEdge, ReviewNode } from '#shared/review/types.ts'
 import { arrange } from '../src/features/review/graph/arrange.ts'
 import { pullAssessment, pullReview } from '../src/features/review/sample/pull.ts'
@@ -73,6 +74,40 @@ test('a test that says what it covers is listed by that, and one that does not b
   assert.deepEqual(ids(testsFor(['other'], small)), ['t2'])
 })
 
+/** A small review's node: code, context or a test that passed unless it says how it went. */
+const made = (id: string, kind: ReviewNode['kind'], status?: ReviewNode['status']): ReviewNode => ({ id, kind, title: `the ${id}`, change: 'added', summary: '', anchors: [], position: { x: 0, y: 0 }, ...(kind === 'test' ? { status: status ?? 'passed' } : {}) })
+const wire = (kind: ReviewEdge['kind'], from: string, to: string): ReviewEdge => ({ id: `${kind}:${from}>${to}`, from, to, kind, certainty: 'host' })
+const through = (tests: readonly (ReviewNode & { through?: string })[]) => tests.map((test) => [test.id, test.through])
+
+test('code lists its own tests first, then those of the code that calls it, nearest first, each saying the caller it goes through', () => {
+  // route and job call helper, and entry calls route. Each has a test, and the job's failed.
+  const nodes = [made('helper', 'code'), made('route', 'code'), made('job', 'context'), made('entry', 'code'), made('own', 'test'), made('routeTest', 'test'), made('jobTest', 'test', 'failed'), made('entryTest', 'test')]
+  const edges = [wire('exercises', 'own', 'helper'), wire('calls', 'route', 'helper'), wire('called-by', 'helper', 'job'), wire('calls', 'entry', 'route'), wire('exercises', 'routeTest', 'route'), wire('exercises', 'jobTest', 'job'), wire('exercises', 'entryTest', 'entry')]
+  const small = { edges, groups: {}, nodeOf: new Map(nodes.map((entry) => [entry.id, entry])) }
+  assert.deepEqual(through(testsFor(['helper'], small)), [['own', undefined], ['jobTest', 'the job'], ['routeTest', 'the route'], ['entryTest', 'the entry']])
+  // A caller's test that runs the code itself too is one of its own, listed once.
+  assert.deepEqual(through(testsFor(['helper'], { ...small, edges: [...edges, wire('exercises', 'routeTest', 'helper')] })), [['own', undefined], ['routeTest', undefined], ['jobTest', 'the job'], ['entryTest', 'the entry']])
+})
+
+test("with no caller's test on the call wires, a test's path finds the code it runs on its way, never a sibling way in it also runs", () => {
+  // pair runs first and second. Only second goes on, to aside and then to view. solo runs outer, which uses second.
+  const nodes = [made('view', 'code'), made('first', 'code'), made('second', 'code'), made('aside', 'code'), made('outer', 'code'), made('pair', 'test'), made('solo', 'test')]
+  const edges = [wire('exercises', 'pair', 'first'), wire('exercises', 'pair', 'second'), wire('uses', 'second', 'aside'), wire('renders', 'second', 'view'), wire('exercises', 'solo', 'outer'), wire('uses', 'outer', 'second')]
+  const paths = testPaths(nodes, edges)
+  assert.deepEqual(paths[0]!.hops, ['pair', 'first', 'second', 'aside', 'view'], 'the path runs first, and goes on to view from second')
+  const small = { edges, groups: {}, nodeOf: new Map(nodes.map((entry) => [entry.id, entry])), paths }
+  assert.deepEqual(through(testsFor(['view'], small)), [['pair', 'the second'], ['solo', 'the outer']])
+  // A wire the reviewer removed no longer leads there.
+  assert.deepEqual(through(testsFor(['view'], { ...small, edges: edges.filter((edge) => edge.id !== 'uses:outer>second') })), [['pair', 'the second']])
+  // The call wires come first: their tests are the ones listed.
+  const caller = [...nodes, made('caller', 'code'), made('callerTest', 'test')]
+  const called = { ...small, edges: [...edges, wire('calls', 'caller', 'view'), wire('exercises', 'callerTest', 'caller')], nodeOf: new Map(caller.map((entry) => [entry.id, entry])) }
+  assert.deepEqual(through(testsFor(['view'], called)), [['callerTest', 'the caller']])
+  // Unless they only find the code's own tests.
+  const own = { ...called, edges: [...called.edges, wire('exercises', 'callerTest', 'view')] }
+  assert.deepEqual(through(testsFor(['view'], own)), [['callerTest', undefined], ['pair', 'the second'], ['solo', 'the outer']])
+})
+
 test('the card of tests a frame takes in is the one drawn for the code they cover', () => {
   assert.equal(testCardOf(shape, idOf('link_user_tags')), 'tests:u1')
   assert.equal(testCardOf(shape, idOf('report')), 'tests:u3')
@@ -104,6 +139,9 @@ test('a node no test covers says so plainly, unless its unit names what proves i
   // Tests the review shows no node for still prove it: the unit says which.
   const proven = units.find((unit) => unit.facts.proof.value === 'isolated')!
   assert.equal(noTestWords(proven), proofWords(proven.facts))
+  // So do tests that passed in CI at this commit, which hobkin did not run.
+  const ci = { facts: { ...readme.facts, proof: { value: 'ci-passed' as const, evidence: 'the checks passed at this commit' } } }
+  assert.equal(noTestWords(ci), proofWords(ci.facts))
 })
 
 test('a test opened from the card shows its code where the reviewer is, and the code follows the next move', () => {

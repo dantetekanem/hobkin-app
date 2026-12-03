@@ -15,6 +15,7 @@ import { Actions } from './Actions.tsx'
 import { Evidence } from './Evidence.tsx'
 import type { AskCommand } from './ask.ts'
 import { MENU, PanelHeader } from './Header.tsx'
+import { pullMergeOf } from './merge.ts'
 import { NoteRow } from './notes.tsx'
 import { panelSections } from './sections.ts'
 import { whatMatters } from './sidebar.ts'
@@ -108,6 +109,8 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const strip = useTransform(() => 1 - Math.max(0, Math.min(1, (rig.side.get() - STEPS_STRIP) / Math.max(1, width - STEPS_STRIP))))
 
   const matters = useMemo(() => whatMatters(review, chrome.assessment, steps, nodes), [chrome.assessment, nodes, review, steps])
+  // A pull request's merge and CI, as its code host last said them, show in the evidence before any press.
+  const merge = useMemo(() => pullMergeOf(chrome.preparation), [chrome.preparation])
   // A quick link's words go to hobkin at once, and hobkin's chat comes into view to answer.
   const ask = useAskHobkin(chrome.ask)
 
@@ -185,7 +188,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
 
           {/* What the verdict rests on, last in the middle, right above the foot (spec 053). */}
           <div className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
-            <Evidence assessment={chrome.assessment} status={chrome.preparation ? assessmentOf(chrome.preparation) : undefined} parts={matters.units} heading={HEADING} />
+            <Evidence assessment={chrome.assessment} status={chrome.preparation ? assessmentOf(chrome.preparation) : undefined} parts={matters.units} merge={merge} heading={HEADING} />
           </div>
 
           {looks > 0 ? (

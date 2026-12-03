@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
 import type { ReviewNode } from '#shared/review/types.ts'
+import type { ReviewStatus } from '#shared/review/status.ts'
 import { evidenceLines, unansweredWords, unseenNeeds, unseenWords, type EvidenceFacts } from '../src/features/review/panel/evidence.ts'
+import { pullMergeOf, type PullMerge } from '../src/features/review/panel/merge.ts'
 import { headerBadge } from '../src/features/review/panel/sidebar.ts'
 
 type Node = EvidenceFacts['nodes'][number]
@@ -85,6 +87,8 @@ test('a review with no tests, no models and no AI answer yet says so plainly, an
   ])
   assert.ok(lines({ status: { state: 'failed', head: 'h', error: 'It stopped.' } })[1]!.tone !== 'ok')
   assert.equal(lines({ status: { state: 'failed', head: 'h', error: 'It stopped.' } })[1]!.text, 'Stopped before its answer')
+  // A review that finished with no deployment verdict, as when its tests could not run, has no answer coming.
+  assert.equal(lines({ assessment: { summary: summary({ deploy: null, why: 'Baseline: tests did not run.' }) } })[1]!.text, 'No deployment verdict')
   // Some ran and some did not: not a clean pass either.
   assert.equal(lines({ nodes: [testNode('t1', 'passed'), testNode('t2', 'not-run')] })[0]!.tone, 'warn')
   assert.equal(lines({ models: [{ run: 'a', tone: 'ok' }, { run: 'b', tone: 'warn' }] })[2]!.tone, 'warn', 'a model with a part that never ran')
@@ -97,6 +101,27 @@ test('the first press of a yes says how many nodes that need the reviewer are no
   assert.equal(unseenWords(1), '1 node that needs you is not seen yet. U goes to it.')
   assert.equal(unseenNeeds(nodes, new Set(['u1', 'u2', 'u3'])), 0)
   assert.equal(unseenWords(0), null)
+})
+
+test("a pull request's evidence says how it would merge and how its CI stands, before any press, and a read that failed only as advice", () => {
+  const merge = (more: Partial<PullMerge> = {}): PullMerge => ({ head: 'h', base: 'main', state: 'clean', ci: { state: 'passed', total: 3, running: 0, failed: [] }, ...more })
+  const said = (shown: PullMerge) => lines({ merge: shown }).slice(4).map(({ key, tone }) => [key, tone])
+  assert.deepEqual(said(merge()), [['merge', 'ok'], ['ci', 'ok']])
+  assert.deepEqual(said(merge({ state: 'conflicts', ci: { state: 'failed', total: 2, running: 0, failed: ['build'] } })), [['merge', 'bad'], ['ci', 'bad']])
+  assert.deepEqual(said(merge({ state: 'behind', ci: { state: 'running', total: 4, running: 1, failed: [] } })), [['merge', 'warn'], ['ci', 'live']])
+  assert.deepEqual(said(merge({ state: 'unknown', ci: { state: 'none', total: 0, running: 0, failed: [] } })), [['merge', 'quiet'], ['ci', 'quiet']])
+  assert.deepEqual(said({ head: null, base: null, state: null, ci: null, unread: 'gh did not answer.' }), [['merge', 'quiet']])
+  // A finished change with no pull request read says nothing of a merge.
+  assert.equal(lines({}).length, 4)
+})
+
+test("the window reads a pull request's merge from the host's status with care: anything malformed is no merge", () => {
+  const status = (merge: unknown) => ({ merge }) as unknown as ReviewStatus
+  const shown = { head: 'h', base: 'main', state: 'behind', ci: { state: 'running', total: 2, running: 1, failed: [] }, at: '2026-12-02T12:00:00.000Z' }
+  assert.deepEqual(pullMergeOf(status(shown)), { head: 'h', base: 'main', state: 'behind', ci: { state: 'running', total: 2, running: 1, failed: [] } })
+  assert.deepEqual(pullMergeOf(status({ head: null, base: null, state: null, ci: null, unread: 'gh did not answer.' })), { head: null, base: null, state: null, ci: null, unread: 'gh did not answer.' })
+  for (const bad of [null, 'merged', { ...shown, state: 'merged' }, { ...shown, ci: { state: 'green' } }, { ...shown, ci: { ...shown.ci, failed: 'build' } }]) assert.equal(pullMergeOf(status(bad)), null, JSON.stringify(bad))
+  assert.equal(pullMergeOf(null), null)
 })
 
 test("the first press of a yes says when hobkin's own review gives it nothing to go on, and holds nothing back", () => {

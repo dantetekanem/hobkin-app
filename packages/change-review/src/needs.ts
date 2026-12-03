@@ -16,6 +16,11 @@ export interface NeedsFacts {
   unproven: string[]
   /** How many changed definitions a test that ran proves. */
   proven: number
+  /**
+   * How many changed definitions no local test answered for while CI passed at this commit: tests ran there, which lifts
+   * the coverage and proof caps, but they are still among `unproven`, so 9 and 10 stay out of reach.
+   */
+  ciPassed?: number
   /** Test files the change adds or edits. */
   testsChanged: number
   /** Parts that are high. */
@@ -46,7 +51,10 @@ export interface NeedsFacts {
 
 /** The longest evidence hobkin keeps for a score. */
 export const LONGEST_EVIDENCE = 400
+/** Proof by a test hobkin ran. `ci-passed` is not: tests ran in CI, and what they reach is not shown. */
 const PROVEN = new Set(['lifecycle-observed', 'lifecycle', 'isolated'])
+/** The most coverage and proof may be when no test hobkin ran proves a part and CI passed at this commit. */
+const CI_CAP = 7
 const fileOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
 /** Prose on one line: white space made single spaces, with none at the ends. */
@@ -101,6 +109,7 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     changedProof: definitions.filter((node) => PROVEN.has(node.facts.proof.value) && node.extras.testChangedWithIt).length,
     unproven: definitions.filter((node) => !PROVEN.has(node.facts.proof.value)).map((node) => node.symbol),
     proven: definitions.filter((node) => PROVEN.has(node.facts.proof.value)).length,
+    ciPassed: definitions.filter((node) => node.facts.proof.value === 'ci-passed').length,
     testsChanged: files.filter((file) => isTestPath(file.path) && file.status !== 'deleted').length,
     high: parts.filter((node) => node.level?.current === 'high').map((node) => node.symbol),
     undoNone: parts.filter((node) => node.facts.undo.value === 'none').map((node) => node.symbol),
@@ -118,12 +127,22 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
 /** The most each score may be, by the facts, with why: the lowest cap that applies. */
 function capsOf(facts: NeedsFacts): Partial<Record<NeedCriterion, { most: number; why: string }>> {
   const caps: Partial<Record<NeedCriterion, { most: number; why: string }>> = {}
+  // Tests that passed in CI at this commit ran, so the test caps are lifted to 7, never further: hobkin ran none of them.
+  const ci = (facts.ciPassed ?? 0) > 0
   // A change of only TLA+ models is proven by its model check, not by tests: the test caps do not apply to it.
-  if (!facts.conformance && !facts.onlyModels && facts.proven === 0 && facts.unproven.length) caps.coverage = { most: 3, why: `no test that ran proves a changed definition (${named(facts.unproven)})` }
+  if (!facts.conformance && !facts.onlyModels && facts.proven === 0 && facts.unproven.length) {
+    caps.coverage = ci
+      ? { most: CI_CAP, why: `tests passed in CI at this commit, but no test hobkin ran proves a changed definition (${named(facts.unproven)})` }
+      : { most: 3, why: `no test that ran proves a changed definition (${named(facts.unproven)})` }
+  }
   if (facts.brokenModels.length) caps.proof = { most: 3, why: `the model check of ${named(facts.brokenModels)} breaks a rule at this commit` }
   else if (facts.onlyModels && facts.uncheckedModels.length) caps.proof = { most: 4, why: `the model check of ${named(facts.uncheckedModels)} was not run at this commit` }
-  else if (!facts.conformance && !facts.onlyModels && !facts.onlyUnread && facts.testsChanged === 0) caps.proof = { most: 4, why: 'no test was added or changed with the change' }
-  else if (!facts.conformance && !facts.onlyModels && !facts.onlyTests && !facts.onlyUnread && facts.changedProof === 0) caps.proof = { most: 4, why: 'no added or changed test was measured proving a changed definition' }
+  else if (!facts.conformance && !facts.onlyModels && !facts.onlyUnread && facts.testsChanged === 0) caps.proof = { most: ci ? CI_CAP : 4, why: 'no test was added or changed with the change' }
+  else if (!facts.conformance && !facts.onlyModels && !facts.onlyTests && !facts.onlyUnread && facts.changedProof === 0) {
+    caps.proof = ci
+      ? { most: CI_CAP, why: 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition' }
+      : { most: 4, why: 'no added or changed test was measured proving a changed definition' }
+  }
   if (facts.high.length) caps.safety = { most: 5, why: `${named(facts.high)} ${several(facts.high) ? 'are' : 'is'} rated high` }
   if (facts.undoNone.length) caps.rollback = { most: 4, why: `nothing undoes ${named(facts.undoNone)}` }
   // With no monitoring known visibility is set by rule (`capNeeds`). With monitoring given, whether it covers

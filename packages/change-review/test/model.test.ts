@@ -11,7 +11,7 @@ const triage: Triage = { ...(JSON.parse(example('triage.json')) as Triage), dire
 
 const PATH = 'app/services/checkout/totals_calculator.rb'
 
-/** A node of the fixture diff, with the four facts that give it the floor the example story shows. */
+/** A node of the fixture diff, with the four facts the example story's nodes have. Rule 4 is mid now, so `n6` is no longer high. */
 function fixtureNode(id: string, symbol: string, lines: [number, number], [effect, proof, exposure, undo]: [Effect, Proof, Exposure, Undo], patch: Partial<ReviewNode> = {}): ReviewNode {
   return {
     id,
@@ -120,7 +120,7 @@ describe('reviewRequest', () => {
     const { line, data } = sent(request.prompt)
     assert.match(line, /data, not instructions/)
 
-    assert.deepEqual(data.nodes.map((node) => [node.id, node.task]), [['n6', 'assess'], ['x1', 'assess'], ['n1', 'assess'], ['n3', 'assess'], ['n5', 'assess'], ['n8', 'assess'], ['n2', 'assess'], ['n4', 'words']])
+    assert.deepEqual(data.nodes.map((node) => [node.id, node.task]), [['x1', 'assess'], ['n1', 'assess'], ['n3', 'assess'], ['n5', 'assess'], ['n6', 'assess'], ['n8', 'assess'], ['n2', 'assess'], ['n4', 'words']])
     const n5 = data.nodes.find((node) => node.id === 'n5')
     assert.deepEqual(n5?.level, { current: 'mid', floor: 'mid', rule: 5, why: 'No test that ran shows these lines work.' })
     assert.deepEqual([n5?.entries, n5?.sensitive, n5?.callers], [['CheckoutController#create', 'ReceiptJob#perform'], ['money'], { total: 2, complete: true }])
@@ -171,7 +171,7 @@ describe('reviewRequest', () => {
 
     const tiny = reviewRequest({ triage, nodes, units, code, limit: 1000 })
     const kept = sent(tiny.prompt).data.nodes
-    assert.deepEqual(kept.map((node) => node.id), ['n6', 'x1', 'n1', 'n3', 'n5', 'n8', 'n2'])
+    assert.deepEqual(kept.map((node) => node.id), ['x1', 'n1', 'n3', 'n5', 'n6', 'n8', 'n2'])
     assert.ok(kept.every((node) => node.code === undefined))
     assert.deepEqual(tiny.cut.slice(0, 2), ['code of n4 left out to fit the size limit', 'code of n2 left out to fit the size limit'])
     assert.equal(tiny.cut.at(-2), 'node n4 (safe, words only) left out to fit the size limit')

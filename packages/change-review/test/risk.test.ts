@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { floor } from '../src/floor.ts'
 import { readReviewAnswer } from '../src/model.ts'
 import { applyRiskEvents, checkInvariants, nodeLevelOf } from '../src/risk.ts'
-import type { Effect, Exposure, FloorExtras, Proof, ReviewNode, RiskEvent, Undo } from '../src/types.ts'
+import type { Effect, Exposure, Finding, FloorExtras, Proof, ReviewNode, RiskEvent, Undo } from '../src/types.ts'
 
 interface Spec extends FloorExtras {
   effect?: Effect
@@ -122,6 +122,19 @@ describe('applyRiskEvents', () => {
     assert.deepEqual(checkInvariants(after), [])
   })
 
+  it('a changed contract no test hobkin ran shows working holds its mid floor: an argument never makes it safe', () => {
+    const lower = (id: string): RiskEvent => event({ node: id, level: 'safe', direction: 'down', evidence_kind: 'equivalent', evidence: 'Every consumer reads the new column through the same accessor.' })
+    const proofs = ['none', 'mocked', 'isolated', 'unknown', 'ci-passed'] as const
+    const { nodes: after, rejected } = apply(proofs.map((proof) => node(proof, { effect: 'data', proof })), proofs.map(lower))
+    assert.deepEqual(after.map((n) => [n.level?.rule, n.level?.current]), proofs.map(() => [4, 'mid']))
+    assert.equal(rejected.length, proofs.length)
+    assert.match(rejected[0]!.reason, /floor rule 4/)
+    // A test that went through a request to it, or a part no test applies to, is lowered on named evidence as before.
+    const argued = apply([node('shown', { effect: 'data', proof: 'lifecycle' }), node('constant', { effect: 'data', proof: 'not-applicable' })], [lower('shown'), { ...lower('constant'), evidence_kind: 'unreferenced' }])
+    assert.deepEqual(argued.rejected, [])
+    assert.deepEqual(argued.nodes.map((n) => n.level?.current), ['safe', 'safe'])
+  })
+
   it('does not change its input', () => {
     const nodes = [node('a')]
     const copy = structuredClone(nodes)
@@ -197,6 +210,36 @@ describe('checkInvariants', () => {
     const t = node('t', { effect: 'text', proof: 'none' })
     t.level = { floor: 'safe', rule: 2, current: 'safe', why: [], if: [] }
     assert.deepEqual(checkInvariants([t]), [])
+  })
+  it('lists a safe node whose tests ran only in CI: hobkin did not run them', () => {
+    const ci = node('ci', { proof: 'ci-passed' })
+    ci.level = { floor: 'mid', rule: 5, current: 'safe', why: [], if: [] }
+    assert.match(checkInvariants([ci])[0]?.text ?? '', /safe with proof ci-passed/)
+  })
+  it('lists a high node with no named break: missing proof, a gap, a guess or callers not all listed is no break', () => {
+    const high = (id: string, spec: Spec, findings: Finding[] = []) => {
+      const made = node(id, spec)
+      made.level = { floor: 'mid', rule: 5, current: 'high', why: [], if: [] }
+      made.findings = findings
+      return made
+    }
+    const named = [
+      high('broken', { broken: 'app/a.rb:4 still calls the removed charge.' }),
+      high('undone', { undo: 'none' }),
+      high('failing', {}, [{ rule: 'failing-test', text: 'test/a_test.rb fails here with the change in place.', by: 'proof' }]),
+      high('dangling', {}, [{ rule: 'dangling-reference', text: 'charge is removed while app/a.rb:4 still refers to it.', by: 'search' }]),
+      high('raised', {}, [{ rule: 'retry-doubles-charge', text: 'The retry loop calls charge twice when the first call times out.', by: 'model' }]),
+    ]
+    assert.deepEqual(checkInvariants(named), [])
+    const unnamed = [
+      high('floor-only', {}, [{ rule: 'not-shown-by-a-test', text: 'no test that ran shows the change', by: 'floor' }]),
+      high('unlisted', { undo: 'none', exposure: 'not-established' }),
+      high('flagged', { undo: 'none', exposure: 'nobody-yet', proof: 'none' }),
+      ...['pre-existing', 'coverage-gap', 'hypothesis', 'model-only', 'unresolved-reference', 'not-mapped', 'added-by-reviewer'].map((rule) => high(rule, {}, [{ rule, text: `What the ${rule} finding says.`, by: 'model' }])),
+    ]
+    const found = checkInvariants(unnamed)
+    assert.deepEqual(found.map((violation) => violation.node), unnamed.map((made) => made.id))
+    assert.match(found[0]!.text, /high with no named break/)
   })
 })
 

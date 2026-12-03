@@ -534,7 +534,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
                 <div ref={graph} className="absolute inset-0">
                   <Graph />
                 </div>
-                <StoryLayer canvas={canvas} panelHeight={panelHeight} units={assessment?.units?.units} ask={ask} resume={resume} />
+                <StoryLayer canvas={canvas} panelHeight={panelHeight} units={assessment?.units?.units} blind={assessment?.blind?.check ?? null} ask={ask} resume={resume} />
                 <Outline panelHeight={panelHeight} />
                 <WireCard />
               </>

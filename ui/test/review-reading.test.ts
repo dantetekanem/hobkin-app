@@ -6,7 +6,7 @@ import { IDLE_STATUS, type OpenedReview, type ReviewStatus } from '../../shared/
 import type { Review } from '../../shared/review/types.ts'
 import { pressKey } from '../src/features/review/keys.ts'
 import { createReviewLoader, type ReviewCommands } from '../src/features/review/loader.ts'
-import { changeDescription, riskBadge, unitInFocus } from '../src/features/review/reading/model.ts'
+import { changeDescription, riskBadge, secondReader, toStepUnit, unitInFocus, unitMark } from '../src/features/review/reading/model.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession } from '../src/features/review/state/session.ts'
 
@@ -71,6 +71,28 @@ test('the code panel explains the unit of the node it shows, or else the most wo
   assert.equal(unitInFocus(units.units, nodes, idOf('connectMain'))?.id, 'u4', 'the node the reviewer is on')
   assert.equal(unitInFocus(units.units, [sample.nodes[0]!], null), undefined)
   assert.equal(unitInFocus(null, nodes, null), undefined, 'a review with no change review has none')
+})
+
+test('a mid unit rated for a changed contract nothing shows working carries that mark, and the code panel has it too', () => {
+  const mid = units.units.find((unit) => unit.level === 'mid')!
+  const contract = { ...mid, why_level: ['Floor rule 4: It changes an interface other code uses, everyone runs it, and no test goes through a request to it.', 'contract change, not shown working'] }
+  assert.equal(unitMark(contract), 'Contract change, not shown working')
+  assert.equal(toStepUnit(contract).mark, 'Contract change, not shown working')
+  // A mid unit for any other reason has none, and a high one is marked as a part that can break.
+  assert.equal(unitMark(mid), null)
+  assert.equal(unitMark({ ...contract, level: 'high' }), null)
+})
+
+test("the second reader's level is told only where it disagreed with the unit and would give another", () => {
+  const unit = { id: 'u4', level: 'mid' } as const
+  const answer = (agree: 'yes' | 'no', level: 'safe' | 'mid' | 'high' | null) => ({ units: [{ id: 'u4', agree, level_i_would_give: level, understood: 'yes' as const, context: 'about right' as const }], needs: [] })
+  assert.equal(secondReader(answer('no', 'high'), unit), 'high')
+  assert.equal(secondReader(answer('no', 'safe'), unit), 'safe')
+  assert.equal(secondReader(answer('no', 'mid'), unit), null, 'the same level')
+  assert.equal(secondReader(answer('no', null), unit), null, 'no level given')
+  assert.equal(secondReader(answer('yes', 'high'), unit), null, 'it agreed')
+  assert.equal(secondReader(answer('no', 'high'), { id: 'u5', level: 'mid' }), null, "another unit's answer")
+  assert.equal(secondReader(null, unit), null, 'no blind check')
 })
 
 test('a review whose change review is still running shows its progress, and opens only once that is ready: never half made', async () => {

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { findAgenticSearch, readPack, runScan, scanAnchors } from '../src/scan.ts'
+import { findAgenticSearch, readPack, runScan, SCAN_BUDGET_MS, SCAN_TIMEOUT_MS, scanAnchors } from '../src/scan.ts'
 
 /** A trimmed pack written by agentic-search 0.7.1 for a commit of this repository, code text left out. */
 const PACK: unknown = JSON.parse(readFileSync(new URL('./fixtures/scan-pack.json', import.meta.url), 'utf8'))
@@ -174,8 +174,19 @@ test('runScan runs agentic-search on the range, reads its pack and removes the f
   assert.equal(answer.ok && answer.scan.anchors.length, 7)
   const args = fake.args()
   const out = args[args.indexOf('--output-dir') + 1]!
-  assert.deepEqual(args.filter((arg) => arg !== out), ['scan', '--diff', 'aaa..bbb', '--cwd', fake.dir, '--json', '--output-dir', '--callers', 'all', '--tests', 'all', '--max-anchors', '200', '--max-nodes', '300', '--max-depth', '2'])
+  assert.deepEqual(args.filter((arg) => arg !== out), ['scan', '--diff', 'aaa..bbb', '--cwd', fake.dir, '--json', '--output-dir', '--callers', 'all', '--tests', 'all', '--budget-ms', '90000', '--max-anchors', '200', '--max-nodes', '300', '--max-depth', '2'])
   assert.equal(existsSync(out), false, 'the pack holds source, so its folder is removed')
+})
+
+test('runScan looks one call out and gives the scan a time budget inside its timeout, unless told otherwise', async (t) => {
+  const fake = fakeProgram(t, "fs.mkdirSync(out, { recursive: true })\nfs.writeFileSync(out + '/pack.json', '{}')")
+  const value = (args: string[], name: string) => args[args.indexOf(name) + 1]
+  await runScan({ cwd: fake.dir, base: 'a', head: 'b', program: fake.program })
+  assert.deepEqual([value(fake.args(), '--max-depth'), value(fake.args(), '--budget-ms')], ['1', '90000'])
+  assert.equal(SCAN_BUDGET_MS, 90_000)
+  assert.ok(SCAN_BUDGET_MS < SCAN_TIMEOUT_MS)
+  await runScan({ cwd: fake.dir, base: 'a', head: 'b', program: fake.program, depth: 3, budgetMs: 5000 })
+  assert.deepEqual([value(fake.args(), '--max-depth'), value(fake.args(), '--budget-ms')], ['3', '5000'])
 })
 
 test('runScan answers why when the scan fails, writes no pack, or takes too long', async (t) => {
@@ -214,6 +225,29 @@ test("a scan that agentic-search refuses for a newer option, by name, runs once 
   const refusing = fakeProgram(t, "process.stderr.write('agentic-search: --max-anchors must be an integer from 1 to 100\\n'); process.exit(2)")
   assert.deepEqual(await runScan({ cwd: refusing.dir, base: 'a', head: 'b', program: refusing.program, maxAnchors: 500 }), { ok: false, reason: '--max-anchors must be an integer from 1 to 100' })
 })
+
+test('every newer option an older agentic-search refuses is recorded, and the scan says its callers and tests may be incomplete', async (t) => {
+  const refusal = (name: string) => `agentic-search: Unknown option '${name}'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- "${name}"\n`
+  const oldest = fakeProgram(
+    t,
+    `for (const name of ['--callers', '--tests', '--budget-ms']) if (args.includes(name)) { process.stderr.write(${JSON.stringify(refusal('NAME'))}.replaceAll('NAME', name)); process.exit(2) }\nfs.mkdirSync(out, { recursive: true }); fs.writeFileSync(out + '/pack.json', ${JSON.stringify(JSON.stringify(PACK))})`,
+  )
+  const answer = await runScan({ cwd: oldest.dir, base: 'aaa', head: 'bbb', program: oldest.program })
+  assert.ok(answer.ok)
+  const note = 'This agentic-search does not take --callers, --tests and --budget-ms, so the scan ran without them: its caller and test coverage may be incomplete. agentic-search 0.8.0 or newer takes them.'
+  assert.deepEqual(answer.refused, { options: ['--callers', '--tests', '--budget-ms'], note })
+  assert.equal(answer.scan.coverage.truncated, true)
+  assert.equal(answer.scan.coverage.notes.at(-1), note)
+  assert.ok(!takesAny(oldest.args(), ['--callers', '--tests', '--budget-ms']), 'the last run took none of them')
+
+  const current = fakeProgram(t, `fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(out + '/pack.json', ${JSON.stringify(JSON.stringify(PACK))})`)
+  const taken = await runScan({ cwd: current.dir, base: 'aaa', head: 'bbb', program: current.program })
+  assert.ok(taken.ok)
+  assert.deepEqual([taken.refused, taken.scan.coverage.truncated], [undefined, false])
+})
+
+/** Whether the arguments name any of the options. */
+const takesAny = (args: readonly string[], names: readonly string[]) => names.some((name) => args.includes(name))
 
 test('agentic-search is found on PATH first, then in the usual install folders', (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'change-review-find-')))

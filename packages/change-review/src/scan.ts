@@ -396,6 +396,11 @@ export function readPack(pack: unknown): Scan {
 // ───────────────────────── Running the scan ─────────────────────────
 
 export const SCAN_TIMEOUT_MS = 120_000
+/**
+ * The git and ripgrep time a diff scan may take, well inside its timeout: a scan that uses it up still writes its pack,
+ * and says in its coverage what it did not get to, which the review reads as not looked for.
+ */
+export const SCAN_BUDGET_MS = 90_000
 
 /** Where agentic-search is found when PATH does not have it, as for an app opened from the Finder: pnpm's and Homebrew's folders. */
 const PLACES = [join(homedir(), 'Library', 'pnpm', 'bin'), join(homedir(), 'Library', 'pnpm'), join(homedir(), '.local', 'share', 'pnpm'), '/opt/homebrew/bin', '/usr/local/bin']
@@ -415,7 +420,11 @@ export function findAgenticSearch({ path = process.env.PATH ?? '', places = PLAC
   return null
 }
 
-export type ScanOutcome = { ok: true; scan: Scan } | { ok: false; reason: string }
+/**
+ * A scan that ran, or why it could not. `refused`: the newer options the installed agentic-search did not take, which
+ * the scan ran without, and the note its coverage says that in.
+ */
+export type ScanOutcome = { ok: true; scan: Scan; refused?: { options: string[]; note: string } } | { ok: false; reason: string }
 
 export interface ScanRequest {
   cwd: string
@@ -426,8 +435,10 @@ export interface ScanRequest {
   timeoutMs?: number
   maxAnchors?: number
   maxNodes?: number
-  /** Call hops around each changed definition. */
+  /** Call hops around each changed definition: one, unless set. The walk to entry points goes further, a caller at a time. */
   depth?: number
+  /** The git and ripgrep time the scan may take, in milliseconds: `SCAN_BUDGET_MS` unless set. */
+  budgetMs?: number
   /** List every call site of each changed definition, so a caller list can be complete. On unless set to `false`. */
   allCallers?: boolean
   /** List every test that references a changed definition, changed or not, in `testDefinitions`. On unless set to `false`. */
@@ -437,25 +448,42 @@ export interface ScanRequest {
 
 const option = (flagName: string, value: number | undefined) => (value === undefined ? [] : [flagName, String(value)])
 
-/** Options newer releases of agentic-search take, each with a value, that an older one refuses: every caller, every test. */
-const NEWER_OPTIONS = ['--callers', '--tests']
+/**
+ * Options newer releases of agentic-search take, each with a value, that an older one refuses: every caller, every
+ * test, a time budget (0.8.0 takes all three).
+ */
+const NEWER_OPTIONS = ['--callers', '--tests', '--budget-ms']
+
+/** The newer option agentic-search refused by name, or null for any other refusal. */
+const refusedOption = (reason: string): string | null => {
+  const refused = /unknown option '(--[\w-]+)'/i.exec(reason)?.[1]
+  return refused && NEWER_OPTIONS.includes(refused) ? refused : null
+}
 
 /**
  * The same arguments without the one newer option agentic-search refused by name, so the scan runs once more with the
  * tool's own limits there. Null for any other refusal, which stops the scan with what the tool said.
  */
 export function withoutRefusedOption(args: readonly string[], reason: string): string[] | null {
-  const refused = /unknown option '(--[\w-]+)'/i.exec(reason)?.[1]
-  const at = refused && NEWER_OPTIONS.includes(refused) ? args.indexOf(refused) : -1
+  const refused = refusedOption(reason)
+  const at = refused ? args.indexOf(refused) : -1
   return at < 0 ? null : [...args.slice(0, at), ...args.slice(at + 2)]
 }
 
+/** What a scan that ran without the newer options an older agentic-search refused says of itself. */
+function refusedOptionsNote(options: readonly string[]): string {
+  const names = options.length < 2 ? (options[0] ?? '') : `${options.slice(0, -1).join(', ')} and ${options.at(-1)}`
+  const them = options.length === 1 ? 'it' : 'them'
+  return `This agentic-search does not take ${names}, so the scan ran without ${them}: its caller and test coverage may be incomplete. agentic-search 0.8.0 or newer takes ${them}.`
+}
+
 /**
- * Scans the change from `base` to `head` in the checkout at `cwd`. The pack holds source, so it is written to a
- * folder of its own, read, and removed. A scan that cannot run answers why, never a partial scan.
+ * Scans the change from `base` to `head` in the checkout at `cwd`, one call out and within a time budget unless told
+ * otherwise. The pack holds source, so it is written to a folder of its own, read, and removed. A scan that cannot run
+ * answers why, never a partial scan.
  */
-export function runScan({ cwd, base, head, program, timeoutMs = SCAN_TIMEOUT_MS, maxAnchors, maxNodes, depth, allCallers = true, allTests = true, signal }: ScanRequest): Promise<ScanOutcome> {
-  return scanOf(['--diff', `${base}..${head}`], { cwd, program, timeoutMs, maxAnchors, maxNodes, depth, allCallers, allTests, signal })
+export function runScan({ cwd, base, head, program, timeoutMs = SCAN_TIMEOUT_MS, maxAnchors, maxNodes, depth = 1, budgetMs = SCAN_BUDGET_MS, allCallers = true, allTests = true, signal }: ScanRequest): Promise<ScanOutcome> {
+  return scanOf(['--diff', `${base}..${head}`], { cwd, program, timeoutMs, maxAnchors, maxNodes, depth, budgetMs, allCallers, allTests, signal })
 }
 
 export interface AnchorScanRequest {
@@ -476,7 +504,7 @@ export function scanAnchors({ cwd, anchors, program, timeoutMs = SCAN_TIMEOUT_MS
   return scanOf(anchors.flatMap((anchor) => ['--anchor', anchor]), { cwd, program, timeoutMs, maxAnchors: anchors.length, depth: 1, allCallers: true, signal })
 }
 
-async function scanOf(target: string[], { cwd, program, timeoutMs = SCAN_TIMEOUT_MS, maxAnchors, maxNodes, depth, allCallers, allTests, signal }: Omit<ScanRequest, 'base' | 'head'>): Promise<ScanOutcome> {
+async function scanOf(target: string[], { cwd, program, timeoutMs = SCAN_TIMEOUT_MS, maxAnchors, maxNodes, depth, budgetMs, allCallers, allTests, signal }: Omit<ScanRequest, 'base' | 'head'>): Promise<ScanOutcome> {
   const file = program ?? findAgenticSearch()
   if (!file) return { ok: false, reason: 'agentic-search is not installed.' }
   const folder = mkdtempSync(join(tmpdir(), 'change-review-scan-'))
@@ -492,12 +520,14 @@ async function scanOf(target: string[], { cwd, program, timeoutMs = SCAN_TIMEOUT
       out,
       ...(allCallers ? ['--callers', 'all'] : []),
       ...(allTests ? ['--tests', 'all'] : []),
+      ...option('--budget-ms', budgetMs),
       ...option('--max-anchors', maxAnchors),
       ...option('--max-nodes', maxNodes),
       ...option('--max-depth', depth),
     ]
     // The pack on disk is what is read; the same report on stdout is not needed.
     const scanned = () => runProgram(file, args, { cwd, env: { ...process.env, NO_COLOR: '1' }, timeoutMs, group: true, ignoreStdout: true, signal })
+    const refused: string[] = []
     let run = await scanned()
     for (;;) {
       if (!run.started) return { ok: false, reason: `agentic-search could not start: ${run.reason}` }
@@ -505,9 +535,11 @@ async function scanOf(target: string[], { cwd, program, timeoutMs = SCAN_TIMEOUT
       if (run.aborted) return { ok: false, reason: 'the scan was stopped.' }
       if (run.code === 0) break
       const said = run.stderr.toString('utf8').trim().split('\n')[0]?.replace(/^agentic-search:\s*/, '')
-      // An older agentic-search refuses a newer option by name: it runs once more without that one.
-      const fewer = said ? withoutRefusedOption(args, said) : null
-      if (!fewer) return { ok: false, reason: said || `the scan stopped with code ${run.code}.` }
+      // An older agentic-search refuses a newer option by name: it runs once more without that one, and each is kept.
+      const newer = said ? refusedOption(said) : null
+      const fewer = said && newer ? withoutRefusedOption(args, said) : null
+      if (!newer || !fewer) return { ok: false, reason: said || `the scan stopped with code ${run.code}.` }
+      refused.push(newer)
       args = fewer
       run = await scanned()
     }
@@ -517,7 +549,13 @@ async function scanOf(target: string[], { cwd, program, timeoutMs = SCAN_TIMEOUT
     } catch {
       return { ok: false, reason: 'the scan wrote no readable pack.json.' }
     }
-    return { ok: true, scan: readPack(pack) }
+    const scan = readPack(pack)
+    if (!refused.length) return { ok: true, scan }
+    // What it ran without can leave callers and tests out: the coverage says so, and the scan is not taken as whole.
+    const note = refusedOptionsNote(refused)
+    scan.coverage.notes.push(note)
+    scan.coverage.truncated = true
+    return { ok: true, scan, refused: { options: refused, note } }
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

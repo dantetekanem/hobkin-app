@@ -63,7 +63,7 @@ export function isChangedCode(node: Pick<ReviewNode, 'kind' | 'change'> | undefi
 }
 
 /** The two ends of a call wire, or null for any other wire. A `called-by` wire runs from the code its caller calls. */
-function callOf(edge: TrailGraph['edges'][number]): { caller: string; callee: string } | null {
+export function callOf(edge: TrailGraph['edges'][number]): { caller: string; callee: string } | null {
   if (edge.kind === 'calls') return { caller: edge.from, callee: edge.to }
   if (edge.kind === 'called-by') return { caller: edge.to, callee: edge.from }
   return null
@@ -127,13 +127,23 @@ function walkUp(graph: TrailGraph, id: string, index: ReadonlyMap<string, number
   return { ways: roots.length > 0 ? roots : entries, towardChange }
 }
 
-/** Why a part of the change has no way in: the review's reason, an older review's line, why nothing wires it, or what the graph shows. */
+/** Why code the review shows a caller of has no way in. */
+const NONE_LEADS_IN = 'None of its callers in the review leads to a way in.'
+/** An older review's line for code the scan found no caller of. */
+const FOUND_NO_CALLER = /found nothing that calls it/i
+
+/**
+ * Why a part of the change has no way in: the review's reason, an older review's line, why nothing wires it, or what
+ * the graph shows. A call wire to it is a caller the scan missed, so it is never said to have none.
+ */
 function whyNone(node: TrailNode, called: boolean): string {
   const none = node.lifecycle?.none
+  const path = node.lifecycle?.path
+  if (called && (none === 'no-callers' || FOUND_NO_CALLER.test(path ?? ''))) return NONE_LEADS_IN
   if (none) return NO_WAY_IN[none]
-  if (node.lifecycle?.path) return node.lifecycle.path
+  if (path) return path
   if (node.unwired) return node.unwired
-  return called ? 'None of its callers in the review leads to a way in.' : 'The review shows no caller of it.'
+  return called ? NONE_LEADS_IN : 'The review shows no caller of it.'
 }
 
 /** The way in to a part of the change, or null for anything else. */

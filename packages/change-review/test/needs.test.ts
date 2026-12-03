@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readReviewAnswer, reviewRequest } from '../src/model.ts'
-import { capNeeds, type NeedsFacts } from '../src/needs.ts'
+import { capNeeds, needsFacts, type NeedsFacts } from '../src/needs.ts'
 import type { Answered, NeedScore, ReviewNode, Triage } from '../src/types.ts'
 
 const known = { nodes: [{ id: 'n1' }], units: [{ id: 'u1' }], claims: [] }
@@ -93,6 +93,26 @@ test("a cap's words join the evidence as one clean line, whatever the names it g
     assert.doesNotMatch(kept!.evidence, /\s{2}|[\r\n]|\(\)|: and/, kept!.evidence)
     assert.ok(kept!.evidence.length <= 400)
   }
+})
+
+test('tests that passed in CI at this commit lift the coverage and proof caps to 7, never to 9 or 10 without a test hobkin ran', () => {
+  const ci = facts({ unproven: ['total'], proven: 0, testsChanged: 1, changedProof: 0, ciPassed: 1 })
+  const eights = answered({ ...five, coverage: score(8), proof: score(8) })
+  const lifted = capNeeds(eights, ci, 'abc123')
+  assert.deepEqual([lifted.scores.coverage!.score, lifted.scores.proof!.score], [7, 7])
+  assert.equal(lifted.scores.coverage!.capped!.why, 'tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total)')
+  assert.equal(lifted.scores.proof!.capped!.why, 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition')
+  const local = capNeeds(eights, { ...ci, ciPassed: 0 }, 'abc123')
+  assert.deepEqual([local.scores.coverage!.score, local.scores.proof!.score], [3, 4])
+
+  // Measured from the parts: a part CI ran tests for is counted, and stays among those no test hobkin ran proves.
+  const part = { ...node, facts: { ...node.facts, effect: { value: 'behaviour', evidence: '' }, proof: { value: 'ci-passed', evidence: 'Tests passed in CI at this commit.' } } } as ReviewNode
+  const measured = needsFacts({ nodes: [part], files: [{ path: 'src/total.js', status: 'modified', added: 1, deleted: 1, binary: false }, { path: 'test/total.test.js', status: 'added', added: 4, deleted: 0, binary: false }], checks: [], monitoring: true })
+  assert.deepEqual([measured.ciPassed, measured.proven, measured.unproven], [1, 0, ['total']])
+  const problems: string[] = []
+  const near = capNeeds({ kind: 'bug-fix', scores: { coverage: { score: 9, evidence: 'CI passed at this commit.', facts: ['n1:proof'] } } }, measured, 'abc123', problems)
+  assert.equal(near.scores.coverage, undefined)
+  assert.match(problems[0] ?? '', /^needs\.scores\.coverage: near-complete coverage conflicts with unproven parts or branch gaps: total/)
 })
 
 test('a change nothing reads is not held for tests it has no code to run', () => {

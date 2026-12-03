@@ -3,6 +3,9 @@ import type { HostedChecks } from '../../../packages/change-review/src/types.ts'
 import type { HostApi } from './code-hosts.ts'
 import type { GhCall } from './gh.ts'
 
+/** Whether CI passed at a commit, and whether it is still to come there, as the change review reads hosted checks. */
+export { checksPending, ciPassedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
+
 type PullTarget = Extract<ReviewTarget, { kind: 'pull' }>
 
 const FULL_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i

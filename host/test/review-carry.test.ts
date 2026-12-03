@@ -55,7 +55,7 @@ function reviewed(t: TestContext, { callers = [] }: { callers?: { path: string; 
   store.write(TARGET, review, files, { preparedAt: '2026-11-22T10:00:00.000Z', storyBy: 'host' })
   const folder = assessmentFolder(root, TARGET, built)
   mkdirSync(folder, { recursive: true })
-  writeFileSync(join(folder, 'graph.json'), JSON.stringify({ nodes: [], runs: [{ kind: 'baseline', tests: ['test/total.test.js'], failed: [] }] }))
+  writeFileSync(join(folder, 'graph.json'), JSON.stringify({ nodes: [], runs: [{ kind: 'baseline', tests: ['test/total.test.js'], failed: [], outcome: 'passed', exit_code: 0 }] }))
   writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [] }))
   writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'model', at: '2026-11-22T10:00:00.000Z' } satisfies AssessmentSummary))
 
@@ -80,7 +80,7 @@ function reviewed(t: TestContext, { callers = [] }: { callers?: { path: string; 
     git('checkout', '--quiet', 'main')
     return head
   }
-  return { repo, root, store, built, rebaseOnto, commitOnBranch }
+  return { repo, root, store, built, folder, rebaseOnto, commitOnBranch }
 }
 
 /** The carry, with a stand-in scan and test run that count what they are asked, and the repository as its checkout. */
@@ -151,6 +151,8 @@ test('the background carries a change whose tracked pull moved instead of buildi
   const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
   const { carry } = carrier(project)
   const reads: string[] = []
+  // A pull request that just moved waits ten minutes for its pushes to settle before the background looks again.
+  let clock = Date.parse('2026-11-22T11:00:00.000Z')
   const assessments = new Assessments({ root: project.root, run: async () => Promise.reject(new Error('no model is asked')), repoOf: () => project.repo })
   const reviews = new Reviews({
     store: project.store,
@@ -163,10 +165,15 @@ test('the background carries a change whose tracked pull moved instead of buildi
     head: () => head,
     assessments,
     carry: (_target, at) => carry(at),
+    now: () => clock,
   })
   t.after(() => reviews.close())
 
-  reviews.watch([{ id: 'change:shop:4c9e21', head, project: 'Shop' }])
+  const watched = [{ id: 'change:shop:4c9e21', head, project: 'Shop' }]
+  reviews.watch(watched)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  clock += 10 * 60_000 + 1
+  reviews.watch(watched)
   for (let turn = 0; turn < 100 && !project.store.has(TARGET, head); turn += 1) await new Promise((resolve) => setTimeout(resolve, 20))
 
   assert.deepEqual(reads, [], 'nothing was built again')
@@ -175,8 +182,8 @@ test('the background carries a change whose tracked pull moved instead of buildi
   assert.equal(reviews.list().reviews.find((row) => row.id === 'change:shop:4c9e21')?.carried?.from, project.built)
 })
 
-test('Review again with nothing changed says so, and that it costs a whole review, and builds only on a second press', async (t) => {
-  const project = reviewed(t)
+/** Reviews over the project's review, whose builds are only counted, by the commit each would read. */
+function rebuilding(t: TestContext, project: ReturnType<typeof reviewed>) {
   const reads: string[] = []
   const reviews = new Reviews({
     store: project.store,
@@ -190,7 +197,13 @@ test('Review again with nothing changed says so, and that it costs a whole revie
     assessments: new Assessments({ root: project.root, run: async () => Promise.reject(new Error('no model is asked')), repoOf: () => project.repo }),
   })
   t.after(() => reviews.close())
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+  return { reviews, reads }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+
+test('Review again with nothing changed says so, and that it costs a whole review, and builds only on a second press', async (t) => {
+  const project = reviewed(t)
+  const { reviews, reads } = rebuilding(t, project)
 
   const first = reviews.prepare('change:shop:4c9e21', { refresh: true, asked: true })
   await settle()
@@ -201,6 +214,22 @@ test('Review again with nothing changed says so, and that it costs a whole revie
   reviews.prepare('change:shop:4c9e21', { refresh: true, asked: true })
   await settle()
   assert.deepEqual(reads, [project.built], 'the second press builds it')
+})
+
+test("Run again on a review that gave no deployment verdict, or whose tests did not run, builds on the first press: that is hobkin's to fix", async (t) => {
+  const unrun = { nodes: [], runs: [{ kind: 'baseline', tests: ['test/total.test.js'], failed: [], outcome: 'setup-failed', exit_code: 1, not_run: 'Could not find rack-3.2.9 (Bundler::GemNotFound).' }] }
+  const noVerdict = { level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'model', at: '2026-11-22T10:00:00.000Z', deploy: null, why: 'Baseline: setup failed; tests did not run.' } satisfies AssessmentSummary
+  for (const [file, saved] of [['graph.json', unrun], ['summary.json', noVerdict]] as const) {
+    const project = reviewed(t)
+    writeFileSync(join(project.folder, file), JSON.stringify(saved))
+    const { reviews, reads } = rebuilding(t, project)
+
+    const first = reviews.prepare('change:shop:4c9e21', { refresh: true, asked: true })
+    await settle()
+
+    assert.equal(first.again, undefined, file)
+    assert.deepEqual(reads, [project.built], file)
+  }
 })
 
 test('main changed something the change imports, calls or names, or that its tests import: it is built again', async (t) => {

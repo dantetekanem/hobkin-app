@@ -10,7 +10,7 @@ import type { ProofRequest, ProofResult, Runbook } from '../src/proof.ts'
 import { reviewChange } from '../src/pipeline.ts'
 import type { ScanOutcome } from '../src/scan.ts'
 import { applyRiskEvents } from '../src/risk.ts'
-import type { Graph, Level, ModelCheck, ModelRunner, Progress, ReviewNode, Scan, ScanAnchor, Units } from '../src/types.ts'
+import type { Graph, HostedChecks, Level, ModelCheck, ModelRunner, Progress, ReviewNode, Scan, ScanAnchor, Units } from '../src/types.ts'
 
 /** A git repository whose base commit holds `before` and whose head commit holds `after` on top of it. */
 function repoOf(t: TestContext, before: Record<string, string>, after: Record<string, string>) {
@@ -221,35 +221,37 @@ function fakeModel() {
 
 const levelsOf = (units: Units) => Object.fromEntries(units.units.map((unit) => [unit.nodes.join(','), unit.level])) as Record<string, Level>
 
-test('internal signature migration is not a deployment break; real contract, data and consumer risks remain', async (t) => {
+test('internal signature migration is not a deployment break; contract, data and consumer risks say what is missing, at mid, never high without a named break', async (t) => {
   const path = 'src/Enemy.js'
   const before = 'export default class Enemy {\n  async moveAway(apCost = 10) {\n    this.enemy.ap -= apCost;\n  }\n  async turn(turn) {\n    await this.moveAway();\n  }\n}\n'
   const after = before.replace('moveAway(apCost = 10)', 'moveAway(destination, apCost)').replace('await this.moveAway();', 'await this.moveAway(turn.destination, 10);')
   const { repo, base, head, out } = repoOf(t, { [path]: before }, { [path]: after })
   const anchor: ScanAnchor = { id: 'move', symbol: 'Enemy.moveAway', kind: 'method', path, startLine: 2, endLine: 4, changedLines: [2], signatureChanged: true, language: 'javascript', status: 'modified', tests: [], callers: { total: 1, shown: 1, complete: true }, callSites: [{ id: 'turn', symbol: 'Enemy.turn', path, line: 6, text: 'await this.moveAway(turn.destination, 10);', resolution: 'exact', guards: [] }] }
-  const cases: [string, Partial<ScanAnchor>, Level][] = [
-    ['complete internal migration', {}, 'mid'],
-    ['within-repo export', { entry: { kind: 'export', exact: true } }, 'mid'],
-    ['incomplete callers', { callers: { total: 2, shown: 1, complete: false } }, 'high'],
-    ['ambiguous consumer', { callSites: [{ ...anchor.callSites![0]!, resolution: 'static_candidate' }] }, 'high'],
-    ['published package contract', { entry: { kind: 'export', exact: true, doors: [{ kind: 'export', title: 'package export', file: 'package.json', line: 1 }] } }, 'high'],
-    ['serialized data', { effects: [{ kind: 'write', line: 3, text: 'persistent write' }] }, 'high'],
+  // Each case: whether the internal call shape is accounted for, the floor's rule, and what its finding says is missing.
+  const cases: [string, Partial<ScanAnchor>, boolean, number, string][] = [
+    ['complete internal migration', {}, true, 5, 'not-shown-by-a-test'],
+    ['within-repo export', { entry: { kind: 'export', exact: true } }, true, 5, 'not-shown-by-a-test'],
+    ['incomplete callers', { callers: { total: 2, shown: 1, complete: false } }, false, 5, 'not-shown-by-a-test'],
+    ['ambiguous consumer', { callSites: [{ ...anchor.callSites![0]!, resolution: 'static_candidate' }] }, false, 4, 'tests-not-run'],
+    ['published package contract', { entry: { kind: 'export', exact: true, doors: [{ kind: 'export', title: 'package export', file: 'package.json', line: 1 }] } }, false, 4, 'tests-not-run'],
+    ['serialized data', { effects: [{ kind: 'write', line: 3, text: 'persistent write' }] }, false, 4, 'tests-not-run'],
   ]
-  for (const [name, patch, expected] of cases) {
+  for (const [name, patch, compatible, rule, missing] of cases) {
     const scan = scanWith([{ ...anchor, ...patch }])
     const result = await reviewChange({ cwd: repo, base, head, out: `${out}-${name.replaceAll(' ', '-')}`, scan: scanning(scan), proof: noTestsRan, ratingTries: 0,
       entriesAbove: async () => ({ entries: {}, notes: [], stops: {} }), entryTests: async () => ({ ok: false, reason: 'not searched in this fixture' }),
-      model: expected === 'mid' ? async ({ pass }) => pass !== 'review' ? null : JSON.stringify({ events: [{ node: 'move', level: 'high', direction: 'up', aspect: 'failure', origin: 'introduced', evidence: 'Both callers pass the destination and cost. No broken caller is shown.', comparison: 'Base selected its destination; head receives it from the migrated internal caller.', grounding: { kind: 'code-path', trigger: 'a retreat turn', trace: [
+      model: compatible ? async ({ pass }) => pass !== 'review' ? null : JSON.stringify({ events: [{ node: 'move', level: 'high', direction: 'up', aspect: 'failure', origin: 'introduced', evidence: 'Both callers pass the destination and cost. No broken caller is shown.', comparison: 'Base selected its destination; head receives it from the migrated internal caller.', grounding: { kind: 'code-path', trigger: 'a retreat turn', trace: [
         { role: 'consumer', path, line: 6, side: 'head', quote: '    await this.moveAway(turn.destination, 10);' },
         { role: 'change', path, line: 2, side: 'base', quote: '  async moveAway(apCost = 10) {' },
         { role: 'change', path, line: 2, side: 'head', quote: '  async moveAway(destination, apCost) {' },
       ] } }], words: { answer: 'Risky to deploy: a hypothetical old-form caller loses AP.' } }) : undefined,
     })
     const node = result.graph.nodes.find((node) => node.id === 'move')!
-    assert.equal(node.level!.current, expected, name)
-    assert.equal(Boolean(node.extras.compatibleInternalCallShape), expected === 'mid', name)
-    assert.equal(result.answer.deploy, expected === 'mid' ? 'safe' : 'risky', name)
-    if (expected === 'mid') {
+    assert.deepEqual([node.level!.current, node.level!.rule], ['mid', rule], name)
+    assert.ok(node.findings.some((finding) => finding.by === 'floor' && finding.rule === missing), name)
+    assert.equal(Boolean(node.extras.compatibleInternalCallShape), compatible, name)
+    assert.equal(result.answer.deploy, 'safe', name)
+    if (compatible) {
       assert.equal(result.rejected.length, 1)
       assert.equal(result.storyBy, 'host')
       assert.match(result.story, /Safe to deploy/)
@@ -297,6 +299,16 @@ test('the blind check runs once and changes no level', async (t) => {
   const words = JSON.parse(readFileSync(join(out, 'story-words.json'), 'utf8'))
   assert.equal(words.title, 'Round the total')
   assert.equal(words.units[unitOf('n1').id].title, '`total` now rounds every sum to a whole number')
+})
+
+test('a scan that ran without options an older agentic-search refused, and a blind check with no answer to read, are said in the problems', async (t) => {
+  const { repo, base, head, out } = project(t)
+  const note = 'This agentic-search does not take --callers, so the scan ran without it: its caller and test coverage may be incomplete. agentic-search 0.8.0 or newer takes it.'
+  const { model } = watchingModel()
+  const result = await reviewChange({ cwd: repo, base, head, out, clock: steadyClock(), proof: noTestsRan, model, ratingTries: 0, scan: async () => ({ ok: true, scan: scanOf(), refused: { options: ['--callers'], note } }) })
+  assert.ok(result.problems.includes(note), result.problems.join('\n'))
+  assert.equal(result.blind.ran, false)
+  assert.ok(result.problems.includes('The blind check gave no answer that could be read. It counts as not run.'), result.problems.join('\n'))
 })
 
 test('progress names the step and measures every one', async (t) => {
@@ -398,7 +410,7 @@ test('a removed definition is decided by what still refers to it: nothing is saf
 
   assert.deepEqual(['n1', 'n2'].map((id) => [of(id).change, of(id).facts.proof.value]), [['removed', 'not-applicable'], ['removed', 'not-applicable']])
   assert.deepEqual([of('n1').level?.current, of('n1').level?.rule, of('n1').extras.unreferencedRemoval], ['safe', 2, true])
-  assert.deepEqual([of('n2').level?.current, of('n2').extras.unreferencedRemoval], ['high', undefined], 'src/user.js still refers to it')
+  assert.deepEqual([of('n2').level?.current, of('n2').extras.unreferencedRemoval], ['mid', undefined], 'src/user.js still refers to it: worth a look, and the break is told on its own part')
   assert.deepEqual([of('x1').level?.current, of('x1').level?.rule, of('x1').critical], ['high', 1, true])
 })
 
@@ -607,17 +619,17 @@ test('a complete caller list where every call is on the on branch of a flag give
   assert.match(total.facts.exposure.evidence, /dominance proven: all 2 callers/)
 })
 
-test('an incomplete caller list, an unguarded caller or a call on the off branch stays everyone', async (t) => {
+test('an incomplete caller list leaves who runs it not established; an unguarded caller or a call on the off branch stays everyone', async (t) => {
   const { repo, base, head, out } = project(t)
   const cases = [
-    { complete: false, guards: [ON] },
-    { complete: true, guards: [ON, []] },
-    { complete: true, guards: [ON, [{ line: 3, text: "if (isFeatureEnabled('fast_total'))", branch: 'else' as const }]] },
-    { complete: true, guards: [ON, [{ line: 3, text: 'if (cart.paid)', branch: 'then' as const }]] },
+    { complete: false, guards: [ON], exposure: 'not-established' },
+    { complete: true, guards: [ON, []], exposure: 'everyone' },
+    { complete: true, guards: [ON, [{ line: 3, text: "if (isFeatureEnabled('fast_total'))", branch: 'else' as const }]], exposure: 'everyone' },
+    { complete: true, guards: [ON, [{ line: 3, text: 'if (cart.paid)', branch: 'then' as const }]], exposure: 'everyone' },
   ]
-  for (const [index, one] of cases.entries()) {
+  for (const [index, { exposure, ...one }] of cases.entries()) {
     const result = await reviewChange({ cwd: repo, base, head, out: `${out}-${index}`, clock: steadyClock(), scan: scanning(callersScan(one)) })
-    assert.equal(result.graph.nodes.find((node) => node.id === 'n1')!.facts.exposure.value, 'everyone', JSON.stringify(one))
+    assert.equal(result.graph.nodes.find((node) => node.id === 'n1')!.facts.exposure.value, exposure, JSON.stringify(one))
   }
 })
 
@@ -725,6 +737,51 @@ test('a part only tests call says so, and a caller the scan names as an entry is
     ],
   })
   assert.deepEqual(total.entries, ['OrdersController#create'])
+})
+
+/** `total` changes, and `checkout`, which this change also edits, calls it: the pack has a `calls` edge for that call and no `called_by` edge. */
+function calledByChangedCode(t: TestContext) {
+  const checkout = (extra: string) => `import { total } from './total.js'\n\nexport function checkout(cart) {\n  return total(cart.a, cart.b)${extra}\n}\n`
+  const project = repoOf(
+    t,
+    { 'package.json': PACKAGE, 'src/total.js': 'export function total(a, b) {\n  return a + b\n}\n', 'src/checkout.js': checkout('') },
+    { 'src/total.js': 'export function total(a, b) {\n  return Math.round(a + b)\n}\n', 'src/checkout.js': checkout(' + 0') },
+  )
+  const scan = scanWith([
+    { id: 'n1', symbol: 'total', kind: 'function', path: 'src/total.js', startLine: 1, endLine: 3, changedLines: [2], language: 'javascript', status: 'modified', tests: [], callers: { total: 0, shown: 0, complete: true }, callSites: [] },
+    { id: 'n2', symbol: 'checkout', kind: 'function', path: 'src/checkout.js', startLine: 3, endLine: 5, changedLines: [4], language: 'javascript', status: 'modified', tests: [], callers: { total: 0, shown: 0, complete: true }, callSites: [] },
+  ])
+  scan.edges.push({ from: 'n2', to: 'n1', name: 'total', relationship: 'calls', resolution: 'exact', line: 4 })
+  return { ...project, scan }
+}
+
+test('a changed definition that another changed definition calls has that caller: in its facts, its walk to an entry point and where it runs from', async (t) => {
+  const { repo, base, head, out, scan } = calledByChangedCode(t)
+  const asked: { id: string; callers: readonly { path: string; line: number }[] }[] = []
+  const entriesAbove: EntriesSearch = async ({ starts }) => {
+    asked.push(...starts)
+    return { entries: {}, notes: [], stops: Object.fromEntries(starts.map((start) => [start.id, { hops: 1 }])) }
+  }
+  const result = await reviewChange({ cwd: repo, base, head, out, clock: steadyClock(), scan: scanning(scan), proof: noTestsRan, entriesAbove })
+  assert.deepEqual(asked, [{ id: 'n1', callers: [{ path: 'src/checkout.js', line: 4 }] }])
+  const total = result.graph.nodes.find((node) => node.id === 'n1')!
+  assert.deepEqual(total.runs_from, { found: 'none', hops: 1, why: 'Nothing within 1 call of it is where work enters.' })
+  assert.match(total.facts.exposure.evidence, /1 of 1 callers are not behind it/)
+  assert.equal(result.units.units.find((unit) => unit.nodes.includes('n1'))!.where, 'Other changed code calls it. The scan found no route, job or command within 1 call of it.')
+})
+
+test('a part the scan lists no caller for, from a scan that ran out of time or did not finish listing callers, says no caller was looked for', async (t) => {
+  const { repo, base, head, out } = project(t)
+  const cases: [string, (scan: Scan) => void, string][] = [
+    ['out of time', (scan) => Object.assign(scan.coverage, { truncated: true, truncatedBy: 'budget' }), 'Callers were not looked for: the scan ran out of time.'],
+    ['callers not all listed', (scan) => Object.assign(scan.anchors[0]!, { callers: { total: 0, shown: 0, complete: false }, callSites: [] }), 'Callers were not looked for: the scan did not finish listing callers.'],
+  ]
+  for (const [name, cut, why] of cases) {
+    const scan = scanOf()
+    cut(scan)
+    const result = await reviewChange({ cwd: repo, base, head, out: `${out}-${name.replaceAll(' ', '-')}`, clock: steadyClock(), scan: scanning(scan), proof: noTestsRan })
+    assert.deepEqual(result.graph.nodes.find((node) => node.id === 'n1')!.runs_from, { found: 'not-looked', why }, name)
+  }
 })
 
 test('a test the change removes, and one it edits to assert less, are on the part they covered', async (t) => {
@@ -1117,6 +1174,21 @@ test('a rejected high claim cannot survive in the narrative or depress numerical
   assert.equal(result.needs?.scores.safety, undefined)
   assert.equal(result.needs?.missing, undefined)
   assert.ok(result.notRated?.missing.includes('safety'))
+})
+
+test('tests that passed in CI at this commit stand in for a proof no local test could give: ci-passed, worth a look, never safe', async (t) => {
+  const { repo, base, head, out } = project(t)
+  const passed: HostedChecks = { status: 'available', headSha: head, checks: [{ name: 'Required CI', status: 'completed', conclusion: 'success', headSha: head }], truncated: false }
+  const review = (folder: string, hostedChecks: HostedChecks) => reviewChange({ cwd: repo, base, head, out: folder, clock: steadyClock(), scan: scanning(scanOf()), proof: noTestsRan, hostedChecks })
+  const result = await review(out, passed)
+  const total = result.graph.nodes.find((node) => node.id === 'n1')!
+  assert.equal(total.facts.proof.value, 'ci-passed')
+  assert.match(total.facts.proof.evidence, /^Tests passed in CI at this commit \(Required CI\), with test\/total\.test\.js in the change; hobkin did not run them\./)
+  assert.deepEqual([total.level?.current, total.level?.rule, total.findings], ['mid', 5, []])
+  assert.equal(result.graph.nodes.find((node) => node.id === 'n2')!.facts.proof.value, 'not-applicable', 'a constant is decided by what it does, not by tests')
+  assert.match(result.story, /Tests passed in CI at this commit for unit \d; hobkin did not run them\./)
+  const pending = await review(`${out}-pending`, { ...passed, checks: [{ ...passed.checks[0]!, status: 'in_progress', conclusion: null }] })
+  assert.equal(pending.graph.nodes.find((node) => node.id === 'n1')!.facts.proof.value, 'unknown', 'CI still running is no pass')
 })
 
 test('the Reviewer receives actual caller arguments and only exact-head hosted checks', async (t) => {

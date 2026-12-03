@@ -1,7 +1,7 @@
 import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, CornerDownLeft, LoaderCircle, Minus, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import type { Unit } from '#shared/review/assessment.ts'
+import type { BlindCheck, Unit } from '#shared/review/assessment.ts'
 import type { ReviewNode } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -12,6 +12,7 @@ import { isChangedCode, originWords, trailOf, type Trail } from '../graph/trail.
 import { AskLink } from '../panel/AskLink.tsx'
 import { questionAsk } from '../panel/ask.ts'
 import { pressRow, rowWords } from '../proof/beside.ts'
+import { secondReader, unitMark } from '../reading/model.ts'
 import { useReduced, useSession, useSessionStore } from '../state/context.tsx'
 import type { ModelLine } from './node-models.ts'
 import { firstTests, NO_TEST, noTestWords, splitTests, TEST_HEADINGS, testsFor, type TestsGraph } from './node-tests.ts'
@@ -21,7 +22,8 @@ import { isBlindNote, plainSentences, proofWords, reachWords, tldrOf, watchWords
 
 /**
  * What the card needs to know of the graph: the review's wires, what each test covers, the cards of folded tests, every
- * node, and the review's own nodes in its order, for the way in.
+ * node, the review's own nodes in its order, for the way in, and the tests' paths, for the tests that reach it through
+ * a caller.
  */
 export interface CardGraph extends TestsGraph {
   covers: Readonly<Record<string, string>>
@@ -41,6 +43,8 @@ interface BodyProps {
   content: CardContent
   /** The unit the step tells, or the node's, from the change review. */
   unit: Unit | undefined
+  /** The change review's blind check, whose second reader can give the unit another level. Null when it did not run. */
+  blind: BlindCheck | null
   /** What to say in place of a rating (`ratingGap`), or null when the change review has units. */
   gap: string | null
   graph: CardGraph
@@ -66,15 +70,17 @@ const TESTS_SHOWN = 4
  * same place. "Read more", closed at first, holds the rest, each part short: where the unit says it sits, why it is
  * rated so, its questions with a way to ask hobkin, how it is proven, who it reaches, what to watch and what it holds.
  * Open code is always at the bottom. A node the reviewer went to off the path is told the same way, with the way back.
- * Drawn twice: once unseen, to measure it.
+ * Beside its level, the level the blind check's second reader would give it instead, where it disagreed. Drawn twice:
+ * once unseen, to measure it.
  */
-export function StepBody({ content, unit, gap, graph, ask, actions, canOpenCode, brief, code }: BodyProps) {
+export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOpenCode, brief, code }: BodyProps) {
   const [more, setMore] = useState(false)
   const node = content.kind === 'node' ? content.node : undefined
   const focus = content.kind === 'step' ? content.step.focus : [content.node.id]
   const changed = focus.find((id) => isChangedCode(graph.nodeOf.get(id)))
   const trail = useMemo(() => (changed ? trailOf(graph, changed) : null), [changed, graph])
   const level = unit?.level ?? (content.kind === 'step' ? content.step.level : content.node.level)
+  const second = unit ? secondReader(blind, unit) : null
   const tldr = tldrOf(content.kind === 'step' ? content.step : { text: isLineCount(content.node.summary) ? '' : content.node.summary }, unit)
   const details = unit ? unitDetails(unit, ask) : nodeDetails(content, graph)
   const models = useModelLines(focus)
@@ -85,7 +91,8 @@ export function StepBody({ content, unit, gap, graph, ask, actions, canOpenCode,
     <div className="rv-step-body">
       <div className="rv-step-eyebrow">
         <span>{content.kind === 'step' ? `Step ${content.index + 1} of ${content.total}` : node ? `${KIND[node.kind].label} · ${statusOf(node).text}` : null}</span>
-        {level ? <LevelBadge level={level} critical={unit?.critical} /> : null}
+        {level ? <LevelBadge level={level} critical={unit?.critical} mark={unit ? unitMark(unit) : null} /> : null}
+        {second ? <span>Second reader: would give {second}</span> : null}
       </div>
       <h3 className="rv-step-claim">{content.kind === 'step' ? content.step.title : content.node.title}</h3>
       {trail ? <From trail={trail} nodeOf={graph.nodeOf} onGo={actions.goTo} /> : null}
@@ -201,9 +208,10 @@ function From({ trail, nodeOf, onGo }: { trail: Trail; nodeOf: CardGraph['nodeOf
 /**
  * The tests of what is in focus, under three headings always there (spec 055): There before, Added or edited, and
  * Removed, an empty one saying None. Each by name and result, a failed one first, and a press on one shows its code
- * without leaving the node. Past four, the rest wait behind "Show N more", each heading keeping one of its own while
- * there is room. A model in focus says what TLC said of it at the reviewed head, under them. When the change review
- * names what proves it and no test of the review covers it, the card says that.
+ * without leaving the node. Its own tests come first, then those that reach it through a caller, each saying which.
+ * Past four, the rest wait behind "Show N more", each heading keeping one of its own while there is room. A model in
+ * focus says what TLC said of it at the reviewed head, under them. When the change review names what proves it and no
+ * test of the review covers it, the card says that.
  */
 function Tests({ focus, graph, unit, models, code, onShow }: { focus: readonly string[]; graph: TestsGraph; unit: Unit | undefined; models: readonly ModelLine[]; code: string | null; onShow: (id: string) => void }) {
   const [all, setAll] = useState(false)
@@ -229,11 +237,15 @@ function Tests({ focus, graph, unit, models, code, onShow }: { focus: readonly s
               <ul className="rv-step-tests-rows">
                 {rows.map((test) => {
                   const result = statusOf(test)
+                  const through = test.through ? `through ${test.through}` : null
                   return (
                     <li key={test.id}>
-                      <button type="button" className="rv-tests-row" data-current={code === test.id} title={test.summary} onClick={() => onShow(test.id)}>
+                      <button type="button" className="rv-tests-row" data-current={code === test.id} title={[test.summary, through].filter(Boolean).join(' · ')} onClick={() => onShow(test.id)}>
                         <result.icon className="rv-tests-icon" data-tone={result.tone} aria-hidden="true" />
-                        <span className="rv-tests-name">{test.title}</span>
+                        <span className="rv-tests-name">
+                          {test.title}
+                          {through ? <span className="text-muted-foreground"> · {through}</span> : null}
+                        </span>
                         <span className="rv-tests-result" data-tone={result.tone}>
                           {result.text}
                         </span>

@@ -342,13 +342,13 @@ function pullSeat(
    * GitHub as these calls find it. `gate`, while set, holds the close until a test lets it go; `pushOnClose` is a commit
    * someone pushes to the branch just as the pull request closes; `deleted` says whether its branch went.
    */
-  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[] }
+  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[], mergeable, mergeStateStatus, rollup: [] as unknown[] }
   const branchPath = `repos/acme/shop/branches/${headRef.split('/').map(encodeURIComponent).join('/')}`
   const listed = (numbers: number[]) => ({ kind: 'done' as const, stdout: JSON.stringify(numbers.map((number) => ({ number }))) })
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
     calls.push({ args, input })
     const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
-    if (args[1] === 'view') return viewUnread ? { kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' } : done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, statusCheckRollup: [], mergeable, mergeStateStatus })
+    if (args[1] === 'view') return viewUnread ? { kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' } : done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, isDraft: github.draft, statusCheckRollup: github.rollup, mergeable: github.mergeable, mergeStateStatus: github.mergeStateStatus })
     if (args.at(-1) === 'repos/acme/shop/branches/main') return done({ name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } })
     if (args.at(-1) === 'repos/acme/shop/rules/branches/main') {
       const message = 'Upgrade to GitHub Pro or make this repository public to enable this feature.'
@@ -402,6 +402,7 @@ function pullSeat(
     ...(moved ? { pullMoved: async () => moved } : {}),
     onMerged: (target) => merges.push(target.kind === 'pull' ? target.number : 0),
     now: () => 1000,
+    mergeAgainMs: 5,
   })
   /** What was sent: every call that was not a read. */
   const sent = () => calls.filter((call) => call.args.includes('--method'))
@@ -425,14 +426,34 @@ test('an explicit merge needs no prepared graph, and suppresses native preparati
   assert.equal(JSON.parse(sent()[0]!.input!).sha, sample.change.head)
 })
 
-test('a conflicting pull request reports the conflict before branch-protection checks or posting', async (t) => {
+test('a conflicting pull request says so before any press and at the first press of approve and merge, and one that conflicts only by the yes is still refused then', async (t) => {
   for (const state of [{ mergeable: 'CONFLICTING' }, { mergeStateStatus: 'DIRTY' }]) {
     const { id, reviews, calls, sent } = pullSeat(t, state)
-    const preview = await reviews.preview(id, 'approve-merge', '')
-    await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /conflicts with its base branch/)
+    await reviews.lookAgain(id)
+    assert.deepEqual([reviews.status(id).merge?.state, reviews.status(id).code?.conflict], ['conflicts', true])
+    await assert.rejects(reviews.preview(id, 'approve-merge', ''), /conflicts with its base branch/)
     assert.ok(calls.some(({ args }) => args[0] === 'pr' && args[1] === 'view' && args.join(' ').includes('mergeable')))
     assert.deepEqual(sent(), [])
   }
+  const { id, reviews, github, sent } = pullSeat(t)
+  const preview = await reviews.preview(id, 'approve-merge', '')
+  github.mergeable = 'CONFLICTING'
+  await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /conflicts with its base branch/)
+  assert.deepEqual(sent(), [])
+})
+
+test("a pull request's review says before any press how its CI stands and whether it is behind, and reads a merge GitHub was still working out once more", async (t) => {
+  const { id, reviews, github } = pullSeat(t, { mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' })
+  github.rollup = [{ name: 'build', status: 'IN_PROGRESS', conclusion: '' }, { name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+  await reviews.lookAgain(id)
+  assert.deepEqual([reviews.status(id).merge?.state, reviews.status(id).merge?.ci], ['unknown', { state: 'running', total: 2, running: 1, failed: [] }])
+  // GitHub has worked it out by the second read, which comes by itself shortly after.
+  github.mergeable = 'MERGEABLE'
+  github.mergeStateStatus = 'BEHIND'
+  github.rollup = [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }, { name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+  for (let turn = 0; turn < 50 && reviews.status(id).merge?.state === 'unknown'; turn += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  await reviews.settled()
+  assert.deepEqual([reviews.status(id).merge?.state, reviews.status(id).merge?.ci?.state, reviews.status(id).merge?.ci?.failed], ['behind', 'failed', ['build']])
 })
 
 test("checks hobkin could not read hold back no merge: GitHub, which enforces its own rules, decides it, and the user is told", async (t) => {
@@ -441,7 +462,11 @@ test("checks hobkin could not read hold back no merge: GitHub, which enforces it
     [{ viewUnread: true }, 'hobkin could not read its checks'],
   ] as const) {
     const { id, reviews, sent } = pullSeat(t, unread)
+    await reviews.lookAgain(id)
+    // Before any press its review says the merge could not be read, as advice.
+    if ('viewUnread' in unread) assert.match(reviews.status(id).merge?.unread ?? '', /Bad Gateway/)
     const preview = await reviews.preview(id, 'approve-merge', '')
+    assert.equal(preview.lines.at(-1), `${words}, so GitHub's own rules decide the merge.`)
     const { message } = await reviews.verdict(id, 'approve-merge', '', preview.confirm)
     assert.equal(message, `Merged acme/shop#482 into main, after approving it. ${words}, so GitHub's own rules decided the merge. https://github.com/acme/shop/pull/482#pullrequestreview-1`)
     assert.deepEqual(sent().map((call) => call.args[4]), ['POST', 'PUT'], 'the approval, then the merge GitHub can still refuse')
@@ -474,6 +499,11 @@ test('explicit merge makes a draft ready and refuses pending required checks bef
   assert.equal(github.draft, false)
   assert.ok(calls.some(({args}) => args[0] === 'pr' && args[1] === 'ready'))
   assert.equal(sent().length, 0)
+  // One that is no draft says it at the first press: nothing is made ready, and nothing is sent.
+  const ready = pullSeat(t)
+  ready.github.checks = [{ name: 'build', bucket: 'pending' }]
+  await assert.rejects(ready.reviews.preview(ready.id, 'approve-merge', ''), /Required checks have not passed: build/)
+  assert.equal(ready.sent().length, 0)
 })
 
 test('once a pull request has merged, the host is told, so what GitHub lists is read again at once and the merged one leaves', async (t) => {

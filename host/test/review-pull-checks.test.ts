@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { pullChecks } from '../src/review/pull-checks.ts'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import type { Review } from '#shared/review/types.ts'
+import type { HostedChecks } from '../../packages/change-review/src/types.ts'
+import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
+import { checksPending, ciPassedAtHead, pullChecks } from '../src/review/pull-checks.ts'
 import type { ApiCall, HostApi } from '../src/review/code-hosts.ts'
 import type { GhCall } from '../src/review/gh.ts'
+import { Reviews } from '../src/review/reviews.ts'
+import { reviewStore } from '../src/review/store.ts'
+import { temporaryDirectory } from './support.ts'
 
 const head = 'a'.repeat(40)
 const target = { kind: 'pull' as const, owner: 'owner', repo: 'repo', number: 7 }
@@ -78,4 +86,70 @@ test('named hosts and invalid heads do not call GitHub', async () => {
     assert.equal((await pullChecks({ ...request, gh })).status, 'unknown')
   }
   assert.equal(calls, 0)
+})
+
+const hosted = (checks: HostedChecks['checks']): HostedChecks => ({ status: 'available', headSha: head, checks, truncated: false })
+const ci = (status: string, conclusion: string | null) => ({ name: 'Tests', status, conclusion, headSha: head })
+const FILES = [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'added' }]
+
+/** A finished review of the pull request at `head`, made while its CI was still to come: one changed function no test could answer for here. */
+function savedWhileCiRan(t: TestContext) {
+  const root = temporaryDirectory(t)
+  const folder = assessmentFolder(root, target, head)
+  mkdirSync(folder, { recursive: true })
+  const facts = { effect: { value: 'behaviour', evidence: 'executable lines changed' }, proof: { value: 'unknown', evidence: 'the test command could not start: bundler is missing' }, exposure: { value: 'everyone', evidence: 'no condition' }, undo: { value: 'rollback', evidence: 'revert' } }
+  const node = { id: 'total', kind: 'function', symbol: 'total', path: 'src/total.js', lines: [1, 3], change: 'modified', changed_lines: [2], entries: [], facts, extras: {}, conditions: [], hosts_condition: false, runs: [], sensitive: [], level: null, critical: false, findings: [], watch: null, questions: [] }
+  writeFileSync(join(folder, 'graph.json'), JSON.stringify({ schema: 'review-graph/1', base: 'b'.repeat(40), head, hostedChecks: hosted([]), nodes: [node], edges: [] }))
+  writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [{ id: 'u1', title: 'total', level: 'mid', critical: false, nodes: ['total'], facts, why_level: ['No test that ran shows these lines work.'], questions: [] }] }))
+  writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'mid', critical: false, needsYou: 0, worthALook: 1, safe: 0, storyBy: 'model', at: '2026-12-02T10:00:00.000Z', range: { base: 'b'.repeat(40), head } }))
+  const assessments = new Assessments({ root, run: async () => Promise.reject(new Error('no model is asked')), repoOf: () => null })
+  const saved = (file: string) => JSON.parse(readFileSync(join(folder, file), 'utf8'))
+  return { root, assessments, saved }
+}
+
+test("CI that passed at the reviewed commit is read the engine's way, and so is CI still to come", () => {
+  assert.equal(ciPassedAtHead(hosted([ci('completed', 'success')]), head), true)
+  assert.equal(checksPending(hosted([ci('in_progress', null)])), true)
+})
+
+test("a finished review made while its CI was still to come takes its checks once they come in, and CI's pass once it passed, with no model asked", (t) => {
+  const { assessments, saved } = savedWhileCiRan(t)
+  assert.equal(assessments.checksPendingAt(target, head), true)
+  // Nothing more came in: nothing is written.
+  assert.equal(assessments.updateChecks(target, head, hosted([]), FILES), false)
+  // Its check started: the graph keeps it, and nothing is proven by it yet.
+  assert.equal(assessments.updateChecks(target, head, hosted([ci('in_progress', null)]), FILES), true)
+  assert.deepEqual([saved('graph.json').hostedChecks.checks.length, saved('graph.json').nodes[0].facts.proof.value], [1, 'unknown'])
+  // It passed: the part no test could answer for here is ci-passed, and so is the unit that tells it.
+  assert.equal(assessments.updateChecks(target, head, hosted([ci('completed', 'success')]), FILES), true)
+  assert.deepEqual([saved('graph.json').nodes[0].facts.proof.value, saved('units.json').units[0].facts.proof.value], ['ci-passed', 'ci-passed'])
+  assert.equal(assessments.checksPendingAt(target, head), false, 'settled: not read again')
+})
+
+test("looking again at a pull request whose review was made while its CI ran reads its checks once more, and only then", async (t) => {
+  const { root, assessments, saved } = savedWhileCiRan(t)
+  const store = reviewStore(root)
+  store.write(target, ({ change: { title: 'Round the total', project: 'owner/repo', head, base: 'b'.repeat(40) }, files: FILES }) as unknown as Review, [])
+  const asked: string[] = []
+  let changed = 0
+  const reviews = new Reviews({
+    store,
+    sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => head, read: async () => Promise.reject(new Error('no')) } },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+    assessments,
+    pullChecks: async (_target, at) => (asked.push(at), hosted([ci('completed', 'success')])),
+    onChange: () => (changed += 1),
+    now: () => 1000,
+  })
+  t.after(() => reviews.close())
+
+  await reviews.lookAgain('pr:owner/repo/7')
+
+  assert.deepEqual(asked, [head])
+  assert.equal(saved('graph.json').nodes[0].facts.proof.value, 'ci-passed')
+  assert.ok(changed > 0, 'the window hears of it')
+  // Settled: a later look asks nothing more.
+  await reviews.lookAgain('pr:owner/repo/7', () => 1000 + 61_000)
+  assert.deepEqual(asked, [head])
 })

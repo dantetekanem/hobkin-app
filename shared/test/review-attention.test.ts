@@ -39,6 +39,8 @@ test('mid and what is unverified are worth a look; the rest is safe, and says wh
     ['a mid node no test covers', code([rated({ level: 'mid', effect: 'behaviour', proof: 'none' })]), 'No test covers it.'],
     ['direct tests only', code([rated({ level: 'mid', proof: 'isolated' })]), 'Only tests that call it directly cover it.'],
     ['tests that could not run', code([rated({ level: 'mid', proof: 'unknown' })]), 'Its tests could not run here.'],
+    ['tests that ran only in CI', code([rated({ level: 'mid', proof: 'ci-passed' })]), 'Tests passed in CI at this commit, and hobkin did not run them.'],
+    ['callers the scan did not finish listing', code([rated({ level: 'mid', effect: 'data', proof: 'lifecycle', exposure: 'not-established' })]), 'Who runs it is not known: the scan did not finish listing its callers.'],
     ['a map entry that could not be checked', code([rated({ level: 'safe', unverified: true })]), 'Its place in the map could not be checked, so read it yourself.'],
     ['an unsure rating', code([rated({ level: 'safe', confidence: 'low' })]), 'The review was unsure of its rating.'],
     ['an acceptance line nothing proves', { kind: 'criterion', bucket: 'docs', change: 'unchanged', size: 0, status: 'unproven', rated: [] }, 'Nothing proves this acceptance line yet.'],

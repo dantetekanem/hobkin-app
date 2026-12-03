@@ -1,13 +1,15 @@
 /**
  * The evidence above the verdict (053-work-control-room, "The review of a large change"): one line each, in this order,
  * for the tests, the AI review's answer, the models and proofs, and how many of the nodes that need the reviewer are
- * seen. Each says what it counts, and where it goes when there is something to open. What did not run never reads as a
- * pass: no tests, no models or no answer yet are said in plain words, in a quiet tone. Pure.
+ * seen, and for a pull request how it would merge and how its CI stands, as its code host last said. Each says what it
+ * counts, and where it goes when there is something to open. What did not run never reads as a pass: no tests, no
+ * models or no answer yet are said in plain words, in a quiet tone. Pure.
  */
 import type { AssessmentStatus, ChangeAssessment } from '#shared/review/assessment.ts'
 import type { ReviewNode } from '#shared/review/types.ts'
 import type { Tone } from '../../proofs/run/run-view.ts'
 import type { ModelRow } from '../story/node-models.ts'
+import type { MergeState, PullCi, PullMerge } from './merge.ts'
 import { headerBadge, NO_VERDICT, type HeaderBadge, type UnitMatter } from './sidebar.ts'
 
 export interface EvidenceFacts {
@@ -22,13 +24,15 @@ export interface EvidenceFacts {
   /** The change's models, as the panel lists them. */
   models: readonly Pick<ModelRow, 'run' | 'tone'>[]
   seen: ReadonlySet<string>
+  /** For a pull request, its merge as its code host last said it; none for a change with no pull request read. */
+  merge?: PullMerge | null
 }
 
 /** What a line opens: a node of the graph, a step, the proof beside the review, or the next node that needs the reviewer and is not seen. */
 export type EvidenceOpens = { to: 'node'; id: string } | { to: 'step'; index: number } | { to: 'proof' } | { to: 'unseen' }
 
 export interface EvidenceLine {
-  key: 'tests' | 'answer' | 'models' | 'seen'
+  key: 'tests' | 'answer' | 'models' | 'seen' | 'merge' | 'ci'
   label: string
   text: string
   tone: Tone
@@ -68,7 +72,7 @@ function answerLine({ assessment, status, parts }: EvidenceFacts): EvidenceLine 
   const badge = headerBadge(assessment, status)
   if (badge.kind === 'reviewing') return line(badge.now === 'Waiting for its turn' ? badge.now : badge.label, 'live')
   if (badge.kind === 'failed') return line('Stopped before its answer', 'warn')
-  if (badge.kind === 'none') return line('No answer yet', 'quiet')
+  if (badge.kind === 'none') return line(badge.label === NO_VERDICT ? NO_VERDICT : 'No answer yet', 'quiet')
 
   const summary = assessment?.summary ?? (status?.state === 'ready' ? status.summary : undefined)
   const needs = summary?.needsYou ?? 0
@@ -130,8 +134,37 @@ function seenLine({ nodes, seen }: EvidenceFacts): EvidenceLine {
   return line(`${needs - unseen} of ${needs} seen`, unseen ? 'warn' : 'ok', unseen ? { to: 'unseen' } : null)
 }
 
+/** How a pull request would merge, by its code host's word, each in short words and the tone of what it means for a yes. */
+const MERGE_WORDS: Readonly<Record<MergeState, readonly [(base: string) => string, Tone]>> = {
+  clean: [() => 'Merges cleanly', 'ok'],
+  conflicts: [(base) => `Conflicts with ${base}`, 'bad'],
+  behind: [(base) => `Behind ${base}`, 'warn'],
+  blocked: [() => 'Held by branch protection', 'warn'],
+  draft: [() => 'A draft', 'quiet'],
+  unknown: [() => 'Not worked out yet', 'quiet'],
+}
+
+function ciLine(ci: PullCi | null): EvidenceLine {
+  const line = (text: string, tone: Tone): EvidenceLine => ({ key: 'ci', label: 'CI', text, tone, opens: null })
+  if (!ci) return line('Not read', 'quiet')
+  if (ci.state === 'none') return line('None reported', 'quiet')
+  if (ci.state === 'failed') return line(`Failed: ${ci.failed.join(', ')}`, 'bad')
+  if (ci.state === 'running') return line(`Running · ${ci.total - ci.running} of ${ci.total} done`, 'live')
+  return line(`${ci.total} passed`, 'ok')
+}
+
+/**
+ * A pull request's merge and its CI, as its code host last said them, so what holds a merge back shows before any press.
+ * A read that failed is said once, quietly, as advice: it holds nothing back.
+ */
+function mergeLines({ state, base, ci, unread }: PullMerge): EvidenceLine[] {
+  if (state == null) return [{ key: 'merge', label: 'Merge', text: `Not read${unread ? `: ${unread}` : ''}`, tone: 'quiet', opens: null }]
+  const [words, tone] = MERGE_WORDS[state]
+  return [{ key: 'merge', label: 'Merge', text: words(base ?? 'its base'), tone, opens: null }, ciLine(ci)]
+}
+
 export function evidenceLines(facts: EvidenceFacts): EvidenceLine[] {
-  return [testsLine(facts.nodes), answerLine(facts), modelsLine(facts.models), seenLine(facts)]
+  return [testsLine(facts.nodes), answerLine(facts), modelsLine(facts.models), seenLine(facts), ...(facts.merge ? mergeLines(facts.merge) : [])]
 }
 
 /** What the first press of a yes says while nodes that need the reviewer are not seen. Null when every one is. */

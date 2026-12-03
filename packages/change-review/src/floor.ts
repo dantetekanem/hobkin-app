@@ -11,9 +11,10 @@ const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(
  * The floor table of FOUNDATION section 5.1: the first row that matches decides. It reads only its input, so the same
  * four facts and extras always give the same level, and no model is involved.
  *
- * A level is the risk that the change breaks something. `high` is for a break that is shown, an effect nothing undoes,
- * or a changed contract nothing shows working. What no test showed is said, at `mid`: it is never `high` on its own,
- * because not having checked is not a sign that it breaks.
+ * A level is the risk that the change breaks something. `high` is for a break that is shown, or an effect nothing undoes
+ * for those it is known to run for. What no test showed, a changed contract nothing shows working, tests that ran only in
+ * CI, and callers the scan did not finish listing are said, at `mid`: none is `high` on its own, because not having
+ * checked is not a sign that it breaks.
  *
  * A TLA+ model's check (050-tla-proofs) decides only for the model itself. What TLC said of a model that names the
  * file, or of a model that is no evidence, is said after the row's reason, and never moves the level.
@@ -60,19 +61,26 @@ function rowOf(input: FloorInput): Floor {
   if (input.bucketChecksPassed) return row(2, 'safe', 'The checks for this kind of change all passed.')
   if (input.isTest) return row(2, 'safe', 'A test: it is proof for the code it runs, and is read with that code.')
   if (input.typeOnly) return row(2, 'safe', 'Only a type: the compiler checks it, and it is gone before the code runs.')
-  if (undo === 'none' && exposure !== 'nobody-yet') return row(3, 'high', 'Nothing undoes it, and no condition holds it back.')
-  // Row 4 protects external/unresolved contracts and stored data, not an accounted-for internal call migration.
+  // Callers the scan did not finish listing say nothing of who runs it, so they are no reason for high.
+  if (undo === 'none' && exposure !== 'nobody-yet' && exposure !== 'not-established') return row(3, 'high', 'Nothing undoes it, and no condition holds it back.')
+  // Row 4 protects external/unresolved contracts and stored data, not an accounted-for internal call migration. A
+  // contract nothing shows working is said, with what is missing, and worth a look: no break is named, so never high.
   const contractRisk = effect === 'data' || (effect === 'interface' && !input.compatibleInternalCallShape)
   if (contractRisk && (exposure === 'everyone' || exposure === 'at-load') && !input.additiveSchema) {
     const what = effect === 'data' ? 'data it writes, sends or keeps' : 'an interface other code uses'
     if (shown) return row(4, 'mid', `It changes ${what}, and a test goes through a request to it.`)
-    return row(4, 'high', `It changes ${what}, ${exposure === 'everyone' ? 'everyone runs it' : 'it takes effect at load'}, and no test goes through a request to it.`)
+    const changes = `It changes ${what}, ${exposure === 'everyone' ? 'everyone runs it' : 'it takes effect at load'}`
+    if (proof === 'ci-passed') return row(4, 'mid', `${changes}, and tests passed in CI at this commit; hobkin did not run them.`)
+    if (proof === 'unknown') return row(4, 'mid', `${changes}, and its tests did not run here.`, { finding: { rule: 'tests-not-run', text: 'contract change, its tests did not run', by: 'floor' } })
+    return row(4, 'mid', `${changes}, and no test goes through a request to it.`, { finding: { rule: 'contract-not-shown', text: 'contract change, not shown working', by: 'floor' } })
   }
   // Rows 5 and 6: what the tests did not show. Said, and worth a look; never high, since nothing here says it breaks.
   // Code outside a request is entered by calling it, so the rows below decide for it.
   if (MISSING_PROOF.has(proof) && input.runsInRequest !== false) {
     return row(5, 'mid', 'No test that ran shows these lines work.', { finding: { rule: 'not-shown-by-a-test', text: 'no test that ran shows the change', by: 'floor' } })
   }
+  // Tests ran in CI and passed: no test is missing, but hobkin did not see what they reach.
+  if (proof === 'ci-passed' && input.runsInRequest !== false) return row(5, 'mid', 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.')
   if (proof === 'isolated' && input.runsInRequest !== false) {
     return row(6, 'mid', 'Tests that call it directly fail without the change. No test goes through a request to it.', {
       finding: { rule: 'direct-tests-only', text: 'direct tests fail without the change; no request test goes through it', by: 'floor' },
@@ -80,13 +88,14 @@ function rowOf(input: FloorInput): Floor {
   }
   if (undo === 'flag-with-residue') return row(7, 'mid', 'Turning the condition off leaves behind what it wrote.')
   if (effect === 'load' || input.additiveSchema) return row(8, 'mid', 'It takes effect at load, or adds to the schema.')
-  if (effect === 'behaviour' && shown && (exposure === 'everyone' || exposure === 'subset')) {
+  // A test through a request shows it working whoever else calls it, so callers not all listed do not hold it back.
+  if (effect === 'behaviour' && shown && (exposure === 'everyone' || exposure === 'subset' || exposure === 'not-established')) {
     const why = 'Tests fail without the change, and a test goes through a request to it.'
     if (proof === 'lifecycle-observed' || input.testChangedWithIt) return row(9, 'safe', why)
     return row(9, 'safe', why, { finding: { rule: 'behaviour-changed-no-test-changed', text: 'behaviour changed, no test changed with it', by: 'floor' } })
   }
-  // Direct tests alone never reach safe, in a request or outside one.
-  if (exposure === 'nobody-yet' && undo === 'flag' && input.conditionOnProven && input.offPathProven && proof !== 'isolated') {
+  // Direct tests alone never reach safe, in a request or outside one, and neither do tests that ran only in CI.
+  if (exposure === 'nobody-yet' && undo === 'flag' && input.conditionOnProven && input.offPathProven && proof !== 'isolated' && proof !== 'ci-passed') {
     return row(10, 'safe', 'It is behind a condition that is off, and tests run it both on and off.')
   }
   return row(11, 'mid', 'Nothing settles it either way, so it gets a look.')

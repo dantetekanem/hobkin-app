@@ -8,7 +8,7 @@
 import { riskFixWords, type AssessmentStatus, type ChangeAssessment, type Deploy, type Level, type RiskFix, type Unit } from '#shared/review/assessment.ts'
 import type { Note } from '#shared/review/notes.ts'
 import type { Review, ReviewLevel, ReviewNode, StoryStep } from '#shared/review/types.ts'
-import { changeDescription, riskBadge, unitInFocus } from '../reading/model.ts'
+import { changeDescription, riskBadge, unitInFocus, unitMark } from '../reading/model.ts'
 import { unitAsk } from './ask.ts'
 
 /**
@@ -60,6 +60,11 @@ export function headerBadge(assessment: Pick<ChangeAssessment, 'summary'> | null
   if (badge?.kind === 'failed') return { kind: 'failed', label: 'Review failed', reason: badge.error?.trim() || 'The change review stopped without saying why.' }
   const summary = assessment?.summary ?? status?.summary
   if (summary?.deploy !== null) return { kind: 'none', label: 'Not reviewed' }
+  // Run again, a review that gave no verdict shows how far along the new run is: there is no answer to keep meanwhile.
+  if (status?.state === 'running' || status?.state === 'queued') {
+    const percent = status.state === 'running' && status.percent != null ? Math.round(status.percent) : null
+    return { kind: 'reviewing', label: `Reviewing again…${percent != null ? ` ${percent}%` : ''}`, percent, now: status.state === 'queued' ? 'Waiting for its turn' : status.now ? capitalized(status.now) : null }
+  }
   const why = summary.why?.trim()
   return { kind: 'none', label: NO_VERDICT, ...(why ? { why } : {}) }
 }
@@ -102,6 +107,8 @@ export interface UnitMatter {
   text: string
   level: Level
   critical: boolean
+  /** For a mid unit, what its level says is missing (`unitMark`). */
+  mark?: string
   step: number | null
   node: string | null
   /** What its quick link sends to hobkin. */
@@ -110,8 +117,8 @@ export interface UnitMatter {
 
 /**
  * What the panel says about the change under its header. `does`: what it does, the same for every step. `units`:
- * the high and mid units, each said in its claim. `questions`: how many the change leaves for the reviewer, which are
- * read on their steps, and the place in the story on screen of the step where the first is read.
+ * the high and mid units, each said in its claim, a mid one with its mark. `questions`: how many the change leaves for
+ * the reviewer, which are read on their steps, and the place in the story on screen of the step where the first is read.
  */
 export interface WhatMatters {
   does: string | null
@@ -146,15 +153,19 @@ export function whatMatters(
   const rated = [...(assessment?.units?.units ?? [])].sort((a, b) => RANK[a.level] - RANK[b.level] || a.story_order - b.story_order)
   const units = rated
     .filter((unit) => unit.level !== 'safe')
-    .map((unit): UnitMatter => ({
-      key: unit.id,
-      text: unit.title,
-      level: unit.level,
-      critical: unit.critical,
-      step: stepOfUnit(unit.id, steps, nodes),
-      node: nodes.find((node) => node.unit === unit.id)?.id ?? null,
-      asks: unitAsk(unit),
-    }))
+    .map((unit): UnitMatter => {
+      const mark = unitMark(unit)
+      return {
+        key: unit.id,
+        text: unit.title,
+        level: unit.level,
+        critical: unit.critical,
+        ...(mark ? { mark } : {}),
+        step: stepOfUnit(unit.id, steps, nodes),
+        node: nodes.find((node) => node.unit === unit.id)?.id ?? null,
+        asks: unitAsk(unit),
+      }
+    })
   // The same question from two units is one question.
   const asked = rated.flatMap((unit) => unit.questions.map((question) => ({ text: question.text.trim(), unit: unit.id })))
   const distinct = asked.filter((question, index) => asked.findIndex((other) => other.text === question.text) === index)

@@ -10,7 +10,7 @@
  * or something about it could not be checked. Everything else is safe.
  */
 import { classify, isLockfile } from '../../packages/change-review/src/triage.ts'
-import type { Effect, Proof } from '../../packages/change-review/src/types.ts'
+import type { Effect, Exposure, Proof } from '../../packages/change-review/src/types.ts'
 import type { RatedNode } from './assessment.ts'
 import { alignRows } from './diff.ts'
 import { fileRole } from './paths.ts'
@@ -86,6 +86,12 @@ const COVERED: Partial<Record<Proof, string>> = {
   isolated: 'only tests that call it directly cover it',
   mocked: 'only tests with mocks cover it',
   unknown: 'its tests could not run here',
+  'ci-passed': 'tests passed in CI at this commit, and hobkin did not run them',
+}
+
+/** Who runs it, where the review could not say. */
+const RUNS_FOR: Partial<Record<Exposure, string>> = {
+  'not-established': 'who runs it is not known: the scan did not finish listing its callers',
 }
 
 const LEVEL_NAMES = { high: 'high risk', mid: 'mid risk', safe: 'safe' } as const
@@ -143,9 +149,11 @@ function highWords(facts: RatedFacts): string {
   return joined(does, clauses)
 }
 
-/** Why a mid node is worth a look, from what its tests showed and what it does. */
+/** Why a mid node is worth a look, from what its tests showed, who runs it and what it does. */
 function midWords(facts: RatedFacts): string {
-  if (facts.proof === 'isolated' || facts.proof === 'mocked' || facts.proof === 'unknown') return sentence(COVERED[facts.proof]!)
+  if (facts.proof === 'isolated' || facts.proof === 'mocked' || facts.proof === 'unknown' || facts.proof === 'ci-passed') return sentence(COVERED[facts.proof]!)
+  const runsFor = facts.exposure && RUNS_FOR[facts.exposure]
+  if (runsFor) return sentence(runsFor)
   if (facts.effect === 'load') return 'Takes effect when the app loads.'
   if (facts.undo === 'flag-with-residue') return 'Turning its condition off leaves what it wrote behind.'
   return 'Nothing shows it safe or risky, so it gets a look.'

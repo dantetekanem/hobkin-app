@@ -26,8 +26,12 @@ test('a tier means for a review what it means for hobkin: one with no model of i
   assert.equal(checkerTier(home(t, {})), null)
 })
 
-test('Quick runs the blind check on the fast tier, at its own thinking', (t) => {
+test('Quick runs the blind check on the fast tier, at its own thinking up to low', (t) => {
   assert.deepEqual(checkerTier(home(t, { tiers: { fast: { model: 'p/fast', effort: 'minimal' }, mid: { model: 'p/mid', effort: 'low' } } })), { tier: 'fast', model: 'p/fast', effort: 'minimal' })
+  // A tier set to think harder runs it at low, and so does the checks model; off, minimal and low run as set.
+  const efforts = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  assert.deepEqual(efforts.map((effort) => checkerTier(home(t, { tiers: { fast: { model: 'p/fast', effort } } }))?.effort), ['off', 'minimal', 'low', 'low', 'low', 'low', 'low'])
+  assert.deepEqual(checkerTier(home(t, { background: { harness: 'pi', model: 'p/checks', effort: 'high' } })), { tier: 'background', model: 'p/checks', effort: 'low' })
 })
 
 test('each review role runs on the tier the user named for it', (t) => {

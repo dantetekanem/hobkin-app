@@ -21,7 +21,7 @@ export interface ReviewConfig {
   notRequest: string[]
   /** Words that order units inside a level. They never set a level. */
   sensitive: string[]
-  /** Lines that write, enqueue, touch a cache key or serialize. */
+  /** Lines that write, enqueue, touch a cache key or serialize. A telemetry call such as `emit(` sends no data the change keeps. */
   signals: { write: string; enqueue: string; cache_key: string; serialization: string }
   /** Paths that take effect at deploy and cannot be put behind a flag. */
   ungateable: { migration: string; schema: string; config: string; dependency: string }
@@ -65,7 +65,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
   signals: {
     write:
       '\\.(update|update!|update_all|update_columns?|save|save!|create|create!|insert_all|upsert_all|delete_all|destroy|destroy!|destroy_all|increment!|decrement!|touch)\\b|\\b(INSERT\\s+INTO|UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM)\\b|\\.(insert|upsert|writeFile|writeFileSync|appendFile|appendFileSync|setItem|remove|unlink)\\(',
-    enqueue: '\\.(perform_later|perform_async|perform_in|deliver_later|enqueue|publish)\\b|\\b(enqueue|publish|emit)\\(',
+    enqueue: '\\.(perform_later|perform_async|perform_in|deliver_later|enqueue|publish)\\b|\\b(enqueue|publish)\\(',
     cache_key: '(cache_key|Rails\\.cache\\.|\\.cache\\.(fetch|write|read)|memoize|cacheKey|cache\\.(set|get|delete))',
     serialization: '\\b(as_json|to_json|serialize|Marshal\\.|to_msgpack|GlobalID|JSON\\.(dump|generate)|toJSON)\\b',
   },

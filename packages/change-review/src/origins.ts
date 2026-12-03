@@ -6,7 +6,20 @@
  * that no way exists.
  */
 import type { EntryAbove, WalkStop } from './entries.ts'
-import type { Origin, OriginStep, RunsFrom, Scan, ScanAnchor, ScanEntry } from './types.ts'
+import { isTestPath } from './triage.ts'
+import type { Origin, OriginStep, RunsFrom, Scan, ScanAnchor, ScanEdge, ScanEntry } from './types.ts'
+
+/** A changed definition of the pack that is not a test: one that calls another is a caller of it. */
+const isChangedCode = (scan: Scan, id: string) => scan.anchors.some((anchor) => anchor.id === id && anchor.kind !== 'test' && !isTestPath(anchor.path))
+
+/**
+ * The calls other changed definitions make to `id`, from the pack's own resolved `calls` edges: a changed definition is a
+ * caller of what it calls, though the pack may list no `called_by` edge for that call. A test is no caller, and a call
+ * nothing resolved names no definition.
+ */
+export function callsFromChanged(scan: Scan, id: string): ScanEdge[] {
+  return scan.edges.filter((edge) => edge.relationship === 'calls' && edge.to === id && edge.from !== id && edge.resolution !== 'unresolved' && isChangedCode(scan, edge.from))
+}
 
 /**
  * An origin's words and route, from what the scan says of it: a route's verbs and path first, then its own words, then a
@@ -94,17 +107,21 @@ function entryCallerOrigins(scan: Scan, anchor: ScanAnchor): Origin[] {
   })
 }
 
-/** The origins the pack's `called_by` edges reach within `maxHops` calls, and how many calls out they had callers. */
+/**
+ * The origins the pack's `called_by` edges, and the calls other changed definitions make, reach within `maxHops` calls,
+ * and how many calls out they had callers.
+ */
 function edgeOrigins(scan: Scan, anchor: ScanAnchor, entryKind: EntryKindOf, maxHops: number): { origins: Origin[]; hops: number } {
   const origins: Origin[] = []
   let hops = 0
   let frontier: { id: string; below: OriginStep[] }[] = [{ id: anchor.id, below: [] }]
   const seen = new Set([anchor.id])
+  const into = (id: string) => [...scan.edges.filter((edge) => edge.relationship === 'called_by' && edge.to === id && edge.note !== 'test'), ...callsFromChanged(scan, id)]
   for (let hop = 1; hop <= maxHops && frontier.length; hop += 1) {
     const next: typeof frontier = []
     for (const way of frontier) {
-      for (const edge of scan.edges) {
-        if (edge.relationship !== 'called_by' || edge.to !== way.id || seen.has(edge.from) || edge.note === 'test') continue
+      for (const edge of into(way.id)) {
+        if (seen.has(edge.from)) continue
         seen.add(edge.from)
         const caller = scan.nodes[edge.from]
         if (!caller) continue
@@ -183,6 +200,10 @@ export interface RunsFromRequest {
   listed: boolean
   /** The walk's answer for it, when a walk ran from its callers. */
   walked?: { stop?: WalkStop }
+  /** The scan ran out of time, so a definition it lists no caller for may never have been looked at. */
+  truncated?: boolean
+  /** Whether the scan says it listed every caller: false when it did not finish. Absent when the pack does not say. */
+  callersComplete?: boolean
 }
 
 /** The nearest origins, each once, with how many more were found and what the walk left out. */
@@ -202,15 +223,20 @@ function nearestOrigins(origins: readonly Origin[], stop: WalkStop | undefined):
 
 /**
  * Where a changed definition runs from, for one whose callers were looked for. Origins, nearest first and at most three;
+ * else, with no caller from a scan that ran out of time or did not finish listing callers, that none was looked for;
  * else that only tests call it; else that none was found, with how far the search looked and why it stopped there.
  */
-export function runsFromOf({ origins, looked, callers, testCallers, testRefs, listed, walked }: RunsFromRequest): RunsFrom {
+export function runsFromOf({ origins, looked, callers, testCallers, testRefs, listed, walked, truncated, callersComplete }: RunsFromRequest): RunsFrom {
   const stop = walked?.stop
   if (origins.length) return nearestOrigins(origins, stop)
+  // Missing scan data is said as missing: a caller list the scan never finished is no list of none.
+  if (callers === 0 && truncated) return { found: 'not-looked', why: 'Callers were not looked for: the scan ran out of time.' }
+  if (callers === 0 && callersComplete === false) return { found: 'not-looked', why: 'Callers were not looked for: the scan did not finish listing callers.' }
   // A pack lists the tests that use a definition apart from its production callers.
   if (callers === 0 && (testCallers > 0 || testRefs > 0)) return { found: 'only-tests', tests: testCallers || testRefs }
   if (callers === 0) return { found: 'none', hops: 0, why: listed ? 'The scan found nothing that calls it.' : 'The scan listed nothing that calls it.' }
-  const hops = Math.max(looked, stop?.hops ?? 0)
+  // A caller is one call out, though the pack may hold none of their definitions.
+  const hops = Math.max(looked, stop?.hops ?? 0, 1)
   const within = `Nothing within ${calls(hops)} of it is where work enters`
   if (!walked) return { found: 'none', hops, why: `${within}, and what calls its callers was not looked for.` }
   if (stop?.stopped) return { found: 'none', hops, stopped: stop.stopped, why: `${within}${stoppedWords(stop)}` }

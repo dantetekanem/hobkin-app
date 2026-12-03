@@ -1,9 +1,9 @@
 /**
  * What the change review (spec 032) says, in the words the Review screen uses: what the change does, its overall risk,
- * and the unit of what is in focus, which the code panel explains beside its code. Nothing here draws, so all of it
- * can be tested without a screen.
+ * and the unit of what is in focus, which the code panel explains beside its code, with the mark of a mid unit and the
+ * level a second reader would give it instead. Nothing here draws, so all of it can be tested without a screen.
  */
-import { DEPLOY_WORDS, deployOf, deployWhy, sinceLastReview, type AssessmentStatus, type ChangeAssessment, type Deploy, type Level, type RiskFix, type Unit } from '#shared/review/assessment.ts'
+import { DEPLOY_WORDS, deployOf, deployWhy, sinceLastReview, type AssessmentStatus, type BlindCheck, type ChangeAssessment, type Deploy, type Level, type RiskFix, type Unit } from '#shared/review/assessment.ts'
 import type { Review, ReviewLevel } from '#shared/review/types.ts'
 
 /**
@@ -18,6 +18,8 @@ export interface StepUnit {
   title?: string
   level: ReviewLevel
   critical?: boolean
+  /** For a mid unit, what its level says is missing (`unitMark`). */
+  mark?: string
   /** The four facts, a few words each: what it does, what proves it, who runs it, what undoes it. */
   facts: { name: string; text: string }[]
   /** Why it has this level, a reason a line. */
@@ -81,12 +83,37 @@ function factText({ value, evidence }: { value: string; evidence: string }): str
   return `${value}. ${sentence}`
 }
 
-/** What the code panel says about a unit: its level, the four facts, why this level, what would change it, its questions. */
+/** A changed contract nothing shows working, as the change review gives it for a reason of a mid unit. */
+const CONTRACT_NOT_SHOWN = 'Contract change, not shown working'
+
+/**
+ * The mark of a mid unit, for what its level says is missing: a changed contract nothing shows working, when one of its
+ * reasons says so. Null for any other unit: a high one is marked as a part that can break.
+ */
+export function unitMark(unit: Pick<Unit, 'level' | 'why_level'>): string | null {
+  if (unit.level !== 'mid') return null
+  const said = CONTRACT_NOT_SHOWN.toLowerCase()
+  return unit.why_level.some((reason) => reason.toLowerCase().includes(said)) ? CONTRACT_NOT_SHOWN : null
+}
+
+/**
+ * The level the blind check's second reader would give a unit it disagreed with. Null where it agreed, gave no level,
+ * or gave the unit's own.
+ */
+export function secondReader(check: Pick<BlindCheck, 'units'> | null | undefined, unit: Pick<Unit, 'id' | 'level'>): Level | null {
+  const answer = check?.units.find((entry) => entry.id === unit.id)
+  const level = answer?.agree === 'no' ? answer.level_i_would_give : null
+  return level && level !== unit.level ? level : null
+}
+
+/** What the code panel says about a unit: its level and mark, the four facts, why this level, what would change it, its questions. */
 export function toStepUnit(unit: Unit): StepUnit {
+  const mark = unitMark(unit)
   return {
     title: unit.title,
     level: unit.level,
     critical: unit.critical,
+    ...(mark ? { mark } : {}),
     facts: [
       { name: 'Does', text: factText(unit.facts.effect) },
       { name: 'Proven', text: factText(unit.facts.proof) },

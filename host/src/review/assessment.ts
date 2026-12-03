@@ -19,7 +19,8 @@ import { attentionOf, fileBuckets, pathBucket, rankAttention } from '#shared/rev
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { count, isSafePath } from '#shared/review/prose.ts'
 import type { NodeBucket, Review, ReviewFileContents, ReviewNode } from '#shared/review/types.ts'
-import { STEP_IDS, type Effect, type Exposure, type Proof, type Undo } from '../../../packages/change-review/src/types.ts'
+import { STEP_IDS, type Effect, type Exposure, type HostedChecks, type Proof, type ReviewNode as EngineNode, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
+import { applyCiPassed, checksPending } from '../../../packages/change-review/src/hosted-checks.ts'
 import type { HostTree } from './code-hosts.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
 import { engineNeeds } from './ratings.ts'
@@ -88,6 +89,8 @@ interface GraphFile {
   nodes?: GraphNode[]
   runs?: GraphRun[]
   not_run?: { path?: unknown; why?: unknown }[]
+  /** What the scan says of how far it saw, as notes. */
+  coverage?: { notes?: unknown }
 }
 
 /** A run as the unit story reads it. One that says why it tells nothing of its files keeps that reason. */
@@ -251,9 +254,81 @@ export function withAttention(review: Review, assessment: Pick<ChangeAssessment,
   return { ...review, nodes }
 }
 
+/** A changed node's way in, once a caller of it in the review is wired but leads to no way in: the scan's "no callers" no longer holds. */
+const CALLERS_LEAD_NOWHERE = 'None of its callers in the review leads to a way in.'
+/** The note a scan leaves when an older agentic-search refused newer options it was given, as the engine's scan words it. */
+const REFUSED_OPTIONS = /^This agentic-search does not take /
+/** Why a blind check did not run that is no news: no model was asked for the review at all. */
+const NO_MODEL = 'no model to ask'
+
+/** "a", "a and b", "a, b and 2 more". */
+function namedAll(names: readonly string[]): string {
+  const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : [...names]
+  return shown.length < 2 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
+}
+
+/**
+ * Code and files tests reach only through a caller they test, each with that caller: walked from each node a test
+ * exercises, along the call wires a request takes, then along the tests' paths for what the walk did not reach.
+ */
+function crossedThroughCallers({ nodes, edges, paths = [] }: Pick<Review, 'nodes' | 'edges' | 'paths'>): Map<string, string> {
+  const kinds = new Map(nodes.map((node) => [node.id, node.kind]))
+  const isCode = (id: string) => kinds.get(id) === 'code' || kinds.get(id) === 'file'
+  const tested = new Set(edges.filter((edge) => edge.kind === 'exercises' && kinds.get(edge.from) === 'test' && isCode(edge.to)).map((edge) => edge.to))
+  // Who a request passes on to: a `called-by` wire runs from the called code to its caller.
+  const calls = new Map<string, string[]>()
+  for (const edge of edges) {
+    const pair = edge.kind === 'calls' ? [edge.from, edge.to] : edge.kind === 'called-by' ? [edge.to, edge.from] : null
+    if (pair) calls.set(pair[0]!, [...(calls.get(pair[0]!) ?? []), pair[1]!])
+  }
+  const crossed = new Map<string, string>()
+  for (const start of tested) {
+    const seen = new Set([start])
+    const walk = (id: string) => {
+      if (seen.has(id) || tested.has(id)) return
+      seen.add(id)
+      if (isCode(id) && !crossed.has(id)) crossed.set(id, start)
+      for (const next of calls.get(id) ?? []) walk(next)
+    }
+    for (const next of calls.get(start) ?? []) walk(next)
+  }
+  for (const path of paths) {
+    let through: string | null = null
+    for (const hop of path.hops) {
+      if (tested.has(hop)) through = hop
+      else if (through && isCode(hop) && !crossed.has(hop)) crossed.set(hop, through)
+    }
+  }
+  return crossed
+}
+
+/**
+ * The review made to agree with its own map before attention weighs it and its story is told. A changed node the scan
+ * found nothing calling, while the map wires a caller to it, says none of its callers leads to a way in. Code that tests
+ * reach only through a caller they test is named, by that caller. A blind check that did not run, unless no model was
+ * asked at all, and a scan that ran without the newer options an older agentic-search refused, are said in its notices.
+ */
+export function reconcileWithMap(review: Review, { coverage, blind }: { coverage?: { notes?: unknown } | null; blind?: ChangeAssessment['blind'] | null }): Review {
+  const notices = [...review.notices]
+  const titled = new Map(review.nodes.map((node) => [node.id, node.title]))
+  const called = new Set(review.edges.flatMap((edge) => (edge.kind === 'calls' ? [edge.to] : edge.kind === 'called-by' ? [edge.from] : [])))
+  const nodes = review.nodes.map((node) => {
+    if (node.lifecycle?.none !== 'no-callers' || !called.has(node.id)) return node
+    notices.push(`${node.title}: the scan found nothing that calls it, but the map wires a caller to it. ${CALLERS_LEAD_NOWHERE}`)
+    return { ...node, lifecycle: { ...node.lifecycle, path: CALLERS_LEAD_NOWHERE } }
+  })
+  const byCaller = new Map<string, string[]>()
+  for (const [id, through] of crossedThroughCallers(review)) byCaller.set(through, [...(byCaller.get(through) ?? []), titled.get(id) ?? id])
+  for (const [through, names] of byCaller) notices.push(`Tests reach ${namedAll(names)} only through ${titled.get(through) ?? through}, a caller they test.`)
+  const notes = Array.isArray(coverage?.notes) ? coverage.notes.filter((note): note is string => typeof note === 'string') : []
+  notices.push(...notes.filter((note) => REFUSED_OPTIONS.test(note)))
+  if (blind && !blind.ran && blind.note && blind.note !== NO_MODEL) notices.push(`The blind check did not run: ${blind.note.replace(/\.+$/, '')}.`)
+  return { ...review, nodes, notices: [...new Set(notices)] }
+}
+
 const EFFECTS: ReadonlySet<string> = new Set<Effect>(['text', 'behaviour', 'interface', 'data', 'load'])
-const PROOFS: ReadonlySet<string> = new Set<Proof>(['lifecycle-observed', 'lifecycle', 'isolated', 'mocked', 'none', 'unknown', 'not-applicable'])
-const EXPOSURES: ReadonlySet<string> = new Set<Exposure>(['nobody-yet', 'subset', 'everyone', 'at-load'])
+const PROOFS: ReadonlySet<string> = new Set<Proof>(['lifecycle-observed', 'lifecycle', 'isolated', 'mocked', 'ci-passed', 'none', 'unknown', 'not-applicable'])
+const EXPOSURES: ReadonlySet<string> = new Set<Exposure>(['nobody-yet', 'subset', 'everyone', 'at-load', 'not-established'])
 const UNDOS: ReadonlySet<string> = new Set<Undo>(['flag', 'flag-with-residue', 'rollback', 'none'])
 const CONFIDENCES: ReadonlySet<string> = new Set(['low', 'medium', 'high'])
 
@@ -651,7 +726,7 @@ export class Assessments {
   /** Files read at a reviewed commit for the tests the change review found, each once, null when git had none. */
   private readonly heads = new Map<string, string | null>()
   /** A finished graph's range and ratings are read together. */
-  private readonly ratings = new Map<string, { at: number; summaryAt: number; obsolete: boolean; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
+  private readonly ratings = new Map<string, { at: number; summaryAt: number; obsolete: boolean; unrun: boolean; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
   /** The last one waiting for each review tree, so a tree has one user at a time. */
   private readonly turns = new Map<string, Promise<void>>()
   private readonly controller = new AbortController()
@@ -1050,8 +1125,10 @@ export class Assessments {
     const nodes = unitWords(levelled, tested)
     // What the change review's own walk found that the host's did not (spec 055), before attention weighs it.
     const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, (path) => this.headText(target, review.change.head, path))
+    // Made to agree with its own map before anything is weighed or told: callers the map wires, what tests reach through them.
+    const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind })
     // What each node asks of the reviewer, once tests say how they ran (spec 053).
-    const told = withAttention(found, assessment, this.bucketsOf(target, review, files), testsNotRun(levelled, tested))
+    const told = withAttention(reconciled, assessment, this.bucketsOf(target, review, files), testsNotRun(levelled, tested))
     const story = unitStory(told, { units: assessment.units.units, places, words, story: assessment.story, buckets: assessment.triage?.buckets ?? [] })
     return { ...told, story, ...(graph?.head === review.change.head && graph.model_checks ? { models: graph.model_checks } : {}) }
   }
@@ -1097,6 +1174,40 @@ export class Assessments {
     return old?.base === base && old.head === head
   }
 
+  /** Whether a finished review at this commit was made while its CI was still to come, so its hosted checks are worth reading again. */
+  checksPendingAt(target: ReviewTarget, head: string): boolean {
+    const graph = readJson<{ head?: string; hostedChecks?: HostedChecks }>(join(assessmentFolder(this.options.root, target, head), 'graph.json'))
+    return Boolean(graph?.hostedChecks && graph.head === head && checksPending(graph.hostedChecks))
+  }
+
+  /**
+   * Hosted checks read again for a finished review made while its CI was still to come, written only once they settled
+   * or new ones came in. Its graph keeps them, and once CI passed at its commit each changed definition no test could
+   * answer for here becomes ci-passed, with the reasons and facts of the units that tell it (`applyCiPassed`). No model is
+   * asked. The units are written first, then the graph, each whole, so its ratings are read again after both. Answers
+   * whether anything was written.
+   */
+  updateChecks(target: ReviewTarget, head: string, fresh: HostedChecks, files: readonly { path: string; status: string }[]): boolean {
+    const folder = assessmentFolder(this.options.root, target, head)
+    const graph = readJson<{ head?: string; hostedChecks?: HostedChecks; nodes?: EngineNode[] }>(join(folder, 'graph.json'))
+    if (!graph || graph.head !== head || fresh.status !== 'available' || fresh.headSha !== head) return false
+    const settled = !checksPending(fresh)
+    const more = fresh.checks.length > (graph.hostedChecks?.checks.length ?? 0)
+    if (!settled && !more) return false
+    const written = readJson<{ units?: EngineUnit[] }>(join(folder, 'units.json'))
+    const { nodes, units, upgraded } = applyCiPassed({ nodes: graph.nodes ?? [], ...(written?.units ? { units: written.units } : {}), checks: fresh, head, files })
+    if (upgraded.length && written && units) writeWhole(join(folder, 'units.json'), JSON.stringify({ ...written, units }))
+    writeWhole(join(folder, 'graph.json'), JSON.stringify({ ...graph, hostedChecks: fresh, nodes }))
+    this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: its hosted checks came in${upgraded.length ? `, and ${count(upgraded.length, 'part')} became ci-passed` : ''}.`)
+    return true
+  }
+
+  /** Whether a finished review at this commit could not show its tests running: they did not run, setup failed, or their outcome is not known. */
+  testsUnrun(target: ReviewTarget, head: string, base?: string): boolean {
+    const read = this.ratingsOf(target, head)
+    return Boolean(read?.unrun && (!base || read.base === base))
+  }
+
   /** Why a finished review at this commit could not give all five ratings, with the tries made, or null when it did or is not finished (spec 063). */
   notRatedOf(target: ReviewTarget, head: string, base?: string): { tries: number; why: string } | null {
     const read = this.ratingsOf(target, head)
@@ -1127,7 +1238,7 @@ export class Assessments {
     const coverage = graph?.needs?.proofCoverage
     const fresh = target.kind === 'change' && summary.storyBy === 'model' && !summary.carried && !sent && at <= summaryAt && summary.range?.head === head && graph?.head === head && graph.base === summary.range.base && rated?.head === head && rated.rate != null
     const needs = rated ? { ...rated, at: summary.at, ...(fresh && coverage ? { proofCoverage: coverage } : {}) } : null
-    const read = { at, summaryAt, obsolete, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
+    const read = { at, summaryAt, obsolete, unrun: why != null && !obsolete, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
     this.ratings.set(key, read)
     return read
   }

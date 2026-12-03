@@ -73,16 +73,20 @@ export function reviewTier(root: string): TierChoice | null {
   return found ? { tier: found.tier, model: found.model, effort: REVIEW_EFFORT } : null
 }
 
+/** The thinking levels Quick keeps as its tier names them: a tier set to think harder runs it at low. */
+const CHECKER_EFFORTS: readonly string[] = ['off', 'minimal', 'low']
+
 /**
  * Quick: what the change review's blind check runs on (spec 032). The tier the user named for it, `fast` until they
- * do, at that tier's own thinking; on the chat model, when that is all there is, at low. It sees only the story and
- * its units, with no tools, so a small model is the point: it reads what the reviewer would read. Null when nothing
- * names a model.
+ * do, at that tier's own thinking up to low; on the chat model, when that is all there is, at low. It sees only the
+ * story and its units, with no tools, so a small model is the point: it reads what the reviewer would read. Null when
+ * nothing names a model.
  */
 export function checkerTier(root: string): TierChoice | null {
   const found = roleTier(root, 'quick')
   if (!found) return null
-  return { tier: found.tier, model: found.model, effort: found.own || found.tier === 'background' ? found.effort : 'low' }
+  const own = found.own || found.tier === 'background'
+  return { tier: found.tier, model: found.model, effort: own && CHECKER_EFFORTS.includes(found.effort) ? found.effort : 'low' }
 }
 
 /**

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { packOrigins, runsFromOf } from '../src/origins.ts'
+import { callsFromChanged, packOrigins, runsFromOf } from '../src/origins.ts'
 import { readPack } from '../src/scan.ts'
 import type { Scan, ScanAnchor } from '../src/types.ts'
 
@@ -83,6 +83,46 @@ test('bounded origin classification agrees with the model for every evidence com
 test('a part no production code calls and tests refer to is one only tests call, as a pack lists tests apart from callers', () => {
   assert.deepEqual(runsFromOf({ origins: [], looked: 0, callers: 0, testCallers: 0, testRefs: 3, listed: true }), { found: 'only-tests', tests: 3 })
   assert.deepEqual(runsFromOf({ origins: [], looked: 0, callers: 0, testCallers: 0, testRefs: 0, listed: true }), { found: 'none', hops: 0, why: 'The scan found nothing that calls it.' })
+  assert.deepEqual(runsFromOf({ origins: [], looked: 0, callers: 0, testCallers: 0, testRefs: 0, listed: true, truncated: false, callersComplete: true }).found, 'none')
+})
+
+test('no caller from a scan that ran out of time, or did not finish listing callers, is no caller looked for: never none, never only tests', () => {
+  const none = { origins: [], looked: 0, callers: 0, testCallers: 2, testRefs: 1, listed: true }
+  assert.deepEqual(runsFromOf({ ...none, truncated: true }), { found: 'not-looked', why: 'Callers were not looked for: the scan ran out of time.' })
+  assert.deepEqual(runsFromOf({ ...none, truncated: true, callersComplete: false }), { found: 'not-looked', why: 'Callers were not looked for: the scan ran out of time.' })
+  assert.deepEqual(runsFromOf({ ...none, callersComplete: false }), { found: 'not-looked', why: 'Callers were not looked for: the scan did not finish listing callers.' })
+  // A caller found is a caller, whatever else the scan left out.
+  assert.equal(runsFromOf({ ...none, callers: 1, truncated: true, callersComplete: false }).found, 'none')
+})
+
+test('a part with callers is said to have looked at least one call out, even when the pack had none of their definitions', () => {
+  assert.deepEqual(runsFromOf({ origins: [], looked: 0, callers: 2, testCallers: 0, testRefs: 0, listed: true }), {
+    found: 'none',
+    hops: 1,
+    why: 'Nothing within 1 call of it is where work enters, and what calls its callers was not looked for.',
+  })
+})
+
+test('a changed definition that calls the part is one of its callers on the way in, though the pack lists no called_by edge for it; a test and an unresolved call are not', () => {
+  const changed = (id: string, symbol: string, path: string, kind = 'method'): ScanAnchor => ({ id, symbol, kind, path, startLine: 20, endLine: 30, changedLines: [22], tests: [] })
+  const index = { ...changed('n5', 'TopicsController#index', 'app/controllers/topics_controller.rb'), entry: { kind: 'controller', exact: true } }
+  const spec = changed('n6', 'renders mentions', 'test/helpers/posts_helper_test.rb', 'test')
+  const helper = changed('n7', 'PostsHelper#render_all', 'app/helpers/posts_helper.rb')
+  const base = scan()
+  const withCalls: Scan = {
+    ...base,
+    anchors: [anchor, index, spec, helper],
+    nodes: Object.fromEntries([...Object.entries(base.nodes), ...[index, spec, helper].map((item) => [item.id, { id: item.id, symbol: item.symbol, kind: item.kind, path: item.path, startLine: item.startLine, endLine: item.endLine, ...(item.entry ? { entry: item.entry } : {}) }] as const)]),
+    edges: [
+      { from: 'n5', to: 'n1', name: 'link_user_tags', relationship: 'calls', resolution: 'exact', line: 24 },
+      { from: 'n6', to: 'n1', name: 'link_user_tags', relationship: 'calls', resolution: 'exact', line: 25 },
+      { from: 'n7', to: 'n1', name: 'link_user_tags', relationship: 'calls', resolution: 'unresolved', line: 26 },
+    ],
+  }
+  const { origins, hops } = packOrigins(withCalls, anchor, () => undefined)
+  assert.deepEqual(origins, [{ kind: 'controller', label: 'TopicsController#index', exact: true, by: 'scan', symbol: 'TopicsController#index', hops: 1, chain: [{ symbol: 'TopicsController#index', path: 'app/controllers/topics_controller.rb', line: 20, call_line: 24 }] }])
+  assert.equal(hops, 1)
+  assert.deepEqual(callsFromChanged(withCalls, 'n1').map((edge) => edge.from), ['n5'])
 })
 
 test('each way in a real pack names at a call site is an origin: a handler by its key, a route by its verbs and path, a listener, a task', () => {

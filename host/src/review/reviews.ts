@@ -30,7 +30,9 @@ import { LOG_LINES, pendingSteps, type Assessments } from './assessment.ts'
 import { ghText, type GhCall } from './gh.ts'
 import { explicitPullHolds } from 'hobkin/src/cli/work/yolo-pulls.mjs'
 import type { MergePlan, Moved } from './landing.ts'
+import { mergeOfPull, mergeOfView, PULL_VIEW_FIELDS, sameMerge, unreadMerge, type PullMerge } from './pull-merge.ts'
 import { fixBrief } from '../../../packages/change-review/src/fix.ts'
+import type { HostedChecks } from '../../../packages/change-review/src/types.ts'
 import { riskShown, riskStep, type RiskWork } from './risk-fix.ts'
 import type { ReviewSource } from './sources.ts'
 import type { BuildFailed, Prepared, PullObservation, ReviewStore } from './store.ts'
@@ -72,6 +74,10 @@ const AGAIN_WITHIN_MS = 10 * 60_000
 const PULL_ASKED = 'A pull request is reviewed again when you start its review.'
 /** A hold before an explicit merge that is only hobkin's own read failing, as `explicitPullHolds` says it, with what it could not read. */
 const UNREAD = /^(.+) could not be read$/
+/** How long to wait to read a pull request's merge once more, when its code host was still working it out, as right after a push. */
+const MERGE_AGAIN_MS = 5_000
+/** How long one read of a pull request's merge may take. */
+const MERGE_READ_MS = 15_000
 
 /** What a finished change's card says a yes does, from the Work screen (`011-work`). */
 export interface ChangeCard {
@@ -146,6 +152,10 @@ export interface ReviewsOptions {
   now?: () => number
   /** How long to wait between asks of GitHub for the result of an asynchronous merge. */
   mergePollMs?: number
+  /** A pull request's check runs at a commit, on GitHub or on its named code host, for what its CI says. A host given none reads none on a named host. */
+  pullChecks?: (target: PullTarget, head: string) => Promise<HostedChecks>
+  /** How long to wait to read a pull request's merge once more, when its code host was still working it out. */
+  mergeAgainMs?: number
   /**
    * The change review (spec 032) of finished changes and pull requests: started once a review's graph is ready, one
    * commit once, and read back when the review opens. A host given none reviews nothing that way, and its reviews keep
@@ -562,6 +572,11 @@ export class Reviews {
   private readonly changedAt = new Map<string, number>()
   /** What each review is about, as its change read when it was prepared. */
   private readonly about = new Map<string, { title: string; project: string }>()
+  /** Each pull request's merge, as its code host last said it when its review opened, looked again or was built again. */
+  private readonly merges = new Map<string, PullMerge>()
+  /** The read of each pull request's merge under way, and the one more read waiting after a code host still working it out. */
+  private readonly mergeReads = new Map<string, Promise<void>>()
+  private readonly mergeAgain = new Map<string, ReturnType<typeof setTimeout>>()
   /** What each review's latest preparation did. */
   private readonly runs = new Map<string, RunLog>()
   /** The verdict under way on each review, and the token it was confirmed with: one at a time. */
@@ -783,7 +798,11 @@ export class Reviews {
    * How a review's preparation stands. A ready review is outdated when its change is at a commit no review was built
    * for: it still opens, and says so, until a newer one is ready.
    */
-  status(id: string): ReviewStatus {
+  /**
+   * How a review stands. A pull request's also says its merge as its code host last said it (`merge`), which the window
+   * reads until the shared status carries it.
+   */
+  status(id: string): ReviewStatus & { merge?: PullMerge } {
     const target = this.target(id)
     const known = this.stored(id)
     // A finished change's card names its commit, and can be a commit behind after an agent reworked the change. What
@@ -801,7 +820,11 @@ export class Reviews {
     const comparison = this.comparisonOf(target, head)
     const current = this.decisionRange(target, head)
     const scores = current ? card?.scores : null
-    const code = card?.code ?? known.code
+    // What its code host says now of a conflict outweighs what it said when the review read the pull request.
+    const merge = target.kind === 'pull' ? this.merges.get(id) : undefined
+    const was = card?.code ?? known.code
+    const conflict = merge?.state === 'conflicts' ? true : merge?.state && merge.state !== 'unknown' ? false : (was?.conflict ?? null)
+    const code = merge?.state ? { behind: was?.behind ?? null, conflict, base: merge.base ?? was?.base ?? null } : was
     const startsAt = start?.start
     // A change not built at its commit says why it waits, and how many are ahead of it.
     const turn = comparison !== 'integrated' && comparison !== 'empty' && !known.phase && (stale || head == null || !this.options.store.has(target, head)) ? this.turnOf(id, target, head) : undefined
@@ -826,6 +849,7 @@ export class Reviews {
       ...(scores ? { scores } : {}),
       ...(code ? { code } : {}),
       ...(startsAt ? { startsAt } : {}),
+      ...(merge ? { merge } : {}),
     }
   }
 
@@ -1089,6 +1113,9 @@ export class Reviews {
         if (target.kind === 'change') this.lookedStart.delete(id)
         return
       }
+      // A pull request's merge is read with it, so its review says whether it conflicts or is behind, and how its CI
+      // stands, before any press; and a review made while its CI was still to come reads its checks again.
+      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head)]) : null
       this.cardAtLook.set(id, this.options.head?.(target) ?? null)
       // A review this host knows of moves to the commit. Of any other only the commit is kept: a look makes no status,
       // so what the user removed or stopped is not listed again for it.
@@ -1102,9 +1129,72 @@ export class Reviews {
       const start = await source.start?.(target, head)
       if (start) await this.keepStart(id, head, start)
       else if (target.kind === 'change') this.lookedStart.delete(id)
+      await merging
     } catch (error) {
       if (target.kind === 'change') this.lookedStart.delete(id)
       this.options.log?.(`Review ${id} could not look up its commit: ${messageOf(error)}`)
+    }
+  }
+
+  /**
+   * Reads a pull request's merge from its code host now and keeps it, and once more shortly after when the code host
+   * was still working out whether it merges, as it does right after a push. A read under way is joined.
+   */
+  private lookMerge(id: string, target: PullTarget, again = true): Promise<void> {
+    const under = this.mergeReads.get(id)
+    if (under) return under
+    const read = this.readMerge(target)
+      .then((merge) => {
+        if (!merge || this.controller.signal.aborted) return
+        const before = this.merges.get(id)
+        this.merges.set(id, merge)
+        if (!sameMerge(before, merge)) this.notify()
+        if (!again || merge.state !== 'unknown' || this.mergeAgain.has(id)) return
+        const wake = setTimeout(() => {
+          this.mergeAgain.delete(id)
+          void this.lookMerge(id, target, false)
+        }, this.options.mergeAgainMs ?? MERGE_AGAIN_MS)
+        this.mergeAgain.set(id, wake)
+      })
+      .finally(() => this.mergeReads.delete(id))
+    this.mergeReads.set(id, read)
+    return read
+  }
+
+  /**
+   * A pull request whose finished review at this commit was made while its CI was still to come: its hosted checks are
+   * read again on a look, unless its review runs now, and the review takes them once they settled or new ones came in,
+   * with no model asked. The window hears of it then.
+   */
+  private async lookChecks(target: PullTarget, head: string): Promise<void> {
+    const { assessments, pullChecks } = this.options
+    if (!assessments || !pullChecks || assessments.busy(target) || !assessments.checksPendingAt(target, head)) return
+    const fresh = await pullChecks(target, head).catch(() => null)
+    const files = (this.options.store.read(target, head)?.review.files ?? []).map(({ path, status }) => ({ path, status }))
+    if (fresh && assessments.updateChecks(target, head, fresh, files)) this.notify()
+  }
+
+  /**
+   * One read of a pull request's merge: `gh pr view` on GitHub, as an explicit merge reads it; its pull and its check runs
+   * on a named code host. A read that fails says why. Null on a host that may ask neither.
+   */
+  private async readMerge(target: PullTarget): Promise<PullMerge | null> {
+    const at = new Date(this.now()).toISOString()
+    try {
+      if (target.host) {
+        const api = this.apiFor(target)
+        if (!api) return null
+        const pull = JSON.parse(await api({ path: `repos/${target.owner}/${target.repo}/pulls/${target.number}` })) as Parameters<typeof mergeOfPull>[0]
+        const head = pull.head?.sha
+        const checks = head && this.options.pullChecks ? await this.options.pullChecks(target, head).catch(() => null) : null
+        return mergeOfPull(pull, checks, at)
+      }
+      const { gh } = this.options
+      if (!gh) return null
+      const address = `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
+      return mergeOfView(JSON.parse(await ghText(gh, ['pr', 'view', address, '--json', PULL_VIEW_FIELDS], undefined, { timeoutMs: MERGE_READ_MS })), at)
+    } catch (error) {
+      return unreadMerge(messageOf(error), at)
     }
   }
 
@@ -1138,6 +1228,7 @@ export class Reviews {
     }
     const pull = target.kind === 'pull' ? target : this.pullOfChange(target)?.pull
     if (pull && this.autoSelected(target)) this.observePull(target, pull, head)
+    if (target.kind === 'pull') void this.lookMerge(id, target)
     return this.prepare(id, { head, refresh: true, asked: true, changeReview })
   }
 
@@ -1397,6 +1488,7 @@ export class Reviews {
   /** Waits for whatever preparation of this review is under way. For tests and for closing. */
   async settled(id?: string): Promise<void> {
     while (this.working || (id && this.running.has(id))) await Promise.all([...this.running.values()])
+    await Promise.all(this.mergeReads.values())
   }
 
   private loaded(id: string): Prepared {
@@ -1605,7 +1697,7 @@ export class Reviews {
     // A pending automatic re-review is removed too, until another push changes its head.
     const observed = this.observationFor(target)
     if (observed) this.watched.set(id, versionOf(observed.head))
-    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs]) kept.delete(id)
+    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges]) kept.delete(id)
     this.asked.delete(id)
     this.notify()
     return { id, removed: true }
@@ -1860,7 +1952,9 @@ export class Reviews {
             ]
           : [`Approve ${name} on GitHub, as you, through gh, ${lineComments(post)}.`, ...checked, `Then merge it into ${base} ${MERGE_WORDS[method]}.`, ...tail]
         const merge: Merge = { post: says ? post : null, method, base, mine, head: current }
-        return { review, card: null, merge, preview: { verdict, lines, ...(says ? { post, ...(suggested.length ? { suggested } : {}) } : {}), confirm: token(merge) } }
+        // What would hold the merge back on GitHub is said at this first press, not after the yes.
+        const advice = await this.mergeAdvice(target, merge)
+        return { review, card: null, merge, preview: { verdict, lines: [...lines, ...advice], ...(says ? { post, ...(suggested.length ? { suggested } : {}) } : {}), confirm: token(merge) } }
       }
       // GitHub would refuse it, so it is refused here, before anything is sent.
       if (verdict === 'approve' && this.apiFor(target) && (await this.pullFacts(target)).mine) {
@@ -1945,7 +2039,38 @@ export class Reviews {
     if (!facts.mine || !facts.head || (head && head !== facts.head)) throw new Unavailable('GitHub did not confirm that the pull request is yours at the shown head.')
     await this.layersUnder(target, { base: facts.base, head: facts.ref, defaultBranch: facts.defaultBranch })
     const merge: Merge = { post: null, method: facts.method, base: facts.base, mine: true, head: facts.head }
-    return { review: null, card: null, merge, preview: { verdict: 'approve-merge', lines: [line, `Merge ${target.owner}/${target.repo}#${target.number} into ${facts.base} at commit ${facts.head.slice(0, 7)}.`, 'If it is a draft, mark it ready first.'], confirm: token(merge) } }
+    const advice = await this.mergeAdvice(target, merge)
+    return { review: null, card: null, merge, preview: { verdict: 'approve-merge', lines: [line, `Merge ${target.owner}/${target.repo}#${target.number} into ${facts.base} at commit ${facts.head.slice(0, 7)}.`, 'If it is a draft, mark it ready first.', ...advice], confirm: token(merge) } }
+  }
+
+  /**
+   * What holds an explicit merge of a pull request on GitHub back, read now with one `gh pr view` and the same checks the
+   * yes makes: the code host's own reason, as conflicts or required checks that have not passed, in `held`. What hobkin
+   * could not read of it holds nothing back: `unread` says what, and GitHub, which enforces its own rules, decides then.
+   * A draft is made ready at the yes and checked then, so before that `draft` says so and nothing is checked.
+   */
+  private async mergeHold(gh: GhCall, target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<{ held: string | null; unread: string | null; draft: boolean }> {
+    const address = `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
+    const read = async (args: string[]) => {
+      const result = await gh(args)
+      if (result.kind === 'done') return result.stdout
+      throw Object.assign(new Unavailable('GitHub required checks cannot be verified.'), result)
+    }
+    const view = await read(['pr', 'view', address, '--json', PULL_VIEW_FIELDS]).then((text) => JSON.parse(text)).catch(() => null)
+    if (!view) return { held: null, unread: 'its checks', draft: false }
+    if (view.baseRefName !== merge.base) return { held: 'The confirmed base branch has changed.', unread: null, draft: false }
+    if (view.isDraft === true) return { held: null, unread: null, draft: true }
+    const said = await explicitPullHolds({ gh: read, address, head: merge.head, view })
+    const unread = said ? (UNREAD.exec(said)?.[1] ?? null) : null
+    return { held: said && !unread ? said : null, unread, draft: false }
+  }
+
+  /** At the first press of approve and merge on GitHub: refused with the code host's reason, or what hobkin could not read of it as advice. */
+  private async mergeAdvice(target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<string[]> {
+    if (!this.options.gh) return []
+    const { held, unread } = await this.mergeHold(this.options.gh, target, merge)
+    if (held) throw new Unavailable(held)
+    return unread ? [`hobkin could not read ${unread}, so GitHub's own rules decide the merge.`] : []
   }
 
   /**
@@ -2270,20 +2395,11 @@ export class Reviews {
           await ghText(this.options.gh, ['pr', 'ready', url])
         }
         if (!this.options.gh) throw new Unavailable('GitHub required checks cannot be verified.')
-        const gh = this.options.gh
-        const read = async (args: string[]) => {
-          const result = await gh(args)
-          if (result.kind === 'done') return result.stdout
-          throw Object.assign(new Unavailable('GitHub required checks cannot be verified.'), result)
-        }
-        // What GitHub reports holds the merge back; what hobkin could not read of it does not. GitHub, which enforces its
-        // own rules, decides the merge then, and the user is told.
-        const view = await read(['pr', 'view', url, '--json', 'headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup,mergeStateStatus']).then((text) => JSON.parse(text)).catch(() => null)
-        if (view && view.baseRefName !== merge.base) throw new Unavailable('The confirmed base branch has changed.')
-        const held = view ? await explicitPullHolds({ gh: read, address: url, head: merge.head, view }) : 'its checks could not be read'
-        const unread = held ? UNREAD.exec(held) : null
-        if (held && !unread) throw new Unavailable(held)
-        const advice = unread ? ` hobkin could not read ${unread[1]}, so GitHub's own rules decided the merge.` : ''
+        // What GitHub reports holds the merge back, checked once more now; what hobkin could not read of it does not.
+        // GitHub, which enforces its own rules, decides the merge then, and the user is told.
+        const { held, unread } = await this.mergeHold(this.options.gh, target, merge)
+        if (held) throw new Unavailable(held)
+        const advice = unread ? ` hobkin could not read ${unread}, so GitHub's own rules decided the merge.` : ''
         if ((await readHead()).draft) throw new Unavailable('GitHub still reports this pull request as a draft.')
         // A merge that failed after its review went is tried again with that same yes: the review does not go twice.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null
@@ -2770,14 +2886,17 @@ export class Reviews {
 
   /**
    * Whether a review is as it would be built again now: ready at the commit its change is at, from the same start, and
-   * its change review finished there. A host with no change reviews draws only graphs, which cost nothing to draw again.
+   * its change review finished there with a deployment verdict and its tests run. One that gave no verdict, or whose
+   * tests did not run, is hobkin's to fix, so running it again is no second cost to confirm. A host with no change
+   * reviews draws only graphs, which cost nothing to draw again.
    */
   private nothingChangedSince(target: ReviewTarget, status: ReviewStatus): boolean {
     const { assessments, store } = this.options
     const { head } = status
     if (!assessments || !head || status.stale || status.phase || !store.has(target, head)) return false
     if (status.startsAt && store.read(target, head)?.review.change.base !== status.startsAt) return false
-    return assessments.status(target, head, status.startsAt).state === 'ready'
+    const finished = assessments.status(target, head, status.startsAt)
+    return finished.state === 'ready' && finished.summary?.deploy !== null && !assessments.testsUnrun(target, head, status.startsAt)
   }
 
   /**
@@ -2912,8 +3031,9 @@ export class Reviews {
   }
 
   close(): void {
-    for (const wake of this.wakes.values()) clearTimeout(wake)
+    for (const wake of [...this.wakes.values(), ...this.mergeAgain.values()]) clearTimeout(wake)
     this.wakes.clear()
+    this.mergeAgain.clear()
     this.controller.abort()
     this.queue.length = 0
     this.options.assessments?.close()

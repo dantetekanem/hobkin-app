@@ -1,7 +1,7 @@
 import { useStore as useFlowStore } from '@xyflow/react'
 import { AnimatePresence, motion, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Unit } from '#shared/review/assessment.ts'
+import type { BlindCheck, Unit } from '#shared/review/assessment.ts'
 import { nodeRect, type Rect } from '#shared/review/layout.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { drawnTrail, isChangedCode } from '../graph/trail.ts'
@@ -29,11 +29,13 @@ import { ratingGap } from './words.ts'
 const notesWidth = (area: Rect) => Math.round(Math.max(240, Math.min(340, area.width - 40)))
 
 /** The camera follows the graph; the step remains in the same corner of the review. */
-export function StoryLayer({ canvas, panelHeight, units, ask = null, resume = null }: {
+export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = null, resume = null }: {
   canvas: Size
   panelHeight: number
   /** The change review's units, when it has rated this change. */
   units?: readonly Unit[]
+  /** The change review's blind check, when it ran: what its second reader would give each unit. */
+  blind?: BlindCheck | null
   /** Sends to hobkin, for a live review. */
   ask?: AskCommand | null
   /** Where the camera was when the reviewer left this review for another page: the first look goes back there (spec 053). */
@@ -76,11 +78,12 @@ export function StoryLayer({ canvas, panelHeight, units, ask = null, resume = nu
     const named = content.step.unit ? units.find((entry) => entry.id === content.step.unit) : undefined
     return named ?? unitInFocus(units, content.step.focus.map((id) => nodeOf.get(id)).filter((node) => node != null), null)
   }, [content, nodeOf, units])
-  // The card lists the tests of its focus from the review's own wires, without the proposed ones the reviewer removed.
+  // The card lists the tests of its focus from the review's own wires, without the proposed ones the reviewer removed,
+  // and from the tests' paths those that reach it through a caller.
   const graphFacts = useMemo<CardGraph>(() => {
     const removed = new Set(view.removed.map((edge) => edge.id))
-    return { covers: view.covers, groups: view.groups, nodeOf, nodes: review.nodes, edges: review.edges.filter((edge) => !removed.has(edge.id)) }
-  }, [nodeOf, review.edges, review.nodes, view.covers, view.groups, view.removed])
+    return { covers: view.covers, groups: view.groups, nodeOf, nodes: review.nodes, edges: review.edges.filter((edge) => !removed.has(edge.id)), paths: review.paths }
+  }, [nodeOf, review.edges, review.nodes, review.paths, view.covers, view.groups, view.removed])
   // What a step shows is its own: a step told beside its neighbor's node asks about, and opens, none of that node's.
   const own = content?.kind === 'step' ? content.step.focus : focus
   // hobkin is asked about a node of the review: a card of folded tests stands for its first test.
@@ -157,7 +160,7 @@ export function StoryLayer({ canvas, panelHeight, units, ask = null, resume = nu
       {content ? (
         <DockedCard box={dock.card} area={area} label={content.kind === 'step' ? 'This step' : 'This node'} placeKey={content.key}>
           {beside ? (
-            <StepBody content={content} unit={unit} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} brief={brief} code={code} />
+            <StepBody content={content} unit={unit} blind={blind} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} brief={brief} code={code} />
           ) : content.kind === 'step' ? (
             <CardBody content={content} review={review} />
           ) : null}

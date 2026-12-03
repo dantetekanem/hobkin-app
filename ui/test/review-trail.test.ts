@@ -67,6 +67,17 @@ test('with no way in it says why: in the review\'s words, in an older review\'s,
   for (const title of ['render_body', 'GET /posts/:id', 'links a handle with dots and dashes']) assert.equal(trailOf(pull, idOf(title)), null, title)
 })
 
+test('code the review shows a caller of is never said to have none, whatever the scan found', () => {
+  // report calls fetch_errors here, and nothing leads to report.
+  const called: Review = { ...pull, edges: [...pull.edges, { id: 'calls:u3>u2', from: idOf('report'), to: idOf('fetch_errors'), kind: 'calls', certainty: 'host' }] }
+  const scanSaid = (review: Review) => withLifecycle(review, idOf('fetch_errors'), (lifecycle) => ({ ...older(lifecycle), path: 'No entry point reaches it: the scan found nothing that calls it.' }))
+  assert.equal(trailOf(called, idOf('fetch_errors'))!.why, 'None of its callers in the review leads to a way in.')
+  assert.equal(trailOf(scanSaid(called), idOf('fetch_errors'))!.why, 'None of its callers in the review leads to a way in.')
+  // With no caller in the review, the scan's words stand, and so does any other reason.
+  assert.equal(trailOf(scanSaid(pull), idOf('fetch_errors'))!.why, 'No entry point reaches it: the scan found nothing that calls it.')
+  assert.equal(trailOf(withLifecycle(called, idOf('fetch_errors'), (lifecycle) => ({ ...older(lifecycle), none: 'limit' })), idOf('fetch_errors'))!.why, 'The scan stopped before it reached a way in.')
+})
+
 test('a way in says what kind it is in plain words', () => {
   assert.deepEqual(['route', 'controller', 'exceptions-app', 'job', 'command', 'task', 'listener', 'load'].map(originWords), ['Request', 'Request', 'Failed request', 'Job', 'Command', 'Task', 'Listener', 'On load'])
   assert.equal(originWords('schedule'), 'Schedule', 'a kind the window does not know reads as its name')

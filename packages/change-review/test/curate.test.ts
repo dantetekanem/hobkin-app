@@ -486,6 +486,25 @@ test('where a unit is reached from says what was looked at: the origin and its w
   }
 })
 
+test('tests that passed only in CI, and callers not all listed, are fact values of their own: the title says CI ran the tests, and safe still needs a test hobkin ran', () => {
+  const facts = { ...node('x').facts, proof: { value: 'ci-passed' as const, evidence: 'CI passed at this commit' }, exposure: { value: 'not-established' as const, evidence: 'the caller list is incomplete' }, undo: { value: 'rollback' as const, evidence: 'revert' } }
+  const ci = node('total', withLevel('mid', { facts }))
+  assert.deepEqual(checkMap(graph([ci]), triageFor([ci]), ['app/total.rb']), [])
+  assert.equal(curate({ graph: graph([ci]), triage: triageFor([ci]), diffs: [] }).units[0]!.title, '`total`: its tests passed in CI at this commit, and hobkin did not run them')
+  const safe = node('safe', { facts })
+  assert.deepEqual(checkMap(graph([safe]), triageFor([safe]), ['app/safe.rb']).map((problem) => problem.rule), ['safe-without-proof'])
+})
+
+test('a part the scan found no caller for, that other changed code calls, says so and that no route, job or command leads to it', () => {
+  const none = { found: 'none' as const, hops: 0, why: 'The scan found nothing that calls it.' }
+  const part = node('part', { entries: [], runs_from: none, ...withLevel('mid') })
+  const caller = node('caller', { entries: [], runs_from: none, ...withLevel('mid') })
+  const result = curate({ graph: graph([part, caller], [call('caller', 'part')]), triage: triageFor([part, caller]), diffs: [] })
+  const whereOf = (id: string) => result.units.find((unit) => unit.nodes.includes(id))!.where
+  assert.equal(whereOf('part'), 'Other changed code calls it. No route, job or command was found that leads to it.')
+  assert.equal(whereOf('caller'), 'The scan found nothing that calls it.', 'calling other changed code is no caller of its own')
+})
+
 test('runs_from, tests and zone change a unit only in where it is reached from: a graph without them reads as it did', () => {
   const plain = [node('a', { entries: [], ...withLevel('mid') }), node('b', { ...withLevel('high') })]
   const told = plain.map((part) => ({ ...part, runs_from: { found: 'none' as const, hops: 2, why: '' }, tests: [{ path: 'test/a_test.rb', relation: 'before' as const, found: 'scan' as const, lifecycle: false }], zone: '-/model/a' }))

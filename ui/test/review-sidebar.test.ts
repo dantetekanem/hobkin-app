@@ -67,6 +67,9 @@ test('a review that gave no deployment verdict keeps its badge short and says wh
     assert.deepEqual(headerBadge({ summary: blank }, null), { kind: 'none', label: 'No deployment verdict' })
   }
   assert.deepEqual(headerBadge(null, null), { kind: 'none', label: 'Not reviewed' })
+  // Run again, it shows how far along the new run is, as a first review does.
+  assert.deepEqual(headerBadge({ summary: unrun }, { state: 'running', head: 'h', percent: 41.6, now: 'running the tests' }), { kind: 'reviewing', label: 'Reviewing again… 42%', percent: 42, now: 'Running the tests' })
+  assert.deepEqual(headerBadge({ summary: unrun }, { state: 'queued', head: 'h' }), { kind: 'reviewing', label: 'Reviewing again…', percent: null, now: 'Waiting for its turn' })
 })
 
 test("the panel says what the change does, the same on every step and short, then one line for each unit that needs a look, then how many questions are open", () => {
@@ -92,6 +95,9 @@ test("the panel says what the change does, the same on every step and short, the
   assert.match(unitAsk(unit('u1')), /^About "round_money changes its rounding mode for every caller, flag on or off": what breaks here, and how would I see it\?$/)
   // The questions are read on their steps: the panel only says how many are open, and where the first one is.
   assert.deepEqual(matters.questions, { count: 3, step: 1 })
+  // A mid unit rated for a changed contract nothing shows working carries that mark.
+  const contract = { ...units, units: units.units.map((entry) => (entry.id === 'u4' ? { ...entry, why_level: [...entry.why_level, 'contract change, not shown working'] } : entry)) }
+  assert.equal(whatMatters(sample, { story: opening(does), summary, units: contract }, steps, nodes).units.find((entry) => entry.key === 'u4')?.mark, 'Contract change, not shown working')
 
   // Without the change review's sentence, the review's own summary says it, in three sentences at most, and never in
   // the change review's working words.

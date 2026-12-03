@@ -276,11 +276,13 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
   const weak = items.filter((item) => NO_PROOF.includes(item.unit.facts.proof.value)).map((item) => item.number)
   const direct = items.filter((item) => item.unit.facts.proof.value === 'isolated').map((item) => item.number)
   const shown = items.filter((item) => ['lifecycle', 'lifecycle-observed'].includes(item.unit.facts.proof.value)).map((item) => item.number)
+  const ci = items.filter((item) => item.unit.facts.proof.value === 'ci-passed').map((item) => item.number)
   const proof = [
     runs.size ? `Test commands: ${[...runs].join('; ')}.` : 'No test run was recorded for this review.',
     shown.length ? `A life cycle test executes ${unitsText(shown)}.` : '',
     weak.length ? `No test shows ${unitsText(weak)}.` : '',
     direct.length ? `Only tests that call it directly show ${unitsText(direct)}: no test goes through a request to ${direct.length === 1 ? 'it' : 'them'}.` : '',
+    ci.length ? `Tests passed in CI at this commit for ${unitsText(ci)}; hobkin did not run them.` : '',
   ].filter(Boolean)
   lines.push(`**Proof:** ${proof.join(' ')}`, '')
 

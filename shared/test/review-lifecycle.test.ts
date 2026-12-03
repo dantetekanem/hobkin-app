@@ -194,6 +194,14 @@ test('a way in stopped by the time the scans had says so as its reason', async (
   assert.equal(titled(review, 'full_name').lifecycle?.none, 'time')
 })
 
+test('changed code the scan stopped before it looked for callers says so, by time or by limit, never that nothing calls it', async () => {
+  const stopped = async (by: 'time' | 'limit') => titled(await prepared({ links: [], reach: [{ changed: fullNameLine.changed, symbol: 'User#full_name', hops: 0, stopped: by }] }), 'full_name')
+  const late = await stopped('time')
+  assert.deepEqual(late.lifecycle, { role: 'changed', hops: 0, path: 'Callers were not looked for: the scan ran out of time.', none: 'time' })
+  assert.equal(late.unwired, 'Callers were not looked for: the scan ran out of time, and no test in this change reaches it.')
+  assert.deepEqual((await stopped('limit')).lifecycle, { role: 'changed', hops: 0, path: 'Callers were not looked for: the scan stopped before looking for them.', none: 'limit' })
+})
+
 test('changed code the scan did not look around says nothing was looked for, and a review with no scan says nothing at all', async () => {
   const review = await prepared({ links: [], reach: [{ changed: fullNameLine.changed, symbol: 'User#full_name', hops: 0 }] })
   assert.deepEqual(titled(review, 'display_name').lifecycle, { role: 'changed', hops: 0, none: 'not-looked' })

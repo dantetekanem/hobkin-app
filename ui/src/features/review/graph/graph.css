@@ -776,6 +776,12 @@
   padding: 0 10px;
   font-size: 14px;
 }
+.rv-step .rv-level[data-mark] {
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  border-radius: 12px;
+}
 .rv-step-claim {
   font-family: var(--font-heading);
   font-size: 18px;

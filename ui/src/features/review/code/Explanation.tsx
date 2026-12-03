@@ -13,8 +13,8 @@ const TONE = { ok: 'text-ok-fg', bad: 'text-bad-fg', quiet: 'text-muted-foregrou
 export type ExplainedUnit = StepUnit & { what?: string; where?: string }
 
 /**
- * The left of the code panel: what the change review says about the unit of the code on the right. Its level and
- * claim, what changed and where, why it has this level, the questions it leaves, what would change its level, and
+ * The left of the code panel: what the change review says about the unit of the code on the right. Its level or mark,
+ * its claim, what changed and where, why it has this level, the questions it leaves, what would change its level, and
  * the four facts. Each question and each change can be asked of hobkin at once. A node the review has not rated is
  * told by what the graph knows of it.
  */
@@ -32,7 +32,7 @@ export function Explanation({ unit, node, ask }: {
     <article className="flex flex-col gap-4" aria-label="What the change review says about this code">
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <LevelBadge level={unit.level} critical={unit.critical} size="large" />
+          <LevelBadge level={unit.level} critical={unit.critical} mark={unit.mark} size="large" />
           {node ? <span className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground" title={node.subtitle ?? node.title}>{node.title}</span> : null}
         </div>
         {unit.title ? <h3 className="font-heading text-[17px] leading-[1.3] font-semibold text-pretty [overflow-wrap:anywhere]">{unit.title}</h3> : null}

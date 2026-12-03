@@ -18,13 +18,14 @@ import { type EntriesOutcome, type EntriesSearch, type EntryAbove, searchEntries
 import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from './entrytests.ts'
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
 import { gitRepo } from './git.ts'
+import { applyCiPassed } from './hosted-checks.ts'
 import { type ContextEntry, readReviewAnswer, reviewRequest } from './model.ts'
 import { applyModelChecks, checkMissingModels } from './model-checks.ts'
 import { verifyProofCoverage } from './proof-coverage.ts'
 import { changesOnlyUnread } from './unread.ts'
 import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type AskRatings } from './needs.ts'
 import { nodeTestsOf, removedTestsOf } from './node-tests.ts'
-import { packOrigins, runsFromOf, walkOrigin } from './origins.ts'
+import { callsFromChanged, packOrigins, runsFromOf, walkOrigin } from './origins.ts'
 import { progressFiles, trackProgress } from './progress.ts'
 import { candidateTests, detectRunbooks, runProof, scanLinkHolds, type ProofRequest, type ProofResult, type RunbookOverride, type TestCandidate } from './proof.ts'
 import { addedParts, carryWords, reshapeMap } from './reshape.ts'
@@ -410,9 +411,21 @@ function zonesOf(nodes: readonly ReviewNode[], told: ReadonlyMap<string, string>
   return [...zones.values()]
 }
 
+/** Each place once, by its path and line: the first said of it is kept. */
+function oncePerPlace<Place extends { path: string; line: number }>(places: readonly Place[]): Place[] {
+  const seen = new Set<string>()
+  return places.filter((place) => {
+    const key = `${place.path}:${place.line}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 /**
  * The callers the scan found for an anchor, and whether each call sits on the on branch of a flag check, by the guards
  * the tool reports for the call. A pack with no `called_by` edge for the anchor but a call-site list is read from that.
+ * The other changed definitions that call it are callers too, from the pack's `calls` edges; each call is counted once.
  */
 function callersOf(scan: Scan, anchor: ScanAnchor, config: ReviewConfig): CallerSite[] {
   const edges = scan.edges.filter((edge) => edge.relationship === 'called_by' && edge.to === anchor.id && edge.note !== 'test')
@@ -420,8 +433,12 @@ function callersOf(scan: Scan, anchor: ScanAnchor, config: ReviewConfig): Caller
     const caller = scan.nodes[edge.from]
     return caller ? [{ path: caller.path, line: edge.line ?? caller.startLine, guardedOn: guardsPutOn(edge.guards ?? [], config) }] : []
   })
-  if (fromEdges.length || edges.length) return fromEdges
-  return (anchor.callSites ?? []).map((site) => ({ path: site.path, line: site.line, guardedOn: guardsPutOn(site.guards, config) }))
+  const listed = fromEdges.length || edges.length ? fromEdges : (anchor.callSites ?? []).map((site) => ({ path: site.path, line: site.line, guardedOn: guardsPutOn(site.guards, config) }))
+  const fromChanged = callsFromChanged(scan, anchor.id).flatMap((edge) => {
+    const caller = scan.nodes[edge.from]
+    return caller ? [{ path: caller.path, line: edge.line ?? caller.startLine, guardedOn: guardsPutOn(edge.guards ?? [], config) }] : []
+  })
+  return oncePerPlace([...listed, ...fromChanged])
 }
 
 /** The entry points a node sits under that the tool named: the node itself, and the callers that are entry points. */
@@ -508,8 +525,11 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const scanned = await (options.scan ?? runScan)({ cwd, base, head, signal })
   halt('map-search')
   const scan: Scan = scanned.ok ? scanned.scan : failedScan()
-  if (scanned.ok) tracker.end('map-search')
-  else {
+  if (scanned.ok) {
+    // An older agentic-search ran without options it refused: what it may have left out is said, not taken as none.
+    if (scanned.refused) problems.push(scanned.refused.note)
+    tracker.end('map-search')
+  } else {
     problems.push(`The scan could not run: ${scanned.reason}`)
     tracker.fail('map-search', scanned.reason)
   }
@@ -672,12 +692,19 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   /** The tests the walk's scans link to each definition it followed, by `path:startLine`. */
   let walkTests: NonNullable<EntriesOutcome['tests']> = {}
   const walk = options.entriesAbove ?? (options.scan ? null : searchEntriesAbove)
-  // A caller the scan names as an entry is an origin already; the others are where the walk starts.
+  // A caller the scan names as an entry is an origin already; the others are where the walk starts, the other changed
+  // definitions that call it among them.
   const starts = provable.flatMap((node) => {
     const anchor = scan.anchors.find((item) => item.id === node.id)
-    const callers = (anchor?.callSites ?? [])
+    const listed = (anchor?.callSites ?? [])
       .filter((site) => !site.entry && !scan.nodes[site.id]?.entry)
       .map(({ path, line, enqueue, guards }) => ({ path, line, ...(enqueue ? { enqueue } : {}), ...(guards.length ? { guard: guards.at(-1)!.text } : {}) }))
+    const changed = (anchor ? callsFromChanged(scan, anchor.id) : []).flatMap((edge) => {
+      const caller = scan.nodes[edge.from]
+      const guard = edge.guards?.at(-1)?.text
+      return caller && !caller.entry ? [{ path: caller.path, line: edge.line ?? caller.startLine, ...(edge.note === 'enqueue' ? { enqueue: true } : {}), ...(guard ? { guard } : {}) }] : []
+    })
+    const callers = oncePerPlace([...listed, ...changed])
     return anchor && !anchor.entry && callers.length ? [{ id: node.id, callers }] : []
   })
   const walkedFrom = new Set<string>()
@@ -704,7 +731,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
     holding.set(node.id, kept)
   }
-  // Where each part runs from: the origins the pack and the walk found, or why there are none.
+  // Where each part runs from: the origins the pack and the walk found, or why there are none. A scan that stopped on
+  // its time may not have looked for the callers of a part it lists none for.
+  const outOfTime = scan.coverage.truncated && ['budget', 'rg_timeout'].includes(scan.coverage.truncatedBy)
   for (const node of nodes) {
     const anchor = scan.anchors.find((item) => item.id === node.id)
     const pack = inPack.get(node.id)
@@ -724,6 +753,8 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
         testRefs: holding.get(node.id)?.length ?? 0,
         listed: Boolean(anchor?.callers || anchor?.callSites),
         ...walked,
+        truncated: outOfTime,
+        ...(anchor?.callers ? { callersComplete: anchor.callers.complete } : {}),
       })
     node.runs_from = linkSteps(runsFrom, nodes)
   }
@@ -853,6 +884,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       node.extras.offPathProven = (candidates[node.id] ?? []).some((candidate) => candidate.lifecycle && !candidate.changed && answer.stillPass.includes(candidate.path))
     }
   }
+  // CI that passed at this exact commit, with a test file in the change, says tests ran where no local test could
+  // answer: such a part is `ci-passed`, never more than that.
+  for (const [index, node] of applyCiPassed({ nodes, checks: hostedChecks, head, files: meta.files }).nodes.entries()) nodes[index] = node
   // The model checks are proof too: of a model's own lines, and words beside the level of each file it models.
   if (options.checkModel) await checkMissingModels(pairs, { cwd, head, changed: changedPaths, signal }, modelChecks, options.checkModel,
     (done, line) => tracker.tick('map-proof', provable.length + done, `map-proof: ${line}`), problems)
@@ -1026,7 +1060,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
         'failed' in asked
           ? `the checker failed (${asked.failed}), so the check did not run`
           : 'the checker gave no answer that could be read, so the check did not run'
-      if ('failed' in asked) problems.push(`The blind check failed: ${asked.failed}. It counts as not run.`)
+      problems.push('failed' in asked ? `The blind check failed: ${asked.failed}. It counts as not run.` : 'The blind check gave no answer that could be read. It counts as not run.')
       tracker.skip('blind-check', blind.note)
     } else {
       blind.ran = true

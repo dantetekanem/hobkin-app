@@ -19,10 +19,11 @@ export interface MapProblem {
 }
 
 const EFFECTS: readonly string[] = ['text', 'behaviour', 'interface', 'data', 'load']
-const PROOFS: readonly string[] = ['lifecycle-observed', 'lifecycle', 'isolated', 'mocked', 'none', 'unknown', 'not-applicable']
-const EXPOSURES: readonly string[] = ['nobody-yet', 'subset', 'everyone', 'at-load']
+const PROOFS: readonly string[] = ['lifecycle-observed', 'lifecycle', 'isolated', 'ci-passed', 'mocked', 'none', 'unknown', 'not-applicable']
+const EXPOSURES: readonly string[] = ['nobody-yet', 'subset', 'everyone', 'at-load', 'not-established']
 const UNDOS: readonly string[] = ['flag', 'flag-with-residue', 'rollback', 'none']
-const WEAK_PROOF: readonly string[] = ['none', 'mocked', 'isolated', 'unknown']
+/** No test hobkin ran shows it through a request. CI passing at the commit is not such a test. */
+const WEAK_PROOF: readonly string[] = ['none', 'mocked', 'isolated', 'unknown', 'ci-passed']
 const FACT_VALUES: Record<keyof Facts, readonly string[]> = { effect: EFFECTS, proof: PROOFS, exposure: EXPOSURES, undo: UNDOS }
 const FACT_NAMES = ['effect', 'proof', 'exposure', 'undo'] as const
 
@@ -220,12 +221,16 @@ const BEHAVES: Record<Effect, string> = {
   data: 'changes data it writes, sends or keeps',
   load: 'changes what runs at load',
 }
-/** Who runs it, in a title, only where that tells something: with no condition in front of it, a change runs for everyone, as most do. */
-const AUDIENCE: Record<Exposure, string> = { 'nobody-yet': ' for nobody yet', subset: ' for a subset', everyone: '', 'at-load': ' at load' }
+/**
+ * Who runs it, in a title, only where that tells something: with no condition in front of it, a change runs for everyone,
+ * as most do. Where it is not known, callers the scan did not finish listing, nothing is said.
+ */
+const AUDIENCE: Record<Exposure, string> = { 'nobody-yet': ' for nobody yet', subset: ' for a subset', everyone: '', 'at-load': ' at load', 'not-established': '' }
 const PROVEN: Record<Proof, string> = {
   'lifecycle-observed': 'a test added with it goes through a request to it',
   lifecycle: 'a test goes through a request to it',
   isolated: 'tests that call it directly fail without the change',
+  'ci-passed': 'its tests passed in CI at this commit, and hobkin did not run them',
   mocked: 'its test mocks it',
   none: 'no test shows it',
   unknown: 'its tests could not be run here',
@@ -308,9 +313,10 @@ function throughOf(origin: Origin): string {
 /**
  * Where a part runs from, in one sentence, saying only what was looked at: the nearest origin and the way from it,
  * that only tests call it, that the scan found none within so many calls (never that none exists: the scan's
- * "complete" is not proof), or that nothing was looked for.
+ * "complete" is not proof), or that nothing was looked for. A part other changed code calls is never said to have no
+ * caller, whatever the scan listed for it.
  */
-function whereFrom(runsFrom: RunsFrom, node: ReviewNode, onPath: boolean): string {
+function whereFrom(runsFrom: RunsFrom, node: ReviewNode, onPath: boolean, calledByChanged: boolean): string {
   const others = onPath ? 'Other changed code calls it. ' : ''
   switch (runsFrom.found) {
     case 'origins': {
@@ -323,7 +329,7 @@ function whereFrom(runsFrom: RunsFrom, node: ReviewNode, onPath: boolean): strin
     case 'only-tests':
       return 'Only tests call it.'
     case 'none': {
-      if (runsFrom.hops === 0) return 'The scan found nothing that calls it.'
+      if (runsFrom.hops === 0) return calledByChanged ? 'Other changed code calls it. No route, job or command was found that leads to it.' : 'The scan found nothing that calls it.'
       const tail = runsFrom.stopped ? ', and the search stopped there' : runsFrom.top ? `: the way out stops at ${runsFrom.top}` : ''
       return `${others}The scan found no route, job or command within ${calls(runsFrom.hops)} of it${tail}.`
     }
@@ -333,10 +339,10 @@ function whereFrom(runsFrom: RunsFrom, node: ReviewNode, onPath: boolean): strin
 }
 
 /** Where a unit sits on the way a request takes, in one short sentence: what reaches it, or that nothing named does. */
-function whereOf(node: ReviewNode, onPath: boolean): string {
+function whereOf(node: ReviewNode, onPath: boolean, calledByChanged: boolean): string {
   const condition = node.hosts_condition ? ' It holds a new check that runs for everyone.' : ''
   // A graph written before spec 055 has no runs_from, and reads as it did.
-  if (node.runs_from) return `${whereFrom(node.runs_from, node, onPath)}${condition}`
+  if (node.runs_from) return `${whereFrom(node.runs_from, node, onPath, calledByChanged)}${condition}`
   // An entry point once, by its name: the kind it is in brackets is data, not words.
   const entries = [...new Set(node.entries.map((entry) => entry.replace(/ \([\w -]+\)$/, '')))]
   if (entries.length) return `Reached from ${listed(entries.slice(0, 3))}${entries.length > 3 ? ` and ${entries.length - 3} more` : ''}.${condition}`
@@ -647,6 +653,7 @@ function nodeDraft(input: CurateInput, nodes: ReviewNode[], grouping: Unit['grou
     what = owner.told?.what ?? whatOf(owner, own)
   }
   const onPath = isOnPath(input.graph, owner)
+  const calledByChanged = callPairs(input.graph).some((pair) => pair.to === owner.id)
   const unverifiedNode = nodes.find((node) => node.unverified)
   const depth = context.depth.get(owner.id) ?? 0
   const unit: Omit<Unit, 'id'> = {
@@ -658,7 +665,7 @@ function nodeDraft(input: CurateInput, nodes: ReviewNode[], grouping: Unit['grou
     ...(grouping !== 'single' ? { represents: { nodes: nodes.length } } : {}),
     grouping,
     story_order: onPath ? depth : OFF_PATH,
-    where: whereOf(owner, onPath),
+    where: whereOf(owner, onPath, calledByChanged),
     what,
     code,
     facts: normalizedFacts(owner),

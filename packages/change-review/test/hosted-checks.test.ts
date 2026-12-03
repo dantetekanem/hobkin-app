@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { applyCiPassed, checksPending, ciPassedAtHead } from '../src/hosted-checks.ts'
+import { applyRiskEvents } from '../src/risk.ts'
+import type { HostedChecks, ReviewNode, Unit } from '../src/types.ts'
+
+const HEAD = 'a'.repeat(40)
+const OTHER = 'b'.repeat(40)
+
+type Check = HostedChecks['checks'][number]
+const check = (name: string, conclusion: string | null = 'success', status = conclusion === null ? 'in_progress' : 'completed'): Check => ({ name, status, conclusion, headSha: HEAD })
+const hosted = (checks: Check[], more: Partial<HostedChecks> = {}): HostedChecks => ({ status: 'available', headSha: HEAD, checks, truncated: false, ...more })
+
+describe('ciPassedAtHead', () => {
+  it('passes when every required CI check succeeded at the reviewed commit, whatever else is still running', () => {
+    assert.equal(ciPassedAtHead(hosted([check('Required CI'), check('required_checks / all'), check('lint', null)]), HEAD), true)
+    assert.equal(ciPassedAtHead(hosted([check('Required CI'), check('Required CI (ubuntu)', null)]), HEAD), false, 'a required check still running')
+    assert.equal(ciPassedAtHead(hosted([check('Required CI', 'skipped')]), HEAD), false, 'a required check that did not succeed')
+  })
+  it('with no required check named, passes only when every CI check completed and at least one succeeded', () => {
+    assert.equal(ciPassedAtHead(hosted([check('test'), check('docs', 'skipped'), check('style', 'neutral')]), HEAD), true)
+    assert.equal(ciPassedAtHead(hosted([check('test'), check('build', null)]), HEAD), false)
+    assert.equal(ciPassedAtHead(hosted([check('docs', 'skipped')]), HEAD), false)
+    assert.equal(ciPassedAtHead(hosted([]), HEAD), false)
+  })
+  it('fails on any CI check that ended badly, and ignores the checks that wait on reviews and code owners', () => {
+    for (const conclusion of ['failure', 'timed_out', 'action_required', 'cancelled']) {
+      assert.equal(ciPassedAtHead(hosted([check('Required CI'), check('lint', conclusion)]), HEAD), false, conclusion)
+    }
+    const approvals = [check('reviews', 'action_required'), check('restricted-merges', 'failure'), check('codeowners', null)]
+    assert.equal(ciPassedAtHead(hosted([check('Required CI'), ...approvals]), HEAD), true)
+    assert.equal(ciPassedAtHead(hosted([check('test'), ...approvals]), HEAD), true)
+    assert.equal(ciPassedAtHead(hosted(approvals), HEAD), false, 'approvals alone are no CI')
+  })
+  it('passes only for complete results of the exact commit reviewed', () => {
+    const passing = [check('Required CI')]
+    assert.equal(ciPassedAtHead(hosted(passing, { status: 'unknown' }), HEAD), false)
+    assert.equal(ciPassedAtHead(hosted(passing, { truncated: true }), HEAD), false)
+    assert.equal(ciPassedAtHead(hosted(passing, { headSha: OTHER }), HEAD), false)
+    assert.equal(ciPassedAtHead(hosted([...passing, { ...check('lint'), headSha: OTHER }]), HEAD), false)
+    assert.equal(ciPassedAtHead(hosted(passing), OTHER), false)
+  })
+})
+
+describe('checksPending', () => {
+  it('is pending while no CI check is there yet or one has not completed, and never for results that are not available', () => {
+    assert.equal(checksPending(hosted([])), true)
+    assert.equal(checksPending(hosted([check('reviews', null)])), true, 'only approvals so far')
+    assert.equal(checksPending(hosted([check('Required CI'), check('lint', null, 'queued')])), true)
+    assert.equal(checksPending(hosted([check('Required CI'), check('lint', 'failure'), check('reviews', null)])), false)
+    assert.equal(checksPending(hosted([check('Required CI', null)], { status: 'unknown' })), false)
+  })
+})
+
+/** A changed function no local test could run for, at its floor once levelled. */
+function part(id: string, more: Partial<ReviewNode> = {}): ReviewNode {
+  return {
+    id,
+    kind: 'function',
+    symbol: id,
+    path: `src/${id}.js`,
+    lines: [1, 3],
+    change: 'modified',
+    changed_lines: [2],
+    entries: [],
+    facts: {
+      effect: { value: 'behaviour', evidence: 'executable lines changed' },
+      proof: { value: 'unknown', evidence: 'the test command could not start: bundler is missing' },
+      exposure: { value: 'everyone', evidence: 'no condition' },
+      undo: { value: 'rollback', evidence: 'revert' },
+    },
+    extras: {},
+    conditions: [],
+    hosts_condition: false,
+    runs: [],
+    sensitive: [],
+    level: null,
+    critical: false,
+    findings: [],
+    watch: null,
+    questions: [],
+    ...more,
+  }
+}
+
+const PASSED = hosted([check('Required CI'), check('lint')])
+const FILES = [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'added' }]
+
+describe('applyCiPassed', () => {
+  it('turns the unknown proof of each changed function into ci-passed once CI passed at the commit and the change has a test file, and nothing else', () => {
+    const facts = (proof: ReviewNode['facts']['proof']['value'], effect: ReviewNode['facts']['effect']['value'] = 'behaviour') => ({ ...part('x').facts, proof: { value: proof, evidence: 'from the proof step' }, effect: { value: effect, evidence: '' } })
+    const nodes = [
+      part('total'),
+      part('removed', { change: 'removed' }),
+      part('constant', { kind: 'general' }),
+      part('comment', { facts: facts('unknown', 'text') }),
+      part('spec', { kind: 'test' }),
+      part('direct', { facts: facts('isolated') }),
+      part('untested', { facts: facts('none') }),
+    ]
+    const copy = structuredClone(nodes)
+    const result = applyCiPassed({ nodes, checks: PASSED, head: HEAD, files: FILES })
+    assert.deepEqual(nodes, copy, 'its input is left alone')
+    assert.deepEqual(result.upgraded, ['total'])
+    const total = result.nodes[0]!
+    assert.equal(total.facts.proof.value, 'ci-passed')
+    assert.equal(total.facts.proof.evidence, 'Tests passed in CI at this commit (Required CI and lint), with test/total.test.js in the change; hobkin did not run them. Here: the test command could not start: bundler is missing')
+    assert.deepEqual(result.nodes.slice(1), copy.slice(1))
+  })
+
+  it('changes nothing when CI did not pass at the commit, or the change has no test file it keeps', () => {
+    const nodes = [part('total')]
+    const none = (checks: HostedChecks, files: { path: string; status: string }[]) => applyCiPassed({ nodes, checks, head: HEAD, files }).upgraded
+    assert.deepEqual(none(hosted([check('Required CI', null)]), FILES), [])
+    assert.deepEqual(none(PASSED, [{ path: 'src/total.js', status: 'modified' }]), [])
+    assert.deepEqual(none(PASSED, [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'deleted' }]), [])
+    assert.deepEqual(none(PASSED, [{ path: 'test/total.test.js', status: 'removed' }, { path: 'test/cart.test.js', status: 'unchanged' }]), [])
+  })
+
+  it('brings a saved review up to date: the floor, its reason and its finding on each part, and the lines and facts of the units that tell it', () => {
+    const levelled = applyRiskEvents([part('total'), part('save', { facts: { ...part('x').facts, effect: { value: 'data', evidence: 'write on line 2' } } })], []).nodes
+    const unitOf = (node: ReviewNode): Unit => ({
+      id: `u-${node.id}`, title: node.id, level: 'mid', critical: false, nodes: [node.id], grouping: 'single', story_order: 1, where: '', what: '', code: [],
+      facts: node.facts, why_level: [...node.level!.why, ...node.findings.map((finding) => finding.text)], would_change: [], watch: { signals: [], gaps: [] }, questions: [], reading_minutes: 1,
+    })
+    const units = levelled.map(unitOf)
+    const result = applyCiPassed({ nodes: levelled, units, checks: PASSED, head: HEAD, files: FILES })
+    assert.deepEqual(result.upgraded, ['total', 'save'])
+    const [total, save] = result.nodes
+    assert.deepEqual([total!.level!.floor, total!.level!.rule, total!.level!.current, total!.level!.why], ['mid', 5, 'mid', ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.']])
+    assert.deepEqual(total!.findings, [], 'tests ran in CI: no test is missing')
+    assert.deepEqual([save!.level!.rule, save!.findings], [4, []])
+    assert.deepEqual(result.lines.total, [
+      { from: 'No test that ran shows these lines work.', to: 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.' },
+      { from: 'no test that ran shows the change', to: null },
+    ])
+    assert.deepEqual(result.units!.map((unit) => unit.why_level), [
+      ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.'],
+      ['It changes data it writes, sends or keeps, everyone runs it, and tests passed in CI at this commit; hobkin did not run them.'],
+    ])
+    assert.deepEqual(result.units!.map((unit) => unit.facts.proof), [total!.facts.proof, save!.facts.proof])
+    // Replayed from its floors, the part comes out the same: the upgrade is what the rules give.
+    assert.deepEqual(applyRiskEvents(result.nodes, []).nodes, result.nodes)
+  })
+})

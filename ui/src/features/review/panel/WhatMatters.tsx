@@ -74,11 +74,16 @@ export function WhatMatters({ matters, ask, status }: { matters: Matters; ask: (
                     onClick={() => go(unit)}
                     className="rv-matter flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left"
                   >
-                    {/* Only a part that can break is marked. The rest are worth a look, and say why in their own words. */}
+                    {/* A part that can break is marked, and a changed contract nothing shows working, short, its words whole
+                        in its tooltip. The rest are worth a look, and say why in their own words. */}
                     {unit.level === 'high' ? (
                       <span className="rv-level shrink-0" data-level="high" data-critical={unit.critical}>
                         Breaks
                         {unit.critical ? <span className="sr-only">, and needs a fix</span> : null}
+                      </span>
+                    ) : unit.mark ? (
+                      <span className="rv-level shrink-0" data-level="mid" title={unit.mark}>
+                        Contract
                       </span>
                     ) : null}
                     <span className="min-w-0 flex-1 truncate text-[14px]">

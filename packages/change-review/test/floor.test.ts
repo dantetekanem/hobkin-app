@@ -17,17 +17,28 @@ describe('floor table rows', () => {
     assert.equal(run({ effect: 'interface', proof: 'not-applicable', unreferencedRemoval: true }).rule, 2)
     assert.equal(run({ effect: 'text', proof: 'not-applicable', bucketChecksPassed: true }).level, 'safe')
   })
-  it('row 3: an effect nothing undoes is high, unless nobody runs it yet', () => {
+  it('row 3: an effect nothing undoes is high, unless nobody runs it yet or who runs it is not established', () => {
     assert.deepEqual([run({ undo: 'none' }).level, run({ undo: 'none' }).rule], ['high', 3])
     assert.notEqual(run({ undo: 'none', exposure: 'nobody-yet' }).rule, 3)
+    const unlisted = run({ undo: 'none', exposure: 'not-established', proof: 'none' })
+    assert.deepEqual([unlisted.level, unlisted.rule], ['mid', 5], 'callers the scan did not finish listing are no sign that everyone runs it')
   })
-  it('row 4: data or an interface for everyone or at load is high while no test goes through a request to it, and mid once one does', () => {
-    for (const proof of ['none', 'mocked', 'unknown', 'isolated', 'not-applicable'] as const) {
-      assert.deepEqual([run({ effect: 'data', proof }).level, run({ effect: 'data', proof }).rule], ['high', 4])
+  it('row 4: data or an interface for everyone or at load is mid, never high on its own: a contract nothing shows working is said, with what is missing', () => {
+    for (const proof of ['none', 'mocked', 'isolated', 'not-applicable'] as const) {
+      const f = run({ effect: 'data', proof })
+      assert.deepEqual([f.level, f.rule, f.critical], ['mid', 4, false], proof)
+      assert.deepEqual(f.finding, { rule: 'contract-not-shown', text: 'contract change, not shown working', by: 'floor' }, proof)
     }
     assert.equal(run({ effect: 'interface', proof: 'none', exposure: 'at-load' }).why, 'It changes an interface other code uses, it takes effect at load, and no test goes through a request to it.')
+    const notRun = run({ effect: 'data', proof: 'unknown' })
+    assert.deepEqual([notRun.level, notRun.rule], ['mid', 4])
+    assert.equal(notRun.why, 'It changes data it writes, sends or keeps, everyone runs it, and its tests did not run here.')
+    assert.deepEqual(notRun.finding, { rule: 'tests-not-run', text: 'contract change, its tests did not run', by: 'floor' })
+    const ci = run({ effect: 'interface', proof: 'ci-passed', exposure: 'at-load' })
+    assert.deepEqual([ci.level, ci.rule, ci.finding], ['mid', 4, undefined])
+    assert.equal(ci.why, 'It changes an interface other code uses, it takes effect at load, and tests passed in CI at this commit; hobkin did not run them.')
     const shown = run({ effect: 'data', proof: 'lifecycle' })
-    assert.deepEqual([shown.level, shown.rule], ['mid', 4])
+    assert.deepEqual([shown.level, shown.rule, shown.finding], ['mid', 4, undefined])
     assert.equal(shown.why, 'It changes data it writes, sends or keeps, and a test goes through a request to it.')
     assert.equal(run({ effect: 'data', proof: 'not-applicable', exposure: 'at-load', additiveSchema: true }).rule, 8)
   })
@@ -37,6 +48,12 @@ describe('floor table rows', () => {
     assert.deepEqual(run({ proof: 'unknown' }).finding, { rule: 'not-shown-by-a-test', text: 'no test that ran shows the change', by: 'floor' })
     assert.equal(run({ proof: 'none', exposure: 'nobody-yet', undo: 'flag' }).rule, 5, 'a flag does not stand in for a test')
     assert.notEqual(run({ proof: 'none', runsInRequest: false }).rule, 5)
+  })
+  it('row 5: tests that passed in CI at this commit are said at mid, with no missing-test finding: they ran, but hobkin did not see what they reach', () => {
+    const ci = run({ proof: 'ci-passed' })
+    assert.deepEqual([ci.level, ci.rule, ci.critical, ci.finding], ['mid', 5, false, undefined])
+    assert.equal(ci.why, 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.')
+    assert.equal(run({ proof: 'ci-passed', exposure: 'not-established' }).level, 'mid')
   })
   it('row 6: direct tests alone are mid, and say what they leave unshown', () => {
     const f = run({ proof: 'isolated' })
@@ -69,12 +86,18 @@ describe('floor table rows', () => {
     assert.deepEqual(old.finding, { rule: 'behaviour-changed-no-test-changed', text: 'behaviour changed, no test changed with it', by: 'floor' })
     assert.equal(run({ proof: 'lifecycle', testChangedWithIt: true }).finding, undefined, 'a test changed with it shows the change, while an older one goes through the request')
     assert.deepEqual([run({ proof: 'lifecycle', exposure: 'subset', undo: 'flag' }).level, run({ proof: 'lifecycle', exposure: 'subset', undo: 'flag' }).rule], ['safe', 9])
+    const unlisted = run({ proof: 'lifecycle-observed', exposure: 'not-established' })
+    assert.deepEqual([unlisted.level, unlisted.rule], ['safe', 9], 'tests show it through a request, whoever else calls it')
   })
   it('row 10: flagged, proven on and off is safe; either missing falls to 11', () => {
     const flagged = { exposure: 'nobody-yet', undo: 'flag', proof: 'lifecycle-observed' } as const
     assert.equal(run({ ...flagged, conditionOnProven: true, offPathProven: true }).rule, 10)
     assert.equal(run({ ...flagged, conditionOnProven: true }).rule, 11)
     assert.equal(run({ ...flagged, offPathProven: true }).level, 'mid')
+  })
+  it('row 10: tests that passed in CI never make a change safe: hobkin did not run them', () => {
+    const outside = run({ proof: 'ci-passed', runsInRequest: false, exposure: 'nobody-yet', undo: 'flag', conditionOnProven: true, offPathProven: true })
+    assert.deepEqual([outside.level, outside.rule], ['mid', 11])
   })
   it('row 11: anything else is mid', () => {
     const f = run({ exposure: 'nobody-yet', undo: 'rollback', proof: 'not-applicable' })
@@ -94,7 +117,8 @@ describe('floor table rows', () => {
     const modeledBy = 'Sale.tla models this file and holds in 15 states at this commit'
     assert.deepEqual([run({ proof: 'unknown', modeledBy }).level, run({ proof: 'unknown', modeledBy }).why], ['mid', `No test that ran shows these lines work. ${modeledBy}.`])
     const data = run({ effect: 'data', proof: 'unknown', modeledBy })
-    assert.deepEqual([data.level, data.rule], ['high', 4], 'a model that holds lowers no break')
+    assert.deepEqual([data.level, data.rule], ['mid', 4], 'a model that holds settles nothing of the contract')
+    assert.match(data.why, new RegExp(`${modeledBy}\\.$`))
   })
 })
 
@@ -119,7 +143,7 @@ describe('floor cases', () => {
       ['15', { proof: 'mocked' }, 'mid', 5],
       ['16', { effect: 'text', proof: 'not-applicable' }, 'safe', 2],
       ['17', { proof: 'isolated' }, 'mid', 6],
-      ['18', { proof: 'isolated', effect: 'data' }, 'high', 4],
+      ['18', { proof: 'isolated', effect: 'data' }, 'mid', 4],
       ['19', { proof: 'isolated', runsInRequest: false }, 'mid', 11],
       ['20', { proof: 'lifecycle', testChangedWithIt: true }, 'safe', 9],
       ['21', { proof: 'unknown' }, 'mid', 5],

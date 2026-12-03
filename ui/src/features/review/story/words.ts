@@ -11,6 +11,8 @@ const PROOF: Record<Facts['proof']['value'], string> = {
   lifecycle: 'Proven end to end',
   isolated: 'Proven by tests of this code alone',
   mocked: 'Proven against stand-ins',
+  // CI passed at this commit, with a test file in the change: what its tests reach is not shown, so this is no proof here.
+  'ci-passed': 'Tests passed in CI, not run here',
   none: 'No test proves it',
   unknown: 'Not known what proves it',
   'not-applicable': 'Nothing to prove: it does not run',
@@ -20,6 +22,7 @@ const EXPOSURE: Record<Facts['exposure']['value'], string> = {
   subset: 'Runs for some requests',
   everyone: 'Runs for everyone',
   'at-load': 'Runs as the app loads',
+  'not-established': 'Not known who runs it',
 }
 const UNDO: Record<Facts['undo']['value'], string> = {
   flag: 'A flag turns it off',

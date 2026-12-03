@@ -422,8 +422,9 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     } }) } : {}),
     // The user's words have their grammar fixed on the quick tier before a pull request gets them. The scripted host asks no model.
     ...(seat.live ? { grammar: quickGrammar(seat) } : {}),
-    // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do.
-    ...(seat.live && seat.gh ? { apiOf: hosts.apiOf } : {}),
+    // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do, and so
+    // does the read of a pull request's check runs, for what its CI says.
+    ...(seat.live && seat.gh ? { apiOf: hosts.apiOf, pullChecks: (target: PullTarget, head: string) => pullChecks({ target, head, gh: seat.gh, apiOf: hosts.apiOf }) } : {}),
     checksOut: hosts.checksOut,
     namedHosts: hosts.named,
     peopleOf: hosts.peopleOf,
