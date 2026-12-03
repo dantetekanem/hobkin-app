@@ -190,8 +190,9 @@ test('the main chat starts as `<launcher> --mode rpc` with its session, binding,
     'pi', '--mode', 'rpc', '--session', join(h.root, 'sessions', 'main.jsonl'),
     '--model', 'fixture/local', '--thinking', 'medium', '--extension', extensionPath,
   ]);
+  assert.ok(args.includes('--no-skills'));
   assert.equal(args[args.indexOf('--skill') + 1], TLA_SKILL, 'the skills hobkin ships load in the main chat');
-  assert.equal(args.filter(value => value === '--append-system-prompt').length, 7, 'prompt, taste, learning-context, v2-runtime, memory, canvas and widgets');
+  assert.equal(args.filter(value => value.includes('# Presidential Brief')).length, 1, 'the main launcher includes the writing brief once');
   assert.ok(args.some(value => value.includes('"background"')), 'the runtime prompt carries the bindings');
   assert.ok(!args.includes('--no-extensions'));
   assert.equal(options.cwd, h.root);

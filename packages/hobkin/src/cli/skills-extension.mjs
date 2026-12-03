@@ -1,10 +1,7 @@
+import { lstatSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/**
- * The Pi skills hobkin ships in `src/skills`, each by its SKILL.md. The main chat names them to its resource loader
- * (`pi-extensions.mjs`), or with `--skill` under a launcher (`rpc-session.mjs`). Report-writing runs get them from this file, a Pi
- * extension that adds them through Pi's own `resources_discover` event.
- */
 const shippedSkill = name => fileURLToPath(new URL(`../skills/${name}/SKILL.md`, import.meta.url));
 
 export const TLA_SKILL = shippedSkill('tla-plus');
@@ -17,20 +14,39 @@ export const SHIPPED_SKILLS = Object.freeze([
   shippedSkill('pre-deploy-check'),
 ]);
 
-export const skillsExtension = fileURLToPath(import.meta.url);
+/**
+ * Each pick is one skill folder (or a link to one), never another catalog to scan. A picks folder that cannot be read
+ * leaves the built-ins, so a run never fails over it.
+ */
+export function hobkinSkills(root) {
+  if (!root) return SHIPPED_SKILLS;
+  const folder = join(root, 'skills');
+  let names;
+  try {
+    // lstat, so a link in place of the folder is not followed into a whole catalog.
+    if (!lstatSync(folder).isDirectory()) return SHIPPED_SKILLS;
+    names = readdirSync(folder).sort();
+  } catch {
+    return SHIPPED_SKILLS;
+  }
 
-const WORK_PURPOSES = ['work-discover', 'work-look', 'work-do'];
-
-/** Adds this extension to report-writing runs. A launcher picks its own, so a run with no list is left alone. */
-export function withShippedSkills(run) {
-  return (request, options) => {
-    const writesReport = request.purpose === undefined || WORK_PURPOSES.includes(request.purpose);
-    if (!writesReport || !request.extensions) return run(request, options);
-
-    return run({ ...request, extensions: [...request.extensions, skillsExtension] }, options);
-  };
+  const skills = [...SHIPPED_SKILLS];
+  for (const name of names) {
+    const file = join(folder, name, 'SKILL.md');
+    try {
+      if (statSync(join(folder, name)).isDirectory() && statSync(file).isFile()) skills.push(file);
+    } catch {
+      // A broken link or an unreadable pick is skipped.
+    }
+  }
+  return skills;
 }
 
+export const skillArguments = (root, extra = []) => [
+  '--no-skills', ...[...hobkinSkills(root), ...extra].flatMap(file => ['--skill', file]),
+];
+
+// A host started before explicit --skill arguments still names this extension on report runs.
 export default function shippedSkills(pi) {
   pi.on('resources_discover', () => ({ skillPaths: [...SHIPPED_SKILLS] }));
 }

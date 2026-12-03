@@ -28,7 +28,7 @@ import { MEMORY_TOOLS, memoryTools } from './memory-tools.mjs';
 import { integrationExtension } from './integration-extension.mjs';
 import { cacheNoticeExtension } from './cache-notice-extension.mjs';
 import { loadSkillExtension } from './load-skill-extension.mjs';
-import { SHIPPED_SKILLS } from './skills-extension.mjs';
+import { skillArguments } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
 import { integrationEnvironment, isIntegrationCall, serveIntegration } from './integrations.mjs';
 import { CONTEXT_EVENT, piCompactionSettings, piContextMeter } from './context-meter.mjs';
@@ -156,7 +156,7 @@ async function settlesWithin(begun, ms) {
 const toolCallNames = message => (Array.isArray(message?.content) ? message.content : [])
   .filter(part => part?.type === 'toolCall' && typeof part.name === 'string').map(part => part.name);
 
-export function buildInvocation(request) {
+export function buildInvocation(request, root) {
   const maxPromptBytes = promptByteLimit();
   if (request.harness !== 'pi') throw Error('Execution requires an explicit Pi binding.');
   validateBinding(request);
@@ -196,7 +196,7 @@ export function buildInvocation(request) {
       '--no-context-files', '--no-approve',
       '--system-prompt', system,
     ] : [
-      ...extensionArguments(request.extensions), ...launcherExtensions(request), '--append-system-prompt', system,
+      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...skillArguments(root), '--append-system-prompt', system,
       // Work keeps the launcher's normal project-trust decision.
       ...(isWork ? [] : ['--approve']),
     ]),
@@ -514,7 +514,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
-  const invocation = buildInvocation(request);
+  const invocation = buildInvocation(request, metricsRoot);
   if (!Number.isInteger(maxOutputBytes) || maxOutputBytes < 1) throw Error('Invalid harness bounds.');
   const result = {
     id: request.id,
@@ -971,7 +971,7 @@ const mcpToolsOf = server => `mcp__${server.replace(/[^A-Za-z0-9_]/g, '_')}__*`;
  * folder. It reaches no MCP server unless `mcp` is on, which the plan asks for by naming a server the project needs; then the tools of
  * every server in `hideMcp` are left out.
  */
-export function ludicrousInvocation({ prompt, system, model, effort, sessionFile, skills = [], mcp = false, hideMcp = [], launcher }) {
+export function ludicrousInvocation({ prompt, system, model, effort, sessionFile, root, skills = [], mcp = false, hideMcp = [], launcher }) {
   if (launcher?.managedExtensions) throw Error('Ludicrous needs a Pi that starts with no extensions, and this launcher loads its own.');
   if (!isAbsolute(sessionFile ?? '')) throw Error('A Ludicrous agent needs a session file in its run.');
   if (typeof prompt !== 'string' || !prompt.trim() || typeof system !== 'string' || !system.trim()) throw Error('A Ludicrous agent needs its directions and its task.');
@@ -981,7 +981,7 @@ export function ludicrousInvocation({ prompt, system, model, effort, sessionFile
     '--no-extensions', '--extension', loadSkillExtension,
     ...(mcp ? MCP_BUILT_INS.flatMap(name => ['--extension', `builtin:${name}`]) : ['--no-mcp']),
     ...(mcp && hideMcp.length ? ['--exclude-tools', hideMcp.map(mcpToolsOf).join(',')] : []),
-    ...[...SHIPPED_SKILLS, ...skills].flatMap(path => ['--skill', path]),
+    ...skillArguments(root, skills),
     '--no-prompt-templates', '--no-themes',
     '--append-system-prompt', system,
     '--', prompt,

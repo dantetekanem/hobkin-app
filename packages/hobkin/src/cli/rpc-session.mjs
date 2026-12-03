@@ -16,7 +16,7 @@ import { createActionItemTool } from './action-item-tool.mjs';
 import { createQuestionTool } from './questions.mjs';
 import { startRpcProcess } from './rpc-process.mjs';
 import { startMainSessionChild } from './main-session-child.mjs';
-import { SHIPPED_SKILLS } from './skills-extension.mjs';
+import { skillArguments } from './skills-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { agentScheduleTools } from './schedule-tools.mjs';
 import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
@@ -471,7 +471,7 @@ export async function openRpcSession(
     '--extension', extensionPath,
     ...(clientBridge ? ['--extension', clientBridge.extensionPath] : []),
     ...(offer ? ['--extension', integrationExtension] : []),
-    ...SHIPPED_SKILLS.flatMap(path => ['--skill', path]),
+    ...skillArguments(root),
     ...prompts.flatMap(text => ['--append-system-prompt', text]),
   ]);
   const startProcess = bootstrap ? options => startMainSessionChild(bootstrap, { ...options, startupTimeoutMs }) : startRpcProcess;

@@ -371,7 +371,7 @@ export class LudicrousConductor {
     const { launcher, ...config } = this.settings();
     const { model, effort } = tierBinding(config, tier ?? roleTier);
     const { mcp, hideMcp } = this.mcpFor(planIn(run.folder));
-    const invocation = ludicrousInvocation({ prompt, system: systemPrompt(system), model, effort, sessionFile: session, skills: [skill(own)], mcp, hideMcp, launcher });
+    const invocation = ludicrousInvocation({ prompt, system: systemPrompt(system), model, effort, sessionFile: session, root: this.root, skills: [skill(own)], mcp, hideMcp, launcher });
     // What the agent reads first is the branch as it is now: `land` refuses to write over anything that changed after it.
     const read = (await branchHead(run)) || run.baseCommit;
     const env = this.environmentFor(run, { id, role, area, read, launcher });

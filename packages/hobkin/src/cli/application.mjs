@@ -14,7 +14,6 @@ import { namingExtensions, runHarness as defaultRunHarness } from './harnesses.m
 import { agentKindOf, integrationOffer, MAIN_AGENT } from './integrations.mjs';
 import { workflowFoldersOf } from './workflows.mjs';
 import { restartingAfterCodeToolCrash } from './code-tool-crash.mjs';
-import { withShippedSkills } from './skills-extension.mjs';
 import { UsageLedger } from './usage.mjs';
 import { copyJson } from './file-version.mjs';
 import { Telemetry } from './telemetry.mjs';
@@ -403,7 +402,7 @@ export class HobkinApplication {
       const run = runHarness ?? defaultRunHarness;
       runHarness = (request, options) => run({ ...request, launcher }, options);
     }
-    runHarness ??= namingExtensions(readingUsage(withShippedSkills(defaultRunHarness)));
+    runHarness ??= namingExtensions(readingUsage(defaultRunHarness));
     if (!launcher && app.config.providerExtensions) {
       const run = runHarness;
       runHarness = (request, options) => run({ ...request, providerExtensions: app.config.providerExtensions }, options);

@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { resolveResourcePolicy } from './resource-policy.mjs';
 import { fileURLToPath } from 'node:url';
 import { ownedRoleTools } from './owned-agent-extension.mjs';
-import { SHIPPED_SKILLS } from './skills-extension.mjs';
+import { hobkinSkills } from './skills-extension.mjs';
 
 // Naming extensions turns off the ones Pi adds by itself, so its built-in ones are named too.
 const PI_BUILT_INS = ['llama.cpp', 'codemode', 'tool-search', 'mcp'];
@@ -34,7 +34,7 @@ export async function extensionPaths(cwd, { agentDir, builtIns = PI_BUILT_INS, l
 }
 
 /** Trusted inventory metadata only; selections without a provider are unavailable, never discovered implicitly. */
-export function mainSdkResources(selection, candidates = []) {
+export function mainSdkResources(selection, candidates = [], root) {
   const policy = resolveResourcePolicy(selection, 'main', candidates);
   if (policy.selected.mcp.length || policy.selected.tools.length) throw Error('Selected MCP/tool binding is unavailable in the main SDK.');
   const paths = kind => policy.selected[kind].map(id => {
@@ -48,7 +48,7 @@ export function mainSdkResources(selection, candidates = []) {
   const instructions = paths('instructions').map(path => ({ path, content: readFileSync(path, 'utf8') }));
   const skills = paths('skills'), templates = paths('templates'), extensions = paths('extensions');
   // hobkin's own skills load whatever is chosen. Only the chosen ones must load for the chat to start.
-  const loadedSkills = [...SHIPPED_SKILLS, ...skills];
+  const loadedSkills = [...hobkinSkills(root), ...skills];
   const selectedOnly = (items, allowed, key) => {
     if (items.some(item => !allowed.includes(item[key]))) throw Error('Unexpected inherited resource re-enabled.');
     return items;

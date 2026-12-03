@@ -8,7 +8,7 @@ This folder is hobkin's runtime. The hobkin-client host loads it as the `hobkin`
 - `src/cli/main.mjs` is the `hobkin` command. The host and hobkin's agents run it, and `hobkin help` lists what it does.
 - `src/cli/work/` is work mode. `src/cli/proof/` runs TLA+ checks for `hobkin proof`.
 - `src/prompts/` holds what each agent is told, the routine templates and the personas. `src/prompts/hobkin-skill.md` teaches agents outside hobkin to use the `hobkin` command, and `hobkin skill install` puts it where they load skills.
-- `src/skills/` holds the Pi skills hobkin's agents load.
+- `src/skills/` holds hobkin’s built-in Pi skills. For a personal pick, place or link **one** folder containing `SKILL.md` in `$HOBKIN_HOME/skills/` (normally `~/.hobkin/skills/`). For example: `ln -s ~/.pi/agent/skills/example ~/.hobkin/skills/example`. New tool-enabled Pi conversations load these picks without scanning Pi’s personal catalog. Claude Code’s separate personal picks go in `~/.claude/skills/`.
 - Homes moved over from pi-companion still run through a compatibility layer: `compatibility.mjs`, the `legacy-*.mjs` modules, `delivery.mjs` and `migration/`.
 - `test/` holds the tests.
 

@@ -33,7 +33,7 @@ test('a Ludicrous Pi loads only its skills, and MCP servers only when the plan n
   assert.deepEqual(valuesOf(args, '--extension'), [loadSkillExtension]);
   assert.ok(args.includes('--no-mcp'));
   assert.deepEqual(valuesOf(args, '--skill'), [...SHIPPED_SKILLS, '/skills/ludicrous-worker/SKILL.md']);
-  assert.ok(!args.includes('--no-skills'));
+  assert.ok(args.includes('--no-skills'));
   assert.ok(!args.includes('--approve'));
   assert.deepEqual(args.slice(-2), ['--', 'Packet api-1.']);
   assert.equal(valuesOf(args, '--session')[0], '/runs/r1/sessions/0001-worker-api.jsonl');

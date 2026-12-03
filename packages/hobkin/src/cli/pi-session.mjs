@@ -281,7 +281,7 @@ export async function openConversation(
     throw Error('Scripted main requires its injected factory, deferred binding and client extension.');
   }
   validateBinding({ harness: 'pi', ...config.main });
-  const resources = mainSdkResources(config.resourceSelection, resourceCandidates);
+  const resources = mainSdkResources(config.resourceSelection, resourceCandidates, root);
   followEntryLink();
   const {
     SessionManager,

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { SHIPPED_SKILLS } from '../src/cli/skills-extension.mjs';
 import { buildInvocation, closeKept, namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
 import { extensionPaths, LEFT_OUT_OF_THE_MAIN_CHAT } from '../src/cli/pi-extensions.mjs';
 import { readEvents } from '../src/cli/events.mjs';
@@ -32,7 +33,7 @@ function fake(program, calls = []) {
 }
 const restrictedPiFlags = [
   '--no-tools', '--no-builtin-tools', '--tools', '--exclude-tools',
-  '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates',
+  '--no-extensions', '--no-mcp', '--no-prompt-templates',
   '--no-themes', '--no-context-files', '--no-approve', '--system-prompt',
 ];
 function assertOrdinaryPiDefaults(args) {
@@ -752,6 +753,7 @@ test('a work run keeps normal Pi permissions, tools and both sets of directions'
     const systemPrompts = args.flatMap((arg, index) => arg === '--append-system-prompt' ? [args[index + 1]] : []);
     assert.deepEqual(args, [
       '--mode', 'rpc', '--session', input.sessionFile, '--thinking', 'medium',
+      '--no-skills', ...SHIPPED_SKILLS.flatMap(file => ['--skill', file]),
       '--append-system-prompt', systemPrompts[0], '--append-system-prompt', systemPrompts[1],
     ]);
     const launcher = { command: ['fixture-pi', '--no-approve'] };
