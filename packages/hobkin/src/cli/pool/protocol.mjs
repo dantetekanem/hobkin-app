@@ -92,9 +92,7 @@ export const validTestImage = value => typeof value === 'string' && /^sha256:[a-
 export const validWorkspaceName = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(value);
 export const CHILD = 'owned-subagent-v1';
 export const PACKET = 'ludicrous-packet-v1';
-export const EXISTING_WORKSPACE = 'existing-workspace-v1';
-const PROFILE_KINDS = [CHAT, CHILD, PACKET, WORKSPACE_CHAT, TEST_CHAT];
-export const CAPABILITIES = Object.freeze([...PROFILE_KINDS, EXISTING_WORKSPACE]);
+export const CAPABILITIES = Object.freeze([CHAT, CHILD, PACKET, WORKSPACE_CHAT, TEST_CHAT]);
 
 const keysOnly = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
 const name = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/.test(value);
@@ -110,7 +108,7 @@ export function validProfile(profile, id) {
       return keysOnly(profile, ['kind', 'thread', 'turn', 'relativeCwd', ...(named ? ['workspaceName', 'source'] : [])])
         && typeof profile.thread === 'string' && UUID.test(profile.thread) && Number.isSafeInteger(profile.turn) && profile.turn > 0
         && safeRelative(profile.relativeCwd) && (!named || (validWorkspaceName(profile.workspaceName)
-          && (['existing', 'project'].includes(profile.source) || (profile.source === 'empty' && profile.relativeCwd === '.'))));
+          && (profile.source === 'project' || (profile.source === 'empty' && profile.relativeCwd === '.'))));
     }
     case CHILD: return keysOnly(profile, ['kind', 'relativeCwd']) && (profile.relativeCwd === undefined || safeRelative(profile.relativeCwd));
     case PACKET: return keysOnly(profile, ['kind', 'runId', 'grantId', 'area', 'packet', 'attempt', 'packetHash']) && name(profile.runId) && typeof profile.grantId === 'string' && UUID.test(profile.grantId)
@@ -124,26 +122,16 @@ export const validModel = (model, effort) => typeof model === 'string' && model.
 
 function profileHeaderProblem(header) {
   const common = ['v', 'op', 'coordinator', 'workerId', 'nonce', 'mac'];
-  const fields = header.op === 'profile-probe' ? ['kind', 'model', 'effort', 'workspace']
+  const fields = header.op === 'profile-probe' ? ['kind', 'model', 'effort']
     : header.op === 'accept-profile' ? ['fingerprint', 'job', 'source'] : ['fingerprint', 'jobId'];
   if (!keysOnly(header, [...common, ...fields]) || (header.source && !keysOnly(header.source, ['bytes', 'sha256']))) return 'profile fields';
   if (!keysOnly(header.coordinator, ['id']) || !UUID.test(header.coordinator.id) || !UUID.test(header.workerId) || !UUID.test(header.nonce) || !SHA256.test(header.mac)) return 'profile authentication';
-  if (header.op === 'profile-probe') {
-    const { kind, workspace, model, effort } = header;
-    if (workspace !== undefined) {
-      if (![WORKSPACE_CHAT, TEST_CHAT].includes(kind) || !keysOnly(workspace, ['projectId', 'revision', 'workspaceName'])
-        || typeof workspace.projectId !== 'string' || !SHA256.test(workspace.projectId) || typeof workspace.revision !== 'string' || !REVISION.test(workspace.revision)
-        || (workspace.workspaceName !== undefined && !validWorkspaceName(workspace.workspaceName))) return 'workspace probe';
-      if (model === undefined && effort === undefined) return null; // Inventory only; model negotiation still precedes dispatch.
-    }
-    return PROFILE_KINDS.includes(kind) && validModel(model, effort) ? null : 'profile probe';
-  }
+  if (header.op === 'profile-probe') return CAPABILITIES.includes(header.kind) && validModel(header.model, header.effort) && !header.source ? null : 'profile probe';
   if (!SHA256.test(header.fingerprint)) return 'profile fingerprint';
   if (header.op !== 'accept-profile') return JOB_ID.test(header.jobId) && !header.source ? null : 'job id';
   const job = header.job;
   if ([WORKSPACE_CHAT, TEST_CHAT].includes(job?.profile?.kind)) {
     if (job.profile.source === 'empty' && (job.revision != null || header.source !== undefined)) return 'empty workspace source';
-    if (job.profile.source === 'existing' && (typeof job.revision !== 'string' || !REVISION.test(job.revision) || header.source !== undefined)) return 'existing workspace source';
     if (job.profile.source === 'project' && (typeof job.revision !== 'string' || !REVISION.test(job.revision)
       || (header.source !== undefined) !== (job.profile.turn === 1))) return 'project workspace source';
   }

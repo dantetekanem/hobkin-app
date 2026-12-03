@@ -7,7 +7,6 @@ import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appe
 import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
 import { MOST_STEPS } from '../protocol/question.ts'
-import type { AutoResult } from '../protocol/auto.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
@@ -852,16 +851,6 @@ export const COMMANDS = {
   // and talking are the window's, since they spend the user's subscriptions. hobkin may read, list and message them, and
   // its message is always its own, never the user's. It ends one, or changes its model or thinking level, only when the
   // user asks it to.
-  'hobkin.auto': {
-    description: 'Route the first submitted message with the Fast tier. Only this window can authorize its destination or answer a scoped routing question.',
-    runs: 'host',
-    args: Type.Object({
-      requestId: Type.String({ pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' }),
-      text: words(HOBKIN_MESSAGE_MAX),
-      allowExternal: Type.Boolean(),
-      selection: Type.Optional(words(64)),
-    }, { additionalProperties: false }),
-  },
   'hobkin.start': {
     description:
       'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` runs the pi-autoresearch loop, on a tier or a Pi model, with `/autoresearch <goal>` as its first message.',
@@ -1998,7 +1987,6 @@ export interface CommandResults {
   'canvas.draw': CanvasState
   'canvas.read': CanvasContent
   'canvas.save': CanvasSaved
-  'hobkin.auto': AutoResult
   /** The new hobkin's id, and the run of its first turn, or null when it was started with no first message. */
   'hobkin.start': { id: string; run: string | null; warning?: string }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */

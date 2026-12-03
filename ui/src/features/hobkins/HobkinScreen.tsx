@@ -237,12 +237,12 @@ function useHobkin(id: string): { hobkin: HobkinSummary | undefined; state: Page
   const hobkin = useHost((state) => state.snapshot.hobkins?.find((summary) => summary.id === id))
   const ready = useHost((state) => state.snapshotReady)
   const connected = useHost((state) => hasHost(state) && state.link === 'open')
-  const started = useNewHobkin((state) => state.started?.id === id ? state.started : null)
+  const started = useNewHobkin((state) => state.started?.id === id)
   const known = useRef(false)
   if (hobkin) known.current = true
 
-  const state = pageState(hobkin, { known: known.current, started: !!started, ready })
-  return { hobkin, state, connected, fresh: firstMessageNext({ hobkin, started: !!started && !started.firstMessageSent }) }
+  const state = pageState(hobkin, { known: known.current, started, ready })
+  return { hobkin, state, connected, fresh: firstMessageNext({ hobkin, started }) }
 }
 
 /** A stop of the turn in flight asked from the agents list asks on the page first. While the hobkin waits there is nothing to stop. */

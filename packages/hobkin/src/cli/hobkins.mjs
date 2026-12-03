@@ -7,7 +7,6 @@ import { canvasSkill, closeCanvas, readCanvases } from './canvas.mjs';
 import { loadConfig } from './config.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
-import { autoIntent, autoReceipt, autoRoute, checkAutoProject, materializeAutoSession, recordAutoAnswer } from './auto-turn.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
@@ -343,21 +342,10 @@ export class Hobkins {
   /** Repair a thread pointer left behind by a restart. Unsettled pool turns keep their original run. */
   async open() {
     const at = this.at();
-    const toStart = await this.change((hobkins, state) => {
-      const pending = [];
+    await this.change((hobkins, state) => {
       for (const record of Object.values(hobkins)) {
-        if (record.autoTurn?.session) {
-          // An unavailable session file must not prevent opening the other conversations. Input retries the write.
-          try { materializeAutoSession(record); } catch { /* Keep the committed seed. */ }
-        }
         const run = state.runs[record.run];
         if (record.state !== 'working' || run?.status === 'running') continue;
-        // Only a local first turn that never reached runner admission is safe to start on recovery.
-        if (!run && record.autoTurn?.local && !record.compute && !record.workspaceGrant && record.turns === 1 && record.run === turnRunId(record.id, 1)) {
-          pending.push(record);
-          continue;
-        }
-        delete record.autoTurn?.local;
         expireChildGrant(record);
         Object.assign(record, {
           state: 'waiting', run: null,
@@ -366,10 +354,8 @@ export class Hobkins {
           waiting: { since: at, seen: false },
         });
       }
-      return pending;
     });
     openWindows.set(this.root, new WeakRef(this.runtime));
-    for (const record of toStart) this.startTurn(record, record.autoTurn.local.text);
   }
 
   starting() {
@@ -404,50 +390,8 @@ export class Hobkins {
     return this.#launch(args, compute);
   }
 
-  // Window-only. A lost host reply can recover its committed first turn without reclassifying the prompt.
-  async findAutoTurn(args) {
-    message(args?.text);
-    const intent = autoIntent(args);
-    return autoReceipt((await this.runtime.document()).hobkins, intent);
-  }
-
-  async startAutoTurn(selection) {
-    const args = structuredClone(selection); // The route must still be the one checked before the commit.
-    const asked = message(args?.text);
-    const engine = engineOf(args.engine);
-    const route = autoRoute(args, engine);
-    const answer = args.answer === undefined ? undefined : message(args.answer);
-    const SessionManager = answer && (await import('@earendil-works/pi-coding-agent')).SessionManager;
-    const { receipt, record } = await this.change((hobkins, state) => {
-      const prior = autoReceipt(hobkins, route);
-      if (prior) {
-        materializeAutoSession(hobkins[prior.id]);
-        return { receipt: prior };
-      }
-      const binding = this.binding(engine);
-      const compute = args.machine && chatGrant(this.root, args, binding, this.home);
-      if (compute) {
-        checkRemoteWords(asked);
-        checkAutoProject(compute, args);
-      }
-      const record = this.#create(hobkins, args, asked, compute);
-      record.autoTurn = { ...route };
-      const receipt = { id: record.id, run: record.run };
-      if (compute) admitChatTurn(state, record, asked, record.createdAt);
-      else if (answer) {
-        const run = recordAutoAnswer(state, record, asked, answer, binding, record.createdAt, SessionManager);
-        Object.assign(record, { run: null, state: 'waiting', last: lastOf(run, record.createdAt), waiting: { since: record.createdAt, seen: false } });
-      } else {
-        record.autoTurn.local = { text: asked, binding };
-      }
-      return { receipt, record };
-    });
-    if (record?.autoTurn.local) this.startTurn(record, asked);
-    if (record?.autoTurn.session) await this.change(hobkins => materializeAutoSession(hobkins[record.id]));
-    return receipt;
-  }
-
-  #create(hobkins, { cwd, engine, title, mode }, asked, compute) {
+  async #launch({ text, cwd, engine, title, mode } = {}, compute) {
+    const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine);
     const checkedMode = modeOf(mode, runsOn);
@@ -463,28 +407,24 @@ export class Hobkins {
     };
     this.starting();
     const createdAt = this.at();
-    requireRoom(hobkins);
-    let id, sessionFile;
-    do {
-      id = randomBytes(4).toString('hex');
-      sessionFile = join(this.root, 'hobkins', `${id}.jsonl`);
-    } while (hobkins[id] || existsSync(sessionFile));
-    hobkins[id] = {
-      id, ...fields, sessionFile, engineSession: null, createdAt, last: null,
-      ...(asked
-        // The user's words start a fresh count of messages between hobkins.
-        ? { turns: 1, run: turnRunId(id, 1), state: 'working', waiting: null, count: randomUUID() }
-        : { turns: 0, run: null, state: 'waiting', waiting: { since: createdAt, seen: true } }),
-    };
-    return hobkins[id];
-  }
-
-  async #launch(args = {}, compute) {
-    const asked = args.text == null ? null : message(args.text);
     const record = await this.change((hobkins, state) => {
-      const record = this.#create(hobkins, args, asked, compute);
-      if (asked && compute?.machine) admitChatTurn(state, record, asked, record.createdAt);
-      return record;
+      requireRoom(hobkins);
+      let id;
+      do id = randomBytes(4).toString('hex'); while (hobkins[id]);
+      hobkins[id] = {
+        id, ...fields,
+        sessionFile: join(this.root, 'hobkins', `${id}.jsonl`),
+        engineSession: null,
+        createdAt,
+        last: null,
+        ...(asked
+          // The user's words start a fresh count of messages between hobkins.
+          ? { turns: 1, run: turnRunId(id, 1), state: 'working', waiting: null, count: randomUUID() }
+          // Nothing has happened, so there is nothing to look at.
+          : { turns: 0, run: null, state: 'waiting', waiting: { since: createdAt, seen: true } }),
+      };
+      if (asked && compute?.machine) admitChatTurn(state, hobkins[id], asked, createdAt);
+      return hobkins[id];
     });
     if (asked && !compute?.machine) this.startTurn(record, asked);
     // The user writes its first message next, so its process starts while they do.
@@ -504,7 +444,6 @@ export class Hobkins {
    * this, so the turn finds that process started as its own would be.
    */
   processStart(record, { harness, model, effort }) {
-    materializeAutoSession(record);
     return {
       harness,
       model,
@@ -691,8 +630,7 @@ export class Hobkins {
   startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
-    const handoff = n === 1 ? record.autoTurn?.local : undefined;
-    const { harness, model, effort, tier } = record.compute?.binding ?? handoff?.binding ?? this.binding(record.engine);
+    const { harness, model, effort, tier } = record.compute?.binding ?? this.binding(record.engine);
     const token = this.tokenOf(record.id);
     this.tokens.set(token, { id: record.id, run: runId });
     const resume = record.engine.kind === 'claude' && record.engineSession ? record.engineSession : undefined;
@@ -757,7 +695,6 @@ export class Hobkins {
     return this.change(hobkins => {
       const record = hobkins[id];
       if (record?.state !== 'working' || record.run !== runId) return;
-      delete record.autoTurn?.local;
       expireChildGrant(record);
       Object.assign(record, {
         state: 'waiting', run: null,
@@ -792,7 +729,6 @@ export class Hobkins {
       if (!record) throw Error('There is no hobkin with that id.');
       if (record.state === 'ended') {
         requireRoom(records);
-        materializeAutoSession(record);
         const externalSession = record.compute?.machine || record.engine.kind === 'claude';
         const hasSession = externalSession ? Boolean(record.engineSession) : existsSync(record.sessionFile);
         if (record.turns && !hasSession) {
@@ -818,7 +754,6 @@ export class Hobkins {
         return { pending: true };
       }
       expireChildGrant(record);
-      delete record.autoTurn?.local;
       Object.assign(record, { state: 'ended', run: null, waiting: null, endedAt });
       for (const mail of Object.values(state.hobkinMail ?? {})) if (mail.to === id) delete state.hobkinMail[mail.id];
       return { run };

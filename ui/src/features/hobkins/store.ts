@@ -2,14 +2,10 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ClaudeChoice, EngineChoice } from './rules.ts'
 
-/** A chat this window started, before its first host snapshot arrives. */
+/** A hobkin this window started. It starts with no message, so its first turn begins on its page. */
 interface StartedHobkin {
   id: string
   warning?: string
-  /** Auto already sent its first message; the page must not offer an empty first turn. */
-  firstMessageSent?: boolean
-  /** The engine actually selected for this start, independent of the saved Manual choice. */
-  onClaude?: boolean
 }
 
 /** A prompt the sheet carries from the full prompt editor: its words become the new hobkin's first message. */
@@ -39,9 +35,7 @@ interface NewHobkinState {
   openSheet: (prompt?: SheetPrompt) => void
   closeSheet: () => void
   /** A hobkin was started with these choices, and the prompt the sheet carried went with it. */
-  remember: (started: StartedHobkin, cwd: string, engine: EngineChoice, firstMessageSent?: boolean) => void
-  /** Auto already delivered the first message. Keep Manual's saved choices separate. */
-  rememberAuto: (id: string) => void
+  remember: (started: StartedHobkin, cwd: string, engine: EngineChoice) => void
 }
 
 /**
@@ -57,14 +51,13 @@ export const useNewHobkin = create<NewHobkinState>()(
       started: null,
       openSheet: (prompt) => set({ open: true, prompt: prompt ?? null }),
       closeSheet: () => set({ open: false }),
-      remember: (started, cwd, engine, firstMessageSent = false) => {
+      remember: (started, cwd, engine) => {
         get().prompt?.onStarted()
         set(({ last }) => ({
-          started: { ...started, onClaude: engine.kind === 'claude', firstMessageSent },
+          started,
           last: { cwd, engine, claude: engine.kind === 'claude' && engine.model && engine.effort ? { model: engine.model, effort: engine.effort } : last.claude },
         }))
       },
-      rememberAuto: (id) => set({ started: { id, onClaude: false, firstMessageSent: true } }),
     }),
     {
       name: 'hobkin-client-new-hobkin',

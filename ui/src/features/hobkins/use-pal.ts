@@ -7,7 +7,7 @@ import { useNewHobkin } from './store.ts'
  * window starts one, before the host lists it, and kept once it has ended, so the header never changes its width.
  */
 export function useOnClaudeCode(id: string, hobkin: HobkinSummary | undefined): boolean {
-  const startedOnClaude = useNewHobkin((store) => store.started?.id === id && store.started.onClaude === true)
+  const startedOnClaude = useNewHobkin((store) => store.started?.id === id && store.last.engine?.kind === 'claude')
   const known = useRef<{ id: string; onClaude: boolean } | null>(null)
   if (hobkin) known.current = { id, onClaude: hobkin.engine.kind === 'claude' }
   return known.current?.id === id ? known.current.onClaude : startedOnClaude

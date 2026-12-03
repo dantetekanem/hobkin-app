@@ -62,27 +62,20 @@ export function useComputeChoices(scope: ComputeScope) {
   return [choices, (next: ComputeChoices) => setDraft({ key, choices: next })] as const
 }
 
-export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, workersOnly = false, onChoose }: {
-  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; workersOnly?: boolean; onChoose: (target: PoolTarget | null) => void
+export function ComputePicker({ label, reading, target, capability, allowed, projectGrant = true, onChoose }: {
+  label: string; reading: PoolReading; target: PoolTarget | null; capability: PoolCapability; allowed: boolean; projectGrant?: boolean; onChoose: (target: PoolTarget | null) => void
 }) {
   const machines = reading.snapshot?.machines ?? []
-  const selected = target && machines.find(machine => same(machine, target))
-  const missing = target && !selected
-  const canChoose = (machine: PoolMachine) => workersOnly
-    ? !machine.revoked && !!poolTargetOf(machine) // The user can inspect a paired worker even when Start is unavailable.
-    : available(machine, capability, allowed, projectGrant)
+  const missing = target && !machines.some(machine => same(machine, target))
   return (
     <label className="flex min-w-0 flex-col gap-1.5">
       <span className="eyebrow">{label}</span>
       <select className="h-9 rounded-lg border border-border bg-background px-2 text-sm" value={valueOf(target)} onChange={event => {
-        if (event.target.value === 'local') {
-          if (!workersOnly) onChoose(null)
-          return
-        }
+        if (event.target.value === 'local') return onChoose(null)
         const option = machines.find(machine => valueOf(poolTargetOf(machine)) === event.target.value)
-        if (option && canChoose(option)) onChoose(poolTargetOf(option))
+        if (option && available(option, capability, allowed, projectGrant)) onChoose(poolTargetOf(option))
       }}>
-        {(!workersOnly || !target) && <option value="local" disabled={workersOnly}>{workersOnly ? 'Choose a worker…' : 'This Mac (local)'}</option>}
+        <option value="local">{capability === 'owned-subagent-v1' ? 'Local subagents only' : 'This Mac (local)'}</option>
         <optgroup label="External compute">
           {missing ? <option disabled value={valueOf(target)}>{target.name} · Unavailable (choose again)</option> : null}
           {machines.map(machine => {
@@ -90,13 +83,10 @@ export function ComputePicker({ label, reading, target, capability, allowed, pro
             const status = (projectGrant && !machine.eligible) || machine.revoked ? 'Not allowed for this folder'
               : !machine.capabilities?.includes(capability) || !pairing ? 'Worker update or setup required'
               : !allowed ? 'Unavailable for this launch' : capacity(machine)
-            return <option key={machine.name} value={pairing ? valueOf(pairing) : `unsupported:${machine.name}`} disabled={!canChoose(machine)}>{machine.name} · {status}</option>
+            return <option key={machine.name} value={pairing ? valueOf(pairing) : `unsupported:${machine.name}`} disabled={!available(machine, capability, allowed, projectGrant)}>{machine.name} · {status}</option>
           })}
         </optgroup>
       </select>
-      {workersOnly && selected && !selected.revoked && !selected.capabilities?.includes(capability) && (
-        <span className="text-[12px] text-muted-foreground">Update {selected.name} to {capability === 'owned-subagent-v1' ? 'run subagents' : 'start a chat'} there.</span>
-      )}
       {reading.status !== 'live' || machines.length === 0 ? <span className="text-[12px] text-muted-foreground">{emptyMessage(reading.status)}</span> : null}
     </label>
   )

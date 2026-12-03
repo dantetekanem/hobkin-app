@@ -2,7 +2,6 @@ import { Dialog } from '@base-ui/react/dialog'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
-import { poolTargetOf } from '#shared/protocol/pool.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
 import { focusInput, requestCanvasFocus } from '@/app/focus.ts'
@@ -25,7 +24,6 @@ import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { chatComputeArgs, ComputePicker, destinationName, hasTestRunner, useComputeChoices, validWorkerFolder } from './delegation-machines.tsx'
 import { rememberCompute } from './last-compute.ts'
-import { AutoHobkinForm, type AutoRequest } from './AutoHobkinForm.tsx'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
   CLAUDE_EFFORT_CHOICES,
@@ -49,22 +47,18 @@ import { useNewHobkin, type SheetPrompt } from './store.ts'
 const WORKER_HUE = 200
 
 /**
- * Command+N opens Auto for the first message, with optional external compute. Manual keeps the folder, model and
- * compute picker (and its Tab/Shift+Tab shortcuts). The prompt editor can carry a draft; drafts with images use Manual.
+ * The New hobkin sheet, opened by Command+N from any screen (`034-durable-hobkins`). The first time it explains how a
+ * durable hobkin differs from the main one, and one button goes on to the form. Afterwards it opens on the form: the folder
+ * and what it runs on, the last ones chosen at first, with the keyboard on Start, so Command+N and Enter start one. Start
+ * runs `hobkin.start` and opens the new hobkin's page with the keyboard in its talk box, where its first message goes. From
+ * the full prompt editor (Shift+Control+Enter) the sheet carries the prompt, and Start sends it as that first message. It
+ * takes Tab and Shift+Tab on Start to cycle tiers without launching one.
  */
 export function NewHobkin() {
-  const home = useHost(state => state.home)
-  // Pending prompts and approvals belong to one host home, even while the sheet is closed.
-  return <NewHobkinDialog key={home} />
-}
-
-function NewHobkinDialog() {
   const open = useNewHobkin((state) => state.open)
   const closeSheet = useNewHobkin((state) => state.closeSheet)
   const first = useRef<HTMLButtonElement | null>(null)
   const popup = useRef<HTMLDivElement | null>(null)
-  const pendingAuto = useRef<AutoRequest | null>(null)
-  const pendingCarry = useRef<{ requestId: string; prompt: SheetPrompt | null } | null>(null)
   /**
    * The hobkin this sheet started, kept until the sheet opens again. Once the sheet has gone the keyboard goes to its talk
    * box instead of back where it was. Base UI asks where focus returns only after the close has completed, so this is never
@@ -101,7 +95,7 @@ function NewHobkinDialog() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
           ref={popup}
-          initialFocus={() => popup.current?.querySelector<HTMLElement>('[data-auto-input]') ?? openingFocus(first.current, popup.current?.querySelector('form') ?? popup.current)}
+          initialFocus={() => openingFocus(first.current, popup.current?.querySelector('form') ?? popup.current)}
           finalFocus={() => started.current === null}
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(640px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] bg-background shadow-float outline-none',
@@ -113,9 +107,6 @@ function NewHobkinDialog() {
         >
           <Sheet
             first={first}
-            open={open}
-            pendingAuto={pendingAuto}
-            pendingCarry={pendingCarry}
             onStarted={(id) => {
               started.current = id
               closeSheet()
@@ -128,26 +119,11 @@ function NewHobkinDialog() {
   )
 }
 
-/** A fresh opening uses Auto unless carrying images; an unanswered request remains available for explicit retry. */
-function Sheet({ first, open, pendingAuto, pendingCarry, onStarted }: {
-  first: RefObject<HTMLButtonElement | null>
-  open: boolean
-  pendingAuto: RefObject<AutoRequest | null>
-  pendingCarry: RefObject<{ requestId: string; prompt: SheetPrompt | null } | null>
-  onStarted: (id: string) => void
-}) {
+/** The explanation the first time, and the form after it. The sheet starts over each time it opens. */
+function Sheet({ first, onStarted }: { first: RefObject<HTMLButtonElement | null>; onStarted: (id: string) => void }) {
   const still = useStill()
-  const carried = useNewHobkin((state) => state.prompt)
-  const connected = useHost((state) => hasHost(state) && state.link === 'open')
-  const home = useHost((state) => state.home)
-  const [explaining, setExplaining] = useState(() => Boolean(carried?.images) && !introSeen())
-  const [manual, setManual] = useState(Boolean(carried?.images))
-  const [draft, setDraft] = useState(() => {
-    // Opening with a different editor draft explicitly starts a new intent; never submit or clear that draft with an old request.
-    if (carried && pendingCarry.current?.prompt !== carried) pendingAuto.current = null
-    return carried?.text ?? ''
-  })
-  const view = explaining ? 'intro' : manual ? 'form' : 'auto'
+  const [explaining, setExplaining] = useState(() => !introSeen())
+  const view = explaining ? 'intro' : 'form'
   return (
     <AnimatePresence initial={false} mode="wait">
       <motion.div
@@ -165,24 +141,8 @@ function Sheet({ first, open, pendingAuto, pendingCarry, onStarted }: {
               setExplaining(false)
             }}
           />
-        ) : manual ? (
-          <Form first={first} onExplain={() => setExplaining(true)} onStarted={onStarted}
-            onAuto={carried?.images ? undefined : () => setManual(false)}
-            prompt={carried || draft ? { text: draft, images: carried?.images ?? 0 } : null} />
         ) : (
-          <AutoHobkinForm initialText={draft} pending={pendingAuto} connected={connected} active={open} home={home}
-            route={request => {
-              if (pendingCarry.current?.requestId !== request.requestId) pendingCarry.current = { requestId: request.requestId, prompt: carried }
-              return runCommand('hobkin.auto', request)
-            }}
-            onManual={text => { setDraft(text); setManual(true) }}
-            onStarted={id => {
-              useNewHobkin.getState().rememberAuto(id)
-              const prompt = pendingCarry.current?.prompt
-              if (useNewHobkin.getState().prompt === prompt) prompt?.onStarted()
-              pendingCarry.current = null
-              onStarted(id)
-            }} />
+          <Form first={first} onExplain={() => setExplaining(true)} onStarted={onStarted} />
         )}
       </motion.div>
     </AnimatePresence>
@@ -240,7 +200,7 @@ function Point({ face, title, children }: { face: ReactNode; title: string; chil
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObject<HTMLButtonElement | null>; onExplain: () => void; onStarted: (id: string) => void; prompt: Pick<SheetPrompt, 'text' | 'images'> | null; onAuto?: () => void }) {
+function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElement | null>; onExplain: () => void; onStarted: (id: string) => void }) {
   const config = useTiers((state) => state.config)
   const follows = useTiers((state) => state.follows)
   const checks = useTiers((state) => state.checks)
@@ -269,6 +229,7 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
   }, [connected, source])
   const last = useNewHobkin((state) => state.last)
   const remember = useNewHobkin((state) => state.remember)
+  const prompt = useNewHobkin((state) => state.prompt)
 
   const offers = useMemo(
     () =>
@@ -308,18 +269,6 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
   const sourceFolder = folders.find(folder => folder.cwd !== HOME_FOLDER && folder.cwd === projectSource)?.cwd
   const inventoryProject = compute.machine ? sourceFolder : scope.project ?? undefined
   const reading = usePoolVisibility(inventoryProject, open && external)
-  // Pick once from the first inventory. A later refresh must never replace an existing or remembered pairing.
-  const initialPick = useRef<string | null>(null)
-  const scopeKey = JSON.stringify([home, scope.project])
-  useEffect(() => {
-    if (!external) { initialPick.current = null; return }
-    if (reading.status !== 'live' || initialPick.current === scopeKey) return
-    initialPick.current = scopeKey
-    if (draft.machine || draft.subagents) return
-    const paired = reading.snapshot.machines.filter(machine => !machine.revoked && poolTargetOf(machine))
-    if (paired.length === 1) setCompute({ ...draft, machine: poolTargetOf(paired[0]) })
-  }, [external, scopeKey, reading, draft, setCompute])
-  const target = compute.machine ?? compute.subagents
   const allowed = !!engine && engine.kind !== 'claude' && !autoresearch
   const testRunnerReady = hasTestRunner(reading, compute.machine)
   const workerCwd = workspace.source === 'empty' ? HOME_FOLDER : sourceFolder
@@ -346,7 +295,7 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
     try {
       const started = await runCommand('hobkin.start', { ...args, cwd: launchCwd, ...computeArgs })
       if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
-      remember(started, cwd, choice, Boolean(prompt?.text.trim()))
+      remember(started, cwd, choice)
       onStarted(started.id)
     } catch (error) {
       // The host's own sentence, in place: a folder that is not there, an engine that cannot run, the most it keeps.
@@ -363,8 +312,7 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
     needsWorker ? 'Choose a worker or uncheck Use external compute to stay on This Mac.' :
     compute.machine && !validWorkerFolder(workspace.name) ? 'Use a folder name of up to 48 letters, numbers, dashes or underscores, starting with a letter or number.' :
     compute.machine && workspace.testing && !testRunnerReady ? 'Testing is unavailable. Turn it off to work with files only, or choose another worker.' :
-    !launchCwd ? 'Choose the project to copy, or start with an empty workspace.' :
-    computeArgs === null ? 'This worker isn’t ready for the selected task.' :
+    (!launchCwd || computeArgs === null) ? 'Choose an available worker that supports this setup. To send committed files, allow the project in Settings → External compute.' :
     autoresearch && !args ? 'Write what Autoresearch should optimize.' : null
   )
 
@@ -402,7 +350,6 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
           <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin{!needsWorker && ` on ${destination}`}</Dialog.Title>
           <Dialog.Description className="mt-1 text-[14px] text-muted-foreground">A worker you talk to directly. It keeps its conversation until you end it.</Dialog.Description>
         </div>
-        {onAuto && <Button type="button" variant="ghost" disabled={busy} onClick={onAuto}>Auto</Button>}
         <button
           type="button"
           onClick={onExplain}
@@ -440,20 +387,15 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
             Use external compute
           </label>
           {external && <>
-            <ComputePicker workersOnly label="External worker" reading={reading} target={target} allowed={allowed}
-              capability={compute.subagents ? 'owned-subagent-v1' : 'workspace-chat-v1'} projectGrant={!!compute.subagents || workspace.source === 'project'}
-              onChoose={worker => setCompute({ ...draft, machine: compute.subagents ? null : worker, subagents: compute.subagents ? worker : null,
-                workspace: { ...workspace, testing: false } })}
+            <ComputePicker
+              label="Conversation runs on" reading={reading} target={compute.machine} capability="workspace-chat-v1" allowed={allowed}
+              projectGrant={workspace.source === 'project'}
+              onChoose={machine => setCompute({
+                ...draft, machine, subagents: machine ? null : compute.subagents,
+                workspace: { ...workspace, source: machine ? workspace.source : 'empty', testing: false },
+                projectSource: machine ? draft.projectSource : undefined,
+              })}
             />
-            {scope.project && target && (
-              <label className="flex h-9 cursor-pointer items-center gap-2 self-end text-sm">
-                <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={!!compute.subagents} onChange={event => {
-                  const childrenOnly = event.target.checked
-                  setCompute({ ...draft, machine: childrenOnly ? null : target, subagents: childrenOnly ? target : null, workspace: { ...workspace, testing: false } })
-                }} />
-                Use only for subagents
-              </label>
-            )}
             {compute.machine ? <>
               <Field label="Worker folder name">
                 <Input aria-label="Worker folder name" aria-invalid={!validWorkerFolder(workspace.name)} maxLength={48}
@@ -480,7 +422,11 @@ function Form({ first, onExplain, onStarted, prompt, onAuto }: { first: RefObjec
                   {testRunnerReady ? 'Commands run in a disposable offline copy. Their output returns here.' : 'This worker has not reported a verified test environment.'}
                 </span>
               </label>
-            </> : compute.subagents && <p className="col-span-2 text-[12px] text-muted-foreground">The chat stays on This Mac. For its first turn, subagents may receive a task and the committed project files on {compute.subagents.name}.</p>}
+            </> : scope.project && <>
+              <ComputePicker label="Subagent authorization" reading={reading} target={compute.subagents} capability="owned-subagent-v1" allowed={allowed}
+                onChoose={subagents => setCompute({ ...draft, machine: null, subagents })} />
+              {compute.subagents && <p className="col-span-2 text-[12px] text-muted-foreground">For this first turn, subagents may receive a task and the committed project files on that worker.</p>}
+            </>}
           </>}
         </div>
 

@@ -20,8 +20,6 @@ declare module 'hobkin/src/cli/application.mjs' {
   }
 
   export interface DurableHobkins {
-    startAutoTurn?(args: import('#shared/protocol/auto.ts').AutoLaunch): Promise<{ id: string; run: string | null }>
-    findAutoTurn?(args: Pick<import('#shared/protocol/auto.ts').AutoLaunch, 'requestId' | 'text' | 'allowExternal'>): Promise<{ id: string; run: string | null } | null>
     /** With no `text` it starts waiting, and `run` is null: its first turn is the first message sent to it. */
     start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }): Promise<{ id: string; run: string | null }>
     /** Separate entry: an older runtime must not discard the external selection and run locally. */

@@ -106,7 +106,7 @@ Existing work is the starting point. `notes.md` holds revisions, job IDs, test e
 - [ ] S11 (A14). Deliver a project run independent of Pi: project commands, managed lifetime, private preview, logs, readiness and confirmed Stop. No live proof yet.
 - [ ] S12 (A15). Run the combined milestone on the dedicated VM and measure it before proposing a higher day-to-day limit.
 - [ ] S13 (A16). Retain the fleet proof as conditional work; do not block S2 or S11 on nine more machines.
-- [ ] S14 (A17). ⌘N Auto is implemented. Mounted form and local worker checks cover a direct Fast answer, the project handoff and the next turn in the same chat. Verify with the real window, model and Linux worker before adopting it elsewhere. Subagent and Ludicrous mode approvals are unchanged.
+- [ ] S14 (A17). Prove the first-prompt agent switch in ⌘N before adopting it elsewhere in Hobkin. It does not change the approval rules for subagents or Ludicrous mode.
 
 ## Rollout boundary
 

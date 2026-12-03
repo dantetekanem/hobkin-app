@@ -6,7 +6,7 @@ declare module 'hobkin/src/cli/pool/machines.mjs' {
     >
   }
   export function listMachines(root: string): Array<{
-    name: string; workerId?: string; pairedAt?: string; pairingId?: string; facts?: { capabilities?: unknown; slots?: number | null }; link: MachineLink; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
+    name: string; workerId?: string; pairedAt?: string; pairingId?: string; facts?: { capabilities?: unknown }; link: MachineLink; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
     occupied: number; slots: number; free: number
   }>
   export function pairMachine(root: string, machine: { name: string; link: MachineLink; code: string }, options?: { link?: PoolLink }): Promise<unknown>
@@ -24,6 +24,5 @@ declare module 'hobkin/src/cli/pool/jobs.mjs' {
 }
 
 declare module 'hobkin/src/cli/pool/source.mjs' {
-  export function projectOf(cwd: string): { key: string; git: boolean; top: string }
-  export function resolveRevision(top: string, revision: string): string
+  export function projectOf(cwd: string): { key: string }
 }
