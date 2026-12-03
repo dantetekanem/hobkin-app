@@ -134,7 +134,7 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 - A6. `ui/test/review-submit.test.ts` › "while questions wait, discussing them with the agent comes first" and "in Submit a key shows what its choice will do…".
 - A7. `ui/test/review-submit.test.ts` › "the keys: S opens Submit, A and M open it on their choice, X does nothing…".
 - A8. `ui/test/review-agent-pane.test.ts` › "⌘D, and an Escape nothing in the agent used, give the keyboard back to the review…"; `ui/test/review-ask.test.ts` › "⌘D hands the questions that wait to the review's agent in one message…". check: in the app's window.
-- A9. `host/test/review-discuss.test.ts` › "the first discussion starts one agent for the review…", "a later discussion tells the same agent the words…", "a restart keeps which hobkin is the review's agent" and "two asks at once start one agent…".
+- A9. `host/test/review-discuss.test.ts` › "the first discussion starts one agent for the review…", "a later discussion tells the same agent the words…", "a restart keeps which hobkin is the review's: a new host reads it from the home" and "two asks at once start one agent…".
 - A10. `host/test/review-discuss.test.ts` › "the brief by whose change it is…"; `host/test/review-agent-requests.test.ts`; `packages/hobkin/test/cli-review-command.test.mjs`.
 - A11. `host/test/review-discuss.test.ts` › "ending the agent keeps the record, and discussing again reopens the same hobkin…"; `ui/test/review-agent-pane.test.ts` › "…hiding it keeps that hobkin".
 - A12. `ui/test/review-ask.test.ts` › "a message from the review opens the review's agent beside it and leaves hobkin's chat where it is…".
