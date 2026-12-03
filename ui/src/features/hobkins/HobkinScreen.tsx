@@ -303,7 +303,7 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
         loading={state === 'live' && read === null && !problem && !fresh}
       />
       {/* pi-autoresearch's dashboard, above the talk box as its widget is above Pi's editor (080-autoresearch). */}
-      <AutoresearchDashboard id={id} hobkin={hobkin} connected={connected} liveRun={liveRun} />
+      <AutoresearchDashboard id={id} hobkin={hobkin} connected={connected} liveRun={liveRun} turns={conversation?.turns ?? []} />
     </PartFrame>
   )
 }

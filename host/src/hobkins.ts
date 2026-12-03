@@ -98,17 +98,18 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     if (!path || !isAbsolute(path)) throw new Unavailable('This must be a uniquely registered code project.')
     return realpathSync(path)
   }
-  async function offer(hobkins: DurableHobkins, id: string, fromRun: string): Promise<ProjectOffer> {
+  async function handoffSource(hobkins: DurableHobkins, id: string, fromRun: string) {
     if (!data || !hobkins.continueInProject) throw new Unavailable('Restart the app to load project handoffs.')
     const { hobkin, turns } = await hobkins.read(id)
     const turn = turns.at(-1)
-    const suggested = turn?.reply ? projectSuggestion(turn.reply) : null
-    if (hobkin.state !== 'waiting' || hobkin.run || turn?.run !== fromRun || turn.n !== hobkin.turns || turn.status !== 'completed' || turn.from?.kind !== 'user' || !suggested) {
-      throw new Unavailable('This chat no longer has that project suggestion. Nothing was sent.')
+    if (hobkin.state !== 'waiting' || hobkin.run || turn?.run !== fromRun || turn.n !== hobkin.turns || turn.status !== 'completed' || turn.from?.kind !== 'user') {
+      throw new Unavailable('This chat no longer has that completed user turn. Nothing was sent.')
     }
     if (hobkin.cwd !== home && realpathSync(hobkin.cwd) !== realpathSync(home)) throw new Unavailable('This chat already has a project workspace.')
-    const root = data()
-    const cwd = registeredFolder(root, suggested.project)
+    return { hobkin, turn, root: data() }
+  }
+  function projectCheckout(root: string, project: string) {
+    const cwd = registeredFolder(root, project)
     let revision: string
     try {
       const dataRoot = realpathSync(root)
@@ -116,14 +117,23 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (contains(cwd, realpathSync(home)) || contains(cwd, dataRoot) || contains(dataRoot, cwd) || !checkout.git || checkout.top !== cwd) throw Error('Not a project checkout')
       revision = resolveRevision(cwd, 'HEAD')
     } catch { throw new Unavailable('The project must have its own Git checkout and commit. Home and Hobkin’s data folder cannot be used.') }
+    return { cwd, revision }
+  }
+  async function checkAutoresearch(root: string, project: string, cwd: string) {
+    const missing = autoresearchMissing ? await autoresearchMissing(cwd) : 'This host cannot check the Autoresearch extension.'
+    if (missing) throw new Unavailable(missing)
+    if (registeredFolder(root, project) !== cwd) throw new Unavailable('The project folder changed. Review it again.')
+  }
+  async function offer(hobkins: DurableHobkins, id: string, fromRun: string): Promise<ProjectOffer> {
+    const { hobkin, turn, root } = await handoffSource(hobkins, id, fromRun)
+    const suggested = turn.reply ? projectSuggestion(turn.reply) : null
+    if (!suggested) throw new Unavailable('This chat no longer has that project suggestion. Nothing was sent.')
+    const { cwd, revision } = projectCheckout(root, suggested.project)
     const machine = hobkin.machine
+    const autoresearch = hobkin.mode === 'autoresearch'
     if (machine) eligibleWorker(root, cwd, machine)
-    if (hobkin.mode === 'autoresearch') {
-      const missing = autoresearchMissing ? await autoresearchMissing(cwd) : 'This host cannot check the Autoresearch extension.'
-      if (missing) throw new Unavailable(missing)
-      if (registeredFolder(root, suggested.project) !== cwd) throw new Unavailable('The project folder changed. Review it again.')
-    }
-    return { ...suggested, cwd, revision, ...(machine ? { machine } : {}), ...(hobkin.mode === 'autoresearch' ? { autoresearch: true } : {}) }
+    if (autoresearch) await checkAutoresearch(root, suggested.project, cwd)
+    return { ...suggested, cwd, revision, ...(machine ? { machine } : {}), ...(autoresearch ? { autoresearch: true } : {}) }
   }
 
   return {
@@ -136,6 +146,15 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (testing && !expectedWorker || subagentMachine && expectedWorker) throw new Unavailable('The selected execution options do not match this conversation.')
       if (subagentMachine) eligibleWorker(data!(), approved.cwd, subagentMachine)
       return all.continueInProject!(id, { fromRun, cwd: approved.cwd, revision: approved.revision, task: approved.task, ...(expectedWorker ? { expectedWorker } : {}), ...(testing !== undefined ? { testing } : {}), ...(subagentMachine ? { subagentMachine } : {}) })
+    }),
+    'hobkin.startExperiment': ({ id, fromRun, project, task }) => ask(async all => {
+      const { hobkin, root } = await handoffSource(all, id, fromRun)
+      if (hobkin.mode !== 'autoresearch' || hobkin.machine || hobkin.subagentMachine) {
+        throw new Unavailable('Only a local Home Autoresearch conversation can start this experiment.')
+      }
+      const { cwd, revision } = projectCheckout(root, project)
+      await checkAutoresearch(root, project, cwd)
+      return all.continueInProject!(id, { fromRun, cwd, revision, task })
     }),
     'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }) => {
       const hobkins = durable()

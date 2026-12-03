@@ -15,6 +15,8 @@ export type AutoresearchPhase = 'on' | 'paused' | 'off'
 export interface AutoresearchView {
   /** The folder pi-autoresearch works in, with ~ for the home folder: `.auto/config.json`'s `workingDir`, or the hobkin's. */
   workDir: string
+  /** This local Autoresearch chat is still discussing a goal in Home. */
+  homeDiscussion?: true
   phase: AutoresearchPhase
   /** The session's playbook, `.auto/prompt.md`, is there. */
   playbook: boolean

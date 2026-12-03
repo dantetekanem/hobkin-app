@@ -29,12 +29,10 @@ export type WidgetFace =
   | { kind: 'dashboard'; log: SessionLog; running: RunningExperiment | null }
 
 /**
- * The widget for the session in the hobkin's folder, the experiment running now and how the hobkin stands. An Autoresearch
- * hobkin at work before pi-autoresearch has written anything is on and waiting for its first run, as pi-autoresearch is
- * once `/autoresearch` turned it on.
+ * The widget for the session in the hobkin's folder, the experiment running now and how the hobkin stands. Without a session there is no evidence that the loop is active.
  */
-export function widgetFace(view: AutoresearchView | null, running: RunningExperiment | null, hobkin: Pick<HobkinSummary, 'state' | 'mode'>): WidgetFace {
-  if (!view) return hobkin.mode === 'autoresearch' && hobkin.state === 'working' ? { kind: 'awaiting', name: null } : { kind: 'none' }
+export function widgetFace(view: AutoresearchView | null, running: RunningExperiment | null, _hobkin: Pick<HobkinSummary, 'state' | 'mode'>): WidgetFace {
+  if (!view) return { kind: 'none' }
   if (view.phase === 'off') return { kind: 'none' }
   if (view.phase === 'paused') return { kind: 'paused', log: view.log?.runs.length ? view.log : null }
   if (view.log?.runs.length) return { kind: 'dashboard', log: view.log, running }

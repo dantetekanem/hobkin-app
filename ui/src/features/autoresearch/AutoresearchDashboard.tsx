@@ -2,16 +2,17 @@ import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { JobActivity } from '#shared/protocol/activity.ts'
 import type { AutoresearchView } from '#shared/protocol/autoresearch.ts'
-import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
+import type { HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 import { dashboardOf, type DashboardTable } from '#shared/autoresearch/dashboard.ts'
 import { span, type Line } from '#shared/autoresearch/format.ts'
 import type { SessionLog } from '#shared/autoresearch/log.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { useWidth } from '@/features/routines/hooks.ts'
 import { runCommand } from '@/lib/host/client.ts'
-import { useHostEqual } from '@/lib/host/index.ts'
+import { useHost, useHostEqual } from '@/lib/host/index.ts'
 import type { HostState } from '@/lib/host/state.ts'
 import { cn } from '@/lib/utils.ts'
+import { StartExperiment } from './StartExperiment.tsx'
 import { LineText } from './Spans.tsx'
 import { useAutoresearchPanel } from './store.ts'
 import { useAutoresearch } from './use-autoresearch.ts'
@@ -49,10 +50,11 @@ function faceOf(view: AutoresearchView | null, turn: LiveTurn, hobkin: HobkinSum
  * that it waits for its first run; off, it shows nothing. All runs opens every run in place, as `/autoresearch dashboard`
  * opens the fullscreen view in Pi's terminal, and Escape or Fewer runs closes it.
  */
-export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: string; hobkin: HobkinSummary | undefined; connected: boolean; liveRun: string | null }) {
+export function AutoresearchDashboard({ id, hobkin, connected, liveRun, turns }: { id: string; hobkin: HobkinSummary | undefined; connected: boolean; liveRun: string | null; turns: readonly HobkinTurn[] }) {
   const turn = useHostEqual((state) => liveTurnOf(state, liveRun), sameTurn)
   const view = useAutoresearch(id, hobkin, connected, turn.done)
   const face = faceOf(view, turn, hobkin)
+  const projects = useHost(state => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
   const opened = useAutoresearchPanel((state) => state.opened === id)
   const setShowing = useAutoresearchPanel((state) => state.setShowing)
   // `/autoresearch dashboard` typed on the page opens the table while one shows (HobkinScreen's talk box).
@@ -64,6 +66,7 @@ export function AutoresearchDashboard({ id, hobkin, connected, liveRun }: { id: 
     return () => setShowing(id, false)
   }, [id, showsTable, setShowing])
 
+  if (view?.homeDiscussion) return connected && hobkin ? <StartExperiment hobkin={hobkin} turns={turns} projects={projects} /> : null
   if (face.kind === 'none') return null
   return (
     <section

@@ -901,6 +901,14 @@ export const COMMANDS = {
       expectedWorker: Type.Optional(poolTarget), testing: Type.Optional(Type.Boolean()), subagentMachine: Type.Optional(poolTarget),
     }, { additionalProperties: false }),
   },
+  'hobkin.startExperiment': {
+    description: 'Approve a local Home Autoresearch goal and registered project from the native window.',
+    runs: 'host',
+    args: Type.Object({
+      id: hobkinId, fromRun: words(200), project: Type.String({ pattern: PROJECT_SLUG.source }), task: words(PROJECT_TASK_MAX),
+    }, { additionalProperties: false }),
+    rule: ({ task }) => (task as string).trimStart().startsWith('/') || /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(task as string) ? 'The approved task must be bounded, ordinary text.' : null,
+  },
   'hobkin.subagent': {
     description: "Message a running subagent, interrupt its tool or stop it in this custom agent window.",
     runs: 'host',
@@ -2026,6 +2034,7 @@ export interface CommandResults {
   'hobkin.start': { id: string; run: string | null; warning?: string }
   'hobkin.projectOffer': ProjectOffer
   'hobkin.projectContinue': { id: string; run: string | null }
+  'hobkin.startExperiment': { id: string; run: string | null }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
   'hobkin.subagent': { message: string }

@@ -84,9 +84,10 @@ test("autoresearch.read reads the session in the hobkin's own folder and convers
   writeFileSync(join(data, 'hobkins', 'a1b2c3d4.jsonl'), activation(project, false, true))
   let engine: { kind: string } = { kind: 'tier', tier: 'high' } as never
   let projectSessionTurn: number | undefined, machine: object | undefined
+  let cwd = project, mode: string | undefined
   const read = async (id: string) => {
     if (id !== 'a1b2c3d4') throw new Error('There is no hobkin with that id.')
-    return { hobkin: { id, cwd: project, engine, projectSessionTurn, machine }, turns: [] }
+    return { hobkin: { id, cwd, mode, engine, projectSessionTurn, machine }, turns: [] }
   }
   const handlers = autoresearchHandlers({ app: () => ({ hobkins: { read } as never }), data: () => data, home })
 
@@ -96,6 +97,8 @@ test("autoresearch.read reads the session in the hobkin's own folder and convers
   projectSessionTurn = 2
   writeFileSync(join(data, 'hobkins', 'a1b2c3d4-2.jsonl'), activation(project, true))
   assert.equal((await handlers['autoresearch.read']!({ id: 'a1b2c3d4' }))?.phase, 'on', 'the project session supersedes the Home session')
+  cwd = home; mode = 'autoresearch'; projectSessionTurn = undefined
+  assert.deepEqual(await handlers['autoresearch.read']!({ id: 'a1b2c3d4' }), { workDir: '~', phase: 'off', homeDiscussion: true, playbook: false, log: null, problem: null })
   machine = { name: 'worker' }
   assert.equal(await handlers['autoresearch.read']!({ id: 'a1b2c3d4' }), null, 'a worker does not run a Mac project loop')
   machine = undefined

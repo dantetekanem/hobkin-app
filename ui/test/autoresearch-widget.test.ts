@@ -27,8 +27,8 @@ test('the widget shows what pi-autoresearch shows above the editor for each stat
   assert.deepEqual(widgetFace(named, running, working), { kind: 'starting', name: 'Faster sort', command: './.auto/measure.sh' })
   assert.deepEqual(widgetFace(view({ log: null }), null, working), { kind: 'awaiting', name: null })
 
-  // An Autoresearch hobkin at work before pi-autoresearch has written anything, and any hobkin with no session.
-  assert.deepEqual(widgetFace(null, null, working), { kind: 'awaiting', name: null })
+  // Before activation there is no active banner, including during goal discussion.
+  assert.deepEqual(widgetFace(null, null, working), { kind: 'none' })
   assert.deepEqual(widgetFace(null, null, { state: 'waiting', mode: 'autoresearch' }), { kind: 'none' })
   assert.deepEqual(widgetFace(null, null, { state: 'working' }), { kind: 'none' })
 })
