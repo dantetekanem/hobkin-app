@@ -35,9 +35,17 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   if (!check.ok) return failed(check.code, check.message)
   if (!hooks) return perform(handlers, name, given, log)
 
-  const call = { name, args: given, from: hooks.from }
+  // Integrations can persist the whole call as workflow input. They may veto a destination, but the code is only for the worker.
+  let publicArgs = given
+  if (name === 'pool.pair') {
+    const { name, destination } = given as CommandArgs<'pool.pair'>
+    publicArgs = { name, destination }
+  }
+  const call = { name, args: publicArgs, from: hooks.from }
   const refusal = await hooks.before(call)
-  const outcome = refusal === null ? await perform(handlers, name, given, log) : failed('unavailable', refusal)
+  const outcome = refusal === null
+    ? await perform(handlers, name, given, log)
+    : failed('unavailable', name === 'pool.pair' ? 'Pairing was declined by an integration.' : refusal)
   hooks.after({ ...call, outcome })
   return outcome
 }

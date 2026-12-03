@@ -319,7 +319,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
         // Enter on a Claude radio may select it, but only the named Start action approves the unattended launch.
         if (engine?.kind === 'claude') return
-        if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), [role="combobox"], [role="listbox"], [role="option"]')) return
+        if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), select, [role="combobox"], [role="listbox"], [role="option"]')) return
         event.preventDefault()
         void start()
       }}
@@ -340,25 +340,26 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 
       <div className="scroll-quiet flex min-h-0 flex-col gap-5 overflow-y-auto px-7 py-5">
         {prompt ? <FirstMessage text={prompt.text} images={prompt.images} /> : null}
-        <Field label="Folder">
-          <Select items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
-            <SelectTrigger ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {folders.map((folder) => (
-                <SelectItem key={folder.cwd} value={folder.cwd} label={folder.label}>
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{folder.label}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">{folder.detail}</span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-
-        <DelegationMachines cwd={cwd} />
+        <div className="grid grid-cols-2 items-start gap-3">
+          <Field label="Folder">
+            <Select items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
+              <SelectTrigger ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {folders.map((folder) => (
+                  <SelectItem key={folder.cwd} value={folder.cwd} label={folder.label}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{folder.label}</span>
+                      <span className="truncate text-[11px] text-muted-foreground">{folder.detail}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <DelegationMachines cwd={cwd} />
+        </div>
 
         <Field label="Runs on">
           <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
@@ -404,8 +405,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 function DelegationMachines({ cwd }: { cwd: string }) {
   const open = useNewHobkin((state) => state.open)
   const homeFolder = cwd === HOME_FOLDER
-  const reading = usePoolVisibility(cwd, open && !homeFolder)
-  return <Field label="Machine"><MachineAvailability reading={reading} homeFolder={homeFolder} /></Field>
+  const reading = usePoolVisibility(homeFolder ? undefined : cwd, open)
+  return <MachineAvailability reading={reading} homeFolder={homeFolder} />
 }
 
 /** The prompt the sheet carries, on one line whatever its length, so the sheet keeps its size. */

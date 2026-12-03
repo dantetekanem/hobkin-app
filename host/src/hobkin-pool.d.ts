@@ -1,8 +1,18 @@
 declare module 'hobkin/src/cli/pool/machines.mjs' {
+  type MachineLink = { kind: 'ssh'; destination: string; remoteCommand?: string } | { kind: 'local'; home: string }
+  export interface PoolLink {
+    call(machine: { name: string; link: MachineLink }, request: { op: 'hello' | 'pair' | 'unpair'; code?: string }): Promise<
+      { ok: true; reply: object } | { ok: false; message: string }
+    >
+  }
   export function listMachines(root: string): Array<{
-    name: string; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
+    name: string; link: MachineLink; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
     occupied: number; slots: number; free: number
   }>
+  export function pairMachine(root: string, machine: { name: string; link: MachineLink; code: string }, options?: { link?: PoolLink }): Promise<unknown>
+  export function allowProject(root: string, name: string, key: string): unknown
+  export function denyProject(root: string, name: string, key: string): unknown
+  export function removeMachine(root: string, name: string, options?: { link?: PoolLink }): Promise<{ unpaired: boolean }>
 }
 
 declare module 'hobkin/src/cli/pool/jobs.mjs' {

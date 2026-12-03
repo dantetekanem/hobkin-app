@@ -941,7 +941,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...proofHandlers({ keeper: proofs, home: () => hobkin().runtime.directory }),
     // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
     ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous }),
-    ...poolHandlers(() => hobkin().runtime.directory),
+    ...poolHandlers(() => hobkin().runtime.directory, { live, real }),
     // Its agents and routines, stopped or told something while they work, by run id (011-work).
     ...agentHandlers({
       app: hobkin,
@@ -1049,7 +1049,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
     if (message?.type === 'command' && typeof message.id === 'string' && typeof message.name === 'string') {
       const outcome = await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, loadedIntegrations.hooks('window'), log)
-      if (outcome.ok && owner.app) {
+      if (outcome.ok && owner.app && message.name !== 'pool.pair') {
         // Observe the window boundary, not the handler: agents and scheduled wakes call those handlers too.
         const facts = windowMessageFacts(message.name, message.args, outcome.value)
         if (facts) recordEvent(owner.app.runtime.directory, 'user_message_sent', facts)

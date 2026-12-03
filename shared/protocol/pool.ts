@@ -11,6 +11,15 @@ export interface PoolMachine {
   free: number
 }
 
+/** The settings a paired worker exposes to the window, never its credential or command. */
+export interface PoolDestination {
+  name: string
+  destination: string | null
+  projects: string[]
+  slots: number
+  revoked: boolean
+}
+
 export type PoolJobState = 'queued' | 'sending' | 'accepted' | 'running'
 
 export interface PoolJob {

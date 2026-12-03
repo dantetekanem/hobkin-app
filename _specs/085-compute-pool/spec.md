@@ -35,7 +35,8 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 - A4. Given a task authorized to edit a fixture at revision R, the worker returns a patch against R. The Mac checkout and upstream branch remain unchanged.
 - A5. Disconnect after a worker accepts a job. On reconnect the caller sees its actual outcome under the original ID, with one execution and one result. An unacknowledged cancel never appears as a confirmed stop.
 - A6. An unpaired or revoked machine receives no new job. A paired machine without permission for a project receives neither its task brief nor its source.
-- A7. In ⌘N the user can see that the new agent runs on This Mac and which paired machines are available for delegated tasks. The Agents sidebar shows active pool jobs and where they are running or waiting. Neither view dispatches work.
+- A7. In ⌘N the user can see that the new agent runs on This Mac and which paired machines are available for delegated tasks. The Agents sidebar shows active pool jobs and where they are running or waiting. Neither view dispatches work. External compute sits beside Folder in ⌘N; seeing the paired destinations does not require a folder choice.
+- A8. Settings → External compute lets the user pair more than one named SSH destination without replacing another. Project grants are explicit and independent for each machine.
 
 ## Proof
 
@@ -46,6 +47,7 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 - A5. check: disconnect after acceptance, let the job finish, reconnect and fetch the result twice. Verify one execution. Repeat with cancellation during disconnection and inspect its status before and after acknowledgement.
 - A6. check: submit a private fixture task with only an unpaired, revoked or project-ineligible machine available in turn. Verify each refusal happens before the brief or source leaves the coordinator.
 - A7. check: open ⌘N with the project's worker paired and compare its free slots with the pool. Follow a job from queued to assigned to finished in the sidebar; it must not claim to be running before assignment or remain active after completion.
+- A8. check: pair two different workers in Settings, reopen the list, grant a project to only one, then remove it. The other worker and its permissions must stay unchanged. The pairing code must not reach integration hooks, workflows or logs.
 
 ## Steps
 
@@ -54,7 +56,8 @@ Combining memory or CPU across machines for one indivisible task; hosting a lang
 - [x] S3 (A4). Deliver a pinned revision and return changes without touching the caller's checkout. Built in b117336a5, 324b5769c and 21a0c86f1. Seen: the patch came back against R and applies to a clone of the upstream; the Mac checkout's status, HEAD, refs and config, and the upstream, stayed as they were, and an uncommitted file stayed on the Mac. Live A4 also passed: on the paired Linux VM, ordinary job `job-7485dec836e7` edited the requested fixture at the exact commit. The returned patch matched the worker's diff byte for byte. The Mac fixture, checkout HEAD during the job and GitHub main did not change.
 - [x] S4 (A5). Persist worker receipts, reconcile disconnects and confirm cancellation across the connection. Built in 324b5769c and 21a0c86f1. Seen with a link that drops on cue: a lost reply to an accept was asked about before anything was sent again, and the job was found running there; after reconnecting, its one execution and one result came back under its id, and the worker gave the same result twice; a cancel sent while the machine was unreachable stayed pending until the worker confirmed the stop. Not yet run with a real network drop.
 
-- [ ] S5 (A7). Show delegation capacity in ⌘N and active jobs in the Agents sidebar without changing Start or dispatch. Implemented and checked against local coordinator records and rendered job transitions. Left: observe an active job in the native window on a host that has loaded the new command.
+- [ ] S5 (A7). Show delegation capacity in ⌘N and active jobs in the Agents sidebar without changing Start or dispatch. The live window used the read command on 2026-12-02; project capacity and the dock transitions were checked separately. Left: observe an active job in the native window.
+- [ ] S6 (A8). Manage independent destinations and their project grants in Settings. The mounted form passed the two-destination check using the real coordinator registry with simulated SSH peers. The candidate read this Mac’s one paired worker without contacting it. Still to observe: Manage workers reading the list in the running native window; no second live destination was paired.
 
 ## Open questions
 

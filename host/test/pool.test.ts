@@ -1,8 +1,11 @@
 import { test, expect } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { runCommand } from '../src/commands.ts'
+import type { PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
+import { createClientTool } from '../src/client-tool.ts'
+import { runCommand, type CommandHooks } from '../src/commands.ts'
 import { poolHandlers } from '../src/pool.ts'
 
 test('opening the pool view with no paired machines does not initialize or dispatch anything', async () => {
@@ -56,3 +59,157 @@ test('pool overview projects public machine facts and only active jobs', async (
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+async function withPool(check: (root: string) => Promise<void>) {
+  const root = mkdtempSync(join(tmpdir(), 'host-pool-settings-'))
+  try { await check(root) } finally { rmSync(root, { recursive: true, force: true }) }
+}
+
+const code = ['FAKE', 'TEST'].join('-')
+const pair = (name: string) => ({ name, destination: `worker@${name}.test`, code })
+const receipt = (name: string) => ({ ok: true as const, value: { name } })
+
+test('Settings manages two independent machines in the same persistent pool as placement', () => withPool(async root => {
+  const ids = new Map<string, string>()
+  const calls: string[] = []
+  const link: PoolLink = { async call(machine, request) {
+    calls.push(`${machine.name}:${request.op}`)
+    expect(machine.link).toEqual({ kind: 'ssh', destination: pair(machine.name).destination })
+    if (request.op === 'pair') expect(request.code === code).toBe(true)
+    if (!ids.has(machine.name)) ids.set(machine.name, crypto.randomUUID())
+    return { ok: true, reply: { ok: true, open: true, worker: { id: ids.get(machine.name)! }, slots: 2, tools: ['private-detail'] } }
+  } }
+  const open = () => poolHandlers(() => root, { live: true, real: true, link })
+  const handlers = open()
+  for (const name of ['first', 'second']) expect(await runCommand(handlers, 'pool.pair', pair(name))).toEqual(receipt(name))
+  expect(calls).toEqual(['first:hello', 'first:pair', 'second:hello', 'second:pair'])
+  expect(readFileSync(join(root, 'runtime/pool/machines.json'), 'utf8').includes(code)).toBe(false)
+  const list = () => runCommand(open(), 'pool.destinations', {})
+  const view = (name: string, projects: string[] = []) => ({ name, destination: pair(name).destination, projects, slots: 2, revoked: false })
+  expect(await list()).toEqual({ ok: true, value: { destinations: [view('first'), view('second')] } })
+  expect((await runCommand(handlers, 'pool.pair', pair('first'))).ok).toBe(false)
+  expect(calls).toHaveLength(4)
+
+  const checkout = join(root, 'project')
+  const cwd = join(checkout, 'subdir')
+  mkdirSync(cwd, { recursive: true })
+  execFileSync('git', ['init', '-q', checkout])
+  const key = realpathSync(checkout)
+  const grant = (name: string, allow: boolean) => runCommand(handlers, 'pool.project', { name, cwd, allow })
+  expect(await grant('second', true)).toEqual(receipt('second'))
+  expect(await grant('first', true)).toEqual(receipt('first'))
+  expect(await grant('first', false)).toEqual(receipt('first'))
+  expect(await list()).toEqual({ ok: true, value: { destinations: [view('first'), view('second', [key])] } })
+  expect(await runCommand(handlers, 'pool.overview', { cwd })).toMatchObject({ value: { machines: [{ name: 'first', eligible: false }, { name: 'second', eligible: true }] } })
+
+  const id = 'job-000000000001'
+  const jobs = join(root, 'runtime/pool/jobs')
+  mkdirSync(jobs)
+  writeFileSync(join(jobs, `${id}.json`), JSON.stringify({ id, machine: 'second', state: 'running' }))
+  expect((await runCommand(handlers, 'pool.remove', { name: 'second' })).ok).toBe(false)
+  expect(await runCommand(handlers, 'pool.remove', { name: 'first' })).toEqual({ ok: true, value: { name: 'first', unpaired: true } })
+  expect(calls.slice(4)).toEqual(['first:unpair'])
+  expect(await list()).toEqual({ ok: true, value: { destinations: [view('second', [key])] } })
+  // A moved checkout must not leave behind a grant that cannot be taken back.
+  rmSync(checkout, { recursive: true })
+  expect((await runCommand(handlers, 'pool.project', { name: 'second', cwd: key, allow: true })).ok).toBe(false)
+  expect(await runCommand(handlers, 'pool.project', { name: 'second', cwd: key, allow: false })).toEqual(receipt('second'))
+  expect(await list()).toEqual({ ok: true, value: { destinations: [view('second')] } })
+}))
+
+test('local worker settings reveal its permissions but not its link or private configuration', () => withPool(async root => {
+  const dir = join(root, 'runtime/pool')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'machines.json'), JSON.stringify({ old: {
+    name: 'old', link: { kind: 'local', home: '/private-worker-home' }, token: 'private-token', slots: 1, projects: ['/checkout'], revokedAt: 'yesterday',
+  } }))
+  expect(await runCommand(poolHandlers(() => root), 'pool.destinations', {})).toEqual({ ok: true, value: { destinations: [
+    { name: 'old', destination: null, projects: ['/checkout'], slots: 1, revoked: true },
+  ] } })
+}))
+
+test('removal uses only the registered SSH route and reports when its worker could not be told', () => withPool(async root => {
+  const dir = join(root, 'runtime/pool')
+  mkdirSync(dir, { recursive: true })
+  const ssh = { kind: 'ssh', destination: 'trusted-alias', remoteCommand: '/existing/hobkin worker op' }
+  const machine = { slots: 1, projects: [], token: 'private-token' }
+  writeFileSync(join(dir, 'machines.json'), JSON.stringify({
+    old: { ...machine, name: 'old', link: ssh },
+    local: { ...machine, name: 'local', link: { kind: 'local', home: root } },
+    privileged: { ...machine, name: 'privileged', link: { kind: 'ssh', destination: 'root@host.test' } },
+  }))
+  const routes: unknown[] = []
+  const handlers = poolHandlers(() => root, { live: true, real: true, link: { async call(machine) {
+    routes.push(machine.link)
+    return { ok: false, message: 'private worker error' }
+  } } })
+  expect((await runCommand(handlers, 'pool.remove', { name: 'old', destination: 'elsewhere' })).ok).toBe(false)
+  for (const name of ['local', 'privileged']) expect((await runCommand(handlers, 'pool.remove', { name })).ok).toBe(false)
+  expect(await runCommand(handlers, 'pool.remove', { name: 'old' })).toEqual({ ok: true, value: { name: 'old', unpaired: false } })
+  expect(routes).toEqual([ssh])
+  expect(await runCommand(handlers, 'pool.destinations', {})).toMatchObject({ value: { destinations: [{ name: 'local' }, { name: 'privileged' }] } })
+}))
+
+test('Settings only pairs an unprivileged SSH target with the standard command', () => withPool(async root => {
+  let calls = 0
+  const handlers = poolHandlers(() => root, { live: true, real: true, link: { async call() { calls++; throw Error('unexpected contact') } } })
+  const good = pair('first')
+  for (const args of [
+    { ...good, destination: 'root@host.test' }, { ...good, destination: 'first@root@host.test' },
+    { ...good, destination: 'ssh -p 42' }, { ...good, destination: `worker@${code}` }, { ...good, name: '../first' }, { ...good, code: 'invalid' },
+    { ...good, remoteCommand: 'other' }, { ...good, link: { kind: 'local', home: root } }, { ...good, [code]: 'extra' },
+  ]) {
+    const refused = await runCommand(handlers, 'pool.pair', args)
+    expect(refused).toMatchObject({ ok: false, error: { code: 'invalid-arguments' } })
+    expect(JSON.stringify(refused).includes(code)).toBe(false)
+  }
+  expect((await runCommand(handlers, 'pool.project', { name: good.name, cwd: 'relative', allow: true })).ok).toBe(false)
+  expect(calls).toBe(0)
+  expect(existsSync(join(root, 'runtime/pool'))).toBe(false)
+}))
+
+test('only the user on the real live host may change the pool', () => withPool(async root => {
+  const mutations = [['pool.pair', pair('one')], ['pool.project', { name: 'one', cwd: root, allow: true }], ['pool.remove', { name: 'one' }]] as const
+  const client = createClientTool({ run: async () => { throw Error('unexpected dispatch') } })
+  for (const [name, args] of mutations) {
+    await expect(client.execute('check', { action: 'run', name, args })).rejects.toThrow('needs the user')
+    for (const [live, real] of [[false, true], [true, false]]) {
+      const handlers = poolHandlers(() => { throw Error('unexpected registry access') }, { live, real })
+      expect(await runCommand(handlers, name, args)).toMatchObject({ ok: false, error: { code: 'unavailable' } })
+    }
+  }
+}))
+
+test('pairing secrets and worker refusals never reach hooks, diagnostics or the window', () => withPool(async root => {
+  const events: unknown[] = []
+  let veto = true
+  const hooks: CommandHooks = {
+    from: 'window',
+    before: async call => {
+      events.push(call)
+      const target = call.args as { destination?: string }
+      return veto && target.destination === pair('one').destination ? `untrusted-detail ${code}` : null
+    },
+    after: done => { events.push(done) },
+  }
+  const workerId = crypto.randomUUID()
+  let contacts = 0
+  const handlers = poolHandlers(() => root, { live: true, real: true, link: { async call(_machine, request) {
+    contacts++
+    if (request.op === 'hello') return { ok: true, reply: { ok: true, open: true, worker: { id: workerId } } }
+    return { ok: true, reply: { ok: false, message: `untrusted-detail ${request.code}` } }
+  } } })
+  const attempt = () => runCommand(handlers, 'pool.pair', pair('one'), hooks, line => events.push(line))
+  const refused = await attempt()
+  expect(refused).toMatchObject({ ok: false, error: { code: 'unavailable' } })
+  expect(JSON.stringify(refused).includes(code)).toBe(false)
+  expect(contacts).toBe(0)
+  veto = false
+  const result = await attempt()
+  expect(result.ok).toBe(false)
+  expect(contacts).toBe(2)
+  expect(events.length).toBeGreaterThanOrEqual(5)
+  const publicText = JSON.stringify([events, result])
+  expect(publicText.includes(code)).toBe(false)
+  expect(publicText.includes('untrusted-detail')).toBe(false)
+}))

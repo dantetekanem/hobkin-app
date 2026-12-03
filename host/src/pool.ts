@@ -1,8 +1,8 @@
-import { listMachines } from 'hobkin/src/cli/pool/machines.mjs'
+import { allowProject, denyProject, listMachines, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
 import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
 import { projectOf } from 'hobkin/src/cli/pool/source.mjs'
 import type { PoolOverview, PoolJobState } from '#shared/protocol/pool.ts'
-import type { HostHandlers } from './commands.ts'
+import { Unavailable, type HostHandlers } from './commands.ts'
 
 const isActive = (state: string): state is PoolJobState =>
   state === 'queued' || state === 'sending' || state === 'accepted' || state === 'running'
@@ -19,7 +19,7 @@ function projectKey(cwd?: string): string | null {
 /** Only the last known facts the window needs. Reading this never contacts a worker. */
 function overview(root: string, cwd?: string): PoolOverview {
   const project = projectKey(cwd)
-  const machines = listMachines(root).map(({ name, projects, revokedAt, reachable, occupied, slots, free }) => ({
+  const machines = registeredMachines(root).map(({ name, projects, revokedAt, reachable, occupied, slots, free }) => ({
     name,
     eligible: !revokedAt && project !== null && (projects ?? []).includes(project),
     revoked: Boolean(revokedAt),
@@ -44,6 +44,77 @@ function overview(root: string, cwd?: string): PoolOverview {
   return { machines, jobs }
 }
 
-export function poolHandlers(root: () => string): Pick<HostHandlers, 'pool.overview'> {
-  return { 'pool.overview': ({ cwd }) => overview(root(), cwd) }
+// Parse errors from the CLI's private registry may contain file contents. Only return public facts or a fixed error.
+function registeredMachines(root: string) {
+  try {
+    return listMachines(root)
+  } catch {
+    throw new Unavailable('Could not read the paired workers.')
+  }
+}
+
+function destinations(root: string) {
+  return registeredMachines(root).map(({ name, link, projects, slots, revokedAt }) => ({
+    name,
+    destination: link?.kind === 'ssh' ? link.destination : null,
+    projects: projects ?? [],
+    slots,
+    revoked: Boolean(revokedAt),
+  }))
+}
+
+interface PoolSettings {
+  live?: boolean
+  real?: boolean
+  link?: PoolLink
+}
+
+export function poolHandlers(root: () => string, { live, real, link }: PoolSettings = {}): Pick<HostHandlers, Extract<keyof HostHandlers, `pool.${string}`>> {
+  function writableRoot() {
+    if (!live || !real) throw new Unavailable('Only the live host on your own Hobkin home can change paired workers.')
+    return root()
+  }
+  return {
+    'pool.overview': ({ cwd }) => overview(root(), cwd),
+    'pool.destinations': () => ({ destinations: destinations(root()) }),
+    'pool.pair': async ({ name, destination, code }) => {
+      const home = writableRoot()
+      try {
+        await pairMachine(home, { name, link: { kind: 'ssh', destination }, code }, { link })
+      } catch {
+        // SSH stderr and worker refusals can repeat anything they received, including the one-time code.
+        throw new Unavailable('Could not pair the worker. Check that its name is unused, its SSH host key is trusted, and the worker is waiting with a fresh code.')
+      }
+      return { name }
+    },
+    'pool.project': ({ name, cwd, allow }) => {
+      const home = writableRoot()
+      // A saved canonical path can still be revoked after the checkout moves.
+      const savedGrant = !allow && registeredMachines(home).some(machine => machine.name === name && machine.projects?.includes(cwd))
+      const key = savedGrant ? cwd : projectKey(cwd)
+      if (!key) throw new Unavailable('Choose an existing checkout folder.')
+      try {
+        if (allow) allowProject(home, name, key)
+        else denyProject(home, name, key)
+      } catch {
+        throw new Unavailable('Could not change project access. Refresh the paired workers.')
+      }
+      return { name }
+    },
+    'pool.remove': async ({ name }) => {
+      const home = writableRoot()
+      const machine = registeredMachines(home).find(machine => machine.name === name)
+      if (!machine) throw new Unavailable('That worker is no longer paired. Refresh the paired workers.')
+      if (machine.link?.kind !== 'ssh' || /^root@/i.test(machine.link.destination)) {
+        throw new Unavailable('Settings can only remove unprivileged SSH destinations. Manage this worker with hobkin pool remove.')
+      }
+      if (machine.occupied) throw new Unavailable('This worker may still have a job. Wait for it to finish or cancel it before removing the destination.')
+      try {
+        const { unpaired } = await removeMachine(home, name, { link })
+        return { name, unpaired }
+      } catch {
+        throw new Unavailable('Could not remove the worker. Refresh the paired workers and check for running jobs.')
+      }
+    },
+  }
 }

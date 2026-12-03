@@ -55,7 +55,7 @@ import {
 import { PI_PACKAGES } from '../setup/pi-packages.ts'
 import type { ProofRun } from '../protocol/proofs.ts'
 import type { LudicrousFolder, LudicrousState } from '../protocol/ludicrous.ts'
-import type { PoolOverview } from '../protocol/pool.ts'
+import type { PoolDestination, PoolOverview } from '../protocol/pool.ts'
 import type { RoutineTemplatesList } from '../protocol/routine-templates.ts'
 import { METRICS_DAYS_MAX, type WorkMetrics } from '../protocol/metrics.ts'
 import type { ActivityEntry } from '../protocol/activity.ts'
@@ -140,6 +140,7 @@ export interface StopExecutionReceipt {
 }
 
 const nothing = Type.Object({}, { additionalProperties: false })
+const poolMachineName = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,31}$' })
 const words = (maxLength: number) => Type.String({ minLength: 1, maxLength, pattern: '\\S' })
 /** Pi's id for a provider. Plain enough to name in a shell command. */
 const provider = Type.Object({ provider: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}$' }) }, { additionalProperties: false })
@@ -1452,6 +1453,30 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ cwd: Type.Optional(absolutePath) }, { additionalProperties: false }),
   },
+  'pool.destinations': {
+    description: 'Read paired worker destinations and their project access without contacting them.',
+    runs: 'host', args: nothing,
+  },
+  'pool.pair': {
+    description: 'Pair an SSH worker with its one-time code. No projects are granted.',
+    runs: 'host', outside: true,
+    args: Type.Object({
+      name: poolMachineName,
+      destination: Type.String({ maxLength: 253, pattern: /^(?![Rr][Oo][Oo][Tt]@)\w[\w.-]*@[\w:\[][\w.:%\[\]-]*$/.source }),
+      code: Type.String({ pattern: '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$' }),
+    }, { additionalProperties: false }),
+    rule: ({ name, destination, code }) => `${name} ${destination}`.toUpperCase().includes(String(code)) ? 'must keep the code out of the worker name and destination' : null,
+  },
+  'pool.project': {
+    description: 'Grant or remove a paired worker’s access to one checkout.',
+    runs: 'host', outside: true,
+    args: Type.Object({ name: poolMachineName, cwd: absolutePath, allow: Type.Boolean() }, { additionalProperties: false }),
+  },
+  'pool.remove': {
+    description: 'Forget a paired SSH worker and try to unpair it. Refused while it holds a job.',
+    runs: 'host', outside: true,
+    args: Type.Object({ name: poolMachineName }, { additionalProperties: false }),
+  },
   // Proof runs of TLA+ models (050-tla-proofs). hobkin's own `hobkin proof` writes them, and these read, stop and repeat them.
   'proof.get': {
     description:
@@ -2038,6 +2063,10 @@ export interface CommandResults {
   'work.ludicrous.stop': LudicrousState
   'work.ludicrous.folder': LudicrousFolder
   'pool.overview': PoolOverview
+  'pool.destinations': { destinations: PoolDestination[] }
+  'pool.pair': { name: string }
+  'pool.project': { name: string }
+  'pool.remove': { name: string; unpaired: boolean }
   /** The whole run. */
   'proof.get': ProofRun
   /** What happened to the run, in a line. */
@@ -2241,6 +2270,9 @@ export function checkArguments(name: string, args: unknown): ArgumentCheck {
     const broken = rule?.(args as Record<string, unknown>)
     return broken ? { ok: false, code: 'invalid-arguments', message: `${name}: arguments ${broken}.` } : { ok: true }
   }
+
+  // Even unexpected property names can contain the worker code. Never quote a rejected pairing request.
+  if (name === 'pool.pair') return { ok: false, code: 'invalid-arguments', message: 'Enter a lowercase worker name, an unprivileged SSH user@host and the one-time code from the worker.' }
 
   // The most specific error names the argument. An extra property is reported on the object that holds it.
   const errors = Errors(schema, args)

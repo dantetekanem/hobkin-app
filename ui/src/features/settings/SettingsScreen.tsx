@@ -20,6 +20,7 @@ import { useTiers } from '@/features/tiers/store.ts'
 import { BackupTile } from './BackupTile.tsx'
 import { CatchUpTile } from './CatchUpTile.tsx'
 import { DirectionsTile } from './DirectionsTile.tsx'
+import { ExternalComputeTile } from './ExternalComputeTile.tsx'
 import { KeptThemesList } from './KeptThemesList.tsx'
 import { MemoryTile } from './MemoryTile.tsx'
 import { PetTile } from './PetTile.tsx'
@@ -62,6 +63,7 @@ export function SettingsScreen() {
       <div className={`grid grid-cols-6 gap-3 @max-[820px]:grid-cols-2 ${SCREEN_COLUMN}`}>
         <DayAndNight />
         <AgentsAtOnce />
+        <ExternalComputeTile />
         <Models />
         <ReviewTile />
         <IntegrationsTile />
