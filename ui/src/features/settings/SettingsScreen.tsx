@@ -63,8 +63,8 @@ export function SettingsScreen() {
       <div className={`grid grid-cols-6 gap-3 @max-[820px]:grid-cols-2 ${SCREEN_COLUMN}`}>
         <DayAndNight />
         <AgentsAtOnce />
-        <ExternalComputeTile />
         <Models />
+        <ExternalComputeTile />
         <ReviewTile />
         <IntegrationsTile />
         <DirectionsTile />
@@ -428,10 +428,12 @@ function Models() {
           </li>
         ))}
       </ul>
-      <Button variant="outline" className="w-fit" data-stop="" onClick={() => openTiers()}>
-        Change models
-      </Button>
-      <UpdateModels />
+      <div className="flex flex-wrap items-start gap-2">
+        <Button variant="outline" data-stop="" onClick={() => openTiers()}>
+          Change models
+        </Button>
+        <UpdateModels />
+      </div>
     </Tile>
   )
 }

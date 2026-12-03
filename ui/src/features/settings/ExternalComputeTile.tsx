@@ -88,8 +88,12 @@ function Workers({ epoch, home }: { epoch: number; home: string }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">Paired machines can run sessions only for projects you explicitly allow. Your usual local execution does not change.</p>
-      <Button variant="outline" size="sm" data-stop="" className="w-fit" disabled={busy} onClick={() => void update()}>{workers === null ? 'Manage workers' : 'Refresh workers'}</Button>
+      <div className="flex items-center justify-between gap-3 @max-[820px]:flex-col @max-[820px]:items-start">
+        <p className="text-sm text-muted-foreground">Choose which projects each worker can run. Local sessions stay on this Mac.</p>
+        <Button variant="outline" size="sm" data-stop="" disabled={busy} onClick={() => void update()}>
+          {workers === null ? 'Manage workers' : 'Refresh workers'}
+        </Button>
+      </div>
       {busy && <p role="status" className="text-sm text-muted-foreground">Updating paired workers…</p>}
       {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
