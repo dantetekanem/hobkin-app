@@ -70,7 +70,7 @@ test("a script's twenty tool calls are its block's, in order, each the step it m
 test("the block counts its script's tool calls and the ones that failed", () => {
   const model = codemodeOf(script(), false, twenty)
 
-  assert.equal(said(script(), twenty), '20 tool calls, 1 failed: bash · 4 read, 4 bash, 4 grep, 4 edit, 4 lint')
+  assert.equal(said(script(), twenty), '20 tool calls, 1 failed: bash · 4 read, 4 bash, 4 grep, 4 edit, 4 lint · f1.ts, f6.ts +2 more')
   assert.equal(codemodeWarning(model), 'The script finished. Of its 20 tool calls, 1 failed.')
 })
 
@@ -87,14 +87,14 @@ test('while the script runs, the count grows with each call that arrives', () =>
 })
 
 test("a call still running when the script ended did not finish, and one the script's report says was cancelled is counted so", () => {
-  assert.equal(said(script('running'), [inner(1), inner(2, 'running')], true), 'stopped · 2 tool calls, 1 did not finish · read, bash')
+  assert.equal(said(script('running'), [inner(1), inner(2, 'running')], true), 'stopped · 2 tool calls, 1 did not finish · read, bash · f1.ts')
 
   const calls = [
     { id: 'script/1', name: 'read', args: '', status: 'ok' as const },
     { id: 'script/2', name: 'bash', args: '', status: 'cancelled' as const },
   ]
   const cancelledFailedEntry = [inner(1), inner(2, 'failed')]
-  assert.equal(said(script('completed', { codemode: { calls } }), cancelledFailedEntry), '2 tool calls, 1 did not finish · read, bash')
+  assert.equal(said(script('completed', { codemode: { calls } }), cancelledFailedEntry), '2 tool calls, 1 did not finish · read, bash · f1.ts')
 })
 
 test("the script's report lists only what has no step of its own: a model call, never a tool call still starting", () => {

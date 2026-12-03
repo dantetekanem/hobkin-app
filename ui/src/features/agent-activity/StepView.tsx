@@ -777,15 +777,14 @@ const ScriptCall = memo(
 
 /**
  * What a codemode row says after its name, in one line: the script's own end, how many tool calls it made and how
- * they ended, then the failed ones' names and what they all were. The line wraps its last two parts away whole when
- * they do not fit, the tally first, onto a second line it never shows. What is left is cut at its end.
+ * they ended, then the tool tally and files read. The detail truncates rather than wrapping the card.
  */
 function CodemodeLine({ words }: { words: CodemodeWords }) {
   const { script, calls } = words
   if (!script && !calls) return null
   return (
-    <span title={codemodeText(words)} className="flex max-h-[1.5em] min-w-0 flex-1 basis-0 flex-wrap items-baseline overflow-hidden text-[12px] whitespace-pre text-muted-foreground">
-      <span className="min-w-0 overflow-hidden text-ellipsis">
+    <span title={codemodeText(words)} className="flex min-w-0 flex-1 basis-0 items-baseline overflow-hidden text-[12px] whitespace-nowrap text-muted-foreground">
+      <span className="min-w-0 shrink-0 max-w-full truncate">
         {script ? (
           <>
             {'· '}
@@ -808,7 +807,7 @@ function CodemodeLine({ words }: { words: CodemodeWords }) {
         ) : null}
       </span>
       {calls?.names ? <span className="shrink-0 text-bad-fg">: {calls.names}</span> : null}
-      {calls?.tally ? <span className="shrink-0"> · {calls.tally}</span> : null}
+      {calls?.tally ? <span className="min-w-0 truncate whitespace-pre">{` · ${calls.tally}${calls.files ? ` · ${calls.files}` : ''}`}</span> : null}
     </span>
   )
 }

@@ -54,7 +54,7 @@ export function codemodeOf(entry: ActivityEntry, ended = false, calls: readonly 
     key: call.id,
     id: call.id.slice('tool:'.length),
     name: call.name ?? 'tool',
-    args: '',
+    args: call.name === 'read' ? call.input || reportedByEntry.get(call.id)?.args || '' : '',
     status: asEnded(reportedByEntry.get(call.id)?.status ?? STATUS_OF[call.state ?? 'completed']),
   }))
   const ownEntries = new Set(calls.map((call) => call.id))
@@ -81,6 +81,7 @@ export interface CodemodeWords {
     unfinished?: string
     /** What they were, each kind counted in the order first seen: "bash, 2 read, ls". */
     tally?: string
+    files?: string
   }
 }
 
@@ -93,6 +94,20 @@ function tallyOf(names: readonly string[]): string {
   const counts = new Map<string, number>()
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
   return [...counts].map(([name, count]) => (count === 1 ? name : `${count} ${name}`)).join(', ')
+}
+
+/** Only file names from successful reads belong on the folded row, never arbitrary tool arguments. */
+function readFiles(operations: readonly Operation[]): string {
+  const paths = new Set<string>()
+  for (const call of operations) {
+    if (call.name !== 'read' || call.status !== 'ok') continue
+    try {
+      const path = JSON.parse(call.args)?.path
+      if (typeof path === 'string' && path.trim()) paths.add(path)
+    } catch { /* A truncated argument preview may not identify a file. */ }
+  }
+  const names = [...paths].slice(0, 2).map(path => path.split(/[/\\]/).at(-1)?.replace(/\s+/g, ' '))
+  return names.join(', ') + (paths.size > 2 ? ` +${paths.size - 2} more` : '')
 }
 
 /** One tool as codemode's own search prints it: `{"name":"…","description":"…`. */
@@ -130,6 +145,7 @@ export function codemodeWords({ state, operations, output = '' }: Pick<Codemode,
 
   const failed = operations.filter((operation) => operation.status === 'error')
   const unfinished = operations.filter((operation) => operation.status === 'cancelled' || operation.status === 'unknown').length
+  const files = running ? '' : readFiles(operations)
   const passed = !running && operations.every((operation) => operation.status === 'ok')
   return {
     ...words,
@@ -139,6 +155,7 @@ export function codemodeWords({ state, operations, output = '' }: Pick<Codemode,
       ...(failed.length ? { failed: `${failed.length} failed`, names: [...new Set(failed.map((operation) => operation.name))].join(', ') } : {}),
       ...(unfinished ? { unfinished: `${unfinished} did not finish` } : {}),
       tally: tallyOf(operations.map((operation) => operation.name)),
+      ...(files ? { files } : {}),
     },
   }
 }
@@ -154,6 +171,7 @@ export function codemodeText({ script, calls }: CodemodeWords): string {
   if (calls.unfinished) said += `, ${calls.unfinished}`
   if (calls.failed) said += `, ${calls.failed}${calls.names ? `: ${calls.names}` : ''}`
   if (calls.tally) said += ` · ${calls.tally}`
+  if (calls.files) said += ` · ${calls.files}`
   return script ? `${script} · ${said}` : said
 }
 

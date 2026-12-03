@@ -27,6 +27,12 @@ test('a script whose tool calls all passed says how many, that they passed, and 
   assert.equal(codemodeText(words), '4 tool calls, all passed · bash, 2 read, ls')
 })
 
+test('a closed row names the files actually read without exposing directories or shell arguments', () => {
+  const calls = ['alpha.ts', 'beta.ts', 'gamma.ts', 'alpha.ts'].map((file, i) => ({ ...call('read', 'ok'), id: String(i), args: JSON.stringify({path: `/private/src/${file}`}) }))
+  const row = wordsOf(script([{ ...call('bash', 'ok'), args: '{"command":"secret"}' }, ...calls]))
+  assert.equal(codemodeText(row), '5 tool calls, all passed · bash, 4 read · alpha.ts, beta.ts +1 more')
+})
+
 test('one tool call is one, and it passed', () => {
   const words = wordsOf(script([call('bash', 'ok')]))
 
