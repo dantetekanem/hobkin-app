@@ -114,6 +114,7 @@ import type { GhCall } from './review/gh.ts'
 import { reviewBrief } from './review/guide.ts'
 import { hostReviews, refreshFacts, reviewHandlers, stackFacts, toPrepare } from './review/seat.ts'
 import { refreshHandlers } from './review/refresh-code.ts'
+import { discussHandlers } from './review/discuss.ts'
 import { stackHandlers } from './review/stack.ts'
 import { pullsOf } from './review/rules.ts'
 
@@ -1016,6 +1017,17 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
           return false
         }
       },
+    }),
+    // The review's own agent (086): one durable hobkin for each review, on the high tier, kept in the home and ended by a verdict.
+    ...discussHandlers(reviews, {
+      root,
+      facts: async (id) => ({ ...(await stackFacts.get(reviews)!(id)), base: reviews.status(id).code?.base ?? null }),
+      start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'high' } }),
+      read: async (id) => handlers['hobkin.read']!({ id }),
+      history: async (id) => handlers['history.open']!({ id }),
+      reopen: async (id) => handlers['hobkin.reopen']!({ id }),
+      say: async (id, text) => handlers['hobkin.say']!({ id, text }),
+      end: async (id) => handlers['hobkin.end']!({ id }),
     }),
     'agent.session': ({ report }) => readJobSession({ data: () => hobkin().runtime.directory, snapshot: () => ({ reports: owner.snapshot?.reports, completedJobReports: owner.snapshot?.completedJobReports }), state: () => hobkin().runtime.state() }, report),
     // A run's steps its feed let go, and a tool's whole output, read back from its saved session (052 S18).

@@ -1162,6 +1162,18 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: reviewId }, { additionalProperties: false }),
   },
+  'review.discuss': {
+    description:
+      "Discuss a review with its own agent, by its review id: a durable hobkin on the high tier, in the change's folder, that hears only this review. The first ask starts it with a brief of the change and how to read the review, then `text`. An ask after its agent ended reopens the same hobkin, with its history, and tells it `text`; an ask while it is there tells it `text`, or only answers with it when there is none. Answers with the hobkin, and whether this ask started it, reopened it, or sent `text`. Two asks at once start one agent. It spends high runs, so only the window sends it.",
+    runs: 'host',
+    args: Type.Object({ id: reviewId, text: Type.Optional(words(HOBKIN_MESSAGE_MAX)) }, { additionalProperties: false }),
+  },
+  'review.discuss-end': {
+    description:
+      "End a review's own agent while it is there, as a verdict that ends the review for now does: its turn stops and it leaves the list of agents. Its conversation stays, and review.discuss reopens it. Answers whether there was one to end.",
+    runs: 'host',
+    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+  },
   'review.people': {
     description: 'Who a prepared review’s pull request is from: its author, and who it is for when an agent opened it because they asked, each with a link to their profile when one is known. A finished change answers for the pull request it opened, and with null when it opened none.',
     runs: 'host',
@@ -2031,6 +2043,10 @@ export interface CommandResults {
   'review.codeHosts': { hosts: { name: string; web: string }[] }
   'review.stack': { hobkin: string; run: string | null; already: boolean }
   'review.refresh-code': { hobkin: string; run: string | null; already: boolean }
+  /** The review's agent, and whether this ask started it, reopened it after it ended, or sent the words. */
+  'review.discuss': { hobkin: string; started: boolean; reopened: boolean; sent: boolean }
+  /** Whether the review's agent was there to end. */
+  'review.discuss-end': { ended: boolean }
   'review.people': { author: { name: string; url?: string } | null; for?: { name: string; url?: string } } | null
   'review.remove': { id: string; removed: true }
   'review.stop': ReviewStatus

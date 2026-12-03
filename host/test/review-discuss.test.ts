@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test, type TestContext } from 'node:test'
+import { COMMANDS } from '#shared/commands/registry.ts'
+import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
+import { targetOfReviewId } from '#shared/review/ids.ts'
+import type { Review, ReviewFileContents } from '#shared/review/types.ts'
+import { Unavailable } from '../src/commands.ts'
+import { discussBrief, discussHandlers, type DiscussFacts, type DiscussSeat } from '../src/review/discuss.ts'
+import { Reviews } from '../src/review/reviews.ts'
+import { pullSource } from '../src/review/sources.ts'
+import { reviewStore } from '../src/review/store.ts'
+import { temporaryDirectory } from './support.ts'
+
+const sample = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
+const files = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/files.json', import.meta.url), 'utf8')) as ReviewFileContents[]
+
+const ID = 'change:hobkin:7d02c9'
+const FOLDER = '/work/hobkin'
+const BRANCH = 'hobkin/7d02c9-say-what-hobkin-is-doing'
+const START = 'a'.repeat(40)
+const HEAD = 'b'.repeat(40)
+const OWN: DiscussFacts = { title: 'Say what hobkin is doing', repository: 'hobkin', folder: FOLDER, branch: BRANCH, start: START, head: HEAD, base: 'main', kind: 'own' }
+const OWN_PULL: DiscussFacts = { ...OWN, pull: { number: 7, address: 'https://github.com/me/hobkin/pull/7', author: 'me' } }
+const MINE: DiscussFacts = { ...OWN_PULL, repository: 'me/hobkin', kind: 'mine' }
+const OTHER: DiscussFacts = { ...OWN_PULL, repository: 'them/rpg', kind: 'other', pull: { number: 183, address: 'https://github.com/them/rpg/pull/183', author: 'them' } }
+
+/** Everything a turn of the test's own waits for has happened. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+/**
+ * Durable hobkins that only write down what they were asked, each there or ended, and gone once a test forgets it.
+ * `holdStarts` keeps every start waiting until the test releases it, and `failEnd` makes every end fail with its reason.
+ */
+function fakeHobkins({ facts = OWN as DiscussFacts | Error } = {}) {
+  const hobkins = new Map<string, 'live' | 'ended'>()
+  const calls: string[] = []
+  const started: { cwd: string; title: string; text: string }[] = []
+  const said: { hobkin: string; text: string }[] = []
+  let endFails: string | null = null
+  let held: Promise<void> = Promise.resolve()
+
+  const there = (hobkin: string) => {
+    if (!hobkins.has(hobkin)) throw new Unavailable('There is no hobkin with that id.')
+    if (hobkins.get(hobkin) === 'ended') throw new Unavailable('That hobkin has ended.')
+  }
+
+  const seat = (root: string): DiscussSeat => ({
+    root,
+    facts: async () => {
+      if (facts instanceof Error) throw facts
+      return facts
+    },
+    start: async (hobkin) => {
+      started.push(hobkin)
+      const id = String(started.length).padStart(8, '0')
+      await held
+      hobkins.set(id, 'live')
+      calls.push(`start ${id}`)
+      return { id }
+    },
+    read: async (hobkin) => there(hobkin),
+    history: async (agent) => {
+      const hobkin = hobkinOfAgent(agent)
+      if (!hobkin || !hobkins.has(hobkin)) throw new Unavailable(`${agent} is not one of hobkin's conversations.`)
+    },
+    reopen: async (hobkin) => {
+      if (!hobkins.has(hobkin)) throw new Unavailable('There is no hobkin with that id.')
+      hobkins.set(hobkin, 'live')
+      calls.push(`reopen ${hobkin}`)
+    },
+    say: async (hobkin, text) => {
+      there(hobkin)
+      said.push({ hobkin, text })
+      calls.push(`say ${hobkin}`)
+    },
+    end: async (hobkin) => {
+      if (endFails) throw new Unavailable(endFails)
+      there(hobkin)
+      hobkins.set(hobkin, 'ended')
+      calls.push(`end ${hobkin}`)
+    },
+  })
+
+  const holdStarts = () => {
+    let release = () => {}
+    held = new Promise((resolve) => (release = resolve))
+    return () => release()
+  }
+  const failEnd = (why: string) => {
+    endFails = why
+  }
+  return { seat, hobkins, calls, started, said, holdStarts, failEnd }
+}
+
+/** Reviews over hobkin's own change, with its review in the home under `root`, whose yes merges it through a fake work action. */
+function reviewsOver(t: TestContext, root: string) {
+  const store = reviewStore(root)
+  store.write(targetOfReviewId(ID)!, sample, files)
+  const lines: string[] = []
+  const reviews = new Reviews({
+    store,
+    sources: {
+      change: { head: async () => sample.change.head, read: async () => Promise.reject(new Error('Nothing is read again here.')) },
+      pull: pullSource({ gh: async () => ({ kind: 'missing' }) }),
+    },
+    work: () => ({ workAction: async (action: string) => ({ message: `hobkin did ${action}.` }) }),
+    card: () => ({ landing: 'merge' as const, yes: `Merge ${BRANCH} into main on this machine. Nothing is pushed.`, branch: BRANCH, pr: null }),
+    log: (line) => lines.push(line),
+    now: () => 1000,
+  })
+  t.after(() => reviews.close())
+  return { reviews, lines }
+}
+
+/** The discuss commands on a fresh home, over reviews whose status says the agent. */
+function discussing(t: TestContext, options: Parameters<typeof fakeHobkins>[0] = {}) {
+  const root = temporaryDirectory(t)
+  const fake = fakeHobkins(options)
+  const { reviews, lines } = reviewsOver(t, root)
+  const handlers = discussHandlers(reviews, fake.seat(root))
+  const discuss = (text?: string) => handlers['review.discuss']!({ id: ID, ...(text === undefined ? {} : { text }) })
+  const end = () => handlers['review.discuss-end']!({ id: ID })
+  return { ...fake, root, reviews, lines, discuss, end }
+}
+
+test("the brief by whose change it is: hobkin's own change and the user's own pull request may be changed, another author's may not", () => {
+  const own = discussBrief(ID, OWN)
+  const ownPull = discussBrief(ID, OWN_PULL)
+  const mine = discussBrief(ID, MINE)
+  const other = discussBrief(ID, OTHER)
+
+  // Each names the change, with no place left unfilled, and each kind has its own.
+  for (const [facts, brief] of [[OWN, own], [OWN_PULL, ownPull], [MINE, mine], [OTHER, other]] as const) {
+    assert.doesNotMatch(brief, /\{\{/)
+    for (const fact of [ID, facts.title, facts.repository, FOLDER, BRANCH, START, HEAD, 'main']) assert.ok(brief.includes(fact), fact)
+  }
+  assert.equal(new Set([own, ownPull, mine, other]).size, 4)
+  assert.match(own, /It is not a pull request\./)
+  assert.match(ownPull, /It is pull request #7 at https:\/\/github\.com\/me\/hobkin\/pull\/7, written by me\./)
+
+  // A change hobkin or the user owns is changed on the user's ask, in a worktree on its branch.
+  for (const brief of [own, ownPull, mine]) assert.match(brief, /When the user asks for a change, make it\. Work in a git worktree of your own on the change's branch/)
+  // One with a pull request is pushed plainly once the tests pass, and one without is pushed nowhere.
+  for (const brief of [ownPull, mine]) assert.match(brief, /Once the tests pass, push the branch with a plain `git push`/)
+  assert.match(own, /Push nothing/)
+
+  // Another author's is explained, read and researched, and never changed, pushed or posted.
+  assert.doesNotMatch(other, /make it\.|git push`\./)
+  assert.match(other, /Change none of its code, push nothing, and post nothing/)
+})
+
+test('the brief names the code host the pull request is on, and a fact hobkin does not have is left to git', () => {
+  const onNamedHost: DiscussFacts = {
+    ...OTHER,
+    folder: null,
+    pull: { number: 183, address: 'https://code.example.invalid/them/rpg/pull/183', author: null, host: 'corp' },
+  }
+
+  const brief = discussBrief(ID, onNamedHost)
+
+  assert.match(brief, /Comment on corp, or open/)
+  assert.match(brief, /written by an author corp did not name/)
+  assert.match(brief, /Its folder on this Mac: not known to hobkin: work it out with git/)
+  assert.doesNotMatch(brief, /GitHub/)
+  assert.match(discussBrief(ID, OWN), /Comment on any code host, or open/)
+})
+
+test('the first discussion starts one agent for the review on its folder, titled for it, with the brief and then the questions', async (t) => {
+  const { discuss, started, said, reviews } = discussing(t)
+  assert.equal(reviews.status(ID).agent, null)
+
+  const answer = await discuss('1. Why does billing retry?')
+
+  assert.deepEqual(answer, { hobkin: '00000001', started: true, reopened: false, sent: true })
+  assert.deepEqual(started, [{ cwd: FOLDER, title: 'Review: Say what hobkin is doing', text: `${discussBrief(ID, OWN)}\n\n1. Why does billing retry?` }])
+  assert.deepEqual(said, [])
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
+})
+
+test('with no words the agent starts with the brief alone, and with no folder it starts in the home folder', async (t) => {
+  const facts = { ...OTHER, folder: null }
+  const { discuss, started } = discussing(t, { facts })
+
+  const answer = await discuss()
+
+  assert.deepEqual(answer, { hobkin: '00000001', started: true, reopened: false, sent: false })
+  assert.deepEqual(started, [{ cwd: '~', title: 'Review: Say what hobkin is doing', text: discussBrief(ID, facts) }])
+})
+
+test('a later discussion tells the same agent the words, and one with none only answers with it', async (t) => {
+  const { discuss, started, said } = discussing(t)
+  await discuss('1. Why?')
+
+  const withWords = await discuss('2. And the test?')
+  const withNone = await discuss()
+
+  assert.deepEqual(withWords, { hobkin: '00000001', started: false, reopened: false, sent: true })
+  assert.deepEqual(withNone, { hobkin: '00000001', started: false, reopened: false, sent: false })
+  assert.equal(started.length, 1)
+  assert.deepEqual(said, [{ hobkin: '00000001', text: '2. And the test?' }])
+})
+
+test('ending the agent keeps the record, and discussing again reopens the same hobkin before it is told the words', async (t) => {
+  const { discuss, end, calls, reviews } = discussing(t)
+  await discuss('1. Why?')
+
+  assert.deepEqual(await end(), { ended: true })
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: true })
+  // Nothing is there to end now.
+  assert.deepEqual(await end(), { ended: false })
+
+  const answer = await discuss('2. Still?')
+
+  assert.deepEqual(answer, { hobkin: '00000001', started: false, reopened: true, sent: true })
+  assert.deepEqual(calls, ['start 00000001', 'end 00000001', 'reopen 00000001', 'say 00000001'])
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
+})
+
+test('a review that never had an agent has nothing to end', async (t) => {
+  const { end, calls } = discussing(t)
+
+  assert.deepEqual(await end(), { ended: false })
+  assert.deepEqual(calls, [])
+})
+
+test('a hobkin that is gone is replaced by a new one, started with the brief', async (t) => {
+  const { discuss, hobkins, started } = discussing(t)
+  await discuss('1. Why?')
+  hobkins.clear()
+
+  const answer = await discuss('2. Again?')
+
+  assert.deepEqual(answer, { hobkin: '00000002', started: true, reopened: false, sent: true })
+  assert.equal(started[1]?.text, `${discussBrief(ID, OWN)}\n\n2. Again?`)
+})
+
+test("a restart keeps which hobkin is the review's: a new host reads it from the home", async (t) => {
+  const before = discussing(t)
+  await before.discuss('1. Why?')
+
+  const { reviews } = reviewsOver(t, before.root)
+  const after = discussHandlers(reviews, before.seat(before.root))
+
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
+  assert.deepEqual(await after['review.discuss']!({ id: ID, text: '2. Later?' }), { hobkin: '00000001', started: false, reopened: false, sent: true })
+  assert.equal(before.started.length, 1)
+})
+
+test('two asks at once start one agent, and the second is told its words once it is there', async (t) => {
+  const { discuss, started, said, holdStarts } = discussing(t)
+  const release = holdStarts()
+
+  const both = Promise.all([discuss('1. Why?'), discuss('2. How?')])
+  await settle()
+  release()
+
+  assert.deepEqual(await both, [
+    { hobkin: '00000001', started: true, reopened: false, sent: true },
+    { hobkin: '00000001', started: false, reopened: false, sent: true },
+  ])
+  assert.equal(started.length, 1)
+  assert.deepEqual(said, [{ hobkin: '00000001', text: '2. How?' }])
+})
+
+test('a review hobkin does not know is refused in plain words, and nothing starts', async (t) => {
+  const { discuss, started, reviews } = discussing(t, { facts: new Unavailable('There is no review named change:hobkin:7d02c9.') })
+
+  await assert.rejects(async () => discuss('1. Why?'), (error: unknown) => error instanceof Unavailable && /There is no review named/.test(error.message))
+
+  assert.equal(started.length, 0)
+  assert.equal(reviews.status(ID).agent, null)
+})
+
+test("only the window sends them: neither is one of hobkin's own commands", () => {
+  assert.equal('hobkin' in COMMANDS['review.discuss'], false)
+  assert.equal('hobkin' in COMMANDS['review.discuss-end'], false)
+})
+
+test('a verdict that ends the review for now ends its agent, and the record stays for the next discussion', async (t) => {
+  const { discuss, reviews, calls } = discussing(t)
+  await discuss('1. Why?')
+  const preview = await reviews.preview(ID, 'approve-merge', '')
+
+  const verdict = await reviews.verdict(ID, 'approve-merge', '', preview.confirm)
+  await settle()
+
+  assert.deepEqual(verdict, { message: 'hobkin did merge.' })
+  assert.deepEqual(calls, ['start 00000001', 'end 00000001'])
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: true })
+})
+
+test('an agent that could not be ended never fails the verdict, and the log says why', async (t) => {
+  const { discuss, reviews, lines, failEnd } = discussing(t)
+  await discuss('1. Why?')
+  failEnd('That hobkin is already closing.')
+  const preview = await reviews.preview(ID, 'approve-merge', '')
+
+  const verdict = await reviews.verdict(ID, 'approve-merge', '', preview.confirm)
+  await settle()
+
+  assert.deepEqual(verdict, { message: 'hobkin did merge.' })
+  assert.ok(lines.some((line) => line.includes('That hobkin is already closing.')), lines.join('\n'))
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
+})
+
+test('removing a review ends its agent, and its record outlives the review', async (t) => {
+  const { discuss, reviews, calls } = discussing(t)
+  await discuss('1. Why?')
+
+  assert.deepEqual(reviews.remove(ID), { id: ID, removed: true })
+  await settle()
+
+  assert.deepEqual(calls, ['start 00000001', 'end 00000001'])
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: true })
+})

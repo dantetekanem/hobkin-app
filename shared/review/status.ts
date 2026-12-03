@@ -89,6 +89,12 @@ export interface ReviewStatus {
    * or `conflict` is true.
    */
   code?: { behind: number | null; conflict: boolean | null; base: string | null }
+  /**
+   * The review's own agent (086-review-rework): the durable hobkin the user discusses this review with, and whether it
+   * has ended. Null while it has none. An ended one keeps its conversation, and discussing the review again reopens it.
+   * A host older than this does not send it.
+   */
+  agent?: { hobkin: string; ended: boolean } | null
 }
 
 /** A person a pull request names: their name, and their profile when it is known. */

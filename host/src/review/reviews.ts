@@ -208,6 +208,17 @@ export interface ReviewsOptions {
   closed?: (target: ChangeTarget) => boolean
 }
 
+/**
+ * The reviews' own agents (086-review-rework), as the discuss commands keep them: which hobkin is a review's agent and
+ * whether it has ended, and the way to end it.
+ */
+export interface ReviewAgents {
+  /** The review's agent as its status says it, or null while it has none. */
+  of(id: string): NonNullable<ReviewStatus['agent']> | null
+  /** Ends the review's agent when it is there. Its conversation stays. */
+  end(id: string): Promise<unknown>
+}
+
 /** A pull request, as a review target. */
 type PullTarget = Extract<ReviewTarget, { kind: 'pull' }>
 
@@ -511,6 +522,23 @@ export class Reviews {
     for (const listener of this.listeners) {
       try { listener() } catch (error) { this.options.log?.(`Review listener failed: ${error}`) }
     }
+  }
+
+  /** The reviews' own agents, once the host gives them: until then a status says none, and a verdict ends none. */
+  private agents: ReviewAgents | null = null
+
+  /** Gives the reviews their own agents (086-review-rework): each status says its review's, and a verdict or a removal ends it. */
+  useAgents(agents: ReviewAgents): void {
+    this.agents = agents
+  }
+
+  /** A verdict or a removal ends the review for now, and its agent with it. An agent that could not be ended undoes nothing. */
+  private endAgent(id: string): void {
+    const agents = this.agents
+    if (!agents) return
+    void Promise.resolve()
+      .then(() => agents.end(id))
+      .catch((error: unknown) => this.options.log?.(`Review ${id}: its agent could not be ended: ${messageOf(error)}`))
   }
 
   private readonly statuses = new Map<string, ReviewStatus>()
@@ -850,6 +878,7 @@ export class Reviews {
       ...(code ? { code } : {}),
       ...(startsAt ? { startsAt } : {}),
       ...(merge ? { merge } : {}),
+      ...(this.agents ? { agent: this.agents.of(id) } : {}),
     }
   }
 
@@ -1700,6 +1729,7 @@ export class Reviews {
     for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges]) kept.delete(id)
     this.asked.delete(id)
     this.notify()
+    this.endAgent(id)
     return { id, removed: true }
   }
 
@@ -2286,6 +2316,7 @@ export class Reviews {
     this.deciding.set(key, { confirm, done })
     try {
       const said = await done
+      this.endAgent(id)
       // The user's word on this commit of hobkin's own change: hobkin sends nothing of its own for it.
       const target = this.target(id)
       if (target.kind === 'change' && (this.opened.has(id) || this.options.store.latest(target))) this.answered(target, this.loaded(id).review.change.head)
