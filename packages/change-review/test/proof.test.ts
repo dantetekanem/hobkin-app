@@ -87,6 +87,34 @@ test('a repository has a test command for each kind of test file it holds, so a 
   assert.deepEqual(detectRunbook(rails)?.command, [join(rails, 'bin/rails'), 'test'], 'the first is still the runbook')
 })
 
+test('a bun test script with flags and folders runs the review\'s files with the flags that shape the run, and none of its folders or filters', (t) => {
+  const dir = tempDir(t, 'bun-script')
+  writeIn(dir, { 'package.json': JSON.stringify({ scripts: { test: 'bun test --timeout 30000 --parallel=4 --preload ./test/setup.ts -t slow ./shared/test ./host/test ./integrations/*/test' } }) })
+  const book = detectRunbook(dir)!
+  assert.deepEqual(book.command.slice(1), ['test', '--timeout', '30000', '--parallel=4', '--preload', './test/setup.ts'])
+  assert.equal(book.report?.runner, 'bun')
+  assert.equal(book.filesAt, 'end')
+})
+
+test('JavaScript tests that import bun:test run with bun, in a Rails app with no test script too', (t) => {
+  const dir = tempDir(t, 'bun-imports')
+  writeIn(dir, {
+    'bin/rails': '',
+    'test/test_helper.rb': '',
+    'package.json': JSON.stringify({ name: 'finances' }),
+    'test/javascript/dialog_motion.test.js': 'import { expect, test } from "bun:test";\ntest("x", () => expect(1).toBe(1))\n',
+  })
+  const books = detectRunbooks(dir)
+  assert.deepEqual(books.map((book) => book.command.slice(1)), [['test'], ['test']])
+  const bun = books[1]!
+  assert.ok(bun.accepts.some((ending) => 'test/javascript/dialog_motion.test.js'.endsWith(ending)))
+  assert.ok(!bun.accepts.some((ending) => 'test/models/goal_test.rb'.endsWith(ending)))
+  // With no test file that imports bun:test, nothing is guessed.
+  const plain = tempDir(t, 'no-bun-imports')
+  writeIn(plain, { 'bin/rails': '', 'test/test_helper.rb': '', 'package.json': '{}', 'test/javascript/a.test.js': 'test("x", () => {})\n' })
+  assert.deepEqual(detectRunbooks(plain).map((book) => book.command.slice(1)), [['test']])
+})
+
 // ───────────────────────── Candidates ─────────────────────────
 
 test('changed tests importing the source are bounded candidates even when they call only its public entry', async () => {

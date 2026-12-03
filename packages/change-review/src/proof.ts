@@ -6,7 +6,7 @@
  * a request's way and a test shows it. The changed file gets its exact bytes back before anything else runs, and the
  * proof refuses a checkout that is not exactly the change. No coverage tooling, clone or sandbox.
  */
-import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { prepareRuby } from './locked-ruby.ts'
 import { runOutcome } from './run-evidence.ts'
 import { proofNode } from './node-runtime.ts'
@@ -71,12 +71,14 @@ function object(value: unknown): Record<string, unknown> {
 /**
  * Every way the checkout at `cwd` runs its tests, one for each kind of test file: Rails's for `_test.rb`, RSpec's for
  * `_spec.rb`, and the one package.json names for scripts, so a Rails app's JavaScript tests run with its JavaScript
- * command. The override, when given, is the only one. Runners are only used where they are installed; nothing is
- * fetched to run them. Empty when nothing fits, and then proof is unknown.
+ * command. With no script to name one, test files that import `bun:test` run with Bun (spec 087: a Rails app's
+ * JavaScript tests were never run for want of a test script). The override, when given, is the only one. Runners are
+ * only used where they are installed; nothing is fetched to run them. Empty when nothing fits, and then proof is unknown.
  */
 export function detectRunbooks(cwd: string, override?: RunbookOverride): Runbook[] {
   if (override) return [overrideRunbook(override)]
-  return [railsRunbook(cwd), rspecRunbook(cwd), packageRunbook(cwd)].filter((book) => book !== null)
+  const scripts = packageRunbook(cwd) ?? bunImportsRunbook(cwd)
+  return [railsRunbook(cwd), rspecRunbook(cwd), scripts].filter((book) => book !== null)
 }
 
 /** The first of `detectRunbooks`: Ruby's before the one package.json names, since a Rails app is first a Ruby app. */
@@ -132,19 +134,12 @@ function packageRunbook(cwd: string): Runbook | null {
   const testScript = object(pkg.scripts).test
   const script = typeof testScript === 'string' ? testScript : ''
   if (/^\s*bun\s+test(?:\s|$)/.test(script)) {
-    // Complex shell scripts need an explicit runbook; never discard their flags or filters.
-    const words = script.trim().split(/\s+/)
-    if (!/^bun\s+test(?:\s+--(?:timeout\s+\d+|bail))*$/.test(script.trim())) return null
-    const folders = [...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute), join(homedir(), '.bun/bin'), '/opt/homebrew/bin', '/usr/local/bin']
-    const bun = process.versions.bun ? process.execPath : folders.map((folder) => join(folder, 'bun')).find((path) => {
-      try {
-        accessSync(path, constants.X_OK)
-        return statSync(path).isFile()
-      } catch {
-        return false
-      }
-    })
-    return bun ? runbook([bun, ...words.slice(1)], SCRIPT_TEST_FILES, 'the test script in package.json runs bun test', { runner: 'bun' }) : null
+    // A script that chains other commands needs an explicit runbook. One that is only `bun test` keeps the flags that
+    // shape its run and drops its folders and filters, since the review names the files (spec 087).
+    if (/[;&|<>`$()]/.test(script)) return null
+    const flags = bunTestFlags(script.trim().split(/\s+/).slice(2))
+    const bun = bunProgram()
+    return bun ? runbook([bun, 'test', ...flags], SCRIPT_TEST_FILES, 'the test script in package.json runs bun test', { runner: 'bun' }) : null
   }
   const dependencies = { ...object(pkg.dependencies), ...object(pkg.devDependencies) }
   const bin = (name: string) => join(cwd, 'node_modules', '.bin', name)
@@ -161,6 +156,74 @@ function packageRunbook(cwd: string): Runbook | null {
   if ('vitest' in dependencies && vitest) return vitest
   if ('jest' in dependencies && jest) return jest
   return null
+}
+
+/** Bun's flags that take a value in the next word, when not written `--flag=value`. */
+const BUN_VALUE_FLAGS = new Set(['--timeout', '--preload', '-r', '--rerun-each', '--test-name-pattern', '-t', '--coverage-reporter', '--coverage-dir', '--reporter', '--reporter-outfile', '--max-concurrency', '--seed'])
+/** Bun's flags that choose which tests run, which the review does itself by naming files. */
+const BUN_FILTER_FLAGS = new Set(['--test-name-pattern', '-t', '--only', '--todo'])
+
+/** The flags of a `bun test` script, in order, without its folders, files and filters. */
+function bunTestFlags(words: readonly string[]): string[] {
+  const kept: string[] = []
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at]!
+    if (!word.startsWith('-')) continue
+    const name = word.split('=', 1)[0]!
+    const value = !word.includes('=') && BUN_VALUE_FLAGS.has(name) ? words[at + 1] : undefined
+    if (value !== undefined) at += 1
+    if (BUN_FILTER_FLAGS.has(name)) continue
+    kept.push(word, ...(value !== undefined ? [value] : []))
+  }
+  return kept
+}
+
+/** Bun: the host's own, when the host runs on Bun, else the first on the PATH or where Bun installs itself. */
+function bunProgram(): string | undefined {
+  if (process.versions.bun) return process.execPath
+  const folders = [...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute), join(homedir(), '.bun/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+  return folders.map((folder) => join(folder, 'bun')).find((path) => {
+    try {
+      accessSync(path, constants.X_OK)
+      return statSync(path).isFile()
+    } catch {
+      return false
+    }
+  })
+}
+
+/** The most test files looked into for a `bun:test` import, and the folders they are looked for in. */
+const BUN_IMPORT_LOOKS = 40
+const TEST_FOLDERS = ['test', 'tests', 'spec', '__tests__']
+
+/**
+ * With no test script to say how, a checkout whose JavaScript tests import `bun:test` runs them with Bun: those tests
+ * run under nothing else. Only the test folders are looked in, at most 40 files.
+ */
+function bunImportsRunbook(cwd: string): Runbook | null {
+  let looked = 0
+  const imports = (dir: string, depth: number): boolean => {
+    let entries: string[] = []
+    try {
+      entries = readdirSync(join(cwd, dir))
+    } catch {
+      return false
+    }
+    for (const name of entries.sort()) {
+      if (looked >= BUN_IMPORT_LOOKS || name === 'node_modules' || name.startsWith('.')) continue
+      const path = join(dir, name)
+      if (isFolder(join(cwd, path))) {
+        if (depth > 0 && imports(path, depth - 1)) return true
+      } else if (SCRIPT_TEST_FILES.some((ending) => name.endsWith(ending))) {
+        looked += 1
+        if (/from\s+["']bun:test["']|require\(\s*["']bun:test["']\s*\)/.test(readOr(join(cwd, path)))) return true
+      }
+    }
+    return false
+  }
+  if (!TEST_FOLDERS.some((folder) => imports(folder, 3))) return null
+  const bun = bunProgram()
+  return bun ? runbook([bun, 'test'], SCRIPT_TEST_FILES, 'test files that import bun:test, run with bun test', { runner: 'bun' }) : null
 }
 
 const accepts = (book: Runbook, path: string) => book.accepts.length === 0 || book.accepts.some((ending) => path.endsWith(ending))
