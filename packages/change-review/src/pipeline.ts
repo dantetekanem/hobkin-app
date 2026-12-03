@@ -31,6 +31,7 @@ import { candidateTests, detectRunbooks, runProof, scanLinkHolds, type ProofRequ
 import { addedParts, carryWords, reshapeMap } from './reshape.ts'
 import { applyRiskEvents, compatibleInternalCallShape, type RejectedEvent } from './risk.ts'
 import { runScan, type ScanOutcome, type ScanRequest } from './scan.ts'
+import { isLarge, notReadNotice, runScouts, SCOUT_READS, scoutAreas, scoutRequest, type ScoutArea, type ScoutReport } from './scouts.ts'
 import { renderStory } from './story.ts'
 import { changesOnlyModels, isModelFile, modelPairs } from './tla.ts'
 import { checkBuckets, isTestPath, triage as triageOf } from './triage.ts'
@@ -947,7 +948,29 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       .map((entry) => ({ symbol: entry.symbol, path: entry.path, lines: [entry.startLine, entry.endLine], ...(directCallees.has(entry.id) ? { direct: true } : {}) }))
     const zones = graphOf(applied.nodes).zones
     const ratingEvidence = measuredNeeds().evidence
-    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}) })
+    // A large change is read in areas first, by one scout per area side by side, and the Reviewer reads what they found
+    // (spec 086). A small change has none.
+    const large = isLarge(triage.totals)
+    const areas = large ? scoutAreas(applied.nodes) : []
+    let scouts: ScoutReport[] | null = null
+    if (areas.length) {
+      const who = areas.length === 1 ? 'a scout is' : `${areas.length} scouts are`
+      tracker.tick('risk-model', 0, `risk-model: ${who} reading the riskiest areas of this large change side by side, before the Reviewer`)
+      const ask = (area: ScoutArea) => model({ pass: 'scout', ...scoutRequest(area, { nodes: applied.nodes, code }), signal, cwd, reads: SCOUT_READS })
+      scouts = await runScouts(areas, ask)
+      halt('risk-model')
+      if (!scouts) tracker.tick('risk-model', 0, 'risk-model: no model could be asked to scout this large change, so the Reviewer reads it alone')
+      else {
+        save('scouts.json', scouts)
+        const notice = notReadNotice(scouts)
+        if (notice) problems.push(notice)
+        // The files where a scout says the change breaks are read at head, so the Reviewer is shown the code there.
+        for (const { path } of scouts.flatMap((report) => (report.read ? report.breaks : []))) {
+          if (!texts.has(`head:${path}`)) texts.set(`head:${path}`, (await linesAt(head, path))?.join('\n') ?? null)
+        }
+      }
+    }
+    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
     const asked = await attempt(() => model({ pass: 'review', system: request.system + kindAdvice, prompt: request.prompt, signal }))

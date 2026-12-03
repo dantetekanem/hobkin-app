@@ -198,7 +198,7 @@ function steadyClock() {
 
 /** A careful pass that tries to make safe the node only direct tests prove, and a checker that would lower one unit and raise another. */
 function fakeModel() {
-  const calls = { review: 0, checker: 0 }
+  const calls = { review: 0, checker: 0, scout: 0 }
   const model: ModelRunner = async ({ pass }) => {
     calls[pass] += 1
     if (pass === 'review') {
@@ -265,7 +265,7 @@ test('the blind check runs once and changes no level', async (t) => {
   const { model, calls } = fakeModel()
   const result = await reviewChange({ cwd: repo, base, head, out, model, clock: steadyClock(), ratingTries: 0, scan: async (): Promise<ScanOutcome> => ({ ok: true, scan: scanOf() }) })
 
-  assert.deepEqual(calls, { review: 1, checker: 1 }, 'one careful pass and one blind check')
+  assert.deepEqual(calls, { review: 1, checker: 1, scout: 0 }, 'one careful pass and one blind check, and no scout for a small change')
   // total's direct test fails without the rounding: mid by rule 6. No test goes through a request to it, so no
   // argument makes it safe.
   assert.ok(result.rejected.some((entry) => entry.event.node === 'n1' && /rule 6/.test(entry.reason)))
@@ -1023,7 +1023,7 @@ test('a scan handed in brings no walk of its own, and a walk that throws is a no
 
 /** A Reviewer that answers `answer` in its one call, and a checker that gives nothing to read. */
 function answering(answer: Record<string, unknown>) {
-  const calls = { review: 0, checker: 0 }
+  const calls = { review: 0, checker: 0, scout: 0 }
   const model: ModelRunner = async ({ pass }) => {
     calls[pass] += 1
     return pass === 'review' ? JSON.stringify(answer) : 'nothing'
@@ -1046,7 +1046,7 @@ test('the Reviewer reorganizes the map in its one answer: a part renamed, two un
   })
   const result = await reviewChange({ cwd: repo, base, head, out, model, clock: steadyClock(), ratingTries: 0, scan: scanning(scanOf()) })
 
-  assert.deepEqual(calls, { review: 1, checker: 1 }, 'still one call to the Reviewer')
+  assert.deepEqual(calls, { review: 1, checker: 1, scout: 0 }, 'still one call to the Reviewer')
   assert.deepEqual(result.units.units.map((unit) => [unit.nodes, unit.grouping, unit.level]), [[['n2', 'n1'], 'regrouped', 'mid']])
   assert.deepEqual(levelsOf(result.units), { 'n2,n1': 'mid' }, 'the levels are the floors')
   const graph = JSON.parse(readFileSync(join(out, 'graph.json'), 'utf8')) as { nodes: { id: string; hidden?: string; told?: unknown }[] }
@@ -1372,4 +1372,63 @@ test('a change of code and a document scans the code as before, names the docume
   assert.deepEqual(asked.nodes.map((node) => node.id), ['n1'])
   assert.equal(asked.skipped_diffs, undefined)
   assert.ok(!asked.change.only_unread)
+})
+
+test('a large change is read by one scout per area side by side before the Reviewer, which reads their answers; a failed scout’s area is said as not read', async (t) => {
+  // Three changed functions in three folders and sixty pages of docs: 63 files, over the graph's limit of 60.
+  const run = (body: string) => `export function run(amount) {\n  return ${body}\n}\n`
+  const pages = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`docs/page_${index + 1}.md`, `Page ${index + 1}.\n`]))
+  const paths = ['src/billing/charge.js', 'src/orders/total.js', 'lib/money.js']
+  const { repo, base, head, out } = repoOf(t, { 'package.json': PACKAGE, ...Object.fromEntries(paths.map((path) => [path, run('amount')])) }, { ...pages, [paths[0]!]: run('amount * 2'), [paths[1]!]: run('amount + 1'), [paths[2]!]: run('Math.round(amount)') })
+  const scan = scanWith(paths.map((path, index) => ({ id: `n${index + 1}`, symbol: 'run', kind: 'function', path, startLine: 1, endLine: 3, changedLines: [2], language: 'javascript', status: 'modified', tests: [] })))
+  const calls: { pass: string; cwd?: string; reads?: number }[] = []
+  let [running, most] = [0, 0]
+  let reviewed: { scouts: { area: string; not_read?: string; breaks?: { at: string; code?: { line: number; text: string }[] }[] }[] } | undefined
+  const model: ModelRunner = async ({ pass, prompt, cwd, reads }) => {
+    calls.push({ pass, cwd, reads })
+    if (pass === 'review') reviewed ??= JSON.parse(prompt.slice(prompt.indexOf('\n') + 1))
+    if (pass !== 'scout') return null
+    running += 1
+    most = Math.max(most, running)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    running -= 1
+    if (prompt.includes('"area":"Library"')) throw new Error('The model gave no answer within 10 minutes, so it was stopped.')
+    const breaks = prompt.includes('"area":"Billing"') ? [{ at: 'src/billing/charge.js:2', what: 'Every charge is doubled.', evidence: '`run` returns `amount * 2` for every caller.' }] : []
+    return JSON.stringify({ does: 'Works out an amount.', breaks, safe: [], unsettled: [] })
+  }
+  const result = await reviewChange({ cwd: repo, base, head, out, clock: steadyClock(), scan: scanning(scan), proof: noTestsRan, ratingTries: 0, model })
+
+  const scouts = calls.filter((call) => call.pass === 'scout')
+  assert.equal(scouts.length, 3, 'one scout per area')
+  assert.equal(most, 3, 'the scouts read side by side')
+  assert.ok(scouts.every((call) => call.cwd === repo && call.reads === 12), "each reads the review's checkout, with twelve reads")
+  assert.ok(calls.findIndex((call) => call.pass === 'review') > calls.findLastIndex((call) => call.pass === 'scout'), 'before the Reviewer')
+  assert.deepEqual(reviewed!.scouts.map((scout) => [scout.area, scout.not_read ?? null]), [['Billing', null], ['Library', 'The model gave no answer within 10 minutes, so it was stopped.'], ['Orders', null]])
+  assert.deepEqual(reviewed!.scouts[0]!.breaks![0]!.code!.find((line) => line.line === 2), { line: 2, text: '  return amount * 2' })
+  assert.ok(result.problems.includes('Scouts could not read 1 of the 3 areas of this large change, so it is not read, not safe: Library (The model gave no answer within 10 minutes, so it was stopped).'))
+  assert.equal((JSON.parse(readFileSync(join(out, 'scouts.json'), 'utf8')) as unknown[]).length, 3)
+
+  // A small change is read as before: no scout is asked.
+  const small = project(t)
+  const passes: string[] = []
+  await reviewChange({ cwd: small.repo, base: small.base, head: small.head, out: small.out, clock: steadyClock(), scan: scanning(scanOf()), proof: noTestsRan, ratingTries: 0, model: async ({ pass }) => {
+    passes.push(pass)
+    return null
+  } })
+  assert.ok(passes.includes('review') && !passes.includes('scout'))
+})
+
+test('with no model for scouts a large change is read by the Reviewer alone, and the log says so', async (t) => {
+  const pages = Object.fromEntries(Array.from({ length: 61 }, (_, index) => [`docs/page_${index + 1}.md`, `Page ${index + 1}.\n`]))
+  const { repo, base, head, out } = repoOf(t, { 'package.json': PACKAGE, 'src/total.js': 'export function total(a, b) {\n  return a + b\n}\n' }, { ...pages, 'src/total.js': 'export function total(a, b) {\n  return Math.round(a + b)\n}\n' })
+  const scan = scanWith([{ id: 'n1', symbol: 'total', kind: 'function', path: 'src/total.js', startLine: 1, endLine: 3, changedLines: [2], language: 'javascript', status: 'modified', tests: [] }])
+  const said: string[] = []
+  let reviewed: { scouts?: unknown } | undefined
+  await reviewChange({ cwd: repo, base, head, out, clock: steadyClock(), scan: scanning(scan), proof: noTestsRan, ratingTries: 0, onProgress: (progress) => void said.push(progress.now), model: async ({ pass, prompt }) => {
+    if (pass === 'review') reviewed ??= JSON.parse(prompt.slice(prompt.indexOf('\n') + 1))
+    return null
+  } })
+  assert.ok(said.includes('risk-model: no model could be asked to scout this large change, so the Reviewer reads it alone'))
+  assert.equal(reviewed!.scouts, undefined)
+  assert.equal(existsSync(join(out, 'scouts.json')), false)
 })

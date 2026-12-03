@@ -4,13 +4,16 @@
  * step tells its unit: its title (a claim), what changed, and its level. Its focus is the graph's nodes that hold the
  * unit's definitions: in the same file, on overlapping lines, at head, or at base for a definition the change removed.
  * A step may hold several nodes, and the walk goes to each node once. Tests are never steps, and never in a step's focus.
+ * A large change walks only its parts that need the reader, then those worth a look, at most twelve, and tells every
+ * other file in one general step before the closing (spec 086).
  */
-import type { StoryWords, Unit } from '#shared/review/assessment.ts'
+import type { Level, StoryWords, Unit } from '#shared/review/assessment.ts'
+import { pathBucket } from '#shared/review/attention.ts'
 import { testCovers } from '#shared/review/draft.ts'
 import { caseOutcome } from '../../../packages/change-review/src/test-case.ts'
 import { cleanProse, listed } from '#shared/review/prose.ts'
 import { connectingEdge } from '#shared/review/story.ts'
-import { HOST_TEXT_LIMIT, MAX_FOCUS, PROSE_LIMIT, type NodeStatus, type Review, type ReviewNode, type StoryStep } from '#shared/review/types.ts'
+import { HOST_TEXT_LIMIT, MAX_FOCUS, PROSE_LIMIT, SIZE_LIMIT, type NodeBucket, type NodeStatus, type Review, type ReviewFile, type ReviewNode, type StoryStep } from '#shared/review/types.ts'
 
 /** Where one node of the change review's graph sits: at head, or at base for one the change removed. */
 export interface UnitPlace {
@@ -225,10 +228,83 @@ function focusFinder(review: Review, parts: UnitStoryParts): (unit: Unit) => str
   }
 }
 
+/** The most parts a large change's story walks in detail (spec 086): those that need the reader, then those worth a look. */
+export const MAX_DETAILED = 12
+
+/** A change over 60 files or 4,000 changed lines is large: the graph's own limit. */
+const isLarge = ({ files, additions, deletions }: Review['change']) => files > SIZE_LIMIT.files || additions + deletions > SIZE_LIMIT.changedLines
+
+/** Each kind of file, as a general step names it. */
+const KIND_WORDS: Record<NodeBucket, string> = { generated: 'generated files', lockfile: 'lockfiles', locale: 'translations', moved: 'renames', format: 'reformatted files', docs: 'docs', test: 'tests', code: 'code' }
+/** The kinds of file nothing runs in production: a general step of only these, with no part left to tell, is safe. */
+const RUNS_NOTHING: ReadonlySet<NodeBucket> = new Set(['generated', 'lockfile', 'locale', 'moved', 'format', 'docs', 'test'])
+
+/**
+ * The general step of a large change (spec 086): every changed file its detailed steps do not walk, by kind, the most
+ * first, and what to know of them: the parts past the twelfth that still need the reader or are worth a look, or that
+ * they are safe. It frames the largest file of each of its three largest kinds, never a test. None when every file was
+ * walked, or nothing it holds can be framed.
+ */
+function generalStep(review: Review, parts: UnitStoryParts, walked: readonly Unit[], folded: readonly Unit[]): Omit<StoryStep, 'criteria'> | null {
+  const pathOf = new Map(parts.places.map((place) => [place.id, place.path]))
+  const bucketPaths = new Map(parts.buckets.map((bucket) => [bucket.id, bucket.paths]))
+  const pathsOf = (unit: Unit) => [...unit.nodes.flatMap((id) => pathOf.get(id) ?? []), ...(unit.buckets ?? []).flatMap((id) => bucketPaths.get(id) ?? [])]
+  const told = new Set(walked.flatMap(pathsOf))
+  const others = review.files.filter((file) => file.status !== 'unchanged' && !told.has(file.path))
+  if (!others.length) return null
+  const nodesAt = new Map<string, ReviewNode[]>()
+  // The host's own kind for a file once it weighed the change (spec 053), else what its path says.
+  const bucketAt = new Map<string, NodeBucket>()
+  for (const node of review.nodes) {
+    if (!node.subtitle) continue
+    if (node.bucket && !bucketAt.has(node.subtitle)) bucketAt.set(node.subtitle, node.bucket)
+    if (node.kind === 'code' || node.kind === 'file') nodesAt.set(node.subtitle, [...(nodesAt.get(node.subtitle) ?? []), node])
+  }
+  const byKind = new Map<NodeBucket, ReviewFile[]>()
+  for (const file of others) {
+    const kind = bucketAt.get(file.path) ?? pathBucket(file.path, file.binary)
+    byKind.set(kind, [...(byKind.get(kind) ?? []), file])
+  }
+  const kinds = [...byKind.entries()].sort((a, b) => b[1].length - a[1].length)
+
+  const size = (node: ReviewNode) => (node.stats?.additions ?? 0) + (node.stats?.deletions ?? 0)
+  const focus = kinds.slice(0, MAX_FOCUS).flatMap(([, files]) => {
+    const held = files.flatMap((file) => nodesAt.get(file.path) ?? [])
+    return held.length ? [held.reduce((largest, node) => (size(node) > size(largest) ? node : largest)).id] : []
+  })
+  if (!focus.length) return null
+
+  const titleOf = (unit: Unit) => cleanProse(parts.words?.units?.[unit.id]?.title ?? unit.title, PROSE_LIMIT.title)
+  /** The parts at a level that the detailed steps had no room for, by their titles: "2 more parts worth a look: A and B." */
+  const untold = (level: Level, one: string, many: string) => {
+    const left = folded.filter((unit) => unit.level === level)
+    if (!left.length) return ''
+    const names = left.slice(0, 3).map(titleOf)
+    const named = left.length > 3 ? [...names, `${left.length - 3} more`] : names
+    return `${left.length} more ${left.length === 1 ? one : many}: ${listed(named)}.`
+  }
+  const toKnow = [untold('high', 'part needs you', 'parts need you'), untold('mid', 'part worth a look', 'parts worth a look')].filter(Boolean).join(' ')
+  const safe = kinds.every(([kind]) => RUNS_NOTHING.has(kind)) ? 'Safe: nothing that runs changed.' : 'Safe: what runs among them is shown working, or cannot break anything.'
+  const level = folded.some((unit) => unit.level === 'high') ? 'high' : folded.some((unit) => unit.level === 'mid') ? 'mid' : 'safe'
+
+  const which = `${walked.length ? 'The other' : 'All'} ${others.length} ${others.length === 1 ? 'file' : 'files'}`
+  const kindsSaid = listed(kinds.map(([kind]) => KIND_WORDS[kind]))
+  return {
+    id: 'rest',
+    kind: 'walk',
+    title: 'The rest of the change',
+    text: cleanProse(`${which}: ${kindsSaid}. ${toKnow || safe}`, PROSE_LIMIT.stepText),
+    focus,
+    level,
+  }
+}
+
 /**
  * The story told as the change review's units. The opening takes the story's title and what the change does, a step
  * takes its unit's title and what changed (in the story's words where it has them) and its level, and the closing
- * stays as it was. Units go in the order the story walks: entry first, part by part.
+ * stays as it was. Units go in the order the story walks: entry first, part by part. A large change walks only its
+ * units that need the reader, then those worth a look, at most twelve and with no caller steps, and its other files
+ * are one general step before the closing (spec 086).
  */
 export function unitStory(review: Review, parts: UnitStoryParts): StoryStep[] {
   const outcome = review.story.find((step) => step.kind === 'outcome')
@@ -247,21 +323,28 @@ export function unitStory(review: Review, parts: UnitStoryParts): StoryStep[] {
   /** The acceptance lines a focus serves: the ones wired to it. */
   const served = (focus: readonly string[]) => [...criteria].filter((id) => review.edges.some((edge) => edge.from === id && focus.includes(edge.to)))
   const focusOf = focusFinder(review, parts)
-  const ordered = parts.units.map((unit, index) => ({ unit, index })).sort((a, b) => (a.unit.part ?? 1) - (b.unit.part ?? 1) || a.unit.story_order - b.unit.story_order || a.index - b.index)
+  const ordered = parts.units
+    .map((unit, index) => ({ unit, index }))
+    .sort((a, b) => (a.unit.part ?? 1) - (b.unit.part ?? 1) || a.unit.story_order - b.unit.story_order || a.index - b.index)
+    .map(({ unit }) => unit)
+  const large = isLarge(review.change)
+  const needsReader = ordered.filter((unit) => unit.level === 'high')
+  const worthALook = ordered.filter((unit) => unit.level === 'mid')
+  const walked = large ? [...needsReader, ...worthALook].slice(0, MAX_DETAILED) : ordered
   // The walk goes to each node once. A step may hold several nodes, and a node belongs to the first step that holds
   // it: a later step that would go back there keeps only what is its alone. A step left with nothing of its own goes
   // back to its nodes, so its code is told beside the node that holds it, never with the whole graph.
   const visited = new Set<string>()
   const nodes = new Map(review.nodes.map((node) => [node.id, node]))
   const shownCallers = new Set<string>()
-  const walks: StoryStep[] = ordered.flatMap(({ unit }): StoryStep[] => {
+  const walks: StoryStep[] = walked.flatMap((unit): StoryStep[] => {
     const said = parts.words?.units?.[unit.id]
     const own = focusOf(unit)
     const fresh = own.filter((id) => !visited.has(id))
     const focus = fresh.length ? fresh : own
     for (const id of focus) visited.add(id)
     const callers: StoryStep[] = []
-    for (const target of fresh) {
+    for (const target of large ? [] : fresh) {
       const life = nodes.get(target)?.lifecycle
       if (!life?.origin) continue
       for (const id of life.origin.chain) {
@@ -290,8 +373,10 @@ export function unitStory(review: Review, parts: UnitStoryParts): StoryStep[] {
     }
     return [...callers, change]
   })
+  const general = large ? generalStep(review, parts, walked, ordered.filter((unit) => !walked.includes(unit))) : null
+  const generalSteps: StoryStep[] = general ? [{ ...general, criteria: served(general.focus) }] : []
 
-  const steps = [opening, ...walks, ...(closing ? [closing] : [])]
+  const steps = [opening, ...walks, ...generalSteps, ...(closing ? [closing] : [])]
   // The camera rides the wire that joins a step to the one before it, when there is one.
   return steps.map((step, index) => {
     const { travel: _travel, ...rest } = step

@@ -10,6 +10,7 @@ import { isTestPath } from './triage.ts'
 import type { MapOp } from './reshape.ts'
 import { nodeLevelOf, type RiskSource } from './risk.ts'
 import type { NeedsFacts } from './needs.ts'
+import type { ScoutReport } from './scouts.ts'
 import { EVIDENCE_KINDS, LEVELS, NEED_CRITERIA, NEED_KINDS } from './types.ts'
 import type { Answered, HostedChecks, ChangedFile, Claim, ClaimStatus, Level, FileDiff, ModelCheck, NeedCriterion, NeedKind, NeedScore, NodeTest, Question, ReviewNode, RiskEvent, RunsFrom, Signal, StoryWords, TestRun, Triage, Unit, Watch, Zone } from './types.ts'
 
@@ -43,6 +44,10 @@ export interface ReviewInput {
   diffs?: readonly FileDiff[]
   /** Every changed file is documentation that nothing which runs, builds or generates names (see unread.ts). */
   onlyUnread?: boolean
+  /** The change is over 60 files or 4,000 changed lines: the Reviewer is told how to read a large one (prompts/review-large.md). */
+  large?: boolean
+  /** What the scouts found in each area of a large change, or why an area was not read (scouts.ts). */
+  scouts?: readonly ScoutReport[]
   /** Most characters the prompt may hold. */
   limit?: number
 }
@@ -183,6 +188,7 @@ interface RequestData {
   nodes: NodeData[]
   units: DraftUnit[]
   zones?: { id: string; label: string }[]
+  scouts?: ScoutSent[]
   context?: ContextEntry[]
   model_checks?: ModelCheck[]
   hosted_checks?: HostedChecks
@@ -357,6 +363,63 @@ function sourceExcerpts(node: ReviewNode, input: ReviewInput, cut: string[]) {
   }))
 }
 
+/** An area of a large change as the Reviewer reads it: what its scout found, with the code where it says it breaks, or why it was not read. */
+interface ScoutSent {
+  area: string
+  files: string[]
+  more_files?: number
+  parts: string[]
+  does?: string
+  breaks?: { at: string; what: string; evidence: string; code?: { line: number; text: string }[] }[]
+  safe?: { part: string; why: string }[]
+  unsettled?: string[]
+  not_read?: string
+}
+
+const SCOUT_FILES = 12
+/** The lines shown on each side of a place a scout says breaks. */
+const AROUND = 5
+
+/** The lines around one line of a file, numbered, each cut short. */
+function around(text: string, at: number): { line: number; text: string }[] {
+  const lines = text.split('\n')
+  const [from, to] = [Math.max(1, at - AROUND), Math.min(lines.length, at + AROUND)]
+  return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => ({ line: from + index, text: lines[from + index - 1]!.slice(0, CODE_LINE_CHARS) }))
+}
+
+/** What the scouts said of each area of a large change, with the code at head around each place they say breaks. */
+function scoutsSent(input: ReviewInput): ScoutSent[] {
+  return (input.scouts ?? []).map((report) => {
+    const { area } = report
+    const unnamed = area.paths.length - SCOUT_FILES
+    const head = { area: area.label, files: area.paths.slice(0, SCOUT_FILES), ...(unnamed > 0 ? { more_files: unnamed } : {}), parts: area.nodes }
+    if (!report.read) return { ...head, not_read: report.why }
+
+    const breaks = report.breaks.map(({ path, line, what, evidence }) => {
+      const text = input.source?.(path, 'head')
+      const code = text == null ? [] : around(text, line)
+      return { at: `${path}:${line}`, what, evidence, ...(code.length ? { code } : {}) }
+    })
+    return { ...head, does: report.does, breaks, safe: report.safe, unsettled: report.unsettled }
+  })
+}
+
+/** The parts the scouts read and found no break in, a scout's break in another area counting too: what the scouts said stands for their code (spec 086). */
+function quietParts({ scouts = [], nodes }: ReviewInput): Set<string> {
+  const breaks = scouts.flatMap((report) => (report.read ? report.breaks : []))
+  const flagged = (node: ReviewNode) => breaks.some(({ path, line }) => node.path === path && node.lines[0] <= line && line <= node.lines[1])
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const quiet = new Set<string>()
+  for (const report of scouts) {
+    if (!report.read) continue
+    for (const id of report.area.nodes) {
+      const node = byId.get(id)
+      if (node && !flagged(node)) quiet.add(id)
+    }
+  }
+  return quiet
+}
+
 function nodeData(node: ReviewNode, code: string | undefined, cut: string[], input: ReviewInput): NodeData {
   const level = levelOf(node)
   return {
@@ -398,11 +461,12 @@ const worstFirst = (a: NodeData, b: NodeData) => Number(a.task === 'words') - Nu
 const promptOf = (data: RequestData) => `${DATA_LINE}\n${JSON.stringify(data)}`
 
 /**
- * Shrinks the data until its prompt fits: first the unchanged context, then where the least severe nodes run from and
- * their tests, then their code, then the nodes that need only words. Nodes to assess are never dropped; when they alone
- * are too long, the prompt stays long and says so.
+ * Shrinks the data until its prompt fits: first the unchanged context, then the code, tests and ways in of the parts
+ * the scouts read and found no break in, then where the least severe nodes run from and their tests, then their code,
+ * then the nodes that need only words, and last the code around the places the scouts flagged. Nodes to assess are
+ * never dropped; when they alone are too long, the prompt stays long and says so.
  */
-function fit(data: RequestData, limit: number) {
+function fit(data: RequestData, limit: number, quiet: ReadonlySet<string>) {
   const fits = () => promptOf(data).length <= limit
   if (data.context && !fits()) {
     delete data.context
@@ -415,6 +479,22 @@ function fit(data: RequestData, limit: number) {
   if (data.skipped_diffs && !fits()) {
     delete data.skipped_diffs
     data.cut.push('the diffs of skipped files left out to fit the size limit')
+  }
+  // One line says how many, counted as they go, so the line itself is measured with the rest.
+  let quietCut = -1
+  let dropped = 0
+  for (const node of data.nodes.toReversed()) {
+    if (fits()) return
+    const shown = node.runs_from !== undefined || node.tests !== undefined || node.code !== undefined || node.source_excerpts !== undefined
+    if (!quiet.has(node.id) || !shown) continue
+    delete node.runs_from
+    delete node.tests
+    delete node.code
+    delete node.source_excerpts
+    dropped += 1
+    const said = `the code, tests and ways in of ${dropped} ${dropped === 1 ? 'part' : 'parts'} the scouts read and found nothing in left out to fit the size limit: their answers stand for them`
+    if (quietCut < 0) quietCut = data.cut.push(said) - 1
+    else data.cut[quietCut] = said
   }
   for (const node of data.nodes.toReversed()) {
     if (fits()) return
@@ -434,6 +514,12 @@ function fit(data: RequestData, limit: number) {
     if (fits()) return
     data.nodes.splice(data.nodes.indexOf(node), 1)
     data.cut.push(`node ${node.id} (safe, words only) left out to fit the size limit`)
+  }
+  for (const scout of (data.scouts ?? []).toReversed()) {
+    if (fits()) return
+    if (!scout.breaks?.some((entry) => entry.code)) continue
+    for (const entry of scout.breaks) delete entry.code
+    data.cut.push(`the code around the places the scout of ${scout.area} flagged left out to fit the size limit`)
   }
   if (!fits()) data.cut.push(`the data is still longer than the limit of ${limit} characters: every node to assess is kept`)
 }
@@ -459,6 +545,7 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
     nodes: input.nodes.map((node) => nodeData(node, excerpt(node.id, input.code[node.id], cut), cut, input)).sort(worstFirst),
     units: input.units.map(({ id, nodes, grouping, level, title, where, what }) => ({ id, nodes, grouping, level, title, where, what })),
     ...(input.zones?.length ? { zones: input.zones.map(({ id, label }) => ({ id, label })) } : {}),
+    ...(input.scouts?.length ? { scouts: scoutsSent(input) } : {}),
     ...(context.length ? { context: context.slice(0, MAX_CONTEXT).map((entry) => contextSent(entry, input, cut)) } : {}),
     ...(input.modelChecks?.length
       ? { model_checks: input.modelChecks.map(({ spec, run, result, states, rules, unfired, models, broken, steps, message }) => ({ spec, run, result, states, rules, unfired, models, broken, steps, message })) }
@@ -470,8 +557,10 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
     ...filesSent(input, cut),
     cut,
   }
-  fit(data, input.limit ?? PROMPT_LIMIT)
-  return { system: readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8'), prompt: promptOf(data), cut }
+  fit(data, input.limit ?? PROMPT_LIMIT, quietParts(input))
+  const system = readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')
+  // A large change is read differently, and only a large change is told so: prompts/review-large.md.
+  return { system: input.large ? `${system}\n${readFileSync(new URL('../prompts/review-large.md', import.meta.url), 'utf8')}` : system, prompt: promptOf(data), cut }
 }
 
 // ───────────────────────── Reading the answer ─────────────────────────
