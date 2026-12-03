@@ -2,7 +2,7 @@ import type { Unit } from '#shared/review/assessment.ts'
 import type { ReviewNode, StoryStep } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { unseenNeeds } from '../panel/evidence.ts'
-import { useSession } from '../state/context.tsx'
+import { useSession, useSessionStore } from '../state/context.tsx'
 import { closingBrief, openingBrief } from './brief.ts'
 import { Catch, Eyebrow, Sure } from './StepBody.tsx'
 
@@ -36,6 +36,22 @@ export function CardBody({ content, units }: { content: StepContent; units?: rea
   const review = useSession((session) => session.review)
   const notes = useSession((session) => session.notes)
   const unseen = useSession((session) => unseenNeeds(session.review.nodes, session.seen))
+  const store = useSessionStore()
+  /**
+   * What is left is pressed as its key is (spec 086): Submit opens Submit, ⌘D the review's agent with the questions that
+   * wait, and U the next part that needs the reader. They ask the review's own listeners, so each does what its key does.
+   */
+  const pressFor = (keys: string | undefined): ((from: HTMLElement) => void) | null => {
+    if (keys === 'S') {
+      return (from) => {
+        const submit = from.closest('[data-rv-root]')?.querySelector('[data-rv-submit]')
+        submit?.dispatchEvent(new CustomEvent('rv-submit'))
+      }
+    }
+    if (keys === '⌘D') return (from) => from.closest('[data-rv-root]')?.dispatchEvent(new CustomEvent('rv-discuss'))
+    if (keys === 'U') return () => store.getState().nextUnseen(1)
+    return null
+  }
   const parts =
     step.kind === 'closing'
       ? closingBrief({ index, total, notes, unseen })
@@ -66,12 +82,26 @@ export function CardBody({ content, units }: { content: StepContent; units?: rea
           case 'todo':
             return (
               <ul key="todo" className="rv-step-left" aria-label="What is left">
-                {part.items.map((item) => (
-                  <li key={item.text}>
-                    <span>{item.text}</span>
-                    {item.keys ? <Kbd>{item.keys}</Kbd> : null}
-                  </li>
-                ))}
+                {part.items.map((item) => {
+                  const press = pressFor(item.keys)
+                  const words = (
+                    <>
+                      <span>{item.text}</span>
+                      {item.keys ? <Kbd>{item.keys}</Kbd> : null}
+                    </>
+                  )
+                  return (
+                    <li key={item.text}>
+                      {press ? (
+                        <button type="button" className="rv-step-left-press pressable" onClick={(event) => press(event.currentTarget)}>
+                          {words}
+                        </button>
+                      ) : (
+                        words
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             )
           default:

@@ -5,11 +5,9 @@
  * (spec 055), and says plainly when none does. Code and files then list the tests that reach them through the code
  * that calls them, each with that caller. Pure.
  */
-import type { Unit } from '#shared/review/assessment.ts'
 import type { ReviewEdge, ReviewNode, ReviewPath } from '#shared/review/types.ts'
 import type { TestGroup } from '../graph/arrange.ts'
 import { callOf } from '../graph/trail.ts'
-import { proofWords } from './words.ts'
 
 /**
  * What the rule reads of the graph: the review's own wires as the reviewer left them, the cards of tests, every node,
@@ -195,16 +193,5 @@ export function testCardOf(graph: DrawnTests, id: string): string | null {
   return null
 }
 
-/**
- * Proof that comes from tests: a unit proven so by tests the review has no node for still names them, as one whose
- * tests passed in CI at this commit does.
- */
-const BY_TESTS: ReadonlySet<Unit['facts']['proof']['value']> = new Set(['lifecycle-observed', 'lifecycle', 'isolated', 'mocked', 'ci-passed'])
-
 /** What a card says when no test covers what it is about. */
 export const NO_TEST = 'No test covers this.'
-
-/** What a card says when no test of the review covers what it is about: that plainly, or what its unit says proves it. */
-export function noTestWords(unit: Pick<Unit, 'facts'> | undefined): string {
-  return unit && BY_TESTS.has(unit.facts.proof.value) ? proofWords(unit.facts) : NO_TEST
-}

@@ -73,10 +73,14 @@ export async function askHobkin(
   if (!words) return false
   const state = session.getState()
   const on = node ?? state.pointed ?? state.focus[0]
-  const place: AskedAbout = about ?? { step: state.view.story[state.story.step]?.id ?? '', target: on ? { kind: 'node', node: on } : { kind: 'step' } }
+  const place: AskedAbout = about ?? {
+    step: state.view.story[state.story.step]?.id ?? '',
+    target: on ? { kind: 'node', node: on } : { kind: 'step' },
+  }
+  const message = `${whereInWords(state.review, place)}\n${words}`
+
   const key = state.startAsk(words)
-  const agent = useReviewAgent.getState()
-  const done = await agent.discuss(state.review.id, command, `${whereInWords(state.review, place)}\n${words}`)
+  const done = await useReviewAgent.getState().discuss(state.review.id, command, message)
   if (done?.sent) {
     session.getState().settleAsk(key, 'taken')
     return true

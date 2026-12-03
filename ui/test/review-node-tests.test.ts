@@ -3,18 +3,16 @@ import { test } from 'node:test'
 import { testPaths } from '#shared/review/flow.ts'
 import type { ReviewEdge, ReviewNode } from '#shared/review/types.ts'
 import { arrange } from '../src/features/review/graph/arrange.ts'
-import { pullAssessment, pullReview } from '../src/features/review/sample/pull.ts'
+import { pullReview } from '../src/features/review/sample/pull.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession } from '../src/features/review/state/session.ts'
-import { firstTests, noTestWords, splitCounts, splitTests, testCardOf, testsFor } from '../src/features/review/story/node-tests.ts'
-import { proofWords } from '../src/features/review/story/words.ts'
+import { firstTests, splitCounts, splitTests, testCardOf, testsFor } from '../src/features/review/story/node-tests.ts'
 
 const pull = pullReview('pr:hobkin-sample/storefront/482')
 const shape = arrange(pull)
 const graph = { edges: pull.edges, groups: shape.groups, nodeOf: new Map([...shape.hidden, ...shape.nodes].map((node) => [node.id, node])) }
 const idOf = (title: string) => pull.nodes.find((node) => node.title === title)!.id
 const ids = (tests: readonly ReviewNode[]) => tests.map((node) => node.id)
-const units = pullAssessment().units!.units
 
 const before = idOf('links a tag at the start of a paragraph')
 const removed = idOf('looks each tag up by its handle')
@@ -128,20 +126,6 @@ test('an acceptance line lists the tests that prove it, and a wire the reviewer 
   assert.deepEqual(ids(testsFor(['A1'], small)), ['t1'])
   assert.deepEqual(ids(testsFor(['code'], small)), ['t1', 't2'])
   assert.deepEqual(ids(testsFor(['code'], { ...small, edges: edges.filter((edge) => edge.id !== 'e2') })), ['t1'])
-})
-
-test('a node no test covers says so plainly, unless its unit names what proves it', () => {
-  assert.equal(noTestWords(undefined), 'No test covers this.')
-  const readme = units.find((unit) => unit.facts.proof.value === 'not-applicable')!
-  assert.equal(noTestWords(readme), 'No test covers this.')
-  const none = { facts: { ...readme.facts, proof: { value: 'none' as const, evidence: 'no test reaches these lines' } } }
-  assert.equal(noTestWords(none), 'No test covers this.')
-  // Tests the review shows no node for still prove it: the unit says which.
-  const proven = units.find((unit) => unit.facts.proof.value === 'isolated')!
-  assert.equal(noTestWords(proven), proofWords(proven.facts))
-  // So do tests that passed in CI at this commit, which hobkin did not run.
-  const ci = { facts: { ...readme.facts, proof: { value: 'ci-passed' as const, evidence: 'the checks passed at this commit' } } }
-  assert.equal(noTestWords(ci), proofWords(ci.facts))
 })
 
 test('a test opened from the card shows its code where the reviewer is, and the code follows the next move', () => {

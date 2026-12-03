@@ -792,42 +792,15 @@
   text-wrap: balance;
 }
 /*
- * Where changed code is run from (spec 055), two lines tall under the title on every card of changed code, so nothing
- * under it moves from step to step: the origin and the count of other ways in, then the calls on the way. A long way
- * gives up the end of its names, each kept whole in its tooltip. A reason for no way in may take both lines.
+ * Where changed code is run from (spec 055): its label, each call on the way and why there is none. The card puts them
+ * on one line under the title (spec 086, `.rv-step-way` in review.css). A long way gives up the end of its names, each
+ * kept whole in its tooltip.
  */
-.rv-step-from {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: 26px 26px;
-  column-gap: 8px;
-  row-gap: 2px;
-  margin-top: -4px;
-  font-size: 14px;
-}
 .rv-step-from-label {
   font-family: var(--font-heading);
   font-weight: 650;
   line-height: 26px;
   color: var(--hb-muted);
-}
-.rv-step-from-line {
-  display: flex;
-  grid-column: 2;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.rv-step-from > .rv-step-from-why {
-  display: -webkit-box;
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-height: 26px;
 }
 .rv-step-hop {
   flex: 0 1 auto;
@@ -886,8 +859,7 @@
   flex-direction: column;
   gap: 6px;
 }
-.rv-step-section h4,
-.rv-step-section-title {
+.rv-step-section h4 {
   font-family: var(--font-heading);
   font-size: 14px;
   font-weight: 650;

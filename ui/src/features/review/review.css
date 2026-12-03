@@ -1303,11 +1303,20 @@ button.rv-step-sure > svg:last-child {
   flex-direction: column;
   gap: 6px;
 }
-.rv-step-left li {
+.rv-step-left li,
+.rv-step-left-press {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   font-size: 14.5px;
   line-height: 1.45;
+}
+/* A line of what is left that its key does: pressed, it does the same. */
+.rv-step-left-press {
+  width: calc(100% + 12px);
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  text-align: left;
 }
