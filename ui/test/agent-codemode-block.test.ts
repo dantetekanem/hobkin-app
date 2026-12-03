@@ -70,7 +70,7 @@ test("a script's twenty tool calls are its block's, in order, each the step it m
 test("the block counts its script's tool calls and the ones that failed", () => {
   const model = codemodeOf(script(), false, twenty)
 
-  assert.equal(said(script(), twenty), '20 tool calls, 1 failed: bash · 4 read, 4 bash, 4 grep, 4 edit, 4 lint · f1.ts, f6.ts +2 more')
+  assert.equal(said(script(), twenty), '20 tool calls, 1 failed: bash · 4 read, 4 bash, 4 grep, 4 edit, 4 lint · f1.ts, f6.ts, f11.ts, f16.ts')
   assert.equal(codemodeWarning(model), 'The script finished. Of its 20 tool calls, 1 failed.')
 })
 

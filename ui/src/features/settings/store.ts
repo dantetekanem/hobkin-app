@@ -10,6 +10,7 @@ import { DEFAULT_PET, petOr, type PetChoice } from '../../avatar/pets.ts'
 import { clampAgents } from '../work/agents-at-once.ts'
 import { AGENTS, BUDGET, OPACITY, OPEN_BY_DEFAULT, adjustedPalette, migrateSettings, receiveAppearance, stepBudget, stepOpacity, themeRequestText, type BlockKind, type Palette } from './rules.ts'
 import { readLook, type ReviewLook } from '../review/state/look.ts'
+import { isToolColor, readToolColors, toolColorKey, validToolName, type ToolColors } from './tool-colors.ts'
 
 /** Lively keeps faces moving all the time, even when the Mac asks for less. System moves a face when its mood changes. Still never moves. */
 export type Movement = 'lively' | 'system' | 'still'
@@ -68,6 +69,11 @@ interface SettingsState extends BorderColors {
   reviewGraphFlow: GraphFlow
   /** The custom theme's colors. Kept while a built-in theme is chosen, so choosing Custom again brings them back. */
   palette: Palette | null
+  /** Name colors the user explicitly picked, independent of the active theme. */
+  toolColors: ToolColors
+  setToolColor: (name: string, color: string) => void
+  resetToolColor: (name: string) => void
+  resetToolColors: () => void
   /** The custom theme's backdrop behind the window, or null for the flat palette background (app/theme.ts). */
   background: Background | null
   /** What the active custom theme is called (e.g. "Grand Line Sunshine"), or null for an unnamed one. */
@@ -184,6 +190,13 @@ export const useSettings = create<SettingsState>()(
       reviewView: 'graph',
       reviewGraphFlow: 'left-to-right',
       palette: null,
+      toolColors: {},
+      setToolColor: (name, color) => {
+        const key = toolColorKey(name)
+        if (validToolName(key) && isToolColor(color)) set(state => ({ toolColors: { ...state.toolColors, [key]: color.toLowerCase() } }))
+      },
+      resetToolColor: (name) => set(state => ({ toolColors: Object.fromEntries(Object.entries(state.toolColors).filter(([key]) => key !== toolColorKey(name))) })),
+      resetToolColors: () => set({ toolColors: {} }),
       background: null,
       themeName: null,
       themeStyle: null,
@@ -251,9 +264,9 @@ export const useSettings = create<SettingsState>()(
         const customPets = petLibrary(kept.customPets)
         const soundStyle = kept.soundStyle === 'lively' ? 'lively' : 'basic'
         const messageReveal = kept.messageReveal === 'blocks' ? 'blocks' : 'natural'
-        return { ...current, ...kept, soundStyle, messageReveal, customPets, pet: petOr(kept.pet, customPets), fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
+        return { ...current, ...kept, toolColors: readToolColors(kept.toolColors), soundStyle, messageReveal, customPets, pet: petOr(kept.pet, customPets), fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
       },
-      partialize: ({ movement, sound, soundStyle, messageReveal, typeFace, fontSize, pet, customPets, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
+      partialize: ({ movement, sound, soundStyle, messageReveal, typeFace, fontSize, pet, customPets, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, toolColors, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
         movement,
         sound,
         soundStyle,
@@ -272,6 +285,7 @@ export const useSettings = create<SettingsState>()(
         reviewView,
         reviewGraphFlow,
         palette,
+        toolColors,
         background,
         themeName,
         themeStyle,

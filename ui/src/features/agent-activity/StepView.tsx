@@ -1,9 +1,10 @@
 import { Braces, Check, ChevronRight, FilePenLine, FileText, FolderOpen, Globe, MessageSquareText, Search, SquareTerminal, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
-import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { FilePath } from '@/components/FilePath.tsx'
 import { BufferedMarkdown, GrowingMarkdown } from '@/features/chat/markdown.ts'
 import { useSettings } from '@/features/settings/store.ts'
+import { ToolName } from '@/features/settings/ToolName.tsx'
 import { useNow } from '@/features/chat/use-now.ts'
 import { nextReveal } from '@/features/chat/stream-buffer.ts'
 import { usePaced } from '@/features/chat/use-paced.ts'
@@ -19,7 +20,7 @@ import { BOX } from './boxes.ts'
 import { CacheMissRow } from './CacheMissRow.tsx'
 import { CodemodeCall } from './CodemodeCall.tsx'
 import { useKeptReport, type KeptReport } from './kept-report.ts'
-import { codemodeOf, codemodeText, codemodeWarning, codemodeWords, type CodemodeWords } from './codemode.ts'
+import { codemodeOf, codemodeText, codemodeWarning, codemodeWords, fileLabels, fittingFileLabel, type CodemodeWords } from './codemode.ts'
 import { cutOf, cutWords, type CutState } from './cut-output.ts'
 import { liveIf } from './glow.ts'
 import { earlierWords, type EarlierRow } from './newest.ts'
@@ -507,7 +508,7 @@ function ChangeBlock({ id, change }: { id: string; change: Change }) {
   return (
     <div ref={unfold.box} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col gap-1.5')}>
       <FoldRow inFrame icon={FilePenLine} open={shown} onToggle={hasDetails ? block.toggle : undefined} failed={change.state === 'failed'}>
-        <span className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : change.state === 'stopped' ? 'Stopped editing' : verb}</span>
+        <ToolName name={change.whole !== null ? 'write' : 'edit'} className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : change.state === 'stopped' ? 'Stopped editing' : verb}</ToolName>
         <FilePath path={change.path} className="font-mono text-[12px]" />
         {additions || deletions ? <LineCounts added={additions} removed={deletions} /> : null}
         {change.calls > 1 ? <span className="shrink-0 text-[11px] text-muted-foreground">{change.calls} edits</span> : null}
@@ -579,12 +580,14 @@ const aboutPath = (kind: LookKind) => kind === 'read' || kind === 'list'
 
 /** One read or search, named by what it was about. */
 function LookLine({ look }: { look: Look }) {
+  const name = useContext(StepEntries).find(entry => entry.id === look.id)?.name ?? look.kind
   const [running, done, failed] = LOOK_WORDS[look.kind]
   const words = look.state === 'running' ? running : look.state === 'failed' ? failed : done
   return (
     <span className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className={cn('shrink-0', look.state === 'failed' && 'text-bad-fg')}>{words}</span>
+        {/* A read is colored only where reads are counted (`Looks`, a script's tally), not on each file's own row. */}
+        {look.state === 'failed' ? <span className="shrink-0 text-bad-fg">{words}</span> : look.kind === 'read' ? <span className="shrink-0">{words}</span> : <ToolName name={name} className="shrink-0">{words}</ToolName>}
         {aboutPath(look.kind) ? <FilePath path={look.what} className="font-mono text-[12px]" /> : <code className="truncate font-mono text-[12px]">{look.what}</code>}
         {look.where ? <span className="shrink-0 text-[12px] text-muted-foreground">{look.where}</span> : null}
         {look.state === 'running' ? <span className="aa-running size-1.5 shrink-0 self-center rounded-full bg-current opacity-70" aria-hidden="true" /> : null}
@@ -646,6 +649,9 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   const { open, toggle } = useBlock('looks', id)
   const failed = looks.filter((look) => look.state === 'failed').length
   const latest = looks.at(-1)!
+  const entries = useContext(StepEntries)
+  const names = new Set(looks.map(look => entries.find(entry => entry.id === look.id)?.name ?? look.kind))
+  const groupName = names.size === 1 ? names.values().next().value : undefined
   if (looks.length === 1) {
     return (
       <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
@@ -659,7 +665,7 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   return (
     <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
       <FoldRow inFrame icon={LOOK_ICON[latest.kind]} open={open} onToggle={toggle}>
-        <span className="shrink-0 font-medium">{looksSummary(looks)}</span>
+        {groupName ? <ToolName name={groupName} className="shrink-0 font-medium">{looksSummary(looks)}</ToolName> : <span className="shrink-0 font-medium">{looksSummary(looks)}</span>}
         {failed ? <span className="shrink-0 text-[12px] text-bad-fg">{failed === 1 ? '1 failed' : `${failed} failed`}</span> : null}
         {latest.state === 'running' ? <RunningLook look={latest} /> : null}
       </FoldRow>
@@ -702,7 +708,7 @@ function OtherTool({ id, name, summary, state, output, failure }: { id: string; 
   return (
     <div {...liveIf(running)} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col')}>
       <FoldRow inFrame icon={Wrench} open={open} onToggle={opens ? block.toggle : undefined} failed={state === 'failed'}>
-        <code className="shrink-0 font-mono text-[13px] font-semibold text-[var(--hb-code)]">{name}</code>
+        <ToolName name={name} className="shrink-0 font-mono text-[13px] font-semibold" />
         {summary ? <code className="truncate text-[12px]" title={summary}>{summary}</code> : null}
         <span className="ml-auto">
           <StateMark state={state} />
@@ -735,7 +741,7 @@ function CodemodeStep({ step, timeOf }: { step: Extract<Step, { kind: 'codemode'
     <div {...liveIf(state === 'running')} className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1.5')}>
       <FoldRow inFrame icon={Braces} open={open} onToggle={toggle} failed={state === 'failed'}>
         <span className="shrink-0 font-medium">{state === 'running' ? 'Running' : 'Ran'}</span>
-        <code className="shrink-0 font-mono text-[12px]">codemode</code>
+        <ToolName name="codemode" className="shrink-0 font-mono text-[12px]" />
         <CodemodeLine words={words} />
         <span className="ml-auto">
           <StateMark state={state} time={timeOf(entry.id)} warning={warning ?? undefined} />
@@ -783,6 +789,31 @@ const ScriptCall = memo(
  * What a codemode row says after its name, in one line: the script's own end, how many tool calls it made and how
  * they ended, then the tool tally and files read. The detail truncates rather than wrapping the card.
  */
+function FittingFiles({ files }: { files: readonly string[] }) {
+  const labels = useMemo(() => fileLabels(files).map(label => ` · ${label}`), [files])
+  const box = useRef<HTMLSpanElement>(null)
+  const probe = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(0)
+  useLayoutEffect(() => {
+    const target = box.current
+    const measure = probe.current
+    if (!target || !measure) return
+    const fit = () => setVisible(fittingFileLabel(Array.from(measure.children, child => child.getBoundingClientRect().width), target.getBoundingClientRect().width))
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(target)
+    observer.observe(measure)
+    return () => observer.disconnect()
+  }, [labels])
+  return <span ref={box} className="relative min-w-max flex-1 overflow-hidden whitespace-pre">
+    <span aria-hidden="true" className="invisible">{labels[0]}</span>
+    <span className="absolute inset-0 truncate">{labels[Math.min(visible, labels.length - 1)]}</span>
+    <span ref={probe} aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0 flex w-max flex-col items-start">
+      {labels.map((label, index) => <span key={index}>{label}</span>)}
+    </span>
+  </span>
+}
+
 function CodemodeLine({ words }: { words: CodemodeWords }) {
   const { script, calls } = words
   if (!script && !calls) return null
@@ -811,7 +842,8 @@ function CodemodeLine({ words }: { words: CodemodeWords }) {
         ) : null}
       </span>
       {calls?.names ? <span className="shrink-0 text-bad-fg">: {calls.names}</span> : null}
-      {calls?.tally ? <span className="min-w-0 truncate whitespace-pre">{` · ${calls.tally}${calls.files ? ` · ${calls.files}` : ''}`}</span> : null}
+      {calls?.tally ? <span className="min-w-0 truncate whitespace-pre">{' · '}{calls.tally.split(', ').map((label, index) => <Fragment key={label}>{index > 0 ? ', ' : ''}<ToolName name={label.replace(/^\d+ /, '')}>{label}</ToolName></Fragment>)}</span> : null}
+      {calls?.files?.length ? <FittingFiles files={calls.files} /> : null}
     </span>
   )
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import { callTime, codemodeOf, codemodeText, codemodeWarning, codemodeWords } from '../src/features/agent-activity/codemode.ts'
+import { callTime, codemodeOf, codemodeText, codemodeWarning, codemodeWords, fittingFileLabel, fileLabels } from '../src/features/agent-activity/codemode.ts'
 
 const call = (name: string, status: string) => ({ id: `${name}-call`, name, args: 'preview', status })
 
@@ -30,7 +30,16 @@ test('a script whose tool calls all passed says how many, that they passed, and 
 test('a closed row names the files actually read without exposing directories or shell arguments', () => {
   const calls = ['alpha.ts', 'beta.ts', 'gamma.ts', 'alpha.ts'].map((file, i) => ({ ...call('read', 'ok'), id: String(i), args: JSON.stringify({path: `/private/src/${file}`}) }))
   const row = wordsOf(script([{ ...call('bash', 'ok'), args: '{"command":"secret"}' }, ...calls]))
-  assert.equal(codemodeText(row), '5 tool calls, all passed · bash, 4 read · alpha.ts, beta.ts +1 more')
+  assert.equal(codemodeText(row), '5 tool calls, all passed · bash, 4 read · alpha.ts, beta.ts, gamma.ts')
+})
+
+test('file labels show the largest fitting prefix and count every hidden name', () => {
+  const labels = fileLabels(['taste.md', 'baseline.md', 'notes.md'])
+  assert.deepEqual(labels, ['+3 more', 'taste.md +2 more', 'taste.md, baseline.md +1 more', 'taste.md, baseline.md, notes.md'])
+  assert.equal(fittingFileLabel([40, 85, 150, 165], 200), 3)
+  assert.equal(fittingFileLabel([40, 85, 150, 165], 100), 1)
+  assert.equal(fittingFileLabel([40, 85, 150, 165], 45), 0)
+  assert.equal(fittingFileLabel([40, 85, 150, 145], 145), 3)
 })
 
 test('one tool call is one, and it passed', () => {

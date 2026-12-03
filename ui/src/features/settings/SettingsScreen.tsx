@@ -43,6 +43,8 @@ import { clampAgents, hoodRow } from '@/features/work/agents-at-once.ts'
 import { AgentsStepper } from '@/features/work/AgentsStepper.tsx'
 import { AGENTS, BUDGET, OPACITY, OPEN_BY_DEFAULT, activeThemeLabel, budgetUse, formatTokens, stepBudget, type ActiveTheme, type BlockKind } from './rules.ts'
 import { useSettings, type FontSize, type MessageReveal, type Movement, type SoundStyle, type TypeFace } from './store.ts'
+import { ToolName } from './ToolName.tsx'
+import { defaultToolColor, TOOL_COLORS, toolColorKey, validToolName } from './tool-colors.ts'
 import { usageSwitch, useUsageUpload } from './usage-upload.ts'
 
 /**
@@ -216,7 +218,45 @@ function DayAndNight() {
       </div>
       <Choice label="Theme" value={choice} options={THEMES} onChoose={(value, element) => setThemeChoice(value, originOf(element))} />
       {choice === 'custom' ? <CustomColors /> : null}
+      <ToolColorSettings />
     </Tile>
+  )
+}
+
+function ToolColorSettings() {
+  const theme = useTheme()
+  const colors = useSettings(state => state.toolColors)
+  const setColor = useSettings(state => state.setToolColor)
+  const resetColor = useSettings(state => state.resetToolColor)
+  const resetAll = useSettings(state => state.resetToolColors)
+  const [name, setName] = useState('')
+  const key = toolColorKey(name)
+  const names = Array.from(new Set([...Object.keys(TOOL_COLORS), ...Object.keys(colors)]))
+
+  return (
+    <details className="rounded-2xl bg-tone-1 px-3 py-2">
+      <summary data-stop="" className="cursor-pointer text-[13px] font-medium">Tool name colors</summary>
+      <p className="mt-2 text-[12px] text-muted-foreground">Choose how tool names appear in activity. Defaults follow the light or dark theme; your overrides stay across themes.</p>
+      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 @max-[520px]:grid-cols-1">
+        {names.map(tool => {
+          const custom = Object.hasOwn(colors, tool)
+          return (
+            <div key={tool} className="flex min-w-0 items-center gap-2 text-[12px]">
+              <label className="flex min-w-0 flex-1 items-center gap-2">
+                <input type="color" data-stop="" aria-label={`Color for ${tool}`} value={custom ? colors[tool] : defaultToolColor(tool, theme)} onChange={event => setColor(tool, event.target.value)} className="h-7 w-9 shrink-0 cursor-pointer rounded-md" />
+                <ToolName name={tool} className="truncate font-medium" />
+              </label>
+              {custom && <Button type="button" variant="ghost" size="sm" data-stop="" aria-label={`Reset color for ${tool}`} onClick={() => resetColor(tool)}>Reset</Button>}
+            </div>
+          )
+        })}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input data-stop="" aria-label="Other tool name" placeholder="Other tool name" value={name} onChange={event => setName(event.target.value)} className="min-w-0 flex-1 rounded-lg bg-background px-2 py-1.5 text-[13px]" />
+        <Button type="button" size="sm" variant="outline" data-stop="" disabled={!validToolName(key) || names.includes(key)} onClick={() => { setColor(key, defaultToolColor(key, theme)); setName('') }}>Add tool</Button>
+        <Button type="button" size="sm" variant="ghost" data-stop="" disabled={!Object.keys(colors).length} onClick={resetAll}>Reset all colors</Button>
+      </div>
+    </details>
   )
 }
 
