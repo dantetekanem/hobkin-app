@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PACKET, TEST_CHAT, isChatKind, validProfile, pairingGeneration } from './profile-wire.mjs';
 import { MOST_RESULT_CHARS, sha256 } from './protocol.mjs';
 import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
+import { advanceLine } from './worker-ops.mjs';
 
 /**
  * A job's runner (085-compute-pool): `hobkin worker run <job>`, started detached by the accept that took the job, so it
@@ -329,8 +330,8 @@ function finish(job, end, now) {
   }
 }
 
-/** `hobkin worker run <job>`: runs one accepted job to its end, once. */
-export async function runJob(home, jobId, { env = process.env, now = Date.now, graceMs = STOP_GRACE_MS, modelRuntime } = {}) {
+/** Runs one accepted job to its end, once. */
+async function runOnce(home, jobId, { env, now, graceMs, modelRuntime }) {
   const stop = listenForStop(graceMs);
   try {
     const job = await withJobStore(home, store => store.change(doc => begin(doc.jobs[jobId], now)));
@@ -345,5 +346,18 @@ export async function runJob(home, jobId, { env = process.env, now = Date.now, g
     await withJobStore(home, store => store.change(doc => finish(doc.jobs[jobId], end, now)));
   } finally {
     stop.close();
+  }
+}
+
+/**
+ * `hobkin worker run <job>`: runs one accepted job to its end, once. Its slot is free then, so before it exits it starts
+ * the next job waiting in the worker's line (086-work-while-asleep), which is how the line moves with no word from the
+ * Mac. A line it could not move stays as it is, and the next request moves it.
+ */
+export async function runJob(home, jobId, { env = process.env, now = Date.now, graceMs = STOP_GRACE_MS, modelRuntime } = {}) {
+  try {
+    await runOnce(home, jobId, { env, now, graceMs, modelRuntime });
+  } finally {
+    await advanceLine(home, { env, now }).catch(() => {});
   }
 }

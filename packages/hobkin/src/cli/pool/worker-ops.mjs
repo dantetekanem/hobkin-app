@@ -17,16 +17,21 @@ import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFol
 const WORKER_MAIN = fileURLToPath(new URL('./worker-main.mjs', import.meta.url));
 // A job in one of these holds one of the worker's slots.
 const HOLDING = ['accepted', 'running'];
+// A job in the worker's line (086-work-while-asleep): accepted beyond the slots, with no runner until a slot frees.
+const WAITING = 'waiting';
+const NEVER_RAN = 'This worker was reset or paired again before the job started. It never ran.';
 // A cancel waits this long for the runner to record the stop, then answers with whatever the record says.
 const CANCEL_WAIT_MS = 3000;
 const CANCEL_POLL_MS = 50;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** What a coordinator reads of a job: never its brief, report or patch. */
-export const publicJob = ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, fingerprint, sessionId }) =>
-  ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, ...(fingerprint ? { fingerprint, sessionId: sessionId ?? null } : {}) });
+/** What a coordinator reads of a job: never its brief, report or patch. A job in the line says how many wait ahead of it. */
+export const publicJob = ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, fingerprint, sessionId, ahead }) =>
+  ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, ...(fingerprint ? { fingerprint, sessionId: sessionId ?? null } : {}),
+    ...(state === WAITING ? { ahead: ahead ?? 0 } : {}) });
 
-const receiptOf = job => ({ jobId: job.id, state: job.state, acceptedAt: job.acceptedAt, ...(job.fingerprint ? { fingerprint: job.fingerprint } : {}) });
+const receiptOf = job => ({ jobId: job.id, state: job.state, acceptedAt: job.acceptedAt, ...(job.fingerprint ? { fingerprint: job.fingerprint } : {}),
+  ...(job.state === WAITING ? { ahead: job.ahead ?? 0 } : {}) });
 const byAcceptance = (a, b) => a.acceptedAt.localeCompare(b.acceptedAt) || a.id.localeCompare(b.id);
 
 /** Whether anything is left of a runner's process group: the runner, its agent or what the agent started. */
@@ -58,22 +63,66 @@ function settle(job, now) {
   } else Object.assign(job, { state: 'interrupted', error: INTERRUPTED });
 }
 
-/** Every job's record, after settling the ones whose runner died. */
-async function settledJobs(store, now) {
-  const jobs = await store.jobs();
-  const orphans = Object.values(jobs).filter(orphaned).map(job => job.id);
-  if (!orphans.length) return jobs;
-  await store.change(doc => {
-    for (const id of orphans) if (orphaned(doc.jobs[id])) settle(doc.jobs[id], now);
-  });
+/** The jobs in the line, in the order they were accepted. */
+const lineOf = jobs => Object.values(jobs).filter(job => job.state === WAITING).sort((a, b) => a.line.order - b.line.order);
+
+/**
+ * Moves the line along (086-work-while-asleep): while fewer jobs hold a slot than the first waiting job may share, by
+ * this worker's slots and by the slots its coordinator named, that job gets its runner and becomes `accepted`, once. A
+ * job behind it never starts first. A job whose coordinator no longer holds the worker under the pairing that sent it
+ * ends without running. Nothing happens on a worker with no line.
+ */
+async function advance(store, jobs, { home, env, now, launchRunner = startRunner }) {
+  const line = lineOf(jobs);
+  if (!line.length) return jobs;
+  const { slots } = readConfig(home);
+  const pairing = readPairing(home).coordinator;
+  let busy = Object.values(jobs).filter(job => HOLDING.includes(job.state)).length;
+  for (const { id, coordinator, line: place } of line) {
+    if (pairing?.id !== coordinator || pairingGeneration(pairing.tokenHash) !== place.pairing) {
+      await store.change(doc => { Object.assign(doc.jobs[id], { state: 'interrupted', endedAt: stamp(now), error: NEVER_RAN }); });
+      continue;
+    }
+    if (busy >= Math.min(slots, place.slots)) break;
+    // The runner waits for this lock, so it reads the record with its pid in it.
+    const pid = launchRunner(home, id, env);
+    try {
+      await store.change(doc => { Object.assign(doc.jobs[id], { state: 'accepted', runner: { pid } }); });
+    } catch (error) {
+      stopGroup(pid);
+      throw error;
+    }
+    busy += 1;
+  }
   return store.jobs();
 }
+
+/** Every job's record, after settling the ones whose runner died and starting the waiting ones a free slot can take. */
+async function settledJobs(store, context) {
+  let jobs = await store.jobs();
+  const orphans = Object.values(jobs).filter(orphaned).map(job => job.id);
+  if (orphans.length) {
+    await store.change(doc => {
+      for (const id of orphans) if (orphaned(doc.jobs[id])) settle(doc.jobs[id], context.now);
+    });
+    jobs = await store.jobs();
+  }
+  return advance(store, jobs, context);
+}
+
+/** The line's next move with no request behind it, as a runner makes it once its own job is over. */
+export const advanceLine = (home, { env = process.env, now = Date.now } = {}) => withJobStore(home, store => settledJobs(store, { home, env, now }));
 
 const mine = (jobs, coordinator, jobId) => {
   const job = jobs[jobId];
   return job?.coordinator === coordinator.id && (job.pairingId ?? null) === (coordinator.pairingId ?? null) ? job : null;
 };
-const readJob = (home, coordinator, jobId, now) => withJobStore(home, async store => mine(await settledJobs(store, now), coordinator, jobId));
+/** A coordinator's job as its record stands, with its place when it waits in the line. */
+function placed(jobs, coordinator, jobId) {
+  const job = mine(jobs, coordinator, jobId);
+  return job?.state === WAITING ? { ...job, ahead: lineOf(jobs).findIndex(other => other.id === job.id) } : job;
+}
+const readJob = (context, coordinator, jobId) => withJobStore(context.home, async store => placed(await settledJobs(store, context), coordinator, jobId));
 
 const holds = (pairing, coordinator) => Boolean(pairing.coordinator) && pairing.coordinator.id === coordinator?.id
   && sameDigest(tokenHash(coordinator.token), pairing.coordinator.tokenHash);
@@ -102,6 +151,8 @@ async function hello({ config, env, uid, checkImage }, pairing, coordinatorId) {
     tools: toolsOf(config, env),
     slots: config.slots,
     capabilities: capabilitiesOf(config, await readyTestImage(config, checkImage)),
+    // It holds a line of accepted jobs beyond its slots (086-work-while-asleep). A worker from before says nothing here.
+    line: true,
   };
 }
 
@@ -147,12 +198,22 @@ function startRunner(home, jobId, env) {
   return runner.pid;
 }
 
+function stopGroup(pid) {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // It is gone already.
+  }
+}
+
 /**
  * Takes a job by its id. The same id again, as a coordinator sends it when an answer was lost, gets its receipt and
  * nothing new is kept or run. A new job is refused when it lacks its source, needs a tool this worker lacks, or finds
  * every slot busy; otherwise its folder is made, its runner started and its record kept, all under the home's lock.
  */
-async function accept({ home, config, env, now, launchRunner = startRunner }, { coordinator, job, fingerprint: hash, workerId, source: bundle }, source, readyImage = null) {
+async function accept(context, { coordinator, job, fingerprint: hash, workerId, source: bundle, line }, source, readyImage = null) {
+  let { config } = context;
+  const { home, env, now, launchRunner = startRunner } = context;
   return withJobStore(home, async store => {
     if (job.profile) {
       config = readConfig(home);
@@ -162,13 +223,13 @@ async function accept({ home, config, env, now, launchRunner = startRunner }, { 
       if (!modelAllowed(config, job.model)) return refusal('unsupported-model', 'This model does not match the model configured on this worker.');
       if (!validProfile(job.profile, job.id) || fingerprint(job) !== hash) return refusal('bad-request', 'The execution profile or immutable payload did not match.');
     }
-    const jobs = await settledJobs(store, now);
+    const jobs = await settledJobs(store, context);
     const known = jobs[job.id];
     if (known) {
       return mine(jobs, coordinator, job.id) && (hash ?? null) === (known.fingerprint ?? null)
         && (job.profile?.kind !== TEST_CHAT || known.testImage === readyImage)
         && (![WORKSPACE_CHAT, TEST_CHAT].includes(job.profile?.kind) || known.sourceDigest === (bundle?.sha256 ?? null))
-        ? { ok: true, duplicate: true, receipt: receiptOf(known) }
+        ? { ok: true, duplicate: true, receipt: receiptOf(placed(jobs, coordinator, job.id)) }
         : refusal('bad-request', 'This job id already belongs to another coordinator, pairing or input.');
     }
     if (job.profile && existsSync(jobFolder(home, job.id))) return refusal('lost-receipt', 'An earlier attempt left a workspace without a receipt. Its outcome is unknown; it was not repeated.');
@@ -189,44 +250,49 @@ async function accept({ home, config, env, now, launchRunner = startRunner }, { 
     const missing = [...new Set(job.tools ?? [])].filter(tool => !have.includes(tool));
     if (missing.length) return { ...refusal('missing-tools', `This worker lacks ${missing.join(', ')}.`), missing };
     const busy = Object.values(jobs).filter(other => HOLDING.includes(other.state)).length;
-    if (busy >= config.slots) return refusal('no-slot', `Every slot on this worker is busy: ${busy} of ${config.slots}.`);
+    // Only an ordinary job that asks for a place waits in the line; anything else needs a free slot, as before the line.
+    const place = job.profile ? null : line;
+    const waiting = lineOf(jobs);
+    const room = place ? Math.min(config.slots, place.slots) : config.slots;
+    const hold = Boolean(place) && (busy >= room || waiting.length > 0);
+    if (!place && busy >= config.slots) return refusal('no-slot', `Every slot on this worker is busy: ${busy} of ${config.slots}.`);
+    if (hold && waiting.length >= place.limit) {
+      return refusal('no-slot', `Every slot on this worker is busy (${busy} of ${room}) and its line is full (${waiting.length} of ${place.limit}).`);
+    }
     makeFolder(home, job, source);
     const record = {
-      id: job.id, title: job.title, coordinator: coordinator.id, state: 'accepted', acceptedAt: stamp(now), startedAt: null, endedAt: null,
+      id: job.id, title: job.title, coordinator: coordinator.id, state: hold ? WAITING : 'accepted', acceptedAt: stamp(now), startedAt: null, endedAt: null,
       executions: 0, revision: job.revision ?? null, tools: [...(job.tools ?? [])], model: job.model ?? null, effort: job.effort ?? null,
       error: null, cancel: null, runner: null, result: null,
       ...(job.profile ? { profile: job.profile, projectId: job.projectId, pairingId: coordinator.pairingId, expectedWorkerId: workerId, fingerprint: hash,
         ...(job.profile.kind === TEST_CHAT ? { testImage: readyImage } : {}),
         ...([WORKSPACE_CHAT, TEST_CHAT].includes(job.profile.kind) ? { sourceDigest: bundle?.sha256 ?? null } : {}),
         ...(prior ? { previousSessionId: prior.sessionId, previousSessionDigest: prior.sessionDigest, previousWorkspace: prior.workspaceIdentity } : {}) } : {}),
+      // A waiting job keeps what it may start under: the slots its coordinator named, its turn, and the pairing that sent it.
+      ...(hold ? { line: { slots: place.slots, order: 1 + Math.max(0, ...Object.values(jobs).map(other => other.line?.order ?? 0)),
+        pairing: pairingGeneration(tokenHash(coordinator.token)) } } : {}),
     };
     try {
-      // The runner waits for this lock, so it reads the record with its pid in it.
-      record.runner = { pid: launchRunner(home, job.id, env) };
+      // The runner waits for this lock, so it reads the record with its pid in it. A waiting job gets its runner later.
+      if (!hold) record.runner = { pid: launchRunner(home, job.id, env) };
       await store.change(doc => { doc.jobs[job.id] = record; });
     } catch (error) {
-      if (record.runner) {
-        try {
-          process.kill(-record.runner.pid, 'SIGKILL');
-        } catch {
-          // It is gone already.
-        }
-      }
+      if (record.runner) stopGroup(record.runner.pid);
       rmSync(jobFolder(home, job.id), { recursive: true, force: true });
       throw error;
     }
-    return { ok: true, duplicate: false, receipt: receiptOf(record) };
+    return { ok: true, duplicate: false, receipt: receiptOf({ ...record, ahead: waiting.length }) };
   });
 }
 
-async function status({ home, now }, { coordinator, jobId }) {
-  const job = await readJob(home, coordinator, jobId, now);
+async function status(context, { coordinator, jobId }) {
+  const job = await readJob(context, coordinator, jobId);
   return job ? { ok: true, job: publicJob(job) } : refusal('unknown-job');
 }
 
-async function list({ home, now }, { coordinator }) {
-  const jobs = await withJobStore(home, store => settledJobs(store, now));
-  return { ok: true, jobs: Object.values(jobs).filter(job => mine(jobs, coordinator, job.id)).sort(byAcceptance).map(publicJob) };
+async function list(context, { coordinator }) {
+  const jobs = await withJobStore(context.home, store => settledJobs(store, context));
+  return { ok: true, jobs: Object.values(jobs).filter(job => mine(jobs, coordinator, job.id)).sort(byAcceptance).map(job => publicJob(placed(jobs, coordinator, job.id))) };
 }
 
 /** The patch its runner saved, at most `MOST_PATCH_BYTES` of it. */
@@ -247,22 +313,47 @@ function resultOf(home, job) {
   };
 }
 
-async function result({ home, now }, { coordinator, jobId }) {
-  const job = await readJob(home, coordinator, jobId, now);
+async function result(context, { coordinator, jobId }) {
+  const { home } = context;
+  const job = await readJob(context, coordinator, jobId);
   if (!job) return refusal('unknown-job');
   if (!isEnded(job)) return refusal('not-ended');
   return { ok: true, job: publicJob(job), result: resultOf(home, job) };
 }
 
+/** Ends a job still in the line, which has no runner to tell: the stop is in its record at once, and it never starts. */
+async function stopWaiting(store, job, now) {
+  const at = stamp(now);
+  Object.assign(job, { state: 'cancelled', endedAt: at, cancel: { requestedAt: job.cancel?.requestedAt ?? at, stoppedAt: at, outcome: 'stopped' } });
+  await store.change(doc => { Object.assign(doc.jobs[job.id], { state: job.state, endedAt: at, cancel: job.cancel }); });
+  return job;
+}
+
+/**
+ * Takes back a job that has not started (086-work-while-asleep), as its coordinator asks once the machine was revoked or
+ * its project taken back: one still in the line ends there and never starts. A job that started, or ended, is left as it
+ * is and only reported, so a withdraw never stops work under way.
+ */
+async function withdraw(context, { coordinator, jobId }) {
+  const job = await withJobStore(context.home, async store => {
+    const waiting = mine(await settledJobs(store, context), coordinator, jobId);
+    return waiting?.state === WAITING ? stopWaiting(store, waiting, context.now) : waiting;
+  });
+  return job ? { ok: true, job: publicJob(job) } : refusal('unknown-job');
+}
+
 /**
  * Asks for a job's stop. An ended job keeps its end, and the cancel says it came too late, once. A running job's runner
  * is told to stop and records the stop once its agent has exited; one still starting reads the cancel in its record and
- * never starts the agent. The answer waits a little for that record, then says whatever the record says.
+ * never starts the agent; one waiting in the line ends at once. The answer waits a little for that record, then says
+ * whatever the record says.
  */
-async function cancel({ home, now }, { coordinator, jobId, stillPaired }) {
+async function cancel(context, { coordinator, jobId, stillPaired }) {
+  const { home, now } = context;
   let job = await withJobStore(home, async store => {
-    const found = mine(await settledJobs(store, now), coordinator, jobId);
+    const found = mine(await settledJobs(store, context), coordinator, jobId);
     if (!found || (stillPaired && !stillPaired())) return null;
+    if (found.state === WAITING) return stopWaiting(store, found, now);
     if (!found.cancel) {
       found.cancel = { requestedAt: stamp(now), stoppedAt: null, outcome: isEnded(found) ? 'already-ended' : null };
       await store.change(doc => { doc.jobs[jobId].cancel = found.cancel; });
@@ -279,12 +370,12 @@ async function cancel({ home, now }, { coordinator, jobId, stillPaired }) {
   if (!job) return refusal('unknown-job');
   for (const deadline = Date.now() + CANCEL_WAIT_MS; !isEnded(job) && Date.now() < deadline;) {
     await sleep(CANCEL_POLL_MS);
-    job = (await readJob(home, coordinator, jobId, now)) ?? job;
+    job = (await readJob(context, coordinator, jobId)) ?? job;
   }
   return { ok: true, job: publicJob(job) };
 }
 
-const BY_TOKEN = { unpair, accept, status, result, cancel, list };
+const BY_TOKEN = { unpair, accept, status, result, cancel, list, withdraw };
 
 async function answerProfile(context, header, source) {
   const { home, config } = context;
@@ -306,7 +397,7 @@ async function answerProfile(context, header, source) {
       if (!modelAllowed(latest, model) || !capabilitiesOf(latest, readyImage).includes(kind)) return refusal('unsupported-profile', 'The worker profile changed during negotiation.');
       return header.op === 'profile-probe' ? { ok: true } : accept(context, { ...header, coordinator }, source, readyImage);
     }
-    const job = await readJob(home, coordinator, header.jobId, context.now);
+    const job = await readJob(context, coordinator, header.jobId);
     if (!job) return existsSync(jobFolder(home, header.jobId))
       ? refusal('lost-receipt', 'There is a workspace but no matching job receipt; it will not run again.') : refusal('unknown-job');
     if (header.fingerprint !== job.fingerprint) return refusal('id-conflict', 'The job id belongs to a different input.');
