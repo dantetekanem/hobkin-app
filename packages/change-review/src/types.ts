@@ -10,6 +10,7 @@
  * This package stands alone: it imports nothing from the app that hosts it, only Node's own modules.
  * The host hands it a checkout, a range and, when it has one, a model to ask.
  */
+import type { CiJob } from './ci-receipts.ts'
 
 // ───────────────────────── Levels ─────────────────────────
 
@@ -607,6 +608,8 @@ export interface NodeTest {
   why?: string
   /** An edited test that lost assertions: how many, and their lines at base. */
   weakened?: { assertions_removed: number; lines: number[] }
+  /** It did not run here but ran in CI at the change's commit, with the job that ran it (spec 087). */
+  ci?: { outcome: 'passed' | 'failed'; job: string; url: string }
 }
 
 /** A test the change removes, from the diff's test hunks. */
@@ -799,6 +802,8 @@ export interface HostedChecks {
   checks: { name: string; status: string; conclusion: string | null; headSha: string }[]
   truncated: boolean
   reason?: string
+  /** GitHub Actions jobs done at the commit, each as its log says which test files it ran and how (spec 087, `ci-receipts.ts`). */
+  ci?: CiJob[]
 }
 
 /** One line of risk-events.jsonl (schemas/risk-event.schema.json). Events are the whole history: replaying them from the floors gives the graph. */

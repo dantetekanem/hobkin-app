@@ -4,6 +4,7 @@
  * ran, not what they reach. So a changed definition no local test could answer for, whose proof is `unknown`, becomes
  * `ci-passed`: still worth a look, never safe, and with no missing test said of it.
  */
+import { receiptsOf } from './ci-receipts.ts'
 import { floor } from './floor.ts'
 import { isTestPath } from './triage.ts'
 import type { Fact, Finding, Floor, HostedChecks, Level, Proof, ReviewNode, Unit } from './types.ts'
@@ -45,6 +46,10 @@ export function checksPending(checks: HostedChecks): boolean {
 
 /** A test file the change keeps: CI's pass speaks for a change only when one comes with it. */
 const keptTest = (file: { path: string; status: string }) => isTestPath(file.path) && !['deleted', 'removed', 'unchanged'].includes(file.status)
+
+/** A test of a part that did not run here: CI's result for it is the one there is. */
+const notRunHere = (test: { at_head?: string }) => test.at_head === undefined || test.at_head === 'not-run' || test.at_head === 'skipped'
+const ciOf = ({ outcome, job, url }: { outcome: 'passed' | 'failed'; job: string; url: string }) => ({ outcome, job, url })
 
 /** A changed definition the proof step runs tests for: what CI's pass stands in for when no test could answer here. */
 const provable = (node: ReviewNode) => node.kind === 'function' && node.change !== 'removed' && node.facts.effect.value !== 'text'
@@ -97,16 +102,31 @@ export function applyCiPassed({ nodes, units, checks, head, files }: CiPassedInp
   const tests = files.filter(keptTest).map((file) => file.path)
   const passed = tests.length > 0 && ciPassedAtHead(checks, head)
   const ci = ciChecks(checks).filter(succeeded).sort((a, b) => Number(isRequired(b)) - Number(isRequired(a)))
+  // Which test files the jobs at this commit ran, and how each went, read from their logs (spec 087).
+  const jobs = checks.headSha === head ? (checks.ci ?? []) : []
   const upgraded: string[] = []
   const lines: Record<string, CiPassedLine[]> = {}
   /** Each upgraded part's proof, before and after. */
   const proofs = new Map<string, { before: Fact<Proof>; after: Fact<Proof> }>()
   const next = nodes.map((node) => {
-    if (!passed || !provable(node) || node.facts.proof.value !== 'unknown') return node
+    // Each of its tests that did not run here, but ran in CI: marked with how it went and the job.
+    const receipts = jobs.length && node.tests?.length ? receiptsOf(jobs, node.tests.filter(notRunHere).map((test) => test.path)) : []
+    const byFile = new Map(receipts.map((receipt) => [receipt.path, receipt]))
+    const marked = byFile.size ? node.tests!.map((test) => (notRunHere(test) && byFile.has(test.path) ? { ...test, ci: ciOf(byFile.get(test.path)!) } : test)) : node.tests
+    const passedHere = receipts.filter((receipt) => receipt.outcome === 'passed')
+    const failedHere = receipts.some((receipt) => receipt.outcome === 'failed')
+    const byFiles = passedHere.length > 0 && !failedHere
+    if (!provable(node) || node.facts.proof.value !== 'unknown' || !(byFiles || passed)) {
+      if (marked === node.tests) return node
+      return { ...node, tests: marked }
+    }
     const copy = structuredClone(node)
+    if (marked) copy.tests = structuredClone(marked)
     copy.facts.proof = {
       value: 'ci-passed',
-      evidence: `Tests passed in CI at this commit (${named([...new Set(ci.map((check) => check.name))])}), with ${named(tests)} in the change; hobkin did not run them. Here: ${node.facts.proof.evidence}`,
+      evidence: byFiles
+        ? `Its tests passed in CI at this commit: ${named(passedHere.map((receipt) => `${receipt.path} (${receipt.job})`))}; hobkin did not run them. Here: ${node.facts.proof.evidence}`
+        : `Tests passed in CI at this commit (${named([...new Set(ci.map((check) => check.name))])}), with ${named(tests)} in the change; hobkin did not run them. Here: ${node.facts.proof.evidence}`,
     }
     upgraded.push(node.id)
     proofs.set(node.id, { before: node.facts.proof, after: copy.facts.proof })

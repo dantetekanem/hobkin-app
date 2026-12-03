@@ -25,7 +25,23 @@ export interface CiReceipt {
   url: string
 }
 
-type Runner = 'script' | 'minitest' | 'rspec'
+export type CiRunner = 'script' | 'minitest' | 'rspec'
+type Runner = CiRunner
+
+/**
+ * What one job's log says, kept small enough to keep beside the review: the test files it names with how each went,
+ * as the log writes their paths, and the runners it ran as a whole suite. Read once, when the job is done.
+ */
+export interface CiJob {
+  name: string
+  url: string
+  conclusion: string | null
+  files: { path: string; outcome: 'passed' | 'failed' }[]
+  wholeSuites: CiRunner[]
+}
+
+/** The most file paths kept from one job's log. */
+const MOST_FILES = 2_000
 
 const SCRIPT_TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$|[_-]test\.[cm]?[jt]sx?$/
 /** The test files each runner runs, by their names. */
@@ -69,14 +85,18 @@ function wholeSuites(commands: readonly string[]): Set<Runner> {
   return whole
 }
 
-/** The review's test file a path in a log names: the same path, or one that ends with it, as a runner's own folder makes it. */
-function fileNamed(written: string, files: readonly string[]): string | undefined {
-  const path = written.replace(/^\.\//, '')
+/**
+ * The review's test file a path in a log names: the same path, or one that ends with it, as a runner's own folder makes
+ * it. With no files given, the path as the log writes it.
+ */
+function fileNamed(written: string, files: readonly string[] | null): string | undefined {
+  const path = written.replace(/^\.\//, '').replace(/[:,]$/, '')
+  if (files === null) return path
   return files.find((file) => path === file || path.endsWith(`/${file}`))
 }
 
 /** What a log says of each file it names: failed wins over passed. */
-function namedOutcomes(lines: readonly string[], files: readonly string[]): Map<string, 'passed' | 'failed'> {
+function namedOutcomes(lines: readonly string[], files: readonly string[] | null): Map<string, 'passed' | 'failed'> {
   const outcomes = new Map<string, 'passed' | 'failed'>()
   const say = (file: string | undefined, outcome: 'passed' | 'failed') => {
     if (!file || outcomes.get(file) === 'failed') return
@@ -110,15 +130,25 @@ function namedOutcomes(lines: readonly string[], files: readonly string[]): Map<
   return outcomes
 }
 
-/** Each test file of the review CI ran at the commit, in the order the review lists them, with the job that ran it. */
-export function ciReceipts(jobs: readonly CiJobLog[], files: readonly string[]): CiReceipt[] {
+/** A job's log read once: the test files it names with how each went, and the runners it ran whole. */
+export function readCiJob(job: CiJobLog): CiJob {
+  const lines = linesOf(job.log)
+  const files = [...namedOutcomes(lines, null)].slice(0, MOST_FILES).map(([path, outcome]) => ({ path, outcome }))
+  return { name: job.name, url: job.url, conclusion: job.conclusion, files, wholeSuites: [...wholeSuites(commandsOf(lines))] }
+}
+
+/** Each test file of the review the read jobs ran, in the order the review lists them, with the job that ran it. */
+export function receiptsOf(jobs: readonly CiJob[], files: readonly string[]): CiReceipt[] {
   const receipts = new Map<string, CiReceipt>()
   for (const job of jobs) {
     if (job.conclusion == null) continue
-    const lines = linesOf(job.log)
-    const outcomes = namedOutcomes(lines, files)
+    const outcomes = new Map<string, 'passed' | 'failed'>()
+    for (const named of job.files) {
+      const file = fileNamed(named.path, files)
+      if (file && outcomes.get(file) !== 'failed') outcomes.set(file, named.outcome)
+    }
     if (job.conclusion === 'success') {
-      for (const runner of wholeSuites(commandsOf(lines))) {
+      for (const runner of job.wholeSuites) {
         for (const file of files) if (RUNS[runner](file) && !outcomes.has(file)) outcomes.set(file, 'passed')
       }
     }
@@ -130,3 +160,6 @@ export function ciReceipts(jobs: readonly CiJobLog[], files: readonly string[]):
   }
   return files.flatMap((file) => receipts.get(file) ?? [])
 }
+
+/** Each test file of the review CI ran at the commit, read from the jobs' logs. */
+export const ciReceipts = (jobs: readonly CiJobLog[], files: readonly string[]): CiReceipt[] => receiptsOf(jobs.map(readCiJob), files)

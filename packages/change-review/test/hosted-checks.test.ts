@@ -87,6 +87,29 @@ const PASSED = hosted([check('Required CI'), check('lint')])
 const FILES = [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'added' }]
 
 describe('applyCiPassed', () => {
+  it("marks each of a part's tests that ran only in CI with its job, and proves the part by CI when its own tests passed there, whatever else CI did", () => {
+    const tested = (id: string, tests: ReviewNode['tests']) => part(id, { tests })
+    const nodes = [
+      tested('total', [{ path: 'test/total.test.js', relation: 'edited', found: 'diff', lifecycle: false, at_head: 'not-run' }]),
+      tested('tax', [{ path: 'test/tax.test.js', relation: 'before', found: 'import', lifecycle: false, at_head: 'not-run' }]),
+      tested('round', [{ path: 'test/round.test.js', relation: 'before', found: 'scan', lifecycle: false, at_head: 'passed' }]),
+    ]
+    // CI as a whole failed: the per-file results still say which tests ran and how.
+    const checks = hosted([check('javascript-tests', 'failure')], {
+      ci: [{ name: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7', conclusion: 'failure', files: [{ path: 'test/total.test.js', outcome: 'passed' }, { path: '/home/runner/work/r/r/test/tax.test.js', outcome: 'failed' }, { path: 'test/round.test.js', outcome: 'failed' }], wholeSuites: [] }],
+    })
+    const result = applyCiPassed({ nodes, checks, head: HEAD, files: [] })
+    assert.deepEqual(result.upgraded, ['total'])
+    const [total, tax, round] = result.nodes
+    assert.equal(total!.facts.proof.value, 'ci-passed')
+    assert.equal(total!.facts.proof.evidence, 'Its tests passed in CI at this commit: test/total.test.js (javascript-tests); hobkin did not run them. Here: the test command could not start: bundler is missing')
+    assert.deepEqual(total!.tests![0]!.ci, { outcome: 'passed', job: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7' })
+    assert.equal(tax!.facts.proof.value, 'unknown', 'a test that failed in CI proves nothing')
+    assert.equal(tax!.tests![0]!.ci?.outcome, 'failed')
+    // A test that ran here keeps its own result.
+    assert.equal(round!.tests![0]!.ci, undefined)
+  })
+
   it('turns the unknown proof of each changed function into ci-passed once CI passed at the commit and the change has a test file, and nothing else', () => {
     const facts = (proof: ReviewNode['facts']['proof']['value'], effect: ReviewNode['facts']['effect']['value'] = 'behaviour') => ({ ...part('x').facts, proof: { value: proof, evidence: 'from the proof step' }, effect: { value: effect, evidence: '' } })
     const nodes = [
