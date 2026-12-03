@@ -111,6 +111,7 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
         end={agent && !finished ? { ready: canEnd, why: RUN_END } : null}
         status={status}
         context={context}
+        usageRunId={agentId}
       />
       {agent ? <AgentLines agentId={agentId} hue={hue} className="mx-[var(--page-gutter,10%)]" /> : null}
       <Exchange agentId={agentId} hue={hue} question={question} waiting={waiting} idle={idle} />

@@ -36,6 +36,7 @@ import { StoredImages } from '@/features/chat/StoredImages.tsx'
 import type { Attachment } from '@/features/chat/draft.ts'
 import { MessageText } from '@/features/chat/markdown.ts'
 import { WorkingPulse } from '@/features/pulse/Pulse.tsx'
+import { hobkinUsageRun } from '@/features/settings/nerd-stats-data.ts'
 import { useAgent } from '@/app/running-agents.ts'
 import { focusNewestStep, upToAgents, walkSteps } from '@/features/work/agent-keys.ts'
 import { RunPart, RunTalk } from '@/features/work/RunPage.tsx'
@@ -327,10 +328,11 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
   // The face reads only the mood the live turn's steps give it. The tasks line and the conversation read the steps themselves.
   const stepsMood = useStepsMood(liveRun)
   const mood = hobkin?.state === 'working' ? stepsMood : 'idle'
+  const usageRunId = hobkinUsageRun(hobkin, conversation?.turns.at(-1))
 
   return (
     <PartFrame>
-      <Header id={id} hobkin={hobkin} state={state} mood={mood} split={split} />
+      <Header id={id} hobkin={hobkin} state={state} mood={mood} split={split} usageRunId={usageRunId} />
       {/* Its tasks, schedules and loaded skills from all the turns hobkin holds, in sight above the conversation, each
           opening over it: every agent's page has the same lines. Its agents are under its input (SubagentActivity). */}
       <AgentLines agentId={hobkinAgentId(id)} hue={hueOf(id)} className="mx-[var(--page-gutter,10%)]" />
@@ -435,7 +437,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const HOBKIN_END = 'Its turn stops and it leaves the list. Its conversation stays on disk.'
 
 /** The hobkin's header: its face, its name, renamed in place, and what it runs on. */
-function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean }) {
+function Header({ id, hobkin, state, mood, split, usageRunId }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean; usageRunId: string | null }) {
   const agent = useAgent(hobkinAgentId(id))
   const onClaudeCode = useOnClaudeCode(id, hobkin)
   const warning = useNewHobkin((store) => store.started?.id === id ? store.started.warning : null)
@@ -469,6 +471,7 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       end={hobkin ? { ready: true, why: hobkin.machine && hobkin.run ? `Hobkin requests a stop on ${hobkin.machine.name}. The conversation stays open until the worker answers.` : HOBKIN_END } : null}
       status={status}
       context={context}
+      usageRunId={usageRunId}
     />
   )
 }

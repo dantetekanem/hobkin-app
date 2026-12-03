@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  backupSummary, countOf, daysSince, routineCount, engineOf, formatCount, formatDate, formatDuration, formatPercent, formatUsd, refreshRate, tokenTotals, tokenTotalsByModel,
+  backupSummary, countOf, daysSince, routineCount, engineOf, formatCount, formatDate, formatDuration, formatPercent, formatUsd, refreshRate, tokenTotals, tokenTotalsByModel, hobkinUsageRun, usageForRun, usageStale,
 } from '../src/features/settings/nerd-stats-data.ts'
 
 const scalar = (value: number | null) => (value === null ? { value, state: 'unavailable' as const } : { value, state: 'complete' as const })
@@ -41,6 +41,34 @@ test('recent run usage groups by recorded model and harness, including unknown m
   assert.equal(groups.reduce((sum, group) => sum + group.totals.total, 0), tokenTotals({ runs })?.total)
   assert.deepEqual(tokenTotalsByModel(null, metadata), [])
   assert.deepEqual(tokenTotalsByModel({ runs: [] }, metadata), [])
+})
+
+test('agent usage reads only its exact run, never another turn or a guess', () => {
+  const a = run(100, 10, 5, null, 1, 0.5).performance
+  const b = run(20, 5, null, 0, 1, null).performance
+  const runs = [{ runId: 'a', performance: a }, { runId: 'b', performance: b }, { runId: 'c', performance: null }] as never
+  assert.equal(usageForRun({ runs }, 'a'), a)
+  assert.equal(usageForRun({ runs }, 'b'), b)
+  assert.equal(usageForRun({ runs }, 'c'), null, 'a run with no measured performance')
+  assert.equal(usageForRun({ runs }, 'missing'), null)
+  assert.equal(usageForRun(null, 'a'), null)
+  assert.equal(usageForRun({ runs }, null), null)
+})
+
+test("a durable hobkin's usage is its turn in flight, else its last turn once the conversation has it", () => {
+  assert.equal(hobkinUsageRun({ run: 'r3', turns: 3 }, { n: 2, run: 'r2' }), 'r3', 'the turn in flight')
+  assert.equal(hobkinUsageRun({ run: null, turns: 2 }, { n: 2, run: 'r2' }), 'r2', 'between turns, the last one')
+  assert.equal(hobkinUsageRun({ run: null, turns: 3 }, { n: 2, run: 'r2' }), null, 'never an older turn while the read lags')
+  assert.equal(hobkinUsageRun({ run: null, turns: 0 }, undefined), null)
+  assert.equal(hobkinUsageRun(undefined, { n: 1, run: 'r1' }), null)
+})
+
+test('agent usage reads as last known while the host is away or its telemetry is stale', () => {
+  assert.equal(usageStale('open', { stale: false, connection: 'connected' }), false)
+  assert.equal(usageStale('open', null), false)
+  assert.equal(usageStale('connecting', { stale: false, connection: 'connected' }), true)
+  assert.equal(usageStale('open', { stale: true, connection: 'connected' }), true)
+  assert.equal(usageStale('open', { stale: false, connection: 'offline' }), true)
 })
 
 test('backups summarise to count, size, newest and oldest', () => {
