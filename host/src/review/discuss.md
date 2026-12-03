@@ -18,7 +18,7 @@ The head above is where hobkin saw the change when you started. Read the change 
 
 hobkin has reviewed this change already. Read and work in its review from your shell with `hobkin review`. It takes its arguments as one JSON object, always with this review's id, and answers in JSON:
 
-- `hobkin review map '{"id": "{{id}}"}'`, once and first: every node, wire, path and step of the review, and its notes.
+- `hobkin review map '{"id": "{{id}}"}'`, once and first: the pull request's description, and every node, wire, path and step of the review, and its notes. The description is the author's word about what the change does and why: check the code against it, both ways, for what it promises and the code does not do, and what the code does that it does not say.
 - `hobkin review code '{"id": "{{id}}", "node": "<a node's id from the map>"}'`: that node's lines.
 - `hobkin review show '{"id": "{{id}}", "step": 2}'`, or with a `node` in place of the `step`: moves the user's view there. Do it each time you point at code, so the user sees what you are talking about.
 - `hobkin review note -`: keeps a finding on the review as a comment on its node, signed as you, only for a finding the user agreed to keep. It reads the note from standard input, so quotes in its text are safe:

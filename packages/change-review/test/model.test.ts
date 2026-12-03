@@ -114,6 +114,22 @@ const raise: RiskEvent = {
 const answer = (body: object) => JSON.stringify(body)
 
 describe('reviewRequest', () => {
+  it("sends the author's own description as what they say the change does, cut to its limit, and says when it was cut", () => {
+    const description = 'Rounds money half to even.\n\n## How to test\n1. Run the suite.'
+    const told = sent(reviewRequest({ triage, nodes, units, code, description }).prompt).data
+    assert.equal((told.change as { description?: string }).description, description)
+    assert.deepEqual(told.cut, [])
+
+    // A change with no description sends none.
+    assert.equal((sent(reviewRequest({ triage, nodes, units, code, description: '  ' }).prompt).data.change as { description?: string }).description, undefined)
+
+    const long = `${'a'.repeat(3_990)} ${'b'.repeat(100)}`
+    const cut = sent(reviewRequest({ triage, nodes, units, code, description: long }).prompt).data
+    const sentWords = (cut.change as { description: string }).description
+    assert.ok(sentWords.length <= 4_001 && sentWords.endsWith('…'))
+    assert.ok(cut.cut.includes('the description cut to its first 4,000 characters'))
+  })
+
   it('sends the data after one line, marks the nodes to assess, and holds claims and directives as claims to check', () => {
     const request = reviewRequest({ triage, nodes, units, code })
     assert.equal(request.system, readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8'))

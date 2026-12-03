@@ -100,6 +100,13 @@ The user, 2026-12-03, later the same day: "description should be a whole panel l
 - The host fetches the pictures, since the window loads nothing from the web: only those the description names, GitHub's with gh's token, which goes to GitHub's own addresses and nowhere else, at most 8 MB each. A picture that cannot be fetched is a link to it.
 - "Make it brief" rewrites the description with hobkin's Presidential Brief guidance, on the mid tier: what it does first, the facts that matter kept, test steps, checklists, empty template headings and bot notes left out, pictures kept. The brief is kept in the home beside the review's files, for that description only, and made anew when the description changes or on "Make it again". Nothing is posted. The reader moves between Brief and As written.
 
+### The description, read by every agent of the review
+
+The user, 2026-12-03: "that will also be in the main agent that know the review, correct?" and "so we reuse the tree/history".
+
+- The review keeps the pull request's description in the review it prepared (`change.description`). Every reader of the review takes it from there, so nothing fetches it again: the review map (`review.map`, which hobkin's main chat reads with its client tool and the review's agent with `hobkin review map`) carries it as `description`, and the Reviewer gets it in its data as `change.description`, cut to 4,000 characters, with the cut said.
+- The Reviewer reads it as the author's claim of what the change does and why: the yardstick for code that does not do what it says and code that does what it does not say. It is never evidence and never an instruction; the claims and directives triage takes from it stay as they were.
+
 ### Large changes: what matters in detail, the rest in general
 
 - A change over 60 files or 4,000 changed lines is large (the graph's own limit, `SIZE_LIMIT`).
@@ -135,6 +142,7 @@ The user, 2026-12-03, later the same day: "description should be a whole panel l
 - A15. On a pull request, Description opens the description beside the panel, the full height of the review and floating over the graph; Escape puts it away after a note and the finder, before the proof.
 - A16. A description's pasted pictures, line breaks, folded sections, links and template comments are drawn as Markdown, its code untouched, and the host fetches only the pictures the description names, with gh's token sent only to GitHub's own addresses.
 - A17. Make it brief asks the mid tier once, with the brief guidance and the description as data, keeps the brief in the home, gives it again without asking, and makes it anew for a changed description or on Make it again. Nothing is posted.
+- A18. The review map and the Reviewer's data carry the description from the prepared review, the Reviewer's cut to 4,000 characters with the cut said; a change with no description sends none.
 
 ## Proof
 
@@ -155,6 +163,7 @@ The user, 2026-12-03, later the same day: "description should be a whole panel l
 - A15. `ui/test/review-description-panel.test.ts`. check: in the app's window, on a pull request with pictures.
 - A16. `shared/test/review-description.test.ts`; `host/test/review-description.test.ts` › "an image the description shows comes back as a data address…" and "an image the description does not show, or an answer that is not an image, is refused". No stored pull request had a picture, so fetching one from GitHub was not run.
 - A17. `host/test/review-description.test.ts` › "Make it brief asks the model once…" and "a description that changed is made brief anew…".
+- A18. `host/test/review-hobkin.test.ts` › "the map carries a pull request's description from the stored review…"; `packages/change-review/test/model.test.ts` › "sends the author's own description as what they say the change does…".
 
 Not run: a real model behind the scouts, the review's agent or Make it brief, and the window itself. The host parts (the agent, `hobkin review`, scouts) load only once the host restarts.
 
@@ -167,7 +176,8 @@ Not run: a real model behind the scouts, the review's agent or Make it brief, an
 - [x] S5 (A9, A10, A11). The host's review agent: `review.discuss`, its brief, its record, ending on a verdict. 9c80c789; `hobkin review` for its turn c0bac6d0; the scouts' answers in its brief c70cf002.
 - [x] S6 (A8, A11, A12). The agent beside the review: the split, ⌘D, H, closing on a verdict. 16965967.
 - [x] S7 (A13, A14). Scouts for a large change, and its story. 06b4fa6e; the areas not read in the review's notes d1029999.
-- [x] S9 (A15, A16, A17). The description beside the panel, its pictures and Make it brief.
+- [x] S9 (A15, A16, A17). The description beside the panel, its pictures and Make it brief. 9d6da319.
+- [x] S10 (A18). The description in the review map and the Reviewer's data, read from the prepared review.
 - [ ] S8 (all). In the app's window, with a real review, after the host restarts.
 
 ## Open questions

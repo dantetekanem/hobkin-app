@@ -46,6 +46,25 @@ test("hobkin reads a review as a map: every node with what goes in and out, ever
   assert.equal(JSON.stringify(map).includes('hash'), false, 'no hashes or positions, only what explains the change')
 })
 
+test("the map carries a pull request's description from the stored review, as its author wrote it, so every agent reads the same words", (t) => {
+  const store = reviewStore(temporaryDirectory(t))
+  const described = { ...sample, change: { ...sample.change, description: 'Rounds money half to even.\n\n## How to test\n1. Run it.' } }
+  store.write(targetOfReviewId(ID)!, described, files)
+  const reviews = new Reviews({
+    store,
+    sources: { change: { head: async () => null, read: async () => { throw new Error('unused') } }, pull: { head: async () => null, read: async () => { throw new Error('unused') } } },
+    work: () => ({ workAction: async () => null }),
+    card: () => null,
+    head: () => sample.change.head,
+    onChange: () => {},
+  })
+  assert.equal(reviewMap(reviews, ID).description, described.change.description)
+
+  // A finished change of hobkin's has no description, and its map says none.
+  const { reviews: plain } = seated(t)
+  assert.equal('description' in reviewMap(plain, ID), false)
+})
+
 test("hobkin reads a node's own lines, numbered, without asking for whole files", (t) => {
   const { reviews } = seated(t)
   const read = reviewCode(reviews, ID, code.id)

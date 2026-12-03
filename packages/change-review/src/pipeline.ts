@@ -970,7 +970,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
         }
       }
     }
-    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
+    // The author's own words go with it, from the description the review was read with (spec 086).
+    const described = meta.description.body ? { description: meta.description.body } : {}
+    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
     const asked = await attempt(() => model({ pass: 'review', system: request.system + kindAdvice, prompt: request.prompt, signal }))

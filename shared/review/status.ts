@@ -189,6 +189,11 @@ export interface ReviewMap {
   id: string
   title: string
   summary: string
+  /**
+   * A pull request's description as its author wrote it, from the review as it was prepared (spec 086): what they say
+   * the change does, to check against its code. Absent for a change with none, such as hobkin's own.
+   */
+  description?: string
   /** The commit the review was built for. */
   head: string
   /** The change has moved on since. The review still opens, and a rebuild brings it up to date. */

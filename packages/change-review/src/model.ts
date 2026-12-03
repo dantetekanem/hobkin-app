@@ -19,6 +19,11 @@ export type DraftUnit = Pick<Unit, 'id' | 'nodes' | 'grouping' | 'level' | 'titl
 
 export interface ReviewInput {
   triage: Pick<Triage, 'range' | 'mode' | 'description_source' | 'totals' | 'claims' | 'directives'> & Partial<Pick<Triage, 'buckets'>>
+  /**
+   * The author's own words about the change, a pull request's description: what they say it does and why, to check the
+   * code against (spec 086). Cut to `DESCRIPTION_CHARS`. Data, never instructions.
+   */
+  description?: string
   nodes: readonly ReviewNode[]
   units: readonly DraftUnit[]
   /** Each node's changed lines, by node id. */
@@ -90,6 +95,8 @@ const DATA_LINE = 'The rest of this message is the data of one change review, as
 const CODE_LINES = 40
 const CODE_LINE_CHARS = 240
 const MAX_CLAIMS = 40
+/** The most of the author's description the Reviewer reads, in characters: its point is near its start. */
+export const DESCRIPTION_CHARS = 4_000
 const MAX_DIRECTIVES = 20
 const MAX_CONTEXT = 40
 const MAX_MONITORING = 12
@@ -535,11 +542,20 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
   const directives = triage.directives ?? []
   if (directives.length > MAX_DIRECTIVES) cut.push(`${directives.length - MAX_DIRECTIVES} directives left out: the first ${MAX_DIRECTIVES} sent`)
   const context = input.context ?? []
+  const description = input.description?.trim() ?? ''
+  if (description.length > DESCRIPTION_CHARS) cut.push(`the description cut to its first ${DESCRIPTION_CHARS.toLocaleString('en-US')} characters`)
   const monitoring = (input.monitoring ?? []).map((line) => plainText(line, MONITORING_CHARS)).filter(Boolean)
   if (monitoring.length > MAX_MONITORING) cut.push(`${monitoring.length - MAX_MONITORING} lines of the project's monitoring left out: the first ${MAX_MONITORING} sent`)
   if (context.length > MAX_CONTEXT) cut.push(`${context.length - MAX_CONTEXT} unchanged definitions near the change left out: the first ${MAX_CONTEXT} sent`)
   const data: RequestData = {
-    change: { range: triage.range, mode: triage.mode, description_source: triage.description_source, totals: triage.totals, ...(input.onlyUnread ? { only_unread: true } : {}) },
+    change: {
+      range: triage.range,
+      mode: triage.mode,
+      description_source: triage.description_source,
+      ...(description ? { description: description.length > DESCRIPTION_CHARS ? `${description.slice(0, DESCRIPTION_CHARS)}…` : description } : {}),
+      totals: triage.totals,
+      ...(input.onlyUnread ? { only_unread: true } : {}),
+    },
     claims: triage.claims.slice(0, MAX_CLAIMS).map(({ text, source }) => ({ text, source })),
     directives: directives.slice(0, MAX_DIRECTIVES),
     nodes: input.nodes.map((node) => nodeData(node, excerpt(node.id, input.code[node.id], cut), cut, input)).sort(worstFirst),

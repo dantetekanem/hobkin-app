@@ -198,7 +198,7 @@ function steadyClock() {
 
 /** A careful pass that tries to make safe the node only direct tests prove, and a checker that would lower one unit and raise another. */
 function fakeModel() {
-  const calls = { review: 0, checker: 0, scout: 0 }
+  const calls = { review: 0, checker: 0, scout: 0, brief: 0 }
   const model: ModelRunner = async ({ pass }) => {
     calls[pass] += 1
     if (pass === 'review') {
@@ -265,7 +265,7 @@ test('the blind check runs once and changes no level', async (t) => {
   const { model, calls } = fakeModel()
   const result = await reviewChange({ cwd: repo, base, head, out, model, clock: steadyClock(), ratingTries: 0, scan: async (): Promise<ScanOutcome> => ({ ok: true, scan: scanOf() }) })
 
-  assert.deepEqual(calls, { review: 1, checker: 1, scout: 0 }, 'one careful pass and one blind check, and no scout for a small change')
+  assert.deepEqual(calls, { review: 1, checker: 1, scout: 0, brief: 0 }, 'one careful pass and one blind check, and no scout for a small change')
   // total's direct test fails without the rounding: mid by rule 6. No test goes through a request to it, so no
   // argument makes it safe.
   assert.ok(result.rejected.some((entry) => entry.event.node === 'n1' && /rule 6/.test(entry.reason)))
@@ -1023,7 +1023,7 @@ test('a scan handed in brings no walk of its own, and a walk that throws is a no
 
 /** A Reviewer that answers `answer` in its one call, and a checker that gives nothing to read. */
 function answering(answer: Record<string, unknown>) {
-  const calls = { review: 0, checker: 0, scout: 0 }
+  const calls = { review: 0, checker: 0, scout: 0, brief: 0 }
   const model: ModelRunner = async ({ pass }) => {
     calls[pass] += 1
     return pass === 'review' ? JSON.stringify(answer) : 'nothing'
@@ -1046,7 +1046,7 @@ test('the Reviewer reorganizes the map in its one answer: a part renamed, two un
   })
   const result = await reviewChange({ cwd: repo, base, head, out, model, clock: steadyClock(), ratingTries: 0, scan: scanning(scanOf()) })
 
-  assert.deepEqual(calls, { review: 1, checker: 1, scout: 0 }, 'still one call to the Reviewer')
+  assert.deepEqual(calls, { review: 1, checker: 1, scout: 0, brief: 0 }, 'still one call to the Reviewer')
   assert.deepEqual(result.units.units.map((unit) => [unit.nodes, unit.grouping, unit.level]), [[['n2', 'n1'], 'regrouped', 'mid']])
   assert.deepEqual(levelsOf(result.units), { 'n2,n1': 'mid' }, 'the levels are the floors')
   const graph = JSON.parse(readFileSync(join(out, 'graph.json'), 'utf8')) as { nodes: { id: string; hidden?: string; told?: unknown }[] }
