@@ -384,7 +384,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   try {
     child = (setup.spawnProcess ?? spawn)(started.command, started.args, {
       cwd: request.cwd,
-      env,
+      env: { ...env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
       // Its own process group, so a signal reaches Claude and what it starts in that group. Claude starts its Bash
       // commands in groups of their own and ends them itself on SIGTERM, so every way to end a run sends SIGTERM first.
       detached: process.platform !== 'win32',
@@ -409,6 +409,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   let exited = false
   let inputOpen = true
   let takesMessages = false
+  let sessionState: 'idle' | 'running' | 'requires_action' | undefined
+  let resultSeen = false
   let stopping = false
   let forced = false
   let failure: unknown = null
@@ -558,8 +560,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
     untaken = null
   }
   /**
-   * A turn ended. The first result ends the run's taking messages: with its input closed, Claude finishes what it queued
-   * and exits. The turn an interrupting message stopped ends with a result too, and that is not the run's end: Claude
+   * A result and an idle session end input (older CLIs report only the result). Claude may still have helpers working
+   * after a result. The turn an interrupting message stopped ends with a result too, and that is not the run's end: Claude
    * takes the message next, within about a second, and the run goes on taking messages until the turn it starts ends.
    * A message Claude never takes ends the wait, so the run is not held open for good.
    */
@@ -587,10 +589,15 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
         reportModel(line.message.model, effort)
       }
     }
+    if (line.type === 'result') resultSeen = true
     const { events, lines } = stream.accept(line)
     record(lines)
     emit(events)
-    if (line.type === 'result') turnEnded()
+    if (line.session_id === sessionId && line.parent_tool_use_id == null && line.type === 'system' && line.subtype === 'session_state_changed') {
+      if (line.state === 'idle' || line.state === 'running' || line.state === 'requires_action') sessionState = line.state
+      if (line.state === 'idle' && resultSeen) turnEnded()
+    }
+    if (line.type === 'result' && resultSeen && (!sessionState || sessionState === 'idle')) turnEnded()
   }
   if (child.stdout) {
     readLines(child.stdout, (text) => {
@@ -648,7 +655,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
     takesMessages = true
     try {
       onReady(async (message, images, how = 'steer') => {
-        if (!takesMessages) throw Object.assign(Error('That check has finished.'), { notQueued: true })
+        if (!takesMessages || exited || !child.stdin?.writable) throw Object.assign(Error('That check has finished.'), { notQueued: true })
         // Alt+Up: Claude keeps what waits for it and gives none of it back, so nothing is written and nothing comes out.
         if (how === 'take-back') return { steering: [], followUp: [] }
 
@@ -659,6 +666,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
           interrupting.add(said.uuid)
           write({ type: 'control_request', request_id: `hobkin-${randomUUID()}`, request: { subtype: 'interrupt' } })
         }
+        resultSeen = false
         write(said)
         return { disposition: 'queued' as const }
       })
