@@ -12,7 +12,7 @@ import { runHarness as defaultRunHarness } from '../harnesses.mjs';
 import { isTurnRunId } from '../hobkin-ids.mjs';
 import { readMemory } from '../memory.mjs';
 import { keepsMemories, runIndex } from '../memories.mjs';
-import { reportTriage } from '../reports.mjs';
+import { reportTriage, startupFailureLine } from '../reports.mjs';
 import { tierBinding } from '../tiers.mjs';
 import { afterMerges } from './after-merge.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
@@ -877,7 +877,8 @@ export class WorkDirector {
       return;
     }
 
-    const lookError = run?.status === 'completed' ? null : runError(run) || 'The look failed.';
+    const lookError = run?.result?.failurePhase === 'startup' ? startupFailureLine(run.result.error)
+      : run?.status === 'completed' ? null : runError(run) || 'The look failed.';
     writeState(this.root, slug, { lookError });
   }
 
@@ -1144,6 +1145,7 @@ export class WorkDirector {
     const inbox = handed ? null : Promise.withResolvers();
     inbox?.promise.catch(() => {});
     if (inbox) this.runner.inboxes.set(id, inbox);
+    let failurePhase = handed ? 'run' : 'startup';
     const runIn = async (place, signal) => {
       const here = place.cwd;
       let askedForRecord = false;
@@ -1159,6 +1161,7 @@ export class WorkDirector {
       const check = { ...openCheck(this.root, scheduleId), ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}) };
       const prompt = await buildContext(schedule, previous, readMemory(this.root), check, work(place.folder ? 'folder' : 'tree'));
       mkdirSync(join(this.root, 'jobs'), { recursive: true, mode: 0o700 });
+      failurePhase = 'run';
       return this.runHarness({
         id: harnessId,
         harness: 'pi',
@@ -1206,7 +1209,16 @@ export class WorkDirector {
       }
     };
     this.active.set(key, entry);
-    const { work: finished } = this.runner.startTracked(request, effect);
+    const lookEffect = async signal => {
+      try {
+        const result = await effect(signal);
+        return result.status === 'failed' ? { ...result, failurePhase } : result;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { status: 'failed', cost: null, error: String(error.message ?? error), failurePhase };
+      }
+    };
+    const { work: finished } = this.runner.startTracked(request, lane === 'look' ? lookEffect : effect);
     const closed = finished.then(run => {
       const own = sessionUsage(sessionFile);
       if (this.active.get(key) !== entry) return;

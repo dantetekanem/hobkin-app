@@ -103,6 +103,38 @@ test('a report is read once opened for 3 seconds or asked about, caught up once 
   assert.deepEqual(caught[0], { type: 'report_caught_up', at: iso(STARTED + 2 * MINUTE), id: 'covered', by: 'catch-up:1' });
 });
 
+test('catch-up alerts once per continuous identical look startup failure and retains every run', { timeout: 20000 }, async t => {
+  const root = home(t);
+  const { app } = await openHobkin(t, root);
+  const look = async (id, result, slug = 'api') => {
+    await app.runtime.admit({ id, kind: 'background', title: id, scheduleId: `work.${slug}.look`, work: { lane: 'look', slug } });
+    await app.runtime.finish(id, result);
+  };
+  const startup = { status: 'failed', failurePhase: 'startup', error: 'git unavailable' };
+  await look('first', startup);
+  await look('other-project', startup, 'other');
+  await look('same', startup);
+  await look('new-cause', { ...startup, error: 'git permission denied' });
+  await app.refresh();
+  startCatchUp(root, app);
+  await catchUpIdle(root);
+  const digest = () => Object.values(app.snapshot.reports).find(r => r.scheduleId === 'catch-up')?.body;
+  await app.refresh();
+  assert.match(digest(), /could not start/i);
+  for (const id of ['first', 'other-project', 'new-cause']) assert.ok(digest().includes(`hobkin-report:${id})`));
+  assert.ok(!digest().includes('hobkin-report:same)'));
+  await look('still-broken', { ...startup, error: 'git permission denied' });
+  await app.refresh();
+  assert.equal(readCatchUp(root).uncovered, 0, 'a later catch-up does not raise the same incident again');
+  await look('recovered', { status: 'completed', text: 'Nothing new.' });
+  await look('again', { ...startup, error: 'git permission denied' });
+  await look('in-run', { status: 'failed', error: 'git permission denied', failurePhase: 'run' });
+  await look('after-in-run', { ...startup, error: 'git permission denied' });
+  await app.refresh();
+  assert.equal(readCatchUp(root).uncovered, 3);
+  assert.equal(Object.values((await app.runtime.state()).runs).filter(r => r.work?.lane === 'look').length, 9);
+});
+
 test('a caught-up report is still unopened in report-attention.json', t => {
   const root = home(t);
   const telemetry = Telemetry.open(root, STARTED);

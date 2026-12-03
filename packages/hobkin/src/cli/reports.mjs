@@ -35,6 +35,37 @@ function failureLine(error) {
   return line.split(/(?<=\.)\s/)[0].replace(/\.$/, '').slice(0, 200) || 'it gave no reason';
 }
 
+export function startupFailureLine(error) {
+  const [, stderr] = /^Command failed:[^\n]*\n([^\n]+)/.exec(error) ?? [];
+  return `The project look could not start: ${failureLine(stderr || error)}.`;
+}
+
+export function lookStartupFailed({ status, work, result, startedAt, finishedAt }) {
+  if (status !== 'failed' || work?.lane !== 'look' || !result) return false;
+  if (result.failurePhase) return result.failurePhase === 'startup';
+  // Before phase receipts, recognize only the observed checkout preflight signature, not any fast or unpaid failure.
+  const ms = Date.parse(finishedAt) - Date.parse(startedAt);
+  return ms >= 0 && ms < 1000 && result.cost === null && !result.id && !result.sessionId && !result.text
+    && /^Command failed: git -C [^\n]+ remote\nYou have not agreed to the Xcode license agreements\./.test(result.error);
+}
+
+/** Include quiet successes: even one that saved no report ends the previous startup incident. */
+export function lookStartupIncidents(runs) {
+  const previous = new Map();
+  const incidents = new Map();
+  const looks = runs.filter(run => run.work?.lane === 'look' && run.finishedAt).sort((a, b) => a.finishedAt.localeCompare(b.finishedAt));
+  for (const run of looks) {
+    if (!lookStartupFailed(run)) {
+      previous.delete(run.scheduleId);
+      continue;
+    }
+    const error = String(run.result.error ?? '').trim();
+    incidents.set(run.id, { line: startupFailureLine(error), repeated: previous.get(run.scheduleId) === error });
+    previous.set(run.scheduleId, error);
+  }
+  return incidents;
+}
+
 /**
  * The report a finished run saves. A failed run's opens with one plain sentence of what happened, then what it wrote
  * before it failed, then its raw error collapsed when there is more of it than that sentence says. A run hobkin
@@ -44,7 +75,9 @@ function failureLine(error) {
 export function runReport(result) {
   if (result.status === 'failed') {
     const line = failureLine(result.error);
-    const opening = result.restarted ? `${RESTARTED} The restarted run failed: ${line}.` : `The run failed: ${line}.`;
+    let opening = `The run failed: ${line}.`;
+    if (result.failurePhase === 'startup') opening = startupFailureLine(result.error);
+    else if (result.restarted) opening = `${RESTARTED} The restarted run failed: ${line}.`;
     const raw = [result.restarted?.error, result.error].filter(Boolean).join('\n\n').trim();
     return [opening, result.text?.trim(), raw && raw !== line && raw !== `${line}.` && errorDetails(raw)].filter(Boolean).join('\n\n');
   }

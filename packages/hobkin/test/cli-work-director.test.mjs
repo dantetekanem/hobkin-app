@@ -2028,6 +2028,21 @@ test('closing Hobkin keeps an item to resume, and cancelling one sends it to the
   assert.deepEqual(readItems(h.root, 'api').map(({ state }) => state), ['open', 'doing'], 'closing keeps the item to resume');
 });
 
+test('a look that cannot prepare its checkout records startup failure without calling the agent', async t => {
+  const h = fixture(t);
+  const repo = repository(h.base, 'api');
+  chooseProject(h.root, repo);
+  // Make the real git remote command in worktree preparation fail.
+  rmSync(join(repo, '.git'), { recursive: true });
+  h.director.startLook(readProject(h.root, 'api'), 'bugs', {});
+  await h.settled();
+  const [run] = Object.values(h.runtime.data.runs);
+  assert.equal(run.result.failurePhase, 'startup');
+  assert.match(run.result.error, /git -C .* remote/);
+  assert.equal(h.calls.length, 0);
+  assert.match(readState(h.root, 'api').lookError, /could not start/i);
+});
+
 test('a look that fails shows on its project until one works', async t => {
   const h = fixture(t);
   let broken = true;
@@ -2041,6 +2056,7 @@ test('a look that fails shows on its project until one works', async t => {
   await h.tick();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(readState(h.root, 'api').lookError, /The clone is gone/);
+  assert.equal(Object.values(h.runtime.data.runs).find(run => run.work.lane === 'look').result.failurePhase, 'run');
 
   broken = false;
   h.clock += 20 * 60000;

@@ -96,7 +96,7 @@ import { safeSteps, turnFrom } from './turn-metrics.mjs';
 import { withoutSinceNote } from './prompt-parts.mjs';
 import { PastedImages } from './paste-image.mjs';
 import { forgetUnread, readUnread } from './unread.mjs';
-import { checkpointNotice, deletedReportIds, isQuietRun, readReport, referToReport, reportNoticeId, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
+import { checkpointNotice, deletedReportIds, isQuietRun, lookStartupIncidents, readReport, referToReport, reportNoticeId, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
 export { readLocalView } from './view.mjs';
 
 const textOf = message => (typeof message.content === 'string' ? message.content
@@ -716,6 +716,7 @@ export class HobkinApplication {
     const cardActions = cardActionsToPost(this.runtime.directory);
     const handedOver = inboxToPost(this.runtime.directory, this.now());
     const clientLines = clientNoticesToPost(this.runtime.directory);
+    const startupIncidents = lookStartupIncidents(Object.values(state.runs));
     const runReports = runs
       .filter(run => run.kind !== 'main' && !run.hobkin && run.status !== 'running' && run.status !== WAITING && (run.status !== 'no_change' || run.trigger === 'manual'))
       .filter(run => !deleted.has(run.id) && !isQuietRun(run))
@@ -729,6 +730,7 @@ export class HobkinApplication {
           title: run.title ?? run.scheduleId ?? run.id,
           scheduleId: run.scheduleId,
           at: run.finishedAt,
+          ...(startupIncidents.has(run.id) && { startupFailure: startupIncidents.get(run.id) }),
           body: readReport(this.runtime.directory, run.id, reportText(text + coverage)),
           outcome: run.status,
         };

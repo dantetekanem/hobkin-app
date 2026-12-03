@@ -94,6 +94,17 @@ test('an item keeps teaching after the survey closes it', () => {
   assert.deepEqual(concluded, [['work.api.fix', 'merged']]);
 });
 
+test('setup failures do not recommend refactoring a project look, but failures inside the agent still count', () => {
+  const error = 'Command failed: git -C /work/api remote\nYou have not agreed to the Xcode license agreements.';
+  const looks = [ { failurePhase: 'startup' }, {}, { failurePhase: 'run' }, { sessionId: 'agent' }, { error: 'Other failure' } ].map((extra, index) => ({
+    id: `look-${index}`, scheduleId: 'work.api.look', work: { slug: 'api', lane: 'look' }, startedAt: day(index), finishedAt: day(index),
+    status: 'failed', result: { status: 'failed', error, cost: null, ...extra },
+  }));
+  const lane = gatherEvidence({ runs: looks, schedules: [], projects: [{ slug: 'api', state: 'chosen' }], itemsOf: () => [], signals,
+    pullRequests: {}, clears: [], attention: [], now }).find(subject => subject.scope === 'work.api.look');
+  assert.deepEqual(lane.verdicts.map(({ run, is }) => [run, is]), [['look-2', 'failed'], ['look-3', 'failed'], ['look-4', 'failed']]);
+});
+
 test('a proposal is judged by the answer it got', () => {
   const project = state => ({ slug: 'api', state, summary: 'An API.', at: day(1) });
 

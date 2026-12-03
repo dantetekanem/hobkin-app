@@ -91,7 +91,7 @@ export function uncoveredReports(home, reports) {
   if (since === null) return [];
 
   const states = reportReadStates(home);
-  const isUncovered = report => !states.has(report.id)
+  const isUncovered = report => !states.has(report.id) && !report.startupFailure?.repeated
     && report.scheduleId !== CATCH_UP
     && report.outcome !== 'imported'
     && Date.parse(report.at) >= since
@@ -136,7 +136,8 @@ const coveredEntry = report => ({
   outcome: report.outcome,
   triage: triageLine(report),
   // A short version may have misinterpreted a failed worker's partial reply. Use its saved failure opening instead.
-  text: report.outcome === 'failed' ? failureOpening(report.body) : report.short ?? excerpt(report.body),
+  ...(report.startupFailure && { startup: true }),
+  text: report.outcome === 'failed' ? report.startupFailure?.line ?? failureOpening(report.body) : report.short ?? excerpt(report.body),
 });
 
 function failureOpening(body) {
@@ -202,7 +203,12 @@ function catchUpMaterial(home, uncovered, now, trigger) {
 
 /** Execution failures are facts from the run receipt, never an inference about a project's tests. */
 function failedRunsText(failures, summary) {
-  const headline = `Blocked: ${plural(failures.length, 'worker run')} failed to finish.`;
+  const startups = failures.filter(report => report.startup).length;
+  const workers = failures.length - startups;
+  const outcomes = [];
+  if (startups) outcomes.push(`${plural(startups, 'project look')} could not start`);
+  if (workers) outcomes.push(`${plural(workers, 'worker run')} failed to finish`);
+  const headline = `Blocked: ${outcomes.join('; ')}.`;
   const lines = failures.map(({ title, id, text, at }) => {
     const label = title.replace(/[\\\[\]]/g, '\\$&');
     return `- [${label}](hobkin-report:${id}) — ${at.slice(0, 10)}: ${text}`;

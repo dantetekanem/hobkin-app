@@ -1,6 +1,6 @@
 import { inconclusive, scheduleDefinition, stalled } from '../checks.mjs';
 import { answeredUntil } from '../holds.mjs';
-import { reportTriage } from '../reports.mjs';
+import { lookStartupFailed, reportTriage } from '../reports.mjs';
 import { doableKinds } from '../work/store.mjs';
 import { clearedAt } from './store.mjs';
 
@@ -39,7 +39,7 @@ function checkpointVerdict(checkpoint) {
 
 // A work run's worth shows in what it filed.
 const judgeLane = run => {
-  if (inconclusive(run)) return null;
+  if (inconclusive(run) || lookStartupFailed(run)) return null;
   const checkpoint = run.status === 'incomplete' && checkpointVerdict(run.result?.workCheckpoint);
   if (checkpoint) return { is: checkpoint };
   return stalled(run) ? stallOf(run) : { is: 'done' };
