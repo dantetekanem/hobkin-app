@@ -3,8 +3,14 @@ import { scrollsInside } from './boxes.ts'
 /**
  * Keeps an agent's transcript at its newest step while it grows, unless the user scrolled up to read, the way the
  * conversation does. Only the user reading moves it off the end: a wheel or a drag upward, or a key that reads up. Layout,
- * focus and scroll anchoring also move the scroll, and they never do. A box the user opens or closes is read where it
- * is: the view holds still while it changes height, and follows again only if the end is still in view.
+ * focus and scroll anchoring also move the scroll, and they never do: while it follows, whatever else moved the view off
+ * the end, by a page or by a line, takes it straight back. A box the user opens or closes is read where it is: the view
+ * holds still while it changes height, and follows again, from the end, only if the end is still in view.
+ *
+ * A view at the end stays there as what is around the transcript changes height, the input under it, the line over the
+ * input or the agents under it, and follows again though a nudge up had stopped it (the user, 2026-12-02: "its not
+ * anchoring in the footer when in or near the input, it should"). So does a key that reads down at the end, as Down from
+ * the newest step back into the input. Only new steps below a view the user moved up leave it where it is.
  *
  * It goes to the end at once, never by a smooth scroll, and only once the page has laid out what changed: the page tells
  * what changed size once a frame (its ResizeObserver), so however many steps arrive in a frame, the view is written at
@@ -22,6 +28,10 @@ export const UNFOLD = 'hb-unfold'
 const HOLD_MS = 350
 /** Where a pointer or touch is let go, ending a drag. */
 const RELEASES = ['pointerup', 'pointercancel', 'touchend', 'touchcancel']
+/** Keys that read up the transcript. Shift+Space does too. */
+const READS_UP = ['ArrowUp', 'PageUp', 'Home']
+/** Keys that read down it, or leave its steps for the input under it. Space does too. */
+const READS_DOWN = ['ArrowDown', 'PageDown', 'End', 'Escape']
 
 interface Sizes {
   observe(target: Element): void
@@ -46,13 +56,6 @@ export interface FollowOptions {
   onPinned: (pinned: boolean) => void
   /** Where it starts. Without one, at the newest step, following it. */
   start?: FollowStart
-  /**
-   * A windowed transcript (windowed-list.tsx) is laid out again as its rows are drawn in and out, and WebKit can leave
-   * its view off the end as it does, with nothing changing size to tell of it (the Safari rig, 2026-11-26). With this,
-   * while it follows, a scroll off the end that is not the user's own goes back to the end at once. A step the keyboard
-   * moved onto is still brought into view, as in a transcript drawn whole.
-   */
-  holdsEnd?: boolean
 }
 
 export interface FollowControl {
@@ -67,13 +70,17 @@ export interface FollowControl {
 }
 
 /** Starts following the end of `element`, the box that scrolls, as `list`, the steps inside it, grows. */
-export function followEnd(element: HTMLElement, list: HTMLElement, { page, Observer, onPinned, start, holdsEnd = false }: FollowOptions): FollowControl {
+export function followEnd(element: HTMLElement, list: HTMLElement, { page, Observer, onPinned, start }: FollowOptions): FollowControl {
   let following = start?.following ?? true
   let lastTop = 0
   let dragging = false
   let held: ReturnType<typeof setTimeout> | undefined
+  // How far the view was from the end, and how tall its content was, when last seen: before what changes size now.
+  let gap = 0
+  let height = 0
 
-  const atEnd = () => element.scrollHeight - element.scrollTop - element.clientHeight <= SLACK
+  const gapNow = () => element.scrollHeight - element.scrollTop - element.clientHeight
+  const atEnd = () => gapNow() <= SLACK
   // Whether the keyboard is on a step of the list: moving onto one brings it into view, and that is no drift.
   const onStep = () => {
     const active = list.ownerDocument?.activeElement
@@ -92,6 +99,7 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
     unscrollSideways()
     if (Math.abs(element.scrollTop - end) >= 1) element.scrollTo({ top: end, behavior: 'auto' })
     lastTop = element.scrollTop
+    gap = gapNow()
   }
 
   // A wheel that only scrolls a box inside the transcript leaves the view following.
@@ -102,7 +110,11 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
   const keyDown = (event: Event) => {
     const { key, shiftKey, target } = event as KeyboardEvent
     if ((target as Element | null)?.closest('input, textarea, [contenteditable="true"]')) return
-    if (['ArrowUp', 'PageUp', 'Home'].includes(key) || (key === ' ' && shiftKey)) pin(false)
+    if (READS_UP.includes(key) || (key === ' ' && shiftKey)) pin(false)
+    else if ((READS_DOWN.includes(key) || key === ' ') && atEnd()) {
+      pin(true)
+      toEnd()
+    }
   }
   const press = () => {
     dragging = true
@@ -113,7 +125,11 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
   const unfold = (event: Event) => {
     following = false
     clearTimeout(held)
-    held = setTimeout(() => pin(atEnd()), HOLD_MS)
+    held = setTimeout(() => {
+      held = undefined
+      pin(atEnd())
+      if (following) toEnd()
+    }, HOLD_MS)
 
     // A box closing from above the view is brought back into it.
     const closing = (event as CustomEvent<{ closing: boolean }>).detail?.closing
@@ -122,9 +138,14 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
   }
 
   // New steps, growth from inside a step such as output that arrived, and the transcript's own box changing height, as
-  // when the input under it grows or the window is resized: the page tells of them once a frame, laid out.
+  // when the input under it grows or the window is resized: the page tells of them once a frame, laid out. A view that
+  // was at the end follows again unless what changed was new steps below it: they leave a view the user moved up where
+  // it is. A box the user opened holds it, and a press.
   const sizes = new Observer(() => {
+    if (!following && gap <= SLACK && element.scrollHeight <= height && held === undefined && !dragging) pin(true)
     if (following) toEnd()
+    gap = gapNow()
+    height = element.scrollHeight
   })
   sizes.observe(list)
   sizes.observe(element)
@@ -143,6 +164,8 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
     element.scrollTo({ top: start.top, behavior: 'auto' })
     lastTop = element.scrollTop
   }
+  gap = gapNow()
+  height = element.scrollHeight
   if (start) onPinned(following)
 
   return {
@@ -151,13 +174,17 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
     },
     toEnd,
     onScroll() {
-      // Layout, focus and scroll anchoring also move the scroll: only an actual drag gives up following here.
+      // Layout, focus and scroll anchoring also move the scroll: only an actual drag gives up following here. While it
+      // follows, whatever else left the view off the end takes it back, by a page or by a line: WebKit can leave it there
+      // as rows are drawn, with nothing changing size to tell of it (the Safari rig, 2026-11-26). The user's own wheel or
+      // key stopped the following before their scroll comes. A step the keyboard moved onto stays in view.
       const reachedEnd = atEnd()
       unscrollSideways()
       if (reachedEnd && element.scrollTop > lastTop) following = true
       else if (dragging && element.scrollTop < lastTop) following = false
-      else if (holdsEnd && following && !dragging && !reachedEnd && !onStep()) toEnd()
       lastTop = element.scrollTop
+      if (following && !dragging && gapNow() >= 1 && !onStep()) toEnd()
+      gap = gapNow()
       onPinned(following)
     },
     jumpToLatest() {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { followEnd, UNFOLD, type FollowControl, type FollowOptions, type FollowStart } from '../src/features/agent-activity/follow.ts'
+import { followEnd, UNFOLD, type FollowControl, type FollowStart } from '../src/features/agent-activity/follow.ts'
 import { tellUnfold } from '../src/features/agent-activity/unfold.ts'
 
 /** A ResizeObserver that calls back only for what it watches, when the test says a box changed size. */
@@ -22,7 +22,7 @@ class Sizes {
 const resized = (target: object) => Sizes.all.forEach((sizes) => sizes.watched.has(target) && sizes.callback())
 
 /** A transcript: the element that scrolls, the list of steps inside it, and how far down it is. Its scrolls are recorded with how they were asked for. */
-function transcript(height: number, client: number, start?: FollowStart, options: Pick<FollowOptions, 'holdsEnd'> = {}) {
+function transcript(height: number, client: number, start?: FollowStart) {
   const asked: string[] = []
   const box = Object.assign(new EventTarget(), {
     scrollTop: 0,
@@ -46,7 +46,6 @@ function transcript(height: number, client: number, start?: FollowStart, options
     Observer: Sizes,
     onPinned: (pinned) => pins.push(pinned),
     ...(start ? { start } : {}),
-    ...options,
   })
   const end = () => box.scrollHeight - box.clientHeight
   return { box, list, follow, pins, end, asked }
@@ -194,10 +193,16 @@ test('a start that follows opens at the newest step, as a transcript with no sta
   follow.dispose()
 })
 
-test('a windowed transcript that its own drawing moves off the end while it follows goes back to the end at once', () => {
-  const { box, follow, end } = transcript(3000, 600, undefined, { holdsEnd: true })
+test('a transcript that follows goes back to the end at once when anything but the user moves it off, by a page or by a line', () => {
+  const { box, follow, end } = transcript(3000, 600)
   // WebKit leaves the view here as rows are drawn in and out around it, and nothing changes size to tell of it.
   box.scrollTop = 900
+  follow.onScroll()
+  assert.equal(box.scrollTop, end())
+  assert.equal(follow.following, true)
+  // A line short of the end, within reach of it: the newest line would stay cut off above the input while the agent
+  // thinks and nothing grows to bring it back.
+  box.scrollTop = end() - 24
   follow.onScroll()
   assert.equal(box.scrollTop, end())
   assert.equal(follow.following, true)
@@ -211,8 +216,8 @@ test('a windowed transcript that its own drawing moves off the end while it foll
   follow.dispose()
 })
 
-test('a step the keyboard moved onto stays in view while the windowed transcript follows, as it does drawn whole', () => {
-  const { box, list, follow } = transcript(3000, 600, undefined, { holdsEnd: true })
+test('a step the keyboard moved onto stays in view while the transcript follows', () => {
+  const { box, list, follow } = transcript(3000, 600)
   const step = { closest: (selector: string) => (selector === '[data-step]' ? step : null) }
   Object.assign(list, { ownerDocument: { activeElement: step }, contains: (node: unknown) => node === step })
   // The newest step, taken from the talk box, is brought into view.
@@ -220,5 +225,77 @@ test('a step the keyboard moved onto stays in view while the windowed transcript
   follow.onScroll()
   assert.equal(box.scrollTop, 2100)
   assert.equal(follow.following, true)
+  follow.dispose()
+})
+
+test('a view at the end stays above the input as what is around it changes height, though a nudge up had stopped the following', () => {
+  const { box, list, follow, pins, end } = transcript(3000, 600)
+  // A nudge up, less than a line: the following stops, and the newest line is still in view.
+  box.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -10 }))
+  box.scrollTop = end() - 10
+  follow.onScroll()
+  assert.equal(follow.following, false)
+  // The thinking line comes over the input and the agents under it gain a row: the transcript's box is 80 px shorter.
+  box.clientHeight = 520
+  resized(box)
+  assert.equal(box.scrollTop, end(), 'the newest line stays just above the input')
+  assert.equal(follow.following, true)
+  assert.equal(pins.at(-1), true, 'the way back down is not offered')
+  // So the steps that come next are followed too.
+  box.scrollHeight = 3200
+  resized(list)
+  assert.equal(box.scrollTop, end())
+  follow.dispose()
+})
+
+test('a box the user opens holds the view while what is around the input changes height', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { box, list, follow, end } = transcript(2000, 600)
+  list.dispatchEvent(new CustomEvent(UNFOLD, { detail: { closing: false } }))
+  box.scrollHeight = 2400
+  resized(list)
+  const reading = box.scrollTop
+  box.clientHeight = 520
+  resized(box)
+  assert.equal(box.scrollTop, reading, 'the box stays where it was opened')
+  t.mock.timers.tick(400)
+  assert.equal(follow.following, false)
+  assert.notEqual(box.scrollTop, end())
+  follow.dispose()
+})
+
+test('back down from the steps to the input, with the view at the end, the transcript follows again', () => {
+  const { box, list, follow, end } = transcript(3000, 600)
+  // Up walks onto the step above, which was in view: nothing scrolls, and the view no longer follows.
+  box.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowUp' }))
+  assert.equal(follow.following, false)
+  // Down walks back to the newest step and on into the input.
+  box.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowDown' }))
+  assert.equal(follow.following, true)
+  box.scrollHeight = 3300
+  resized(list)
+  assert.equal(box.scrollTop, end(), 'the steps that come next are followed')
+
+  // Far from the end, a key that reads down is reading, and follows only once the view gets there.
+  box.dispatchEvent(Object.assign(new Event('keydown'), { key: 'PageUp' }))
+  box.scrollTop = 1000
+  follow.onScroll()
+  box.dispatchEvent(Object.assign(new Event('keydown'), { key: 'PageDown' }))
+  assert.equal(follow.following, false)
+  follow.dispose()
+})
+
+test('a box that settles with the end still in reach follows again all the way to the end, not a line short of it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { box, list, follow, end } = transcript(2000, 600)
+  // A box by the newest step opens by a line: the view holds on it, and the newest line goes under the input.
+  list.dispatchEvent(new CustomEvent(UNFOLD, { detail: { closing: false } }))
+  box.scrollHeight = 2030
+  resized(list)
+  assert.equal(box.scrollTop, 1400, 'it opens where it is read')
+  // Once it settles, it follows again, and the newest line is back in view without waiting for the next step.
+  t.mock.timers.tick(400)
+  assert.equal(follow.following, true)
+  assert.equal(box.scrollTop, end())
   follow.dispose()
 })

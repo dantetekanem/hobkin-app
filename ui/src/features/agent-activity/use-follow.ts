@@ -19,9 +19,9 @@ export interface Follow {
  * Keeps an agent's exchange at its newest step while it grows, unless the user scrolled up to read (follow.ts). It goes
  * to the end at once, at most once a frame, when the page has laid out what changed. Nothing glides, and nothing is
  * read of the page while it draws. `start` says where it opens, each time it is drawn or shown again, as a kept page is:
- * where it was left reading, or at the newest step, as it opens without one. `holdsEnd` is for a windowed list (follow.ts).
+ * where it was left reading, or at the newest step, as it opens without one.
  */
-export function useFollow({ start, holdsEnd = false }: { start?: () => FollowStart | undefined; holdsEnd?: boolean } = {}): Follow {
+export function useFollow({ start }: { start?: () => FollowStart | undefined } = {}): Follow {
   const scroller = useRef<HTMLDivElement | null>(null)
   const content = useRef<HTMLOListElement | null>(null)
   const control = useRef<FollowControl | null>(null)
@@ -35,7 +35,7 @@ export function useFollow({ start, holdsEnd = false }: { start?: () => FollowSta
     const list = content.current
     if (!element || !list) return
     const from = startFrom.current?.()
-    const follow = followEnd(element, list, { page: window, Observer: ResizeObserver, onPinned: setPinned, holdsEnd, ...(from ? { start: from } : {}) })
+    const follow = followEnd(element, list, { page: window, Observer: ResizeObserver, onPinned: setPinned, ...(from ? { start: from } : {}) })
     control.current = follow
     return () => {
       follow.dispose()

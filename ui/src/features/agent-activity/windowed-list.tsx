@@ -336,8 +336,8 @@ export function useWindowedList<Row>({ name, rows, keyOf, estimate, walkable, sp
     return shownAgain(self.current, keptList(name)?.place, indexesNow.current)
   }
   // TanStack's own writes and the drawing of rows in and out can leave the view off the end with nothing changing size:
-  // while it follows, follow.ts takes it back (`holdsEnd`).
-  const scroll = useFollow({ start: startFrom, holdsEnd: true })
+  // while it follows, follow.ts takes it back, as it does for any transcript.
+  const scroll = useFollow({ start: startFrom })
   const followsNow = scroll.following
   const following = useMemo(() => ({ get current() { return followsNow() } }), [followsNow])
 
