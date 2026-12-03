@@ -23,7 +23,7 @@ type EngineRunsFrom =
   | { found: 'only-tests' }
   | { found: 'none'; stopped?: Extract<RunsFrom, { found: 'none' }>['stopped']; why: string }
   | { found: 'not-looked'; why: string }
-type EngineTest = Pick<NodeTest, 'path' | 'symbol' | 'line' | 'relation' | 'at_head' | 'shows'> & Partial<Pick<NodeTest, 'found'>> & { assertionsRemoved?: number }
+type EngineTest = Pick<NodeTest, 'path' | 'symbol' | 'line' | 'relation' | 'at_head' | 'shows'> & Partial<Pick<NodeTest, 'found' | 'ci'>> & { assertionsRemoved?: number }
 
 /** A changed part of the engine's graph, as far as the host lays it over the review. */
 interface EnginePart {
@@ -97,7 +97,11 @@ function testOf(value: unknown): EngineTest[] {
   const [atHead, shows, found] = [oneOf(AT_HEAD, test.at_head), oneOf(SHOWS, test.shows), oneOf(FOUND, test.found)]
   const removed = record(test.weakened)?.assertions_removed
   const assertionsRemoved = Number.isInteger(removed) && (removed as number) > 0 ? (removed as number) : undefined
-  return [{ path, relation, ...(symbol ? { symbol } : {}), ...(at ? { line: at } : {}), ...(found ? { found } : {}), ...(atHead ? { at_head: atHead } : {}), ...(shows ? { shows } : {}), ...(assertionsRemoved ? { assertionsRemoved } : {}) }]
+  // How it went in CI, read without trust: a known outcome, a job's name and its page on GitHub (spec 087).
+  const said = record(test.ci)
+  const [outcome, job, url] = [oneOf(['passed', 'failed'] as const, said?.outcome), text(said?.job), text(said?.url)]
+  const ci = outcome && job && url && /^https:\/\/github\.com\//.test(url) ? { outcome, job: job.slice(0, 240), url } : undefined
+  return [{ path, relation, ...(symbol ? { symbol } : {}), ...(at ? { line: at } : {}), ...(found ? { found } : {}), ...(atHead ? { at_head: atHead } : {}), ...(shows ? { shows } : {}), ...(assertionsRemoved ? { assertionsRemoved } : {}), ...(ci ? { ci } : {}) }]
 }
 
 /** The facts of graph.json the host lays over a review. A graph written before spec 055 has none of them. */
@@ -227,6 +231,8 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
   const weakened = new Map<string, number>()
   /** The tests that joined on their file's name alone, whose own words say no more than that. */
   const byName = new Set<string>()
+  /** The tests that did not run here but ran in CI, with how they went there (spec 087). */
+  const inCi = new Map<string, NonNullable<EngineTest['ci']>>()
 
   // Each test the engine says covers a changed part: the host's own, else an unchanged one the review can show.
   for (const part of facts.parts) {
@@ -238,6 +244,8 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
       for (const target of code) wire(node.id, target.id)
       const result = resultOf(test)
       if (result && node.status === 'not-run') results.set(node.id, result)
+      // One that did not run here but ran in CI takes how it went there, with its job.
+      else if (!result && test.ci && node.status === 'not-run' && !RAN.includes(test.at_head)) inCi.set(node.id, test.ci)
       if (test.assertionsRemoved && node.change === 'modified') weakened.set(node.id, Math.max(weakened.get(node.id) ?? 0, test.assertionsRemoved))
     }
   }
@@ -264,6 +272,13 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
   for (const node of nodes) {
     const result = results.get(node.id)
     if (removed.has(node.id)) node.summary = removedTestWords(nodes, edges, node)
+    const ci = inCi.get(node.id)
+    if (ci && !result) {
+      node.status = ci.outcome
+      node.ranIn = { place: 'ci', job: ci.job, url: ci.url }
+      const went = `It ${ci.outcome} in CI (${ci.job}) at the change's commit; hobkin did not run it here.`
+      node.summary = cleanProse(`${cleanProse(node.summary, PROSE_LIMIT.summary - went.length - 1)} ${went}`, PROSE_LIMIT.summary)
+    }
     if (result) {
       node.status = result
       // One that joined on its name alone already says how it did, and is never said to cover the code.

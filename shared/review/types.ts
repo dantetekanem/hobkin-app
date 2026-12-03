@@ -126,6 +126,8 @@ export interface ReviewNode {
   covers?: string[]
   /** For a test the change edited: how many assertions the change took out of it, as the change review found (spec 055). */
   assertionsRemoved?: number
+  /** For a test that did not run here: it ran in CI at the change's commit, in this job, and its `status` is how it went there (spec 087). */
+  ranIn?: { place: 'ci'; job: string; url: string }
   anchors: ReviewAnchor[]
   /** Top left corner on the graph. A node's size comes from its kind, see `NODE_SIZE` in layout.ts. */
   position: { x: number; y: number }

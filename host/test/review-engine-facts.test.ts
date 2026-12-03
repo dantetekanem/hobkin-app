@@ -171,6 +171,21 @@ test("a test the host shows takes the change review's result at the change's com
   assert.equal(titled(shown.nodes, 'says researching').status, 'failed')
 })
 
+test('a test that did not run here but ran in CI shows how it went there, with its job (spec 087)', async (t) => {
+  const { review, files } = await prepared()
+  const ci = { outcome: 'passed', job: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7' }
+  const tests = [{ path: 'test/doing.test.ts', symbol: 'says researching', line: 3, relation: 'before', found: 'scan', lifecycle: false, at_head: 'not-run', ci }]
+  const assessments = reviewed(t, review, { nodes: [{ ...doingAfterNode, tests }] })
+
+  const shown = assessments.present(TARGET, review, files)!
+
+  const test = titled(shown.nodes, 'says researching')
+  assert.equal(test.status, 'passed')
+  assert.deepEqual(test.ranIn, { place: 'ci', job: 'javascript-tests', url: ci.url })
+  assert.match(test.summary, /It passed in CI \(javascript-tests\) at the change's commit; hobkin did not run it here\.$/)
+  assert.deepEqual(validateReview(shown), [])
+})
+
 test('a test the change removed is wired to what it covered, and code it alone covered says so', async (t) => {
   const { review, files } = await prepared({ links: [] }, { 'test/old.test.ts': oldTest })
   const assessments = reviewed(t, review, { nodes: [doingAfterNode], removed_tests: [{ path: 'test/old.test.ts', symbol: "test('old way')", base_line: 1, names: ['doingAfter'] }] })

@@ -265,8 +265,11 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           // What hobkin's readiness record says of the project's monitoring and its way back, for the visibility rating (spec 058).
           const monitoring = request.target.kind === 'change' ? projectMonitoring(seat, request.target.slug) : undefined
           const tries = triesOf(seat.work()?.yolo?.rules)
-          // A named code host's checks are read through its own API, as the code host file names it.
-          const hostedChecks = request.target.kind === 'pull' ? await pullChecks({ target: request.target, head: request.head, gh: seat.gh, apiOf: hosts.apiOf }) : undefined
+          // A named code host's checks are read through its own API, as the code host file names it. hobkin's own change
+          // whose branch has a pull request has its CI read through that pull request, at the change's commit (spec 087).
+          const linked = request.target.kind === 'change' ? targetOfReviewId(find(request.target.slug, request.target.item)?.pr ?? '') : null
+          const ciTarget = request.target.kind === 'pull' ? request.target : linked?.kind === 'pull' ? linked : null
+          const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf }) : undefined
           const result = await reviewChange({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(hostedChecks ? { hostedChecks } : {}), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)
           return { units: result.units, storyBy: result.storyBy, answer: result.answer }

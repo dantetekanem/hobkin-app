@@ -153,3 +153,39 @@ test("looking again at a pull request whose review was made while its CI ran rea
   await reviews.lookAgain('pr:owner/repo/7', () => 1000 + 61_000)
   assert.deepEqual(asked, [head])
 })
+
+/** A gh that answers the check runs, and each job's log by its id; the calls it got. */
+function actions(runs: unknown[], logs: Record<string, string | null>) {
+  const calls: string[] = []
+  const gh: GhCall = async (args) => {
+    const path = args[3]!
+    calls.push(path)
+    if (path.includes('/check-runs')) return { kind: 'done', stdout: JSON.stringify({ total_count: runs.length, check_runs: runs }) }
+    const id = /actions\/jobs\/(\d+)\/logs$/.exec(path)?.[1]
+    const log = id ? logs[id] : undefined
+    return log == null ? { kind: 'failed', code: 1, stdout: '', stderr: 'gone' } : { kind: 'done', stdout: log }
+  }
+  return { gh, calls }
+}
+const job = (id: number, name: string, conclusion: string | null = 'success', slug = 'github-actions') => ({ id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, head_sha: head, html_url: `https://github.com/owner/repo/actions/runs/1/job/${id}`, app: { slug } })
+
+test("reads which test files each completed GitHub Actions job ran from its log, once, and only GitHub Actions' jobs", async () => {
+  const actionsTarget = { kind: 'pull' as const, owner: 'owner', repo: 'ci-logs', number: 9 }
+  const { gh, calls } = actions(
+    [job(101, 'javascript-tests'), job(102, 'still running', null), job(103, 'external', 'success', 'circleci-checks'), job(104, 'gone', 'failure')],
+    { '101': '2026-12-03T17:22:01.1Z test/javascript/dialog.test.js:\n2026-12-03T17:22:01.2Z (pass) dialog > opens', '104': null },
+  )
+  const evidence = await pullChecks({ target: actionsTarget, head, gh })
+  assert.deepEqual(evidence.ci, [{ name: 'javascript-tests', url: 'https://github.com/owner/repo/actions/runs/1/job/101', conclusion: 'success', files: [{ path: 'test/javascript/dialog.test.js', outcome: 'passed' }], wholeSuites: [] }])
+  assert.deepEqual(calls, [`repos/owner/ci-logs/commits/${head}/check-runs?per_page=100`, 'repos/owner/ci-logs/actions/jobs/101/logs', 'repos/owner/ci-logs/actions/jobs/104/logs'])
+  // A finished job's log does not change: read again, it is not fetched again.
+  await pullChecks({ target: actionsTarget, head, gh })
+  assert.equal(calls.filter((call) => call.endsWith('/101/logs')).length, 1)
+})
+
+test('a log longer than five megabytes is read from its end', async () => {
+  const long = `${'x'.repeat(6 * 1024 * 1024)}\ntest/late.test.js:\n(fail) late`
+  const big = actions([job(201, 'big', 'failure')], { '201': long })
+  const evidence = await pullChecks({ target: { kind: 'pull' as const, owner: 'owner', repo: 'big-log', number: 1 }, head, gh: big.gh })
+  assert.deepEqual(evidence.ci?.[0]?.files, [{ path: 'test/late.test.js', outcome: 'failed' }])
+})

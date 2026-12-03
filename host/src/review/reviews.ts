@@ -1144,7 +1144,10 @@ export class Reviews {
       }
       // A pull request's merge is read with it, so its review says whether it conflicts or is behind, and how its CI
       // stands, before any press; and a review made while its CI was still to come reads its checks again.
-      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head)]) : null
+      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target)]) : null
+      // hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
+      const linked = target.kind === 'change' ? targetOfReviewId(this.options.card(target.slug, target.item)?.pr ?? '') : null
+      if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked)
       this.cardAtLook.set(id, this.options.head?.(target) ?? null)
       // A review this host knows of moves to the commit. Of any other only the commit is kept: a look makes no status,
       // so what the user removed or stopped is not listed again for it.
@@ -1191,14 +1194,15 @@ export class Reviews {
   }
 
   /**
-   * A pull request whose finished review at this commit was made while its CI was still to come: its hosted checks are
-   * read again on a look, unless its review runs now, and the review takes them once they settled or new ones came in,
-   * with no model asked. The window hears of it then.
+   * A review whose finished change review at this commit was made while its CI was still to come: its hosted checks are
+   * read again on a look, through `ci`, the pull request (a pull request's own, or the one hobkin's change opened),
+   * unless its review runs now, and the review takes them once they settled or new ones came in, with no model asked.
+   * The window hears of it then.
    */
-  private async lookChecks(target: PullTarget, head: string): Promise<void> {
+  private async lookChecks(target: ReviewTarget, head: string, ci: PullTarget): Promise<void> {
     const { assessments, pullChecks } = this.options
     if (!assessments || !pullChecks || assessments.busy(target) || !assessments.checksPendingAt(target, head)) return
-    const fresh = await pullChecks(target, head).catch(() => null)
+    const fresh = await pullChecks(ci, head).catch(() => null)
     const files = (this.options.store.read(target, head)?.review.files ?? []).map(({ path, status }) => ({ path, status }))
     if (fresh && assessments.updateChecks(target, head, fresh, files)) this.notify()
   }

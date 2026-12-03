@@ -8,7 +8,7 @@ import { arrange } from '../src/features/review/graph/arrange.ts'
 import { pullAssessment, pullReview } from '../src/features/review/sample/pull.ts'
 import { briefOf, closingBrief, openingBrief, PARTS, type BriefPart } from '../src/features/review/story/brief.ts'
 import { testsFor } from '../src/features/review/story/node-tests.ts'
-import { plainSentences, ratingGap } from '../src/features/review/story/words.ts'
+import { plainSentences, ratingGap, testsWords } from '../src/features/review/story/words.ts'
 
 const pull = pullReview('pr:hobkin-sample/storefront/482')
 const units = pullAssessment().units!.units
@@ -161,4 +161,12 @@ test('the closing says what is left, and Submit', () => {
   const done = closingBrief({ index: 13, total: 14, notes: [note('question', 5)], unseen: 0 })
   assert.equal(partOf(done, 'claim')!.text, 'Ready to submit')
   assert.deepEqual(partOf(done, 'todo')!.items, [{ text: 'Submit', keys: 'S' }])
+})
+
+test('how sure says how many of the tests ran in CI rather than here (spec 087)', () => {
+  const ci = { place: 'ci' as const, job: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7' }
+  assert.equal(testsWords([{ status: 'passed', ranIn: ci }]), '1 test passes in CI')
+  assert.equal(testsWords([{ status: 'failed', ranIn: ci }]), '1 test fails in CI')
+  assert.equal(testsWords([{ status: 'passed' }, { status: 'passed', ranIn: ci }, { status: 'passed', ranIn: ci }]), '3 tests pass, 2 in CI')
+  assert.equal(testsWords([{ status: 'passed' }, { status: 'failed', ranIn: ci }, { status: 'not-run' }]), '3 tests, 1 fails, 1 did not run, 1 in CI')
 })

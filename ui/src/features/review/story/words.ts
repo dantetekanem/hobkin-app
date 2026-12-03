@@ -164,14 +164,17 @@ export function trustCatch(notices: readonly string[]): string | null {
 }
 
 /** How a card's tests went, in a few words: "3 tests pass", "3 tests, 1 fails", "1 test did not run". Null with none. */
-export function testsWords(tests: readonly { status?: string }[]): string | null {
+export function testsWords(tests: readonly { status?: string; ranIn?: unknown }[]): string | null {
   if (tests.length === 0) return null
   const passed = tests.filter((test) => test.status === 'passed' || test.status === 'proves-change').length
   const failed = tests.filter((test) => test.status === 'failed').length
   const unran = tests.length - passed - failed
-  if (tests.length === 1) return `1 test ${passed ? 'passes' : failed ? 'fails' : 'did not run'}`
-  if (passed === tests.length) return `${tests.length} tests pass`
-  return [`${tests.length} tests`, failed ? counted(failed, 'fails', 'fail') : null, unran ? `${unran} did not run` : null].filter(Boolean).join(', ')
+  // A test that did not run here but ran in CI says so (spec 087): how it went is CI's word, not a run here.
+  const inCi = tests.filter((test) => test.ranIn != null).length
+  const where = inCi ? `${inCi} in CI` : null
+  if (tests.length === 1) return `1 test ${passed ? 'passes' : failed ? 'fails' : 'did not run'}${inCi ? ' in CI' : ''}`
+  if (passed === tests.length) return [`${tests.length} tests pass`, where].filter(Boolean).join(', ')
+  return [`${tests.length} tests`, failed ? counted(failed, 'fails', 'fail') : null, unran ? `${unran} did not run` : null, where].filter(Boolean).join(', ')
 }
 
 /** What TLC said of the models in focus, by the worst of them: "1 model fails", "2 models hold". Null with none. */
