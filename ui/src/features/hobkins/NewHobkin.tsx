@@ -17,13 +17,16 @@ import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import { readTiers } from '@/lib/host/client.ts'
 import { hasHost } from '@/lib/host/frame.ts'
+import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { MachineAvailability } from './delegation-machines.tsx'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
   CLAUDE_EFFORT_CHOICES,
   CLAUDE_MODEL_CHOICES,
+  HOME_FOLDER,
   chosenFolder,
   claudeStart,
   engineOf,
@@ -355,6 +358,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           </Select>
         </Field>
 
+        <DelegationMachines cwd={cwd} />
+
         <Field label="Runs on">
           <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
           <AnimatePresence initial={false}>
@@ -394,6 +399,13 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       </footer>
     </form>
   )
+}
+
+function DelegationMachines({ cwd }: { cwd: string }) {
+  const open = useNewHobkin((state) => state.open)
+  const homeFolder = cwd === HOME_FOLDER
+  const reading = usePoolVisibility(cwd, open && !homeFolder)
+  return <Field label="Machine"><MachineAvailability reading={reading} homeFolder={homeFolder} /></Field>
 }
 
 /** The prompt the sheet carries, on one line whatever its length, so the sheet keeps its size. */

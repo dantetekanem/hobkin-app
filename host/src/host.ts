@@ -94,6 +94,7 @@ import { reportHandlers } from './reports.ts'
 import { ReminderReader, reminderHandlers } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
+import { poolHandlers } from './pool.ts'
 import { proofToolsHandlers } from './setup-proof.ts'
 import { setupNeedsHandlers } from './setup-needs.ts'
 import { ghBuild } from './setup/gh.ts'
@@ -940,6 +941,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...proofHandlers({ keeper: proofs, home: () => hobkin().runtime.directory }),
     // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
     ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous }),
+    ...poolHandlers(() => hobkin().runtime.directory),
     // Its agents and routines, stopped or told something while they work, by run id (011-work).
     ...agentHandlers({
       app: hobkin,

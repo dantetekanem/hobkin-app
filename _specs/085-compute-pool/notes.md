@@ -49,6 +49,12 @@ Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made
 
 `hobkin session --tier <tier> --machine <name|any> [--needs tool,…] [--revision <rev>]` saves the brief as today, records the session's start as today, and creates a pool job instead of a session request (an older host never sees it, so it cannot run it locally by mistake). The brief sent to the worker ends with "your last reply is your report". When the job ends, its report is written where the session's report goes and the session's end is recorded, so the conversation that started it hears of it exactly as of a local session. With no machine named, nothing changes.
 
+## Seeing delegation in the window
+
+Press ⌘N and choose a project under **Folder**. **Machine** shows This Mac (where Start opens the conversation) and the last reported capacity of workers allowed for that project. It does not offer a remote conversation or change Ludicrous mode. **Delegated agents** below the chat lists active jobs; a pin is a requested machine, not an assignment. Finished jobs leave the list and their results stay in Reports.
+
+Both views use the read-only `pool.overview` command. It reads the Mac coordinator, not SSH. A window connected to a host from before this command explains the missing support rather than reporting zero workers. The candidate read the real `hobkin-app` grant and rendered `hobkin-pool-102` with one of one slot free. The queued → running → finished dock transition was rendered with test data, not an additional live job.
+
 ## Running it on a real machine
 
 Live checkpoint, 2026-12-02: Proxmox VM 102, `hobkin-pool-102`, runs Debian 13. The Mac pinned its SSH host key through the authenticated Proxmox guest agent before connecting as `hobkin` (uid 1000, no sudo). `hobkin pool refresh hobkin-pool-102` confirmed Linux x64 and one slot. Pairing granted zero projects; `pool allow` granted only `hobkin-app`. The nine worker source and manifest files matched commit `d2dbdc59a1dce11eb977cb7f9e864f7d304f9b41`. Bun 1.4.5 installed the frozen lockfile; Pi reports 1.6.0. No model credentials were transferred.
@@ -80,4 +86,4 @@ On 2026-12-02 at 766a2d352 the five pool files passed 44 of 44, three runs in a 
 - A1 proves automatic dispatch and delivery for an uninterrupted SSH job. Recovery after an interrupted connection remains open. Plain Mac Git was working at the A1 check (`2.54.0`); `DEVELOPER_DIR=/Library/Developer/CommandLineTools` also worked (`2.50.1`).
 - A brief sent to another machine stays under 120 KB: the worker hands Pi the prompt as one command-line argument, and Linux takes at most 128 KB in one.
 - Job folders on a worker, workspaces included, are never removed.
-- A pool session has no row in the agents list while it runs; `hobkin pool jobs` and `hobkin pool job <id>` show it. Pairing is by command only.
+- Pairing is by command only. The window does not start, stop or reassign pool jobs.

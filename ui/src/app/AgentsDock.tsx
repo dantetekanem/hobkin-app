@@ -15,6 +15,8 @@ import { agentEntry } from '@/features/work/agent-entry.ts'
 import { childrenSummary, helpersNow, HOBKIN_HUE } from '@/features/work/child-summary.ts'
 import { useMainChildren } from '@/features/work/children.ts'
 import { cn } from '@/lib/utils.ts'
+import { usePoolVisibility } from '@/lib/host/pool.ts'
+import { DelegatedJobs } from './pool-jobs.tsx'
 import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, type DockShape } from './dock-rows.ts'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { requestCanvasFocus } from './focus.ts'
@@ -60,6 +62,7 @@ const BOX_INSET = 'pr-[7px] pl-4 no-pet:pl-0'
 export function AgentsDock() {
   const still = useStill()
   const running = useRunningAgents()
+  const { snapshot: pool } = usePoolVisibility()
   const { durable, others, walk: agents } = useMemo(() => agentGroups(running), [running])
   const previewAgent = useView((view) => view.previewAgent)
   const endAgentPreview = useView((view) => view.endAgentPreview)
@@ -114,7 +117,7 @@ export function AgentsDock() {
     setScrollTop(top)
   }
 
-  if (agents.length === 0 && helpers.length === 0) return null
+  if (agents.length === 0 && helpers.length === 0 && !pool?.jobs.length) return null
   // The selected agent is the one on the canvas.
   const shown = onAgent ? agents.findIndex((agent) => agent.id === openAgent) : -1
   const at = shown < 0 ? null : shown
@@ -255,6 +258,7 @@ export function AgentsDock() {
             </div>
           </>
         ) : null}
+        <DelegatedJobs pool={pool} />
       </div>
     </div>
   )

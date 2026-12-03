@@ -55,6 +55,7 @@ import {
 import { PI_PACKAGES } from '../setup/pi-packages.ts'
 import type { ProofRun } from '../protocol/proofs.ts'
 import type { LudicrousFolder, LudicrousState } from '../protocol/ludicrous.ts'
+import type { PoolOverview } from '../protocol/pool.ts'
 import type { RoutineTemplatesList } from '../protocol/routine-templates.ts'
 import { METRICS_DAYS_MAX, type WorkMetrics } from '../protocol/metrics.ts'
 import type { ActivityEntry } from '../protocol/activity.ts'
@@ -1446,6 +1447,11 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
   },
+  'pool.overview': {
+    description: 'Read paired pool machines, their availability for a checkout, and active delegated jobs. Only the last known state, without contacting the machines.',
+    runs: 'host',
+    args: Type.Object({ cwd: Type.Optional(absolutePath) }, { additionalProperties: false }),
+  },
   // Proof runs of TLA+ models (050-tla-proofs). hobkin's own `hobkin proof` writes them, and these read, stop and repeat them.
   'proof.get': {
     description:
@@ -2031,6 +2037,7 @@ export interface CommandResults {
   'work.ludicrous.go': LudicrousState
   'work.ludicrous.stop': LudicrousState
   'work.ludicrous.folder': LudicrousFolder
+  'pool.overview': PoolOverview
   /** The whole run. */
   'proof.get': ProofRun
   /** What happened to the run, in a line. */
