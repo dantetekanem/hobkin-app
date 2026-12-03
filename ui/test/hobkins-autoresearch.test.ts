@@ -83,6 +83,14 @@ test('Autoresearch starts normal Home chat without automatically starting an exp
     { ...args, text: 'optimize test runtime' })
 })
 
+test('Autoresearch in a chosen project starts there, with no goal to discuss in Home first', () => {
+  const choice: EngineChoice = { kind: 'autoresearch', tier: 'high' }
+  const engine = engineOf(choice, models)
+  const args = startArgs({ cwd: '/Users/someone/code/app', choice, engine })
+  assert.deepEqual(args, { cwd: '/Users/someone/code/app', engine: { kind: 'tier', tier: 'high' }, mode: 'autoresearch' })
+  assert.deepEqual(checkArguments('hobkin.start', args), { ok: true })
+})
+
 test('Tab on Start cycles the Autoresearch tier and keeps Autoresearch chosen', () => {
   const tab = { key: 'Tab', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }
   assert.deepEqual(choiceOnTab(tab, { kind: 'autoresearch', tier: 'max' }), { kind: 'autoresearch', tier: 'fast' })

@@ -203,7 +203,8 @@ export function chosenFolder(offers: readonly FolderOffer[], last: string | null
 export function startArgs({ cwd, engine, choice, text }: StartForm): CommandArgs<'hobkin.start'> | null {
   if (!engine) return null
   const words = text?.trim()
-  if (choice?.kind === 'autoresearch') return { cwd, engine, mode: 'autoresearch', discussGoal: true, ...(words ? { text: words } : {}) }
+  // Only a chat in Home discusses its goal before a project is chosen; in a project the experiment's folder is known.
+  if (choice?.kind === 'autoresearch') return { cwd, engine, mode: 'autoresearch', ...(cwd === HOME_FOLDER ? { discussGoal: true } : {}), ...(words ? { text: words } : {}) }
   const selection = choice?.kind === 'tier' && engine.kind === 'claude' ? { selectedTier: choice.tier }
     : choice?.kind === 'pi' ? { selectedTier: null } : {}
   return { cwd, engine, ...selection, ...(words ? { text: words } : {}) }
