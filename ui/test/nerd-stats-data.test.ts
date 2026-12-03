@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  backupSummary, countOf, daysSince, routineCount, engineOf, formatCount, formatDate, formatDuration, formatPercent, formatUsd, refreshRate, tokenTotals,
+  backupSummary, countOf, daysSince, routineCount, engineOf, formatCount, formatDate, formatDuration, formatPercent, formatUsd, refreshRate, tokenTotals, tokenTotalsByModel,
 } from '../src/features/settings/nerd-stats-data.ts'
 
 const scalar = (value: number | null) => (value === null ? { value, state: 'unavailable' as const } : { value, state: 'complete' as const })
@@ -14,6 +14,33 @@ test('tokens and cost add up across runs, skipping what was not reported', () =>
   assert.deepEqual(tokenTotals({ runs }), { input: 100, output: 70, cacheRead: 10, cacheWrite: 5, total: 185, costUsd: 0.5, runs: 3, responses: 3 })
   assert.equal(tokenTotals(null), null)
   assert.equal(tokenTotals({ runs: [] })?.costUsd, null)
+})
+
+test('recent run usage groups by recorded model and harness, including unknown metadata', () => {
+  const runs = [
+    { runId: 'a', ...run(100, 10, 5, 2, 1, 0.5) },
+    { runId: 'b', ...run(20, 5, null, null, 1, 0) },
+    { runId: 'c', ...run(10, 2, null, null, 1, null) },
+    { runId: 'd', ...run(8, 1, null, null, 1, null) },
+    { runId: 'e', performance: null },
+  ] as never
+  const metadata = [
+    { id: 'a', model: 'provider/model', harness: 'pi' },
+    { id: 'b', model: 'provider/model', harness: 'pi' },
+    { id: 'c', model: 'provider/model', harness: 'pi', onClaudeCode: true as const },
+    { id: 'd', model: '', harness: 'pi' },
+    { id: 'outside', model: 'other', harness: 'pi' },
+  ]
+  const groups = tokenTotalsByModel({ runs }, metadata)
+  assert.deepEqual(groups.map(({ model, harness, totals }) => [model, harness, totals.total, totals.costUsd, totals.runs]), [
+    ['provider/model', 'pi', 142, 0.5, 2],
+    ['provider/model', 'claude', 12, null, 1],
+    [null, 'pi', 9, null, 1],
+    [null, null, 0, null, 1],
+  ])
+  assert.equal(groups.reduce((sum, group) => sum + group.totals.total, 0), tokenTotals({ runs })?.total)
+  assert.deepEqual(tokenTotalsByModel(null, metadata), [])
+  assert.deepEqual(tokenTotalsByModel({ runs: [] }, metadata), [])
 })
 
 test('backups summarise to count, size, newest and oldest', () => {

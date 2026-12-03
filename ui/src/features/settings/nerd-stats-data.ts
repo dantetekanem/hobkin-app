@@ -1,4 +1,4 @@
-import type { RunTelemetry } from '#shared/protocol/snapshot.ts'
+import type { RunSummary, RunTelemetry } from '#shared/protocol/snapshot.ts'
 
 export const formatPercent = (value: number | null): string => (value === null ? '—' : `${Math.round(value)}%`)
 
@@ -73,6 +73,8 @@ export interface TokenTotals {
 const plus = (sum: number, scalar: { value: number | null }) => sum + (scalar.value ?? 0)
 
 /** Totals across the runs the host still holds (at most 100), never one run on its own. Null without telemetry. */
+export function tokenTotals(telemetry: Pick<RunTelemetry, 'runs'>): TokenTotals
+export function tokenTotals(telemetry: Pick<RunTelemetry, 'runs'> | null | undefined): TokenTotals | null
 export function tokenTotals(telemetry: Pick<RunTelemetry, 'runs'> | null | undefined): TokenTotals | null {
   if (!telemetry) return null
   const totals: TokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, costUsd: null, runs: telemetry.runs.length, responses: 0 }
@@ -87,6 +89,27 @@ export function tokenTotals(telemetry: Pick<RunTelemetry, 'runs'> | null | undef
   }
   totals.total = totals.input + totals.output + totals.cacheRead + totals.cacheWrite
   return totals
+}
+
+/** Attribute parent-only usage to the run's recorded binding, not individual responses or helper usage. */
+export function tokenTotalsByModel(
+  telemetry: Pick<RunTelemetry, 'runs'> | null | undefined,
+  metadata: readonly Pick<RunSummary, 'id' | 'model' | 'harness' | 'onClaudeCode'>[],
+) {
+  const byId = new Map(metadata.map((run) => [run.id, run]))
+  const groups = new Map<string, { model: string | null; harness: string | null; runs: RunTelemetry['runs'] }>()
+  for (const run of telemetry?.runs ?? []) {
+    const recorded = byId.get(run.runId)
+    const model = recorded?.model?.trim() || null
+    const harness = recorded?.onClaudeCode ? 'claude' : recorded?.harness?.trim() || null
+    const key = JSON.stringify([model, harness])
+    const group = groups.get(key) ?? { model, harness, runs: [] }
+    group.runs.push(run)
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+    .map(({ model, harness, runs }) => ({ model, harness, totals: tokenTotals({ runs }) }))
+    .sort((a, b) => b.totals.total - a.totals.total)
 }
 
 export const formatUsd = (value: number | null): string => (value === null ? '—' : `$${value < 1 ? value.toFixed(3) : value.toFixed(2)}`)
