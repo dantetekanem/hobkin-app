@@ -23,9 +23,8 @@ const offered = skills => skills.filter(skill => !skill.disableModelInvocation);
 
 function refusal(name, known) {
   const notOffered = `No skill named "${name}" is offered to you`;
-  if (!known.length) return `${notOffered}, and you are offered no skills.`;
-
-  return `${notOffered}. You can load: ${known.map(skill => skill.name).join(', ')}.`;
+  const available = known.length ? `You can load: ${known.map(skill => skill.name).join(', ')}.` : 'No skills are enabled for this session.';
+  return `${notOffered}. If the skill is installed and allows assistant use, you can enable it for a new Hobkin session. ${available}`;
 }
 
 /**
