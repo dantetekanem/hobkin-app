@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { NODE_SIZE } from '#shared/review/layout.ts'
 import type { Review } from '#shared/review/types.ts'
 import { applyMemory, createReviewMemory } from '../src/features/review/state/memory.ts'
-import { pickTravel, rideOffset, wireEnds } from '../src/features/review/story/travel.ts'
+import { pickTravel, wireEnds } from '../src/features/review/story/travel.ts'
 import { wireCurve } from '../src/features/review/graph/wire-path.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
@@ -48,28 +48,11 @@ test('picks the connecting wire, or a straight glide when there is none', () => 
   assert.equal(pickTravel(view.edges, helpers, context), null)
 })
 
-test('the camera leans the way the wire bends, and lands exactly where it was sent', () => {
+test('a wire leaves the middle of the right edge of its source', () => {
   const edge = sample.edges.find((entry) => entry.id === `calls:${doingAfter}>${toolDoing}`)!
   const ends = wireEnds(edge, sample.nodes)
   const from = sample.nodes.find((node) => node.id === doingAfter)!
-  assert.deepEqual(ends.source, { x: from.position.x + NODE_SIZE.code.width, y: from.position.y + NODE_SIZE.code.height / 2 }, 'a wire leaves the middle of the right edge')
-
-  const curve = wireCurve(ends.source, ends.target)
-  for (const reversed of [false, true]) {
-    // At both ends the offset is nothing, so the camera starts and stops where the framing says.
-    assert.deepEqual(rideOffset(curve, reversed, 0), { x: 0, y: 0 })
-    assert.deepEqual(rideOffset(curve, reversed, 1), { x: 0, y: 0 })
-    // Along the way it is the gap between the wire and the straight line between its ends.
-    const at = reversed ? 0.75 : 0.25
-    const point = curve.pointAt(at)
-    const straight = { x: ends.source.x + (ends.target.x - ends.source.x) * at, y: ends.source.y + (ends.target.y - ends.source.y) * at }
-    const offset = rideOffset(curve, reversed, 0.25)
-    assert.ok(Math.abs(offset.x - (point.x - straight.x)) < 1e-9 && Math.abs(offset.y - (point.y - straight.y)) < 1e-9)
-  }
-  // The wire bends, so the lean is real.
-  assert.ok(Math.abs(rideOffset(curve, false, 0.25).y) > 1)
-  // A glide has no wire and no lean.
-  assert.deepEqual(rideOffset(null, false, 0.4), { x: 0, y: 0 })
+  assert.deepEqual(ends.source, { x: from.position.x + NODE_SIZE.code.width, y: from.position.y + NODE_SIZE.code.height / 2 })
 })
 
 test('a wire is a smooth curve with level ends, forward or back', () => {

@@ -4,8 +4,10 @@ import { test } from 'node:test'
 import { layoutZones, NODE_SIZE, nodeRect, ZONE_FRAME, zoneRects, type Rect, type ZoneNode } from '#shared/review/layout.ts'
 import { stressReview } from '#shared/review/stress.ts'
 import type { Review } from '#shared/review/types.ts'
-import { BESIDE_GAP, cameraFor, composeShot, FRAME, entryCamera, storyDock, frameStep, framingOf, headingsOf, placeCard, revealNode, toScreen, uncoveredArea, viewportFor, type Size } from '../src/features/review/story/camera.ts'
+import { BESIDE_GAP, cameraFor, composeShot, FRAME, openingFocus, storyDock, storyZoom, frameStep, framingOf, headingsOf, placeCard, revealNode, toScreen, uncoveredArea, viewportFor, type Camera, type Size } from '../src/features/review/story/camera.ts'
+import { createCameraRig } from '../src/features/review/story/rig.ts'
 import { arrange } from '../src/features/review/graph/arrange.ts'
+import { wireCurve } from '../src/features/review/graph/wire-path.ts'
 import { pullReview } from '../src/features/review/sample/pull.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
@@ -146,8 +148,8 @@ test('the camera never pulls back for what the focus is wired to', () => {
   assert.ok(Math.abs(closer.camera.zoom - whole.camera.zoom * FRAME.closer) < 1e-9)
 })
 
-test("the frame takes in the focus's caller and its card of tests only when they fit at a reading size", () => {
-  const area = uncoveredArea({ width: 1400, height: 900 }, { top: TOP, bottom: RAIL, left: 300 })
+test("the frame takes in the focus's caller and its card of tests only when they fit at the step's zoom", () => {
+  const area = uncoveredArea({ width: 1800, height: 1000 }, { top: TOP, bottom: RAIL, left: 300 })
   const node = { x: 840, y: 0, width: 288, height: 136 }
   const caller = { x: 420, y: 0, width: 288, height: 120 }
   const tests = { x: 476, y: 276, width: 288, height: 136 }
@@ -156,7 +158,7 @@ test("the frame takes in the focus's caller and its card of tests only when they
   assert.equal(inside(toScreen(caller, today.camera, area), area), false, 'framed alone, the caller is out of the frame')
 
   const shot = frameStep({ focus: [node], along: [caller, tests], others: [caller, tests], area, card })
-  assert.ok(shot.camera.zoom >= FRAME.reading - 1e-9, `framed at ${shot.camera.zoom}`)
+  assert.equal(shot.camera.zoom, today.camera.zoom, 'they never change the zoom')
   for (const rect of [node, caller, tests]) {
     const onScreen = toScreen(rect, shot.camera, area)
     assert.ok(inside(onScreen, area), 'the node, its caller and its tests are in the frame')
@@ -164,12 +166,18 @@ test("the frame takes in the focus's caller and its card of tests only when they
   }
   assert.ok(inside(shot.card!, area))
 
-  // Too far to take in at a reading size: framed as it always was. Of two, the one that fits comes in.
+  // Too far to take in at the step's zoom: framed as it always was. Of two, the one that fits comes in.
   const far = { ...caller, x: -2400 }
   assert.deepEqual(frameStep({ focus: [node], along: [far], others: [far, tests], area, card }), frameStep({ focus: [node], others: [far, tests], area, card }))
   const one = frameStep({ focus: [node], along: [far, tests], others: [far, tests], area, card })
   assert.ok(inside(toScreen(tests, one.camera, area), area) && !inside(toScreen(far, one.camera, area), area))
-  assert.ok(one.camera.zoom >= FRAME.reading - 1e-9)
+  assert.equal(one.camera.zoom, today.camera.zoom)
+
+  // A room where they would fit only further back: the step keeps its zoom, and they stay out.
+  const tight = uncoveredArea({ width: 800, height: 700 }, { top: TOP, bottom: RAIL, left: 0 })
+  const alone = frameStep({ focus: [node], area: tight })
+  const kept = frameStep({ focus: [node], along: [caller, tests], area: tight })
+  assert.deepEqual(kept, alone)
 })
 
 test('a focus spread too far to read keeps its card, its node and the nearest of the rest', () => {
@@ -265,24 +273,148 @@ test('only a step frames the camera: a node looked at is told where it is', () =
   assert.equal(framingOf({ first: true, kind: 'detour', focus: 1 }), 'step')
 })
 
-test('the opening and first walk keep the entry node centered beside the dock throughout the zoom', () => {
+/** The focus of each step of a review that has one, as the graph draws it. */
+const focusesOf = (review: Review) => review.story.filter((step) => step.focus.length > 0).map((step) => rectsOf(review, step.focus))
+/** The zooms a step is framed at, closest first: a little over full size down to the least its cards read at. */
+const LADDER = [1.2, 1.15, 1.1, 1.05, 1, 0.95, 0.9]
+/** A focus fits at a zoom when it is framed whole at it. */
+const fitsAt = (focus: readonly Rect[], area: Rect, zoom: number) => {
+  const shot = frameStep({ focus, area, maxZoom: zoom })
+  return shot.whole && shot.camera.zoom === zoom
+}
+
+test('the story keeps one zoom: every step whose focus fits at it is framed at it, and the rest only as far back as they need', async () => {
+  let walks = 0
+  for (const review of [sample, await stressReview(), arranged]) {
+    const focuses = focusesOf(review)
+    for (const canvas of canvases) {
+      for (const cover of covers(canvas)) {
+        // The step's card is docked at the right: the room beside it is what the story is framed in.
+        const graph = storyDock(uncoveredArea(canvas, cover)).graph
+        const zoom = storyZoom(focuses, graph)
+        const where = `${review.id} in ${canvas.width}x${canvas.height} under ${cover.bottom}`
+        assert.ok(LADDER.includes(zoom), `${where}: ${zoom} is one of the zooms a step reads at`)
+        // The closest zoom at which most steps' focus fits: one closer, no more than half would.
+        const fitting = (at: number) => focuses.filter((focus) => fitsAt(focus, graph, at)).length
+        if (zoom > FRAME.reading) assert.ok(fitting(zoom) * 2 > focuses.length, `${where}: most steps fit at ${zoom}`)
+        const closer = LADDER[LADDER.indexOf(zoom) - 1]
+        if (closer) assert.ok(fitting(closer) * 2 <= focuses.length, `${where}: most would not fit at ${closer}`)
+
+        // Walking the story: each step at the story's zoom, or, when its focus does not fit there, smaller only as far as
+        // it needs. The next step that fits is back at the story's zoom.
+        for (const focus of focuses) {
+          const shot = frameStep({ focus, area: graph, maxZoom: zoom })
+          if (fitsAt(focus, graph, zoom)) assert.equal(shot.camera.zoom, zoom, `${where}: a step that fits keeps the story's zoom`)
+          else if (shot.whole) {
+            assert.ok(shot.camera.zoom < zoom, `${where}: a step that does not fit is framed smaller`)
+            const above = LADDER[LADDER.indexOf(shot.camera.zoom) - 1]
+            if (above) assert.equal(fitsAt(focus, graph, above), false, `${where}: and no smaller than it needs`)
+          } else {
+            // Spread too far to read whole even at 0.9: its nearest nodes, at the least zoom its cards read at.
+            assert.ok(shot.camera.zoom <= FRAME.reading, `${where}: a spread step is framed at ${shot.camera.zoom}`)
+          }
+          walks += 1
+        }
+      }
+    }
+  }
+  assert.ok(walks > 5000)
+})
+
+test('the opening frames where the walk begins, at the story\'s zoom, never the whole graph at half size', () => {
   const area = { x: 300, y: 112, width: 850, height: 640 }
   const graph = storyDock(area).graph
   const entry = { x: 7000, y: -900, width: 280, height: 120 }
   const nodes = new Map([['helper', { ...entry, x: -2000 }], ['handler', entry]])
-  const story = [{ focus: [] }, { focus: ['handler', 'helper'] }, { focus: ['helper'] }]
-  const opening = entryCamera(story, 0, nodes, area)!
-  const firstWalk = entryCamera(story, 1, nodes, area)!
+  // The opening has no node of its own, and the first step's focus is not drawn: the walk begins at the first that is.
+  const story = [{ focus: [] }, { focus: ['folded'] }, { focus: ['handler'] }, { focus: ['helper'] }]
+  assert.deepEqual(openingFocus(story, nodes), ['handler'])
+  assert.equal(openingFocus([{ focus: [] }, { focus: ['folded'] }], nodes), null, 'with no node to walk, nothing')
 
-  assert.equal(opening.zoom, 0.5)
-  assert.ok(firstWalk.zoom > opening.zoom)
-  assert.deepEqual({ ...firstWalk, zoom: opening.zoom }, opening, 'only zoom changes')
-  for (const zoom of [opening.zoom, 0.8, firstWalk.zoom]) {
-    const box = toScreen(entry, { ...opening, zoom }, area)
-    assert.ok(Math.abs(box.x + box.width / 2 - (graph.x + graph.width / 2)) < 1e-8)
-    assert.ok(Math.abs(box.y + box.height / 2 - (graph.y + graph.height / 2)) < 1e-8)
+  const zoom = storyZoom([[entry], [{ ...entry, x: -2000 }]], graph)
+  const opening = frameStep({ focus: [entry], area: graph, maxZoom: zoom }).camera
+  assert.equal(opening.zoom, zoom)
+  const box = toScreen(entry, { ...opening, offsetX: (graph.width - area.width) / 2 }, area)
+  assert.ok(Math.abs(box.x + box.width / 2 - (graph.x + graph.width / 2)) < 1e-8, 'in the middle of the room beside the card')
+  assert.ok(Math.abs(box.y + box.height / 2 - (graph.y + graph.height / 2)) < 1e-8)
+})
+
+/** A camera rig whose spring the test plays by hand: each move's spring is kept, and its progress set as a frame would. */
+function rigByHand() {
+  const springs: number[] = []
+  const rig = createCameraRig({
+    animate: (_value, target) => {
+      springs.push(target)
+      return { stop: () => {} }
+    },
+  })
+  rig.setCanvas({ width: 1200, height: 800 }, { top: 112, bottom: 148 })
+  return { rig, springs }
+}
+
+/** The camera is on the straight line from one camera to another, at `p` of the way. */
+function onLine(camera: Camera, from: Camera, to: Camera, p: number, where: string) {
+  for (const key of ['x', 'y', 'zoom', 'offsetX'] as const) {
+    const [start, end] = [from[key] ?? 0, to[key] ?? 0]
+    assert.ok(Math.abs((camera[key] ?? 0) - (start + (end - start) * p)) < 1e-9, `${where}: ${key} is ${camera[key]} at ${p}, off the straight line`)
   }
-  assert.equal(entryCamera(story, 2, nodes, area), null, 'later steps use normal framing')
+}
+
+test('a move glides straight, on one spring, from where the camera is to where it lands', () => {
+  const { rig, springs } = rigByHand()
+  const from = { x: 0, y: 0, zoom: 1.1, offsetX: -120 }
+  const to = { x: 900, y: -300, zoom: 1.1, offsetX: -120 }
+  rig.goTo(from, { cut: true })
+  assert.deepEqual(springs, [], 'a cut has no spring')
+  // The wire between them ridden against its direction, so it loops far off the straight line.
+  const ride = { curve: wireCurve({ x: 900, y: -300 }, { x: 0, y: 0 }), reversed: true }
+  rig.goTo(to, { ride })
+  assert.deepEqual(springs, [1], 'one spring carries the whole move')
+  for (const p of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) {
+    rig.progress.set(p)
+    onLine(rig.current(), from, to, p, 'along a looping wire')
+  }
+  // The pulse still runs the wire, on the same progress.
+  assert.equal(rig.ride(), ride)
+
+  // A second move mid-flight glides straight from where the camera is.
+  rig.progress.set(0.4)
+  const here = rig.current()
+  const next = { x: -500, y: 700, zoom: 0.95 }
+  rig.goTo(next)
+  assert.deepEqual(springs, [1, 1])
+  assert.equal(rig.ride(), null, 'no wire joins them: no pulse')
+  for (const p of [0, 0.3, 0.6, 1]) {
+    rig.progress.set(p)
+    onLine(rig.current(), here, next, p, 'after a second move')
+  }
+  // The viewport React Flow is given is the camera's, in the area nothing covers.
+  assert.deepEqual(rig.viewport.get(), viewportFor(rig.current(), rig.area()))
+})
+
+test('the far look is decided by where a move lands, before it starts, and never changes while the graph moves', () => {
+  const { rig } = rigByHand()
+  const landed: number[] = []
+  rig.landing.on('change', (zoom) => landed.push(zoom))
+  rig.goTo({ x: 0, y: 0, zoom: 1.1 }, { cut: true })
+  assert.deepEqual(landed, [1.1], 'a cut decides it at once')
+
+  // G pulls far back: the cards show only their names from the start of the move, not halfway through it.
+  rig.goTo({ x: 400, y: 200, zoom: 0.3 })
+  assert.deepEqual(landed, [1.1, 0.3], 'decided as the move starts, by where it lands')
+  for (const p of [0.1, 0.4, 0.6, 0.9, 1]) rig.progress.set(p)
+  assert.deepEqual(landed, [1.1, 0.3], 'nothing changes while the graph moves')
+
+  // Back to a step mid-flight: decided again, once.
+  rig.progress.set(0.5)
+  rig.goTo({ x: 0, y: 0, zoom: 1.1 })
+  for (const p of [0.2, 0.7, 1]) rig.progress.set(p)
+  assert.deepEqual(landed, [1.1, 0.3, 1.1])
+
+  // The reviewer's own pinch: the far look follows their hand.
+  rig.takeFrom({ x: 10, y: 20, zoom: 0.5 })
+  assert.equal(rig.landing.get(), 0.5)
+  assert.equal(rig.current().zoom, 0.5)
 })
 
 test('the step dock reserves a strip on the right; opening code changes its height, not its anchor', () => {

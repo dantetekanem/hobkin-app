@@ -1,5 +1,5 @@
 /**
- * How the camera gets from one focus to the next: along the wire that joins them, or straight when none does.
+ * What joins one focus to the next: the wire the pulse runs while the camera glides straight between them, or none.
  */
 import { wirePins, type GraphFlow, type Point } from '#shared/review/layout.ts'
 import { connectingEdge } from '#shared/review/story.ts'
@@ -14,7 +14,7 @@ export interface Travel {
 }
 
 /**
- * The wire to ride from one focus to another, or null for a straight glide. `preferred` is the wire the review
+ * The wire the pulse runs from one focus to another, or null when none joins them. `preferred` is the wire the review
  * file names for the step, used when it does join the two.
  */
 export function pickTravel(edges: readonly ReviewEdge[], from: readonly string[], to: readonly string[], preferred?: string): Travel | null {
@@ -38,18 +38,7 @@ export function wireEnds(edge: Pick<ReviewEdge, 'from' | 'to'>, nodes: readonly 
   return wirePins(from, to, flow)
 }
 
-/**
- * How far off the straight line the camera is at progress `p` of a ride, so that it follows the wire's bend
- * and still starts and lands exactly where its framing says. Nothing for a glide.
- */
-export function rideOffset(curve: WireCurve | null, reversed: boolean, p: number): Point {
-  if (!curve || p <= 0 || p >= 1) return { x: 0, y: 0 }
-  const at = (t: number) => curve.pointAt(reversed ? 1 - t : t)
-  const [start, end, here] = [at(0), at(1), at(p)]
-  return { x: here.x - (start.x + (end.x - start.x) * p), y: here.y - (start.y + (end.y - start.y) * p) }
-}
-
-/** Where the pulse is on the wire at progress `p` of a ride. */
+/** Where the pulse is on the wire at progress `p` of a move: the camera glides straight, and the pulse runs the wire. */
 export function pulsePoint(curve: WireCurve, reversed: boolean, p: number): Point {
   return curve.pointAt(reversed ? 1 - p : p)
 }

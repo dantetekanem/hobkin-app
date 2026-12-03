@@ -263,11 +263,11 @@ function readingZooms(most: number, least: number): number[] {
 }
 
 /**
- * Frames a step (the user, 2026-11-12): its focus at a size its cards read at, from 0.9 to 1.2, and its card beside
- * the node it tells, in the uncovered area. The card takes the place that covers the least of the other nodes, on the
- * right first. The camera pulls back for what the focus is wired to only to take in its caller and its tests, and only
- * as far as they read (`along`). A focus spread too wide to read keeps the card's node in the frame with the nearest of
- * the rest. A card taller than the room scrolls.
+ * Frames a step (the user, 2026-11-12): its focus at the closest size its cards read at, from 0.9 up to `maxZoom` (the
+ * story's zoom, `storyZoom`), and its card beside the node it tells, in the uncovered area. The card takes the place
+ * that covers the least of the other nodes, on the right first. Its caller and its tests come into the frame only when
+ * they fit at that zoom (`along`): they never pull the camera back. A focus spread too wide to read keeps the card's
+ * node in the frame with the nearest of the rest. A card taller than the room scrolls.
  */
 export function frameStep({ focus, others = [], along = [], area, card = null, maxZoom = FRAME.maxZoom, reading = FRAME.reading }: StepFrameInput): StepFrame {
   const margin = marginOf(area)
@@ -347,13 +347,13 @@ export function frameStep({ focus, others = [], along = [], area, card = null, m
     }
   }
 
-  // The focus framed whole at a reading size takes in its caller and its tests, each while all of it still reads, the
-  // card covers none of it and covers no more of the rest than before.
+  // The focus framed whole at a reading size takes in its caller and its tests, each only while all of it fits at the
+  // step's own zoom (the user, 2026-12-03: no jumps), the card covers none of it and covers no more of the rest than before.
   if (chosen.fits && whole && chosen.zoom >= reading - 1e-9) {
     let taken: Rect[] = []
     for (const rect of along) {
       const wanted = [...taken, rect]
-      const trial = zooms.map((zoom) => optionAt(zoom, chosen.kept, full, wanted)).reduce((best, option) => (cheaper(option.cost, best.cost) ? option : best))
+      const trial = optionAt(chosen.zoom, chosen.kept, full, wanted)
       const coversNone = trial.cost[0] === 0
       const coversNoMore = trial.cost[2]! <= chosen.cost[2]!
       if (!trial.fits || !coversNone || !coversNoMore) continue
@@ -411,21 +411,31 @@ export function revealNode({ node, camera, area, card = null, others = [], maxZo
   return cameraFor({ x: viewport.x + dx, y: viewport.y + dy, zoom }, area)
 }
 
-/** With no story node to visit, center the overview on the graph itself. */
-export function overviewCamera(graph: readonly Rect[]): Camera {
-  const box = boundsOf(graph)
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2, zoom: 0.5 }
+/**
+ * The story's zoom (086-review-rework, the user, 2026-12-03: "the graphs are still doing weird jumps"): one zoom for
+ * every step of a review in the room it has beside the step's card, so walking the story never zooms in and out. It is
+ * the closest from 1.2 down to 0.9 at which most steps' focus fits whole, or 0.9 when none is. A step whose focus does
+ * not fit at it is framed smaller, only as far as it needs (`frameStep` with this as its `maxZoom`), and the next step
+ * that fits is back at it.
+ */
+export function storyZoom(focuses: readonly (readonly Rect[])[], area: Rect, { maxZoom = FRAME.maxZoom, reading = FRAME.reading }: { maxZoom?: number; reading?: number } = {}): number {
+  const shown = focuses.filter((focus) => focus.length > 0)
+  const margin = marginOf(area)
+  const room = { width: area.width - margin * 2, height: area.height - margin * 2 }
+  const fits = (focus: readonly Rect[], zoom: number) => {
+    const box = boundsOf(focus)
+    return box.width * zoom <= room.width + 0.5 && box.height * zoom <= room.height + 0.5
+  }
+  return readingZooms(Math.max(reading, maxZoom), reading).find((zoom) => shown.filter((focus) => fits(focus, zoom)).length * 2 > shown.length) ?? reading
 }
 
-/** The first zoom has one subject. Use the first drawn node of the first walk, not its callers or the graph bounds. */
-export function entryCamera(story: readonly { focus: readonly string[] }[], index: number, nodes: ReadonlyMap<string, Rect>, area: Rect): Camera | null {
-  const first = story.findIndex((step) => step.focus.some((id) => nodes.has(id)))
-  if (first < 0 || (index !== 0 && index !== first)) return null
-  const id = story[first]!.focus.find((id) => nodes.has(id))!
-  const node = nodes.get(id)!
-  const graph = storyDock(area).graph
-  const zoom = index === 0 ? 0.5 : frameStep({ focus: [node], area: graph }).camera.zoom
-  return { x: node.x + node.width / 2, y: node.y + node.height / 2, offsetX: (graph.width - area.width) / 2, zoom }
+/**
+ * Where the walk begins: the focus of the first step the graph draws a node of. The opening, which has no node of its
+ * own, frames it at the story's zoom, as that step does, so the first step changes the card and not the camera. Null
+ * when no step has a node drawn.
+ */
+export function openingFocus(story: readonly { focus: readonly string[] }[], drawn: ReadonlyMap<string, unknown>): string[] | null {
+  return story.map((step) => step.focus.filter((id) => drawn.has(id))).find((ids) => ids.length > 0) ?? null
 }
 
 /** The step stays at the top right. Its content height never changes the room a node is framed in. */

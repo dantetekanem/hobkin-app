@@ -6,7 +6,6 @@ import { nodeRect, type Rect } from '#shared/review/layout.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { drawnTrail, isChangedCode } from '../graph/trail.ts'
 import { wireCurve } from '../graph/wire-path.ts'
-import { regionsOf } from '../graph/zones.ts'
 import { inProofPanel } from '../keys.ts'
 import type { AskCommand } from '../panel/ask.ts'
 import { OUTLINE_ROOM } from '../outline/Outline.tsx'
@@ -17,7 +16,7 @@ import { useReduced, useRig, useSession, useSessionStore } from '../state/contex
 import { notesAbout, notesOnStep } from '../state/quick-notes.ts'
 import { BesideCard, type BesidePlace } from './Beside.tsx'
 import { testCardOf } from './node-tests.ts'
-import { cameraFor, composeShot, entryCamera, frameStep, framingOf, overviewCamera, placeCard, revealNode, storyDock, viewportFor, type Camera, type Size } from './camera.ts'
+import { cameraFor, composeShot, frameStep, framingOf, openingFocus, placeCard, revealNode, storyDock, storyZoom, viewportFor, type Camera, type Size } from './camera.ts'
 import { NotesBody } from './NotesBody.tsx'
 import { StepBody, type CardGraph } from './StepBody.tsx'
 import { CardBody, type CardContent } from './StepCard.tsx'
@@ -113,30 +112,37 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
     const first = last.current == null
     last.current = move.key
     const rectOf = new Map<string, Rect>(view.nodes.map((node) => [node.id, nodeRect(node.kind, node.position)]))
-    const told = focus.filter((id) => rectOf.has(id))
+    const drawn = (ids: readonly string[]) => ids.filter((id) => rectOf.has(id))
+    const told = drawn(focus)
     const graphArea = content ? dock.graph : area
+    // One zoom for the whole story, in the room beside the step's card: a step is framed at it, or smaller only when its
+    // focus does not fit there (the user, 2026-12-03: "the graphs are still doing weird jumps").
+    const zoom = storyZoom(view.story.map((step) => drawn(step.focus).map((id) => rectOf.get(id)!)), dock.graph)
+    /** A focus at the story's zoom, with the caller and the tests of its changed code when they fit at it too. */
+    const framed = (ids: readonly string[]): Camera => {
+      const changed = ids.find((id) => isChangedCode(nodeOf.get(id)))
+      const caller = changed ? drawnTrail(view, changed).at(-2) : undefined
+      const tests = changed ? testCardOf(view, changed) : null
+      const along = [caller, tests]
+        .filter((id): id is string => id != null && !ids.includes(id) && rectOf.has(id))
+        .map((id) => rectOf.get(id)!)
+      const shot = frameStep({ focus: ids.map((id) => rectOf.get(id)!), along, area: graphArea, maxZoom: zoom })
+      return { ...shot.camera, offsetX: (graphArea.width - area.width) / 2 }
+    }
     let target: Camera | null = null
     const framing = framingOf({ first, kind: move.kind, focus: told.length })
-    const entry = content?.kind === 'step' ? entryCamera(view.story, content.index, rectOf, area) : null
-    if (entry) {
-      target = entry
+    // The opening has no node of its own: it frames where the walk begins, as the walk's first step does.
+    const opening = content?.kind === 'step' && told.length === 0 ? openingFocus(view.story, rectOf) : null
+    if (opening) {
+      target = framed(opening)
     } else if (framing === 'reveal') {
       const now = cameraFor(rig.viewport.get(), graphArea)
       const camera = revealNode({ node: rectOf.get(told[0]!)!, camera: now, area: graphArea })
       if (camera) target = cameraFor(viewportFor(camera, graphArea), area)
     } else if (framing === 'step') {
-      const changed = told.find((id) => isChangedCode(nodeOf.get(id)))
-      const caller = changed ? drawnTrail(view, changed).at(-2) : undefined
-      const tests = changed ? testCardOf(view, changed) : null
-      const along = [caller, tests]
-        .filter((id): id is string => id != null && !told.includes(id) && rectOf.has(id))
-        .map((id) => rectOf.get(id)!)
-      const shot = frameStep({ focus: told.map((id) => rectOf.get(id)!), along, area: graphArea })
-      target = { ...shot.camera, offsetX: (graphArea.width - area.width) / 2 }
-    } else if (content?.kind === 'step') {
-      target = overviewCamera([...rectOf.values(), ...regionsOf(view.nodes, view.zones).map((region) => region.rect)])
+      target = framed(told)
     } else {
-      // G with nothing in focus: all of the graph, inside the uncovered area.
+      // G with nothing in focus, or a story with no node to walk: all of the graph, inside the uncovered area.
       target = composeShot({ focus: [...rectOf.values()], area, card: null, others: [] }).camera
     }
 
