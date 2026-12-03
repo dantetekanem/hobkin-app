@@ -240,8 +240,9 @@ test('what was read in the last day outlives a restart, and a merged change whos
   assert.equal(after.inUse(target, READ_KEPT_MS), true)
   assert.deepEqual(cleanUp({ root, now: NOW, closed: () => true, readRecently: (kept) => after.inUse(kept, READ_KEPT_MS) }), [])
 
-  // Merged long ago and cleaned up: only the summary stays, and opening it says so.
-  cleanUp({ root, now: NOW + 40 * DAY, closed: () => true })
+  // Merged long ago and cleaned up: only the summary stays, and opening it says so. Forty days after the last write,
+  // which the read above made at the real time, so the test does not run out as the calendar moves on.
+  cleanUp({ root, now: Math.max(NOW, Date.now()) + 40 * DAY, closed: () => true })
   assert.ok(existsSync(join(folder, 'change-review', head(1), 'summary.json')))
   assert.throws(() => make().get('change:shop:a1'), { message: 'Its review was cleaned up after the change was merged or closed; its summary is kept.' })
   assert.throws(() => make(true).get('change:shop:a1'), { message: 'Its review was cleaned up after the change was merged or closed; its summary is kept. Rebuild it to see it again.' })

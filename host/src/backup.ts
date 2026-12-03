@@ -29,7 +29,8 @@ import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEF
  * `leftOut` is the one rule for all of it. A restore never moves, deletes or rolls back any of it, and never takes it
  * from an archive.
  */
-const PROCESS_FILES = ['runtime.lock', 'runtime/lock-holder.json', 'client/host.json']
+// `worker.lock` is a compute pool worker's hold on its home (085-compute-pool).
+const PROCESS_FILES = ['runtime.lock', 'runtime/lock-holder.json', 'client/host.json', 'worker.lock']
 const NOT_RECORDS: readonly RegExp[] = [
   // Each project's working trees, the clone hobkin makes of it when it has no folder on this Mac (their git data is in
   // it), its review checkouts and its release builds.
@@ -42,6 +43,9 @@ const NOT_RECORDS: readonly RegExp[] = [
   /^jobs$/,
   // The search index over the notes, built again when it is missing.
   /^runtime\/\.qmd$/,
+  // The compute pool's pairings, with the tokens its machines know, and its jobs (085-compute-pool): a restore pairs again
+  // rather than carry the tokens.
+  /^runtime\/pool$/,
   // A Ludicrous run's agent transcripts and logs, the unfinished project code Stop saved as patches, its tools and its check logs.
   // The run's record, its counts and its report stay records.
   /^ludicrous\/[^/]+\/(?:sessions|logs|unfinished|bin|tools|shells|locks|checks|leaders)$/,
@@ -60,6 +64,7 @@ const NOT_RECORDS: readonly RegExp[] = [
 type Names = readonly (string | RegExp)[]
 
 const OWN_AT_HOME: Names = [
+  'skills', // skills-extension.mjs: the skills the user picked, one folder or a link to one each
   'AGENTS.md', // directions.mjs; host/src/directions.ts
   'answers.jsonl', // questions.mjs
   'canvas', // canvas.mjs; host/src/canvases.ts
@@ -114,7 +119,7 @@ const OWN_IN_RUNTIME: Names = [
   'memory-index.json', // memory-index.mjs
   'memory-use.jsonl', // memory-use.mjs: recalls and index builds
   'pasted', // paste-image.mjs
-  'pi-directions.json', // learning/pi-directions.mjs: the version of Pi's AGENTS.md last looked at and its proposal
+  'pi-directions.json', // retired with hobkin's copy of Pi's AGENTS.md rules; kept so an older backup still restores
   'presentation.json', // view.mjs
   'remote.json', // remote/credentials.mjs
   'report-attention.json', // telemetry.mjs
