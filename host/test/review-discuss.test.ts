@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '#shared/commands/registry.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
@@ -24,6 +25,9 @@ const OWN: DiscussFacts = { title: 'Say what hobkin is doing', repository: 'hobk
 const OWN_PULL: DiscussFacts = { ...OWN, pull: { number: 7, address: 'https://github.com/me/hobkin/pull/7', author: 'me' } }
 const MINE: DiscussFacts = { ...OWN_PULL, repository: 'me/hobkin', kind: 'mine' }
 const OTHER: DiscussFacts = { ...OWN_PULL, repository: 'them/rpg', kind: 'other', pull: { number: 183, address: 'https://github.com/them/rpg/pull/183', author: 'them' } }
+const HOME = '/home/hobkin'
+/** Where the scouts' answers for this review's large change are, at its head: beside its change review, in a home. */
+const scoutsIn = (home: string) => join(home, 'client', 'reviews', 'change+hobkin+7d02c9', 'change-review', HEAD.slice(0, 12), 'scouts.json')
 
 /** Everything a turn of the test's own waits for has happened. */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -125,10 +129,10 @@ function discussing(t: TestContext, options: Parameters<typeof fakeHobkins>[0] =
 }
 
 test("the brief by whose change it is: hobkin's own change and the user's own pull request may be changed, another author's may not", () => {
-  const own = discussBrief(ID, OWN)
-  const ownPull = discussBrief(ID, OWN_PULL)
-  const mine = discussBrief(ID, MINE)
-  const other = discussBrief(ID, OTHER)
+  const own = discussBrief(ID, OWN, HOME)
+  const ownPull = discussBrief(ID, OWN_PULL, HOME)
+  const mine = discussBrief(ID, MINE, HOME)
+  const other = discussBrief(ID, OTHER, HOME)
 
   // Each names the change, with no place left unfilled, and each kind has its own.
   for (const [facts, brief] of [[OWN, own], [OWN_PULL, ownPull], [MINE, mine], [OTHER, other]] as const) {
@@ -141,6 +145,9 @@ test("the brief by whose change it is: hobkin's own change and the user's own pu
     for (const command of ['map', 'code', 'show']) assert.ok(brief.includes(`hobkin review ${command} '{"id": "${ID}"`), command)
     assert.ok(brief.includes(`hobkin review note - <<'NOTE'\n{"id": "${ID}", "intent": "comment"`))
   }
+  // On a large change it reads the scouts' answers first, from the real path, and never takes an area not read as safe.
+  for (const brief of [own, other]) assert.ok(brief.includes(`scouts read its riskiest areas before the review was written, and kept their answers in \`${scoutsIn(HOME)}\`. Read that file first.`))
+  assert.match(own, /An area a scout marked `"read": false` was not read: it is unchecked, never safe\./)
   assert.match(own, /It is not a pull request\./)
   assert.match(ownPull, /It is pull request #7 at https:\/\/github\.com\/me\/hobkin\/pull\/7, written by me\./)
 
@@ -162,35 +169,35 @@ test('the brief names the code host the pull request is on, and a fact hobkin do
     pull: { number: 183, address: 'https://code.example.invalid/them/rpg/pull/183', author: null, host: 'corp' },
   }
 
-  const brief = discussBrief(ID, onNamedHost)
+  const brief = discussBrief(ID, onNamedHost, HOME)
 
   assert.match(brief, /Comment on corp, or open/)
   assert.match(brief, /written by an author corp did not name/)
   assert.match(brief, /Its folder on this Mac: not known to hobkin: work it out with git/)
   assert.doesNotMatch(brief, /GitHub/)
-  assert.match(discussBrief(ID, OWN), /Comment on any code host, or open/)
+  assert.match(discussBrief(ID, OWN, HOME), /Comment on any code host, or open/)
 })
 
 test('the first discussion starts one agent for the review on its folder, titled for it, with the brief and then the questions', async (t) => {
-  const { discuss, started, said, reviews } = discussing(t)
+  const { discuss, started, said, reviews, root } = discussing(t)
   assert.equal(reviews.status(ID).agent, null)
 
   const answer = await discuss('1. Why does billing retry?')
 
   assert.deepEqual(answer, { hobkin: '00000001', started: true, reopened: false, sent: true })
-  assert.deepEqual(started, [{ cwd: FOLDER, title: 'Review: Say what hobkin is doing', text: `${discussBrief(ID, OWN)}\n\n1. Why does billing retry?` }])
+  assert.deepEqual(started, [{ cwd: FOLDER, title: 'Review: Say what hobkin is doing', text: `${discussBrief(ID, OWN, root)}\n\n1. Why does billing retry?` }])
   assert.deepEqual(said, [])
   assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
 })
 
 test('with no words the agent starts with the brief alone, and with no folder it starts in the home folder', async (t) => {
   const facts = { ...OTHER, folder: null }
-  const { discuss, started } = discussing(t, { facts })
+  const { discuss, started, root } = discussing(t, { facts })
 
   const answer = await discuss()
 
   assert.deepEqual(answer, { hobkin: '00000001', started: true, reopened: false, sent: false })
-  assert.deepEqual(started, [{ cwd: '~', title: 'Review: Say what hobkin is doing', text: discussBrief(ID, facts) }])
+  assert.deepEqual(started, [{ cwd: '~', title: 'Review: Say what hobkin is doing', text: discussBrief(ID, facts, root) }])
 })
 
 test('a later discussion tells the same agent the words, and one with none only answers with it', async (t) => {
@@ -230,14 +237,14 @@ test('a review that never had an agent has nothing to end', async (t) => {
 })
 
 test('a hobkin that is gone is replaced by a new one, started with the brief', async (t) => {
-  const { discuss, hobkins, started } = discussing(t)
+  const { discuss, hobkins, started, root } = discussing(t)
   await discuss('1. Why?')
   hobkins.clear()
 
   const answer = await discuss('2. Again?')
 
   assert.deepEqual(answer, { hobkin: '00000002', started: true, reopened: false, sent: true })
-  assert.equal(started[1]?.text, `${discussBrief(ID, OWN)}\n\n2. Again?`)
+  assert.equal(started[1]?.text, `${discussBrief(ID, OWN, root)}\n\n2. Again?`)
 })
 
 test("a restart keeps which hobkin is the review's: a new host reads it from the home", async (t) => {

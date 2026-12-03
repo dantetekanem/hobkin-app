@@ -5,6 +5,7 @@ import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
 import { codeHostWords, fill, readPromptFile, titled } from './agent-prompt.ts'
+import { assessmentFolder } from './assessment.ts'
 import type { Reviews } from './reviews.ts'
 
 /**
@@ -57,8 +58,17 @@ type Agent = NonNullable<ReviewStatus['agent']>
 const template = readPromptFile(new URL('./discuss.md', import.meta.url))
 const NOT_KNOWN = 'not known to hobkin: work it out with git'
 
-/** The brief a review's agent starts with, with every place filled. */
-export function discussBrief(id: string, facts: DiscussFacts): string {
+/**
+ * Where the scouts of a large change keep their answers: `scouts.json` beside its change review, in the folder of the
+ * commit it is at (`packages/change-review/src/pipeline.ts`).
+ */
+function scoutsFile(root: string, id: string, head: string | null): string {
+  const target = targetOfReviewId(id)
+  return target && head ? join(assessmentFolder(root, target, head), 'scouts.json') : NOT_KNOWN
+}
+
+/** The brief a review's agent starts with, for the review kept in the home at `root`, with every place filled. */
+export function discussBrief(id: string, facts: DiscussFacts, root: string): string {
   const known = (value: string | null) => value ?? NOT_KNOWN
   const host = codeHostWords(facts.pull)
   const pull = facts.pull
@@ -79,6 +89,7 @@ export function discussBrief(id: string, facts: DiscussFacts): string {
     head: known(facts.head),
     start: known(facts.start),
     base: known(facts.base),
+    scouts: scoutsFile(root, id, facts.head),
     pull,
     host,
     ending,
@@ -202,7 +213,7 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify'>, 
     const state = kept ? await stateOf(kept.hobkin) : 'gone'
     if (!kept || state === 'gone') {
       const facts = await factsFor(seat, id)
-      const brief = discussBrief(id, facts)
+      const brief = discussBrief(id, facts, seat.root)
       const started = await seat.start({
         cwd: facts.folder ?? '~',
         title: discussTitle(facts.title),

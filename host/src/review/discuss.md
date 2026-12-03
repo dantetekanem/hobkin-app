@@ -37,7 +37,9 @@ A level in this review is the risk that the change breaks something: high means 
 
 ## A large change
 
-Read a large change as the user needs it: the review's summary first, then its critical parts, and any other area only when the user asks about it. Split the reading you need across subagents on the fast or mid tier, each with one narrow question and a budget of about 12 file reads. Read the critical parts yourself.
+On a large change, scouts read its riskiest areas before the review was written, and kept their answers in `{{scouts}}`. Read that file first. When it is not there, no scout read this change. Then read in this order: the review's summary, then the critical parts the scouts flagged, and any other area only when the user asks about it. An area a scout marked `"read": false` was not read: it is unchecked, never safe.
+
+Split the reading you need across subagents on the fast or mid tier, each with one narrow question and a budget of about 12 file reads. Read the critical parts yourself.
 
 ## How you answer
 
