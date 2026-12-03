@@ -1219,3 +1219,95 @@
 .dark .rv-moment {
   --rv-moment: var(--hb-surface-2);
 }
+
+/*
+ * The step's card, the BRIEF way (086-review-rework): where changed code is run from on one line under the bottom line,
+ * the catch in one line, how sure in one line that shows the tests when pressed, and the closing's list of what is left,
+ * each with its key. The rest of the card is drawn by the `.rv-step` rules beside the graph's (`graph/graph.css`).
+ */
+.rv-step-way {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 26px;
+  margin-top: -4px;
+  overflow: hidden;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.rv-step-way > .rv-step-from-label {
+  flex: none;
+  margin-right: 5px;
+}
+.rv-step-way > .rv-step-from-why {
+  flex: 1 1 auto;
+}
+/* Two lines at most, the whole of it in the tooltip. */
+.rv-step-catch,
+.rv-step-sure {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.rv-step-catch > span,
+.rv-step-sure-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.rv-step-catch > svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--hb-warn-fg);
+}
+.rv-step-catch[data-tone='bad'] > svg {
+  color: var(--hb-bad-fg);
+}
+/* A press on how sure shows the tests under it, so it answers the pointer as a row of them does. */
+button.rv-step-sure {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: calc(100% + 16px);
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+button.rv-step-sure:active {
+  transform: scale(0.98);
+}
+@media (hover: hover) and (pointer: fine) {
+  button.rv-step-sure:hover {
+    background: color-mix(in oklab, var(--hb-text) 8%, transparent);
+  }
+}
+button.rv-step-sure > svg:last-child {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--hb-muted);
+}
+.rv-step-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rv-step-left li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14.5px;
+  line-height: 1.45;
+}

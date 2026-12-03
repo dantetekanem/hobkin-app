@@ -1,8 +1,10 @@
 /**
  * What a step's card says about its unit, in plain words (the user, 2026-11-12: a card that only says "4 lines added" is
- * useless): how the change is proven, who it reaches, how it is undone, and what to watch once it ships. Pure.
+ * useless): how the change is proven, who it reaches, how it is undone, and what to watch once it ships. And the
+ * BRIEF's own lines (2026-12-03): the call for the whole change, the catch, and the tests in a few words. Pure.
  */
 import type { Unit } from '#shared/review/assessment.ts'
+import type { Tone } from '../../proofs/run/run-view.ts'
 
 type Facts = Unit['facts']
 
@@ -39,6 +41,8 @@ function said(words: string, evidence: string): string {
 }
 
 export const proofWords = (facts: Facts): string => said(PROOF[facts.proof.value], facts.proof.evidence)
+/** How it is proven, short, with no evidence: "Proven by tests of this code alone". */
+export const proofShort = (facts: Facts): string => PROOF[facts.proof.value]
 /** Who it reaches and how it is undone, short: "Runs for everyone. Undone by a rollback." */
 export const reachWords = (facts: Facts): string => `${EXPOSURE[facts.exposure.value]}. ${UNDO[facts.undo.value]}.`
 
@@ -80,7 +84,6 @@ export function plainSentences(text: string): string[] {
     })
 }
 
-/** The most a step's TL;DR says, and the most sentences it takes. */
 /**
  * What a step says in place of a rating: that the change has none yet, or that it was rated and nothing that runs
  * changed (only comments or blank lines, say). Null once the review has units to tell.
@@ -90,13 +93,15 @@ export function ratingGap(units: readonly unknown[] | null | undefined): string 
   return units.length === 0 ? 'Nothing that runs changed.' : null
 }
 
-export const TLDR = { characters: 300, sentences: 3 } as const
+/** The most a step's TL;DR says, and the most sentences it takes. */
+export const TLDR = { characters: 220, sentences: 2 } as const
 const LINE_COUNT = /^(?:(?:New|Removed) in this change\. )?(?:[\d,]+ lines? (?:added|removed)(?: and [\d,]+ lines? removed)?|No lines changed)\.$/
 
 /**
  * A step told in one short paragraph (the user, 2026-11-12: "a TLDR of 1 paragraph, TOP"): the step's own words first,
- * which the host writes from the model's when it has them, else the first sentence of what its unit says changed. Two
- * or three sentences, about 300 characters at most. Never a count of lines, never the engine's own sentences.
+ * which the host writes from the model's when it has them, else the first sentence of what its unit says changed. At
+ * most two sentences and about 220 characters, the BRIEF's why (2026-12-03). Never a count of lines, never the
+ * engine's own sentences.
  */
 export function tldrOf(step: { text: string }, unit: { what: string } | null | undefined): string {
   const own = LINE_COUNT.test(step.text.trim()) ? [] : plainSentences(step.text)
@@ -116,4 +121,65 @@ export function tldrOf(step: { text: string }, unit: { what: string } | null | u
 /** A note the blind check left on a unit, as a question it could not settle: told apart from the reviewer's own questions. */
 export function isBlindNote(question: { text: string; why?: string }): boolean {
   return /^The blind check\b/.test(question.text) || /^The blind check\b/.test(question.why ?? '')
+}
+
+// ───────────────────────────── The BRIEF's lines (086-review-rework) ─────────────────────────────
+
+const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+/**
+ * The catch of a part that needs a look (the user, 2026-12-03: the BRIEF's one thing that could make it wrong): the first
+ * sentence of the first reason it has its level, in plain words. Null for a safe part, or one with no reason said.
+ */
+export function catchOf(unit: Pick<Unit, 'level' | 'why_level'>): string | null {
+  if (unit.level === 'safe') return null
+  return unit.why_level.map((reason) => plainSentences(reason)[0]).find((sentence) => sentence != null) ?? null
+}
+
+/** The call the change review's parts make for the whole change: "2 parts need you" for the parts that can break, else "Safe to merge". */
+export function changeCall(units: readonly Pick<Unit, 'level'>[]): string {
+  const high = units.filter((unit) => unit.level === 'high').length
+  return high === 0 ? 'Safe to merge' : `${counted(high, 'part needs', 'parts need')} you`
+}
+
+/**
+ * The review's notices that limit how far it can be trusted, each said as a catch in plain words, the one that limits it
+ * most first. Every other notice is hobkin's own limit and stays in the panel's notes (the user, 2026-12-03).
+ */
+const TRUST_LIMITS: readonly (readonly [RegExp, (found: RegExpMatchArray) => string])[] = [
+  [/Callers and callees are not shown:/, () => 'Callers are not shown: the scan did not run.'],
+  [/([\d,]+) files? (?:is|are) summarized without/, (found) => `Parts may be missing: ${found[1]} ${found[1] === '1' ? 'file is' : 'files are'} only summarized.`],
+  [/The call-graph scan stopped early/, () => 'Callers may be missing: the scan stopped early.'],
+  [/are not shown: the scans used the time they had/, () => 'Callers further out may be missing: the scan ran out of time.'],
+  [/the scan could not list every caller|the scan listed only/i, () => 'Callers may be missing: the scan could not list them all.'],
+]
+
+/** The one notice of a review that changes how far it can be trusted, as one catch line. Null when none does. */
+export function trustCatch(notices: readonly string[]): string | null {
+  for (const [pattern, words] of TRUST_LIMITS) {
+    const found = notices.map((notice) => notice.match(pattern)).find((match) => match != null)
+    if (found) return words(found)
+  }
+  return null
+}
+
+/** How a card's tests went, in a few words: "3 tests pass", "3 tests, 1 fails", "1 test did not run". Null with none. */
+export function testsWords(tests: readonly { status?: string }[]): string | null {
+  if (tests.length === 0) return null
+  const passed = tests.filter((test) => test.status === 'passed' || test.status === 'proves-change').length
+  const failed = tests.filter((test) => test.status === 'failed').length
+  const unran = tests.length - passed - failed
+  if (tests.length === 1) return `1 test ${passed ? 'passes' : failed ? 'fails' : 'did not run'}`
+  if (passed === tests.length) return `${tests.length} tests pass`
+  return [`${tests.length} tests`, failed ? counted(failed, 'fails', 'fail') : null, unran ? `${unran} did not run` : null].filter(Boolean).join(', ')
+}
+
+/** What TLC said of the models in focus, by the worst of them: "1 model fails", "2 models hold". Null with none. */
+export function modelsWords(models: readonly { tone: Tone }[]): string | null {
+  if (models.length === 0) return null
+  const of = (...tones: Tone[]) => models.filter((model) => tones.includes(model.tone)).length
+  if (of('bad')) return counted(of('bad'), 'model fails', 'models fail')
+  if (of('live')) return `${counted(of('live'), 'model', 'models')} checking`
+  if (of('quiet')) return `${counted(of('quiet'), 'model', 'models')} not checked`
+  return counted(models.length, 'model holds', 'models hold')
 }

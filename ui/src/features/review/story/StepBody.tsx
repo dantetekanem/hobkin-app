@@ -6,19 +6,17 @@ import type { ReviewNode } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import type { Tone } from '../../proofs/run/run-view.ts'
-import { isLineCount } from '../graph/arrange.ts'
-import { KIND, LevelBadge, statusOf } from '../graph/kinds.tsx'
+import { LevelBadge, statusOf } from '../graph/kinds.tsx'
 import { isChangedCode, originWords, trailOf, type Trail } from '../graph/trail.ts'
 import { AskLink } from '../panel/AskLink.tsx'
 import { questionAsk } from '../panel/ask.ts'
 import { pressRow, rowWords } from '../proof/beside.ts'
-import { secondReader, unitMark } from '../reading/model.ts'
 import { useReduced, useSession, useSessionStore } from '../state/context.tsx'
+import { briefOf, type CatchPart, type EyebrowPart, type ReadMore, type SurePart, type TodoPart } from './brief.ts'
 import type { ModelLine } from './node-models.ts'
-import { firstTests, NO_TEST, noTestWords, splitTests, TEST_HEADINGS, testsFor, type TestsGraph } from './node-tests.ts'
+import { firstTests, splitTests, TEST_HEADINGS, testsFor, type FocusTest, type TestsGraph } from './node-tests.ts'
 import type { CardContent } from './StepCard.tsx'
 import { useModelLines } from './use-model-checks.ts'
-import { isBlindNote, plainSentences, proofWords, reachWords, tldrOf, watchWords } from './words.ts'
 
 /**
  * What the card needs to know of the graph: the review's wires, what each test covers, the cards of folded tests, every
@@ -48,101 +46,234 @@ interface BodyProps {
   /** What to say in place of a rating (`ratingGap`), or null when the change review has units. */
   gap: string | null
   graph: CardGraph
-  /** Sends words to hobkin. Null where hobkin is not connected, as in a sample review. */
+  /** Sends words to the review's agent. Null where hobkin is not connected, as in a sample review. */
   ask: ((text: string) => Promise<boolean>) | null
   actions: CardActions
   canOpenCode: boolean
-  /** While the code panel is open it explains the unit beside its code, so the card keeps only its name and its tests. */
-  brief: boolean
+  /** While the code panel is open it explains the unit beside its code, so the card keeps its eyebrow, its bottom line, its way in and how sure. */
+  compact: boolean
   /** The node whose code the panel shows, or null when it is closed. */
   code: string | null
 }
 
-/** The most of a list "Read more" shows: each part is short. */
-const MOST = 3
 /** The most tests the card lists before the rest wait behind "Show N more". */
 const TESTS_SHOWN = 4
 
 /**
- * The step told on its card beside its node (the user, 2026-11-12: "that step must be a TLDR of 1 paragraph, TOP. the
- * rest must be in a 'Read More'"). On top, its level, its title, where changed code is run from, and one short
- * paragraph. Under them, always, the tests of what is in focus (the user, 2026-11-14), so every move shows them in the
- * same place. "Read more", closed at first, holds the rest, each part short: where the unit says it sits, why it is
- * rated so, its questions with a way to ask hobkin, how it is proven, who it reaches, what to watch and what it holds.
- * Open code is always at the bottom. A node the reviewer went to off the path is told the same way, with the way back.
- * Beside its level, the level the blind check's second reader would give it instead, where it disagreed. Drawn twice:
- * once unseen, to measure it.
+ * The card of a step, or of a node looked at off the story, told the BRIEF way (`brief.ts`; the user, 2026-12-03: "the
+ * review box show a lot of non-needed information"): the same parts in the same places on every step, and a part with
+ * nothing to say takes no room. Its place and level, the bottom line, where changed code is run from on one line, why in
+ * two sentences, the catch, how sure on one line that shows the tests when pressed, the questions the review leaves with
+ * a Discuss each, and Read more for the rest. Open code and the way back come last. Beside its level, the level the
+ * blind check's second reader would give it instead, where it disagreed. Drawn twice: once unseen, to measure it.
  */
-export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOpenCode, brief, code }: BodyProps) {
-  const [more, setMore] = useState(false)
-  const node = content.kind === 'node' ? content.node : undefined
-  const focus = content.kind === 'step' ? content.step.focus : [content.node.id]
+export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOpenCode, compact, code }: BodyProps) {
+  const focus = useMemo(() => (content.kind === 'step' ? content.step.focus : [content.node.id]), [content])
   const changed = focus.find((id) => isChangedCode(graph.nodeOf.get(id)))
   const trail = useMemo(() => (changed ? trailOf(graph, changed) : null), [changed, graph])
-  const level = unit?.level ?? (content.kind === 'step' ? content.step.level : content.node.level)
-  const second = unit ? secondReader(blind, unit) : null
-  const tldr = tldrOf(content.kind === 'step' ? content.step : { text: isLineCount(content.node.summary) ? '' : content.node.summary }, unit)
-  const details = unit ? unitDetails(unit, ask) : nodeDetails(content, graph)
+  const tests = useMemo(() => testsFor(focus, graph), [focus, graph])
   const models = useModelLines(focus)
+  const parts = briefOf({ content, unit, blind, gap, tests, models, from: trail != null, graph, compact })
   useTipOccasion('origin', trail?.origin && changed)
   useTipOccasion('story', content.kind === 'step' && focus[0])
 
   return (
     <div className="rv-step-body">
-      <div className="rv-step-eyebrow">
-        <span>{content.kind === 'step' ? `Step ${content.index + 1} of ${content.total}` : node ? `${KIND[node.kind].label} · ${statusOf(node).text}` : null}</span>
-        {level ? <LevelBadge level={level} critical={unit?.critical} mark={unit ? unitMark(unit) : null} /> : null}
-        {second ? <span>Second reader: would give {second}</span> : null}
-      </div>
-      <h3 className="rv-step-claim">{content.kind === 'step' ? content.step.title : content.node.title}</h3>
-      {trail ? <From trail={trail} nodeOf={graph.nodeOf} onGo={actions.goTo} /> : null}
-      {brief ? null : (
-        <>
-          {tldr ? <p className="rv-step-text">{tldr}</p> : null}
-          {gap ? <p className="rv-step-quiet">{gap}</p> : null}
-        </>
-      )}
-      {/* In the same place in the tree with the code open or closed, so its list stays as the reviewer left it. */}
-      <Tests focus={focus} graph={graph} unit={unit} models={models} code={code} onShow={actions.showTest} />
-      {brief ? null : (
-        <>
-          {details.length > 0 ? (
-            <>
-              <button type="button" className="rv-step-more" aria-expanded={more} onClick={() => setMore((open) => !open)}>
-                {more ? 'Read less' : 'Read more'}
-                {more ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-              </button>
-              {more ? <div className="rv-step-details">{details}</div> : null}
-            </>
+      {/* Each part keyed by its name, so how sure keeps its list open or closed as the code panel opens and closes. */}
+      {parts.map((part) => {
+        switch (part.part) {
+          case 'eyebrow':
+            return <Eyebrow key="eyebrow" part={part} />
+          case 'claim':
+            return (
+              <h3 key="claim" className="rv-step-claim">
+                {part.text}
+              </h3>
+            )
+          case 'from':
+            return trail ? <From key="from" trail={trail} nodeOf={graph.nodeOf} onGo={actions.goTo} /> : null
+          case 'why':
+            return (
+              <p key="why" className="rv-step-text">
+                {part.text}
+              </p>
+            )
+          case 'catch':
+            return <Catch key="catch" part={part} />
+          case 'sure':
+            return (
+              <Sure key="sure" part={part}>
+                <Tests tests={tests} models={models} code={code} onShow={actions.showTest} />
+              </Sure>
+            )
+          case 'todo':
+            return unit ? <Questions key="todo" part={part} unit={unit} ask={ask} /> : null
+          case 'more':
+            return <More key="more" more={part.more} />
+        }
+      })}
+      {compact ? null : (
+        <div className="rv-step-actions">
+          {canOpenCode ? (
+            <button type="button" className="rv-step-action" onClick={actions.openCode}>
+              Open code
+              <Kbd>
+                <CornerDownLeft />
+              </Kbd>
+            </button>
           ) : null}
-          <div className="rv-step-actions">
-            {canOpenCode ? (
-              <button type="button" className="rv-step-action" onClick={actions.openCode}>
-                Open code
-                <Kbd>
-                  <CornerDownLeft />
-                </Kbd>
-              </button>
-            ) : null}
-            {content.kind === 'node' && content.backTo != null ? (
-              <button type="button" className="rv-step-action" onClick={actions.back}>
-                <ArrowLeft aria-hidden="true" />
-                Back to step {content.backTo + 1}
-                <Kbd>B</Kbd>
-              </button>
-            ) : null}
-          </div>
-        </>
+          {content.kind === 'node' && content.backTo != null ? (
+            <button type="button" className="rv-step-action" onClick={actions.back}>
+              <ArrowLeft aria-hidden="true" />
+              Back to step {content.backTo + 1}
+              <Kbd>B</Kbd>
+            </button>
+          ) : null}
+        </div>
       )}
     </div>
   )
 }
 
+/** The step's place, or the node's kind and state, with the part's level, and the second reader's where it disagreed. */
+export function Eyebrow({ part }: { part: EyebrowPart }) {
+  return (
+    <div className="rv-step-eyebrow">
+      <span>{part.text}</span>
+      {part.level ? <LevelBadge level={part.level} critical={part.critical} mark={part.mark} /> : null}
+      {part.second ? <span>Second reader: would give {part.second}</span> : null}
+    </div>
+  )
+}
+
+/** The catch: what could make it wrong, on two lines at most, the whole of it in its tooltip. */
+export function Catch({ part }: { part: CatchPart }) {
+  return (
+    <p className="rv-step-catch" data-tone={part.tone} title={part.whole}>
+      <TriangleAlert aria-hidden="true" />
+      <span>{part.text}</span>
+    </p>
+  )
+}
+
+const SURE_ICON: Readonly<Record<SurePart['tone'], LucideIcon>> = { ok: Check, bad: X, quiet: Minus }
+
 /**
- * Where changed code is run from (spec 055), always in this place under the title and always two lines tall, so nothing
- * under it moves: the origin with its kind and how many other ways in there are, then each call on the way to the
- * code's own caller, each a press that goes to it (B comes back); or why there is none. A long way shortens its names,
- * each whole in its tooltip.
+ * How sure: the proof and the tests on one line, the proof's evidence in its tooltip. With tests to show, a press shows
+ * them under it, closed at first (the user, 2026-12-03: the tests folded behind that line).
+ */
+export function Sure({ part, children }: { part: SurePart; children?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const Icon = SURE_ICON[part.tone]
+  const line = (
+    <>
+      <Icon className="rv-tests-icon" data-tone={part.tone} aria-hidden="true" />
+      <span className="rv-step-sure-text">{part.text}</span>
+    </>
+  )
+  if (!part.list || !children) {
+    return (
+      <p className="rv-step-sure" title={part.whole}>
+        {line}
+      </p>
+    )
+  }
+  return (
+    <>
+      <button type="button" className="rv-step-sure" aria-expanded={open} aria-label={`${part.text}. ${open ? 'Hide' : 'Show'} the tests`} title={part.whole} onClick={() => setOpen((shown) => !shown)}>
+        {line}
+        {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+      </button>
+      {open ? children : null}
+    </>
+  )
+}
+
+/** The questions the review leaves the reader, each with a Discuss that hands it to the review's agent. */
+function Questions({ part, unit, ask }: { part: TodoPart; unit: Unit; ask: BodyProps['ask'] }) {
+  return (
+    <Section title="Questions for you">
+      <ul className="rv-step-list">
+        {part.items.map((item) => (
+          // Keyed by its words, so another step's question never shows this one's "Sent".
+          <li key={item.text} className="rv-step-question">
+            <span>{item.text}</span>
+            {item.discuss ? <AskLink words={questionAsk(unit, item)} ask={ask} compact /> : null}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+/** "Read more", closed at first: where it sits, why its level, who it reaches, what to watch and what it holds. */
+function More({ more }: { more: ReadMore }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="rv-step-more" aria-expanded={open} onClick={() => setOpen((shown) => !shown)}>
+        {open ? 'Read less' : 'Read more'}
+        {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+      </button>
+      {open ? (
+        <div className="rv-step-details">
+          {more.where ? <p className="rv-step-where">{more.where}</p> : null}
+          {more.level ? (
+            <Section title={more.level.title}>
+              <ul className="rv-step-list">
+                {more.level.reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+          {more.blind.map((note) => (
+            <Line key={note} text={note} className="rv-step-line rv-step-quiet" />
+          ))}
+          {more.reaches ? (
+            <Section title="Who it reaches">
+              <p className="rv-step-fact">{more.reaches}</p>
+            </Section>
+          ) : null}
+          {more.watch.length > 0 ? (
+            <Section title="What to watch">
+              <ul className="rv-step-list">
+                {more.watch.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+          {more.holds.length > 0 ? (
+            <Section title="What it holds">
+              <ul className="rv-step-list">
+                {more.holds.map((member) => (
+                  <li key={member.name}>
+                    <code>{member.name}</code> {member.what}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+          {more.facts.map((fact) =>
+            fact.tone === 'quiet' ? (
+              <Line key={fact.key} text={fact.text} className="rv-step-line rv-step-quiet" />
+            ) : (
+              <p key={fact.key} className="rv-step-fact" data-tone={fact.tone}>
+                {fact.text}
+              </p>
+            ),
+          )}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * Where changed code is run from (spec 055), on one line under the bottom line and only for changed code: the origin
+ * with its kind, each call on the way to the code's own caller, each a press that goes to it (B comes back), and how
+ * many other ways in there are; or why there is none. A long way shortens its names, each whole in its tooltip.
  */
 function From({ trail, nodeOf, onGo }: { trail: Trail; nodeOf: CardGraph['nodeOf']; onGo: (id: string) => void }) {
   const hop = (id: string, at: number) => {
@@ -168,37 +299,31 @@ function From({ trail, nodeOf, onGo }: { trail: Trail; nodeOf: CardGraph['nodeOf
   }
   const [origin, ...calls] = trail.chain
   return (
-    <div className="rv-step-from" aria-label="Where it is run from">
+    <div className="rv-step-way" aria-label="Where it is run from">
       <span className="rv-step-from-label">From</span>
       {trail.why != null ? (
         <span className="rv-step-from-why" title={trail.why}>
           {trail.why}
         </span>
       ) : origin == null ? (
-        <span className="rv-step-from-line">
-          <span className="rv-step-from-why">
-            <span className="rv-step-hop-kind">{originWords(trail.origin!.kind)}</span>
-            It starts here.
-          </span>
+        <span className="rv-step-from-why">
+          <span className="rv-step-hop-kind">{originWords(trail.origin!.kind)}</span>
+          It starts here.
         </span>
       ) : (
         <>
-          <span className="rv-step-from-line">
-            {hop(origin, 0)}
-            {trail.more > 0 ? (
-              <span className="rv-step-from-more">
-                +{trail.more} more {trail.more === 1 ? 'way' : 'ways'} in
-              </span>
-            ) : null}
-          </span>
-          <span className="rv-step-from-line">
-            {calls.map((id, at) => (
-              <Fragment key={id}>
-                <ChevronRight className="rv-step-from-sep" aria-hidden="true" />
-                {hop(id, at + 1)}
-              </Fragment>
-            ))}
-          </span>
+          {hop(origin, 0)}
+          {calls.map((id, at) => (
+            <Fragment key={id}>
+              <ChevronRight className="rv-step-from-sep" aria-hidden="true" />
+              {hop(id, at + 1)}
+            </Fragment>
+          ))}
+          {trail.more > 0 ? (
+            <span className="rv-step-from-more">
+              +{trail.more} more {trail.more === 1 ? 'way' : 'ways'} in
+            </span>
+          ) : null}
         </>
       )}
     </div>
@@ -206,24 +331,20 @@ function From({ trail, nodeOf, onGo }: { trail: Trail; nodeOf: CardGraph['nodeOf
 }
 
 /**
- * The tests of what is in focus, under three headings always there (spec 055): There before, Added or edited, and
- * Removed, an empty one saying None. Each by name and result, a failed one first, and a press on one shows its code
- * without leaving the node. Its own tests come first, then those that reach it through a caller, each saying which.
- * Past four, the rest wait behind "Show N more", each heading keeping one of its own while there is room. A model in
- * focus says what TLC said of it at the reviewed head, under them. When the change review names what proves it and no
- * test of the review covers it, the card says that.
+ * The tests of what is in focus, shown under how sure, under three headings always there (spec 055): There before,
+ * Added or edited, and Removed, an empty one saying None. Each by name and result, a failed one first, and a press on one
+ * shows its code without leaving the node. Its own tests come first, then those that reach it through a caller, each
+ * saying which. Past four, the rest wait behind "Show N more", each heading keeping one of its own while there is room.
+ * A model in focus says what TLC said of it at the reviewed head, under them.
  */
-function Tests({ focus, graph, unit, models, code, onShow }: { focus: readonly string[]; graph: TestsGraph; unit: Unit | undefined; models: readonly ModelLine[]; code: string | null; onShow: (id: string) => void }) {
+function Tests({ tests, models, code, onShow }: { tests: readonly FocusTest[]; models: readonly ModelLine[]; code: string | null; onShow: (id: string) => void }) {
   const [all, setAll] = useState(false)
-  const tests = testsFor(focus, graph)
   const split = splitTests(tests)
   // One test behind a button would take the room of its own row: the list folds only when it hides two or more.
   const folds = tests.length > TESTS_SHOWN + 1
   const shown = folds && !all ? firstTests(split, TESTS_SHOWN) : null
-  const proven = tests.length === 0 && models.length === 0 ? noTestWords(unit) : NO_TEST
   return (
     <section className="rv-step-tests" aria-label="Tests">
-      <h4 className="rv-step-section-title">Tests</h4>
       {TEST_HEADINGS.map(([key, words]) => {
         const listed = split[key]
         const rows = shown ? listed.filter((test) => shown.has(test.id)) : listed
@@ -258,7 +379,6 @@ function Tests({ focus, graph, unit, models, code, onShow }: { focus: readonly s
           </div>
         )
       })}
-      {proven !== NO_TEST ? <p className="rv-step-quiet">{proven}</p> : null}
       {folds ? (
         <button type="button" className="rv-step-more" aria-expanded={all} onClick={() => setAll((open) => !open)}>
           {all ? 'Show fewer' : `Show ${tests.length - TESTS_SHOWN} more`}
@@ -321,7 +441,7 @@ function ModelRow({ model }: { model: ModelLine }) {
   )
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="rv-step-section" aria-label={title}>
       <h4>{title}</h4>
@@ -336,86 +456,3 @@ const Line = ({ text, className = 'rv-step-line' }: { text: string; className?: 
     {text}
   </p>
 )
-
-/** What "Read more" holds for a step the change review told, each part short. The way in is on the card already. */
-function unitDetails(unit: Unit, ask: BodyProps['ask']): ReactNode[] {
-  const where = plainSentences(unit.where).join(' ')
-  const why = unit.why_level.map((reason) => plainSentences(reason).join(' ')).filter(Boolean).slice(0, MOST)
-  const questions = unit.questions.filter((question) => !isBlindNote(question))
-  const blind = unit.questions.filter(isBlindNote)
-  const watch = watchWords(unit).slice(0, MOST)
-  return [
-    where ? (
-      <p key="where" className="rv-step-where">
-        {where}
-      </p>
-    ) : null,
-    why.length > 0 ? (
-      <Section key="why" title={unit.level === 'safe' ? 'Why it is safe' : `Why it is ${unit.level === 'high' ? 'high' : 'mid'} risk`}>
-        <ul className="rv-step-list">
-          {why.map((reason) => (
-            <li key={reason}>{reason}</li>
-          ))}
-        </ul>
-      </Section>
-    ) : null,
-    questions.length > 0 ? (
-      <Section key="questions" title="Questions for you">
-        <ul className="rv-step-list">
-          {questions.map((question) => (
-            // Keyed by its words, so another step's question never shows this one's "Asked".
-            <li key={question.text} className="rv-step-question">
-              <span>{question.text}</span>
-              <AskLink words={questionAsk(unit, question)} ask={ask} />
-            </li>
-          ))}
-        </ul>
-      </Section>
-    ) : null,
-    ...blind.map((note) => <Line key={note.text} text={`Blind check: ${note.text}`} className="rv-step-line rv-step-quiet" />),
-    <Section key="proof" title="Proof">
-      <p className="rv-step-fact">{proofWords(unit.facts)}</p>
-      <p className="rv-step-fact">{reachWords(unit.facts)}</p>
-    </Section>,
-    watch.length > 0 ? (
-      <Section key="watch" title="What to watch">
-        <ul className="rv-step-list">
-          {watch.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </Section>
-    ) : null,
-    unit.members && unit.members.length > 1 ? (
-      <Section key="members" title="What it holds">
-        <ul className="rv-step-list">
-          {unit.members.slice(0, MOST + 2).map((member) => (
-            <li key={member.name}>
-              <code>{member.name}</code> {member.what}
-            </li>
-          ))}
-        </ul>
-      </Section>
-    ) : null,
-  ].filter((part) => part != null)
-}
-
-/**
- * What "Read more" holds for a step or a node the change review has not told: what the graph knows of its nodes. Its
- * tests and its way in are on the card already.
- */
-function nodeDetails(content: CardContent, graph: CardGraph): ReactNode[] {
-  const nodes = (content.kind === 'step' ? content.step.focus : [content.node.id]).map((id) => graph.nodeOf.get(id)).filter((node): node is ReviewNode => node != null)
-  const covered = nodes.filter((node) => node.kind === 'test' && graph.covers[node.id]).map((node) => graph.nodeOf.get(graph.covers[node.id]!)?.title)
-  const io = nodes.find((node) => node.io && (node.io.in || node.io.out))?.io
-  return [
-    covered.length > 0 ? <p key="covers" className="rv-step-fact">Covers {covered.join(', ')}.</p> : null,
-    io ? (
-      <p key="io" className="rv-step-fact">
-        In: {io.in || 'nothing'}. Out: {io.out || 'nothing said'}.
-      </p>
-    ) : null,
-    ...nodes.map((node) => (node.warning ? <p key={`${node.id}:warning`} className="rv-step-fact" data-tone="bad">{node.warning}</p> : null)),
-    ...nodes.map((node) => (node.unwired ? <Line key={`${node.id}:alone`} text={`Not linked: ${node.unwired}`} className="rv-step-line rv-step-quiet" /> : null)),
-  ].filter((part) => part != null)
-}

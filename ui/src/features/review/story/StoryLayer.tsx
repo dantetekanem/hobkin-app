@@ -8,7 +8,6 @@ import { drawnTrail, isChangedCode } from '../graph/trail.ts'
 import { wireCurve } from '../graph/wire-path.ts'
 import { inProofPanel } from '../keys.ts'
 import type { AskCommand } from '../panel/ask.ts'
-import { OUTLINE_ROOM } from '../outline/Outline.tsx'
 import { STEPS_STRIP, stepsPanelWidth } from '../panel/StepsPanel.tsx'
 import { useAskHobkin } from '../panel/use-ask.ts'
 import { unitInFocus } from '../reading/model.ts'
@@ -54,9 +53,9 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
   const panelOpen = useSession((session) => session.panelOpen)
   const code = useSession((session) => session.code)
   const codeOpen = code != null
-  const outline = useSession((session) => session.outline)
-  // The steps panel covers the left of the canvas by as much of it as is on screen, and the outline beside it when open.
-  const side = (panelOpen ? stepsPanelWidth(canvas.width) : STEPS_STRIP) + (outline ? OUTLINE_ROOM : 0)
+  // The steps panel covers the left of the canvas by as much of it as is on screen. The outline floats over the graph and
+  // takes no room from it (086-review-rework).
+  const side = panelOpen ? stepsPanelWidth(canvas.width) : STEPS_STRIP
   const area = rig.area(panelHeight, side)
 
   const content = useMemo<CardContent | null>(() => {
@@ -99,9 +98,9 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
   )
 
   const dock = storyDock(area)
-  const beside = content != null && focus.length > 0
-  // With the code panel open, it explains the unit beside its code, and the card keeps only the step's name.
-  const brief = beside && codeOpen
+  // With the code panel open, it explains the unit beside its code, and the card keeps its eyebrow, its bottom line, its
+  // way in and how sure.
+  const compact = content != null && focus.length > 0 && codeOpen
   const canOpenCode = own.some((id) => (nodeOf.get(id)?.anchors.length ?? 0) > 0)
   const last = useRef<number | null>(null)
 
@@ -112,21 +111,20 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
     const first = last.current == null
     last.current = move.key
     const rectOf = new Map<string, Rect>(view.nodes.map((node) => [node.id, nodeRect(node.kind, node.position)]))
-    const drawn = (ids: readonly string[]) => ids.filter((id) => rectOf.has(id))
-    const told = drawn(focus)
+    const told = focus.filter((id) => rectOf.has(id))
+    /** The boxes of those of these nodes the graph draws. */
+    const rectsOf = (ids: readonly (string | null | undefined)[]) => ids.flatMap((id) => (id ? (rectOf.get(id) ?? []) : []))
     const graphArea = content ? dock.graph : area
     // One zoom for the whole story, in the room beside the step's card: a step is framed at it, or smaller only when its
     // focus does not fit there (the user, 2026-12-03: "the graphs are still doing weird jumps").
-    const zoom = storyZoom(view.story.map((step) => drawn(step.focus).map((id) => rectOf.get(id)!)), dock.graph)
+    const zoom = storyZoom(view.story.map((step) => rectsOf(step.focus)), dock.graph)
     /** A focus at the story's zoom, with the caller and the tests of its changed code when they fit at it too. */
     const framed = (ids: readonly string[]): Camera => {
       const changed = ids.find((id) => isChangedCode(nodeOf.get(id)))
       const caller = changed ? drawnTrail(view, changed).at(-2) : undefined
       const tests = changed ? testCardOf(view, changed) : null
-      const along = [caller, tests]
-        .filter((id): id is string => id != null && !ids.includes(id) && rectOf.has(id))
-        .map((id) => rectOf.get(id)!)
-      const shot = frameStep({ focus: ids.map((id) => rectOf.get(id)!), along, area: graphArea, maxZoom: zoom })
+      const along = rectsOf([caller, tests].filter((id) => id != null && !ids.includes(id)))
+      const shot = frameStep({ focus: rectsOf(ids), along, area: graphArea, maxZoom: zoom })
       return { ...shot.camera, offsetX: (graphArea.width - area.width) / 2 }
     }
     let target: Camera | null = null
@@ -165,11 +163,12 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
     <>
       {content ? (
         <DockedCard box={dock.card} area={area} label={content.kind === 'step' ? 'This step' : 'This node'} placeKey={content.key}>
-          {beside ? (
-            <StepBody content={content} unit={unit} blind={blind} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} brief={brief} code={code} />
-          ) : content.kind === 'step' ? (
-            <CardBody content={content} review={review} />
-          ) : null}
+          {/* The opening tells the whole change and the closing what is left; every other step and node is a step's card. */}
+          {content.kind === 'step' && content.step.kind !== 'walk' ? (
+            <CardBody content={content} units={units} />
+          ) : (
+            <StepBody content={content} unit={unit} blind={blind} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} compact={compact} code={code} />
+          )}
         </DockedCard>
       ) : null}
       <NotesBeside area={area} step={content ? dock.card : null} />

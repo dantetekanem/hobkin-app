@@ -23,12 +23,12 @@ test("a step's TL;DR is one short paragraph of plain words, never the engine's",
   assert.deepEqual(plainSentences(engine), ["show in app/controllers/comments_controller.rb (lines 2 to 13) was changed, with 4 changed lines.", "It now loads the comment's post first."])
   assert.deepEqual(plainSentences('Floor rule 3: no test executes the changed lines.'), ['No test executes the changed lines.'])
 
-  // The step's own words come first, two or three sentences, about 300 characters at most.
+  // The step's own words come first, at most two sentences and about 220 characters (the BRIEF's why, 2026-12-03).
   const unit = { title: 'show loads the post first', what: 'It loads the post before the comment. Then it renders both.' }
-  assert.equal(tldrOf({ text: 'One. Two. Three. Four.' }, unit), 'One. Two. Three.')
+  assert.equal(tldrOf({ text: 'One. Two. Three. Four.' }, unit), 'One. Two.')
   const long = `${'A sentence that goes on and on about what changed. '.repeat(10)}`.trim()
-  assert.ok(tldrOf({ text: long }, unit).length <= 300)
-  assert.ok(tldrOf({ text: 'x'.repeat(500) }, unit).endsWith('…') && tldrOf({ text: 'x'.repeat(500) }, unit).length <= 300)
+  assert.ok(tldrOf({ text: long }, unit).length <= 220)
+  assert.ok(tldrOf({ text: 'x'.repeat(500) }, unit).endsWith('…') && tldrOf({ text: 'x'.repeat(500) }, unit).length <= 220)
   // Without words of its own, or only a count of lines, the unit's first sentence says it.
   assert.equal(tldrOf({ text: '' }, unit), 'It loads the post before the comment.')
   assert.equal(tldrOf({ text: '4 lines added and 1 line removed.' }, unit), 'It loads the post before the comment.')
