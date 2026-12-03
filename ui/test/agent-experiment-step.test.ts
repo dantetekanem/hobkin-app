@@ -18,12 +18,11 @@ test("each of pi-autoresearch's calls is a step of its own with its arguments an
   ]
 
   const steps = stepsOf(entries)
-  assert.deepEqual(steps.map((step) => step.kind), ['shell', 'experiment', 'experiment', 'experiment', 'shell'])
-  const [, init, kept, running] = steps
-  assert.ok(init?.kind === 'experiment' && kept?.kind === 'experiment' && running?.kind === 'experiment')
+  assert.deepEqual(steps.map((step) => step.kind), ['shell', 'experiment', 'experiment', 'shell'])
+  const [, init, kept] = steps
+  assert.ok(init?.kind === 'experiment' && kept?.kind === 'experiment')
   assert.deepEqual([init.name, init.args.name, init.output], ['init_experiment', 'Faster sort', '✅ Experiment initialized'])
   assert.deepEqual([kept.name, kept.state, kept.facts], ['run_experiment', 'done', facts])
-  assert.deepEqual([running.state, running.facts], ['running', { elapsed: '4s' }])
   // A job that ended while the run was out stopped it.
   const stopped = stepsOf(entries, { ended: true })[3]
   assert.equal(stopped?.kind === 'experiment' && stopped.state, 'stopped')

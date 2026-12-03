@@ -6,7 +6,6 @@ import { useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { play } from '@/features/sound/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { resolveTourKey } from './keys.ts'
@@ -116,11 +115,6 @@ function TourLayer() {
   useLayoutEffect(() => {
     if (card.current) setCardHeight(card.current.offsetHeight)
   }, [flow.at, win.width])
-
-  // With sound on, hobkin says a syllable as each stop arrives.
-  useEffect(() => {
-    play('talk', { word: step.title })
-  }, [flow.at])
 
   // Next takes the keyboard as each stop arrives.
   useLayoutEffect(() => {

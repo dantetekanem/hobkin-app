@@ -41,9 +41,8 @@ import { hostStore } from '@/lib/host/client.ts'
 import { runWork, useWorkUi, useWorkView } from '@/features/work/store.ts'
 import { clampAgents, hoodRow } from '@/features/work/agents-at-once.ts'
 import { AgentsStepper } from '@/features/work/AgentsStepper.tsx'
-import { play } from '@/features/sound/index.ts'
 import { AGENTS, BUDGET, OPACITY, OPEN_BY_DEFAULT, activeThemeLabel, budgetUse, formatTokens, stepBudget, type ActiveTheme, type BlockKind } from './rules.ts'
-import { useSettings, type FontSize, type Movement, type TypeFace } from './store.ts'
+import { useSettings, type FontSize, type MessageReveal, type Movement, type SoundStyle, type TypeFace } from './store.ts'
 import { usageSwitch, useUsageUpload } from './usage-upload.ts'
 
 /**
@@ -79,6 +78,7 @@ export function SettingsScreen() {
         <PetTile />
         <MovementTile />
         <SoundTile />
+        <MessageRevealTile />
         <OpenBlocksTile />
         <WhatLeaves />
         <Keys />
@@ -625,6 +625,24 @@ function MovementTile() {
   )
 }
 
+const REVEALS = [
+  { value: 'natural', label: 'Natural', says: 'Prose appears as it’s written. Code and tool results wait until they’re complete.' },
+  { value: 'blocks', label: 'Blocks', says: 'Each block appears when it’s complete.' },
+] as const
+
+function MessageRevealTile() {
+  const mode = useSettings((state) => state.messageReveal)
+  const choose = useSettings((state) => state.setMessageReveal)
+  const current = REVEALS.find((option) => option.value === mode)!
+  return (
+    <Tile name="Message rendering" value={current.label} className="col-span-6 @max-[820px]:col-span-2">
+      <p className="text-[12px] text-muted-foreground">{current.says}</p>
+      <Choice<MessageReveal> label="Message rendering" value={mode} options={REVEALS} onChoose={choose} />
+    </Tile>
+  )
+}
+
+const SOUND_STYLES = [{ value: 'basic', label: 'Basic' }, { value: 'lively', label: 'Lively' }] as const
 const SOUND_CHOICES: readonly { value: 'on' | 'off'; label: string }[] = [
   { value: 'on', label: 'On' },
   { value: 'off', label: 'Off' },
@@ -634,19 +652,28 @@ const SOUND_CHOICES: readonly { value: 'on' | 'off'; label: string }[] = [
 function SoundTile() {
   const sound = useSettings((state) => state.sound)
   const setSound = useSettings((state) => state.setSound)
-  const choose = (value: 'on' | 'off') => {
-    setSound(value === 'on')
-    if (value === 'on') play('cheer')
-  }
+  const style = useSettings((state) => state.soundStyle)
+  const setStyle = useSettings((state) => state.setSoundStyle)
 
   return (
-    <Tile name="Sound" value={sound ? 'On' : 'Off'} className="col-span-3 @max-[820px]:col-span-2">
-      <div className="flex flex-1 items-end justify-between gap-3">
-        <p className="max-w-[26ch] text-[12px] text-muted-foreground">{sound ? 'Soft sounds as hobkin talks and hops, and a chime for notifications.' : 'hobkin makes no sound.'}</p>
-        <Hob mood={sound ? 'listening' : 'idle'} size={72} />
-      </div>
-      <Choice label="Sound" value={sound ? 'on' : 'off'} options={SOUND_CHOICES} onChoose={choose} />
-    </Tile>
+    <Rise className="col-span-3 @max-[820px]:col-span-2">
+      <section aria-label="Sound" data-part="card" className="flex h-full flex-col gap-4 rounded-3xl bg-background p-5">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="eyebrow">Sound</h2>
+          <Choice label="Sound" value={sound ? 'on' : 'off'} options={SOUND_CHOICES} onChoose={value => setSound(value === 'on')} />
+        </header>
+        <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            {sound && <>
+              <span className="text-[13px] font-medium">Sound style</span>
+              <Choice<SoundStyle> label="Sound style" value={style} options={SOUND_STYLES} onChoose={setStyle} />
+            </>}
+            <p className="max-w-[34ch] text-[12px] text-muted-foreground">{!sound ? 'hobkin makes no sound.' : style === 'basic' ? 'Chimes for notifications and questions.' : 'Chimes and hobkin’s reactions. Typing and navigation stay quiet.'}</p>
+          </div>
+          <Hob mood={sound ? 'listening' : 'idle'} size={56} />
+        </div>
+      </section>
+    </Rise>
   )
 }
 

@@ -40,16 +40,25 @@ test('a heading, list item or quote waits for its first whole word', () => {
   assert.equal(settle('> - [x] Tag the'), '> - [x] Tag')
 })
 
-test('a code block waits for its first word of code, then grows as it arrives until it closes', () => {
+test('a fenced block waits until it closes, regardless of its contents', () => {
   assert.equal(settle('Look:\n\n```ts\n'), 'Look:\n')
   // An opening still being written waits too, even with a space in it.
   assert.equal(settle('Look:\n\n```ts file.ts '), 'Look:\n')
-  assert.equal(settle('Look:\n\n```ts\nconst a = 1'), 'Look:\n\n```ts\nconst a =')
-  assert.equal(settle('Look:\n\n```ts\nconst a = 1\n'), 'Look:\n\n```ts\nconst a = 1\n')
-  assert.equal(settle('Look:\n\n```ts\nconst a = 1\nconst b = 2\n``'), 'Look:\n\n```ts\nconst a = 1\nconst b = 2\n')
-  // Inside a code block, what looks like Markdown is only code.
-  assert.equal(settle('```\n| a | b |\n'), '```\n| a | b |\n')
-  assert.equal(settle('```\nconst x = **y and'), '```\nconst x = **y')
+  assert.equal(settle('Look:\n\n```ts\nconst a = 1'), 'Look:\n')
+  assert.equal(settle('Look:\n\n```ts\nconst a = 1\n'), 'Look:\n')
+  assert.equal(settle('Look:\n\n```ts\nconst a = 1\nconst b = 2\n``'), 'Look:\n')
+  for (const fence of ['```', '```hobkin-pet', '```hobkin-files', '```copy', '~~~ts']) {
+    assert.equal(settle(`${fence}\n| a | b |\n`), '')
+    assert.equal(settle(`${fence}\nconst x = **y and`), '')
+  }
+  const closed = '```ts\nconst a = 1\n```'
+  assert.equal(settle(closed), '')
+  assert.equal(settle(`${closed}not-a-close\n`), '')
+  assert.equal(nextReveal(`${closed}\n`, '', false), `${closed}\n`)
+  assert.equal(nextReveal(closed, '', true), closed)
+  assert.equal(settle('Before.\n\n> ```ts\n> code\n> ``'), 'Before.\n')
+  assert.equal(settle('````\ncode\n```'), '')
+  assert.equal(settle('~~~\ncode\n```'), '')
   assert.equal(settle('```\nx\n```\nAfter.\n'), '```\nx\n```\nAfter.\n')
 })
 
@@ -144,7 +153,7 @@ test('no character is lost and the order holds, however the text arrives', () =>
     assert.doesNotMatch(next, /\| Step[^\n]*\n?$/, 'a table header never shows without its divider')
     assert.doesNotMatch(next, /(^|\n)(#+|-)\s*$/, 'a heading or list item never shows without a word')
     assert.equal((line.match(/\*\*/g)?.length ?? 0) % 2, 0, 'bold never shows still open')
-    assert.equal((line.match(/`/g)?.length ?? 0) % 2, 0, 'code never shows still open')
+    assert.equal((line.match(/`/g)?.length ?? 0) % 2, 0, 'inline code never shows still open')
     assert.doesNotMatch(line, /\[[^\]]*$|\]\([^)]*$/, 'a link never shows still open')
     shown = next
   }

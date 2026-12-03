@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 
 const clean = value => typeof value === 'string'
@@ -280,6 +281,9 @@ export class JobActivity {
    * when it put some there, so a feed that takes each message whole, as a saved run is read back, never walks it.
    */
   said = -1;
+  // Pi's queued message has no run id. Pair each delivery with the other source once, in either order.
+  unmatchedReports = [];
+  persistedReports = new Set();
 
   /**
    * `most` keeps only the latest entries, for a feed with no end such as the main chat's. `mostOutput` bounds each tool's output
@@ -324,18 +328,19 @@ export class JobActivity {
     }
   }
 
-  text(index, value, append = false) {
+  text(index, value, phase) {
     if (!Number.isInteger(index) || index < 0 || typeof value !== 'string') return;
     const id = `message:${this.message}:${index}`;
     let entry = this.byId.get(id);
     if (!entry) {
-      entry = this.add({ id, kind: 'assistant', text: '' });
+      entry = this.add({ id, kind: 'assistant', text: '', ...(phase === 'delta' ? { state: 'running' } : {}) });
       this.said = this.message;
     }
     // The kept text is already clean, and two clean texts make a clean one, so only the new part is cleaned.
-    const text = append ? entry.text + clean(value) : clean(value);
-    if (text === entry.text) return;
+    const text = phase === 'delta' ? entry.text + clean(value) : clean(value);
+    if (text === entry.text && (phase !== 'end' || entry.state === 'completed')) return;
     entry.text = text;
+    if (phase === 'end') entry.state = 'completed';
     this.changed(entry);
   }
 
@@ -377,6 +382,10 @@ export class JobActivity {
   reduce(event) {
     if (!event || typeof event !== 'object') return;
 
+    if (event.type === 'agent_report_persisted') {
+      if (isAgentReport(event.message)) this.report(event.message, true);
+      return; // A display event must never advance the current Pi message or change its visibility.
+    }
     if (event.type === 'entry_appended' && event.entry?.type === 'custom' && event.entry.customType === 'hobkin-cache-miss') {
       const { id, data } = event.entry;
       const key = `cache-miss:${id}`;
@@ -406,8 +415,8 @@ export class JobActivity {
         this.hidden = true;
       }
       if (!this.hidden) {
-        if (part?.type === 'text_delta') this.text(part.contentIndex, part.delta, true);
-        if (part?.type === 'text_end') this.text(part.contentIndex, part.content);
+        if (part?.type === 'text_delta') this.text(part.contentIndex, part.delta, 'delta');
+        if (part?.type === 'text_end') this.text(part.contentIndex, part.content, 'end');
       }
     } else if (event.type === 'message_end') {
       if (isGroupWake(event.message)) {
@@ -432,7 +441,7 @@ export class JobActivity {
         }
         content.forEach((part, index) => {
           if (part?.display === false) return;
-          if (part?.type === 'text') this.text(index, part.text);
+          if (part?.type === 'text') this.text(index, part.text, event.message.role === 'assistant' ? 'end' : undefined);
           if (part?.type === 'toolCall') this.tool(part.id, part.name, 'running', part.arguments);
         });
       }
@@ -446,14 +455,36 @@ export class JobActivity {
   }
 
   /** A report one of the run's agents sent back, as its own step (`AGENT_REPORT`), not as words the agent said. */
-  report(message) {
+  report(message, persisted = false) {
     const details = message.details && typeof message.details === 'object' ? message.details : {};
     const input = {
       name: typeof details.name === 'string' && details.name ? details.name : 'An agent',
       ok: details.ok !== false,
+      elapsedMs: boundedNumber(details.elapsedMs),
+      tokens: boundedNumber(details.tokens),
       summary: typeof details.summary === 'string' ? details.summary : '',
     };
-    this.tool(`report-${this.message}`, AGENT_REPORT, input.ok ? 'completed' : 'failed', input, message.content);
+    let id = `report-${this.message}`;
+    if (persisted) {
+      if (!details.runId || !details.reportId || this.persistedReports.has(details.reportId)) return;
+      this.persistedReports.add(details.reportId);
+      if (this.persistedReports.size > MOST_STEPS) this.persistedReports.delete(this.persistedReports.values().next().value);
+      id = `report-${details.runId}`;
+    }
+    if (!details.grouped) {
+      // The summary may be shortened for the row and Pi measures elapsed again when queuing it.
+      const signature = createHash('sha256').update(JSON.stringify([input.name, input.tokens, outputText(message.content)])).digest('hex');
+      const match = this.unmatchedReports.findIndex(other => other.signature === signature && other.persisted !== persisted);
+      if (match < 0) {
+        this.unmatchedReports.push({ signature, persisted, id });
+        if (this.unmatchedReports.length > MOST_STEPS) this.unmatchedReports.shift();
+      } else {
+        id = this.unmatchedReports.splice(match, 1)[0].id;
+        if (!this.byId.has(`tool:${id}`)) return; // Its place already scrolled out of the bounded feed.
+      }
+    }
+    this.tool(id, AGENT_REPORT, input.ok ? 'completed' : 'failed', input, message.content);
+    if (persisted && Number.isFinite(details.createdAt)) this.byId.get(`tool:${id}`).at = details.createdAt;
   }
 
   /**
@@ -470,7 +501,10 @@ export class JobActivity {
       const ok = member.status === 'reported' && outcome !== 'failed' && outcome !== 'cancelled';
       const file = reportFile(member, team);
       const input = { name, ok, summary: typeof member.summary === 'string' ? member.summary : '', ...(file ? { team, file } : {}) };
-      this.tool(`report-${member.runId ?? member.slotId ?? name}`, AGENT_REPORT, ok ? 'completed' : 'failed', input);
+      const id = `report-${member.runId ?? member.slotId ?? name}`;
+      const stored = this.byId.get(`tool:${id}`);
+      if (stored?.output) Object.assign(input, JSON.parse(stored.input), { ok }); // Keep measured usage and the full report.
+      this.tool(id, AGENT_REPORT, ok ? 'completed' : 'failed', input);
     }
   }
 

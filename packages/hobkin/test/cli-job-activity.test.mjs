@@ -57,6 +57,7 @@ test('a snapshot is the same list while nothing in the feed changes, and a chang
   const second = feed.snapshot();
   assert.notEqual(second, first);
   assert.equal(second[0], first[0], 'the words did not change');
+  assert.equal(second[0].state, 'running', 'a tool finishing does not finish the assistant’s text block');
   assert.equal(second[1].state, 'completed');
   assert.equal(first[1].state, 'running', 'a list handed out is never rewritten');
 
@@ -137,11 +138,34 @@ test("a report one of the run's agents sent back is a step of its own: who sent 
     { kind: 'tool', name: 'agent_report', state: 'failed' },
     { kind: 'assistant', name: undefined, state: undefined },
   ]);
-  assert.deepEqual(JSON.parse(entries[0].input), { name: 'scout', ok: true, summary: 'The redirect drops the session' });
+  assert.deepEqual(JSON.parse(entries[0].input), { name: 'scout', ok: true, summary: 'The redirect drops the session', elapsedMs: 4000, tokens: 1200 });
   assert.equal(entries[0].output, '## Findings\nThe redirect drops the session cookie.');
   assert.equal(entries[1].output, 'eslint is missing');
   assert.notEqual(entries[0].id, entries[1].id);
   assert.equal(entries[2].text, 'Another custom note', 'any other message shown to the user stays words');
+});
+
+test('persisted and queued handoffs produce one card in either order, without splitting live text', () => {
+  const message = { role: 'custom', customType: 'pi-extended-teams-report', display: true, content: 'Whole report', details: { name: 'helper', summary: 'Done.', ok: true, tokens: 432, elapsedMs: 3052 } };
+  const stored = { type: 'agent_report_persisted', message: { ...message, details: { ...message.details, runId: 'run-1', reportId: 'report-1', createdAt: 9200, elapsedMs: 3050 } } };
+  const delivered = { type: 'message_end', message };
+  for (const reversed of [false, true]) {
+    const feed = new JobActivity();
+    if (reversed) feed.accept(delivered);
+    feed.accept(update('text_delta', { delta: 'First ' }));
+    feed.accept(stored);
+    feed.accept(stored);
+    const early = feed.snapshot().filter(row => row.name === 'agent_report');
+    assert.equal(early.length, 1);
+    assert.equal(early[0].at, 9200);
+    feed.accept(update('text_end', { content: 'First reply.' }));
+    if (!reversed) feed.accept(delivered);
+    const rows = feed.snapshot();
+    assert.deepEqual(rows.filter(row => row.kind === 'assistant').map(row => row.text), ['First reply.']);
+    assert.deepEqual(rows.filter(row => row.name === 'agent_report').map(row => row.id), [early[0].id]);
+    feed.accept(delivered); // A second agent run can legitimately return identical words and usage.
+    assert.equal(feed.snapshot().filter(row => row.name === 'agent_report').length, 2);
+  }
 });
 
 test("agents that came back as one group each get a report step from the group's index, once, with where their report is kept", () => {
@@ -172,6 +196,23 @@ test("agents that came back as one group each get a report step from the group's
   ], 'one step per agent that finished, never twice, and none for one still running');
   assert.deepEqual(JSON.parse(entries[0].input), { name: 'logic-lab', ok: true, summary: 'logic-lab summary', team, file: 'logic-lab.md' });
   assert.deepEqual(JSON.parse(entries[1].input), { name: 'graph-lab', ok: false, summary: 'graph-lab summary' }, 'a report kept anywhere but its team folder names no file');
+
+  const details = { grouped: true, reportId: 'report:logic', runId: 'run-logic-lab', name: 'logic-lab', ok: true, summary: 'Full summary', elapsedMs: 3010, tokens: 38 };
+  const persisted = { type: 'agent_report_persisted', message: { role: 'custom', customType: 'pi-extended-teams-report', display: true, details, content: 'Whole report.' } };
+  feed.accept(persisted);
+  arrive(wake([member('logic-lab', 'reported')]));
+  const cards = feed.snapshot();
+  assert.equal(cards.length, 2, 'group delivery and polling share one card per lifecycle');
+  assert.equal(cards[0].output, 'Whole report.');
+  assert.equal(JSON.parse(cards[0].input).tokens, 38);
+});
+
+test('text end releases a buffered reply even when the last delta already contained its full text', () => {
+  const feed = new JobActivity();
+  feed.accept(update('text_delta', { delta: 'Hello' }));
+  assert.notEqual(feed.snapshot()[0].state, 'completed');
+  feed.accept(update('text_end', { content: 'Hello' }));
+  assert.equal(feed.snapshot()[0].state, 'completed');
 });
 
 test('compact RPC reconciles text and tool snapshots without duplicating streamed output', () => {
@@ -191,8 +232,8 @@ test('compact RPC reconciles text and tool snapshots without duplicating streame
   feed.accept(update('text_delta', { delta: 'Next' }));
   const entries = feed.snapshot();
   assert.deepEqual(entries.map(({ id, at, ...entry }) => entry), [
-    { kind: 'assistant', text: 'Hello!' }, { kind: 'tool', name: 'read', state: 'failed', input: '{\n  "path": "file.txt"\n}', output: 'Failed to read' },
-    { kind: 'assistant', text: 'Next' },
+    { kind: 'assistant', text: 'Hello!', state: 'completed' }, { kind: 'tool', name: 'read', state: 'failed', input: '{\n  "path": "file.txt"\n}', output: 'Failed to read' },
+    { kind: 'assistant', text: 'Next', state: 'running' },
   ]);
   feed.accept(update('text_end', { content: 'Final' }));
   assert.equal(entries.at(-1).text, 'Next');
@@ -422,7 +463,7 @@ test('a word on the last of 1,000 entries reads only the end of the feed, and it
   // The message's end drops nothing here, a filter that keeps every entry, and the list is built whole again with the same objects.
   feed.accept({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Reading on' }] } });
   const ended = feed.snapshot();
-  assert.ok(ended.every((entry, i) => entry === grown[i]), 'a rebuilt list keeps the objects of what stayed the same');
+  assert.ok(ended.every((entry, i) => entry === grown[i] || (entry.kind === 'assistant' && entry.text === 'Reading on' && entry.state === 'completed')), 'only the message that finished changes');
   const trimmed = new JobActivity({ most: 3 });
   for (const id of ['a', 'b', 'c']) trimmed.accept({ type: 'tool_execution_start', toolCallId: id, toolName: 'read' });
   const kept = trimmed.snapshot();

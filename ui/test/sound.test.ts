@@ -237,6 +237,37 @@ test('with sound off, or with no audio in the page, play makes nothing and never
 /** The context the sound module holds from the test before. */
 let held = fakeContext()
 
+test('basic plays alerts but skips interaction sounds; lively still requires focus for activity', () => {
+  const context = (held = fakeContext())
+  page.AudioContext = contextClass(context)
+  useSettings.getState().setSound(true)
+  useSettings.getState().setSoundStyle('basic')
+  play('hop')
+  play('talk')
+  assert.equal(context.oscillators.length, 0)
+  play('chime')
+  play('nudge')
+  assert.equal(context.oscillators.length, tonesOf('chime').length, 'nearby alert sounds do not stack')
+  useSettings.getState().setSoundStyle('lively')
+  const before = context.oscillators.length
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    const doc = { visibilityState: 'visible', hasFocus: () => false }
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: doc })
+    play('hop')
+    assert.equal(context.oscillators.length, before)
+    doc.hasFocus = () => true
+    presses.get('keydown')!()
+    assert.equal(context.oscillators.length, before, 'a user keystroke can unlock audio but must not play a sound')
+    play('hop')
+    assert.equal(context.oscillators.length, before + 1)
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'document', original)
+    else Reflect.deleteProperty(globalThis, 'document')
+    held.state = 'closed'
+  }
+})
+
 test('until the user presses something the page plays nothing, and a press lets sound start', async () => {
   // The Mac's web view starts audio suspended until the user does something.
   const context = (held = fakeContext())
@@ -247,6 +278,7 @@ test('until the user presses something the page plays nothing, and a press lets 
   }
   page.AudioContext = contextClass(context)
   useSettings.getState().setSound(true)
+  useSettings.getState().setSoundStyle('lively')
 
   play('pick')
   await new Promise((done) => setTimeout(done, 5))
@@ -259,7 +291,7 @@ test('until the user presses something the page plays nothing, and a press lets 
   assert.equal(context.oscillators.length, tonesOf('tap').length)
 })
 
-test('a sound asked for in the press that starts audio still plays, as when the user turns sound on', async () => {
+test('a sound asked for in the press that starts audio still plays, when audio becomes available', async () => {
   const context = fakeContext()
   context.state = 'suspended'
   context.resume = async () => void (context.state = 'running')

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { StepItem } from '../src/features/agent-activity/StepView.tsx'
 import { AGENT_REPORT, type ActivityEntry } from '#shared/protocol/activity.ts'
 import { doingNow, stepsOf } from '../src/features/agent-activity/steps.ts'
 
@@ -29,6 +32,15 @@ test("a report one of the agent's agents sent back is a step of its own: who sen
       { kind: 'report', from: 'lint', ok: false, summary: 'Could not run the linter', text: 'eslint is missing' },
     ],
   )
+})
+
+test('the folded report shows the handoff and measured usage without opening its details', () => {
+  const entry = report('pet', 'pet-removal', 'completed', 'Custom pets can be removed.', 'Details only after opening.')
+  entry.input = JSON.stringify({ ...JSON.parse(entry.input!), elapsedMs: 227497, tokens: 1617292 })
+  const [step] = stepsOf([entry])
+  const row = renderToStaticMarkup(createElement(StepItem, { step: step!, ended: true, timeOf: () => undefined }))
+  for (const value of ['aria-expanded="false"', 'pet-removal', 'completed', 'Custom pets can be removed.', '3m 47s', '1,617,292 tokens']) assert.ok(row.includes(value), value)
+  assert.doesNotMatch(row, /Details only after opening/)
 })
 
 test("an agent that came back in a group has no report of its own in the step, only where teams keeps it", () => {

@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type WheelEvent } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { play } from '@/features/sound/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { changeCard, dropCard, keepCard, keptLine, type CardPicks, type GoalCards } from './cards.ts'
@@ -132,7 +131,6 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
     const { picks: next, full: refused } = keepCard(picks, id)
     setFull(refused ? id : null)
     if (refused) return
-    play('pick')
     onPicks(next)
   }
   const drop = (id: string) => {

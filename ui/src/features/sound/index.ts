@@ -16,6 +16,13 @@ let context: AudioContext | null = null
 /** When each sound last played, on `performance.now()`'s clock. */
 const playedAt = new Map<SoundName, number>()
 
+const alert = (name: SoundName) => name === 'chime' || name === 'nudge'
+
+function allowed(name: SoundName): boolean {
+  const { sound, soundStyle } = useSettings.getState()
+  return sound && (alert(name) || (soundStyle === 'lively' && (typeof document === 'undefined' || (document.visibilityState === 'visible' && document.hasFocus()))))
+}
+
 /**
  * A sound held while the page starts its audio plays only if the start comes this soon after, in milliseconds. That
  * lets through the sound of the press that turns sound on; anything later would land after what it was for.
@@ -32,15 +39,17 @@ function contextNow(): AudioContext | null {
 }
 
 function sound(audio: AudioContext, name: SoundName, detail: { word?: string } | undefined, at: number): void {
-  if (!mayPlay(name, at, playedAt.get(name))) return
-  playedAt.set(name, at)
+  if (!allowed(name)) return
+  const key = alert(name) ? 'chime' : name
+  if (!mayPlay(name, at, playedAt.get(key))) return
+  playedAt.set(key, at)
   playTones(audio, tonesOf(name, detail))
 }
 
 /** Plays a sound if sound is on and the page may play audio. Never throws, and does nothing on a server or in a test. */
 export function play(name: SoundName, detail?: { word?: string }): void {
   try {
-    if (!useSettings.getState().sound) return
+    if (!allowed(name)) return
     const audio = contextNow()
     if (!audio) return
     const asked = performance.now()

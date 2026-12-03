@@ -6,7 +6,7 @@
  */
 
 /** A line that opens or closes a code block: three or more backticks or tildes. */
-const FENCE = /^\s*(`{3,}|~{3,})/
+const FENCE = /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?![^\n]*`)|~{3,})/
 
 /** When this many pieces wait, more than one shows at a time, so a fast reply is never left far behind. */
 const BEHIND = 4
@@ -17,7 +17,45 @@ const MARKERS = /^(?:\s*(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s)|#{1,6}(?=\s)|\[[ xX]\
 const SPACE = /\s/
 const PUNCTUATION = /[\p{P}\p{S}]/u
 
-const closes = (line: string, fence: string) => line.trim().length >= fence.length && [...line.trim()].every((char) => char === fence[0])
+const closes = (line: string, fence: string) => {
+  const body = line.replace(/^[ \t]*(?:>[ \t]*)*/, '').trimEnd()
+  return body.length >= fence.length && [...body].every((char) => char === fence[0])
+}
+
+/** The unfinished fence starts here; a closed fence at the tail can be drawn as one block. */
+export function fenceTail(text: string, done = false): { open: number | null; closed: boolean; special: boolean } {
+  let fence: string | null = null
+  let open: number | null = null
+  let closed = false
+  let special = false
+  for (let start = 0; start < text.length; ) {
+    const newline = text.indexOf('\n', start)
+    const end = newline < 0 ? text.length : newline
+    const line = text.slice(start, end)
+    if (fence) {
+      if ((newline >= 0 || done) && closes(line, fence)) {
+        fence = null
+        open = null
+        closed = true
+        special = false
+      }
+    } else if (line.trim()) {
+      const opening = FENCE.exec(line)
+      fence = opening?.[1] ?? null
+      open = fence ? start : null
+      special = !!opening && /^\s*hobkin-(?:pet|files)(?:\s|$)/.test(line.slice(opening[0].length))
+      closed = false
+    }
+    start = end + 1
+  }
+  return { open, closed, special }
+}
+
+/** On a stopped reply, do not turn a never-closed special fence into an action. */
+export function finishedAssistantText(text: string): string {
+  const tail = fenceTail(text, true)
+  return tail.special && tail.open !== null ? text.slice(0, tail.open) : text
+}
 
 /** The length of `words` up to the end of its last whole word, the last one with a space after it. Null with none. */
 const wordEnd = (words: string): number | null => /^([\s\S]*\S)\s/.exec(words)?.[1]!.length ?? null
@@ -91,13 +129,13 @@ function openAt(words: string): number | null {
 }
 
 /**
- * How much of the line still being written may show: up to its last whole word. Inside a code block that is all.
- * Elsewhere a code block's opening and a table's lines wait for the whole line, a heading, list item or quote waits
+ * How much of the line still being written may show: up to its last whole word. Code blocks wait for their closing
+ * fence and a table's lines wait for the whole line. A heading, list item or quote waits
  * for its first word, and emphasis, code or a link still open holds back the rest of the line from where it opens.
  * Null when nothing of the line may show yet.
  */
 function lineEnd(line: string, fence: string | null): number | null {
-  if (fence) return wordEnd(line)
+  if (fence) return null
   if (FENCE.test(line) || line.includes('|')) return null
   const from = MARKERS.exec(line)![0].length
   const words = line.slice(from)
@@ -110,8 +148,8 @@ function lineEnd(line: string, fence: string | null): number | null {
 
 /**
  * The places the shown text may end, in order: after each finished line, except a line that would draw
- * differently once the next one arrives, and last inside the line still being written (`lineEnd`). A blank line,
- * the opening of a code block and a table's header row each wait and show with what comes after them.
+ * differently once the next one arrives, and last inside the line still being written (`lineEnd`). Blank lines and
+ * table headers wait for the next reveal point. A fence releases only as a complete block.
  */
 function revealPoints(text: string): number[] {
   const points: number[] = []
@@ -123,7 +161,7 @@ function revealPoints(text: string): number[] {
     let waits: boolean
     if (fence) {
       if (closes(line, fence)) fence = null
-      waits = false
+      waits = fence !== null
     } else {
       fence = FENCE.exec(line)?.[1] ?? null
       // Without its divider, a table's header is a paragraph with bars in it.
@@ -187,6 +225,7 @@ export function blockScan(text: string): BlockScan {
   const starts = [0]
   const definitions: Definition[] = []
   let fence: string | null = null
+  let fenceAtMargin = false
   let html: RegExp | null = null
   let blank = true
   let defined = false
@@ -196,7 +235,10 @@ export function blockScan(text: string): BlockScan {
     const stop = end < 0 ? text.length : end
     const line = text.slice(start, stop)
     if (fence) {
-      if (closes(line, fence)) fence = null
+      if (closes(line, fence)) {
+        fence = null
+        if (fenceAtMargin) blank = true
+      }
     } else if (html) {
       if (html.test(line)) html = null
     } else if (!line.trim()) {
@@ -204,7 +246,9 @@ export function blockScan(text: string): BlockScan {
       defined = false
     } else {
       const atMargin = !/^\s/.test(line)
-      if (blank && atMargin && start > 0 && !(listAbove && LIST_ITEM.test(line))) starts.push(start)
+      const opening = FENCE.exec(line)
+      fenceAtMargin = !!opening && /^(`{3,}|~{3,})/.test(line)
+      if ((blank || fenceAtMargin) && atMargin && start > 0 && !(listAbove && LIST_ITEM.test(line))) starts.push(start)
       // Indented four or more under no list, it is code.
       const code = /^(?: {4}|\t)/.test(line) && !listAbove
       const definition: RegExpExecArray | null = (blank || defined) && !code ? DEFINITION.exec(line) : null
@@ -212,7 +256,7 @@ export function blockScan(text: string): BlockScan {
       defined = definition !== null
       blank = false
       if (atMargin) listAbove = LIST_ITEM.test(line)
-      fence = FENCE.exec(line)?.[1] ?? null
+      fence = opening?.[1] ?? null
       html = fence ? null : htmlOpened(line)
     }
     start = stop + 1
@@ -226,7 +270,7 @@ export function blockScan(text: string): BlockScan {
  * both versions agree on.
  */
 export function nextReveal(text: string, shown: string, done: boolean): string {
-  if (done) return text
+  if (done) return finishedAssistantText(text)
   const points = revealPoints(text)
   let from = shown.length
   if (!text.startsWith(shown)) {

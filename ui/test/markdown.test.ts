@@ -77,37 +77,26 @@ test('the preview and the sent message render the same markdown', async () => {
   const sent = renderToStaticMarkup(createElement(MessageText, { text: SAMPLE, role: 'user' }))
   const answered = renderToStaticMarkup(createElement(MessageText, { text: SAMPLE, role: 'assistant' }))
 
-  // What the editor shows is what the conversation will show, for the user's messages and for hobkin's.
+  // A user's own message matches the editor. In assistant replies the same code is a disclosure.
   assert.equal(sent, preview)
-  assert.equal(answered, preview)
+  assert.match(answered, /aria-expanded="false"/)
   for (const html of [sent, answered]) {
     assert.match(html, /<h1[^>]*>Release plan<\/h1>/)
     assert.match(html, /<table/)
-    assert.match(html, /<pre[^>]*><code/)
     assert.match(html, /<a [^>]*href="https:\/\/hobkin\.dev\/checklist"/)
   }
 })
 
-test('a reply being written is the same markdown, with what just arrived marked to fade in', async () => {
-  const { StreamingMarkdown } = await import('../src/features/chat/markdown.ts')
+test('a reply being written uses the same Markdown as ordinary prose', async () => {
+  const { GrowingMarkdown } = await import('../src/features/chat/markdown.ts')
   const text = '## Plan\n\nShip on **Friday** after the review.\n\n- Tag the build'
-  const html = renderToStaticMarkup(createElement(StreamingMarkdown, { text, marks: [text.indexOf('after'), text.indexOf('Tag')] }))
+  const html = renderToStaticMarkup(createElement(GrowingMarkdown, { text }))
   const words = (markup: string) => markup.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
 
   // The same words in the same structure as the stored message will have.
   assert.equal(words(html), words(render(text)))
   for (const tag of ['h2', 'p', 'strong', 'ul', 'li']) assert.match(html, new RegExp(`<${tag}[ >]`))
 
-  // What arrived lately is wrapped on its own, each piece from where it began, and nothing before it is.
-  const fresh = [...html.matchAll(/<span[^>]*data-fresh="(\d+)"[^>]*>([^<]*)<\/span>/g)].map(([, at, said]) => [Number(at), said])
-  assert.deepEqual(fresh, [
-    [text.indexOf('after'), 'after the review.'],
-    [text.indexOf('Tag'), 'Tag the build'],
-  ])
-  assert.doesNotMatch(html.slice(0, html.indexOf('data-fresh')), /Friday<\/span>/)
-
-  // With nothing marked there is nothing to fade, and hostile text is still only text.
-  assert.doesNotMatch(renderToStaticMarkup(createElement(StreamingMarkdown, { text, marks: [] })), /data-fresh/)
-  const hostile = renderToStaticMarkup(createElement(StreamingMarkdown, { text: 'Hi <script>alert(1)</script>', marks: [3] }))
+  const hostile = renderToStaticMarkup(createElement(GrowingMarkdown, { text: 'Hi <script>alert(1)</script>' }))
   assert.doesNotMatch(hostile, /<script/i)
 })

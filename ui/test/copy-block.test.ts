@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { fenceOf } from '../src/features/chat/CopyBlock.ts'
-import { Markdown } from '../src/features/chat/markdown.ts'
+import { GrowingMarkdown, Markdown, MessageText } from '../src/features/chat/markdown.ts'
+import { AgentReply } from '../src/features/chat/CopyBlock.ts'
 
 const code = (className: string | undefined, text: string) => createElement('code', { className }, text)
 
@@ -21,6 +22,20 @@ test('a copy fence draws as text with a button, other fences as code with one', 
   const other = renderToStaticMarkup(createElement(Markdown, { text: '```ts\nconst a = 1\n```' }))
   assert.match(other, /<pre[^>]*><code[^>]*language-ts/)
   assert.match(other, /aria-label="Copy"/)
+})
+
+test('assistant code starts folded, including while it is growing, but a draft remains readable', () => {
+  const text = '```ts\nconst a = 1\n```'
+  const stored = renderToStaticMarkup(createElement(MessageText, { text, role: 'assistant' }))
+  const growing = renderToStaticMarkup(createElement(AgentReply.Provider, { value: true }, createElement(GrowingMarkdown, { text: `${text}\n` })))
+  for (const html of [stored, growing]) {
+    assert.match(html, /aria-expanded="false"/)
+    assert.match(html, /aria-label="Copy"/)
+    assert.doesNotMatch(html, /<pre/)
+  }
+  const draft = renderToStaticMarkup(createElement(MessageText, { text: '```copy\nHello\n```', role: 'assistant' }))
+  assert.match(draft, /Hello/)
+  assert.doesNotMatch(draft, /aria-expanded/)
 })
 
 test('the text of a fence is whole when spans mark what just arrived', () => {

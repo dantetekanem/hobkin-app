@@ -242,22 +242,6 @@ function useFirstModels(at: BeatId, onTrouble: (words: string) => void): FirstMo
   return models
 }
 
-/**
- * A setup always starts with sound, whatever was chosen before, so hobkin is heard as it arrives and says hello.
- * Then it asks, and Quiet mutes it. Left before the question is answered, the setting goes back to what it was.
- */
-function useSoundUntilAsked(): void {
-  useEffect(() => {
-    const before = useSettings.getState().sound
-    useSettings.getState().setSound(true)
-
-    return () => {
-      const neverAsked = useSetup.getState().answers.sound === undefined
-      if (neverAsked) useSettings.getState().setSound(before)
-    }
-  }, [])
-}
-
 /** The frame stays behind the setup, out of reach, until the setup hands over. Then the keyboard goes home. */
 function useFrameOutOfReach(root: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
@@ -557,7 +541,6 @@ export function Storyteller() {
   useFrameOutOfReach(root)
   useKeyboardKept(root)
   useThisMac()
-  useSoundUntilAsked()
 
   // Main hobkin can ask questions of its own only on a real model. The scripted host's hobkin has no `ask_question`.
   const smart = useHost((state) => isLive(state) && state.model === 'live')
@@ -787,9 +770,7 @@ export function Storyteller() {
     if (ask.field === 'first-run') return void runFirst(value)
     if (ask.field === 'sound') {
       const heard = value === 'sound-on'
-      // Kept as the app's own setting, which Settings shows too. The cheer is what was chosen, heard.
       useSettings.getState().setSound(heard)
-      if (heard) play('cheer')
       return answer({ sound: heard }, facts)
     }
     // One of the questions, answered with one of its two words.

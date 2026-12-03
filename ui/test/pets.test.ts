@@ -57,6 +57,16 @@ test('the pet is kept with the window settings, and settings saved before it loa
     assert.equal(useSettings.getState().pet, 'antenna')
     assert.equal(JSON.parse(values.get('hobkin-client-settings')!).state.pet, 'antenna', 'kept across reloads')
 
+    useSettings.getState().removePet('fox')
+    assert.equal(useSettings.getState().pet, 'antenna', 'removing an inactive design keeps the selected pet')
+    assert.deepEqual(useSettings.getState().customPets, [])
+    const afterInactiveRemoval = JSON.parse(values.get('hobkin-client-settings')!).state
+    assert.equal(afterInactiveRemoval.pet, 'antenna')
+    assert.deepEqual(afterInactiveRemoval.customPets, [])
+    await useSettings.persist.rehydrate()
+    assert.equal(useSettings.getState().pet, 'antenna', 'the selected pet survives reloading after removal')
+    assert.deepEqual(useSettings.getState().customPets, [])
+
     values.set('hobkin-client-settings', JSON.stringify({ version: 4, state: { pet: 'sprout' } }))
     await useSettings.persist.rehydrate()
     assert.equal(useSettings.getState().pet, 'sprout', 'a reload brings the chosen pet back')

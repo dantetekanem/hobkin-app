@@ -13,6 +13,8 @@ import { readLook, type ReviewLook } from '../review/state/look.ts'
 
 /** Lively keeps faces moving all the time, even when the Mac asks for less. System moves a face when its mood changes. Still never moves. */
 export type Movement = 'lively' | 'system' | 'still'
+export type MessageReveal = 'natural' | 'blocks'
+export type SoundStyle = 'basic' | 'lively'
 
 /** The face for reading text. Headings, labels and the wordmark stay in Space Grotesk. */
 export type TypeFace = 'space-grotesk' | 'inter' | 'geist' | 'dm-sans' | 'figtree'
@@ -31,6 +33,8 @@ interface SettingsState extends BorderColors {
    * turns it on. Settings saved before this was kept load with it off, as the store fills in what a saved state lacks.
    */
   sound: boolean
+  soundStyle: SoundStyle
+  messageReveal: MessageReveal
   typeFace: TypeFace
   fontSize: FontSize
   /** The pet hobkin is drawn as (spec 047). Settings saved before the pets load with Ears, as the store fills in what a saved state lacks. */
@@ -86,6 +90,8 @@ interface SettingsState extends BorderColors {
 
   setMovement: (movement: Movement) => void
   setSound: (on: boolean) => void
+  setSoundStyle: (style: SoundStyle) => void
+  setMessageReveal: (mode: MessageReveal) => void
   setTypeFace: (typeFace: TypeFace) => void
   setFontSize: (fontSize: FontSize) => void
   setPet: (pet: PetChoice) => void
@@ -153,6 +159,8 @@ export const useSettings = create<SettingsState>()(
     (set, get) => ({
       movement: 'system',
       sound: false,
+      soundStyle: 'basic',
+      messageReveal: 'natural',
       typeFace: 'space-grotesk',
       fontSize: 'default',
       pet: DEFAULT_PET,
@@ -208,6 +216,8 @@ export const useSettings = create<SettingsState>()(
 
       setMovement: (movement) => set({ movement }),
       setSound: (sound) => set({ sound }),
+      setSoundStyle: (soundStyle) => set({ soundStyle }),
+      setMessageReveal: (messageReveal) => set({ messageReveal }),
       setTypeFace: (typeFace) => set({ typeFace }),
       setFontSize: (fontSize) => set({ fontSize }),
       setPet: (pet) => set({ pet: petOr(pet, get().customPets) }),
@@ -239,11 +249,15 @@ export const useSettings = create<SettingsState>()(
         // A kept style is checked again against the kept colors, as one from the host is.
         const themeStyle = asThemeStyle(kept.themeStyle, adjustedPalette(kept.palette))
         const customPets = petLibrary(kept.customPets)
-        return { ...current, ...kept, customPets, pet: petOr(kept.pet, customPets), fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
+        const soundStyle = kept.soundStyle === 'lively' ? 'lively' : 'basic'
+        const messageReveal = kept.messageReveal === 'blocks' ? 'blocks' : 'natural'
+        return { ...current, ...kept, soundStyle, messageReveal, customPets, pet: petOr(kept.pet, customPets), fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
       },
-      partialize: ({ movement, sound, typeFace, fontSize, pet, customPets, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
+      partialize: ({ movement, sound, soundStyle, messageReveal, typeFace, fontSize, pet, customPets, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
         movement,
         sound,
+        soundStyle,
+        messageReveal,
         typeFace,
         fontSize,
         pet,

@@ -2,7 +2,6 @@ import { ArrowUp } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button.tsx'
-import { play } from '@/features/sound/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import type { QuestionReply } from '#shared/protocol/question.ts'
@@ -73,7 +72,6 @@ export function FollowUps({ label, ask, top, onAnswer, onEnough, still }: Follow
 
   const pick = (value: string) => {
     if (sending) return
-    play('pick')
     void give({ value })
   }
 

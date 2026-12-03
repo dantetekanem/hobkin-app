@@ -1,10 +1,6 @@
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
-/**
- * How a row of the transcript arrives (agent-activity.css, `.aa-arrive`): one drawn with the transcript is simply there,
- * and one that comes after it fades in as it moves up from just below. Nothing leaves with a motion: a row that goes is
- * gone at once.
- */
+/** Rows already on screen are distinct from new arrivals, so a transient busy indicator can be delayed. */
 
 /** Whether the list around a row has been drawn. Outside any list, nothing arrives. */
 const Drawn = createContext<{ readonly current: boolean }>({ current: false })

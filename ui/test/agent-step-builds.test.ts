@@ -46,8 +46,8 @@ const sameObjects = (left: readonly Step[], right: readonly Step[], count: numbe
 
 test('an update to the newest of 200 entries builds that one step, and every other step is the object it was', () => {
   const first = built(held)
-  assert.equal(first.steps.length, 200)
-  assert.equal(first.builds, 200)
+  assert.equal(first.steps.length, 199)
+  assert.equal(first.builds, 199)
 
   const finished = [...held.slice(0, -1), call(199, 'completed', 'done')]
   const next = built(finished)
@@ -66,18 +66,20 @@ test('an entry added builds only its own step, also when it joins the step befor
   const first = built(held)
   const added = built([...held, call(200)])
   assert.equal(added.builds, 1, 'a new step of its own')
-  assert.equal(added.steps.length, 201)
-  assert.ok(sameObjects(first.steps, added.steps, 200))
+  assert.equal(added.steps.length, 200)
+  assert.ok(sameObjects(first.steps, added.steps, 199))
 
-  // A command after a command joins its group: the group is built again from the one new command.
-  const joined = built([...held, counted({ id: 'tool:200', kind: 'tool', name: 'bash', state: 'running', input: '{"command":"ls"}', output: '' })])
+  // A completed command joins its completed predecessor in place.
+  const finishedEntries = [...held.slice(0, -1), call(199)]
+  const finished = built(finishedEntries)
+  const joined = built([...finishedEntries, counted({ id: 'tool:200', kind: 'tool', name: 'bash', state: 'completed', input: '{"command":"ls"}', output: '' })])
   assert.equal(joined.builds, 1)
   assert.equal(joined.steps.length, 200)
   assert.ok(sameObjects(first.steps, joined.steps, 199))
   const group = joined.steps[199]
   assert.ok(group?.kind === 'shell')
   assert.deepEqual(group.commands.map((command) => command.command), ['echo 199', 'ls'])
-  assert.equal(first.steps[199]?.kind === 'shell' && first.steps[199].commands[0], group.commands[0], 'its first command is the one built before')
+  assert.equal(finished.steps[199]?.kind === 'shell' && finished.steps[199].commands[0], group.commands[0], 'its first command is the one built before')
 })
 
 test('the run ending builds again only the steps still running, and messages between steps change nothing of the rest', () => {
@@ -92,7 +94,7 @@ test('the run ending builds again only the steps still running, and messages bet
   const exchange = exchangeOf(held, [{ id: 'n1', text: 'Keep going.', at: 1005 }], { ...options, seenAt })
   const notes = exchange.filter((item) => item.kind === 'note')
   assert.equal(notes.length, 1)
-  assert.equal(reads, 1, 'the steps around the message are the ones built before, apart from the running one')
+  assert.equal(reads, 0, 'the steps around the message are the ones built before')
   assert.ok(sameObjects(first.steps, exchange.filter((item): item is Step => item.kind !== 'note'), 199))
 })
 

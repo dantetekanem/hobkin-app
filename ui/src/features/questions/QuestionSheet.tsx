@@ -6,6 +6,7 @@ import { stillVariants, useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { play } from '@/features/sound/index.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { useAgentPrompt } from '@/features/chat/prompt-target.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
@@ -50,6 +51,13 @@ export function QuestionSheet() {
   const [typing, setTyping] = useState(false)
   const [opened, setOpened] = useState<string>()
   const id = question?.id
+  const lastHeard = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (id && id !== lastHeard.current && document.hasFocus() && document.visibilityState === 'visible') {
+      lastHeard.current = id
+      play('chime')
+    }
+  }, [id])
   useEffect(() => watchAskTyping(document, setTyping), [])
   useEffect(() => {
     if ((!promptOpen && !typing) || !id) setOpened(id)

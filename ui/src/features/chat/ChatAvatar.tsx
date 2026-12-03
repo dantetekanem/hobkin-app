@@ -55,14 +55,14 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
     wasTyping.current = typing
   })
 
-  // hobkin chirps as it starts to hop. The ref outlives a hot update, so an update does not chirp again.
+  // Only hobkin's own activity chirps. Pointer reactions move its face silently.
   const still = useStill()
-  const heardMood = useRef(mood)
+  const heardMood = useRef(app.mood)
   useEffect(() => {
-    const cue = hopCue(heardMood.current, mood, still)
-    heardMood.current = mood
+    const cue = hopCue(heardMood.current, app.mood, still)
+    heardMood.current = app.mood
     if (cue) play(cue.name)
-  }, [mood, still])
+  }, [app.mood, still])
 
   return (
     // Out of the keyboard's way: poking the face is play, and typing wakes it.

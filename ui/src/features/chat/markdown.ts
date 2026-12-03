@@ -1,15 +1,12 @@
-import { motion, type Variants } from 'motion/react'
 import { createElement, Fragment, memo, type ComponentProps, type ElementType, type ReactElement } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { stillVariants } from '../../app/still-rule.ts'
-import { spring, tween } from '../../lib/motion.ts'
 import { localPathOf, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
 import { AgentReply, Fence } from './CopyBlock.ts'
 import { drawnOnce } from './markdown-kept.ts'
-import { blockScan, type Definition } from './stream-buffer.ts'
+import { blockScan, fenceTail, finishedAssistantText, type Definition } from './stream-buffer.ts'
 
 /**
  * Markdown as the conversation and the prompt editor draw it. What a model writes is never markup of ours:
@@ -22,7 +19,7 @@ import { blockScan, type Definition } from './stream-buffer.ts'
 
 type Tag = keyof Components & keyof React.JSX.IntrinsicElements
 
-/** The blocks of a message. In a reply being written, each one rises into place as it first appears. */
+/** The blocks of a message. */
 const BLOCKS = {
   p: 'mb-3 whitespace-pre-wrap last:mb-0',
   h1: 'mt-5 mb-2 text-[20px] leading-snug font-semibold first:mt-0',
@@ -40,19 +37,11 @@ const TABLE_WRAP = 'mb-3 overflow-x-auto last:mb-0'
 // A reply's words set their numbers as text (`MessageList.tsx`). A table's still line up.
 const TABLE = 'w-full border-collapse text-[14px] tabular-nums'
 
-/** Whether `freshSpans` found an element on screen before. Drawn again, it starts where it is and does not arrive again. */
-const wasShown = (node: unknown): boolean =>
-  typeof node === 'object' && node !== null && 'data' in node && typeof node.data === 'object' && node.data !== null && 'shown' in node.data
-
-/**
- * A plain element with the app's classes. A class Markdown itself set, such as a code block's `language-ts`,
- * is kept for the highlighter. react-markdown's own `node` prop stays out of the DOM. An element that moves as it
- * arrives does not move again if it was on screen before.
- */
+/** A plain element with the app's classes; preserve classes supplied by Markdown and keep its node prop out of the DOM. */
 const styled =
-  <Name extends Tag>(tag: ElementType, className: string, motionProps?: object) =>
-  ({ node, className: given, ...props }: ComponentProps<Name> & { node?: unknown }) =>
-    createElement(tag, { ...props, ...motionProps, ...(motionProps && wasShown(node) ? { initial: false } : {}), className: given ? `${given} ${className}` : className })
+  <Name extends Tag>(tag: ElementType, className: string) =>
+  ({ node: _node, className: given, ...props }: ComponentProps<Name> & { node?: unknown }) =>
+    createElement(tag, { ...props, className: given ? `${given} ${className}` : className })
 
 /** react-markdown's address rule, with a `slack://` link kept. */
 const urlTransform = keepSlackLinks(defaultUrlTransform)
@@ -109,20 +98,16 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
 
 /** A message's words. hobkin's replies and the user's own messages are both Markdown. */
 export function MessageText({ text, role }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
-  return createElement(AgentReply.Provider, { value: role === 'assistant' }, createElement(Markdown, { text }))
+  return createElement(AgentReply.Provider, { value: role === 'assistant' }, createElement(Markdown, { text: role === 'assistant' ? finishedAssistantText(text) : text }))
 }
 
-/** A block of Markdown that may still grow: its text, where it starts in the whole, and where its fresh pieces began. */
+/** A block of Markdown that may still grow: its text and where it starts in the whole. */
 export interface Block {
   key: number
   text: string
   offset: number
-  /** In the whole text: the last mark before the block, whose piece may run into it, and every mark inside it. */
-  marks: readonly number[]
   /** The definitions of the rest of the text, which the block parses with and does not draw (`ownText`). */
   prefix: string
-  /** Where the newest piece of the whole text begins: what starts before it was on screen already. */
-  drawn: number
 }
 
 /** A block shorter than this takes in the ones after it, so a long reply is a few dozen blocks to draw, not hundreds. */
@@ -160,37 +145,28 @@ const AFTER_DEFINITIONS = '\n\n***\n\n'
 
 /**
  * Markdown that may still grow, in blocks it parses the same in alone (`blockScan`), each at least BLOCK_CHARS long
- * but the last. A finished block keeps its text and its marks, so it is not drawn, or parsed, again: only the block
+ * but the last. A finished block keeps its text, so it is not drawn or parsed again: only the block
  * still being written is. A link's definition reaches every block, so each block parses with the definitions of the
  * others, and one that arrives parses the blocks again once, where they are.
  */
-export function blocksOf(text: string, marks: readonly number[] = []): Block[] {
-  const drawn = Math.max(0, ...marks)
+export function blocksOf(text: string, minimum = BLOCK_CHARS): Block[] {
   const { starts: found, definitions } = blockScan(text)
   const whole = parsesWhole(definitions)
   const starts: number[] = []
   for (const [at, start] of (whole ? [0] : found).entries()) {
     const last = starts.at(-1)
     // Definitions alone draw nothing, so they stay with the block before them, as the whole text draws no break there.
-    if (last === undefined || (start - last >= BLOCK_CHARS && !onlyDefines(text, start, found[at + 1] ?? text.length, definitions))) starts.push(start)
+    if (last === undefined || (start - last >= minimum && !onlyDefines(text, start, found[at + 1] ?? text.length, definitions))) starts.push(start)
   }
 
   return starts.map((offset, key) => {
     const end = starts[key + 1] ?? text.length
-    let before: number | undefined
-    const within: number[] = []
-    for (const mark of marks) {
-      if (mark <= offset) before = before === undefined ? mark : Math.max(before, mark)
-      else if (mark < end) within.push(mark)
-    }
     const elsewhere = whole ? [] : definitions.filter(({ at }) => at < offset || at >= end)
     return {
       key,
       text: text.slice(offset, end),
       offset,
-      marks: before === undefined ? within : [before, ...within],
       prefix: elsewhere.length ? `${elsewhere.map(({ line }) => line).join('\n')}${AFTER_DEFINITIONS}` : '',
-      drawn,
     }
   })
 }
@@ -198,7 +174,7 @@ export function blocksOf(text: string, marks: readonly number[] = []): Block[] {
 interface TreeRoot {
   type: string
   children?: TreeRoot[]
-  position?: { start: { offset?: number } }
+  position?: { start: { offset?: number }; end?: { offset?: number } }
 }
 
 /**
@@ -224,28 +200,45 @@ function ownText(prefix: number) {
 /** The remark plugins of a block parsed after a prefix of definitions. */
 const pluginsAfter = (prefix: string) => (prefix ? [ownText(prefix.length), ...plugins] : plugins)
 
-type BlockProps = Omit<Block, 'key'> & { still: boolean }
-
 /** Blocks one after another, with the line break that Markdown parsed whole puts between its blocks. */
 const joined = (blocks: ReactElement[]): ReactElement => createElement(Fragment, null, blocks.flatMap((block, at) => (at ? ['\n', block] : [block])))
-
-/** Whether a block draws as it drew last: the same text at the same place, with the same fresh pieces. What was drawn before matters only when it draws. */
-export const sameBlock = (left: BlockProps, right: BlockProps): boolean =>
-  left.text === right.text &&
-  left.offset === right.offset &&
-  left.prefix === right.prefix &&
-  left.still === right.still &&
-  left.marks.length === right.marks.length &&
-  left.marks.every((mark, at) => mark === right.marks[at])
 
 /**
  * One block of Markdown that may still grow, parsed after the definitions of the rest. The whole text draws as a stored
  * message does, and is kept. A block is not: the one still being written changes with every piece.
  */
-const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole }: { text: string; prefix: string; whole: boolean }): ReactElement {
+const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole, pendingCode = false }: { text: string; prefix: string; whole: boolean; pendingCode?: boolean }): ReactElement {
   if (whole) return drawnOnce(text, drawMarkdown)
-  return ReactMarkdown({ remarkPlugins: pluginsAfter(prefix), components, urlTransform, children: prefix + text })
+  const source = prefix + text
+  const active = pluginsAfter(prefix)
+  // An indented code block can continue across blank lines. Let Markdown identify it, even inside a list.
+  const holdLastCode = () => (tree: TreeRoot) => {
+    let parent = tree
+    while (parent.children?.length) {
+      const last = parent.children.at(-1)!
+      if (last.type === 'code' && !source.slice(last.position?.end?.offset ?? 0).trim()) {
+        parent.children.pop()
+        break
+      }
+      parent = last
+    }
+  }
+  return ReactMarkdown({ remarkPlugins: pendingCode ? [...active, holdLastCode] : active, components, urlTransform, children: source })
 })
+
+/** Buffered blocks appear whole, with the trailing block released when the reply finishes. */
+export function bufferedBlocksOf(text: string, writing: boolean): Block[] {
+  const blocks = blocksOf(writing ? text : finishedAssistantText(text), 0)
+  if (writing && !fenceTail(text).closed) blocks.pop()
+  return blocks
+}
+
+export function BufferedMarkdown({ text, writing }: { text: string; writing: boolean }): ReactElement {
+  return createElement(AgentReply.Provider, { value: true }, bufferedBlocksOf(text, writing).map(({ offset, text, prefix }) =>
+    createElement('div', { key: offset, className: 'mb-3 last:mb-0' },
+      createElement(BlockMarkdown, { text, prefix, whole: !prefix })),
+  ))
+}
 
 /**
  * Markdown that may still grow, such as what an agent is saying on its page, drawn plainly as it arrives: nothing rises
@@ -253,126 +246,9 @@ const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole }: { tex
  * it stops growing. Both are drawn by the same blocks, so the page keeps its elements when it goes from one to the other.
  */
 export function GrowingMarkdown({ text, whole = false }: { text: string; whole?: boolean }): ReactElement {
-  const blocks = whole ? [{ key: 0, text, prefix: '' }] : blocksOf(text)
-  return joined(blocks.map(({ key, text: block, prefix }) => createElement(BlockMarkdown, { key, text: block, prefix, whole })))
-}
-
-/**
- * How a piece of a canvas screen rises into place (`Rise` in the frame's `Reveal.tsx`): from a little below,
- * a little small and clear, to rest. Messages and the blocks of a reply being written arrive the same way.
- */
-export const sunk = { opacity: 0, transform: 'translateY(26px) scale(0.98)' }
-export const risen = { opacity: 1, transform: 'translateY(0px) scale(1)' }
-export const rise: Variants = {
-  enter: sunk,
-  center: { ...risen, transition: { transform: spring.rise, opacity: tween.enter } },
-}
-
-const rising = { variants: rise, initial: 'enter', animate: 'center' }
-// Under Still a block only fades in.
-const risingStill = { variants: stillVariants(rise, true), initial: 'enter', animate: 'center' }
-const moving = motion as unknown as Record<string, ElementType>
-
-function streamingComponentsWith(arrival: typeof rising): Components {
-  return {
-  ...inline,
-  ...Object.fromEntries(blockNames.map((tag) => [tag, styled(moving[tag]!, BLOCKS[tag], arrival)])),
-  pre: Fence,
-  table: ({ node, ...props }) =>
-    createElement(motion.div, { ...arrival, ...(wasShown(node) ? { initial: false } : {}), className: TABLE_WRAP }, createElement('table', { ...props, className: TABLE })),
-  // Text that just arrived fades in. Only opacity moves, so the block around it never jumps.
-  span: ({ node, ...props }) =>
-    'data-fresh' in props
-      ? createElement(motion.span, { ...(props as object), initial: wasShown(node) ? false : { opacity: 0 }, animate: { opacity: 1 }, transition: tween.enter })
-      : createElement('span', props),
-  }
-}
-
-const streamingComponents = streamingComponentsWith(rising)
-const stillStreamingComponents = streamingComponentsWith(risingStill)
-
-interface TreeNode {
-  type: string
-  value?: string
-  tagName?: string
-  properties?: Record<string, unknown>
-  children?: TreeNode[]
-  position?: { start: { offset?: number } }
-  data?: Record<string, unknown>
-}
-
-/** The elements that rise into place as they first appear. */
-const ARRIVING = new Set<string>([...blockNames, 'table'])
-
-/**
- * Wraps the text that arrived lately in spans of its own. `marks` are the places in the source where the
- * recent pieces began, so a piece is wrapped from its first letter, wherever in the structure that falls. A block
- * parsed alone starts `offset` into the source. What starts before `drawn`, where the newest piece begins, was on
- * screen already: it is marked shown, so drawn again, as when a definition arrives, it does not rise or fade in again.
- */
-function freshSpans(marks: readonly number[], offset = 0, drawn = 0) {
-  const sorted = [...marks].sort((left, right) => left - right)
-  const newest = drawn
-  const shown = (node: TreeNode) => {
-    node.data = { ...node.data, shown: true }
-  }
-  const span = (mark: number, value: string): TreeNode => {
-    const node = { type: 'element', tagName: 'span', properties: { dataFresh: mark }, children: [{ type: 'text', value }] }
-    if (mark < newest) shown(node)
-    return node
-  }
-
-  const split = (node: TreeNode): TreeNode[] => {
-    const at = node.position?.start.offset
-    const start = at === undefined ? undefined : offset + at
-    const value = node.value ?? ''
-    if (start === undefined || start + value.length <= sorted[0]!) return [node]
-
-    const pieces: TreeNode[] = []
-    // The piece this text begins in, if it begins after a mark.
-    let mark = sorted.findLast((at) => at <= start) ?? null
-    let from = 0
-    for (const cut of [...sorted.filter((at) => at > start && at < start + value.length).map((at) => at - start), value.length]) {
-      const piece = value.slice(from, cut)
-      if (piece) pieces.push(mark === null ? { type: 'text', value: piece } : span(mark, piece))
-      mark = start + cut
-      from = cut
-    }
-    return pieces
-  }
-  const walk = (parent: TreeNode) => {
-    parent.children = (parent.children ?? []).flatMap((child) => {
-      if (child.type === 'text') return split(child)
-      const at = child.position?.start.offset
-      if (child.tagName && ARRIVING.has(child.tagName) && at !== undefined && offset + at < newest) shown(child)
-      walk(child)
-      return [child]
-    })
-  }
-  return () => (tree: TreeNode) => {
-    if (sorted.length) walk(tree)
-  }
-}
-
-/** One block of a reply being written. It draws, and parses, again only when its text or its fresh pieces change. */
-const StreamingBlock = memo(function StreamingBlock({ text, offset, marks, prefix, drawn, still }: BlockProps): ReactElement {
-  return createElement(
-    ReactMarkdown,
-    {
-      remarkPlugins: pluginsAfter(prefix),
-      rehypePlugins: [freshSpans(marks, offset - prefix.length, drawn)],
-      components: still ? stillStreamingComponents : streamingComponents,
-      urlTransform,
-    },
-    prefix + text,
-  )
-}, sameBlock)
-
-/**
- * A reply as it is being written. It is the same Markdown as the stored message will be, and it moves: each
- * new block rises into place as it first appears, and the words that just arrived fade in. It is drawn block by
- * block, so each step parses only the block still being written.
- */
-export function StreamingMarkdown({ text, marks, still = false }: { text: string; marks: readonly number[]; still?: boolean }): ReactElement {
-  return createElement(AgentReply.Provider, { value: true }, joined(blocksOf(text, marks).map(({ key, ...block }) => createElement(StreamingBlock, { key, ...block, still }))))
+  const tail = whole ? null : fenceTail(text)
+  const visible = tail ? text.slice(0, tail.open ?? text.length) : finishedAssistantText(text)
+  const blocks = whole ? [{ key: 0, text: visible, prefix: '' }] : blocksOf(visible)
+  return createElement(AgentReply.Provider, { value: true }, joined(blocks.map(({ key, text: block, prefix }, index) =>
+    createElement(BlockMarkdown, { key, text: block, prefix, whole, pendingCode: tail?.open === null && !tail.closed && index === blocks.length - 1 }))))
 }

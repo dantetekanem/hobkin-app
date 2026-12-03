@@ -59,6 +59,43 @@ function spawnScout(teams, time, { name = 'scout', run = 'r1', session: named = 
   teams.observe(run, ended(`call-${name}`, 'spawn_agent', { name, session: named, queued: false, role: 'read', modelSlot: 'read-review' }));
 }
 
+test('a persisted report returns immediately to only the parent that spawned its lifecycle', async t => {
+  const time = clock();
+  const dir = folder(t);
+  const returns = [];
+  const teams = new TeamsAgents({ teamsDir: dir, now: time.read, schedule: () => () => {}, onReport: (id, event) => returns.push({ id, event }) });
+  const spawn = (id, team, lifecycleRunId) => {
+    teams.observe(id, started('spawn', 'spawn_agent', { name: 'scout' }));
+    teams.observe(id, ended('spawn', 'spawn_agent', { name: 'scout', session: team, lifecycleRunId }));
+  };
+  spawn('parent', 'session-abc', 'run-1');
+  spawn('other-parent', 'session-abc', 'run-2');
+  spawn('other-team', 'session-def', 'run-1');
+  spawn('unknown-lifecycle', 'session-abc', undefined);
+  teams.observe('group', started('swarm', 'spawn_swarm_agents', { agents: [{ name: 'scout' }] }));
+  teams.observe('group', ended('swarm', 'spawn_swarm_agents', { session: 'session-abc', completionGroup: { groupId: 'g' }, spawned: [{ name: 'scout', lifecycleRunId: 'run-1' }, { name: 'helper', lifecycleRunId: 'run-3' }] }));
+  time.tick(5000);
+  const good = { ...stored('scout', 10_100, time.now, 'run-1'), elapsedMs: 4900, tokensUsed: 31 };
+  const grouped = { ...stored('helper', 10_100, time.now, 'run-3'), completionGroup: { groupId: 'g', slotId: 'slot-1' } };
+  session(dir, 'abc', { reports: [good, grouped] });
+  session(dir, 'def', { reports: [good] }); // Foreign report copied into this team.
+  await teams.read();
+  assert.equal(returns.length, 2);
+  assert.equal(returns[0].id, 'parent');
+  assert.equal(returns[1].id, 'group');
+  assert.equal(returns[1].event.message.details.grouped, true);
+  assert.equal(returns[1].event.message.details.runId, 'run-3');
+  assert.equal(returns[0].event.type, 'agent_report_persisted');
+  const { message } = returns[0].event;
+  assert.equal(message.content, 'Body');
+  assert.deepEqual(message.details, {
+    name: 'scout', summary: 'Stored summary', ok: true, elapsedMs: 4900, tokens: 31,
+    reportId: good.id, runId: 'run-1', teamName: 'session-abc', createdAt: time.now, persisted: true,
+  });
+  await teams.read();
+  assert.equal(returns.length, 2, 'a refresh does not emit the same returns again');
+});
+
 test("a run's own spawn calls give each agent its name, task, status and times", t => {
   const time = clock();
   const teams = layer(folder(t), time);
@@ -359,7 +396,7 @@ test("an agent's steps and messages come from its own session and the inboxes, c
   const [scout] = teams.snapshot().r1;
 
   assert.equal(scout.steps.length, 16);
-  assert.deepEqual(scout.steps.at(-1), { id: scout.steps.at(-1).id, kind: 'assistant', text: 'Step 29', at: Date.parse('2026-11-15T16:56:29.000Z') });
+  assert.deepEqual(scout.steps.at(-1), { id: scout.steps.at(-1).id, kind: 'assistant', state: 'completed', text: 'Step 29', at: Date.parse('2026-11-15T16:56:29.000Z') });
   const all = new TeamsAgents({ teamsDir: dir, now: time.read, schedule: () => () => {}, mostSteps: 100 });
   spawnScout(all, time);
   await all.read();

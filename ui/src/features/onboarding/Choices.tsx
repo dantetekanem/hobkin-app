@@ -1,7 +1,6 @@
 import { ArrowRight, BriefcaseBusiness, Check, Clock, House, MessageCircleQuestion, ShieldCheck, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react'
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'motion/react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { play } from '@/features/sound/index.ts'
 import { ease, spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { lean, shadesFor, sizesFor } from './balance.ts'
@@ -102,7 +101,6 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
   const choose = (value: string) => {
     if (picked !== null) return
     onPicked?.(value)
-    play('pick')
     setPicked(value)
     // The pick is seen before the story goes on. Held still there is nothing to wait for.
     setTimeout(() => onChoose(value), still ? 0 : PICK * 1000)

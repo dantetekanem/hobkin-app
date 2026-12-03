@@ -38,27 +38,45 @@ function drawn(open: boolean) {
   return { html, ...calls }
 }
 
-test('a sparsity call stays folded through updates and completion, and previews output when opened', () => {
+test('a sparsity call first appears folded on completion, and previews output when opened', () => {
   said.openByDefault = { other: false }
   const input = JSON.stringify({ cwd: '/project', target: 'ui/theme.ts:120', max_depth: 3, vicinity_check: 20 })
   const call: ActivityEntry = { id: 'tool:collect', kind: 'tool', name: 'sparsity_collect', input, state: 'running' }
-  const draw = (...entries: ActivityEntry[]) => renderToStaticMarkup(createElement(StepItem, { step: stepsOf(entries)[0]!, timeOf: () => undefined, ended: false }))
+  const draw = (...entries: ActivityEntry[]) => stepsOf(entries).map(step => renderToStaticMarkup(createElement(StepItem, { step, timeOf: () => undefined, ended: false }))).join('')
   const start = draw(call)
-  assert.match(start, /ui\/theme\.ts:120/)
-  assert.match(start, /depth 3/)
-  assert.match(start, /vicinity 20/)
-  assert.match(start, /running/i)
+  assert.equal(start, '')
   const partial = { ...call, output: 'Reading the anchor' }
-  assert.doesNotMatch(draw(partial), /Reading the anchor/)
-  assert.doesNotMatch(draw({ id: 'tool:outer', kind: 'tool', name: 'codemode', state: 'running' }, { ...partial, parent: 'tool:outer' }), /Reading the anchor/)
+  assert.equal(draw(partial), '')
+  assert.equal(draw({ id: 'tool:outer', kind: 'tool', name: 'codemode', state: 'running' }, { ...partial, parent: 'tool:outer' }), '')
   const output = Array.from({ length: 40 }, (_, index) => `anchor line ${index + 1}`).join('\n')
   const completed = { ...call, output, state: 'completed' } as const
-  assert.doesNotMatch(draw(completed), /anchor line 1</)
+  const folded = draw(completed)
+  assert.match(folded, /ui\/theme\.ts:120/)
+  assert.match(folded, /depth 3/)
+  assert.match(folded, /vicinity 20/)
+  assert.doesNotMatch(folded, /anchor line 1</)
   said.openByDefault = { other: true }
   const done = draw(completed)
   assert.match(done, /anchor line 1</)
   assert.doesNotMatch(done, /anchor line 40</)
   assert.match(done, /Show all 40 lines/)
+})
+
+test('a slow edit and a failed tool appear only at completion, folded by default', () => {
+  const call: ActivityEntry = { ...edit('slow', 'old text', 'new text'), state: 'running' }
+  const draw = (entry: ActivityEntry) => stepsOf([entry]).map(step => renderToStaticMarkup(createElement(StepItem, { step, timeOf: () => undefined, ended: false }))).join('')
+  said.openByDefault = { change: true }
+  assert.equal(draw(call), '', 'even an explicit open-by-default preference does not show a running edit')
+  assert.equal(draw({ ...call, output: 'still editing' }), '')
+  said.openByDefault = { change: false, other: false }
+  const complete = draw({ ...call, state: 'completed' })
+  assert.match(complete, /Edited/)
+  assert.match(complete, /aria-expanded="false"/)
+  assert.doesNotMatch(complete, /new text/)
+  const failed = draw({ ...call, state: 'failed', output: 'Could not locate old text' })
+  assert.match(failed, /Could not change/)
+  assert.match(failed, /aria-expanded="false"/)
+  assert.doesNotMatch(failed, /Could not locate old text/)
 })
 
 test('a closed change is one row that says what changed, and builds no diff, no rows and no colors', () => {

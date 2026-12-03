@@ -2,7 +2,8 @@ import { Braces, Check, ChevronRight, FilePenLine, FileText, FolderOpen, Globe, 
 import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { FilePath } from '@/components/FilePath.tsx'
-import { GrowingMarkdown } from '@/features/chat/markdown.ts'
+import { BufferedMarkdown, GrowingMarkdown } from '@/features/chat/markdown.ts'
+import { useSettings } from '@/features/settings/store.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { languageOf } from '@/features/review/code/languages.ts'
 import { cn } from '@/lib/utils.ts'
@@ -74,7 +75,9 @@ const StepEntries = createContext<readonly ActivityEntry[]>([])
 export const StepItem = memo(
   function StepItem({ step, timeOf, ended, renderSays }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode }) {
     const arrival = useArrival()
-    const reply = step.kind === 'says' ? renderSays?.(step.text) : null
+    const mode = useSettings(state => step.kind === 'says' ? state.messageReveal : 'natural')
+    const reply = step.kind === 'says' && !step.writing ? renderSays?.(step.text) : null
+    const buffered = mode !== 'natural' && step.kind === 'says' && !reply
     return (
       <li
         data-step={step.kind}
@@ -82,13 +85,15 @@ export const StepItem = memo(
         tabIndex={-1}
         className={cn(
           'w-full min-w-0 rounded-[18px] text-left outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
-          arrival,
+          !buffered && arrival,
         )}
       >
         {/* On a page that shows times, the step's first row has its time beside it. A group of commands times each of its rows. */}
         <Stamped at={step.kind === 'shell' ? undefined : atOf(step)} line={step.kind === 'says' ? 'text' : 'row'}>
           <StepEntries.Provider value={step.entries}>
-            {reply ?? <StepBody step={step} timeOf={timeOf} ended={ended} />}
+            {buffered ? <div className={TRANSCRIPT_PROSE}>
+              <BufferedMarkdown text={step.text} writing={!ended && Boolean(step.writing)} />
+            </div> : reply ?? <StepBody step={step} timeOf={timeOf} ended={ended} />}
           </StepEntries.Provider>
         </Stamped>
       </li>
@@ -129,7 +134,7 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
       if (step.key.startsWith('cache-miss:')) return <CacheMissRow>{step.text}</CacheMissRow>
       return <p className="text-[13px] text-muted-foreground">{step.text}</p>
     case 'says':
-      return <Says text={step.text} ended={ended} />
+      return <Says text={step.text} writing={!ended && Boolean(step.writing)} />
     case 'shell':
       return <ShellGroup id={step.key} commands={step.commands} timeOf={timeOf} />
     case 'change':
@@ -169,8 +174,10 @@ function AgentReport({ step }: { step: Extract<Step, { kind: 'report' }> }) {
     <div className="flex flex-col gap-1">
       <FoldRow icon={MessageSquareText} open={open} onToggle={opens ? block.toggle : undefined} failed={!step.ok}>
         <span className="shrink-0 font-medium">{step.from}</span>
-        <span className="shrink-0 text-muted-foreground">{step.ok ? 'reported' : 'failed'}</span>
-        {step.summary ? <span className="min-w-0 truncate text-[12px] text-muted-foreground">{step.summary}</span> : null}
+        <span className="shrink-0 text-muted-foreground">{step.ok ? 'completed' : 'failed'}</span>
+        {step.summary ? <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground" title={step.summary}>{step.summary}</span> : null}
+        {step.elapsedMs !== undefined && <span className="shrink-0 text-[11px] text-muted-foreground">{duration(step.elapsedMs)}</span>}
+        {step.tokens !== undefined && <span className="shrink-0 text-[11px] text-muted-foreground">{step.tokens.toLocaleString('en-US')} tokens</span>}
       </FoldRow>
       {open ? (
         <div className="ml-[22px] max-w-[88%] rounded-2xl bg-surface-2 px-3.5 py-2.5 text-[14px] leading-relaxed break-words">
@@ -182,26 +189,11 @@ function AgentReport({ step }: { step: Extract<Step, { kind: 'report' }> }) {
   )
 }
 
-/** How long the agent's words stay the same before they count as finished and parse whole. */
-const SAID_MS = 1000
-
-/**
- * What the agent said, as Markdown, as the window has it: every word the moment it arrives, with nothing rising or
- * fading in. While it is being written only its last block parses again. Words that were whole when drawn, that have
- * not changed for a second, or whose run has finished parse whole, as a stored message does.
- */
-function Says({ text, ended }: { text: string; ended: boolean }) {
-  const [said, setSaid] = useState({ text, still: true })
-  // Words that changed are being written, until they rest.
-  if (said.text !== text) setSaid({ text, still: false })
-  useEffect(() => {
-    if (said.still) return
-    const timer = setTimeout(() => setSaid((now) => (now.text === said.text ? { ...now, still: true } : now)), SAID_MS)
-    return () => clearTimeout(timer)
-  }, [said])
+/** What the agent said, as Markdown. Only a completed message parses whole. */
+function Says({ text, writing }: { text: string; writing: boolean }) {
   return (
     <div className={TRANSCRIPT_PROSE}>
-      <GrowingMarkdown text={text} whole={ended || said.still} />
+      <GrowingMarkdown text={text} whole={!writing} />
     </div>
   )
 }
@@ -302,6 +294,7 @@ function Opened({ children }: { children: ReactNode[] }) {
 /** Each successful command joins the expandable count as soon as it finishes (021 A3, A4). */
 function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[]; timeOf: TimeOf }) {
   const { open, toggle } = useBlock('shell', id)
+  if (commands.length === 1) return <CommandOrProof command={commands[0]!} time={timeOf(commands[0]!.id)} />
   const { folded, open: shown } = foldOf(commands)
   return (
     <div className="flex flex-col gap-1.5">
@@ -313,7 +306,7 @@ function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[];
               <span className="shrink-0 font-medium">
                 <Count value={folded.length} /> {folded.length === 1 ? 'command' : 'commands'}
               </span>
-              <span className="truncate font-mono text-[12px] text-muted-foreground">{folded.map((command) => firstLine(command.command)).join(' · ')}</span>
+              <span className="truncate font-mono text-[12px] text-muted-foreground">{folded.map((command) => commandLabel(command.command)).join(' · ')}</span>
             </FoldRow>
           </div>
           {open ? <Opened>{folded.map((command) => <CommandCard key={command.id} command={command} time={timeOf(command.id)} />)}</Opened> : null}
@@ -339,7 +332,10 @@ function ShownCommand({ command, time }: { command: Command; time?: EntryTime })
   )
 }
 
-const firstLine = (text: string) => text.split('\n').find((line) => line.trim())?.trim() ?? ''
+function commandLabel(text: string): string {
+  const first = text.trimStart().split('\n', 1)[0] ?? ''
+  return first.length > 80 || first !== text.trim() ? `${first.slice(0, 80)} …` : first
+}
 
 /**
  * A command, or, for `hobkin proof check`, the run it started (050-tla-proofs). A check that ended with no run to show
@@ -429,7 +425,6 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
   const whole = useWhole(command.id)
   const tail = tailOf(command.output, all ? Number.MAX_SAFE_INTEGER : command.state === 'done' ? DONE_LINES : TAIL_LINES)
   const lines = command.command.split('\n')
-  const more = lines.length > 1
   return (
     <div
       ref={box}
@@ -445,7 +440,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
         className={cn(ROW, 'w-full items-start transition-colors hover:bg-tone-1')}
       >
         <SquareTerminal className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <code className="min-w-0 flex-1 font-mono text-[13px] break-words whitespace-pre-wrap">{all || !more ? command.command : `${lines[0]} …`}</code>
+        <code className={cn('min-w-0 flex-1 font-mono text-[13px]', shown ? 'break-words whitespace-pre-wrap' : 'truncate')}>{shown ? command.command : commandLabel(command.command)}</code>
         <span className="shrink-0">
           {command.lookup ? <span className="text-[11px] text-muted-foreground">{command.lookup} · exit {command.exitCode}</span> : <StateMark state={command.state} time={time} exitCode={command.exitCode} />}
         </span>
@@ -497,17 +492,18 @@ function ChangeBlock({ id, change }: { id: string; change: Change }) {
   const additions = places.reduce((sum, place) => sum + place.additions, 0)
   const deletions = places.reduce((sum, place) => sum + place.deletions, 0)
   const verb = change.whole !== null ? 'Wrote' : 'Edited'
-  const shown = block.open && places.length > 0
+  const hasDetails = places.length > 0 || change.failures.length > 0
+  const shown = block.open && hasDetails
   return (
     <div ref={unfold.box} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col gap-1.5')}>
-      <FoldRow inFrame icon={FilePenLine} open={shown} onToggle={places.length ? block.toggle : undefined} failed={change.state === 'failed'}>
-        <span className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : verb}</span>
+      <FoldRow inFrame icon={FilePenLine} open={shown} onToggle={hasDetails ? block.toggle : undefined} failed={change.state === 'failed'}>
+        <span className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : change.state === 'stopped' ? 'Stopped editing' : verb}</span>
         <FilePath path={change.path} className="font-mono text-[12px]" />
         {additions || deletions ? <LineCounts added={additions} removed={deletions} /> : null}
         {change.calls > 1 ? <span className="shrink-0 text-[11px] text-muted-foreground">{change.calls} edits</span> : null}
       </FoldRow>
-      {shown ? <ChangeDiffs places={places} unfold={unfold} /> : null}
-      {change.failures.map((failure, index) => (
+      {shown && places.length ? <ChangeDiffs places={places} unfold={unfold} /> : null}
+      {shown && change.failures.map((failure, index) => (
         <p key={index} className="flex items-start gap-1.5 pl-[22px] text-[12px] text-bad-fg">
           <TriangleAlert className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words whitespace-pre-wrap">{failure}</span>
@@ -686,12 +682,12 @@ function RunningLook({ look }: { look: Look }) {
   )
 }
 
-/** A live tool card uses the partial output already in the feed, never a simulated progress log. */
+/** A finished tool's summary and expandable output. */
 function OtherTool({ id, name, summary, state, output, failure }: { id: string; name: string; summary: string; state: CallState; output: string; failure?: string }) {
   const whole = useWhole(id)
   const running = state === 'running'
   const block = useBlock('other', id)
-  const opens = Boolean(output.trim()) && !failure
+  const opens = Boolean(output.trim() || failure)
   const open = opens && block.open
   return (
     <div {...liveIf(running)} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col')}>
@@ -702,8 +698,8 @@ function OtherTool({ id, name, summary, state, output, failure }: { id: string; 
           <StateMark state={state} />
         </span>
       </FoldRow>
-      {failure ? <p className="pl-[22px] text-[12px] break-words whitespace-pre-wrap text-bad-fg">{failure}</p> : null}
-      {open ? (
+      {open && failure ? <p className="pl-[22px] text-[12px] break-words whitespace-pre-wrap text-bad-fg">{failure}</p> : null}
+      {open && !failure ? (
         <div className="pb-2">
           <CodeText unframed text={whole.text ?? output} most={8} language={null} label={`Output of ${name}`} />
           <CutNote whole={whole} />
@@ -714,10 +710,8 @@ function OtherTool({ id, name, summary, state, output, failure }: { id: string; 
 }
 
 /**
- * A codemode script, in a frame of its own color that glows while it runs: one row with how it stands and how many tool
- * calls it made and how many failed, which opens to those calls in order, each drawn as its own step and opening on its
- * own, then the script's output and source. The row is one line however many calls come, so the block keeps its height
- * while it is closed.
+ * A finished codemode script: one row with its status and tool-call counts, which opens to those calls in order,
+ * each drawn as its own step, followed by the script's output and source.
  */
 function CodemodeStep({ step, timeOf }: { step: Extract<Step, { kind: 'codemode' }>; timeOf: TimeOf }) {
   const { entries, state, calls } = step

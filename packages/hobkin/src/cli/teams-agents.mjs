@@ -81,8 +81,8 @@ export class TeamsAgents {
   publishedText = '{}';
   dirty = false;
 
-  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, schedule = defaultSchedule, mostSteps = 16 } = {}) {
-    Object.assign(this, { teamsDir, now, onChange, schedule, mostSteps });
+  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, schedule = defaultSchedule, mostSteps = 16 } = {}) {
+    Object.assign(this, { teamsDir, now, onChange, onReport, schedule, mostSteps });
   }
 
   /** One event of a run's own Pi, as hobkin received it. It is only read: nothing in it is changed or kept whole. */
@@ -287,7 +287,7 @@ export class TeamsAgents {
   }
 
   factsOf(row) {
-    return row.team ? this.sessions.get(row.team)?.facts.get(row.key) : undefined;
+    return row.team ? this.sessions.get(row.team)?.facts.get(row) : undefined;
   }
 
   /** One row as the window gets it: what the run's events said, with what teams' files say over it. */
@@ -390,6 +390,15 @@ export class TeamsAgents {
         /* What was read before stays. */
       }
     }
+    // Read-bound reports enter only the owning parent's display feed, not Pi's message queue.
+    for (const [id, run] of this.runs) {
+      for (const row of run.rows) {
+        const event = this.factsOf(row)?.returnEvent;
+        if (!event || row.returnedReport === event.message.details.reportId) continue;
+        row.returnedReport = event.message.details.reportId;
+        try { this.onReport(id, event); } catch { /* Display data must not fail execution. */ }
+      }
+    }
     // Parsed files no session is read for any more are let go.
     for (const path of this.files.keys()) {
       if (!this.touched.has(path)) this.files.delete(path);
@@ -425,7 +434,8 @@ export class TeamsAgents {
     const facts = new Map();
     for (const row of rows) {
       // The earliest run of its name that began with or after its own spawn call, with every record of that run.
-      const after = records.filter(record => record.name === row.name && record.at >= row.callAt - SLACK_MS);
+      const after = records.filter(record => record.name === row.name && record.at >= row.callAt - SLACK_MS
+        && (!row.lifecycle || record.runId === row.lifecycle));
       if (!after.length) continue;
       const first = after.reduce((earliest, record) => (record.at < earliest.at ? record : earliest));
       const runId = nameOf(first.runId);
@@ -437,8 +447,9 @@ export class TeamsAgents {
       const ownRuntime = runtime && (!runId || runtime.lifecycleRunId === runId);
       const fence = member && runId && await this.json(join(dir, 'lifecycle', 'quarantine', `${row.name}.json`));
       const quarantined = fence?.team === team && fence.agent === row.name && fence.runId === runId;
-      facts.set(row.key, {
+      facts.set(row, {
         report: report && { status: report.status, createdAt: report.createdAt, summary: cut(report.summary, 400) },
+        returnEvent: persistedReturn(row, report),
         member: member && { active: member.isActive !== false && !quarantined, joinedAt: timeOf(member.joinedAt) },
         ranOn: member && ranOn(member),
         prompt: cut(member?.prompt ?? report?.metadata?.initialPrompt, 2000),
@@ -504,6 +515,22 @@ export class TeamsAgents {
     this.waiting?.();
     this.waiting = null;
   }
+}
+
+/** Require the exact lifecycle (and group, if any) named by the parent's own spawn result. */
+function persistedReturn(row, report) {
+  if (!row.lifecycle || !report || report.teamName !== row.team || report.agentName !== row.name
+    || row.group !== report.completionGroup?.groupId
+    || report.result?.runId !== row.lifecycle || typeof report.id !== 'string' || !report.id
+    || typeof report.report !== 'string' || !['completed', 'failed'].includes(report.status)) return undefined;
+  const details = fields({
+    name: row.name, summary: cut(report.summary, 400), ok: report.status === 'completed',
+    elapsedMs: report.elapsedMs, tokens: report.tokensUsed, reportId: report.id, runId: row.lifecycle,
+    teamName: row.team, createdAt: timeOf(report.createdAt), persisted: true,
+    grouped: row.group ? true : undefined,
+  });
+  return { type: 'agent_report_persisted', message: { role: 'custom', customType: 'pi-extended-teams-report',
+    display: true, content: report.report, details } };
 }
 
 /** Where teams keeps the file of a completion group it made (`group:` and 64 hex digits) in a session folder. */

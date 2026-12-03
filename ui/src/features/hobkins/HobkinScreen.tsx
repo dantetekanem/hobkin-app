@@ -744,7 +744,6 @@ function whyOf(turn: ShownTurn): string | null {
 
 /** A finished turn's answer, or why it has none, timed by when the turn ended. */
 function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finished: Readonly<Record<string, TurnActivity>>; at: number | null }) {
-  const arrival = useArrival()
   const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, finished) : null, [turn, finished])
   const canSend = (state: ReturnType<typeof hostStore.getState>) => state.link === 'open' && state.snapshot.hobkins?.some(h => h.id === id && h.state === 'waiting' && h.turns === turn.n) === true
   const current = useHost(canSend)
@@ -759,7 +758,7 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
   const why = whyOf(turn)
   const wentWrong = turn.status === 'failed' || turn.status === 'interrupted'
   return (
-    <li data-step="says" tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP, arrival)}>
+    <li data-step="says" tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP)}>
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {reply ? (
           <div className={TRANSCRIPT_PROSE}>

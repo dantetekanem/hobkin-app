@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { GrowingMarkdown, Markdown } from '../src/features/chat/markdown.ts'
+import { GrowingMarkdown, Markdown, MessageText } from '../src/features/chat/markdown.ts'
 import { drawnOnce, KEPT_CHARS, KEPT_TEXTS, keptSize, LONGEST_KEPT } from '../src/features/chat/markdown-kept.ts'
 
 /** A drawing that counts the texts it draws. Each one starts the kept trees over, as a hot update of `markdown.ts` does. */
@@ -38,7 +38,8 @@ test("a message drawn again is the tree its first draw made, and so is an agent'
   assert.equal(renderToStaticMarkup(createElement(Markdown, { text: REPLY })), html)
   assert.match(html, /<h2[^>]*>Plan<\/h2>/)
   assert.match(html, /data-file="~\/Poetry\/hobkin"/)
-  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: REPLY, whole: true })), html)
+  const assistant = renderToStaticMarkup(createElement(MessageText, { text: REPLY, role: 'assistant' }))
+  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: REPLY, whole: true })), assistant)
   assert.equal(keptSize().texts, 1)
 })
 

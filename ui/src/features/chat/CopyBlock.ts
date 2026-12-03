@@ -1,5 +1,5 @@
 import { PetPreview } from '../../avatar/PetPreview.tsx'
-import { Check, Copy } from 'lucide-react'
+import { Check, ChevronRight, Copy } from 'lucide-react'
 import { createContext, createElement, isValidElement, useContext, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 
 /**
@@ -63,6 +63,7 @@ const HEADER = 'flex h-7 items-center justify-end pr-1 pt-1'
 /** The `pre` of Markdown: a `copy` fence as text in a quiet box, any other fence as code, each with the Copy button above its text. */
 export function Fence({ node: _node, children, className, ...props }: ComponentProps<'pre'> & { node?: unknown }): ReactElement {
   const inReply = useContext(AgentReply)
+  const [open, setOpen] = useState(false)
   const child = Array.isArray(children) ? children[0] : children
   const { copy, text } = fenceOf(child)
   if (inReply && isValidElement<{ className?: string }>(child) && child.props.className?.split(/\s+/).includes('language-hobkin-pet')) {
@@ -78,15 +79,23 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
   }
   return createElement(
     'div',
-    { className: `${BOX} bg-code-bg text-code-text` },
-    createElement('div', { className: HEADER }, createElement(CopyButton, { text })),
-    createElement(
+    { className: `${BOX} ${inReply && !open ? 'pb-1' : ''} bg-code-bg text-code-text` },
+    createElement('div', { className: HEADER },
+      inReply ? createElement('button', {
+        type: 'button',
+        'aria-expanded': open,
+        onClick: () => setOpen(!open),
+        className: 'flex h-6 min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-[12px]',
+      }, createElement(ChevronRight, { className: `size-3.5 shrink-0 ${open ? 'rotate-90' : ''}`, 'aria-hidden': true }), 'Code') : null,
+      createElement(CopyButton, { text }),
+    ),
+    !inReply || open ? createElement(
       'pre',
       {
         ...props,
         className: `${BODY} font-mono text-[13px] leading-[1.7] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[13px]`,
       },
       children,
-    ),
+    ) : null,
   )
 }

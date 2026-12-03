@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -7,7 +8,6 @@ import { petKey } from '@/avatar/custom-pet.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { useHost } from '@/lib/host/index.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { play } from '@/features/sound/index.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { Tile } from './SettingsScreen.tsx'
@@ -22,7 +22,6 @@ export function PetTile() {
   const library = useSettings(state => state.customPets)
   const choices = [...PET_CHOICES, ...library.map(petKey)]
   const labels: Record<PetChoice, string> = { ...PET_CHOICE_LABEL, ...Object.fromEntries(library.map(p => [petKey(p), p.name])) }
-  const saved = library.find(p => petKey(p) === pet)
   const setPet = useSettings((state) => state.setPet)
   const [cheering, setCheering] = useState<PetChoice | null>(null)
 
@@ -36,7 +35,6 @@ export function PetTile() {
     if (next === pet) return
     setPet(next)
     setCheering(next)
-    play('cheer')
   }
 
   return (
@@ -47,7 +45,7 @@ export function PetTile() {
         className="grid grid-cols-5 gap-2 @max-[820px]:grid-cols-2"
         onKeyDown={(event) => {
           const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-          if (step === 0) return
+          if (step === 0 || !(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'radio') return
 
           const next = choices[(choices.indexOf(pet) + step + choices.length) % choices.length]!
           event.currentTarget.querySelector<HTMLElement>(`[data-value="${next}"]`)?.focus()
@@ -57,39 +55,51 @@ export function PetTile() {
       >
         {choices.map((option) => {
           const selected = option === pet
+          const saved = library.find(design => petKey(design) === option)
           return (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              aria-label={labels[option]}
-              data-value={option}
-              // The chosen one is this group's stop in the walk.
-              data-stop={selected ? '' : undefined}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => choose(option)}
-              className={cn(
-                'relative flex flex-col items-center gap-1 rounded-2xl pt-3 pb-2 outline-offset-0',
-                'transition-colors duration-[160ms] ease-[ease]',
-                selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+            <div key={option} className="relative">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={labels[option]}
+                data-value={option}
+                // The chosen one is this group's stop in the walk.
+                data-stop={selected ? '' : undefined}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => choose(option)}
+                className={cn(
+                  'relative flex w-full flex-col items-center gap-1 rounded-2xl pt-3 pb-2 outline-offset-0',
+                  'transition-colors duration-[160ms] ease-[ease]',
+                  selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {selected ? <motion.span layoutId="choice-pet" className="absolute inset-0 rounded-2xl bg-tone-1" transition={spring.pill} /> : null}
+                <Hob
+                  pet={option}
+                  mood={cheering === option ? 'happy' : 'idle'}
+                  size={92}
+                  still={!selected}
+                  title={labels[option]}
+                  className="relative"
+                />
+                <span className="relative text-[13px] font-medium">{labels[option]}</span>
+              </button>
+              {saved && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${saved.name} from my pets`}
+                  title={`Remove ${saved.name}`}
+                  onClick={() => useSettings.getState().removePet(saved.id)}
+                  className="absolute top-2 left-1/2 ml-5 grid size-6 place-items-center rounded-full border border-border bg-background text-muted-foreground hover:text-foreground focus-visible:outline-2"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
               )}
-            >
-              {selected ? <motion.span layoutId="choice-pet" className="absolute inset-0 rounded-2xl bg-tone-1" transition={spring.pill} /> : null}
-              <Hob
-                pet={option}
-                mood={cheering === option ? 'happy' : 'idle'}
-                size={92}
-                still={!selected}
-                title={labels[option]}
-                className="relative"
-              />
-              <span className="relative text-[13px] font-medium">{labels[option]}</span>
-            </button>
+            </div>
           )
         })}
       </div>
-      {saved && <button type="button" className="self-start text-xs text-muted-foreground hover:text-foreground" onClick={() => useSettings.getState().removePet(saved.id)}>Remove {saved.name} from my pets</button>}
       <OrderPet />
     </Tile>
   )

@@ -7,7 +7,26 @@ import { mountCounting } from './render-count.ts'
 
 // The app's `@/` imports point at ui/src, as Vite resolves them.
 
-const { blocksOf, GrowingMarkdown, MessageText, sameBlock, StreamingMarkdown } = await import('../src/features/chat/markdown.ts')
+const { blocksOf, BufferedMarkdown, GrowingMarkdown, MessageText } = await import('../src/features/chat/markdown.ts')
+
+test('Blocks waits for complete Markdown and flushes the last block at the end', () => {
+  const draw = (text: string, writing: boolean) => renderToStaticMarkup(createElement(BufferedMarkdown, { text, writing }))
+  assert.equal(draw('First partial', true), '')
+  const source = 'First paragraph.\n\n```ts\nunfinished\n\nline'
+  const during = draw(source, true)
+  assert.match(during, /First paragraph\./)
+  assert.doesNotMatch(during, /aria-expanded|unfinished|<pre/)
+  assert.match(draw(source, false), /aria-expanded="false"/)
+  const closing = `${source}\n\`\`\``
+  assert.doesNotMatch(draw(closing, true), /aria-expanded/)
+  assert.doesNotMatch(draw(`${closing}not-a-close\n`, true), /aria-expanded/)
+  assert.match(draw(`${closing}\n`, true), /aria-expanded="false"/)
+  assert.match(draw(`${closing}\nNext partial`, true), /aria-expanded="false"/)
+  assert.doesNotMatch(draw(`${closing}\nNext partial`, true), /Next partial/)
+  assert.match(draw(closing, false), /aria-expanded="false"/)
+  assert.match(draw('Final sentence.', false), /Final sentence\./)
+  assert.match(draw('One.\n\nTwo.\n\nThree.', true), /Two\./)
+})
 
 /** Unmounts a counted tree and takes away the page it gave React, so Motion draws on the server again. */
 async function unmount(mounted: { unmount: () => Promise<void> }) {
@@ -36,21 +55,15 @@ test('a 20 KB reply growing by one word parses only its last block', async () =>
   const part = '## A step\n\nThe agent reads `src/app.ts` and **changes** it.\n\n- one\n- two\n\n1. first\n\n2. second, a loose list\n\n```ts\nconst a = 1\n\nconst b = 2\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n> quoted\n\nThen it says more words. '
   const reply = part.repeat(Math.ceil(20000 / part.length)).slice(0, 20000)
   // Drawn block by block, it is the same Markdown as drawn whole.
-  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: reply })), renderToStaticMarkup(createElement(MessageText, { text: reply, role: 'assistant' })))
-  // Words that arrived in one piece fade in together, even when the piece began in the block before.
-  const small = 'The first block ends here.\n\nThe second one.'
-  assert.match(renderToStaticMarkup(createElement(StreamingMarkdown, { text: small, marks: [0, 16] })), /data-fresh="16"[^>]*>The second one\./)
-
+  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: reply, whole: true })), renderToStaticMarkup(createElement(MessageText, { text: reply, role: 'assistant' })))
   const text = growing(reply)
-  const marks = [0, 19000]
   const parsed: string[] = []
-  const Block = memo(function Block({ text }: { text: string; offset: number; marks: readonly number[]; prefix: string; drawn: number; still: boolean }) {
+  const Block = memo(function Block({ text }: { text: string; prefix: string }) {
     parsed.push(text)
     return null
-  }, sameBlock)
-  // The blocks as StreamingMarkdown draws them: one memo block each, from blocksOf.
+  })
   function Reply() {
-    return blocksOf(text.use(), marks).map(({ key, ...block }) => createElement(Block, { key, ...block, still: false }))
+    return blocksOf(text.use()).map(({ key, text, prefix }) => createElement(Block, { key, text, prefix }))
   }
   const mounted = await mountCounting(() => createElement(Reply))
   const blocks = blocksOf(reply).length
@@ -106,15 +119,13 @@ const CASES: Record<string, string> = {
   'paragraph then list then continuation para indented 3': `${PAD}\n\n1. a\n\n   b\n\nc`,
 }
 
-/** Markup without the inline styles Motion writes for an element's first frame. */
-const unstyled = (markup: string) => markup.replaceAll(/ style="[^"]*"/g, '')
 const whole = (text: string) => renderToStaticMarkup(createElement(MessageText, { text, role: 'assistant' }))
 const offsets = (text: string) => blocksOf(text).map((block) => block.offset)
 
 test('each of the 36 replies, drawn block by block once complete, is the Markdown drawn whole', () => {
   for (const [name, text] of Object.entries(CASES)) {
-    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), whole(text), name)
-    assert.equal(unstyled(renderToStaticMarkup(createElement(StreamingMarkdown, { text, marks: [] }))), whole(text), name)
+    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole: true })), whole(text), name)
+    if (name !== 'unclosed fence') assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), whole(text), name)
   }
 })
 
@@ -129,17 +140,17 @@ test('only a definition reaches back: a late character class or HTML line keeps 
   assert.match(renderToStaticMarkup(createElement(GrowingMarkdown, { text: `${reply}\n\n[d]: https://example.invalid\n` })), /<a href="https:\/\/example.invalid"[^>]*>the docs<\/a>/)
 })
 
-test('a definition that arrives late parses the blocks before it again once, and what was shown does not rise again', async () => {
+test('a definition that arrives late parses the blocks before it again once', async () => {
   const reply = `See [the docs][d].\n\n${PAD}\n\n${PAD}\n\nThe end `
   const defined = `${reply}\n\n[d]: https://example.invalid\n`
   const text = growing(reply)
   const parsed: string[] = []
-  const Block = memo(function Block({ text }: { text: string; offset: number; marks: readonly number[]; prefix: string; drawn: number; still: boolean }) {
+  const Block = memo(function Block({ text }: { text: string; prefix: string }) {
     parsed.push(text)
     return null
-  }, sameBlock)
+  })
   function Reply() {
-    return blocksOf(text.use()).map(({ key, ...block }) => createElement(Block, { key, ...block, still: false }))
+    return blocksOf(text.use()).map(({ key, text, prefix }) => createElement(Block, { key, text, prefix }))
   }
   const mounted = await mountCounting(() => createElement(Reply))
   const blocks = blocksOf(defined).length
@@ -152,21 +163,48 @@ test('a definition that arrives late parses the blocks before it again once, and
   assert.deepEqual(parsed, [blocksOf(`${defined}More `).at(-1)!.text])
   await unmount(mounted)
 
-  // Drawn again with the definition, the paragraph shown before it keeps its place: it does not start from below.
-  const html = renderToStaticMarkup(createElement(StreamingMarkdown, { text: defined, marks: [0, reply.length] }))
-  const first = html.slice(0, html.indexOf('</p>'))
-  assert.doesNotMatch(first, /opacity:0/)
-  assert.match(first, /<a href="https:\/\/example.invalid"/)
+  const html = renderToStaticMarkup(createElement(GrowingMarkdown, { text: defined }))
+  assert.match(html, /<a href="https:\/\/example.invalid"/)
 })
 
-test("a growing step on an agent's page draws every character that arrived, plainly, as the whole text draws it", () => {
+test('incomplete structured fences never become cards on a growing agent page', () => {
+  for (const fence of ['```ts', '```copy', '```hobkin-pet', '```hobkin-files', '~~~']) {
+    const text = `Before.\n\n${fence}\npartial body\n`
+    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), whole('Before.\n\n'))
+  }
+  const closed = '```ts\nconst a = 1\n```'
+  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: closed })), '')
+  assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text: `${closed}not-a-close\n` })), '')
+  assert.match(renderToStaticMarkup(createElement(GrowingMarkdown, { text: `${closed}\n` })), /aria-expanded="false"/)
+  assert.match(renderToStaticMarkup(createElement(GrowingMarkdown, { text: closed, whole: true })), /aria-expanded="false"/)
+})
+
+test('indented code also waits across blank lines for the next paragraph or message end', () => {
+  const draw = (text: string, whole = false) => renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole }))
+  const source = 'Before.\n\n    first line\n\n    second line'
+  assert.doesNotMatch(draw(source), /aria-expanded/)
+  assert.match(draw(`${source}\nNext paragraph`), /aria-expanded="false"/)
+  assert.match(draw(source, true), /aria-expanded="false"/)
+})
+
+test('stopped special fences cannot turn into an action in either mode or saved replies', () => {
+  for (const fence of ['```hobkin-pet', '```hobkin-files']) {
+    const text = `Before.\n\n${fence}\npartial body\n`
+    const expected = whole('Before.\n\n')
+    assert.equal(whole(text), expected)
+    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole: true })), expected)
+    const buffered = renderToStaticMarkup(createElement(BufferedMarkdown, { text, writing: false }))
+    assert.match(buffered, /Before\./)
+    assert.doesNotMatch(buffered, /aria-expanded|partial body|hobkin-/)
+  }
+})
+
+test("a growing step on an agent's page draws ordinary prose plainly", () => {
   for (const [name, text] of Object.entries(CASES)) {
     for (let length = 1; length <= text.length; length++) {
       const arrived = text.slice(0, length)
       const markup = renderToStaticMarkup(createElement(GrowingMarkdown, { text: arrived }))
-      // No word marked fresh to fade in, and no element that moves: Motion writes an inline style on each.
-      assert.doesNotMatch(markup, /data-fresh|style=/, `${name} at ${length}`)
-      assert.equal(markup, whole(arrived), `${name} at ${length}`)
+      if (!/fence|triple backticks|indented code|indented four spaces/.test(name)) assert.equal(markup, whole(arrived), `${name} at ${length}`)
     }
   }
   // The middle of a line shows as it arrives, not held back to its last whole word.

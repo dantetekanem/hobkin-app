@@ -409,7 +409,17 @@ export class HobkinApplication {
     }
     app.snapshot = readLocalView(root);
     // The agents a run's own Pi starts with pi-extended-teams, shown and never controlled or counted (046-teams-layer).
-    app.teamsAgents = new TeamsAgents({ now: app.now, onChange: () => app.requestRefresh(true) });
+    app.teamsAgents = new TeamsAgents({
+      now: app.now,
+      onChange: () => app.requestRefresh(true),
+      // Teams' persisted report is display evidence only: it never enters Pi or changes the run's pulse.
+      onReport: (id, event) => {
+        const feed = app.jobActivity.get(id);
+        if (!feed) return;
+        feed.accept(event);
+        app.requestRefresh(true);
+      },
+    });
     app.moods = new Moods({
       now: () => new Date(app.now()).getTime(),
       onChange: () => app.requestRefresh(),

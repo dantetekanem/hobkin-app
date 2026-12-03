@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { play } from '@/features/sound/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { cloudWayOn, matching, ownOption, shownOf, togglePick } from './picks.ts'
@@ -108,7 +107,6 @@ export function PickCloud({ label, options, state, note, initial, allowOwn, rema
                     type="button"
                     aria-pressed={on}
                     onClick={(event) => {
-                      play('tap')
                       setPicked((ones) => togglePick(ones, option))
                       // A click by the pointer, not by a key on the bubble itself.
                       if (event.detail > 0) field.current?.focus({ preventScroll: true })

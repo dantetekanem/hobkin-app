@@ -10,15 +10,16 @@ import { MemoryLine } from '@/features/memory/MemoryLine.tsx'
 import { ScheduleRuns } from '@/features/schedules/ScheduleRuns.tsx'
 import { useHost } from '@/lib/host/index.ts'
 import { isLive as hobkinLive } from '@/lib/host/state.ts'
-import { spring, stagger, tween } from '@/lib/motion.ts'
+import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { arrangementOf, arrivalsOf, copyOf, drawnOf, isLive, type Drawn } from './chat-rows.ts'
+import { arrivalsOf, copyOf, drawnOf, isLive, type Drawn } from './chat-rows.ts'
 import { useChat } from './chat-store.ts'
 import type { DayGroup, Entry, MessageEntry, NoticeEntry } from './conversation.ts'
 import { CopyButton } from './CopyBlock.ts'
 import type { Digest } from './digest.ts'
 import { heldBy, type Holder } from './doing.ts'
-import { MessageText, risen, StreamingMarkdown, sunk } from './markdown.ts'
+import { useSettings, type MessageReveal } from '@/features/settings/store.ts'
+import { bufferedBlocksOf, BufferedMarkdown, GrowingMarkdown, MessageText } from './markdown.ts'
 import { shownTurn, stopLineId } from './stop-turn.ts'
 import { ContinueButton } from './TalkControls.tsx'
 import { nextReveal } from './stream-buffer.ts'
@@ -28,9 +29,6 @@ import { useFirstWordShown } from './use-first-word.ts'
 import { StoredImages } from './StoredImages.tsx'
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-
-// What is above a new message glides up to make room. No bounce: it is the new message that lands.
-const makeRoom = { layout: spring.sheet }
 
 export interface MessageListProps {
   days: DayGroup[]
@@ -45,22 +43,17 @@ export interface MessageListProps {
 
 /**
  * The conversation: days, messages, notices and the reply being written, following the newest unless the user
- * scrolled up. What arrives while the user is looking rises into place the way the pieces of a canvas screen
- * do, and what is above it makes room. What was already there when the conversation loaded does not move.
+ * scrolled up. New content appears in place.
  */
 export function MessageList({ days, epoch, scroll, empty, label }: MessageListProps) {
   const still = useStill()
-  // What the last paint showed. Only what is new since then arrives with movement.
+  // What the last paint showed, so new rows and replaced conversations can be followed.
   const drawn = useRef<Drawn | null>(null)
   const moves = drawn.current !== null && drawn.current.epoch === epoch
   const arrivals = arrivalsOf(days, epoch, drawn.current)
   const arriving = arrivals.size
-  // The rows measure where they are only when something arrived, left or was replaced, not as a reply grows.
-  const arrangement = arrangementOf(days)
 
-  // Before the browser paints, and before the rows are measured for their move: when a message arrives or the
-  // conversation was replaced, the view goes to the newest message, so the rows above it are seen to travel there.
-  // A reply growing inside its row is followed by the scroll itself.
+  // Follow new rows or a replaced conversation before paint; a growing row is followed by the scroll itself.
   const { stick } = scroll
   useLayoutEffect(() => {
     if (!moves || arriving > 0) stick()
@@ -89,17 +82,14 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
           {days.length === 0 ? <li className="py-10 text-center text-[14px] text-muted-foreground">{empty}</li> : null}
           {days.map((day) => (
             <li key={day.key}>
-              <motion.h2
-                layout="position"
-                layoutDependency={arrangement}
-                transition={makeRoom}
+              <h2
                 className="eyebrow mb-3 flex items-center gap-3 before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
               >
                 {day.label}
-              </motion.h2>
+              </h2>
               <ol className="flex flex-col gap-4">
                 {day.entries.map((entry) => (
-                  <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} arrangement={arrangement} />
+                  <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} />
                 ))}
               </ol>
             </li>
@@ -133,40 +123,33 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
  * One entry. `order` is its place among the entries arriving now, or null when it was already there. It draws again
  * only when its own entry changes, so a token draws the reply being written and no other row.
  */
-const Row = memo(function Row({ entry, order, arrangement }: { entry: Entry; order: number | null; arrangement: string }) {
-  const still = useStill()
+const Row = memo(function Row({ entry, order }: { entry: Entry; order: number | null }) {
   const writing = entry.kind === 'message' && entry.state === 'writing'
-  const text = useRevealed(entry.text, writing)
-  // The time to a reply's first word ends when its words are first on screen.
-  useFirstWordShown(entry.key, entry.kind === 'message' && entry.role === 'assistant' && /\S/.test(text))
+  const arrivedHere = useRef(order !== null)
+  const mode = useSettings(state => entry.kind === 'message' && entry.role === 'assistant' && (isLive(entry) || arrivedHere.current) ? state.messageReveal : 'natural')
+  const text = useRevealed(entry.text, writing && mode === 'natural')
+  const visible = mode === 'natural' || !writing || bufferedBlocksOf(text, true).length > 0
+  useFirstWordShown(entry.key, visible && entry.kind === 'message' && entry.role === 'assistant' && /\S/.test(text))
   // As before the first word arrives, nothing is drawn before the first whole word.
-  if (writing && !text) return null
+  if (writing && (!text || !visible)) return null
   const mine = entry.kind === 'message' && entry.role === 'user'
-  // Several arriving together land one after another.
-  const delay = Math.min(order ?? 0, 6) * stagger
   return (
-    // The row itself only ever changes place, to make room. The rise is on what it holds.
-    <motion.li layout="position" layoutDependency={arrangement} transition={makeRoom} className="min-w-0">
-      <motion.div
-        initial={order === null ? false : holdStill(sunk, still)}
-        animate={holdStill(risen, still)}
-        transition={{ transform: { ...spring.rise, delay }, opacity: { ...tween.enter, delay } }}
-        // A message grows from the side it was said on.
-        style={{ transformOrigin: mine ? '100% 100%' : '0% 100%' }}
+    <li className="min-w-0">
+      <div
         className={cn('group/row flex min-w-0', entry.kind !== 'notice' ? 'flex-col gap-1' : 'items-baseline gap-2', mine && 'items-end')}
       >
         {entry.kind === 'shell' ? (
           <ShellTranscript message={{ role: 'bashExecution', ...entry }} at={entry.at} />
         ) : entry.kind === 'message' ? (
-          <Message entry={{ ...entry, text }} mine={mine} />
+          <Message entry={{ ...entry, text }} mine={mine} mode={mode} />
         ) : entry.kind === 'schedule' ? (
           // A run of the main chat's own schedules: a quiet row with its time at its end, as a notice's.
           <ScheduleRuns row={entry} aside={<Clock at={entry.at} />} />
         ) : (
           <Notice entry={entry} />
         )}
-      </motion.div>
-    </motion.li>
+      </div>
+    </li>
   )
 })
 
@@ -176,17 +159,18 @@ export function ShellTranscript({ message, at }: { message: unknown; at?: number
   if (!shell) return null
   const outcome = shell.cancelled ? 'Cancelled' : shell.exitCode === null ? 'Outcome unknown' : shell.exitCode === 0 ? 'Succeeded (exit 0)' : `Failed (exit ${shell.exitCode})`
   return (
-    <section aria-label="Shell command" className="min-w-0 rounded-lg border border-border bg-surface-2 p-3">
-      <div className="eyebrow mb-2 flex items-baseline gap-2">
+    <details aria-label="Shell command" className="group/shell min-w-0 rounded-lg border border-border bg-surface-2 p-3">
+      <summary className="eyebrow flex cursor-pointer list-none items-baseline gap-2 group-open/shell:mb-2 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 shrink-0 self-center group-open/shell:rotate-90" aria-hidden="true" />
         <span>Shell · {outcome}</span>
         {at == null ? null : <time dateTime={new Date(at).toISOString()}>{clock.format(at)}</time>}
-      </div>
+      </summary>
       <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[13px]">{shell.command}</pre>
       {shell.commandPreviewCut ? <p className="text-[12px] text-muted-foreground">Command preview cut</p> : null}
       <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words font-mono text-[13px]">{shell.output || '(no output)'}</pre>
       {shell.truncated ? <p className="text-[12px] text-muted-foreground">Pi truncated the captured output</p> : null}
       {shell.outputPreviewCut ? <p className="text-[12px] text-muted-foreground">Output preview cut</p> : null}
-    </section>
+    </details>
   )
 }
 
@@ -206,7 +190,7 @@ const HELD: Record<Holder, string> = {
   turn: 'hobkin is finishing its turn. Your message goes as soon as that ends.',
 }
 
-function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
+function Message({ entry, mine, mode }: { entry: MessageEntry; mine: boolean; mode: MessageReveal }) {
   const queued = entry.state === 'queued'
   // A message hobkin has not taken yet says what it waits behind, if anything. A message already taken never looks.
   const sentAt = queued ? entry.at : null
@@ -249,7 +233,8 @@ function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
             queued && 'opacity-60',
           )}
         >
-          {isLive(entry) ? <WritingText text={entry.text} /> : <MessageText text={entry.text} role={entry.role} />}
+          {mode !== 'natural' ? <BufferedMarkdown text={entry.text} writing={entry.state === 'writing'} />
+            : isLive(entry) ? <GrowingMarkdown text={entry.text} whole={entry.state !== 'writing'} /> : <MessageText text={entry.text} role={entry.role} />}
         </div>
       ) : null}
       {held ? <p role="status" className="max-w-[92%] text-[12px] text-muted-foreground">{HELD[held]}</p> : null}
@@ -266,23 +251,6 @@ function Message({ entry, mine }: { entry: MessageEntry; mine: boolean }) {
 function useRevealed(text: string, writing: boolean): string {
   return usePaced(text, writing, (all, shown) => nextReveal(all, shown, false))
 }
-
-/**
- * A reply as it arrives. It remembers where each piece began, so each piece fades in once as it first shows while
- * the words before it stay still. It keeps every piece until the reply is stored: Markdown keys its spans by their
- * order, so dropping an old piece would hand each later piece the span, and the fade, of the one before it. Drawn
- * again with the same text, it does nothing, so a word arriving that does not show yet costs no drawing.
- */
-const WritingText = memo(function WritingText({ text }: { text: string }) {
-  const still = useStill()
-  const seen = useRef<{ text: string; marks: number[] }>({ text: '', marks: [] })
-  if (text !== seen.current.text) {
-    // Text the model rewrote starts over as one piece.
-    const grew = text.startsWith(seen.current.text)
-    seen.current = { text, marks: grew ? [...seen.current.marks, seen.current.text.length] : [0] }
-  }
-  return <StreamingMarkdown text={text} marks={seen.current.marks} still={still} />
-})
 
 const TONE_DOT: Record<NoticeEntry['tone'], string> = {
   critical: 'bg-bad',

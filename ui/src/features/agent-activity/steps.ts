@@ -87,7 +87,7 @@ export type Step =
    * own. Its entries are the script's call and then those calls'.
    */
   | (Base & { kind: 'codemode'; state: CallState; calls: Step[] })
-  | (Base & { kind: 'says'; text: string })
+  | (Base & { kind: 'says'; text: string; writing?: boolean })
   | (Base & { kind: 'notice'; text: string })
   | (Base & { kind: 'shell'; commands: Command[] })
   | (Base & { kind: 'change'; change: Change })
@@ -102,7 +102,7 @@ export type Step =
    * A report one of the agent's own agents sent back (`AGENT_REPORT`): who sent it, whether it went well, its summary and
    * the report. One that came back in a group has no report in the step, only the teams session and file it is kept in.
    */
-  | (Base & { kind: 'report'; from: string; ok: boolean; summary: string; text: string; file?: ReportFile })
+  | (Base & { kind: 'report'; from: string; ok: boolean; summary: string; text: string; elapsedMs?: number; tokens?: number; file?: ReportFile })
 
 /** Where teams keeps a report: its session's folder and the file's name (`teams.report`). */
 export interface ReportFile {
@@ -178,6 +178,7 @@ function argsOf(entry: ActivityEntry): Args {
 
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
 const firstText = (args: Args, ...names: string[]): string | undefined => names.map((name) => textOf(args[name])).find((value) => value !== undefined)
+const countOf = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 const firstLine = (text: string) => text.split('\n').find((line) => line.trim())?.trim() ?? ''
 
 export function stateOf(entry: ActivityEntry, ended: boolean): CallState {
@@ -267,7 +268,7 @@ function withCall(change: Change, entry: ActivityEntry, ended: boolean): Change 
   const args = argsOf(entry)
   const state = stateOf(entry, ended)
   const calls = change.calls + 1
-  if (state === 'failed') return { ...change, calls, failures: [...change.failures, failureOf(entry) ?? 'It failed.'] }
+  if (state === 'failed' || state === 'stopped') return { ...change, calls, failures: [...change.failures, state === 'stopped' ? 'The edit did not finish.' : failureOf(entry) ?? 'It failed.'] }
 
   const content = /^write$/i.test(entry.name ?? '') ? firstText(args, 'content', 'text') : undefined
   if (content !== undefined) return { ...change, calls, whole: content, hunks: [] }
@@ -502,6 +503,7 @@ function buildStep(group: Group, carried: Carried, ended: boolean, options: Read
   const { held, keeps } = carried
   switch (group.kind) {
     case 'says':
+      return { step: { kind: 'says', key, entries, text: first.text ?? '', writing: !ended && first.state !== 'completed' } }
     case 'notice':
       return { step: { kind: group.kind, key, entries, text: first.text ?? '' } }
     case 'report': {
@@ -510,7 +512,15 @@ function buildStep(group: Group, carried: Carried, ended: boolean, options: Read
       const team = firstText(args, 'team')
       const file = firstText(args, 'file')
       const kept = team && file ? { file: { team, file } } : {}
-      return { step: { kind: 'report', key, entries, from, ok: first.state !== 'failed', summary: firstText(args, 'summary') ?? '', text: first.output ?? '', ...kept } }
+      return { step: {
+        kind: 'report', key, entries, from,
+        ok: first.state !== 'failed',
+        summary: firstText(args, 'summary') ?? '',
+        text: first.output ?? '',
+        elapsedMs: countOf(args.elapsedMs),
+        tokens: countOf(args.tokens),
+        ...kept,
+      } }
     }
     case 'codemode': {
       // Each call is built as its own step is, so a call that did not change is the step it was.
@@ -567,7 +577,7 @@ function stepOf(group: Group, ended: boolean, options: ReadOptions): Step {
   const held = heldStep(group, options)
   const kept = held ? samePrefix(held.entries, entries) : 0
   // A call that is not running reads the same whether or not the job has ended.
-  const readsTheSame = (entry: ActivityEntry) => held?.ended === ended || !isRunning(entry)
+  const readsTheSame = (entry: ActivityEntry) => held?.ended === ended || (entry.kind !== 'assistant' && !isRunning(entry))
   const unchanged = held !== undefined && kept === entries.length && kept === held.entries.length && entries.every(readsTheSame)
   if (unchanged) return held.step
 
@@ -583,7 +593,15 @@ function stepOf(group: Group, ended: boolean, options: ReadOptions): Step {
  */
 export function stepsOf(entries: readonly ActivityEntry[], options: ReadOptions = {}): Step[] {
   const ended = options.ended ?? false
-  return groupsOf(entries, options).map((group) => stepOf(group, ended, options))
+  return groupsOf(entries, options).flatMap((group) => {
+    if (ended) return [stepOf(group, ended, options)]
+    const pending = group.entries.findIndex(isRunning)
+    if (pending < 0) return [stepOf(group, ended, options)]
+    // Keep an already completed group visible, without adding any unfinished calls to it.
+    // Codemode is one atomic script even when individual children finish early.
+    if (pending === 0 || group.kind === 'codemode') return []
+    return [stepOf({ ...group, entries: group.entries.slice(0, pending) }, ended, options)]
+  })
 }
 
 /**
@@ -630,6 +648,7 @@ export function exchangeOf(entries: readonly ActivityEntry[], notes: readonly No
  */
 export function sameStep(left: Step, right: Step): boolean {
   if (left === right) return true
+  if (left.kind === 'says' && right.kind === 'says' && left.writing !== right.writing) return false
   return left.kind === right.kind && left.entries.length === right.entries.length && left.entries.every((entry, index) => sameEntry(entry, right.entries[index]!))
 }
 
