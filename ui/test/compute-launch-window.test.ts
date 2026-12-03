@@ -72,7 +72,7 @@ function checkbox(node: Node, name: string): Node {
   return input
 }
 
-test('the native folder choice is available before opting into external compute', async () => {
+test('Use external compute adds one worker choice beside it, no rows below, and the chosen Folder is what the worker gets', async () => {
   launches.length = 0
   inventory.length = 0
   openedChats.length = 0
@@ -86,20 +86,23 @@ test('the native folder choice is available before opting into external compute'
     expect(rows(view.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')).toBeDefined()
     expect(chooseFolder).toBeDefined()
     await view.change(() => chooseFolder!(cwd))
+    expect(rows(view.container, 'SELECT')).toHaveLength(0)
     await view.change(() => checkbox(view.container, 'Use external compute').click())
-    expect(rows(view.container, 'SELECT')).toHaveLength(2)
-    const workerPicker = rows(view.container, 'SELECT')[0]!
-    expect(workerPicker.options.some(row => row.textContent.includes('subagents only'))).toBe(true)
-    // As before the folder picker was restored, one compatible pairing is selected without an extra click.
+    // The one choice sits on the checkbox's own row, so the sheet keeps its height.
+    expect(rows(view.container, 'SELECT')).toHaveLength(1)
+    const worker = rows(view.container, 'SELECT')[0]!
+    expect(worker.options.map(option => option.textContent)).toEqual(['Choose a worker', 'studio', 'studio · builds and tests', 'This Mac · subagents on studio'])
+    // One compatible pairing is selected without an extra click, and the footer says what it gets.
     const startOnWorker = rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')
     expect(startOnWorker).toBeDefined()
     expect(startOnWorker!.attributes.disabled).toBeUndefined()
+    expect(view.container.textContent).toContain('the committed files of Project')
     expect(launches).toEqual([])
     expect(openedChats).toEqual([])
     await view.change(() => startOnWorker!.click())
     expect(openedChats).toEqual(['hobkin:a1b2c3d4'])
-    const workspace = { name: 'workspace', source: 'empty' as const, testing: false }
-    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace }]])
+    const workspace = { name: 'project', source: 'project' as const, testing: false }
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace }]])
     expect(lastCompute({ home, project: cwd, form: 'chat' }, saved)).toEqual({ machine: target, subagents: null, workspace })
     const next = await mountView(() => createElement(NewHobkin))
     try {
@@ -120,34 +123,36 @@ test('the native folder choice is available before opting into external compute'
   }
 })
 
-test('a worker gets the selected project only when its committed files are chosen and Start is pressed', async () => {
+test('from Home a worker starts in an empty workspace, and builds and tests is one more choice of the same worker', async () => {
   launches.length = 0
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
   const view = await mountView(() => createElement(NewHobkin))
   try {
+    await view.change(() => chooseFolder!('~'))
     await view.change(() => checkbox(view.container, 'Use external compute').click())
-    const source = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent === 'New empty workspace'))!
-    await view.change(() => source.choose(cwd))
-    expect(launches).toEqual([])
+    const worker = rows(view.container, 'SELECT')[0]!
+    // From Home there is no project for subagents to get.
+    expect(worker.options.some(option => option.textContent.includes('subagents'))).toBe(false)
+    await view.change(() => worker.choose(worker.options.find(option => option.textContent === 'studio · builds and tests')!.attributes.value!))
+    expect(view.container.textContent).toContain('an empty workspace')
     await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on studio')!.click())
-    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, machine: target,
-      workspace: { name: 'workspace', source: 'project', testing: false } }]])
+    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' }, machine: target,
+      workspace: { name: 'workspace', source: 'empty', testing: true } }]])
   } finally {
     await view.unmount()
     Reflect.deleteProperty(globalThis, 'document')
   }
 })
 
-test('choosing external subagents only keeps the parent in the selected local folder', async () => {
+test('subagents on a worker keep the conversation on This Mac in the chosen folder', async () => {
   launches.length = 0
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
   const view = await mountView(() => createElement(NewHobkin))
   try {
+    await view.change(() => chooseFolder!(cwd))
     await view.change(() => checkbox(view.container, 'Use external compute').click())
-    const conversation = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent.includes('external subagents only')))!
-    await view.change(() => conversation.choose('local'))
-    const helpers = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent === 'Local subagents only'))!
-    await view.change(() => helpers.choose(helpers.options.find(option => option.textContent.includes('studio'))!.attributes.value!))
+    const worker = rows(view.container, 'SELECT')[0]!
+    await view.change(() => worker.choose(worker.options.find(option => option.textContent === 'This Mac · subagents on studio')!.attributes.value!))
     expect(launches).toEqual([])
     await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac · authorize subagents on studio')!.click())
     expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, subagentMachine: target }]])

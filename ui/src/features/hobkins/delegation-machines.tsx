@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget, type PoolWorkspace } from '#shared/protocol/pool.ts'
 import { lastCompute, type ComputeChoices, type ComputeScope } from './last-compute.ts'
 import type { PoolReading } from '@/lib/host/pool.ts'
@@ -21,9 +21,19 @@ const valueOf = (target: PoolTarget | null) => target ? JSON.stringify([target.n
 const same = (machine: PoolMachine, target: PoolTarget) => valueOf(poolTargetOf(machine)) === valueOf(target)
 export const destinationName = (target: PoolTarget | null) => target?.name ?? 'This Mac'
 
+/** Why a machine cannot take this launch, in a few words, or null when it can. */
+function whyUnavailable(machine: PoolMachine, capability: PoolCapability, allowed: boolean, projectGrant = true): string | null {
+  if (machine.revoked) return 'Removed'
+  if (!poolTargetOf(machine) || machine.capabilities?.includes(capability) !== true) return 'Needs a worker update'
+  if (projectGrant && !machine.eligible) return 'Not allowed'
+  if (!allowed) return 'Not for this mode'
+  if (machine.reachable === false) return 'Offline'
+  if (machine.reachable !== true) return 'Status unknown'
+  return machine.free > 0 ? null : 'Busy'
+}
+
 function available(machine: PoolMachine, capability: PoolCapability, allowed: boolean, projectGrant = true) {
-  if (!allowed || machine.revoked || (projectGrant && !machine.eligible) || !poolTargetOf(machine)) return false
-  return machine.reachable === true && machine.free > 0 && machine.capabilities?.includes(capability) === true
+  return whyUnavailable(machine, capability, allowed, projectGrant) === null
 }
 
 function valid(reading: PoolReading, target: PoolTarget | null, capability: PoolCapability, allowed: boolean, projectGrant = true) {
@@ -58,6 +68,58 @@ export function chatComputeArgs(reading: PoolReading, { machine, subagents }: Co
 export function packetComputeArgs(reading: PoolReading, workerMachine: PoolTarget | null, runId: string, allowed: boolean) {
   if (!workerMachine) return {}
   return runId && valid(reading, workerMachine, 'ludicrous-packet-v1', allowed) ? { workerMachine, runId } : null
+}
+
+/** What a worker gets from the chosen Folder: a project's committed files, in a folder named for it, or an empty workspace. */
+export function workerWorkspace(project: string | null, testing: boolean): PoolWorkspace {
+  if (!project) return { name: 'workspace', source: 'empty', testing }
+  const base = project.split(/[/\\]/).filter(Boolean).at(-1) ?? ''
+  const name = base.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 48)
+  return { name: validWorkerFolder(name) ? name : 'workspace', source: 'project', testing }
+}
+
+/** Where a launch on external compute goes: the conversation on a worker, with or without builds and tests, or subagents on one. */
+export interface WorkerPick { machine: PoolTarget | null; subagents: PoolTarget | null; testing: boolean }
+
+/**
+ * The one choice of external compute, on the row of the box that turns it on, so turning it on adds no row: each machine
+ * for the conversation, the same machine with builds and tests when it has a verified runner, and, with a project chosen,
+ * subagents on it while the conversation stays on this Mac. A machine that cannot take the launch says why.
+ */
+export function WorkerChoice({ reading, pick, allowed, project, onChoose }: {
+  reading: PoolReading; pick: WorkerPick; allowed: boolean; project: boolean; onChoose: (pick: WorkerPick) => void
+}) {
+  const machines = reading.snapshot?.machines ?? []
+  const chosen = pick.machine ?? pick.subagents
+  const value = pick.machine ? `${pick.testing ? 'test' : 'chat'}:${valueOf(pick.machine)}` : pick.subagents ? `sub:${valueOf(pick.subagents)}` : ''
+  const missing = chosen && !machines.some(machine => same(machine, chosen))
+  const placeholder = reading.status !== 'live' ? emptyMessage(reading.status) : machines.length ? 'Choose a worker' : 'No machines yet. Add one in Settings.'
+  const label = (words: string, why: string | null) => why ? `${words} · ${why}` : words
+  return (
+    <select aria-label="Worker" className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-sm" value={value} onChange={event => {
+      const [kind, ...rest] = event.target.value.split(':')
+      const machine = machines.find(machine => valueOf(poolTargetOf(machine)) === rest.join(':'))
+      const target = machine ? poolTargetOf(machine) : null
+      if (!target) return
+      onChoose(kind === 'sub' ? { machine: null, subagents: target, testing: false } : { machine: target, subagents: null, testing: kind === 'test' })
+    }}>
+      <option value="" disabled>{placeholder}</option>
+      {missing && chosen ? <option disabled value={value}>{chosen.name} · Unavailable (choose again)</option> : null}
+      {machines.map(machine => {
+        const key = poolTargetOf(machine) ? valueOf(poolTargetOf(machine)) : `unsupported:${machine.name}`
+        const chat = whyUnavailable(machine, 'workspace-chat-v1', allowed, project)
+        const tests = whyUnavailable(machine, 'test-chat-v1', allowed, project)
+        const helpers = whyUnavailable(machine, 'owned-subagent-v1', allowed)
+        return (
+          <Fragment key={machine.name}>
+            <option value={`chat:${key}`} disabled={chat !== null}>{label(machine.name, chat)}</option>
+            {machine.capabilities?.includes('test-chat-v1') ? <option value={`test:${key}`} disabled={tests !== null}>{label(`${machine.name} · builds and tests`, tests)}</option> : null}
+            {project && machine.capabilities?.includes('owned-subagent-v1') ? <option value={`sub:${key}`} disabled={helpers !== null}>{label(`This Mac · subagents on ${machine.name}`, helpers)}</option> : null}
+          </Fragment>
+        )
+      })}
+    </select>
+  )
 }
 
 /** Keep temporary choices scoped to this form; stored choices never submit anything. */
