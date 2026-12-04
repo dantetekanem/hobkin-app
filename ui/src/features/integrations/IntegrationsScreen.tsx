@@ -125,9 +125,8 @@ export function IntegrationsScreen() {
   // Removing waits for the detail to go back into its tile. With a host the tile goes once the host reports the change,
   // so the keyboard moves on to the next tile then.
   const remove = (item: Item) => {
-    const keys = items.map((other) => other.key)
-    const at = keys.indexOf(item.key)
-    const next = keys[at + 1] ?? keys[at - 1] ?? null
+    const at = items.indexOf(item)
+    const next = items[at + 1]?.key ?? items[at - 1]?.key ?? null
     close(() => {
       setNotice(null)
       actions.remove(item.server.name).then(
