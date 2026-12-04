@@ -112,8 +112,8 @@ export function triageOf(report: Report): Triage | null {
 /** A run that went wrong reads as a problem even though it wrote no triage. */
 const OUTCOME_TONE: Record<string, Tone> = { failed: 'critical', incomplete: 'blocked', interrupted: 'blocked' }
 
-export function toneOf(report: Report): Tone {
-  return triageOf(report)?.level ?? OUTCOME_TONE[report.outcome] ?? 'plain'
+export function toneOf(report: Report, triage = triageOf(report)): Tone {
+  return triage?.level ?? OUTCOME_TONE[report.outcome] ?? 'plain'
 }
 
 /** A line of Markdown as plain words: links keep their text, and marks for bold, code, headings and lists go. */

@@ -191,18 +191,38 @@ function needsOf(input: HomeInput): Need[] {
 
 const HOUR = 3_600_000
 const WEEK = 7 * 24 * HOUR
-const problemReports = (input: HomeInput) =>
-  input.reports
-    .filter(report => {
-      const at = timeOf(report.at)
+interface ProblemReport {
+  report: HomeInput['reports'][number]
+  at: number
+  critical: boolean
+  triage: ReturnType<typeof triageOf>
+}
 
-      return !input.read.has(report.id)
-        && at !== null
-        && at <= input.now
-        && at >= input.now - WEEK
-        && ['critical', 'blocked'].includes(toneOf(report))
-    })
-    .toSorted((a, b) => timeOf(b.at)! - timeOf(a.at)!)
+function reportFacts(input: HomeInput) {
+  const problems: ProblemReport[] = []
+  const byProject = new Map<string, { count: number; critical: boolean }>()
+  for (const report of input.reports) {
+    if (input.read.has(report.id)) continue
+    const at = timeOf(report.at)
+    if (at === null || at > input.now || at < input.now - WEEK) continue
+    const triage = triageOf(report)
+    const tone = toneOf(report, triage)
+    if (tone !== 'critical' && tone !== 'blocked') continue
+    const critical = tone === 'critical'
+    problems.push({ report, at, critical, triage })
+    const slug = /^work\.(.+)\.[^.]+$/.exec(report.scheduleId ?? '')?.[1]
+    if (!slug) continue
+    const group = byProject.get(slug)
+    if (group) {
+      group.count++
+      group.critical ||= critical
+    } else byProject.set(slug, { count: 1, critical })
+  }
+  problems.sort((a, b) => b.at - a.at)
+  return { problems, byProject, fresh: sinceLastLook(input.reports, input.read, input.attention) }
+}
+
+type ReportFacts = ReturnType<typeof reportFacts>
 
 const forecasts = (input: HomeInput) =>
   input.routines
@@ -273,10 +293,9 @@ function weekOf(input: HomeInput): HomeModel['week'] {
   }
 }
 
-function problemsOf(input: HomeInput): HomeRow[] {
+function problemsOf(input: HomeInput, problems: ProblemReport[]): HomeRow[] {
   const groups = new Map<string, { row: HomeRow; count: number }>()
-  for (const report of problemReports(input)) {
-    const triage = triageOf(report)
+  for (const { report, at, critical, triage } of problems) {
     const issue = (triage?.message ?? report.title).trim().replace(/\s+/g, ' ').toLowerCase()
     const key = JSON.stringify([report.scheduleId ?? '', issue, report.outcome])
     const existing = groups.get(key)
@@ -291,9 +310,9 @@ function problemsOf(input: HomeInput): HomeRow[] {
         id: `problem:${report.id}`,
         title: triage?.message ?? report.title,
         detail: triage?.next ? `Next: ${triage.next}` : null,
-        tone: toneOf(report) === 'critical' ? 'bad' : 'warn',
+        tone: critical ? 'bad' : 'warn',
         target: { to: 'report', id: report.id },
-        aside: age(timeOf(report.at), input.now),
+        aside: age(at, input.now),
         label: 'Read',
       }),
     })
@@ -335,22 +354,21 @@ function problemsOf(input: HomeInput): HomeRow[] {
   return [...models, ...reports, ...heldRoutines, ...failedServers]
 }
 
-function projectsOf(input: HomeInput): HomeRow[] {
-  const reports = problemReports(input)
+function projectsOf(input: HomeInput, byProject: ReportFacts['byProject']): HomeRow[] {
   return (input.work?.projects ?? []).filter(project => project.state === 'chosen').map(project => {
-    const problems = reports.filter(report => /^work\.(.+)\.[^.]+$/.exec(report.scheduleId ?? '')?.[1] === project.slug)
+    const problems = byProject.get(project.slug)
     const changes = finishedChanges(input).filter(change => change.slug === project.slug).length
     const detail = [
-      problems.length ? plural(problems.length, 'problem') : '',
+      problems ? plural(problems.count, 'problem') : '',
       changes ? `${plural(changes, 'change')} to review` : '',
       project.prs ? plural(project.prs, 'PR') : '',
       project.paused ? 'Paused' : '',
       project.lookError ?? '',
     ].filter(Boolean).join(' · ') || null
     let tone: HomeTone
-    if (project.lookError || problems.some(report => toneOf(report) === 'critical')) {
+    if (project.lookError || problems?.critical) {
       tone = 'bad'
-    } else if (problems.length || project.paused) {
+    } else if (problems || project.paused) {
       tone = 'warn'
     } else if (changes) {
       tone = 'info'
@@ -561,7 +579,7 @@ interface StackParts {
   last: Candidate[]
 }
 
-function stackParts(input: HomeInput, needs: Need[]): StackParts {
+function stackParts(input: HomeInput, needs: Need[], { problems, fresh }: ReportFacts): StackParts {
   const needCards: Candidate[] = []
   for (const item of needs) {
     const card = needCard(item, input.now)
@@ -573,15 +591,13 @@ function stackParts(input: HomeInput, needs: Need[]): StackParts {
     candidates.push(candidate(1, null, { ...card.fields, kind: 'integration' }, integrationGroup(card.integration)))
   }
 
-  for (const report of problemReports(input)) {
-    const triage = triageOf(report)
-    const at = timeOf(report.at)
-    candidates.push(candidate(toneOf(report) === 'critical' ? -2 : 2, at, {
+  for (const { report, at, critical, triage } of problems) {
+    candidates.push(candidate(critical ? -2 : 2, at, {
       id: `problem:${report.id}`,
       kind: 'problem',
       label: `Problem · ${sourceOf(report)}`,
       reason: `New ${age(at, input.now)}`,
-      tone: toneOf(report) === 'critical' ? 'bad' : 'warn',
+      tone: critical ? 'bad' : 'warn',
       title: triage?.message ?? report.title,
       detail: triage?.message && triage.message !== report.title ? report.title : null,
       next: triage?.next ?? null,
@@ -595,7 +611,6 @@ function stackParts(input: HomeInput, needs: Need[]): StackParts {
     }
   })
 
-  const fresh = sinceLastLook(input.reports, input.read, input.attention)
   if (fresh && fresh.count >= 3 && input.now - fresh.since >= 2 * HOUR) {
     candidates.push(candidate(3, null, {
       id: `away:${fresh.since}`,
@@ -860,8 +875,9 @@ export function homeParts(input: HomeInput): HomeParts {
     return priority(a) === -1 ? (a.at ?? Infinity) - (b.at ?? Infinity) : 0
   })
   const atLeast = input.contributions.some(contribution => contribution.more)
-  const problems = problemsOf(input).filter(row => kept(row.id))
-  const fresh = sinceLastLook(input.reports, input.read, input.attention)
+  const facts = reportFacts(input)
+  const problems = problemsOf(input, facts.problems).filter(row => kept(row.id))
+  const { fresh } = facts
   return {
     idle: null,
     header: {
@@ -871,7 +887,7 @@ export function homeParts(input: HomeInput): HomeParts {
       mood: needs.length ? 'listening' : problems.length ? 'focused' : 'idle',
     },
     chips: chipParts(input),
-    stack: stackParts(input, needs),
+    stack: stackParts(input, needs, facts),
     work: input.work,
     dismissed: input.dismissed,
     rest: {
@@ -880,7 +896,7 @@ export function homeParts(input: HomeInput): HomeParts {
       needs: { rows: needs.slice(0, 5).map(need => need.row), more: Math.max(0, needs.length - 5) },
       upcoming: upcomingOf(input, start, end),
       problems: { rows: problems.slice(0, 4), more: Math.max(0, problems.length - 4) },
-      projects: { rows: projectsOf(input) },
+      projects: { rows: projectsOf(input, facts.byProject) },
       connections: connectionsOf(input),
       week: weekOf(input),
       yolo: yoloOf(input.work?.yolo),
