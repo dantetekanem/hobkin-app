@@ -50,7 +50,7 @@ A Node process opens hobkin's application for a home and serves it to the UI ove
 
 ## Proof
 
-A6 bounded view-replacement safety: `_specs/tla/host/HostReconnect.tla` and `_specs/tla/host/HostReconnect.cfg`. `Lose`, `Hello`, and `Reset` preserve `Coherent` (theorems `Initial`, `Preserve`). Assumes one previously connected UI, ordered hello/reset delivery, and eventual successful discovery; retry liveness and native reconnect timing are not proved. The shared boundary with `001-foundation` is the displayed snapshot; joint proof remains outstanding. A1–A5 and A7–A11 remain outside this model, including empirical timing and native integration evidence.
+A6 bounded view-replacement safety: `_specs/tla/host/HostReconnect.tla` and `_specs/tla/host/HostReconnect.cfg`. `Lose`, `Hello`, and `Reset` preserve `Coherent` (theorems `Initial`, `Preserve`): the view stays visible, but hello marks the replacement snapshot unready until reset. `ui/test/connection.test.ts` compares the message IDs and snapshot readiness along this trace and rejects an early clear. Assumes one previously connected UI, ordered hello/reset delivery, and eventual successful discovery; retry liveness and native reconnect timing are not proved. The shared boundary with `001-foundation` is the displayed snapshot; joint proof remains outstanding. A1–A5 and A7–A11 remain outside this model, including empirical timing and native integration evidence.
 
 - A1. `host/test/host.test.ts` › "opens an empty home and sends the first state"
 - A2. `host/test/commands.test.ts` › "runs a valid command and rejects invalid arguments"

@@ -127,6 +127,22 @@ test('reconnects and replaces stale state', async () => {
   await assert.rejects(refused, /still starting/)
 })
 
+test('reconnect view follows the bounded HostReconnect trace', () => {
+  const old = applyHostMessage(applyHostMessage(initialHostState, hello('/home/one')), everything(1, true, [said('old', 'Old view')]))
+  const lost = applyLink(old, 'lost')
+  const opened = applyHostMessage(lost, hello('/home/one'))
+  const current = applyHostMessage(opened, everything(0, false, [said('current', 'Current view')]))
+  const check = (states: HostState[]) => {
+    assert.deepEqual(states.map((state) => state.messages.map(({ id }) => id)), [
+      ['old'], ['old'], ['old'], ['current'],
+    ])
+    assert.deepEqual(states.map((state) => state.snapshotReady), [true, true, false, true])
+  }
+  check([old, lost, opened, current])
+  // A hello replacing the view early is not a transition permitted by the model.
+  assert.throws(() => check([old, lost, { ...opened, messages: [] }, current]), assert.AssertionError)
+})
+
 test('stopping and starting again in one breath opens a single connection', async () => {
   // React mounts, unmounts and mounts again in development. The first start must not leave a second socket behind.
   const address = { url: 'ws://127.0.0.1:5188', token: 't' }
