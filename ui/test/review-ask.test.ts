@@ -7,7 +7,7 @@ import { useView } from '../src/app/view-store.ts'
 import { pressKey, type KeyEffects } from '../src/features/review/keys.ts'
 import { discussionMessage, whereInWords } from '#shared/review/notes.ts'
 import { useReviewAgent } from '../src/features/review/agent/agent-store.ts'
-import { askHobkin, changeAsk, discussWaiting, draftWorkRequest, questionAsk, submitNote, type AskCommand } from '../src/features/review/panel/ask.ts'
+import { askHobkin, changeAsk, discussWaiting, draftWorkRequest, questionAsk, submitNote, type AskCommand, type PlaceComment } from '../src/features/review/panel/ask.ts'
 import { whatMatters } from '../src/features/review/panel/sidebar.ts'
 import { toStepUnit } from '../src/features/review/reading/model.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
@@ -41,6 +41,8 @@ function reviewing() {
 const told = (about: Parameters<typeof whereInWords>[1], words: string) => `${whereInWords(review, about)}\n${words}`
 
 const chatInView = () => useView.getState().canvasEngaged === false
+/** Lets the promises waiting on an answer run. */
+const settled = () => new Promise((done) => setTimeout(done, 0))
 
 test("a quick Ask link sends the unit's question, or what would change its level, to the review's agent with the step and the node", async () => {
   const unit = toStepUnit(units.units[0]!)
@@ -273,4 +275,42 @@ test('working through PR drafts uses both authors’ unsent comments, never ques
   assert.equal(draftWorkRequest(review, notes, { owner }), null)
   assert.equal(draftWorkRequest(pull, [], { owner }), null)
   assert.match(draftWorkRequest(review, notes, { pr: 'https://github.com/me/project/pull/1' })!, /Fix the first issue/)
+})
+
+test("a comment just kept is placed by hobkin on the line it is about, in tidied words, unless it changed meanwhile; questions and edits are not placed", async () => {
+  const { memory, session } = reviewing()
+  session.getState().goTo(4)
+  const asked: string[] = []
+  let answer: (() => void) | null = null
+  const line = { kind: 'lines' as const, fileId: 'src/cli/runtime.mjs', side: 'added' as const, startLine: 548, endLine: 548, hash: 'h548' }
+  const place: PlaceComment = async (note) => {
+    asked.push(note.text)
+    await new Promise<void>((done) => (answer = done))
+    return { target: line, text: 'Name the field after what it holds.' }
+  }
+
+  session.getState().startNote('comment')
+  memory.getState().setDraft(review, { intent: 'comment', text: 'name the field after what it hold' })
+  assert.equal(await submitNote(session, memory, null, place), 'review', 'the keyboard goes back to the review at once, while hobkin places it')
+  assert.deepEqual(asked, ['name the field after what it hold'])
+  answer!()
+  await settled()
+  assert.deepEqual(memory.getState().notesOf(review).map((note) => [note.intent, note.text, note.target]), [['comment', 'Name the field after what it holds.', line]])
+
+  // A comment the user changed before hobkin answered keeps the user's change.
+  session.getState().startNote('comment')
+  memory.getState().setDraft(review, { intent: 'comment', text: 'second thought' })
+  await submitNote(session, memory, null, place)
+  const kept = memory.getState().notesOf(review).at(-1)!
+  memory.getState().editNote(review, kept.id, { text: 'second thought, changed' })
+  answer!()
+  await settled()
+  assert.equal(memory.getState().notesOf(review).at(-1)!.text, 'second thought, changed')
+  assert.deepEqual(memory.getState().notesOf(review).at(-1)!.target, kept.target)
+
+  // Questions are for the agent, and are never placed.
+  session.getState().startNote('question')
+  memory.getState().setDraft(review, { intent: 'question', text: 'Why here?' })
+  await submitNote(session, memory, null, place)
+  assert.deepEqual(asked, ['name the field after what it hold', 'second thought'])
 })

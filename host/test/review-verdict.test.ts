@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { agentMessage } from '#shared/agent-message.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import { GRAMMAR_EDITOR, type GrammarAsk } from '#shared/review/grammar.ts'
+import type { PlaceAsk } from '../src/review/comment-places.ts'
 import { hashLines } from '#shared/review/lines.ts'
 import type { Note } from '#shared/review/notes.ts'
 import type { PullOwner, ReviewLanding } from '#shared/review/status.ts'
@@ -30,7 +31,7 @@ const SHOWN = [{ filename: 'src/cli/runtime.mjs', patch: ['@@ -545,4 +545,6 @@',
  * `plan` is what hobkin says deleting the change's branch takes; `branch` lets a test refuse that look, change it, or fail the deletion.
  * `timeline` is every call to either, in the order they came.
  */
-function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'Merge hobkin/7d02c9 into main on this machine. Nothing is pushed.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: null } as ChangeCard | null, publish, plan = null as unknown, grammar, landing, shown }: { card?: ChangeCard | null; publish?: Publisher; plan?: unknown; grammar?: GrammarAsk; landing?: ReviewLanding; shown?: { filename: string; patch: string }[] } = {}) {
+function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'Merge hobkin/7d02c9 into main on this machine. Nothing is pushed.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: null } as ChangeCard | null, publish, plan = null as unknown, grammar, landing, shown, placement }: { card?: ChangeCard | null; publish?: Publisher; plan?: unknown; grammar?: GrammarAsk; landing?: ReviewLanding; shown?: { filename: string; patch: string }[]; placement?: PlaceAsk } = {}) {
   const home = temporaryDirectory(t)
   const store = reviewStore(home)
   const target = targetOfReviewId(id)!
@@ -62,6 +63,7 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
     ...(landing ? { landing: () => landing } : {}),
     ...(publish ? { publish } : {}),
     ...(grammar ? { grammar } : {}),
+    ...(placement ? { placement } : {}),
     gh: async (args, input): Promise<GhOutcome> => {
       // GitHub's own diff of the pull request, read to place comments: given by the test, else one that cannot be read.
       if (args.some((arg) => arg.includes('/files?'))) return { kind: 'done', stdout: shown ? JSON.stringify(shown) : 'not a list' }
@@ -985,4 +987,29 @@ test("hobkin's refusal comes before anything is done, a branch that changed sinc
   await assert.rejects(failing.reviews.verdict(id, 'discard-branch', '', asked.confirm), new RegExp(`hobkin took the no, but its branch was not deleted: Removed its worktree, but ${BRANCH} was not deleted on this Mac: cannot lock ref$`))
   assert.deepEqual(failing.actions.map((action) => action[0]), ['deleteBranch', 'deleteBranch', 'decline', 'deleteBranch'])
   assert.equal(failing.reviews.list().reviews.some((item) => item.id === id), false, 'the no went, so its review leaves the list')
+})
+
+test("a comment just kept is placed on a line GitHub shows, in the words the agent gave it; a question, or no answer, places nothing", async (t) => {
+  const asked: string[] = []
+  const placement: PlaceAsk = async ({ prompt }) => {
+    asked.push(prompt)
+    return JSON.stringify({ comments: [{ id: 'n1', path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 549, start_line: 548, body: 'Name the field after what it holds.' }] })
+  }
+  const id = 'pr:acme/shop/482'
+  const { reviews } = seated(t, id, { shown: SHOWN, placement })
+  const head = files.find((file) => file.fileId === 'src/cli/runtime.mjs')!.head!
+
+  const placed = await reviews.placeComment(id, note('n1', { target: { kind: 'node', node: sendNode }, text: 'name the field after what it hold' }))
+  assert.deepEqual(placed, {
+    target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 548, endLine: 549, hash: hashLines(head, 548, 549) },
+    text: 'Name the field after what it holds.',
+  })
+  // The agent was shown only lines GitHub shows of send: 545 to 551.
+  assert.match(asked[0]!, /R548 /)
+  assert.doesNotMatch(asked[0]!, /R560 /)
+
+  assert.equal(await reviews.placeComment(id, note('n2', { intent: 'question', text: 'Why here?' })), null)
+  assert.equal(asked.length, 1, 'a question is never placed')
+  const silent = seated(t, id, { shown: SHOWN, placement: async () => null })
+  assert.equal(await silent.reviews.placeComment(id, note('n1', { target: { kind: 'node', node: sendNode } })), null)
 })

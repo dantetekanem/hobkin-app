@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Note } from '../review/notes.ts'
-import { patchLines, placeComments, takes, toPlace, type Commentable } from '../review/placement.ts'
+import { partLines, patchLines, placeComments, takes, toPlace, type Commentable } from '../review/placement.ts'
 import type { Review } from '../review/types.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
@@ -64,4 +64,12 @@ test("the agent's place is taken only where the host shows it, and a comment kep
   const placed = placeComments({ review: sample, notes, commentable, agent })
   assert.deepEqual(placed.get('n2'), { place: at(550), body: 'The new line drops the turn before it ends.', by: 'agent' })
   assert.deepEqual(placed.get('n3'), { place: at(548), by: 'rule' })
+})
+
+test("on a change with no code host, a comment may go on any line of the review's parts, on the side the part is on", () => {
+  const lines = partLines(sample)
+  const send = lines.get('src/cli/runtime.mjs')!
+  assert.equal(send.RIGHT.has(540) && send.RIGHT.has(573), true, 'every line of send at head')
+  assert.equal(send.RIGHT.has(574), false, 'and no line outside the parts')
+  assert.equal(takes(lines, { path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 560, start_line: 548 }), true)
 })

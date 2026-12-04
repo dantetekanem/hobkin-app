@@ -63,6 +63,7 @@ import type { ActivityEntry } from '../protocol/activity.ts'
 import { GRADES, ISSUE_PICKUPS, PR_MODES, PROJECT_KINDS, REVIEW_PULLS, type FolderLook, type FolderPicked, type NewProjectDone, type RunGuide, type RunGuideAsked, type WholeQueue, type Workload, type YoloRules } from '../protocol/work.ts'
 import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewMap, ReviewStatus, VerdictPreview } from '../review/status.ts'
 import type { ReviewFileContents } from '../review/types.ts'
+import type { NoteTarget } from '../review/notes.ts'
 import type { FirstModels } from '../tiers/first-models.ts'
 import { EFFORTS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
 
@@ -1197,6 +1198,12 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: reviewId, url: Type.String({ pattern: '^https?://', maxLength: 2048 }) }, { additionalProperties: false }),
   },
+  'review.place-comment': {
+    description:
+      "Place a comment the user just kept on a review on the exact line it is about, with its words tidied: grammar, spelling and clarity fixed, its meaning, tone, code and names kept. On a pull request only on a line the code host's diff shows, so it posts there; on a finished change on a line of its parts. One call on the mid tier. Answers with the comment's new place and words, or null when it could not be placed: the comment then stays as written. Nothing is sent anywhere, so only the window sends it.",
+    runs: 'host',
+    args: Type.Object({ id: reviewId, note }, { additionalProperties: false }),
+  },
   'review.people': {
     description: 'Who a prepared review’s pull request is from: its author, and who it is for when an agent opened it because they asked, each with a link to their profile when one is known. A finished change answers for the pull request it opened, and with null when it opened none.',
     runs: 'host',
@@ -2098,6 +2105,8 @@ export interface CommandResults {
   'review.description-brief': { text: string; at: string; cached: boolean }
   /** The image as a data address. */
   'review.description-image': { data: string }
+  /** A comment's new place on lines and its tidied words, or null when it stays as written. */
+  'review.place-comment': { target: Extract<NoteTarget, { kind: 'lines' }>; text: string } | null
   'review.people': { author: { name: string; url?: string } | null; for?: { name: string; url?: string } } | null
   'review.remove': { id: string; removed: true }
   'review.stop': ReviewStatus

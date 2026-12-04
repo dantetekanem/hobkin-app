@@ -161,3 +161,24 @@ export function toPlace(review: Review, notes: readonly Note[], commentable: Com
     return rule == null || rule.by === 'rule'
   })
 }
+
+/**
+ * The lines of a review's parts, by file and side: where a comment may go on a change with no code host to take it,
+ * such as hobkin's own change, whose comments go to its agent. A part's lines count as changed, since nothing narrower
+ * is known here.
+ */
+export function partLines(review: Review): Commentable {
+  const pathOf = (fileId: string) => review.files.find((file) => file.id === fileId)?.path ?? fileId
+  const shown = new Map<string, ShownLines>()
+  for (const anchor of review.nodes.flatMap((node) => node.anchors)) {
+    const path = pathOf(anchor.fileId)
+    const lines = shown.get(path) ?? { RIGHT: new Set<number>(), LEFT: new Set<number>(), added: new Set<number>(), removed: new Set<number>() }
+    const [side, changed] = anchor.side === 'added' ? [lines.RIGHT, lines.added] : [lines.LEFT, lines.removed]
+    for (let line = anchor.startLine; line <= anchor.endLine; line += 1) {
+      side.add(line)
+      changed.add(line)
+    }
+    shown.set(path, lines)
+  }
+  return shown
+}

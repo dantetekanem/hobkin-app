@@ -728,7 +728,7 @@ export function toPrepare(work: WorkState | null, known: KnownPulls | null = nul
   return [...changes, ...watched.values()]
 }
 
-type ReviewCommand = 'review.again' | 'review.open' | 'review.prepare' | 'review.status' | 'review.list' | 'review.codeHosts' | 'review.people' | 'review.remove' | 'review.stop' | 'review.get' | 'review.file' | 'review.notes' | 'review.map' | 'review.code' | 'review.show' | 'review.show-code' | 'review.note' | 'review.preview' | 'review.verdict'
+type ReviewCommand = 'review.again' | 'review.open' | 'review.prepare' | 'review.status' | 'review.list' | 'review.codeHosts' | 'review.people' | 'review.remove' | 'review.stop' | 'review.get' | 'review.file' | 'review.notes' | 'review.map' | 'review.code' | 'review.show' | 'review.show-code' | 'review.note' | 'review.preview' | 'review.verdict' | 'review.place-comment'
 
 function reviewLink(id: string): string {
   const target = targetOfReviewId(id)
@@ -774,6 +774,8 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.show': ({ id, step, node }) => reviews.show(id, { step, node }),
     'review.show-code': ({ id, ...place }) => reviews.showCode(id, place),
     'review.note': ({ id, ...note }) => ({ id: reviews.note(id, note).id }),
+    // A comment the user just kept, placed on the line it is about in tidied words; only the window asks, as it spends a model call.
+    'review.place-comment': ({ id, note }) => reviews.placeComment(id, note),
     // `head` is the commit of the review on the user's screen: a verdict never acts on another one. `exact` holds it to that commit alone.
     'review.preview': ({ id, verdict, summary, head, exact }) => reviews.preview(id, verdict, summary, head, exact === true),
     'review.verdict': ({ id, verdict, summary, confirm, head, exact }) => reviews.verdict(id, verdict, summary, confirm, head, exact === true),

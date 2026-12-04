@@ -27,7 +27,7 @@ import { githubApi, type HostApi } from './code-hosts.ts'
 import { layerNames, pullLayers } from './pull-layers.ts'
 import { checkGrammar, grammarLines, type GrammarAsk, type GrammarResult, type GrammarTexts } from '#shared/review/grammar.ts'
 import { askForChanges, closingComment, postedComments, pullReviewPost, saysNothing, type PullReviewPost, type Verdict } from '#shared/review/verdict.ts'
-import { placeComments, toPlace, type Commentable, type PlacedComment } from '#shared/review/placement.ts'
+import { partLines, placeComments, toPlace, type Commentable, type PlacedComment } from '#shared/review/placement.ts'
 import { agentPlaces, readCommentable, type PlaceAsk, type ReadSide } from './comment-places.ts'
 import { Unavailable } from '../commands.ts'
 import { LOG_LINES, pendingSteps, type Assessments } from './assessment.ts'
@@ -1987,6 +1987,34 @@ export class Reviews {
     }
     const placed = placeComments({ review, notes: comments, commentable, detached: loose, agent })
     return { placed, said: placementWords(where, comments.length, [...placed.values()]) }
+  }
+
+  /**
+   * A comment the user just kept, placed on the exact line it is about with its words tidied (the user, 2026-12-04: "when
+   * i add comments, the agent needs to refactor, and add this as a line comment, in the right place i am talking about").
+   * On a pull request only on a line its code host's diff shows, so it posts there; on a finished change on a line of its
+   * parts. Null when no agent could place it: the comment then stays as written, and publishing places it by rule.
+   */
+  async placeComment(id: string, note: Note): Promise<{ target: Extract<NoteTarget, { kind: 'lines' }>; text: string } | null> {
+    if (note.intent !== 'comment' || !this.options.placement) return null
+    const target = this.target(id)
+    const loaded = this.loaded(id)
+    const review = this.shown(target, loaded)
+    const commentable = target.kind === 'pull' ? await this.commentableOf(target, review.change.head) : partLines(review)
+    if (!commentable?.size) return null
+
+    const byId = new Map(loaded.files.map((file) => [file.fileId, file]))
+    const read: ReadSide = (fileId, side) => (side === 'added' ? byId.get(fileId)?.head : byId.get(fileId)?.base) ?? null
+    const placed = (await agentPlaces({ ask: this.options.placement, review, notes: [note], commentable, read })).get(note.id)
+    if (!placed) return null
+
+    const { path, side: hostSide, line, start_line: start } = placed.place
+    const fileId = review.files.find((file) => file.path === path)?.id ?? path
+    const side = hostSide === 'RIGHT' ? 'added' : 'deleted'
+    const text = read(fileId, side)
+    if (text == null) return null
+    const startLine = start ?? line
+    return { target: { kind: 'lines', fileId, side, startLine, endLine: line, hash: hashLines(text, startLine, line) }, text: placed.body }
   }
 
   /**

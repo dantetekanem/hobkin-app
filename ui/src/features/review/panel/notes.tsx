@@ -8,7 +8,8 @@ import { inputKey, opensAgent } from '../keys.ts'
 import { targetLabel, type Note, type NoteIntent } from '../notes/notes.ts'
 import { reviewMemory, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
 import type { SessionStore } from '../state/session.ts'
-import { submitNote, type AskCommand, type PendingAsk } from './ask.ts'
+import { runCommand } from '@/lib/host/index.ts'
+import { submitNote, type AskCommand, type PendingAsk, type PlaceComment } from './ask.ts'
 import { askExample, noteShown } from './sidebar.ts'
 import { useAskHobkin } from './use-ask.ts'
 
@@ -163,8 +164,10 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
     field.current?.focus({ preventScroll: true })
   }
   const backToReview = () => field.current?.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
+  // A live review places each new comment on the line it is about, in tidied words; a sample review has no hobkin to ask.
+  const place: PlaceComment | null = ask ? (note) => runCommand('review.place-comment', { id: review.id, note }) : null
   const submit = async () => {
-    if ((await submitNote(store, reviewMemory, send)) === 'review') backToReview()
+    if ((await submitNote(store, reviewMemory, send, place)) === 'review') backToReview()
   }
   // A note started anywhere, by its key or from the panel, puts the keyboard here, the caret after what is there.
   useLayoutEffect(() => {

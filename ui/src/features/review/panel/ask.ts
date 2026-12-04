@@ -8,7 +8,7 @@
  */
 import type { StoreApi } from 'zustand/vanilla'
 import type { Level, Unit } from '#shared/review/assessment.ts'
-import { discussionMessage, whereInWords, type Note } from '#shared/review/notes.ts'
+import { discussionMessage, whereInWords, type Note, type NoteTarget } from '#shared/review/notes.ts'
 import { pullOfReview } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
@@ -25,6 +25,18 @@ export type AskedAbout = Pick<Note, 'step' | 'target'>
 export type AskReview = (text: string, onError?: (reason: string) => void, about?: AskedAbout) => Promise<boolean>
 /** The host's command that opens the review's agent and tells it words. */
 export type AskCommand = DiscussCommand
+
+/** Places a comment on the line it is about, in tidied words: its new place and words, or null when it could not be placed. */
+export type PlaceComment = (note: Note) => Promise<{ target: NoteTarget; text: string } | null>
+
+/** Moves a comment just kept to where hobkin placed it, only while it is still as the user kept it. */
+async function placeComment(memory: StoreApi<MemoryState>, review: Review, note: Note, place: PlaceComment): Promise<void> {
+  const placed = await place(note).catch(() => null)
+  if (!placed) return
+  const now = memory.getState().notesOf(review).find((entry) => entry.id === note.id)
+  const unchanged = now != null && now.text === note.text && JSON.stringify(now.target) === JSON.stringify(note.target)
+  if (unchanged) memory.getState().moveNote(review, note.id, placed.target, placed.text)
+}
 
 /**
  * A message the reviewer sent hobkin from the review, and where it stands. `sending`: on its way. `queued`: hobkin
@@ -129,10 +141,17 @@ export async function discussWaiting(session: SessionStore, memory: StoreApi<Mem
  * for the next question, about what the reviewer is on now, and the keyboard stays in it. One that did not go waits, not
  * asked yet, as a question to discuss. With no hobkin to send to, as in a sample review, it waits too. A note being
  * changed is only changed.
+ *
+ * A new comment goes to `place` as it is kept, and the keyboard does not wait for it: hobkin moves it onto the line it
+ * is about, in tidied words, so it is ready to post there (the user, 2026-12-04: "when i add comments, the agent needs
+ * to refactor, and add this as a line comment, in the right place i am talking about").
  */
-export async function submitNote(session: SessionStore, memory: StoreApi<MemoryState>, send: AskReview | null): Promise<'review' | 'input'> {
+export async function submitNote(session: SessionStore, memory: StoreApi<MemoryState>, send: AskReview | null, place: PlaceComment | null = null): Promise<'review' | 'input'> {
+  const { review } = session.getState()
   const asksHobkin = session.getState().editor?.ask === true
+  const changing = memory.getState().of(review).draft?.editing != null
   const note = session.getState().saveNote()
+  if (note?.intent === 'comment' && !changing && place) void placeComment(memory, review, note, place)
   if (!note || note.intent !== 'question' || !asksHobkin || !send) return 'review'
   session.getState().startNote('question', { ask: true })
   if (await send(note.text, undefined, { step: note.step, target: note.target })) memory.getState().removeNote(session.getState().review, note.id)

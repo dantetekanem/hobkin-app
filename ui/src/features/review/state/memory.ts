@@ -103,6 +103,8 @@ export interface MemoryState {
   addNote(review: Review, note: NewNote): Note | null
   /** Changes a note's words or its intent. A note left with no words is removed. */
   editNote(review: Review, id: string, change: { text?: string; intent?: NoteIntent }): void
+  /** Moves a note to the lines hobkin placed it on, in the words it gave it there. */
+  moveNote(review: Review, id: string, target: NoteTarget, text: string): void
   removeNote(review: Review, id: string): void
   /** Marks notes as sent: questions handed over to hobkin, comments that went with a verdict. None is sent twice. */
   markSent(review: Review, ids: readonly string[], at: number): void
@@ -381,6 +383,11 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
               return
             }
             keepWords(review, (memory) => ({ ...memory, notes: [...memory.notes, { op: 'put', note: { ...note, text, intent: change.intent ?? note.intent } }] }))
+          },
+          moveNote: (review, id, target, text) => {
+            const note = get().notesOf(review).find((entry) => entry.id === id)
+            if (!note) return
+            keepWords(review, (memory) => ({ ...memory, notes: [...memory.notes, { op: 'put', note: { ...note, target, text } }] }))
           },
           removeNote: (review, id) => keepWords(review, (memory) => ({ ...memory, notes: [...memory.notes, { op: 'remove', id }] })),
           markSent: (review, ids, at) => {
