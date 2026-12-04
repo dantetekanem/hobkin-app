@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { lookup } from 'node:dns/promises'
+import { BlockList, isIP } from 'node:net'
 import { join } from 'node:path'
 import { describedMarkdown, descriptionImages } from '#shared/review/description.ts'
 import { reviewFolder, targetOfReviewId } from '#shared/review/ids.ts'
@@ -29,6 +31,7 @@ export interface DescriptionSeat {
   /** gh's token, for GitHub's own images of a private repository. Null when gh is not signed in. */
   token?: () => Promise<string | null>
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  resolve?: (hostname: string) => Promise<string[]>
 }
 
 /** Raised when what the brief is asked to do changes, so a brief kept from before is made anew. */
@@ -74,8 +77,27 @@ function briefOf(said: string): string {
   return (wrapped ? wrapped[1]! : text).trim()
 }
 
+const nonPublic = new BlockList()
+for (const [address, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16],
+  ['198.18.0.0', 15], ['224.0.0.0', 3],
+] as const) nonPublic.addSubnet(address, prefix, 'ipv4')
+const globalV6 = new BlockList()
+globalV6.addSubnet('2000::', 3, 'ipv6')
+for (const [address, prefix] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16]] as const) {
+  nonPublic.addSubnet(address, prefix, 'ipv6')
+}
+
+function publicAddress(address: string): boolean {
+  const version = isIP(address)
+  if (version === 4) return !nonPublic.check(address, 'ipv4')
+  return version === 6 && globalV6.check(address, 'ipv6') && !nonPublic.check(address, 'ipv6')
+}
+
 export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, 'review.description-brief' | 'review.description-image'> {
   const doFetch = seat.fetch ?? fetch
+  const resolve = seat.resolve ?? (async (hostname: string) => (await lookup(hostname, { all: true })).map(({ address }) => address))
   /** Briefs being made now, by review, so two presses ask the model once. */
   const making = new Map<string, Promise<{ text: string; at: string; cached: boolean }>>()
   const images = new Map<string, string>()
@@ -121,6 +143,11 @@ export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, '
   const fetchImage = async (address: string): Promise<string> => {
     let url = new URL(address)
     for (let hop = 0; hop <= REDIRECTS; hop += 1) {
+      const hostname = url.hostname.replace(/^\[|\]$/g, '')
+      const addresses = isIP(hostname) ? [hostname] : await resolve(hostname).catch(() => [])
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !addresses.length || !addresses.every(publicAddress)) {
+        throw new Unavailable('The image address must be on the public network.')
+      }
       const headers: Record<string, string> = { accept: 'image/*' }
       const token = githubs(url) ? await seat.token?.() : null
       if (token) headers.authorization = `token ${token}`
