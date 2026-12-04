@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type ReactNode } from 'react'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
-import { TILE_KEYS } from '@/app/key-list.ts'
+import { KEY_LIST } from '@/app/key-list.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { originOf, setThemeChoice, useTheme, useThemeChoice, type ThemeChoice } from '@/app/theme.ts'
@@ -12,6 +12,7 @@ import { useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { effectiveTier, followsWords } from '@/features/tiers/host-tiers.ts'
@@ -820,15 +821,30 @@ function SwitchRow({ label, says, checked, onChange }: { label: string; says: st
 
 function Keys() {
   return (
-    <Tile name="Keys" value="Everything from the keyboard" className="col-span-6 @max-[820px]:col-span-2">
-      <ul className="grid flex-1 grid-cols-2 content-start gap-x-8 gap-y-1.5 text-[12px] @max-[820px]:grid-cols-1">
-        {TILE_KEYS.map(({ keys, does }) => (
-          <li key={keys} className="flex items-center gap-2">
-            <Kbd className="shrink-0">{keys}</Kbd>
-            <span className="text-muted-foreground">{does}</span>
-          </li>
-        ))}
-      </ul>
+    <Tile name="Keys" value="Everything from the keyboard" className="col-span-2">
+      <Dialog>
+        <DialogTrigger render={<Button variant="outline" data-stop="" className="w-fit" />}>
+          All Shortcuts
+        </DialogTrigger>
+        <DialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)] sm:max-w-2xl">
+          <DialogHeader className="pr-8">
+            <DialogTitle>All Shortcuts</DialogTitle>
+          </DialogHeader>
+          <div tabIndex={0} role="region" aria-label="Shortcut list" className="min-h-0 overflow-y-auto rounded-sm">
+            <ul className="divide-y divide-border">
+              {KEY_LIST.map(({ keys, does, where }) => (
+                <li key={`${keys}-${does}-${where}`} className="flex items-start gap-3 py-2">
+                  <Kbd className="shrink-0">{keys}</Kbd>
+                  <div>
+                    <div>{does}</div>
+                    <div className="text-xs text-muted-foreground">{where}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </DialogContent>
+      </Dialog>
     </Tile>
   )
 }

@@ -2,8 +2,7 @@
  * The one list of keys the app shows: the hints under the chat, the Keys tile in Settings and the walkthrough that
  * `/navigate` prints. Each entry is a key that works today (see `key-map.ts` and the controls named in `where`).
  * `does` is a few plain words, since the tile is read at a glance. `hint` marks the few that fit the line under the
- * chat. `basic` marks keys nobody needs to be told, such as the arrows and esc: the walkthrough still names them, and
- * the tile leaves them out.
+ * chat. `basic` marks familiar keys, such as the arrows and esc; the walkthrough and All Shortcuts include them.
  */
 export interface KeyEntry {
   keys: string
@@ -72,9 +71,6 @@ export const KEY_LIST: readonly KeyEntry[] = [
   { keys: 'esc', does: "Go back one place on the trail. Twice in the message input, or an agent's message box, stops the turn, and ⌃C stops it at once", where: 'anywhere', basic: true },
   { keys: 'tab', does: 'Move between controls', where: 'anywhere', basic: true },
 ]
-
-/** The keys the Keys tile in Settings lists: all but the basic ones. */
-export const TILE_KEYS = KEY_LIST.filter((entry) => !entry.basic)
 
 /** The keys for the line under the chat. */
 export const HINT_KEYS = KEY_LIST.filter((entry) => entry.hint)
