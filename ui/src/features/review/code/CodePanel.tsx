@@ -14,9 +14,10 @@ import type { AskCommand } from '../panel/ask.ts'
 import { useAskHobkin } from '../panel/use-ask.ts'
 import { toStepUnit, unitInFocus } from '../reading/model.ts'
 import { reviewMemory, useReduced, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
-import { DiffView, type DiffViewHandle, type LineMark } from './DiffView.tsx'
+import { DiffView, type DiffViewHandle, type LineLink, type LineMark } from './DiffView.tsx'
 import type { Emphasis } from './diff-rows.ts'
 import { Explanation, type ExplainedUnit } from './Explanation.tsx'
+import { connectedLines } from './links.ts'
 
 /** The share of the window's height the panel may take. */
 export const PANEL_SHARE = { initial: 0.3, min: 0.2, max: 0.7, step: 0.05 }
@@ -54,6 +55,13 @@ function tabsOf(nodes: readonly ReviewNode[], files: readonly { id: string; path
   return tabs
 }
 
+/** The block `by` places from the one shown, round the ends: none when there is only one. */
+export function tabBeside<T>(tabs: readonly T[], active: T | undefined, by: 1 | -1): T | undefined {
+  if (tabs.length < 2) return undefined
+  const at = active === undefined ? -1 : tabs.indexOf(active)
+  return tabs[(at + by + tabs.length) % tabs.length]
+}
+
 /**
  * The code panel. It belongs to the canvas: it rises from the canvas's bottom edge and never covers the
  * conversation. The graph moves up and re-frames in the same movement, so the node stays in view above its code.
@@ -79,6 +87,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   const focus = useSession((session) => session.focus)
   const code = useSession((session) => session.code)
   const nodeOf = useSession((session) => session.nodeOf)
+  const edges = useSession((session) => session.view.edges)
   const split = useReviewMemory((memory) => memory.splitDiff)
   const picked = useSession((session) => session.selection)
   const lineCounts = useSession((session) => session.counts.lines)
@@ -186,6 +195,8 @@ export function CodePanel({ height, windowHeight, units, ask }: {
     diffView.current?.keepInView({ side: selection.side, line: selection.startLine })
   }, [selection, open, narrow, tab, file])
   const marks = useMemo<LineMark[]>(() => lineCounts.filter((range) => range.fileId === fileId).map(({ side, startLine, endLine, count }) => ({ side, startLine, endLine, count })), [fileId, lineCounts])
+  // The lines where the part shown reaches a part it is wired to.
+  const links = useMemo<LineLink[]>(() => (active && file && !('failed' in file) ? connectedLines(active.node, active.fileId, file.head, edges, nodeOf) : []), [active, edges, file, nodeOf])
   const onSelect = useMemo(
     () => (range: Emphasis | null) => {
       if (!range || !file || 'failed' in file) {
@@ -214,7 +225,13 @@ export function CodePanel({ height, windowHeight, units, ask }: {
         diffView.current?.moveSelection(key === 'ArrowDown' ? 1 : -1)
         return true
       }
-      const at = active ? tabs.indexOf(active) : -1
+      // Shift with Left and Right goes to the block before or after, as [ and ] do. With one block they are not the
+      // panel's, and the review follows a wire.
+      if (shift && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        const next = tabBeside(tabs, active, key === 'ArrowRight' ? 1 : -1)
+        if (next) select(next)
+        return next != null
+      }
       const share = reviewMemory.getState().panelShare ?? PANEL_SHARE.initial
       switch (key.toLowerCase()) {
         // V for the view in one column or two. S is the steps panel's.
@@ -228,11 +245,11 @@ export function CodePanel({ height, windowHeight, units, ask }: {
           diffView.current?.showWholeFile()
           return true
         case ']':
-          if (tabs.length > 1) select(tabs[(at + 1) % tabs.length]!)
+        case '[': {
+          const next = tabBeside(tabs, active, key === ']' ? 1 : -1)
+          if (next) select(next)
           return true
-        case '[':
-          if (tabs.length > 1) select(tabs[(at - 1 + tabs.length) % tabs.length]!)
-          return true
+        }
         case '=':
         case '+':
           resize(share + PANEL_SHARE.step)
@@ -271,7 +288,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
       ) : 'failed' in file ? (
         <p className="dv-note px-4 py-5 font-sans text-[14px] opacity-70">{file.failed}</p>
       ) : (
-        <DiffView key={file.fileId} ref={diffView} file={file} emphasis={emphasis} split={split} selection={selection} onSelect={onSelect} marks={marks} onFirstLines={recordFirstLines} />
+        <DiffView key={file.fileId} ref={diffView} file={file} emphasis={emphasis} split={split} selection={selection} onSelect={onSelect} marks={marks} links={links} onFirstLines={recordFirstLines} />
       )}
     </div>
   )

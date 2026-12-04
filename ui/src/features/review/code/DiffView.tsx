@@ -58,6 +58,11 @@ export interface LineMark extends Emphasis {
   count: number
 }
 
+/** Lines of one side that lead somewhere else, such as a call to another part: drawn darker, with their label in yellow. */
+export interface LineLink extends Emphasis {
+  label: string
+}
+
 /** Lines of one side with the notes that start on them, drawn as a square for a comment and a diamond for a question. */
 export interface LineGlyph extends Emphasis {
   comments: number
@@ -94,6 +99,8 @@ export interface DiffViewProps {
   onLine?: (line: DiffLine, column: 'old' | 'new', extend: boolean) => void
   /** Ranges that carry something, drawn as a small count beside their first line. */
   marks?: readonly LineMark[]
+  /** Lines that lead somewhere else, drawn darker with their label after the code. */
+  links?: readonly LineLink[]
   /** Notes by kind, drawn beside their first line in a column of the gutter kept for them: given, even empty, the column is always there. */
   glyphs?: readonly LineGlyph[]
   cursor?: LineCursor | null
@@ -134,6 +141,7 @@ export function DiffView({
   onSelect,
   onLine,
   marks,
+  links,
   glyphs,
   cursor,
   insert,
@@ -283,7 +291,7 @@ export function DiffView({
     [diff, split, items, selection, onSelect, onLine, kept, insertAt],
   )
 
-  const lineProps = { base, head, dim: pointing, selection, marks, glyphs, cursor, onPick: picks }
+  const lineProps = { base, head, dim: pointing, selection, marks, links, glyphs, cursor, onPick: picks }
   const draw = (item: DiffItem | SplitItem) =>
     item.type === 'gap' ? (
       <Gap item={item} whole={!diff.partial} onMore={(direction) => setView((now) => expandGap(now, item.id, direction))} onWhole={() => setView(showWholeFile)} />
@@ -339,13 +347,14 @@ interface LineProps {
   dim: boolean
   selection: Emphasis | null
   marks: readonly LineMark[] | undefined
+  links?: readonly LineLink[] | undefined
   /** Given, the line keeps a cell of the gutter for its notes' glyphs. */
   glyphs?: readonly LineGlyph[] | undefined
   cursor?: LineCursor | null | undefined
   onPick: ((line: DiffLine, extend: boolean, column: 'old' | 'new') => void) | undefined
 }
 
-const Line = memo(function Line({ line, numbers, base, head, dim, selection, marks, glyphs, cursor, onPick }: LineProps) {
+const Line = memo(function Line({ line, numbers, base, head, dim, selection, marks, links, glyphs, cursor, onPick }: LineProps) {
   if (!line) return <div className="dv-line" data-kind="none">{glyphs ? <span className="dv-glyph" /> : null}</div>
   // A removed line is read from the old side. Every other line is as it stands in the new one.
   const source = line.kind === 'removed' ? base : head
@@ -358,6 +367,7 @@ const Line = memo(function Line({ line, numbers, base, head, dim, selection, mar
   }
   const starts = (range: Emphasis) => lineNumberOn(line, range.side) === range.startLine
   const mark = marks?.find(starts)
+  const link = links?.find(within)
   const noted = glyphs?.filter(starts)
   const comments = noted?.reduce((sum, range) => sum + range.comments, 0) ?? 0
   const questions = noted?.reduce((sum, range) => sum + range.questions, 0) ?? 0
@@ -376,6 +386,7 @@ const Line = memo(function Line({ line, numbers, base, head, dim, selection, mar
       data-selected={selection != null && within(selection)}
       data-noted={(marks?.some(within) || glyphs?.some(within)) ?? false}
       data-cursor={cursorBar}
+      data-link={link ? '' : undefined}
     >
       {mark ? <i className="dv-count" aria-label={`${mark.count} ${mark.count === 1 ? 'note' : 'notes'}`}>{mark.count}</i> : null}
       {glyphs ? (
@@ -416,6 +427,11 @@ const Line = memo(function Line({ line, numbers, base, head, dim, selection, mar
                 </span>
               )
             })}
+        {link ? (
+          <span className="dv-link" title={`This line leads to ${link.label.replace(/^→\s*/, '')}`}>
+            {link.label}
+          </span>
+        ) : null}
       </code>
     </div>
   )

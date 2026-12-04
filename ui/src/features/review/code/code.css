@@ -135,6 +135,32 @@
 .dv-line[data-selected='true'] .dv-no {
   color: var(--hb-code-text);
 }
+/* A line that leads to another part along a wire: a darker band over whatever tint it has, and the part named in yellow. */
+.dv-line[data-link] {
+  background-image: linear-gradient(rgb(0 0 0 / 0.09), rgb(0 0 0 / 0.09));
+}
+.dark .dv-line[data-link] {
+  background-image: linear-gradient(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.22));
+}
+.dv-code .dv-link {
+  display: inline-block;
+  max-width: 28ch;
+  margin-left: 1.25em;
+  padding: 0 0.55em;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--hb-accent) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--hb-accent) 60%, transparent);
+  color: var(--hb-sun-fg);
+  font-size: 0.85em;
+  font-weight: 600;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  vertical-align: 0.05em;
+  white-space: nowrap;
+  user-select: none;
+}
+
 .dv-line[data-noted='true'] .dv-no:first-of-type {
   box-shadow: inset 2px 0 0 color-mix(in oklab, var(--hb-accent) 70%, transparent);
 }

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils.ts'
 import { ModeSwitch } from '../Chrome.tsx'
 import { revealLines, type Diff, type Emphasis } from '../code/diff-rows.ts'
 import { DiffView, type DiffViewHandle, type LineCursor, type LineGlyph } from '../code/DiffView.tsx'
+import { connectedLines } from '../code/links.ts'
 import type { KeyPress } from '../keys.ts'
 import type { AskCommand } from '../panel/ask.ts'
 import { MENU } from '../panel/Header.tsx'
@@ -169,6 +170,12 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   const place = placeOf(places, file)
   const view = diff ? (place.view ?? startOf(diff)) : null
   const drawn = useMemo(() => (diff && view ? rowsOf(diff, view, split) : null), [diff, split, view])
+  // The lines where a part of this file reaches a part it is wired to.
+  const nodeOf = useSession((session) => session.nodeOf)
+  const links = useMemo(
+    () => (contents ? review.nodes.flatMap((node) => connectedLines(node, contents.fileId, contents.head, reviewView.edges, nodeOf)) : []),
+    [contents, nodeOf, review.nodes, reviewView.edges],
+  )
   const cursor = useMemo(() => (drawn ? cursorIn(drawn, split, place.cursor) : null), [drawn, place.cursor, split])
 
   const section = useRef<HTMLElement>(null)
@@ -350,6 +357,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
         selection={selectedLines}
         cursor={cursorBar}
         glyphs={glyphs}
+        links={links}
         insert={insert}
         onLine={(line, column, extend) => {
           code.place(shown.id, { cursor: clicked(cursor, line, column, extend, split) })

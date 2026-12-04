@@ -68,7 +68,7 @@ function groupsOf(flow: GraphFlow): KeyGroup[] {
         [['V'], 'One column or two'],
         [['E'], 'More lines around the change'],
         [['F'], 'The whole file'],
-        [['[', ']'], 'The file before or after, when the step has several'],
+        [['[', ']', '⇧←', '⇧→'], 'The block of code before or after, when the step has several'],
         [['+', '−'], 'A taller or shorter code panel'],
         [['⇧↑', '⇧↓'], 'Select lines for a note'],
         [['page up', 'page down'], 'Scroll the code'],
