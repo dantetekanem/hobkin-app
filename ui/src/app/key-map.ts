@@ -200,7 +200,10 @@ function commandKey(key: string, context: KeyContext): KeyAction | null {
   if (key === ',') return { do: 'open-settings' }
   if (key === 'i') return { do: 'open-integrations' }
   // G goes to the agent that needs you. Nothing to go to leaves the key alone. (Command+U attaches an image.)
-  if (key === 'g') return context.asking ? { do: 'answer-agent' } : null
+  if (key.toLowerCase() === 'g') {
+    if (context.typing && context.zone !== 'input' && !context.agentComposer) return null
+    return context.asking ? { do: 'answer-agent' } : null
+  }
   // Command+S saves the drawing that has the keyboard, as its Save button does. Anywhere else the key is not the frame's.
   if (key === 's') return context.board?.kind === 'drawing' ? { do: 'save-canvas', owner: context.board.owner } : null
   return null

@@ -1,5 +1,8 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
+import { useActionItems } from '@/features/actions/store.ts'
+import { requestCanvasFocus } from './focus.ts'
+import { remembered } from './location.ts'
 import type { Choice } from '@/features/questions/queue.ts'
 import { useQuestions } from '@/features/questions/store.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -257,11 +260,37 @@ export function askAgent(id: string): boolean {
   return true
 }
 
-/** Asks the next agent that is waiting, after the one on the canvas. False when nobody is waiting. */
-export function answerNext(): boolean {
+/** Hosted agents ask through the question sheet, not through the sample agents' `asks` field. */
+export function nextAgentQuestion() {
+  const host = hostStore.getState()
+  if (hasHost(host)) {
+    const id = host.question?.id
+    if (id && useQuestions.getState().queue.waiting[0]?.id === id) return { kind: 'sheet', id } as const
+    // After “later”, the filed decision owns the answer; never raise a local copy of it.
+    const { rows, answering } = useActionItems.getState()
+    const row = rows.find(row => ['outside', 'work', 'routine', 'chat'].includes(row.item?.answerTo?.kind ?? '') && !answering.includes(row.id))
+    return row ? { kind: 'action', id: row.id } as const : null
+  }
   const view = useView.getState()
-  const next = nextAsking(runningAgents(), view.screen === 'agent' ? view.openAgent : null)
-  return next ? askAgent(next) : false
+  const id = nextAsking(runningAgents(), view.screen === 'agent' ? view.openAgent : null)
+  return id ? { kind: 'sample', id } as const : null
+}
+
+export function answerNext(): boolean {
+  const next = nextAgentQuestion()
+  if (!next) return false
+  if (next.kind === 'sample' && !askAgent(next.id)) return false
+  const view = useView.getState()
+  view.closeVeil()
+  if (next.kind === 'action') {
+    view.openScreen('actions')
+    remembered.setState({ action: next.id })
+    view.engageCanvas()
+    requestCanvasFocus()
+  } else {
+    useQuestions.setState({ opened: next.kind === 'sheet' ? next.id : agentQuestionId(next.id) })
+  }
+  return true
 }
 
 // An answer given in the sheet, here or from Action Items, reaches the agent that asked: it stops waiting,

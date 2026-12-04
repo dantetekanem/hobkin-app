@@ -12,7 +12,7 @@ import { useNerdStats } from '@/features/settings/nerd-stats-store.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { pressEndOf } from '@/features/work/end-agent.ts'
 import { focusAgentsDock } from './AgentsDock.tsx'
-import { answerNext, runningAgents } from './running-agents.ts'
+import { answerNext, nextAgentQuestion, runningAgents } from './running-agents.ts'
 import { besideAgent, keyboardHomeFor, resolveEscape, resolveKey, type KeyAction, type KeyContext, type Zone } from './key-map.ts'
 import { inOverlay, installFrameKeys } from './key-page.ts'
 import { travel } from './location.ts'
@@ -84,7 +84,7 @@ function contextOf(target: EventTarget | null): KeyContext {
     veilOpen: veil !== null,
     veilSection: veil,
     dialog: useNewHobkin.getState().open ? 'new-hobkin' : useNerdStats.getState().open ? 'nerd-stats' : promptOpen ? 'prompt' : undefined,
-    asking: safely(() => runningAgents().some((agent) => agent.asks), false),
+    get asking() { return nextAgentQuestion() !== null },
     outOfMenu: useSettings.getState().screensOutOfMenu,
     typing: typingIn(target),
     agentComposer: target instanceof Element && target.matches('[data-agent-input]'),

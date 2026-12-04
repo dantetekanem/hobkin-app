@@ -49,7 +49,7 @@ export function QuestionSheet() {
   const promptOpen = mainPromptOpen || agentPromptOpen
   const still = useStill()
   const [typing, setTyping] = useState(false)
-  const [opened, setOpened] = useState<string>()
+  const opened = useQuestions(state => state.opened)
   const id = question?.id
   const lastHeard = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -60,7 +60,7 @@ export function QuestionSheet() {
   }, [id])
   useEffect(() => watchAskTyping(document, setTyping), [])
   useEffect(() => {
-    if ((!promptOpen && !typing) || !id) setOpened(id)
+    if ((!promptOpen && !typing) || !id) useQuestions.setState({ opened: id })
   }, [promptOpen, typing, id])
   const peek = question && shouldPeek(question.id, promptOpen, typing, opened)
 
@@ -76,7 +76,7 @@ export function QuestionSheet() {
           <motion.button
             type="button"
             aria-label="Open waiting question"
-            onClick={() => setOpened(id)}
+            onClick={() => useQuestions.setState({ opened: id })}
             initial={still ? false : { y: 4 }}
             animate={{ y: still ? 0 : [4, 0, 2] }}
             transition={{ duration: 0.24, ease: 'easeOut' }}
@@ -447,7 +447,7 @@ function StepBody({
         <Words text={step.question} />
       </h2>
       {step.tldr ? (
-        <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
+        <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
           <Words text={step.tldr} />
         </p>
       ) : null}

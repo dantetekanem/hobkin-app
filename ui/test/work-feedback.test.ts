@@ -27,10 +27,14 @@ afterEach(() => {
   useWorkUi.setState({ busy: {}, said: {} })
 })
 
+/** Routines ask for their templates whenever a home opens. These tests answer only the work commands they check. */
+const TEMPLATES = 'routine.templates'
+const unanswered = () => new Promise<never>(() => {})
+
 test('disconnect, home change, and reset discard old work feedback', async t => {
   const replies = Array.from({ length: 3 }, () => deferred<{ message: string }>())
   let calls = 0
-  t.mock.method(HostConnection.prototype, 'command', () => replies[calls++]!.promise)
+  t.mock.method(HostConnection.prototype, 'command', (name: string) => name === TEMPLATES ? unanswered() : replies[calls++]!.promise)
   const boundaries = [
     () => hostStore.setState(state => applyLink(state, 'lost')),
     () => hostStore.setState({ home: '/home-b' }),
@@ -111,6 +115,7 @@ test('an old epoch cannot clear or replace a newer operation; host command targe
   const replies = Array.from({ length: 3 }, () => deferred<{ message: string }>())
   const calls: unknown[] = []
   t.mock.method(HostConnection.prototype, 'command', (name: Parameters<HostConnection['command']>[0], args: Parameters<HostConnection['command']>[1]) => {
+    if (name === TEMPLATES) return unanswered()
     calls.push([name, args])
     return replies[calls.length - 1]!.promise
   })

@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import { advance, answer, defer, emptyQueue, freshWait, raise, type Answer, type Question, type QuestionQueue } from './queue.ts'
 
 interface QuestionsState {
+  /** A waiting sheet opened explicitly, even while its composer still has a draft. */
+  opened?: string
   queue: QuestionQueue
   raise: (question: Question) => void
   answer: (id: string, given: Answer) => void
