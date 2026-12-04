@@ -3,6 +3,8 @@
 ## 0.4.4 — 2026-12-03
 
 - Agent pages show work as it happens again. A command, an edit or a codemode script appears the moment it starts, as a closed row with a live status, and finishes in place. Code streams into a closed Code row that names its language and counts its lines, words arrive a few at a time with no raw Markdown, and a row's time no longer loses its first digit.
+- Each step says what it does in the present, the same while it runs and after: "Run tests: bun test a.test.ts", "Edit a.ts", "Write b.ts", "Search for x", "Run codemode". The line over a talk box says Thinking, Running or Working, then the verbs you set for each in Settings → Working verbs, one at a time and turning letter by letter.
+- A Claude Code session starts from the context window its model last reported, so its gauge shows a size from the first turn.
 - Tool names have colors: one green for reads, searches, edits and writes, purple for codemode, and none for commands. Settings → Day and night → Tool name colors changes them. Replies draw collapsible details sections.
 - New hobkin brings back the Folder picker, and agents start in the folder you choose. Use external compute is one choice beside its box, so the sheet keeps its height. The Folder is what a worker gets, and the footer says what leaves this Mac before Start.
 - Settings → External compute lists your machines, Online or Offline and Ready or not, and adds one by its SSH address alone: the worker there makes the pairing code. Folder access lists are gone, and any paired machine takes any project you send it. A machine that needs a worker update gets one from there, over SSH.

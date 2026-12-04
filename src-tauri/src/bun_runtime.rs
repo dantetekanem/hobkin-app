@@ -1,8 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The Bun the app needs: the one package.json pins as its package manager, `bun@<version>`.
 pub fn required() -> &'static str {
-    include_str!("../../.tool-versions").lines().find_map(|line| line.strip_prefix("bun ")).expect("missing Bun version")
+    include_str!("../../package.json")
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("\"packageManager\": \"bun@"))
+        .map(|rest| rest.trim_end_matches(',').trim_end_matches('"'))
+        .expect("missing Bun version")
 }
 
 fn matches(path: &Path) -> bool {
