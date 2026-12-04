@@ -336,7 +336,7 @@ test('adding a machine by its address says in one sentence when no worker is ins
   await assert.rejects(pairByAddress(space.root, { destination: 'hobkin@box' }, { link: said('no-worker') }),
     { message: 'No worker is installed at ~/.local/bin/hobkin-worker on hobkin@box.' });
   await assert.rejects(pairByAddress(space.root, { destination: 'hobkin@box' }, { link: said('paired') }),
-    { message: 'The worker on hobkin@box is already paired elsewhere, so run ~/.local/bin/hobkin-worker init --reset there first.' });
+    { message: 'The worker on hobkin@box is already paired. If not with this Mac, run ~/.local/bin/hobkin-worker init --reset there first.' });
   assert.deepEqual(readMachines(space.root), {});
 });
 

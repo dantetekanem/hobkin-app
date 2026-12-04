@@ -121,7 +121,7 @@ export async function pairByAddress(root, { destination, name, slots }, { link =
   const fresh = await link.newCode(destination);
   if (!fresh.ok) {
     if (fresh.reason === 'no-worker') throw Error(`No worker is installed at ${WORKER_BIN} on ${destination}.`);
-    if (fresh.reason === 'paired') throw Error(`The worker on ${destination} is already paired elsewhere, so run ${WORKER_BIN} init --reset there first.`);
+    if (fresh.reason === 'paired') throw Error(`The worker on ${destination} is already paired. If not with this Mac, run ${WORKER_BIN} init --reset there first.`);
     throw Error(`${destination} could not be reached over SSH. ${fresh.message ?? ''}`.trim());
   }
   const spec = { kind: 'ssh', destination, remoteCommand: WORKER_OP };

@@ -57,7 +57,7 @@ function destinations(root: string) {
 }
 
 /** Our own sentences about adding a machine by address, which name only its address, may reach the window as they are. */
-const SAID = /^(No worker is installed at |The worker on .* is already paired elsewhere)/
+const SAID = /^(No worker is installed at |The worker on \S+ is already paired\.)/
 
 interface PoolSettings {
   live?: boolean
