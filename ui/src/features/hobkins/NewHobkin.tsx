@@ -404,7 +404,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             <p className="mt-1 text-[13px] text-muted-foreground">Claude Code uses your subscription and can read files, edit them, and run commands without asking.</p>
           )}
           {autoresearch && (
-            <p className="mt-1 text-[13px] text-muted-foreground">Discuss what to optimize before approving a project for the experiment loop.</p>
+            <p className="mt-1 text-[13px] text-muted-foreground">Tell the agent what to optimize and in which project. It can start the experiment for you.</p>
           )}
         </Field>
       </div>
