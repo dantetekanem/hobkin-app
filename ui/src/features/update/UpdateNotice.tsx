@@ -6,6 +6,7 @@ import { useView } from '@/app/view-store.ts'
 import { Toaster } from '@/components/ui/sonner.tsx'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { inMacWindow, updater } from '@/lib/native.ts'
+import { putOff, remindLater } from './later.ts'
 import { watchNewVersion } from './new-version.ts'
 import { watchUpdate } from './watch.ts'
 
@@ -32,7 +33,7 @@ function update() {
 }
 
 function showNewVersion({ newest, inTheWay }: VersionStatus) {
-  if (!newest) return
+  if (!newest || putOff(newest)) return
   toast(`New version available: hobkin ${newest}`, {
     id: NEW_VERSION,
     toasterId: TOASTER,
@@ -40,6 +41,8 @@ function showNewVersion({ newest, inTheWay }: VersionStatus) {
     description: inTheWay ? `${inTheWay} The agent that updates it asks you first.` : undefined,
     // The notice closes, and the agent's own screen shows the update.
     action: { label: 'Update', onClick: update },
+    // The notice closes, and this version stays away for a day (`later.ts`).
+    cancel: { label: 'Later', onClick: () => remindLater(newest) },
   })
 }
 

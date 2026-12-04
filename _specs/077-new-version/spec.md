@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["002-host", "016-packaging"],
-  "updated": "2026-11-27"
+  "updated": "2026-12-04"
 }
 ---
 # A copy run from git hears of a new version and updates itself
@@ -24,6 +24,7 @@ hobkin knows which version it is and the newest version on GitHub. When a new on
 - The user, 2026-11-27: "clicking the update can open an agent to do it? mid tier", "would be the easiest". Update opens one durable hobkin on the mid tier in the copy's folder, the way Refresh opens one (`host/src/review/refresh-code.ts`), and the window opens it. Its brief is `host/src/new-version.md`: this copy's version, the newest, the branch, what stands in the way, and whether hobkin restarts by itself. While that agent is there, Update opens it again and starts no other. The host itself no longer moves the copy or installs anything.
 - What stands in the way of a plain fast-forward is read and said: the copy on another branch, uncommitted changes to tracked files, or commits origin's branch lacks. The notice shows it, and the agent asks the user before it touches any of it. It never loses work, pushes, or changes hobkin's code.
 - Nothing restarts an agent's work for this. The host already restarts itself onto newer code on disk once nothing runs (`host/src/code-age.ts`), so it waits for the update agent's turn too. The window's code reloads as it changes. When the update changes `src-tauri`, `tauri dev` rebuilds the shell and restarts the app, which ends running turns, so the brief has the agent merge and install in one command and report right after. A host the app does not keep, such as one started with `pnpm host:dev`, has the agent tell the user to restart hobkin.
+- The user, 2026-12-04: "lets also put a 'remind me later' or close in this". The notice has Later beside Update. Later closes it and keeps that version's notice away for a day, in the window's storage (`hobkin:update-later`), so the reloads a copy run from git has often do not bring it straight back. A newer version shows at once. The watcher still offers each notice once a window, so a version put off comes back the first time the window opens after its day (`ui/src/features/update/later.ts`).
 - `version.read` is a command hobkin's agent may run through its client tool. `version.update` starts an agent that changes the copy, so it is marked `outside`, and only the user's click in the window runs it.
 
 ## Out of scope
@@ -42,6 +43,7 @@ hobkin knows which version it is and the newest version on GitHub. When a new on
 - A7. The window shows "New version available" with Update when the host says one is out, once for each new version, and again when what stands in the way changes. ~~With the reason Update can't run, it shows the reason in place of the button.~~ Update always shows now, with what stands in the way beside it (A9).
 - A8. Update opens one agent on the mid tier in the copy's folder, titled "Update hobkin to <version>", and told this copy's version, the newest, the branch, and whether hobkin restarts into it by itself. A second press while that agent is there opens it and starts no other. With nothing newer, or no look that worked, Update starts nothing and says why. The host itself changes nothing in the copy.
 - A9. A copy on another branch, with uncommitted changes, or with commits its origin lacks reads what stands in the way, and the agent is told it. The host leaves the copy where it was.
+- A10. Later closes the notice and keeps that version away for a day; a newer version shows at once. Storage that cannot be read or written puts nothing off.
 
 ## Proof
 
@@ -54,6 +56,8 @@ hobkin knows which version it is and the newest version on GitHub. When a new on
 - A7. `ui/test/new-version.test.ts` › "a new version is shown once for each version the host names, and reads stop with the window"; check: the notice in a window of a copy one version behind.
 - A8. `host/test/new-version.test.ts` › "Update opens one agent in the copy, told both versions and the branch, and opens it again while it is there"; check: Update pressed in a window of a copy one version behind opens the agent, and it brings the copy up to date.
 - A9. `host/test/new-version.test.ts` › "a copy on another branch, with uncommitted changes, or with commits its origin lacks reads what is in the way, and its agent is told"
+
+- A10. `ui/test/update-later.test.ts` › "Later puts that version off for a day, and a newer version shows at once" and › "storage that cannot be read or written puts nothing off and breaks nothing"; the toast library closes a notice when its second button is pressed (sonner 2.0.8, `deleteToast` after `cancel.onClick`). check: Later in a window of a copy one version behind closes the notice, and a reload within the day does not bring it back.
 
 ### Notice model (A7, partial)
 
@@ -68,3 +72,4 @@ hobkin knows which version it is and the newest version on GitHub. When a new on
 - [x] S1 (A1, A2, A3, A4, A5, A6). The host's look and Update, with `version.read` and `version.update`. `new-version.test.ts` 7 of 7 on Node 26.13.1, on real git repositories in a temporary folder, with a stand-in for the install. Seen through a live host on a scratch copy at 0.2.3: `version.read` found 0.2.4, and `version.update` fast-forwarded the copy and ran `pnpm run bootstrap`.
 - [ ] S2 (A7). The window's notice. `ui/test/new-version.test.ts` 1 of 1. Not yet seen in a window.
 - [ ] S3 (A8, A9). Update opens a mid-tier agent in place of the host's own fast-forward and install. `new-version.test.ts` 6 of 6 and `ui/test/new-version.test.ts` 1 of 1 on Node 26.13.1, with a stand-in for starting the agent, as Refresh's tests have. Not checked yet: an agent started from a window updating a real copy.
+- [ ] S4 (A10). Later on the notice. `ui/test/update-later.test.ts` 2 of 2. Not yet seen in a window.
