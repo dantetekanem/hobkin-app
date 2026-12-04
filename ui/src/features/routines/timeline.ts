@@ -26,6 +26,9 @@ export interface WallTime extends CalendarDate {
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
+// The day, week and next minute ask about the same civil times. Bound their reuse as the scheduler does.
+const instants = new Map<string, number | null>()
+const MAX_INSTANTS = 4096
 
 function formatterOf(timezone: string): Intl.DateTimeFormat {
   let formatter = formatters.get(timezone)
@@ -72,6 +75,9 @@ export function addDays(date: CalendarDate, days: number): CalendarDate {
 export function instantOf(timezone: string, date: CalendarDate, time: string): number | null {
   const wanted: WallTime = { ...date, hour: Number(time.slice(0, 2)), minute: Number(time.slice(3)) }
   const target = asUtc(wanted)
+  const key = `${timezone}\0${target}`
+  const cached = instants.get(key)
+  if (cached !== undefined) return cached
   const tried = new Set<number>()
   let first: number | null = null
 
@@ -85,6 +91,8 @@ export function instantOf(timezone: string, date: CalendarDate, time: string): n
     const showsWanted = asUtc(wallTime(timezone, candidate)) === target
     if (showsWanted && (first === null || candidate < first)) first = candidate
   }
+  if (instants.size >= MAX_INSTANTS) instants.clear()
+  instants.set(key, first)
   return first
 }
 
