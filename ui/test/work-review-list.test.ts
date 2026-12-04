@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Grade } from '#shared/protocol/work.ts'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
 import type { ReviewListItem } from '#shared/review/status.ts'
-import { rowsOf, type ReviewOrder, type ReviewRow } from '../src/features/work/ai-reviews.ts'
+import { rowsOf, stateOf, type ReviewOrder, type ReviewRow } from '../src/features/work/ai-reviews.ts'
 import { orderRows, placedRows, projectsOf, setKeyOf, stateNews, stateWords } from '../src/features/work/review-list.ts'
 
 const HEAD = 'f3a9c1e7'.padEnd(40, '0')
@@ -41,6 +41,23 @@ test('a row says its own state in the same words: reviewing with its percent, wa
   assert.deepEqual([running, preparing, waits, queued, failed, ready].map((row) => stateWords(row!.state)), ['Reviewing · 48%', 'Reviewing', 'Waits its turn · 3 ahead', 'Waits its turn', 'Review failed', 'Not rated'])
   assert.equal(stateNews(ready!.state), null)
   assert.equal(stateNews(running!.state), 'Reviewing · 48%')
+})
+
+test('normalized host snapshots follow the ReviewRowState observation trace', () => {
+  const trace: [Partial<ReviewListItem>, string][] = [
+    [{ state: 'idle', assessment: undefined }, 'absent'],
+    [{ state: 'idle', phase: 'queued', assessment: undefined }, 'waits'],
+    [{ state: 'preparing', phase: 'reading', assessment: { state: 'queued', head: HEAD } }, 'reviewing'],
+    [{ assessment: { state: 'running', head: HEAD, percent: 40 }, phase: 'queued' }, 'reviewing'],
+    [{ state: 'failed', assessment: undefined }, 'failed'],
+    [{ state: 'idle', waiting: true, assessment: undefined }, 'waits'],
+    [{}, 'ready'],
+  ]
+  const expected = trace.map(([, label]) => label)
+  const observed = trace.map(([snapshot]) => stateOf(item('same', snapshot))?.kind ?? 'absent')
+  assert.deepEqual(observed, expected)
+  const incompatible = observed.map((label, index) => index === 1 ? 'reviewing' : label)
+  assert.throws(() => assert.deepEqual(incompatible, expected), 'rejects an incompatible waiting-to-reviewing label')
 })
 
 test('easiest first is the story order: a merge that failed on top, what waits on the user in the story order, reviews that stopped last', () => {
