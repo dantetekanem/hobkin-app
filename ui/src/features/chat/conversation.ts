@@ -222,43 +222,73 @@ function withLocal(stored: readonly ChatMessage[], local: readonly ChatMessage[]
   return list
 }
 
-/**
- * The conversation as it is drawn: stored messages by day, oldest first, identical notices in a row folded
- * into one, with each run of the main chat's schedules where it ended, then the replies still being written, then what
- * the user sent that hobkin has not stored yet.
- */
-export function buildConversation({ messages, local = [], live = null, outbox = [], runs = [], now, timeZone }: ConversationInput): DayGroup[] {
-  const days: DayGroup[] = []
-  // Reuse the formatter while grouping; the next build picks up any system timezone change.
+/** The calendar of this history: the current day is also the time of each live reply. */
+function calendarOf(now: number, timeZone: string) {
   let dates: Intl.DateTimeFormat | undefined
+  let today: string | undefined
   let labelDay: ReturnType<typeof dayLabels> | undefined
-  const dayKey = (at: number) => (dates ??= new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })).format(at)
-  const place = (entry: Entry, at: number | null) => {
-    const key = at === null ? null : dayKey(at)
+  const format = (at: number) => (dates ??= new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })).format(at)
+  const dayKey = (at: number) => at === now ? (today ??= format(now)) : format(at)
+  return { dayKey, label: (at: number, key: string) => (labelDay ??= dayLabels(dayKey(now), timeZone))(at, key) }
+}
+
+/** Place rows by day, copying a historical day only if a live or sent row joins it. */
+function dayPlacer(days: DayGroup[], calendar: ReturnType<typeof calendarOf>, sharedTail?: DayGroup) {
+  return (entry: Entry, at: number | null) => {
+    const key = at === null ? null : calendar.dayKey(at)
     let day = days.at(-1)
     // A message with no time stays with the day before it.
     if (!day || (key !== null && key !== day.key)) {
-      const label = at === null || key === null ? 'Earlier' : (labelDay ??= dayLabels(dayKey(now), timeZone))(at, key)
+      const label = at === null || key === null ? 'Earlier' : calendar.label(at, key)
       day = { key: key ?? 'undated', label, entries: [] }
       days.push(day)
+    } else if (day === sharedTail) {
+      day = { ...day, entries: [...day.entries] }
+      days[days.length - 1] = day
     }
     const previous = day.entries.at(-1)
     // It keeps its place and takes the latest time, so it does not jump when another one arrives.
     if (repeats(previous, entry)) day.entries[day.entries.length - 1] = foldedOnto(previous, entry)
     else day.entries.push(entry)
   }
+}
 
-  const stored = withLocal(storedBesideLive(messages, live), local).map(entryOf)
-  for (const row of withRuns(stored, runs, (each) => each.at)) {
-    const entry = row.kind === 'schedule' ? { ...row, text: runName(row.schedule) } : row
-    place(entry, entry.at)
+const NO_LOCAL: readonly ChatMessage[] = []
+const NO_RUNS: readonly PlacedRun[] = []
+
+/** A conversation builder for one column. Immutable inputs let streaming deltas reuse its latest stored history. */
+export function createConversationBuilder(): (input: ConversationInput) => DayGroup[] {
+  let history: { messages: readonly ChatMessage[]; local: readonly ChatMessage[]; runs: readonly PlacedRun[]; known: readonly string[] | undefined; now: number; timeZone: string; calendar: ReturnType<typeof calendarOf>; days: DayGroup[] } | undefined
+  return ({ messages, local = NO_LOCAL, live = null, outbox = [], runs = NO_RUNS, now, timeZone }) => {
+    // Resolve the system timezone on each build, so changing it cannot reuse yesterday's grouping.
+    const zone = timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
+    const known = live?.known
+    if (!history || history.messages !== messages || history.local !== local || history.runs !== runs || history.known !== known || history.now !== now || history.timeZone !== zone) {
+      const days: DayGroup[] = []
+      const calendar = calendarOf(now, zone)
+      const place = dayPlacer(days, calendar)
+      const stored = withLocal(storedBesideLive(messages, live), local).map(entryOf)
+      for (const row of withRuns(stored, runs, (each) => each.at)) {
+        const entry = row.kind === 'schedule' ? { ...row, text: runName(row.schedule) } : row
+        place(entry, entry.at)
+      }
+      history = { messages, local, runs, known, now, timeZone: zone, calendar, days }
+    }
+
+    const days = [...history.days]
+    const place = dayPlacer(days, history.calendar, days.at(-1))
+    for (const reply of live?.replies ?? []) {
+      const entry = liveEntryOf(reply)
+      // Nothing is drawn before the first word: the line above the input already says hobkin is at work.
+      if (entry) place(entry, now)
+    }
+    // What waits for a running turn shows above the input until the model reads it (`QueuedRows`).
+    for (const sent of outbox) if (!sent.queue) place(sentEntryOf(sent), sent.at)
+    return days
   }
-  for (const reply of live?.replies ?? []) {
-    const entry = liveEntryOf(reply)
-    // Nothing is drawn before the first word: the line above the input already says hobkin is at work.
-    if (entry) place(entry, now)
-  }
-  // What waits for a running turn shows above the input until the model reads it (`QueuedRows`).
-  for (const sent of outbox) if (!sent.queue) place(sentEntryOf(sent), sent.at)
-  return days
+}
+
+/** The conversation as it is drawn: stored messages and schedule runs by day, then live replies and messages sent. */
+export function buildConversation(input: ConversationInput): DayGroup[] {
+  return createConversationBuilder()(input)
 }

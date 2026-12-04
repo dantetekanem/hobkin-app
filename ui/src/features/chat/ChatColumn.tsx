@@ -5,7 +5,7 @@ import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { useScheduleRuns } from '@/features/schedules/use-schedule-runs.ts'
 import { useChat } from './chat-store.ts'
 import { Composer } from './Composer.tsx'
-import { buildConversation } from './conversation.ts'
+import { createConversationBuilder } from './conversation.ts'
 import { MessageList } from './MessageList.tsx'
 import { useToday } from './use-now.ts'
 import { usePinnedScroll } from './use-pinned-scroll.ts'
@@ -46,9 +46,10 @@ export function ChatColumn() {
   // Only the day labels depend on the clock: the column draws again when the day turns, not each minute.
   const now = useToday()
 
+  const buildConversation = useMemo(createConversationBuilder, [])
   const days = useMemo(
     () => (hasHost ? buildConversation({ messages, local, live, outbox, runs, now }) : buildConversation({ messages: SAMPLE, now })),
-    [hasHost, messages, local, live, outbox, runs, now],
+    [buildConversation, hasHost, messages, local, live, outbox, runs, now],
   )
 
   return (
