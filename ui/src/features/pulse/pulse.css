@@ -1,0 +1,80 @@
+/*
+ * The working line's verb (Pulse.tsx): a light sweeps across it while an agent works, as Claude Code's does (the user,
+ * 2026-12-03: "amazing effects here moving and showing things happening"). A copy of the word in the text's full color
+ * shows through a soft window that crosses it, and the copy moves back as far as the window moves on, so it stays on
+ * the word. Only transforms move, so it runs on the compositor (spec 052), and the line is drawn only while an agent
+ * works. Held still, the verb is drawn without it (`useStill`).
+ */
+.pulse-shine {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 20%, #000 50%, transparent 80%);
+  mask-image: linear-gradient(90deg, transparent 20%, #000 50%, transparent 80%);
+  animation: pulse-shine 2.4s ease-in-out infinite;
+}
+.pulse-shine > span {
+  position: absolute;
+  inset: 0;
+  color: var(--foreground);
+  white-space: nowrap;
+  animation: pulse-shine-back 2.4s ease-in-out infinite;
+}
+@keyframes pulse-shine {
+  from {
+    transform: translateX(-100%);
+  }
+  70%,
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes pulse-shine-back {
+  from {
+    transform: translateX(100%);
+  }
+  70%,
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+/*
+ * A verb turning into the next (Pulse.tsx): letter by letter from left to right, each old letter going as the new one
+ * comes in its place, so the word reads as becoming the next rather than being swapped (the user, 2026-12-03: "move from
+ * left to right turning into other thing"). Only opacity and transforms move, so it runs on the compositor (spec 052).
+ */
+.pulse-turn {
+  display: inline-flex;
+}
+.pulse-turn-letter {
+  display: inline-grid;
+}
+.pulse-turn-letter > span {
+  grid-area: 1 / 1;
+  white-space: pre;
+  animation-duration: 260ms;
+  animation-fill-mode: both;
+  animation-timing-function: ease-out;
+}
+.pulse-turn-out {
+  animation-name: pulse-turn-out;
+  animation-delay: calc(var(--pulse-letter) * 45ms);
+}
+.pulse-turn-in {
+  animation-name: pulse-turn-in;
+  animation-delay: calc(var(--pulse-letter) * 45ms + 120ms);
+}
+@keyframes pulse-turn-out {
+  to {
+    opacity: 0;
+    transform: translateX(0.3em);
+  }
+}
+@keyframes pulse-turn-in {
+  from {
+    opacity: 0;
+    transform: translateX(-0.3em);
+  }
+}

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { MAIN_PULSE, pulsesOf } from '#shared/protocol/pulse.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { Pulse } from '@/features/pulse/Pulse.tsx'
+import { WorkingPulse } from '@/features/pulse/Pulse.tsx'
 import { ScheduleLine } from '@/features/schedules/ScheduleLine.tsx'
 import { useTurnRoom } from '@/features/schedules/use-turn-room.ts'
 import type { SchedulePlace } from '@/features/schedules/schedules.ts'
@@ -86,7 +86,7 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
         {bubble?.kind === 'doing' || stopArmed ? (
           <span ref={room.keeps} className={cn('ml-auto flex items-center gap-2 text-[12px] text-muted-foreground', pulseShown ? 'min-w-0' : 'shrink-0')}>
             {bubble?.kind === 'doing' && !stopArmed ? (
-              <Pulse run={MAIN_PULSE} fallback={<Elapsed since={startedAt ?? seenAt.current ?? Date.now()} />} className="min-w-0 truncate" />
+              <WorkingPulse run={MAIN_PULSE} fallback={<Elapsed since={startedAt ?? seenAt.current ?? Date.now()} />} className="min-w-0 truncate" />
             ) : null}
             {/* One Escape never stops hobkin: the first asks, and this says how to go on. */}
             {stopArmed ? (

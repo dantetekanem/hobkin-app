@@ -46,6 +46,8 @@ import { useSettings, type FontSize, type MessageReveal, type Movement, type Sou
 import { ToolName } from './ToolName.tsx'
 import { defaultToolColor, TOOL_COLORS, toolColorKey, validToolName } from './tool-colors.ts'
 import { usageSwitch, useUsageUpload } from './usage-upload.ts'
+import { verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
+import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
 
 /**
  * Settings, as hobkin's desk: each setting is a small living scene, and the scene is the control.
@@ -81,6 +83,7 @@ export function SettingsScreen() {
         <MovementTile />
         <SoundTile />
         <MessageRevealTile />
+        <WorkingVerbsTile />
         <OpenBlocksTile />
         <WhatLeaves />
         <Keys />
@@ -678,6 +681,25 @@ function MessageRevealTile() {
     <Tile name="Message rendering" value={current.label} className="col-span-6 @max-[820px]:col-span-2">
       <p className="text-[12px] text-muted-foreground">{current.says}</p>
       <Choice<MessageReveal> label="Message rendering" value={mode} options={REVEALS} onChoose={choose} />
+    </Tile>
+  )
+}
+
+/**
+ * The verbs the working line over a talk box says, one list for each thing an agent does. The tile says how many there
+ * are, and its button opens them side by side in a sheet (WorkingVerbsSheet.tsx), as the Workload sheet opens.
+ */
+function WorkingVerbsTile() {
+  const lists = useSettings((state) => state.workingVerbs)
+  const [open, setOpen] = useState(false)
+  const count = WORKING_ACTIONS.reduce((sum, action) => sum + verbsOf(lists[action]).length, 0)
+  return (
+    <Tile name="Working verbs" value={count === 1 ? '1 verb' : `${count} verbs`} className="col-span-6 @max-[820px]:col-span-2">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[12px] text-muted-foreground">What the line over a talk box says while an agent thinks, runs a command or works.</p>
+        <Button type="button" variant="outline" size="sm" data-stop="" onClick={() => setOpen(true)}>Edit verbs</Button>
+      </div>
+      <WorkingVerbsSheet open={open} onClose={() => setOpen(false)} />
     </Tile>
   )
 }

@@ -34,7 +34,7 @@ import { olderPlace, useOlderNearView } from '@/features/agent-activity/older-ne
 import { AttachmentTray, SentImages } from '@/features/chat/AttachmentTray.tsx'
 import type { Attachment } from '@/features/chat/draft.ts'
 import { MessageText } from '@/features/chat/markdown.ts'
-import { Pulse } from '@/features/pulse/Pulse.tsx'
+import { WorkingPulse } from '@/features/pulse/Pulse.tsx'
 import { useAgent } from '@/app/running-agents.ts'
 import { focusNewestStep, upToAgents, walkSteps } from '@/features/work/agent-keys.ts'
 import { RunPart, RunTalk } from '@/features/work/RunPage.tsx'
@@ -773,15 +773,16 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
 }
 
 /**
- * While the hobkin's turn is in flight: its working line while the host sends the run's pulse, else that it thinks. It
- * stands just above the talk box for the whole turn, under what waits for that turn, so it never moves the conversation
- * as steps come and go (the user, 2026-11-29: "thinking should be always above the input, steer needs to go over that").
+ * While the hobkin's turn is in flight: its working line while the host sends the run's pulse, else that it thinks. The
+ * line says a verb for what the agent is doing, from the lists Settings keeps (`WorkingPulse`). It stands just above the
+ * talk box for the whole turn, under what waits for that turn, so it never moves the conversation as steps come and go
+ * (the user, 2026-11-29: "thinking should be always above the input, steer needs to go over that").
  */
 function WorkingLine({ run }: { run: string | null }) {
   return (
     <p role="status" className="mb-[6px] flex min-w-0 items-center gap-2 pb-1.5 text-[13px] text-muted-foreground">
       <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-      <Pulse run={run} fallback="Thinking" className="min-w-0 truncate" />
+      <WorkingPulse run={run} fallback="Thinking" className="min-w-0 truncate" />
     </p>
   )
 }

@@ -42,7 +42,7 @@ const QUIET_STAGES: readonly { overMs: number; notice: string; tone: PulseTone }
 ]
 
 /** `7s`, `7m 7s`, `1h 2m 3s`. */
-function elapsedWords(elapsedMs: number): string {
+export function elapsedWords(elapsedMs: number): string {
   const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
   const hours = Math.floor(totalSeconds / 3600)
   const minutes = Math.floor((totalSeconds % 3600) / 60)
@@ -60,10 +60,15 @@ function tokenWords(tokens: number): string {
   return `${(rounded / 1_000_000).toFixed(1)}m tokens`
 }
 
+/** The time since the run began and its tokens, as the line says them after its phase: `(7m 7s · ↓ 30.0k tokens)`. */
+export function pulseCount(pulse: RunPulse, now: number): string {
+  return `(${elapsedWords(now - pulse.startedAt)} · ${ARROW[pulse.direction]} ${tokenWords(pulse.tokens)})`
+}
+
 /** The line for `pulse` at `now`, with the extension's numbers and thresholds. */
 export function pulseLine(pulse: RunPulse, now: number): PulseLine {
   const phase = `${PHASE_WORD[pulse.phase]}…`
-  const words = `${phase} (${elapsedWords(now - pulse.startedAt)} · ${ARROW[pulse.direction]} ${tokenWords(pulse.tokens)})`
+  const words = `${phase} ${pulseCount(pulse, now)}`
   const quietMs = now - pulse.lastTokenAt
   const stage = QUIET_STAGES.find(({ overMs }) => quietMs > overMs)
   return stage ? { words, phase, notice: stage.notice, tone: stage.tone } : { words, phase, notice: null, tone: 'plain' }

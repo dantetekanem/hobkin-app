@@ -21,6 +21,7 @@ import { CacheMissRow } from './CacheMissRow.tsx'
 import { CodemodeCall } from './CodemodeCall.tsx'
 import { useKeptReport, type KeptReport } from './kept-report.ts'
 import { codemodeOf, codemodeText, codemodeWarning, codemodeWords, fileLabels, fittingFileLabel, type CodemodeWords } from './codemode.ts'
+import { nameCommand, shortCommand } from './command-label.ts'
 import { cutOf, cutWords, type CutState } from './cut-output.ts'
 import { liveIf } from './glow.ts'
 import { earlierWords, type EarlierRow } from './newest.ts'
@@ -317,7 +318,14 @@ function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[];
               <span className="shrink-0 font-medium">
                 <Count value={folded.length} /> {folded.length === 1 ? 'command' : 'commands'}
               </span>
-              <span className="truncate font-mono text-[12px] text-muted-foreground">{folded.map((command) => commandLabel(command.command)).join(' · ')}</span>
+              <span className="truncate text-[12px] text-muted-foreground">
+                {folded.map((command, index) => (
+                  <Fragment key={command.id}>
+                    {index ? ' · ' : null}
+                    <CommandWords command={command.command} running={false} />
+                  </Fragment>
+                ))}
+              </span>
             </FoldRow>
           </div>
           {open ? <Opened>{folded.map((command) => <CommandCard key={command.id} command={command} time={timeOf(command.id)} />)}</Opened> : null}
@@ -343,9 +351,20 @@ function ShownCommand({ command, time }: { command: Command; time?: EntryTime })
   )
 }
 
-function commandLabel(text: string): string {
-  const first = text.trimStart().split('\n', 1)[0] ?? ''
-  return first.length > 80 || first !== text.trim() ? `${first.slice(0, 80)} …` : first
+/**
+ * A command as its row says it (command-label.ts): what it does, then the command after any leading `cd`, in one line,
+ * as "Running tests: bun test a.test.ts" while it runs and "Ran tests: …" once done. One it does not know is its line as
+ * it is. `whole` shows every line of the command as the agent wrote it.
+ */
+function CommandWords({ command, running, whole = false }: { command: string; running: boolean; whole?: boolean }) {
+  const named = nameCommand(command)
+  const line = <code className="font-mono">{whole ? command : shortCommand(named?.rest ?? command)}</code>
+  if (!named) return line
+  return (
+    <>
+      {running ? named.running : named.done}: {line}
+    </>
+  )
 }
 
 /**
@@ -451,7 +470,9 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
         className={cn(ROW, 'w-full items-start transition-colors hover:bg-tone-1')}
       >
         <SquareTerminal className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <code className={cn('min-w-0 flex-1 font-mono text-[13px]', shown ? 'break-words whitespace-pre-wrap' : 'truncate')}>{shown ? command.command : commandLabel(command.command)}</code>
+        <span className={cn('min-w-0 flex-1 text-[13px]', shown ? 'break-words whitespace-pre-wrap' : 'truncate')}>
+          <CommandWords command={command.command} running={command.state === 'running'} whole={shown} />
+        </span>
         <span className="shrink-0">
           {command.lookup ? <span className="text-[11px] text-muted-foreground">{command.lookup} · exit {command.exitCode}</span> : <StateMark state={command.state} time={time} exitCode={command.exitCode} />}
         </span>
