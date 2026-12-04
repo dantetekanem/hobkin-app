@@ -1,4 +1,3 @@
-import { ArrowDown } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
@@ -6,7 +5,7 @@ import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, hobkinAgentId, hobkinOfAgent, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
-import { holdStill, useStill } from '@/app/still.ts'
+import { useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
 import { Pals } from '@/avatar/Pals.tsx'
 import { AgentHood } from '@/components/Mark.tsx'
@@ -16,6 +15,7 @@ import { useAgentJobs } from '@/features/agent-activity/agent-jobs.ts'
 import { Arrivals, useArrival } from '@/features/agent-activity/arrive.ts'
 import { ShowStamps, Stamped } from '@/features/agent-activity/Stamp.tsx'
 import { AgentLines } from '@/features/agent-activity/AgentLines.tsx'
+import { NewestMessageControl } from '@/features/agent-activity/NewestMessageControl.tsx'
 import { atOf } from '@/features/agent-activity/steps.ts'
 import { withRuns, type RunsRow } from '@/features/schedules/runs.ts'
 import { ScheduleRunsItem } from '@/features/schedules/ScheduleRuns.tsx'
@@ -47,7 +47,7 @@ import { changeLine } from '@/features/chat/change-line.ts'
 import { sendChange } from '@/features/chat/send-change.ts'
 import { hostStore, runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
 import { sentAtArg } from '@/lib/host/state.ts'
-import { spring, tween } from '@/lib/motion.ts'
+import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import {
   firstMessageNext,
@@ -556,22 +556,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
       </ol>
       {/* Stays just above the talk box while the user reads further up, and takes them back to the newest. */}
       <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <AnimatePresence>
-          {scroll.pinned ? null : (
-            <motion.button
-              type="button"
-              onClick={scroll.jumpToLatest}
-              initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
-              animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
-              exit={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)', transition: tween.exit }, still)}
-              className="pointer-events-auto absolute bottom-0 flex h-8 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-3 text-[12px] font-medium shadow-panel transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2"
-            >
-              <ArrowDown className="size-3.5" aria-hidden="true" />
-              Newest message
-              <Kbd>End</Kbd>
-            </motion.button>
-          )}
-        </AnimatePresence>
+        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
       </div>
     </div>
   )
@@ -680,22 +665,7 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
       </ol>
       {/* Stays just above the talk box while the user reads further up, and takes them back to the newest. */}
       <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <AnimatePresence>
-          {scroll.pinned ? null : (
-            <motion.button
-              type="button"
-              onClick={scroll.jumpToLatest}
-              initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
-              animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
-              exit={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)', transition: tween.exit }, still)}
-              className="pointer-events-auto absolute bottom-0 flex h-8 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-3 text-[12px] font-medium shadow-panel transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2"
-            >
-              <ArrowDown className="size-3.5" aria-hidden="true" />
-              Newest message
-              <Kbd>End</Kbd>
-            </motion.button>
-          )}
-        </AnimatePresence>
+        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
       </div>
     </div>
   )
