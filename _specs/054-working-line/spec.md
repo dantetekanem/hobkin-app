@@ -66,6 +66,11 @@ While any hobkin works, the main agent, a durable hobkin or an agent hobkin star
 - A4. check: a still render of the status row, the list row at two widths and the working row. Not seen in the live window.
 - A5. check: by reading. Each place gives the component what it showed before as its fallback, and the component shows it while the snapshot has no pulse for that run.
 
+### Partial formal evidence
+
+`_specs/tla/WorkingLine.tla` and `_specs/tla/WorkingLine.cfg` model the A1 output count during one active message. `Arrive` and `EndMessage` preserve `Invariant` (proved by `InitSafe` and `StepSafe`); the bounded check assumes at most three output tokens and a fixed prompt. This does not model request phase, reply reconciliation or run restarts.
+A2–A5, shared boundaries with 011 and 034, executable trace comparison and visual layout evidence remain open. The existing observer tests are implementation evidence, not model trace evidence.
+
 ## Steps
 
 - [x] S1 (A1, A2). The pulse observer in the runtime and the line in `shared/`. hobkin ee8241d, client 7617b9a.
