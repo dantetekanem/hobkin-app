@@ -292,7 +292,7 @@ function Notice({ entry }: { entry: NoticeEntry }) {
       <span className={cn('min-w-0 flex-1 text-[13px] leading-snug break-words', quiet ? 'text-muted-foreground' : 'text-foreground')}>
         {entry.text}
         {entry.count > 1 ? <span className="ml-1.5 text-muted-foreground tabular-nums">×{entry.count}</span> : null}
-        {review ? <OpenReview review={review} /> : null}
+        {review ? <OpenReview review={review} merged={entry.reviewMerged} /> : null}
         {entry.memory ? <MemoryLine note={entry.memory} /> : null}
         {entry.tone === 'system' ? <ContinueStopped line={entry.key} /> : null}
       </span>
@@ -305,14 +305,14 @@ function Notice({ entry }: { entry: NoticeEntry }) {
   )
 }
 
-function OpenReview({ review }: { review: string }) {
+function OpenReview({ review, merged }: { review: string; merged?: true }) {
   return (
     <button
       type="button"
       className="ml-2 rounded-md px-1.5 py-0.5 text-[12.5px] font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2"
       onClick={() => useView.getState().openReviewFor(review)}
     >
-      Open review
+      {merged ? 'View merged review' : 'Open review'}
     </button>
   )
 }

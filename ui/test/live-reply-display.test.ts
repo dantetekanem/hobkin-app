@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { MessageList } from '../src/features/chat/MessageList.tsx'
-import type { DayGroup, MessageEntry } from '../src/features/chat/conversation.ts'
+import type { DayGroup, MessageEntry, NoticeEntry } from '../src/features/chat/conversation.ts'
 const { stepsOf } = await import('../src/features/agent-activity/steps.ts')
 const { StepItem } = await import('../src/features/agent-activity/StepView.tsx')
 const { useSettings } = await import('../src/features/settings/store.ts')
@@ -71,3 +71,13 @@ for (const mode of ['natural', 'blocks'] as const) {
     assert.doesNotMatch(live, /\*\*|Friday/)
   })
 }
+
+test('a merged ready notice keeps its original row but labels its review button differently', () => {
+  const entry: NoticeEntry = { kind: 'notice', key: 'notice:client:review-ready:a', at: null, text: 'A review is ready.', tone: 'useful', count: 1, review: 'change:a' }
+  const scroll = { pinned: true, scroller: { current: null }, content: { current: null }, jumpToLatest() {}, stick() {}, scrollByPage() {}, onScroll() {} }
+  const draw = (row: NoticeEntry) => renderToStaticMarkup(createElement(MessageList, { days: [{ key: 'today', label: 'Today', entries: [row] }], epoch: 1, scroll, empty: '' }))
+  assert.match(draw(entry), />Open review<\/button>/)
+  const merged = draw({ ...entry, reviewMerged: true })
+  assert.match(merged, />View merged review<\/button>/)
+  assert.doesNotMatch(merged, />Open review<\/button>/)
+})

@@ -175,6 +175,9 @@ export interface ReviewsOptions {
    * tells it once it is ready instead, and a review the background prepared on its own is not told at all.
    */
   onReady?: (ready: { target: ReviewTarget; review: Review; at: string }) => void
+  /** Existing ready notices, including notices of reviews already retired from the lists. */
+  readyNoticeIds?: () => Promise<string[]>
+  onNoticeMerged?: (id: string) => Promise<void>
   /** Hears that a verdict merged something, a pull request on GitHub or a finished change, so it leaves what the lists show at once. */
   onMerged?: (target: ReviewTarget) => void
   /** What a review is about before its file can say: a finished change's title and project, as the Work screen has them. */
@@ -1728,10 +1731,24 @@ export class Reviews {
         this.retire(reviewIdOf(target), target)
         gone = true
       }
+      await this.reconcileMergedNotices()
     } finally {
       this.sweeping = false
     }
     if (gone) this.notify()
+  }
+
+  /** A retired review is not necessarily merged. Reconcile the notices against explicit evidence, including old rows. */
+  private async reconcileMergedNotices(): Promise<void> {
+    if (!this.options.readyNoticeIds || !this.options.onNoticeMerged) return
+    for (const id of await this.options.readyNoticeIds()) {
+      const target = targetOfReviewId(id)
+      if (!target) continue
+      const merged = target.kind === 'change'
+        ? this.landingOf(target)?.state === 'merged'
+        : await this.options.sources.pull.merged?.(target).catch(() => false)
+      if (merged) await this.options.onNoticeMerged(id)
+    }
   }
 
   /** The pull requests with a review standing that nothing has marked closed yet, as the host asks GitHub about them. */
@@ -2641,6 +2658,7 @@ export class Reviews {
         }
         const before = merge.post ? (merge.mine ? ', after your comments' : ', after approving it') : ''
         this.merged(id)
+        await this.options.onNoticeMerged?.(id)
         return { message: `Merged ${name} into ${merge.base}${before}.${advice}${posted ? ` ${posted}` : ''}` }
       }
       if (this.posted.has(confirm)) throw new Unavailable('This was posted already, so it is not posted again.')
@@ -2657,7 +2675,10 @@ export class Reviews {
         ? await this.options.work().workAction(card?.pr ? 'mergePr' : plan?.route ?? card!.landing, target.slug, target.item, { head: plan?.head ?? review!.change.head, ...(card?.pr ? { expectedPr: card.pr } : {}) })
         : await this.options.work().workAction('ask', target.slug, target.item, preview.note ?? '')
     this.markSent(target, verdict)
-    if (verdict === 'approve-merge') this.merged(id)
+    if (verdict === 'approve-merge') {
+      this.merged(id)
+      if (this.landingOf(target)?.state === 'merged') await this.options.onNoticeMerged?.(id)
+    }
     return { message: String((said as { message?: unknown } | null)?.message ?? 'Done.') }
   }
 

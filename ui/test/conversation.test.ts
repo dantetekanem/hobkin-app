@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
+import { diffMessages, applyMessageOps } from '#shared/protocol/message-ops.ts'
 import type { HostMessage } from '#shared/protocol/messages.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import type { TurnEvent } from '#shared/protocol/turn.ts'
@@ -370,4 +371,18 @@ test('streaming deltas reuse the historical projection without changing previous
   assert.deepEqual(build(tomorrow), buildConversation(tomorrow), 'midnight changes labels and the live group')
   const otherZone = { ...input, timeZone: 'Asia/Tokyo', live }
   assert.deepEqual(build(otherZone), buildConversation(otherZone), 'timezone changes the grouping')
+})
+
+test('a confirmed merge arrives as an update to the original review row without folding other review actions', () => {
+  const ready = { id: 'notice:client:review-ready:a', role: 'notice', content: 'The review of acme/web#12 "Fix totals" is ready: safe to deploy. Open it from Work › Ready for Review.', review: 'change:a', at: NOW } as ChatMessage
+  const other = { ...ready, id: 'notice:client:review-ready:b', review: 'change:b' }
+  const before = [ready, other]
+  const merged = { ...ready, reviewMerged: true }
+  const updates = diffMessages(before, [merged, other])
+  assert.deepEqual(updates, [{ op: 'update', id: ready.id, message: merged }])
+  const messages = applyMessageOps(before, updates)
+  const entries = buildConversation({ messages, now: NOW }).flatMap(day => day.entries)
+  assert.deepEqual(entries.map(entry => entry.kind === 'notice' && [entry.key, entry.at, entry.review, entry.reviewMerged, entry.text]), [
+    [ready.id, NOW, 'change:a', true, 'Merged: acme/web#12 "Fix totals".'], [other.id, NOW, 'change:b', undefined, ready.content],
+  ])
 })

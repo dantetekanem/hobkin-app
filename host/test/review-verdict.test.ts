@@ -407,6 +407,7 @@ function pullSeat(
   }
   /** Each time the host heard that something merged. */
   const merges: number[] = []
+  const mergedNotices: string[] = []
   const reviews = new Reviews({
     store,
     sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('unused')) }, pull: pullSource({ gh }) },
@@ -416,12 +417,13 @@ function pullSeat(
     // What moved since the review, as a checkout of the pull request would say it.
     ...(moved ? { pullMoved: async () => moved } : {}),
     onMerged: (target) => merges.push(target.kind === 'pull' ? target.number : 0),
+    onNoticeMerged: async id => { mergedNotices.push(id) },
     now: () => 1000,
     mergeAgainMs: 5,
   })
   /** What was sent: every call that was not a read. */
   const sent = () => calls.filter((call) => call.args.includes('--method'))
-  return { id, reviews, store, calls, sent, merges, github, target: targetOfReviewId(id)! }
+  return { id, reviews, store, calls, sent, merges, mergedNotices, github, target: targetOfReviewId(id)! }
 }
 
 const PINNED = `At commit ${sample.change.head.slice(0, 7)}, the one this review was built from. GitHub refuses if the pull request has moved since.`
@@ -522,14 +524,17 @@ test('explicit merge makes a draft ready and refuses pending required checks bef
 })
 
 test('once a pull request has merged, the host is told, so what GitHub lists is read again at once and the merged one leaves', async (t) => {
-  const { id, reviews, merges } = pullSeat(t)
+  const { id, reviews, merges, mergedNotices } = pullSeat(t)
   const approved = await reviews.preview(id, 'approve', 'Looks right.')
   await reviews.verdict(id, 'approve', 'Looks right.', approved.confirm)
   assert.deepEqual(merges, [], 'an approval alone merges nothing')
+  assert.deepEqual(mergedNotices, [])
   const preview = await reviews.preview(id, 'approve-merge', '')
   await reviews.verdict(id, 'approve-merge', '', preview.confirm)
   assert.equal(merges.length, 1)
+  assert.deepEqual(mergedNotices, [id])
   assert.equal(reviews.list().reviews.some((item) => item.id === id), false, 'and its review leaves the list of reviews with it')
+  assert.equal(reviews.get(mergedNotices[0]!).review.change.head, sample.change.head, 'the notice still opens the stored review')
 })
 
 test("approve and merge on someone else's pull request approves it, then merges the reviewed commit the way its repository allows", async (t) => {
@@ -705,7 +710,7 @@ const sentTo = (calls: { args: readonly string[]; input?: string }[]) => {
 }
 
 test('discarding a pull request closes it on GitHub without merging it, and only after the yes', async (t) => {
-  const { id, reviews, calls, merges } = pullSeat(t)
+  const { id, reviews, calls, merges, mergedNotices } = pullSeat(t)
 
   const preview = await reviews.preview(id, 'discard', 'Superseded by the new checkout.')
   assert.deepEqual(sentTo(calls), [], 'a preview sends nothing')
@@ -717,6 +722,7 @@ test('discarding a pull request closes it on GitHub without merging it, and only
   assert.deepEqual(sentTo(calls), [])
 
   assert.deepEqual(await reviews.verdict(id, 'discard', 'Superseded by the new checkout.', preview.confirm), { message: 'Closed acme/shop#482 without merging it.' })
+  assert.deepEqual(mergedNotices, [])
   assert.deepEqual(sentTo(calls), [
     ['POST', 'repos/acme/shop/issues/482/comments', { body: 'Superseded by the new checkout.' }],
     ['PATCH', 'repos/acme/shop/pulls/482', { state: 'closed' }],

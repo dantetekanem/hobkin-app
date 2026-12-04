@@ -46,11 +46,26 @@ export function postClientNotice(root, { key, line, tone = 'useful', review }, n
   return true;
 }
 
+const readyReview = entry => entry.key?.startsWith('review-ready:') && entry.review && entry.line;
+
+/** Ready notices still needing merge confirmation, even if they were already posted. */
+export const readyReviewNoticeIds = root => [...new Set(readLog(root).filter(entry => readyReview(entry) && !entry.reviewMerged).map(({ review }) => review))];
+
+/** The caller has confirmed this review merged. Update every existing ready notice for it, never create one. */
+export function markReviewNoticesMerged(root, review) {
+  const matches = readLog(root).filter(entry => readyReview(entry) && entry.review === review && !entry.reviewMerged);
+  for (const { key } of matches) append(root, { key, reviewMerged: true });
+  return matches.length > 0;
+}
+
+/** Existing merged notices for reconciling the saved view; no new posts are made from these rows. */
+export const mergedClientNotices = root => readLog(root).filter(entry => readyReview(entry) && entry.reviewMerged);
+
 /** What Chat has yet to say. */
 export const clientNoticesToPost = root => readLog(root).filter(({ posted, line }) => !posted && line);
 
 /** A notice line in hobkin's own place in Chat, with the review it names, if any. */
-export const clientNotice = ({ key, line, tone, review, at }) => ({ id: `notice:client:${key}`, role: 'notice', content: line, tone, ...(review ? { review } : {}), at });
+export const clientNotice = ({ key, line, tone, review, reviewMerged, at }) => ({ id: `notice:client:${key}`, role: 'notice', content: line, tone, ...(review ? { review } : {}), ...(reviewMerged ? { reviewMerged: true } : {}), at });
 
 /** Marked only once the view holding the line is saved, so a crash in between posts it again rather than never. Its id stops a second copy. */
 export const markClientNoticesPosted = (root, notices) => notices.forEach(({ key }) => append(root, { key, posted: true }));

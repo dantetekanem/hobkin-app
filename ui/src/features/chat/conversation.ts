@@ -32,6 +32,7 @@ export interface NoticeEntry {
   at: number | null
   /** A review this notice is about, such as one that is ready: the chat offers to open it. */
   review?: string
+  reviewMerged?: true
   /** A memory an agent changed (`057-shared-memory`): the chat offers Undo and See. An older host sends none. */
   memory?: MemoryNote
   /** A digest from hobkin's desk (075-chief-of-staff S4): one row that opens to the lines it held. An older hobkin sends none. */
@@ -171,17 +172,20 @@ function newEntry(message: ChatMessage): Entry {
   if (shell) return { kind: 'shell', key: message.id, ...shell, text: shell.output, at, outcome: shell.cancelled ? 'cancelled' : shell.exitCode === null ? 'unknown' : shell.exitCode === 0 ? 'success' : 'failed' }
   if (message.role === 'notice' || message.role === 'system') {
     // hobkin's notice that a review is ready names it; the shared message type does not declare the field.
-    const review = (message as { review?: unknown }).review
+    const { review, reviewMerged } = message as { review?: unknown; reviewMerged?: unknown }
+    const mergedName = typeof review === 'string' && reviewMerged === true
+      ? /^The (?:change )?review of (.+?) is ready[.:]/.exec(message.content)?.[1] ?? review
+      : null
     const memory = readMemoryNote(message.memory)
     const digest = readDigest(message)
     return {
       kind: 'notice',
       key: message.id,
-      text: message.content,
+      text: mergedName ? `Merged: ${mergedName}.` : message.content,
       tone: message.role === 'system' ? 'system' : (message.tone ?? 'quiet'),
       count: 1,
       at,
-      ...(typeof review === 'string' && review ? { review } : {}),
+      ...(typeof review === 'string' && review ? { review, ...(reviewMerged === true ? { reviewMerged: true as const } : {}) } : {}),
       ...(memory ? { memory } : {}),
       ...(digest ? { digest } : {}),
     }
@@ -204,6 +208,8 @@ const repeats = (previous: Entry | undefined, next: Entry): previous is NoticeEn
   previous?.kind === 'notice' &&
   next.kind === 'notice' &&
   next.tone !== 'system' &&
+  !previous.review &&
+  !next.review &&
   !previous.memory &&
   !next.memory &&
   !previous.digest &&

@@ -37,7 +37,7 @@ import { GradesBridge } from './grades.ts'
 import { carryReview } from './carry.ts'
 import { recordUsage } from './usage.ts'
 import { cleanUp, READ_KEPT_MS, type CleanUp } from './cleanup.ts'
-import { chatTeller } from './notify.ts'
+import { chatTeller, mergedReviewTeller, readyReviewIds } from './notify.ts'
 import type { WhoIsMe } from './owner.ts'
 import { peopleFinder, pullPeople } from './people.ts'
 import { findGh, type GhCall } from './gh.ts'
@@ -175,7 +175,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   }
   // hobkin says in its chat when a review is ready, with no model turn. Only a live host tells it, as only a live host
   // runs change reviews; the scripted one keeps hobkin's chat as it is.
-  const tell = seat.live ? chatTeller({ data: seat.data, refresh: () => seat.app().requestRefresh?.(), log: seat.log }) : undefined
+  const noticeOptions = { data: seat.data, refresh: () => seat.app().requestRefresh?.(), log: seat.log }
+  const tell = seat.live ? chatTeller(noticeOptions) : undefined
   const describe = (target: ReviewTarget) => {
     const change = target.kind === 'change' ? find(target.slug, target.item) : null
     return change && { title: change.title, project: change.project }
@@ -389,6 +390,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       return mergePlan({ repo, into: await intoOf(repo), reviewed, current: tip ?? current, pr })
     },
     onReady: ({ target, review, at }) => void tell?.({ id: reviewIdOf(target), kind: target.kind, title: review.change.title, project: review.change.project, head: review.change.head, at }),
+    ...(seat.live ? { readyNoticeIds: readyReviewIds(noticeOptions), onNoticeMerged: mergedReviewTeller(noticeOptions) } : {}),
     ...(seat.merged
       ? {
           // What closed or merged on a named host is told by its page, never by a repository and number GitHub could also have.

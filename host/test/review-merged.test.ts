@@ -8,7 +8,7 @@ import type { ReviewLanding } from '#shared/review/status.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import { Assessments, type AssessRequest, type AssessRun } from '../src/review/assessment.ts'
 import { GRAPH_RULES, Reviews } from '../src/review/reviews.ts'
-import { changeSource } from '../src/review/sources.ts'
+import { changeSource, pullSource } from '../src/review/sources.ts'
 import { reviewStore } from '../src/review/store.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -156,6 +156,35 @@ test('a pull request closed or merged on its host gets no more AI review: the sw
   await reviews.settled()
   assert.equal(calls.length, 2, 'nothing queues it again')
   assert.ok(store.landedAt(pull), 'the home keeps it, marked closed')
+})
+
+test('ready notices reconcile only confirmed merges, even after a pull was retired', async (t) => {
+  const root = temporaryDirectory(t)
+  const store = reviewStore(root)
+  const ids = [12, 13, 14, 15].map(number => reviewIdOf({ kind: 'pull', owner: 'acme', repo: 'web', number }))
+  ids.push('change:shop:landed', 'change:shop:open', reviewIdOf({ kind: 'pull', host: 'other', owner: 'acme', repo: 'web', number: 12 }))
+  const prior = { kind: 'pull' as const, owner: 'acme', repo: 'web', number: 12 }
+  store.saveLanded(prior, '2026-11-20T09:00:00.000Z')
+  const changed: string[] = []
+  const pull = pullSource({
+    gh: async () => ({ kind: 'done', stdout: JSON.stringify({ merged: true }) }),
+    apiOf: target => target.host ? null : async ({ path }) => {
+      const number = Number(path.split('/').at(-1))
+      return JSON.stringify({ state: number === 14 ? 'open' : 'closed', merged: [12, 15].includes(number) })
+    },
+  })
+  const reviews = new Reviews({
+    store,
+    sources: { change: { head: async () => null, read: async () => { throw new Error('none') } }, pull },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+    landing: target => target.item === 'landed' ? merged : null,
+    readyNoticeIds: async () => ids,
+    onNoticeMerged: async id => { changed.push(id) },
+  })
+  t.after(() => reviews.close())
+  await reviews.sweepPulls({ force: true })
+  assert.deepEqual(changed, [ids[0], ids[3], ids[4]])
 })
 
 test('a reviewed pull request is listed as open until the host says GitHub closed it, and then it leaves the list at once', (t) => {

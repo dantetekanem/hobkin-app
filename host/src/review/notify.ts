@@ -33,6 +33,13 @@ export function readyLine({ id, kind, title, project, summary }: ReadyReview): s
 
 type ClientNotices = typeof import('hobkin/src/cli/client-notices.mjs')
 
+type NoticeOptions = {
+  data: () => string
+  refresh?: () => void
+  log?: (line: string) => void
+  notices?: () => Promise<ClientNotices>
+}
+
 /**
  * Tells hobkin a review is ready, once for each time it became ready, and asks hobkin to show its chat again. While
  * hobkin is not open nothing is told: the line is only news, and the review opens from Work all the same. hobkin's
@@ -43,12 +50,7 @@ export function chatTeller({
   refresh,
   log,
   notices = () => import('hobkin/src/cli/client-notices.mjs'),
-}: {
-  data: () => string
-  refresh: () => void
-  log?: (line: string) => void
-  notices?: () => Promise<ClientNotices>
-}): (ready: ReadyReview) => Promise<void> {
+}: NoticeOptions & { refresh: () => void }): (ready: ReadyReview) => Promise<void> {
   let loaded: Promise<ClientNotices> | null = null
   return async (ready) => {
     try {
@@ -57,6 +59,33 @@ export function chatTeller({
       if (postClientNotice(data(), { key, line: readyLine(ready), tone: 'useful', review: ready.id })) refresh()
     } catch (error) {
       log?.(`hobkin was not told that the review ${ready.id} is ready: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+/** Reconcile historic ready notices without enumerating every old review. */
+export function readyReviewIds({ data, log, notices = () => import('hobkin/src/cli/client-notices.mjs') }: NoticeOptions): () => Promise<string[]> {
+  let loaded: Promise<ClientNotices> | null = null
+  return async () => {
+    try {
+      const { readyReviewNoticeIds } = await (loaded ??= notices())
+      return readyReviewNoticeIds(data())
+    } catch (error) {
+      log?.(`hobkin's ready review notices could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+  }
+}
+
+/** A confirmed merge updates the news already in Chat without posting any new line. */
+export function mergedReviewTeller({ data, refresh, log, notices = () => import('hobkin/src/cli/client-notices.mjs') }: NoticeOptions & { refresh: () => void }): (id: string) => Promise<void> {
+  let loaded: Promise<ClientNotices> | null = null
+  return async (id) => {
+    try {
+      const { markReviewNoticesMerged } = await (loaded ??= notices())
+      if (markReviewNoticesMerged(data(), id)) refresh()
+    } catch (error) {
+      log?.(`hobkin was not told that the review ${id} merged: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 }

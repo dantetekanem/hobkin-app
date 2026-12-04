@@ -35,6 +35,8 @@ export interface ReadWatch {
 export interface ReviewSource {
   /** The commit the change is at now, or null when it is gone: merged, closed or deleted. */
   head(target: ReviewTarget): Promise<string | null>
+  /** Explicit merge confirmation from the pull request's own host, not merely a closed state. */
+  merged?(target: ReviewTarget): Promise<boolean>
   /** Where the change starts at that commit, for a source that reads it with git here. A review is built from there. */
   start?(target: ReviewTarget, head: string): Promise<string | null>
   /** Whether this verified range has identical trees despite different commits. */
@@ -203,6 +205,13 @@ export function pullSource({
   }
 
   return {
+    async merged(target) {
+      const pull = pullOf(target)
+      const api = apiOf(pull) ?? (pull.host ? null : github)
+      if (!api) return false
+      const answer = JSON.parse(await api({ path: `repos/${pull.owner}/${pull.repo}/pulls/${pull.number}` })) as { merged?: boolean }
+      return answer.merged === true
+    },
     async head(target) {
       const pull = pullOf(target)
       const answer = await read(pull)<{ state?: string; head?: { sha?: string }; base?: { sha?: string; ref?: string } }>(`repos/${pull.owner}/${pull.repo}/pulls/${pull.number}`)

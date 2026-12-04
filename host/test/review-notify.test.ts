@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
-import { chatTeller, readyLine, type ReadyReview } from '../src/review/notify.ts'
+import { chatTeller, mergedReviewTeller, readyReviewIds, readyLine, type ReadyReview } from '../src/review/notify.ts'
 import { temporaryDirectory } from './support.ts'
 
 const summary: AssessmentSummary = { level: 'high', critical: true, needsYou: 2, worthALook: 1, safe: 3, storyBy: 'model', at: '2026-11-12T15:00:05.000Z' }
@@ -65,4 +65,20 @@ test('hobkin is told in its chat once, as its own notice naming the review, and 
   await older(pull)
   assert.equal(shown, 1)
   assert.match(logged[1] ?? '', /Cannot find module/)
+})
+
+test('confirmed merge marks existing ready review news once and leaves other reviews alone', async (t) => {
+  const home = temporaryDirectory(t)
+  let shown = 0
+  const options = { data: () => home, refresh: () => (shown += 1) }
+  await chatTeller(options)(change)
+  await chatTeller(options)(pull)
+  const pending = readyReviewIds(options)
+  const merged = mergedReviewTeller(options)
+  assert.deepEqual(await pending(), [change.id, pull.id])
+  await merged('not-found')
+  await merged(change.id)
+  await merged(change.id)
+  assert.equal(shown, 3)
+  assert.deepEqual(await pending(), [pull.id])
 })

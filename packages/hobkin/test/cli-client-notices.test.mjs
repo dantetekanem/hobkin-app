@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HobkinApplication } from '../src/cli/application.mjs';
-import { postClientNotice } from '../src/cli/client-notices.mjs';
+import { markReviewNoticesMerged, postClientNotice, readyReviewNoticeIds } from '../src/cli/client-notices.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
@@ -86,4 +86,44 @@ test('a client notice is plain, bounded text with a key of its own, or it is ref
   assert.throws(() => postClientNotice(h.root, { ...ready, key: 'two words' }), /key/);
   assert.throws(() => postClientNotice(h.root, { ...ready, key: 'blank', line: ' \u0007 ' }), /line/);
   assert.equal(postClientNotice(h.root, { key: 'long', line: `${'x'.repeat(700)}\u0000`, tone: 'loud' }), true);
+});
+
+test('confirmed merge updates a previously posted notice in place, including across app sessions', async t => {
+  const h = fixture(t);
+  postClientNotice(h.root, ready, Date.parse('2026-11-12T14:59:00Z'));
+  postClientNotice(h.root, { ...ready, key: 'review-ready:other', review: 'change:shop:other' });
+  let app = await h.openApp();
+  const before = clientLines(await app.refresh()).find(row => row.review === ready.review);
+  await app.close();
+  assert.deepEqual(readyReviewNoticeIds(h.root), [ready.review, 'change:shop:other']);
+  assert.equal(markReviewNoticesMerged(h.root, 'not-present'), false);
+  assert.equal(markReviewNoticesMerged(h.root, ready.review), true);
+  assert.equal(markReviewNoticesMerged(h.root, ready.review), false);
+  assert.deepEqual(readyReviewNoticeIds(h.root), ['change:shop:other']);
+  app = await h.openApp();
+  try {
+    for (let i = 0; i < 2; i++) {
+      const rows = clientLines(await app.refresh());
+      assert.equal(rows.length, 2);
+      const merged = rows.find(row => row.review === ready.review);
+      assert.deepEqual(merged, { ...before, reviewMerged: true });
+      assert.equal(rows.find(row => row.review === 'change:shop:other').reviewMerged, undefined);
+    }
+    // An open app reconciles the same row on refresh as well.
+    const other = clientLines(await app.refresh()).find(row => row.review === 'change:shop:other');
+    assert.equal(markReviewNoticesMerged(h.root, other.review), true);
+    const rows = clientLines(await app.refresh());
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.find(row => row.review === other.review), { ...other, reviewMerged: true });
+  } finally {
+    await app.close();
+  }
+  // Confirming a merge does not resurrect a posted row that has left the saved view.
+  atomicJson(join(h.root, 'runtime/view.json'), { version: 1, messages: [] });
+  app = await h.openApp();
+  try {
+    assert.deepEqual(clientLines(await app.refresh()), []);
+  } finally {
+    await app.close();
+  }
 });

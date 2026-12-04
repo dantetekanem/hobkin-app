@@ -51,7 +51,7 @@ import { fileTemplateNews, tickRoutineCare } from './routine-care.mjs';
 import { templateNews, templateNotice } from './routine-templates.mjs';
 import { cardActionNotice, cardActionsToPost, cardActionsToTell, markCardActionsHeard, markCardActionsPosted, recordCardAction } from './work/card-actions.mjs';
 import { askReminders, inboxNews, inboxNotice, inboxToPost, inboxToTell, markInboxHeard, markInboxPosted } from './inbox.mjs';
-import { clientNotice, clientNoticesToPost, markClientNoticesPosted } from './client-notices.mjs';
+import { clientNotice, clientNoticesToPost, markClientNoticesPosted, mergedClientNotices } from './client-notices.mjs';
 import { finishedLine, foldFinishedLines, withoutWorkNote, workNote } from './work/chat.mjs';
 import { WorkDirector } from './work/director.mjs';
 import { workStatus } from './work/commands.mjs';
@@ -751,7 +751,11 @@ export class HobkinApplication {
         return true;
       })
       .toSorted((left, right) => (right.at ?? '').localeCompare(left.at ?? ''));
-    const notices = (this.snapshot.messages ?? []).filter(isOwnPost);
+    // Reconcile existing rows, including ones posted before this process opened; never re-post lost or scrolled-away news.
+    const merged = new Set(mergedClientNotices(this.runtime.directory).map(entry => clientNotice(entry).id));
+    const notices = (this.snapshot.messages ?? []).filter(isOwnPost).map(message => {
+      return merged.has(message.id) && !message.reviewMerged ? { ...message, reviewMerged: true } : message;
+    });
     // What was in Chat when this process opened is not news. One that scrolled away is worked out again on each refresh, so a count needs a memory of its own.
     this.noticesCounted ??= new Set(notices.map(({ id }) => id));
     const noticeIds = new Set(notices.map(message => message.id));

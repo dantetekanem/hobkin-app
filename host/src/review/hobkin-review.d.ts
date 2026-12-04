@@ -25,6 +25,8 @@ declare module 'hobkin/src/cli/client-notices.mjs' {
    * Saves a line hobkin posts in Chat as its own notice, with no model turn. `key` names the news, so posting it again
    * adds nothing; `review` names the review it is about. Answers whether it was new. Throws on a bad key or an empty line.
    */
+  export function readyReviewNoticeIds(root: string): string[]
+  export function markReviewNoticesMerged(root: string, review: string): boolean
   export function postClientNotice(root: string, notice: { key: string; line: string; tone?: 'critical' | 'blocked' | 'useful' | 'quiet'; review?: string }, now?: number): boolean
 }
 
