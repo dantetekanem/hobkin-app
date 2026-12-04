@@ -197,9 +197,13 @@ export function pressKey(session: Session, press: KeyPress, effects: KeyEffects)
   }
 
   // With code open, Shift with Up and Down selects lines for a note, and Shift with Left and Right moves between the
-  // code's blocks when it shows several. With one block they follow a wire, as on the graph.
+  // blocks of code and the files the panel shows. They are the panel's alone: with one block they do nothing, and never
+  // move the graph (the user, 2026-12-04: "SHIFT holding and moving is only when a node has more than one function").
   if (session.code && shift && (key === 'ArrowUp' || key === 'ArrowDown')) return effects.panelKey(key, true)
-  if (session.code && shift && (key === 'ArrowLeft' || key === 'ArrowRight') && effects.panelKey(key, true)) return true
+  if (session.code && shift && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+    effects.panelKey(key, true)
+    return true
+  }
 
   // U goes to the next node that needs the reviewer and is not seen, and Shift+U to the one before (spec 053). N, which
   // the spec names, is a comment's; U is the nearest key no other part of the review or its proofs holds.

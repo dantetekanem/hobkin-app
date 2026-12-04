@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import type { Review } from '#shared/review/types.ts'
 import { escapeReview } from '../src/features/review/entry.ts'
 import { tabBeside } from '../src/features/review/code/CodePanel.tsx'
+import { blockStarts, blockToward } from '../src/features/review/code/diff-rows.ts'
 import { pressKey } from '../src/features/review/keys.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession, type Session } from '../src/features/review/state/session.ts'
@@ -113,25 +114,21 @@ test('a move while the code is open keeps the reviewer where they went once Ente
   assert.equal(exits, 1)
 })
 
-test('with the code open, Shift with Left and Right go to its blocks when it shows several, and along a wire when it shows one', () => {
+test('with the code open, Shift with Left and Right are the code panel\'s alone: they never move the graph, whatever the panel shows', () => {
   const asked: string[] = []
-  let blocks = 2
-  const panel = { ...effects, panelKey: (key: string, shift: boolean) => (asked.push(`${shift ? '⇧' : ''}${key}`), shift && key.startsWith('Arrow') && blocks > 1) }
+  const panel = { ...effects, panelKey: (key: string, shift: boolean) => (asked.push(`${shift ? '⇧' : ''}${key}`), false) }
   const session = createSession(sample, createReviewMemory(memoryStorage()))
   const shifted = (key: string) => pressKey(session.getState(), { key, shift: true, alt: false }, panel)
   session.getState().goTo(3)
   press(session, 'Enter')
   const focus = session.getState().focus
 
+  // Even when the panel has nowhere to go, as with one block of code, the key moves nothing else.
   assert.equal(shifted('ArrowRight'), true)
-  assert.deepEqual(session.getState().focus, focus, 'the panel moved to its next block, so the focus stays')
+  assert.deepEqual(session.getState().focus, focus, 'Shift with Right moved nothing in the graph')
   assert.equal(shifted('ArrowLeft'), true)
-  assert.deepEqual(session.getState().focus, focus, 'and back to the block before')
-
-  blocks = 1
-  assert.equal(shifted('ArrowRight'), true)
-  assert.notDeepEqual(session.getState().focus, focus, 'with one block, the review follows a wire to the next node, as before')
-  assert.deepEqual(asked, ['⇧ArrowRight', '⇧ArrowLeft', '⇧ArrowRight'])
+  assert.deepEqual(session.getState().focus, focus, 'Shift with Left moved nothing in the graph')
+  assert.deepEqual(asked, ['⇧ArrowRight', '⇧ArrowLeft'])
 })
 
 test('the code\'s blocks go round the ends, and a single block has none beside it', () => {
@@ -140,4 +137,22 @@ test('the code\'s blocks go round the ends, and a single block has none beside i
   assert.equal(tabBeside(blocks, 'c', 1), 'a')
   assert.equal(tabBeside(blocks, 'a', -1), 'c')
   assert.equal(tabBeside(['a'], 'a', 1), undefined)
+})
+
+test('a diff\'s blocks are its runs of lines between gaps, and Shift goes to the next or the one before from the top of the view', () => {
+  // Rows: a gap, lines 1 to 9 (one function), a gap, lines 11 to 30 (another), a gap, lines 32 to 35.
+  const rows = ['gap', ...Array(9).fill('line'), 'gap', ...Array(20).fill('line'), 'gap', ...Array(4).fill('line')] as ('gap' | 'line')[]
+  const starts = blockStarts(rows)
+  assert.deepEqual(starts, [1, 11, 32])
+  // Opened a few rows above the first block, the next is the second; from the second, the one before is the first.
+  assert.equal(blockToward(starts, 0, 1), 11)
+  assert.equal(blockToward(starts, 11, 1), 32)
+  assert.equal(blockToward(starts, 11, -1), 1)
+  // Part way into a block, the next is the one after it, and going back returns to the start of the block being read.
+  assert.equal(blockToward(starts, 20, 1), 32)
+  assert.equal(blockToward(starts, 20, -1), 11)
+  // At the ends there is none that way.
+  assert.equal(blockToward(starts, 32, 1), null)
+  assert.equal(blockToward(starts, 1, -1), null)
+  assert.deepEqual(blockStarts(['line', 'line']), [0], 'a diff with no gap is one block')
 })

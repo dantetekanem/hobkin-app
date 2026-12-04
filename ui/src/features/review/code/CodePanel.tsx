@@ -225,12 +225,21 @@ export function CodePanel({ height, windowHeight, units, ask }: {
         diffView.current?.moveSelection(key === 'ArrowDown' ? 1 : -1)
         return true
       }
-      // Shift with Left and Right goes to the block before or after, as [ and ] do. With one block they are not the
-      // panel's, and the review follows a wire.
+      // Shift with Left and Right goes to the block of code after or before, and past a file's last block into the next
+      // file the panel shows, or back into the one before. With one file they go round its blocks. With one block in all
+      // there is nowhere to go, and nothing moves: the keys are the panel's alone.
       if (shift && (key === 'ArrowLeft' || key === 'ArrowRight')) {
-        const next = tabBeside(tabs, active, key === 'ArrowRight' ? 1 : -1)
+        const by = key === 'ArrowRight' ? 1 : -1
+        if (narrow && tab !== 'code') {
+          setTab('code')
+          return true
+        }
+        const view = diffView.current
+        if (view?.toBlock(by)) return true
+        const next = tabBeside(tabs, active, by)
         if (next) select(next)
-        return next != null
+        else if (view && view.blocks() > 1) view.toEdgeBlock(by === 1 ? 'first' : 'last')
+        return true
       }
       const share = reviewMemory.getState().panelShare ?? PANEL_SHARE.initial
       switch (key.toLowerCase()) {

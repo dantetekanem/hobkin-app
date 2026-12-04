@@ -3,6 +3,8 @@ import { ChevronDown, ChevronUp, UnfoldVertical } from 'lucide-react'
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import './code.css'
 import {
+  blockStarts,
+  blockToward,
   describeFile,
   diffFromPatch,
   diffOf,
@@ -51,6 +53,12 @@ export interface DiffViewHandle {
   keepInView(at: LinePlace | 'insert'): void
   /** How many lines of code the view shows at once, less one, for Page Up and Page Down. */
   pageLines(): number
+  /** How many blocks of code the view shows: runs of lines between its gaps. */
+  blocks(): number
+  /** Scrolls the next block, or going back the block being read or the one before, to the top. False when there is none that way. */
+  toBlock(by: 1 | -1): boolean
+  /** Scrolls the first or the last block to the top. */
+  toEdgeBlock(edge: 'first' | 'last'): void
 }
 
 /** Lines of one side with a count, such as how many notes they carry. */
@@ -250,6 +258,19 @@ export function DiffView({
   }
   const picks = onSelect || onLine ? pick : undefined
 
+  /** Where each block of code starts, by row of the list: the inserted row, such as a note being written, is part of its block. */
+  const blockRows = () => {
+    if (natural) return []
+    const count = items.length + (insertAt >= 0 ? 1 : 0)
+    const rows = Array.from({ length: count }, (_, index): 'gap' | 'line' => (itemAt(index)?.type === 'gap' ? 'gap' : 'line'))
+    return blockStarts(rows)
+  }
+  /** The first row of the list in view. */
+  const topRow = () => {
+    const offset = virtual.scrollOffset ?? 0
+    return virtual.getVirtualItems().find((row) => row.end > offset + 1)?.index ?? 0
+  }
+
   useImperativeHandle(
     ref,
     () => ({
@@ -285,6 +306,18 @@ export function DiffView({
         if (next !== offset) virtual.scrollToOffset(next)
       },
       pageLines: () => Math.max(1, Math.floor((virtual.scrollRect?.height ?? 0) / LINE_HEIGHT) - 1),
+      blocks: () => blockRows().length,
+      toBlock: (by) => {
+        const to = blockToward(blockRows(), topRow(), by)
+        if (to == null) return false
+        virtual.scrollToIndex(to, { align: 'start' })
+        return true
+      },
+      toEdgeBlock: (edge) => {
+        const starts = blockRows()
+        const to = edge === 'first' ? starts[0] : starts.at(-1)
+        if (to != null) virtual.scrollToIndex(to, { align: 'start' })
+      },
     }),
     // `items`, `selection` and `onSelect` are read when a key asks, and a new handle each draw costs nothing.
     // eslint-disable-next-line react-hooks/exhaustive-deps

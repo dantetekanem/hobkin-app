@@ -424,6 +424,27 @@ export function splitRows(diff: Diff, view: DiffView): SplitItem[] {
   return items
 }
 
+/** How far below the top of the view a block may start and still be the one being read: the rows the view opens with above it. */
+const READING_FROM = CONTEXT_LINES
+
+/** Where each block of a diff starts, by row: a block is a run of rows between two gaps, as the reader sees it. */
+export function blockStarts(rows: readonly ('gap' | 'line')[]): number[] {
+  const starts: number[] = []
+  rows.forEach((row, index) => {
+    if (row === 'line' && (index === 0 || rows[index - 1] === 'gap')) starts.push(index)
+  })
+  return starts
+}
+
+/**
+ * The block to go to from the row at the top of the view: the next one after the block being read, or, going back, the
+ * start of the block being read when the view is part way into it, else the block before. Null when there is none that way.
+ */
+export function blockToward(starts: readonly number[], top: number, by: 1 | -1): number | null {
+  if (by === 1) return starts.find((start) => start > top + READING_FROM) ?? null
+  return starts.findLast((start) => start < top) ?? null
+}
+
 /**
  * The item a view opens at, for lines it points at: the first changed line from where those lines begin on
  * the new side. With no change there, the first change among them (a node only removed), else the first of
