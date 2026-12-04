@@ -15,6 +15,8 @@ test('only live lessons reach the composer, for 30 seconds; reading and typing s
   useView.setState({ screen: 'home', canvasEngaged: false })
   const view = await mountView(() => createElement(DiscoveryCard, { home: '/test', quiet: true }))
   try {
+    assert.match(view.container.textContent, /⌘L.*focus the main message box/)
+    await view.change(() => t.mock.timers.tick(30000))
     assert.equal(view.container.textContent, '')
     await view.change(() => hostStore.setState({ widgets: { widgets: [], running: [], problem: null, values: {} } }))
     assert.match(view.container.textContent, /free disk space/)

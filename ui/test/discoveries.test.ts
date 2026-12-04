@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { observeTips, type TipContext } from '../src/features/discovery/observe.ts'
 import { TipSession } from '../src/features/discovery/session.ts'
-import { lessons } from '../src/features/discovery/lessons.ts'
+import { featureLessons as lessons, lessons as allLessons, shortcutLesson } from '../src/features/discovery/lessons.ts'
+import { KEY_LIST } from '../src/app/key-list.ts'
 
 const context: TipContext = { screen: 'routines' }
 const projects = ['one', 'two', 'three'].map(slug => ({ slug, state: 'chosen' as const }))
@@ -36,6 +37,20 @@ test('the approved lessons can each win on matching evidence, not just be found 
     return new TipSession([], []).observe(cards, true)?.lesson
   })))
   assert.deepEqual([...winners].sort(), Object.keys(lessons).sort())
+})
+
+test('shortcut opportunities use catalog bindings and screen eligibility', () => {
+  const entry = (keys: string, where?: string) => KEY_LIST.find(k => k.keys === keys && (!where || k.where === where))!
+  const focus = shortcutLesson(entry('⌘L'))
+  const proofSearch = shortcutLesson(entry('/'))
+  const stack = shortcutLesson(entry('⇧S'))
+  const home = observeTips({ screen: 'home', shortcuts: true })
+  const proof = observeTips({ screen: 'proof', shortcuts: true })
+  assert.equal(new TipSession([], []).observe(home, true)?.lesson, focus)
+  assert.ok(proof.some(o => o.lesson === proofSearch))
+  assert.ok(!home.some(o => o.lesson === proofSearch || o.lesson === stack))
+  assert.ok(!proof.some(o => o.lesson === stack))
+  for (const binding of KEY_LIST) assert.ok(allLessons[shortcutLesson(binding)].text.includes(binding.keys))
 })
 
 test('independently using a feature first suppresses it without an exposure', () => {

@@ -4,11 +4,13 @@ import type { FinishedChange } from '#shared/protocol/work.ts'
 import { worldAvailable, worldSlugs, type WorldProjects } from '../work/world-projects.ts'
 import { finishedReviewId } from '../review/entry.ts'
 import { rowOffersStack } from '../review/stack-start.ts'
-import type { Lesson } from './lessons.ts'
+import { KEY_LIST } from '../../app/key-list.ts'
+import { shortcutLesson, type Lesson } from './lessons.ts'
 
 export interface Opportunity { lesson: Lesson; key: string; subject?: string; dream?: true }
 export interface TipContext {
   screen: string
+  shortcuts?: boolean
   projects?: WorldProjects
   runs?: readonly RunSummary[]
   changes?: readonly FinishedChange[]
@@ -75,6 +77,27 @@ export function observeTips(c: TipContext): Opportunity[] {
     if (on('work')) add('non-code', 'work')
   }
   add('benchmark', c.researcher)
+  if (c.shortcuts) {
+    // A screen visit is an occasion, not a timer. The session still spends busy observations and losers.
+    const eligible = KEY_LIST.filter(entry => {
+      const { keys, where } = entry
+      if (keys === '⌘G' || keys === '⇧S' || keys === '{  }') return false
+      if (where === 'anywhere' || where === 'when no dialog is open' || where === 'when no overlay owns the keyboard' || where.startsWith('outside ')) return true
+      if (where === 'the canvas, on a drawing') return on('canvas') && c.canvas?.kind === 'drawing' && c.canvas.open
+      if (where === 'the canvas') return on('canvas') && c.canvas?.open
+      if (where.startsWith('Work')) return on('work') && !where.includes('finished change')
+      if (where === 'a review' || where === 'a review, outside the proof') return on('review')
+      if (where === 'a proof run') return on('proof')
+      if (where === "an agent's page") return on('agent')
+      if (where === "an agent's screen and hobkin's mind") return on('agent', 'mind')
+      return where === 'the message input' || where === 'a text field on macOS' || where === "the message input, or an agent's message box"
+    })
+    // Prefer the focus shortcut, then keys for the current feature over general shortcuts.
+    const priority = ({ keys, where }: typeof eligible[number]) => keys === '⌘L' ? 2 :
+      where.startsWith('a review') || where.startsWith('a proof') || where.startsWith('Work') || where.startsWith('the canvas') ? 1 : 0
+    eligible.sort((a, b) => priority(b) - priority(a))
+    for (const entry of eligible) add(shortcutLesson(entry), `screen:${c.screen}`)
+  }
   const dream = c.reports?.slice(0, 30).find(r => ['daily/dream', 'dream'].includes(r.scheduleId ?? '') && r.outcome === 'completed')
   const id = dream && /^Discovery: ([a-z][a-z-]{0,48})\s*$/m.exec(dream.body)?.[1]
   if (!id) return found

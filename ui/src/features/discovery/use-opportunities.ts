@@ -39,7 +39,7 @@ export function useOpportunities(home: string | null): Opportunity[] {
     const reports = inbox?.reports.filter(r => kindOf(r) === 'done')
     const decisions = rows?.filter(r => r.answers?.by === 'decision' && ['merge', 'work', 'yours', 'pickup'].includes(r.kind))
     const helper = runs?.find(r => r.work?.item && r.id && teams?.[r.id]?.some(a => a.state === 'running'))
-    return observeTips({ screen, project, projects: work?.projects, runs, changes: work?.finished.flatMap(g => g.changes),
+    return observeTips({ screen, shortcuts: true, project, projects: work?.projects, runs, changes: work?.finished.flatMap(g => g.changes),
       codeProjects: work?.projects.filter(p => p.kind !== 'goal').map(p => p.slug), canvas, memoryStamp,
       board: Boolean(widgets), widget: widgets?.widgets.find(w => w.kind === 'command')?.id, models,
       researcher: hobkins?.find(h => h.mode === 'autoresearch')?.id, helper: helper?.id, schedule: agentWake, skillRun: skills, proof,
