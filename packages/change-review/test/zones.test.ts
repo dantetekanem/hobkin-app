@@ -143,6 +143,25 @@ test('a test takes the subject of the code it mirrors, in a test layer', () => {
   }
 })
 
+test('normalized path classes retain their identity when mirrored by a test', () => {
+  for (const name of ['a', 'b']) {
+    const pairs = [
+      [`${name}.js`, `test/${name}.test.js`],
+      [`app/models/${name}.rb`, `test/models/${name}_test.rb`],
+      [`engines/billing/app/models/${name}.rb`, `engines/billing/spec/models/${name}_spec.rb`],
+      [`ui/src/features/${name}/graph/Card.tsx`, `ui/src/features/${name}/graph/Card.test.tsx`],
+      [`docs/${name}/index.ts`, `test/docs/${name}/index.test.ts`],
+    ]
+    for (const [codePath, testPath] of pairs) {
+      const code = zoneOf(codePath!)
+      const mirrored = zoneOf(testPath!)
+      assert.deepEqual([mirrored.component, mirrored.layer, mirrored.subject], [code.component, `test:${code.layer}`, code.subject])
+      assert.deepEqual(zoneOf(codePath!), code)
+    }
+  }
+  assert.equal(zoneOf('a.js').id, zoneOf('b.js').id)
+})
+
 test('a part the scan calls a test is in a test zone wherever its file is', () => {
   const zone = zoneOf('app/models/order.rb', 'test')
   assert.equal(zone.layer, 'test:model')

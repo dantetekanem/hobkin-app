@@ -79,6 +79,19 @@ test('the bounded request zone order follows model transitions irrespective of i
   }
 })
 
+test('the bounded cycle emits both joined zones before the disconnected zone', () => {
+  const paths = ['src/a/index.ts', 'src/b/index.ts', 'src/lone/index.ts']
+  const nodes: ReviewNode[] = paths.map((subtitle, index) => ({ id: String(index), kind: 'code', title: subtitle, subtitle, change: 'modified', summary: '', anchors: [], position: { x: 0, y: 0 } }))
+  const edges: ReviewEdge[] = [{ id: 'ab', kind: 'calls', from: '0', to: '1', certainty: 'host' }, { id: 'ba', kind: 'calls', from: '1', to: '0', certainty: 'host' }]
+  const [a, b, lone] = paths.map((path) => zoneOf(path).id)
+  const allowed = (order: string[]) => order.length === 3 && order[2] === lone && ((order[0] === a && order[1] === b) || (order[0] === b && order[1] === a))
+  for (const input of [nodes, [...nodes].reverse(), [nodes[2]!, nodes[0]!, nodes[1]!]]) {
+    const order = withZones(input, edges).zones.map((zone) => zone.id)
+    assert.ok(allowed(order))
+  }
+  assert.equal(allowed([lone!, a!, b!]), false)
+})
+
 test('a test zone no code mirrors follows the code its tests cover', async () => {
   // The notes are in a folder of their own, so the code is in two zones and the test's zone can stand between them.
   const doing = (body: string) => lines("import { remember } from './memory/notes.ts';", 'export function doingAfter(previous: string) {', `  remember(${body});`, '  return previous;', '}')

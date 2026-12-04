@@ -49,6 +49,23 @@ test('an edited test that lost assertions says how many, and the lines they had 
   assert.deepEqual(weakenedIn(beside, [[5, 7]]), { assertions_removed: 1, lines: [7] })
 })
 
+test('bounded assertion-loss counts agree with the model', () => {
+  for (let removed = 0; removed <= 3; removed += 1) {
+    for (let added = 0; added <= 3; added += 1) {
+      const diff = diffOf('test/total.test.js', [
+        " test('total', () => {",
+        ...Array.from({ length: removed }, (_, i) => `-  assert.equal(total(${i}), ${i})`),
+        ...Array.from({ length: added }, (_, i) => `+  expect(total(${i})).toBe(${i})`),
+        ' })',
+      ])
+      const expected = Math.max(0, removed - added)
+      const actual = weakenedIn(diff, [[1, added + 2]])?.assertions_removed ?? 0
+      assert.equal(actual, expected)
+      assert.notEqual(actual, expected + 1)
+    }
+  }
+})
+
 const run = (kind: TestRun['kind'], tests: string[], failed: string[] = [], node?: string): TestRun => ({ command: 'node --test', tests, kind, ...(node ? { node } : {}), condition_state: 'default', outcome: failed.length ? 'failed' : 'passed', exit_code: failed.length ? 1 : 0, seconds: 1, failed })
 
 const input = (more: Partial<NodeTestsInput> = {}): NodeTestsInput => ({
@@ -118,6 +135,20 @@ test('file receipts stay on the file, not every named case', () => {
   const named = tests.find((entry) => entry.path === path && entry.symbol)
   assert.equal(named?.at_head, 'not-run')
   assert.equal(named?.shows, undefined)
+})
+
+test('named case receipts match local evidence regardless of aggregate file success', () => {
+  const path = 'test/helpers/posts.test.js'
+  const name = 'repeated mentions are one lookup'
+  for (const filePass of [false, true]) for (const localPass of [false, true]) for (const localFail of [false, true]) {
+    const baseline = run('baseline', [path], filePass ? [] : [path])
+    const runs: TestRun[] = [baseline]
+    if (localPass) runs.push({ ...baseline, cases: [{ path, name, status: 'passed' }] })
+    if (localFail) runs.push({ ...baseline, cases: [{ path, name, status: 'failed' }] })
+    const named = nodeTestsOf(input({ runs })).find((entry) => entry.path === path && entry.symbol === name)
+    const expected = localFail ? 'failed' : localPass ? 'passed' : 'not-run'
+    assert.equal(named?.at_head, expected)
+  }
 })
 
 test('named cases use local failures, not unknown or sibling failure locations', () => {

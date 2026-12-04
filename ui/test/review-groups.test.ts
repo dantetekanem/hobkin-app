@@ -10,7 +10,7 @@ import { largeReview } from '../src/features/review/sample/large.ts'
 import { pullReview } from '../src/features/review/sample/pull.ts'
 import { escapeReview } from '../src/features/review/entry.ts'
 import { pressKey } from '../src/features/review/keys.ts'
-import { createReviewMemory } from '../src/features/review/state/memory.ts'
+import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession } from '../src/features/review/state/session.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
@@ -162,6 +162,47 @@ test('a zone the reviewer folds is one card, its way in on a card of its own tha
   assert.deepEqual(focusOn(pull, { opened: [], pinned: [] }).folded.nodes.map((node) => [node.id, node.position]), focusOn(pull).folded.nodes.map((node) => [node.id, node.position]))
 })
 
+test('explicit zone folding follows the bounded subject, test and way-in model', () => {
+  const arranged = arrange(pull)
+  const subjectZone = arranged.zones.find((zone) => zone.label === 'Helpers · Posts')!
+  const testZone = arranged.zones.find((zone) => zone.tests)!
+  const parts = `fold:zone:${subjectZone.id}`
+  const context = `${parts}:way`
+  const allowed = (projection: string[]) => projection.every((value) => value === 'drawn') ||
+    (projection[0] === parts && projection[1] === parts && projection[2] === context)
+
+  for (const zones of [[], [subjectZone.id], [], [testZone.id]]) {
+    const { plan } = focusOn(pull, { opened: [], pinned: [], zones })
+    const projection = ['u1', 'tests:u1', 'c1'].map((id) => plan.groupOf[id] ?? (plan.cards.includes(id) ? 'drawn' : 'missing'))
+    assert.ok(allowed(projection), projection.join(', '))
+    assert.deepEqual(projection, zones.includes(subjectZone.id) ? [parts, parts, context] : ['drawn', 'drawn', 'drawn'])
+  }
+  assert.equal(allowed([parts, parts, parts]), false)
+  assert.equal(allowed(['drawn', parts, 'drawn']), false)
+})
+
+test('explicit folding and saved position presence preserve each other', () => {
+  const memory = createReviewMemory(memoryStorage())
+  const zone = arrange(pull).zones.find((item) => item.label === 'Helpers · Posts')!.id
+  const positionBits = () => {
+    const saved = memory.getState().of(pull)
+    return [Boolean(saved.positions.u1), Boolean(saved.topToBottomPositions.u1)]
+  }
+  const fold = () => focusOn(pull, { opened: [], pinned: [], zones: [zone] }).plan
+  const foldedBefore = fold()
+
+  memory.getState().moveNode(pull, 'u1', { x: 17, y: 21 })
+  assert.deepEqual(positionBits(), [true, false])
+  assert.deepEqual(fold(), foldedBefore)
+  memory.getState().moveNode(pull, 'u1', { x: 21, y: 17 }, 'top-to-bottom')
+  assert.deepEqual(positionBits(), [true, true])
+  assert.deepEqual(focusOn(pull).plan.groupOf.u1, undefined)
+  assert.deepEqual(positionBits(), [true, true])
+  memory.getState().resetLayout(pull)
+  assert.deepEqual(positionBits(), [false, false])
+  assert.deepEqual(fold(), foldedBefore)
+})
+
 test('a review the host did not rate folds only the zones the reviewer folds, and the budget holds with every zone folded', () => {
   const zones = arrange(sample).zones
   const one = zones.find((zone) => !zone.tests && zone.members.length > 1)!
@@ -257,6 +298,24 @@ test('opening a group draws its members while the budget lasts; past it they sta
   assert.equal(reached.shown[generated.id]![0], last)
 })
 
+test('opening groups spends only the room remaining after explicit zone folding', () => {
+  const zone = arrange(large).zones.find((item) => !item.tests && item.members.length > 1)!.id
+  const closed = focusOn(large, { opened: [], pinned: [], zones: [zone] }).plan
+  const openable = closed.order.filter((id) => closed.groups[id]!.kind !== 'zone')
+  assert.ok(openable.length > 1)
+  for (const opened of [openable, [...openable].reverse(), openable.slice(0, 2)]) {
+    const plan = focusOn(large, { opened, pinned: [], zones: [zone] }).plan
+    let remaining = FOCUS_BUDGET.cards - closed.cards.length
+    for (const id of [...opened].reverse()) {
+      const admitted = Math.min(remaining, closed.groups[id]!.members.length)
+      assert.equal(plan.shown[id]!.length, admitted)
+      remaining -= admitted
+    }
+    assert.equal(plan.cards.length, FOCUS_BUDGET.cards - remaining)
+    assert.ok(remaining >= 0)
+  }
+})
+
 test('the budget: the 200-file review never draws more than 60 cards and 120 wires, closed, with each group open, or with all of them', () => {
   const { plan } = focusOn(large)
   const states: FocusState[] = [
@@ -276,6 +335,21 @@ test('the budget: the 200-file review never draws more than 60 cards and 120 wir
   }
   // Unfolded, the same review would draw far more.
   assert.ok(arrange(large).nodes.length > 3 * FOCUS_BUDGET.cards)
+})
+
+test('wire admission keeps only drawn distinct endpoints within the budget', () => {
+  const { arranged, plan } = focusOn(large)
+  const [from, to] = arranged.nodes.filter((node) => plan.cards.includes(node.id)).map((node) => node.id)
+  assert.ok(from && to && from !== to)
+  const template = arranged.edges[0]!
+  const candidates = Array.from({ length: FOCUS_BUDGET.wires + 1 }, (_, i) => ({ ...template, id: `wire-${i}`, from, to }))
+  const invalid = [
+    { ...template, id: 'self', from, to: from },
+    { ...template, id: 'missing', from, to: 'not-drawn' },
+  ]
+  const folded = foldArranged({ ...arranged, edges: [...invalid, ...candidates] }, plan)
+  assert.equal(folded.edges.length, FOCUS_BUDGET.wires)
+  assert.ok(folded.edges.every((edge) => edge.from === from && edge.to === to))
 })
 
 test('a folded node is drawn as its group: its wires go to the group card, and a step about it focuses the card', () => {
