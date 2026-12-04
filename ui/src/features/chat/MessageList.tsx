@@ -87,7 +87,7 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
               >
                 {day.label}
               </h2>
-              <ol className="flex flex-col gap-4">
+              <ol className="flex flex-col [&>li+li]:mt-4 [&>li[data-notice]+li[data-notice]]:mt-[2px]">
                 {day.entries.map((entry) => (
                   <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} />
                 ))}
@@ -134,7 +134,10 @@ const Row = memo(function Row({ entry, order }: { entry: Entry; order: number | 
   if (writing && (!text || !visible)) return null
   const mine = entry.kind === 'message' && entry.role === 'user'
   return (
-    <li className="min-w-0">
+    <li
+      data-notice={entry.kind === 'notice' ? '' : undefined}
+      className={cn('min-w-0', entry.kind === 'notice' && 'bg-[var(--hb-surface-2)] px-2 py-1')}
+    >
       <div
         className={cn('group/row flex min-w-0', entry.kind !== 'notice' ? 'flex-col gap-1' : 'items-baseline gap-2', mine && 'items-end')}
       >
