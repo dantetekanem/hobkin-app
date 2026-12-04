@@ -154,14 +154,16 @@ test("a review of a named host's pull request is posted through that host's API,
 
   const preview = await reviews.preview(id, 'comment', '')
   assert.equal(preview.lines[0], 'Comment on acme/shop#7 on corp, as you, through its API command.')
-  assert.deepEqual(calls, [], 'a preview sends nothing')
+  // Reads, such as the host's diff of the pull request to place comments, send nothing.
+  const writes = () => calls.filter((call) => (call.method ?? 'GET') !== 'GET')
+  assert.deepEqual(writes(), [], 'a preview sends nothing')
   assert.deepEqual(await reviews.verdict(id, 'comment', '', preview.confirm), { message: 'Posted to corp: https://git.example.invalid/acme/shop/pull/7#review-1' })
-  assert.deepEqual(calls, [{ method: 'POST', path: 'repos/acme/shop/pulls/7/reviews', body: preview.post }])
+  assert.deepEqual(writes(), [{ method: 'POST', path: 'repos/acme/shop/pulls/7/reviews', body: preview.post }])
 
   // With no way of the host's named in the code host file, hobkin neither merges there nor deletes a branch there.
   await assert.rejects(reviews.preview(id, 'approve-merge', ''), /may not merge on corp/)
   await assert.rejects(reviews.preview(id, 'discard-branch', ''), /no way to delete a branch/)
-  assert.equal(calls.length, 1)
+  assert.equal(writes().length, 1)
 })
 
 test('a pull request on a host that allows no checkout gets its map, code, notes and verdict, and no AI review: it is told ready once its graph is drawn', async (t) => {

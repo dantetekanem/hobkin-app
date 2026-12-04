@@ -5,7 +5,7 @@ import { reviewFolder, reviewIdOf, targetOfReviewId } from '../review/ids.ts'
 import { hashLines } from '../review/lines.ts'
 import type { Note } from '../review/notes.ts'
 import type { Review } from '../review/types.ts'
-import { askForChanges, closingComment, pullReviewPost, saysNothing } from '../review/verdict.ts'
+import { askForChanges, closingComment, pullReviewPost, REQUEST_ON_LINES, saysNothing } from '../review/verdict.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
 const step = (title: string) => sample.story.find((entry) => entry.title === title)!
@@ -32,7 +32,7 @@ test('a review is named by what it reviews, and the name comes back as the same 
   assert.notEqual(reviewFolder({ kind: 'change', slug: 'a--b', item: 'c' }), reviewFolder({ kind: 'change', slug: 'a', item: 'b--c' }))
 })
 
-test("every review of a pull request carries exactly what the user wrote, and nothing of hobkin's", () => {
+test("every review of a pull request carries the review's comments as they were kept, the user's and its agent's, and never a question", () => {
   const text = 'a\nb\nc\nd\n'
   const notes = [
     note('n1', { target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 176, endLine: 178, hash: hashLines(text, 1, 3) }, text: 'These three lines read as one.' }),
@@ -41,7 +41,8 @@ test("every review of a pull request carries exactly what the user wrote, and no
     note('n4', { text: 'A note on the step.' }),
     // A question is for hobkin, never for the pull request.
     note('n5', { intent: 'question', text: 'Why here and not in connectMain?' }),
-    // hobkin's own notes stay with hobkin, on lines or not.
+    // The comments the review's agent kept with the user's yes go too (the user, 2026-12-04: they "are designed to be
+    // published to a third party").
     note('n6', { author: 'hobkin', target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 176, endLine: 176, hash: hashLines(text, 1, 1) }, text: 'hobkin thinks this is risky.' }),
     note('n7', { author: 'hobkin', text: 'hobkin found nothing else.' }),
   ]
@@ -53,10 +54,10 @@ test("every review of a pull request carries exactly what the user wrote, and no
     assert.deepEqual(post.comments, [
       { path: 'src/cli/runtime.mjs', side: 'RIGHT', start_line: 176, start_side: 'RIGHT', line: 178, body: 'These three lines read as one.' },
       { path: 'src/cli/ui.mjs', side: 'LEFT', line: 9, body: 'Was this line used elsewhere?' },
+      { path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 176, body: 'hobkin thinks this is risky.' },
     ])
-    // The summary, then each note with no lines, with what it is about, as written: no line of hobkin's, no filler.
-    assert.equal(post.body, ['Two small things before this lands.', 'About send, code in src/cli/runtime.mjs: Name the field after what it holds.', 'A note on the step.'].join('\n\n'))
-    assert.equal(JSON.stringify(post).includes('hobkin'), false, verdict)
+    // The summary, then each note with no lines, with what it is about, as written: no signature, no filler.
+    assert.equal(post.body, ['Two small things before this lands.', 'About send, code in src/cli/runtime.mjs: Name the field after what it holds.', 'A note on the step.', 'hobkin found nothing else.'].join('\n\n'))
     assert.equal(post.body!.includes('Why here'), false)
   }
 
@@ -68,7 +69,7 @@ test("every review of a pull request carries exactly what the user wrote, and no
   assert.deepEqual(pullReviewPost(sample, [], 'approve', ''), { event: 'APPROVE', commit_id: sample.change.head, comments: [] })
   assert.equal(saysNothing(pullReviewPost(sample, [], 'approve', '')), true)
   assert.equal(saysNothing(pullReviewPost(sample, [], 'comment', '  ')), true)
-  assert.equal(saysNothing(pullReviewPost(sample, [notes[5]!, notes[6]!], 'comment', '')), true, "hobkin's notes are no words of the user's")
+  assert.equal(saysNothing(pullReviewPost(sample, [notes[5]!, notes[6]!], 'comment', '')), false, "the agent's kept comments are words to post")
   assert.equal(saysNothing(pullReviewPost(sample, [], 'comment', 'Fine.')), false)
   // Only line comments: they go, and the review has no body.
   const lines = pullReviewPost(sample, [notes[0]!], 'comment', '')
@@ -79,6 +80,37 @@ test("every review of a pull request carries exactly what the user wrote, and no
   assert.deepEqual(pullReviewPost(sample, [{ ...notes[0]!, sent: 5 }], 'comment', 'Looks fine.').comments, [])
   const loose = pullReviewPost(sample, [notes[0]!], 'comment', '', new Set(['n1']))
   assert.deepEqual(loose, { event: 'COMMENT', commit_id: sample.change.head, body: 'About src/cli/runtime.mjs, lines 176 to 178, as changed: These three lines read as one.', comments: [] })
+})
+
+test('with a placement, every comment goes on the line it was given, with the words the agent gave it, and one with no place goes in the body', () => {
+  const notes = [
+    note('n1', { target: { kind: 'node', node: idOf('send') }, text: 'name the field after what it hold' }),
+    note('n2', { text: 'A note on the step.' }),
+    note('n3', { target: { kind: 'node', node: idOf('send') }, text: 'Nothing the host shows.' }),
+  ]
+  const placed = new Map([
+    ['n1', { place: { path: 'src/cli/runtime.mjs', side: 'RIGHT' as const, line: 548 }, body: 'Name the field after what it holds.', by: 'agent' as const }],
+    ['n2', { place: { path: 'src/cli/runtime.mjs', side: 'RIGHT' as const, line: 550, start_line: 549 }, by: 'rule' as const }],
+  ])
+  const post = pullReviewPost(sample, notes, 'comment', 'Two things.', new Set(), placed)
+  assert.deepEqual(post.comments, [
+    { path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 548, body: 'Name the field after what it holds.' },
+    { path: 'src/cli/runtime.mjs', side: 'RIGHT', start_line: 549, start_side: 'RIGHT', line: 550, body: 'A note on the step.' },
+  ])
+  assert.equal(post.body, 'Two things.\n\nAbout send, code in src/cli/runtime.mjs: Nothing the host shows.')
+})
+
+test('a request for changes whose comments are all on lines, with no summary, still has a body, so GitHub takes it', () => {
+  const notes = [note('n1', { target: { kind: 'node', node: idOf('send') }, text: 'Name the field after what it holds.' })]
+  const placed = new Map([['n1', { place: { path: 'src/cli/runtime.mjs', side: 'RIGHT' as const, line: 548 }, by: 'rule' as const }]])
+  const post = pullReviewPost(sample, notes, 'request-changes', '', new Set(), placed)
+  assert.equal(post.body, REQUEST_ON_LINES)
+  assert.equal(post.comments.length, 1)
+  // A comment needs no body of its own, and a request with words of the user's keeps only theirs.
+  assert.equal('body' in pullReviewPost(sample, notes, 'comment', '', new Set(), placed), false)
+  assert.equal(pullReviewPost(sample, notes, 'request-changes', 'Two things.', new Set(), placed).body, 'Two things.')
+  // With nothing to say at all, a request for changes has no body, and the host refuses it before anything is sent.
+  assert.equal('body' in pullReviewPost(sample, [], 'request-changes', ''), false)
 })
 
 test('the words a pull request gets before it is closed unmerged go as the user wrote them', () => {

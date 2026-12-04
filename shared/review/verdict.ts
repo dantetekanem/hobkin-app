@@ -5,6 +5,7 @@
  * See _specs/009-review-notes.
  */
 import { whereInWords, type Note } from './notes.ts'
+import type { PlacedComment } from './placement.ts'
 import type { Review } from './types.ts'
 
 /**
@@ -46,8 +47,12 @@ export const saysNothing = (post: PullReviewPost) => post.comments.length === 0 
 /** The comments a verdict can send: not questions, and not anything already handed over. */
 const comments = (notes: readonly Note[]) => notes.filter((note) => note.intent === 'comment' && note.sent == null)
 
-/** The comments of the user's own that a pull request can get: hobkin's notes are for the user, and never go. */
-export const usersComments = (notes: readonly Note[]) => comments(notes).filter((note) => note.author !== 'hobkin')
+/**
+ * The comments a pull request gets: every comment kept on the review, the user's and those the review's agent kept with
+ * the user's yes. The user's Submit, which shows each one as it will go, is the yes to post them. The user, 2026-12-04:
+ * comments added to the review "are designed to be published to a third party".
+ */
+export const postedComments = (notes: readonly Note[]) => comments(notes)
 
 /** In the order of the story, as the reviewer met them. */
 function inStoryOrder(review: Review, notes: readonly Note[]): Note[] {
@@ -62,16 +67,23 @@ function inStoryOrder(review: Review, notes: readonly Note[]): Note[] {
 const aboutOnly = (review: Review, note: Note) => whereInWords(review, note).replace(/^(?:Step \d+ of \d+, "[^"]*"\.|A step that is no longer in the story\.)\s*/, '')
 
 /**
- * A pull request review, of the user's own words only, exactly as they wrote them: their notes on lines become line
- * comments, and their summary and their other notes go in its body, each note with what it is about. hobkin adds
- * nothing: no line saying who wrote it, no filler, and none of its own notes.
+ * A pull request review of the review's comments: each on the line `placed` gives it (`placement.ts`), with the words
+ * the review's agent gave it there when it did, and the user's summary as its body. A comment with no place goes in the
+ * body with what it is about. With no placement, a comment on lines goes on them and the others go in the body. hobkin
+ * adds nothing: no line saying who wrote it and no filler.
  */
-export function pullReviewPost(review: Review, notes: readonly Note[], verdict: PullVerdict, summary: string, detached: ReadonlySet<string> = new Set()): PullReviewPost {
+export function pullReviewPost(review: Review, notes: readonly Note[], verdict: PullVerdict, summary: string, detached: ReadonlySet<string> = new Set(), placed?: ReadonlyMap<string, PlacedComment>): PullReviewPost {
   const lines: PullReviewPost['comments'] = []
   const loose: string[] = []
-  for (const note of inStoryOrder(review, usersComments(notes))) {
+  for (const note of inStoryOrder(review, postedComments(notes))) {
+    const at = placed?.get(note.id)
+    if (at) {
+      const { path, side, line, start_line } = at.place
+      lines.push({ path, side, ...(start_line != null ? { start_line, start_side: side } : {}), line, body: at.body ?? note.text })
+      continue
+    }
     const { target } = note
-    if (target.kind === 'lines' && !detached.has(note.id)) {
+    if (!placed && target.kind === 'lines' && !detached.has(note.id)) {
       const path = review.files.find((file) => file.id === target.fileId)?.path ?? target.fileId
       const side = target.side === 'added' ? 'RIGHT' : 'LEFT'
       lines.push({ path, side, ...(target.startLine < target.endLine ? { start_line: target.startLine, start_side: side } : {}), line: target.endLine, body: note.text })
@@ -80,9 +92,15 @@ export function pullReviewPost(review: Review, notes: readonly Note[], verdict: 
     const about = aboutOnly(review, note)
     loose.push(`${about ? `${about.replace(/\.$/, '')}: ` : ''}${note.text}`)
   }
-  const body = [summary.trim(), ...loose].filter(Boolean).join('\n\n')
+  const said = [summary.trim(), ...loose].filter(Boolean).join('\n\n')
+  // GitHub asks every request for changes for words in its body. With every comment on its line and nothing else
+  // written, one line points to them, so the request never fails for want of a body.
+  const body = said || (verdict === 'request-changes' && lines.length ? REQUEST_ON_LINES : '')
   return { event: EVENT[verdict], commit_id: review.change.head, ...(body ? { body } : {}), comments: lines }
 }
+
+/** The body of a request for changes whose words are all in its comments on lines. */
+export const REQUEST_ON_LINES = 'Please see the comments on the lines.'
 
 /** The user's questions not asked yet: what "Talk to agent" takes to discuss, as pi-coder's DISCUSS items. */
 export const questionsToDiscuss = (notes: readonly Note[]) => notes.filter((note) => note.intent === 'question' && note.author !== 'hobkin' && note.sent == null)

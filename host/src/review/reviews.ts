@@ -26,7 +26,9 @@ import { openReview } from '#shared/review/validate.ts'
 import { githubApi, type HostApi } from './code-hosts.ts'
 import { layerNames, pullLayers } from './pull-layers.ts'
 import { checkGrammar, grammarLines, type GrammarAsk, type GrammarResult, type GrammarTexts } from '#shared/review/grammar.ts'
-import { askForChanges, closingComment, pullReviewPost, saysNothing, type PullReviewPost, type Verdict } from '#shared/review/verdict.ts'
+import { askForChanges, closingComment, postedComments, pullReviewPost, saysNothing, type PullReviewPost, type Verdict } from '#shared/review/verdict.ts'
+import { placeComments, toPlace, type Commentable, type PlacedComment } from '#shared/review/placement.ts'
+import { agentPlaces, readCommentable, type PlaceAsk, type ReadSide } from './comment-places.ts'
 import { Unavailable } from '../commands.ts'
 import { LOG_LINES, pendingSteps, type Assessments } from './assessment.ts'
 import { ghText, type GhCall } from './gh.ts'
@@ -126,6 +128,8 @@ export interface ReviewsOptions {
   gh?: GhCall
   /** The quick model, for fixing the grammar of the user's words before a pull request gets them. A host that asks no models has none. */
   grammar?: GrammarAsk
+  /** The mid tier, for an agent that places comments on the lines they are about before a pull request gets them. */
+  placement?: PlaceAsk
   /** The API of a pull request on a code host the home names, other than GitHub: null when it can be asked nothing. */
   apiOf?: (target: PullTarget) => HostApi | null
   /**
@@ -515,6 +519,28 @@ const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 export const GRAPH_RULES = 3
 
 /** Every review the host has prepared or is preparing, and what to do with them. */
+/**
+ * What a preview says of where the comments went: how many moved onto the lines they are about, and how many of those
+ * hobkin placed and worded; and how many are about code the host does not show, which go in the review's words.
+ */
+function placementWords(where: string, comments: number, placed: readonly PlacedComment[]): string[] {
+  const moved = placed.filter((each) => each.by != null).length
+  const worded = placed.filter((each) => each.by === 'agent').length
+  const left = comments - placed.length
+  const said: string[] = []
+  if (moved) {
+    const which = moved === 1 ? 'One comment' : `${moved} comments`
+    const goes = moved === 1 ? 'goes on the line it is about' : 'go on the lines they are about'
+    const byHobkin = !worded ? '' : worded === moved ? ', placed and worded by hobkin' : `, ${worded} of them placed and worded by hobkin`
+    said.push(`${which} not on a line ${where} shows ${goes}${byHobkin}.`)
+  }
+  if (left) {
+    const which = left === 1 ? 'One comment is' : `${left} comments are`
+    said.push(`${which} about code ${where} does not show in this pull request, so ${left === 1 ? 'it goes' : 'they go'} in the review's words.`)
+  }
+  return said
+}
+
 export class Reviews {
   private readonly listeners = new Set<() => void>()
 
@@ -623,6 +649,10 @@ export class Reviews {
   private readonly posted = new Set<string>()
   /** The grammar check of each set of words, so a confirmation and its yes post the same words, checked once. */
   private readonly grammared = new Map<string, Promise<GrammarResult>>()
+  /** What each pull request's code host shows in its diff at a commit: the lines it takes comments on. */
+  private readonly shownDiffs = new Map<string, Promise<Commentable | null>>()
+  /** Where the placing agent put each set of comments at a commit, so a confirmation and its yes post the same. */
+  private readonly placings = new Map<string, Promise<Map<string, { place: PlacedComment['place']; body: string }>>>()
   /** What hobkin is doing about a risky answer on each change, while it asks hobkin: one at a time for a change. */
   private readonly settling = new Map<string, Promise<'done' | 'later'>>()
   /** The commit each finished change was last looked at for a risky answer, and when: done looks are not repeated, others after a minute. */
@@ -1913,6 +1943,52 @@ export class Reviews {
     return found
   }
 
+  /** The lines a pull request's code host shows in its diff at a commit, read once; null when it could not be read. */
+  private commentableOf(target: PullTarget, head: string): Promise<Commentable | null> {
+    const api = this.apiFor(target)
+    if (!api) return Promise.resolve(null)
+    const key = `${reviewIdOf(target)}@${head}`
+    let found = this.shownDiffs.get(key)
+    if (!found) {
+      found = readCommentable(api, target).catch(() => null)
+      this.shownDiffs.set(key, found)
+      // A read that failed is tried again next time.
+      void found.then((read) => (read ? undefined : this.shownDiffs.delete(key)))
+      if (this.shownDiffs.size > 20) this.shownDiffs.delete(this.shownDiffs.keys().next().value!)
+    }
+    return found
+  }
+
+  /**
+   * Where each comment goes on the pull request's code host (`placement.ts`): on a line its own diff shows, so the host
+   * never refuses the review for one comment and none is left in the review's words when it is about a line of the
+   * change. An agent on the mid tier places those not written on such a line, with their words tidied, once for the same
+   * comments at the same commit; the rule places what it does not. With the host's diff unread, comments go as written.
+   */
+  private async placedComments(target: PullTarget, review: Review, notes: readonly Note[], files: readonly ReviewFileContents[], loose: ReadonlySet<string>): Promise<{ placed?: Map<string, PlacedComment>; said: string[] }> {
+    const comments = postedComments(notes)
+    if (!comments.length) return { said: [] }
+    const where = target.host ?? 'GitHub'
+    const commentable = await this.commentableOf(target, review.change.head)
+    if (!commentable) return { said: [`${where}'s diff of the pull request could not be read, so comments go as they were written: on their lines, or in the review's words.`] }
+    const needing = toPlace(review, comments, commentable, loose)
+    let agent = new Map<string, { place: PlacedComment['place']; body: string }>()
+    if (needing.length && this.options.placement) {
+      const key = JSON.stringify([reviewIdOf(target), review.change.head, needing.map((note) => [note.id, note.text, note.step, note.target])])
+      let placing = this.placings.get(key)
+      if (!placing) {
+        const byId = new Map(files.map((file) => [file.fileId, file]))
+        const read: ReadSide = (fileId, side) => (side === 'added' ? byId.get(fileId)?.head : byId.get(fileId)?.base) ?? null
+        placing = agentPlaces({ ask: this.options.placement, review, notes: needing, commentable, read })
+        this.placings.set(key, placing)
+        if (this.placings.size > 50) this.placings.delete(this.placings.keys().next().value!)
+      }
+      agent = await placing
+    }
+    const placed = placeComments({ review, notes: comments, commentable, detached: loose, agent })
+    return { placed, said: placementWords(where, comments.length, [...placed.values()]) }
+  }
+
   /**
    * A pull request review with its words' grammar fixed where only grammar changed, what the confirmation says of it,
    * and the corrections it did not make, which the window shows apart for the user to take in (as pi-coder asks for each).
@@ -2028,7 +2104,7 @@ export class Reviews {
       const pinned = `At commit ${at.slice(0, 7)}, the one this review was built from. GitHub refuses if the pull request has moved since.`
       // A named host merges on a comment, which nothing holds to one commit, so an exact merge is never asked there.
       if (verdict === 'approve-merge' && target.host && exact) throw new Unavailable(`Nothing was merged: ${target.host} merges on a comment, which cannot hold its merge to ${at.slice(0, 7)}. Merge it from the review screen.`)
-      if (verdict === 'approve-merge' && target.host) return this.hostMergePlan({ target, name, review, notes, summary, loose, at, token })
+      if (verdict === 'approve-merge' && target.host) return this.hostMergePlan({ target, name, review, notes, files, summary, loose, at, token })
       if (verdict === 'approve-merge') {
         const { mine, method, base, head: now, ref, defaultBranch } = await this.pullFacts(target)
         await this.layersUnder(target, { base, head: ref, defaultBranch })
@@ -2041,7 +2117,9 @@ export class Reviews {
         const movedOn = !(current.startsWith(reviewed) || reviewed.startsWith(current))
         const said = movedOn ? await this.pullMovedWords(target, reviewed, current, base) : null
         // GitHub lets nobody approve their own pull request: what the user wrote still goes, as a comment, and then it merges.
-        const { post: written, said: checked, suggested } = await this.fixedPost(pullReviewPost(review, notes, mine ? 'comment' : 'approve', summary, loose))
+        const placing = await this.placedComments(target, review, notes, files, loose)
+        const { post: written, said: grammar, suggested } = await this.fixedPost(pullReviewPost(review, notes, mine ? 'comment' : 'approve', summary, loose, placing.placed))
+        const checked = [...placing.said, ...grammar]
         // A review with no line to place goes on the commit it merges; lines stay on the commit they were written on.
         const post = movedOn && written.comments.length === 0 ? { ...written, commit_id: current } : written
         const says = !mine || !saysNothing(post)
@@ -2065,13 +2143,14 @@ export class Reviews {
         if (target.host) throw new Unavailable(`On ${target.host} your own approval counts for nothing. Approve and merge asks ${target.host} to merge it, or leave a comment.`)
         throw new Unavailable('GitHub does not let you approve your own pull request. Approve and merge merges it without an approval, or leave a comment.')
       }
-      const written = pullReviewPost(review, notes, verdict, summary, loose)
+      const placing = await this.placedComments(target, review, notes, files, loose)
+      const written = pullReviewPost(review, notes, verdict, summary, loose, placing.placed)
       if (verdict === 'comment' && saysNothing(written)) throw new Unavailable('There is nothing to post: write a comment first.')
       // GitHub asks every request for changes for a body, and only the user's words may be it.
       if (verdict === 'request-changes' && !written.body) throw new Unavailable('A request for changes needs your words: write what should change first.')
       const { post, said: checked, suggested } = await this.fixedPost(written)
       const words = { comment: 'Comment on', approve: 'Approve', 'request-changes': 'Ask for changes on' }[verdict]
-      const lines = [`${words} ${name} on ${where}, as you, ${how}.`, `At commit ${at.slice(0, 7)}, the one this review was built from.`, `${lineComments(post).replace(/^w/, 'W')}.`, ...checked]
+      const lines = [`${words} ${name} on ${where}, as you, ${how}.`, `At commit ${at.slice(0, 7)}, the one this review was built from.`, `${lineComments(post).replace(/^w/, 'W')}.`, ...placing.said, ...checked]
       return { review, card: null, preview: { verdict, lines, post, ...(suggested.length ? { suggested } : {}), confirm: token(post) } }
     }
 
@@ -2188,11 +2267,12 @@ export class Reviews {
    * Refused, before anything is sent, for a draft, a conflict, one no longer open, a layer of a stack over open pull
    * requests, or a host with no merge entry. What landed on it since the review is said before the merge is asked.
    */
-  private async hostMergePlan({ target, name, review, notes, summary, loose, at, token }: {
+  private async hostMergePlan({ target, name, review, notes, files, summary, loose, at, token }: {
     target: PullTarget
     name: string
     review: Review
     notes: readonly Note[]
+    files: readonly ReviewFileContents[]
     summary: string
     loose: ReadonlySet<string>
     at: string
@@ -2234,7 +2314,9 @@ export class Reviews {
     const whatMoved = current !== at ? await this.pullMovedWords(target, at, current, into ?? 'its base branch') : null
 
     const opened = Boolean(pull.user?.login && ways.emails.includes(pull.user.login.toLowerCase()))
-    const { post: written, said: checked, suggested } = await this.fixedPost(pullReviewPost(review, notes, opened ? 'comment' : 'approve', summary, loose))
+    const placing = await this.placedComments(target, review, notes, files, loose)
+    const { post: written, said: grammar, suggested } = await this.fixedPost(pullReviewPost(review, notes, opened ? 'comment' : 'approve', summary, loose, placing.placed))
+    const checked = [...placing.said, ...grammar]
     // A review with no line to place goes on the commit it asks to merge; lines stay on the commit they were written on.
     const post = current !== at && written.comments.length === 0 ? { ...written, commit_id: current } : written
     const says = !opened || !saysNothing(post)
@@ -2688,16 +2770,15 @@ export class Reviews {
   }
 
   /**
-   * A verdict that went takes its comments with it: they are marked sent, so they are never sent twice. A pull request
-   * takes only the user's own, so hobkin's notes stay unsent. Talk to agent on a finished change takes the user's
-   * questions to discuss too.
+   * A verdict that went takes its comments with it, the user's and those the review's agent kept: they are marked sent, so
+   * they are never sent twice. Talk to agent on a finished change takes the user's questions to discuss too.
    */
   private markSent(target: ReviewTarget, verdict: Verdict) {
     if ((verdict === 'approve' || verdict === 'approve-merge') && target.kind === 'change') return
     const saved = this.options.store.notes(target)
     const at = (this.options.now ?? Date.now)()
     const discussed = target.kind === 'change' && verdict === 'request-changes'
-    const comment = (note: Note) => note.intent === 'comment' && (target.kind === 'change' || note.author !== 'hobkin')
+    const comment = (note: Note) => note.intent === 'comment'
     const question = (note: Note) => discussed && note.intent === 'question' && note.author !== 'hobkin'
     const took = (note: Note) => note.sent == null && (comment(note) || question(note))
     const entries = foldNotes(saved.entries as NoteEntry[]).map((note) => ({ op: 'put' as const, note: took(note) ? { ...note, sent: at } : note }))

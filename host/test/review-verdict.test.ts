@@ -22,13 +22,15 @@ const files = JSON.parse(readFileSync(new URL('../../ui/src/features/review/samp
 const step = sample.story.find((entry) => entry.title === 'The runtime keeps the word for one turn')!
 const sendNode = sample.nodes.find((node) => node.title === 'send')!.id
 const NEWER = 'f'.repeat(40)
+/** What GitHub shows of the sample's change: a hunk of send's lines in src/cli/runtime.mjs, with lines 548 and 549 added. */
+const SHOWN = [{ filename: 'src/cli/runtime.mjs', patch: ['@@ -545,4 +545,6 @@', ' a', ' b', ' c', '+d', '+e', ' f'].join('\n') }]
 
 /**
  * Reviews over a review already in the home, with a fake hobkin and a fake gh that only write down what they were asked.
  * `plan` is what hobkin says deleting the change's branch takes; `branch` lets a test refuse that look, change it, or fail the deletion.
  * `timeline` is every call to either, in the order they came.
  */
-function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'Merge hobkin/7d02c9 into main on this machine. Nothing is pushed.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: null } as ChangeCard | null, publish, plan = null as unknown, grammar, landing }: { card?: ChangeCard | null; publish?: Publisher; plan?: unknown; grammar?: GrammarAsk; landing?: ReviewLanding } = {}) {
+function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'Merge hobkin/7d02c9 into main on this machine. Nothing is pushed.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: null } as ChangeCard | null, publish, plan = null as unknown, grammar, landing, shown }: { card?: ChangeCard | null; publish?: Publisher; plan?: unknown; grammar?: GrammarAsk; landing?: ReviewLanding; shown?: { filename: string; patch: string }[] } = {}) {
   const home = temporaryDirectory(t)
   const store = reviewStore(home)
   const target = targetOfReviewId(id)!
@@ -61,6 +63,8 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
     ...(publish ? { publish } : {}),
     ...(grammar ? { grammar } : {}),
     gh: async (args, input): Promise<GhOutcome> => {
+      // GitHub's own diff of the pull request, read to place comments: given by the test, else one that cannot be read.
+      if (args.some((arg) => arg.includes('/files?'))) return { kind: 'done', stdout: shown ? JSON.stringify(shown) : 'not a list' }
       posts.push({ args, input })
       if (args.includes('--method')) timeline.push(`gh ${args[args.indexOf('--method') + 1]} ${args.find((arg) => arg.startsWith('repos/'))}`)
       return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
@@ -197,7 +201,7 @@ test('a review prepared again while a yes is under way never changes what the ye
 
 test('a pull request gets one GitHub review through gh, exactly as it was shown, and only after the yes', async (t) => {
   const id = 'pr:acme/shop/482'
-  const { reviews, posts, notes, store, target } = seated(t, id)
+  const { reviews, posts, notes, store, target } = seated(t, id, { shown: SHOWN })
   notes([
     note('n1', { target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 176, endLine: 178, hash: 'stale' }, text: 'Read as one.' }),
     note('n2', { target: { kind: 'node', node: sendNode }, text: 'Name it after what it holds.' }),
@@ -208,9 +212,11 @@ test('a pull request gets one GitHub review through gh, exactly as it was shown,
   assert.equal(posts.length, 0, 'nothing is posted to show what would be')
   assert.equal(preview.post?.event, 'REQUEST_CHANGES')
   assert.equal(preview.post?.commit_id, sample.change.head)
-  // n1's lines no longer hold what it was written on, so it goes in the body instead of on the wrong lines.
-  assert.deepEqual(preview.post?.comments, [])
-  assert.match(preview.post!.body!, /^Two things\.\n\nAbout src\/cli\/runtime\.mjs, lines 176 to 178, as changed: Read as one\.\n\nAbout send, code in [^:]+: Name it after what it holds\.$/)
+  // The comment on send goes on its first changed line GitHub shows. n1's lines no longer hold what it was written on,
+  // and no agent is there to place it, so it goes in the body instead of on the wrong lines.
+  assert.deepEqual(preview.post?.comments, [{ path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 548, body: 'Name it after what it holds.' }])
+  assert.equal(preview.post!.body, 'Two things.\n\nAbout src/cli/runtime.mjs, lines 176 to 178, as changed: Read as one.')
+  assert.ok(preview.lines.includes('One comment not on a line GitHub shows goes on the line it is about.'), preview.lines.join('\n'))
   assert.equal(preview.post!.body!.includes('For hobkin only'), false)
 
   const done = await reviews.verdict(id, 'request-changes', 'Two things.', preview.confirm)
@@ -226,19 +232,21 @@ test('a pull request gets one GitHub review through gh, exactly as it was shown,
   await assert.rejects(reviews.preview(id, 'comment', ''), /nothing to post/)
 })
 
-test("a review posts only the user's words once: hobkin's note stays unsent, and a review with nothing to say is refused before anything goes", async (t) => {
+test("a review posts the review's comments once, the agent's too, each on a line GitHub shows, and a review with nothing to say is refused before anything goes", async (t) => {
   const id = 'pr:acme/shop/482'
-  const { reviews, posts, notes, store, target } = seated(t, id)
+  const { reviews, posts, notes, store, target } = seated(t, id, { shown: SHOWN })
   notes([
     note('n1', { text: 'Rename it later.' }),
     note('n2', { author: 'hobkin', text: 'hobkin thinks this needs a test.' }),
   ])
   const preview = await reviews.preview(id, 'comment', '')
-  assert.deepEqual(preview.post, { event: 'COMMENT', commit_id: sample.change.head, body: 'Rename it later.', comments: [] })
+  // Both were written on the step about connectMain and send: they go on send's first changed line, never in one message.
+  const on548 = (body: string) => ({ path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 548, body })
+  assert.deepEqual(preview.post, { event: 'COMMENT', commit_id: sample.change.head, comments: [on548('Rename it later.'), on548('hobkin thinks this needs a test.')] })
   await reviews.verdict(id, 'comment', '', preview.confirm)
   assert.deepEqual(posts.map((post) => JSON.parse(post.input!)), [preview.post])
   const sent = store.notes(target).entries.map((entry) => (entry.op === 'put' ? [entry.note.id, entry.note.sent ?? null] : null))
-  assert.deepEqual(sent, [['n1', 1000], ['n2', null]], "only the user's note is marked sent")
+  assert.deepEqual(sent, [['n1', 1000], ['n2', 1000]], 'every comment that went is marked sent')
 
   // A request for changes needs words of the user's; a comment needs something.
   await assert.rejects(reviews.preview(id, 'request-changes', ''), /request for changes needs your words/)

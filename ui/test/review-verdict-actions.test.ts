@@ -273,7 +273,7 @@ test("on someone else's pull request Approve, Publish comments and Request chang
   assert.equal(verdictChoices(CHANGE).why, null)
 })
 
-test("a pull request's verdict takes only the user's own comments; a finished change's Request changes takes hobkin's comments and the user's questions too", () => {
+test("a pull request's verdict takes every comment, the user's and those the review's agent kept; a finished change's Request changes takes the user's questions too", () => {
   const base = { step: 's1', target: { kind: 'step' as const }, at: 1 }
   const notes = [
     { ...base, id: 'mine', intent: 'comment' as const, author: 'user' as const, text: 'Mine.' },
@@ -281,7 +281,7 @@ test("a pull request's verdict takes only the user's own comments; a finished ch
     { ...base, id: 'asked', intent: 'question' as const, author: 'user' as const, text: 'Why?' },
     { ...base, id: 'gone', intent: 'comment' as const, author: 'user' as const, text: 'Sent.', sent: 5 },
   ]
-  assert.deepEqual(verdictComments(PULL, notes), ['mine'])
+  assert.deepEqual(verdictComments(PULL, notes), ['mine', 'hobkins'])
   assert.deepEqual(verdictComments(CHANGE, notes), ['mine', 'hobkins', 'asked'])
 })
 

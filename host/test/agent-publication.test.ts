@@ -91,38 +91,44 @@ test('new preparation persists the client producer version; old reviews do not a
   envelope(body, 'version unavailable')
 })
 
-test("hobkin's own notes, on lines, detached or general, never go with a pull request review; the user's go as written", () => {
-  const agent = note({ text: 'The request fails. Keep this safeguard.' })
+test("the comments the review's agent kept go with a pull request review as the user's do: on their lines, or in its words when they have none", () => {
+  // The user, 2026-12-04: comments added to the review "are designed to be published to a third party".
+  const agent = note({ id: 'agent', text: 'The request fails. Keep this safeguard.' })
   const general = [1, 2, 3].map((number) => note({ id: `n${number}`, target: { kind: 'step' }, text: `Failure ${number} needs attention.` }))
-  for (const detached of [new Set([agent.id]), new Set<string>()]) {
-    const post = pullReviewPost(sample, [agent, ...general], 'request-changes', '', detached)
-    assert.deepEqual([post.comments, 'body' in post], [[], false])
-  }
+  const kept = pullReviewPost(sample, [agent, ...general], 'request-changes', '')
+  assert.deepEqual(kept.comments.map((comment) => comment.body), ['The request fails. Keep this safeguard.'])
+  assert.deepEqual(kept.body!.split('\n\n'), ['Failure 1 needs attention.', 'Failure 2 needs attention.', 'Failure 3 needs attention.'])
+  // Detached from its lines, it never goes on the wrong ones.
+  const detached = pullReviewPost(sample, [agent], 'request-changes', '', new Set(['agent']))
+  assert.deepEqual(detached.comments, [])
+  assert.match(detached.body!, /The request fails\. Keep this safeguard\.$/)
   const human = note({ id: 'h1', author: 'user', text: 'My **exact** text.\n\nDo not rewrite it.' })
-  const mixed = pullReviewPost(sample, [human, agent, ...general], 'comment', 'My summary.')
-  assert.deepEqual(mixed.comments.map((comment) => comment.body), ['My **exact** text.\n\nDo not rewrite it.'])
+  const mixed = pullReviewPost(sample, [human, agent], 'comment', 'My summary.')
+  assert.deepEqual(mixed.comments.map((comment) => comment.body), ['My **exact** text.\n\nDo not rewrite it.', 'The request fails. Keep this safeguard.'])
   assert.equal(mixed.body, 'My summary.')
 })
 
-test("the real review publisher posts the previewed words once, refuses the same confirmation again, and leaves hobkin's note unsent", async (t) => {
+test("the real review publisher posts the previewed words once, refuses the same confirmation again, and marks every comment it took sent, the agent's too", async (t) => {
   const store = reviewStore(temporaryDirectory(t))
   const pull = { kind: 'pull', owner: 'acme', repo: 'shop', number: 9 } as const
   const pullId = 'pr:acme/shop/9'
   store.write(pull, sample, files)
   const source = sampleReviewSource()
   const sent: string[] = []
+  const file = files.find((entry) => entry.head != null)!
   const reviews = new Reviews({
     store,
     sources: { change: source, pull: source },
     card: () => null,
     work: noWork,
-    gh: async (_args, input) => {
+    gh: async (args, input) => {
+      // GitHub's diff of the pull request shows the first line of the file, where both comments are.
+      if (args.some((arg) => arg.includes('/files?'))) return { kind: 'done', stdout: JSON.stringify([{ filename: file.path, patch: '@@ -1,1 +1,2 @@\n+new\n old' }]) }
       sent.push(input!)
       return { kind: 'done', stdout: '{}' }
     },
   })
   t.after(() => reviews.close())
-  const file = files.find((entry) => entry.head != null)!
   const lines = { kind: 'lines' as const, fileId: file.fileId, side: 'added' as const, startLine: 1, endLine: 1, hash: hashLines(file.head!, 1, 1) }
   store.saveNotes(pull, {
     entries: [
@@ -133,12 +139,12 @@ test("the real review publisher posts the previewed words once, refuses the same
   })
   const preview = await reviews.preview(pullId, 'comment', 'My human summary.')
   assert.equal(sent.length, 0)
-  assert.deepEqual([preview.post!.body, preview.post!.comments.map((comment) => comment.body)], ['My human summary.', ['This line reads well.']])
+  assert.deepEqual([preview.post!.body, preview.post!.comments.map((comment) => comment.body)], ['My human summary.', ['The request fails. Keep this safeguard.', 'This line reads well.']])
   await reviews.verdict(pullId, 'comment', 'My human summary.', preview.confirm)
   assert.deepEqual(JSON.parse(sent[0]!), preview.post)
   await assert.rejects(reviews.verdict(pullId, 'comment', 'My human summary.', preview.confirm), /changed since it was shown|posted already/)
   assert.equal(sent.length, 1, 'the same words never go twice')
   const sentAt = new Map(store.notes(pull).entries.map((entry) => (entry.op === 'put' ? [entry.note.id, entry.note.sent ?? null] : ['', null])))
-  assert.equal(typeof sentAt.get('mine'), 'number', "the user's note is marked sent")
-  assert.equal(sentAt.get('agent'), null, "hobkin's note stays unsent")
+  assert.equal(typeof sentAt.get('mine'), 'number', "the user's comment is marked sent")
+  assert.equal(typeof sentAt.get('agent'), 'number', "the agent's comment went too, and is marked sent")
 })

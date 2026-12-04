@@ -82,6 +82,8 @@ test("approve and merge on the user's own pull request on a named host posts the
   assert.deepEqual(preview.lines, [
     'On corp your own approval counts for nothing, so nothing is approved.',
     'Comment on acme/shop#7 on corp first, as you, through its API command, with no comments on lines.',
+    // This host's API lists no diff of the pull request, so the comment cannot be placed on a line, and the preview says so.
+    "corp's diff of the pull request could not be read, so comments go as they were written: on their lines, or in the review's words.",
     'Then post "/merge" on it, which asks corp to merge it.',
     'The merge queue lands it once its checks pass.',
     `It asks at commit ${sample.change.head.slice(0, 7)}: if acme/shop#7 moves before then, nothing more is posted.`,

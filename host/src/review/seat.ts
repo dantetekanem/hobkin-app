@@ -14,6 +14,7 @@ import { partWords } from 'hobkin/src/cli/work/yolo-parts.mjs'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import type { FinishedChange, ReviewPulls, WorkState } from '#shared/protocol/work.ts'
 import type { GrammarAsk } from '#shared/review/grammar.ts'
+import type { PlaceAsk } from './comment-places.ts'
 import { pullUrl, reviewIdOf, targetOfReviewId, type ReviewTarget } from '#shared/review/ids.ts'
 import { readNeeds } from '#shared/review/needs.ts'
 import type { ReviewLanding } from '#shared/review/status.ts'
@@ -426,6 +427,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     } }) } : {}),
     // The user's words have their grammar fixed on the quick tier before a pull request gets them. The scripted host asks no model.
     ...(seat.live ? { grammar: quickGrammar(seat) } : {}),
+    // An agent on the mid tier places comments on the lines they are about before a pull request gets them.
+    ...(seat.live ? { placement: midPlacement(seat) } : {}),
     // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do, and so
     // does the read of a pull request's check runs, for what its CI says.
     ...(seat.live ? { ciStatus: (_target: ReviewTarget, head: string, pull: PullTarget | null) => pull ? readCiStatus({ target: pull, head, gh: seat.gh, apiOf: hosts.apiOf }) : Promise.resolve(unavailableCi(head)) } : {}),
@@ -633,6 +636,12 @@ export function finishTimes(repoOf: (slug: string) => string | null, { data, now
 function quickGrammar(seat: { root: string; data: () => string; runtime: Parameters<typeof piModelRunner>[0]['runtime'] }): GrammarAsk {
   const quick = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime })
   return ({ system, prompt, signal }) => quick({ pass: 'checker', system, prompt, signal })
+}
+
+/** The mid tier, with no tools, for placing a review's comments on the lines they are about (`comment-places.ts`). */
+function midPlacement(seat: { root: string; data: () => string; runtime: Parameters<typeof piModelRunner>[0]['runtime'] }): PlaceAsk {
+  const mid = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime })
+  return ({ system, prompt, signal }) => mid({ pass: 'brief', system, prompt, signal })
 }
 
 /**

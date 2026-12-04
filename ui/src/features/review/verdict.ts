@@ -4,7 +4,7 @@ import type { CommandArgs, CommandResults } from '#shared/commands/registry.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { Note } from '#shared/review/notes.ts'
 import type { PullOwner, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
-import { questionsToDiscuss, usersComments, type Verdict } from '#shared/review/verdict.ts'
+import { postedComments, questionsToDiscuss, type Verdict } from '#shared/review/verdict.ts'
 
 export type VerdictOutcome = Verdict | 'handed-over'
 
@@ -133,12 +133,12 @@ export function sendsComments(id: string, verdict: Verdict): boolean {
 }
 
 /**
- * The notes not sent yet that a verdict on this review can take: on a pull request only the user's own comments, since
- * hobkin's notes never go there and its questions are talked over with the review's agent instead; on a finished change
- * every comment and the user's questions to discuss, which Request changes takes back to its agent.
+ * The notes not sent yet that a verdict on this review can take: on a pull request every comment, the user's and those the
+ * review's agent kept, since questions are talked over with the review's agent instead; on a finished change every comment
+ * and the user's questions to discuss, which Request changes takes back to its agent.
  */
 export function verdictComments(id: string, notes: readonly Note[]): string[] {
-  if (verdictKind(id) === 'pull') return usersComments(notes).map((note) => note.id)
+  if (verdictKind(id) === 'pull') return postedComments(notes).map((note) => note.id)
   const comments = notes.filter((note) => note.intent === 'comment' && note.sent == null)
   return [...comments, ...questionsToDiscuss(notes)].map((note) => note.id)
 }
