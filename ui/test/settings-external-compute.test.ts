@@ -1,6 +1,4 @@
 import { expect } from 'bun:test'
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { test } from 'node:test'
 import { createElement, type ButtonHTMLAttributes } from 'react'
 import { listMachines, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
@@ -20,20 +18,21 @@ function find(root: Node, tag: string, text: string): Node | undefined {
   }
 }
 
-test('Settings adds a second destination, changes only its grant, and confirms removal separately', async t => {
+test('Settings lists your machines at once, adds one by its SSH address alone, and confirms removal separately', async t => {
   const home = temporaryDirectory(t)
-  const cwd = join(home, 'project')
-  mkdirSync(cwd)
-  const state = { link: 'open', snapshotReady: true, home, epoch: 1, snapshot: { work: { projects: [{ name: 'Demo', path: cwd }] } } }
+  const state = { link: 'open', snapshotReady: true, home, epoch: 1, snapshot: {} }
   const workers = new Map(['studio', 'mini'].map(name => [name, { id: crypto.randomUUID() }]))
-  const link: PoolLink = { async call(machine, request) {
-    if (request.op === 'unpair') return { ok: false, message: 'offline' }
-    const ok = request.op === 'hello' || (request.op === 'pair' && request.code === '2345-6789')
-    return { ok: true, reply: { ok, open: true, worker: workers.get(machine.name), slots: 1 } }
-  } }
+  const fresh = ['2345', '6789'].join('-')
+  const link: PoolLink = {
+    async newCode() { return { ok: true as const, code: fresh } },
+    async call(machine, request) {
+      if (request.op === 'unpair') return { ok: false, message: 'offline' }
+      const ok = request.op === 'hello' || (request.op === 'pair' && request.code === fresh)
+      return { ok: true, reply: { ok, open: true, worker: workers.get(machine.name), slots: 1, hobkin: '0.4.4', capabilities: machine.name === 'studio' ? ['durable-chat-v1'] : [] } }
+    },
+  }
   const host = poolHandlers(() => home, { live: true, real: true, link })
-  const grants = () => listMachines(home).map(worker => [worker.name, worker.projects])
-  expect(await runHostCommand(host, 'pool.pair', { name: 'studio', destination: 'worker@studio', code: '2345-6789' })).toEqual({ ok: true, value: { name: 'studio' } })
+  expect(await runHostCommand(host, 'pool.pair', { name: 'studio', destination: 'worker@studio', code: fresh })).toEqual({ ok: true, value: { name: 'studio' } })
   const calls: string[] = []
   const fields = new Map<string, Field>()
   readViews({
@@ -59,32 +58,23 @@ test('Settings adds a second destination, changes only its grant, and confirms r
     button.click()
   })
   try {
-    expect(calls).toEqual([])
-    await click('Manage workers')
-    expect(view.container.textContent).toContain('worker@studio')
-    await view.change(() => {
-      for (const [name, value] of Object.entries({ name: 'mini', destination: 'worker@mini', code: '2345-6789' })) {
-        const field = fields.get(name)
-        if (!field) throw Error(`Missing pairing field: ${name}`)
-        field.onChange({ target: { value } })
-      }
-    })
-    await click('Pair')
-    expect(fields.get('code')?.value).toBe('')
+    await view.change(() => {})
+    expect(calls).toEqual(['pool.destinations'])
+    expect(view.container.textContent).toContain('worker@studio · Online · Ready')
+    await view.change(() => fields.get('address')!.onChange({ target: { value: 'worker@mini' } }))
+    await click('Add machine')
     expect(calls).toEqual(['pool.destinations', 'pool.pair', 'pool.destinations'])
-    expect(grants()).toEqual([['mini', []], ['studio', []]])
-    const mini = find(view.container, 'LI', 'worker@mini')!
-    await click('Grant access', mini)
-    expect(grants()).toEqual([['mini', [cwd]], ['studio', []]])
+    expect(fields.get('address')?.value).toBe('')
+    expect(listMachines(home).map(machine => machine.name)).toEqual(['mini', 'studio'])
+    expect(view.container.textContent).toContain('worker@mini · Online · Needs a worker update')
     const studio = find(view.container, 'LI', 'worker@studio')!
-    await click('Remove destination', studio)
+    await click('Remove', studio)
     expect(calls).not.toContain('pool.remove')
     await click('Confirm removal', studio)
     expect(calls.slice(-2)).toEqual(['pool.remove', 'pool.destinations'])
     expect(view.container.textContent).toContain('worker@mini')
     expect(view.container.textContent).not.toContain('worker@studio')
     expect(view.container.textContent).toContain('did not confirm unpairing')
-    expect(grants()).toEqual([['mini', [cwd]]])
   } finally {
     await view.unmount()
   }

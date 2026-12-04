@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { newId, newJobId, checkRequest } from '../src/cli/pool/protocol.mjs';
 import { submitJob, tickPool, requestCancel, refreshMachines } from '../src/cli/pool/coordinator.mjs';
 import { readJob } from '../src/cli/pool/jobs.mjs';
-import { allowProject, denyProject, pairMachine, poolMachines, removeMachine, setSlots } from '../src/cli/pool/machines.mjs';
+import { pairMachine, poolMachines, removeMachine, revokeMachine, setSlots } from '../src/cli/pool/machines.mjs';
 import { projectOf } from '../src/cli/pool/source.mjs';
 import { initWorker, readConfig, readPairing, withJobStore } from '../src/cli/pool/worker-home.mjs';
 import { runWorkerCommand } from '../src/cli/pool/worker-command.mjs';
@@ -37,14 +37,12 @@ async function fixture(t, custom = false) {
     return { ok: true, reply: { ...reply, worker: { id: config.workerId, name: config.name } } };
   } };
   const paired = await pairMachine(root, { name: 'paired', link: { kind: 'local', home }, code: init.pairingCode }, { link });
-  const grant = () => allowProject(root, 'paired', projectOf(cwd).key);
-  grant();
   const spec = { id: newJobId(), pin: 'paired', expectedWorkerId: init.config.workerId, expectedPairedAt: paired.pairedAt,
     expectedProject: projectOf(cwd).key, expectedPairingId: paired.pairingId,
     profile: { kind: 'durable-chat-v1', turn: 1, thread: newId(), relativeCwd: '.' }, model: 'openai/gpt-4.1', effort: 'off',
     cwd, briefFile, caller: { kind: 'chat', private: 'MAC_ONLY' } };
   const tick = () => tickPool({ root, link, pollMs: 0, onEnd: () => { throw Error('profile job reached generic session delivery'); } });
-  return { home, root, spec, hooks, calls, grant, tick, link, submit: (more, options) => submitJob(root, { ...spec, ...more }, options).job };
+  return { home, root, spec, hooks, calls, tick, link, submit: (more, options) => submitJob(root, { ...spec, ...more }, options).job };
 }
 
 test('named chat headers bind the source mode and grant only one safe worker folder name', () => {
@@ -162,12 +160,12 @@ test('test chats require an operator-selected runnable image and never replay or
   assert.deepEqual(readPairing(f.home).coordinator, pairing);
 });
 
-test('a changed grant after the model probe prevents the bundled source and words from leaving', async t => {
+test('a revocation after the model probe prevents the bundled source and words from leaving', async t => {
   const f = await fixture(t), { cwd } = f.spec;
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
   git('init', '-q', '--template='); git('-c', 'user.email=a@test.invalid', '-c', 'user.name=test', 'commit', '-q', '--allow-empty', '-m', 'base');
   const job = f.submit({ revision: git('rev-parse', 'HEAD') });
-  f.hooks['profile-probe'] = () => denyProject(f.root, 'paired', projectOf(cwd).key);
+  f.hooks['profile-probe'] = () => revokeMachine(f.root, 'paired');
   await f.tick();
   assert.equal(readJob(f.root, job.id).state, 'refused');
   assert.equal(f.calls.some(x => x.header.job || x.source), false);
@@ -192,7 +190,7 @@ test('a queued grant does not survive removal and re-pair even with the same wor
   const rebound = await pairMachine(f.root, { name: 'paired', link: { kind: 'local', home: f.home }, code: renewed.pairingCode }, { link: f.link, now });
   assert.equal(rebound.workerId, f.spec.expectedWorkerId);
   assert.notEqual(rebound.pairingId, before.pairingId);
-  f.grant(); await f.tick();
+  await f.tick();
   assert.equal(readJob(f.root, before.id).state, 'refused');
   assert.equal(f.calls.some(call => call.header.job), false);
 });

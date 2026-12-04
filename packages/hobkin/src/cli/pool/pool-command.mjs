@@ -1,23 +1,22 @@
-import { isAbsolute, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { refreshMachines, requestCancel, tickPool } from './coordinator.mjs';
 import { readJob, readJobs } from './jobs.mjs';
-import { allowProject, denyProject, listMachines, pairMachine, removeMachine, revokeMachine, setSlots } from './machines.mjs';
-import { projectOf } from './source.mjs';
+import { listMachines, pairByAddress, pairMachine, removeMachine, revokeMachine, setSlots } from './machines.mjs';
 
 /**
- * `hobkin pool`, the compute pool on this Mac (085-compute-pool): pair the user's other machines, allow each its projects,
- * set its slots, revoke or remove it, and see or cancel the jobs that run there. Every answer is JSON. Tokens are never
+ * `hobkin pool`, the compute pool on this Mac (085-compute-pool): pair the user's other machines, set their slots, revoke or remove it, and see or cancel the jobs that run there. Every answer is JSON. Tokens are never
  * printed.
  */
 
 const USAGE = `hobkin pool  the compute pool on this Mac, as JSON
-  list                                   the paired machines: reachable or not, tools, projects, slots used and free
+  list                                   the paired machines: reachable or not, tools, slots used and free
+  pair [name] --ssh <destination> [--slots n]
+                                         pair the machine at ssh <destination>, whose worker is installed at ~/.local/bin/hobkin-worker:
+                                         it makes the pairing code over SSH, and the name is its host unless given
   pair <name> --ssh <destination> --code <code> [--slots n] [--remote-command <line>]
                                          pair a machine that ran hobkin worker init, reached with ssh <destination>
   pair <name> --local <worker home> --code <code> [--slots n]
                                          pair a worker home on this Mac, run as this user, to try the pool out
-  allow <name> <path>                    let a machine work on the project checked out at <path>
-  deny <name> <path>                     take that project back; jobs already sent carry on
   slots <name> <n>                       how many jobs the machine runs at once, shared by everyone who sends work
   revoke <name>                          no new job goes to the machine; jobs it has are still followed to their end
   remove <name>                          forget the machine and ask its worker to forget this hobkin
@@ -45,16 +44,6 @@ const one = (words, what) => {
   return words[0];
 };
 
-/** The project a path names, or the path itself when it is gone, so a project can still be taken back. */
-function projectKey(path) {
-  try {
-    return projectOf(path).key;
-  } catch (error) {
-    if (isAbsolute(path)) return resolve(path);
-    throw error;
-  }
-}
-
 const summary = ({ id, title, state, machine, pin, reason, createdAt, endedAt, cancel, contact, revision }) => ({
   id, title, state, machine: machine ?? null, pin: pin ?? null, ...(reason ? { reason } : {}), createdAt, ...(endedAt ? { endedAt } : {}),
   ...(revision ? { revision } : {}), ...(cancel ? { cancel: cancel.state } : {}), ...(contact?.lost ? { contactLost: contact.since } : {}),
@@ -74,6 +63,12 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
       return 0;
     case 'pair': {
       const { flags, rest } = flagsOf(words, ['--ssh', '--local', '--code', '--slots', '--remote-command']);
+      // An SSH address alone: the worker there makes the code.
+      if (flags.ssh && !flags.code && !flags.local && !flags['remote-command'] && rest.length <= 1) {
+        const slots = flags.slots === undefined ? undefined : Number(flags.slots);
+        print(await pairByAddress(root, { destination: flags.ssh, name: rest[0], slots }, { ...linkOption, now: now() }));
+        return 0;
+      }
       const name = one(rest, 'the machine\'s name, such as hobkin pool pair proxmox-1 --ssh hobkin@proxmox-1 --code ABCD-EFGH');
       if (Boolean(flags.ssh) === Boolean(flags.local)) throw Error('Name how to reach it: --ssh <destination>, or --local <worker home> for a worker on this Mac.');
       if (flags.local && flags['remote-command']) throw Error('--remote-command goes with --ssh.');
@@ -81,13 +76,6 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
         : { kind: 'local', home: resolve(flags.local) };
       const slots = flags.slots === undefined ? undefined : Number(flags.slots);
       print(await pairMachine(root, { name, link: spec, code: flags.code, slots }, { ...linkOption, now: now() }));
-      return 0;
-    }
-    case 'allow':
-    case 'deny': {
-      if (words.length !== 2) throw Error(`hobkin pool ${command} takes a machine's name and the path of a project's checkout.`);
-      const [name, path] = words;
-      print((command === 'allow' ? allowProject : denyProject)(root, name, projectKey(path)));
       return 0;
     }
     case 'slots': {

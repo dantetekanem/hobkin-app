@@ -48,12 +48,18 @@ export interface PoolMachine {
 }
 
 /** The settings a paired worker exposes to the window, never its credential or command. */
+/** A paired machine as Settings shows it: where it is, whether it answers, and whether its worker can run anything yet. */
 export interface PoolDestination {
   name: string
   destination: string | null
-  projects: string[]
   slots: number
   revoked: boolean
+  /** Whether it answered when last asked; null before anyone asked. */
+  reachable: boolean | null
+  /** Its worker says it can run at least one kind of job. False means it needs a worker update or setup. */
+  ready: boolean
+  /** The hobkin version its worker runs, when it said. */
+  version: string | null
 }
 
 export type PoolJobState = 'queued' | 'sending' | 'accepted' | 'running'

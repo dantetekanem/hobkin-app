@@ -198,7 +198,7 @@ function machinesToVisit(tick) {
   const queued = tick.jobs.filter(job => job.state === 'queued');
   return Object.values(tick.settings).filter(machine => {
     const following = tick.jobs.some(job => job.machine === machine.name && holdsSlot(job));
-    const wanted = !machine.revokedAt && queued.some(job => (job.pin ? job.pin === machine.name : (machine.projects ?? []).includes(job.project)));
+    const wanted = !machine.revokedAt && queued.some(job => !job.pin || job.pin === machine.name);
     return (following || wanted) && due(tick, machine.name);
   }).map(machine => machine.name);
 }

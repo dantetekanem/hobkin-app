@@ -53,7 +53,6 @@ function allowedMachine(root, selected, project, { available = false } = {}) {
   check(machine && !machine.revokedAt && UUID.test(selected.workerId ?? '') && machine.workerId === selected.workerId
     && typeof selected.pairedAt === 'string' && machine.pairedAt === selected.pairedAt && SHA256.test(selected.pairingId ?? '')
     && machine.pairingId === selected.pairingId, 'The displayed packet worker is no longer the same approved pairing.');
-  check(machine.projects?.includes(project), 'The selected worker is not allowed this exact checkout.');
   if (available) check(machine.contact?.reachable === true && machine.contact.facts?.capabilities?.includes(PACKET_PROFILE),
     'The selected worker is unavailable or does not advertise packet execution.');
   return fingerprint(machine.link);

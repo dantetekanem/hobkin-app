@@ -8,7 +8,7 @@ const PROJECT = '/work/app';
 const T0 = Date.UTC(2026, 11, 2, 13, 5);
 
 const machine = (name, fields = {}) => ({
-  name, workerId: `worker-${name}`, slots: 1, tools: ['git'], projects: [PROJECT], revokedAt: null,
+  name, workerId: `worker-${name}`, slots: 1, tools: ['git'], revokedAt: null,
   contact: { reachable: true, since: T0, checkedAt: T0, seenAt: T0, error: null, message: null },
   ...fields,
 });
@@ -59,12 +59,12 @@ test('a pinned job waits while its machine is busy or lacks a tool, and says whi
 });
 
 test('an unpinned job that needs a tool no machine has says what is missing and what each machine has', () => {
-  const machines = machinesOf([machine('a', { tools: ['git', 'node'] }), machine('b', { tools: [] }), machine('c', { tools: ['cargo', 'git'], projects: [] })]);
+  const machines = machinesOf([machine('a', { tools: ['git', 'node'] }), machine('b', { tools: [] })]);
 
   const waiting = place(job('job-a', { tools: ['cargo', 'git'] }), machines, []);
 
   assert.equal(waiting.kind, 'wait');
-  assert.equal(waiting.reason, 'Waiting: no machine allowed to work on /work/app has cargo, git. a lacks cargo (it has git, node); b lacks cargo, git (it has no tools).');
+  assert.equal(waiting.reason, 'Waiting: no machine has cargo, git. a lacks cargo (it has git, node); b lacks cargo, git (it has no tools).');
 });
 
 test('an unpinned job waits, naming each machine, when every one that could take it is offline or busy', () => {
@@ -93,9 +93,9 @@ test('a job whose machine fell silent still holds its slot, and an ended one doe
   assert.equal(place(job('job-a'), machines, [{ ...lost, state: 'interrupted' }]).kind, 'send');
 });
 
-test('only a pinned, source-free window chat fits a worker with no project grants', () => {
+test('an empty workspace turn goes only to the pinned worker and pairing its window chat chose', () => {
   const thread = newId();
-  const worker = machine('lab', { workerId: newId(), pairedAt: new Date(T0).toISOString(), token: 'ab'.repeat(32), projects: [] });
+  const worker = machine('lab', { workerId: newId(), pairedAt: new Date(T0).toISOString(), token: 'ab'.repeat(32) });
   const profile = { kind: 'workspace-chat-v1', source: 'empty', workspaceName: 'sandbox', relativeCwd: '.', turn: 1, thread };
   worker.contact.facts = { capabilities: [profile.kind] };
   const pinned = job(chatTurnJobId(thread, 1), { project: emptyScope(thread), pin: worker.name, profile, top: null, cwd: null, revision: null,
@@ -103,23 +103,20 @@ test('only a pinned, source-free window chat fits a worker with no project grant
     caller: { kind: 'chat', run: 'hobkin:a1b2c3d4:1' } });
   const decision = change => place({ ...pinned, ...change }, { lab: worker }, []).kind;
   assert.equal(decision({}), 'send');
-  for (const change of [{ pin: null }, { profile: undefined }, { caller: { kind: 'cli' } }, { project: PROJECT }, { revision: 'a'.repeat(40) },
-    { top: PROJECT }, { cwd: PROJECT }, { expectedWorkerId: newId() }, { pairingId: '0'.repeat(64) }, { id: 'job-000000000000' },
-    { profile: { ...profile, kind: 'owned-subagent-v1' } }, { profile: { ...profile, source: 'project' } }]) assert.equal(decision(change), 'refuse');
+  for (const change of [{ pin: null }, { caller: { kind: 'cli' } }, { project: PROJECT }, { revision: 'a'.repeat(40) },
+    { top: PROJECT }, { cwd: PROJECT }, { expectedWorkerId: newId() }, { pairingId: '0'.repeat(64) }, { id: 'job-000000000000' }]) assert.equal(decision(change), 'refuse');
   worker.contact.facts.capabilities = ['durable-chat-v1'];
   assert.equal(decision({}), 'refuse');
 });
 
-test('a job is refused when its machine is unknown, revoked or not allowed its project, and when no machine may take its project', () => {
-  const machines = machinesOf([machine('vm1'), machine('old', { revokedAt: T0 }), machine('other', { projects: ['/work/else'] })]);
+test('any machine not revoked takes a job for any project, and a job for an unknown or revoked machine, or with none left, is refused', () => {
+  const machines = machinesOf([machine('vm1'), machine('old', { revokedAt: T0 })]);
 
+  assert.deepEqual(place(job('job-a', { project: '/work/private' }), machines, []), { kind: 'send', machine: 'vm1' });
+  assert.deepEqual(place(job('job-a', { project: '/work/private', pin: 'vm1' }), machines, []), { kind: 'send', machine: 'vm1' });
   assert.deepEqual(place(job('job-a', { pin: 'ghost' }), machines, []), { kind: 'refuse', reason: 'No machine named ghost is paired with this hobkin.' });
   assert.deepEqual(place(job('job-a', { pin: 'old' }), machines, []), { kind: 'refuse', reason: 'old was revoked on 2026-12-02 13:05 UTC and takes no new jobs.' });
-  assert.deepEqual(place(job('job-a', { pin: 'other' }), machines, []),
-    { kind: 'refuse', reason: 'other is not allowed to work on /work/app. Allow it with hobkin pool allow other /work/app.' });
-  assert.deepEqual(place(job('job-a', { project: '/work/private' }), machines, []),
-    { kind: 'refuse', reason: 'No paired machine is allowed to work on /work/private. Allow one with hobkin pool allow <machine> /work/private.' });
   assert.deepEqual(place(job('job-a'), machinesOf([machine('old', { revokedAt: T0 })]), []),
-    { kind: 'refuse', reason: 'No paired machine is allowed to work on /work/app. Allow one with hobkin pool allow <machine> /work/app.' });
+    { kind: 'refuse', reason: 'No paired machine takes new jobs. Pair one with hobkin pool pair --ssh <address>.' });
   assert.equal(place(job('job-a'), {}, []).kind, 'refuse', 'nothing paired');
 });

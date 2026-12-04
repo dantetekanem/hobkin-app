@@ -1512,23 +1512,19 @@ export const COMMANDS = {
     args: Type.Object({ cwd: Type.Optional(absolutePath) }, { additionalProperties: false }),
   },
   'pool.destinations': {
-    description: 'Read paired worker destinations and their project access without contacting them.',
+    description: 'Read paired worker destinations, whether they answered and whether their worker is ready, without contacting them.',
     runs: 'host', args: nothing,
   },
   'pool.pair': {
-    description: 'Pair an SSH worker with its one-time code. No projects are granted.',
+    description: 'Pair an SSH worker by its address: its installed worker makes the pairing code over SSH. A one-time code from the worker still works.',
     runs: 'host', outside: true,
     args: Type.Object({
-      name: poolMachineName,
-      destination: Type.String({ maxLength: 253, pattern: /^(?![Rr][Oo][Oo][Tt]@)\w[\w.-]*@[\w:\[][\w.:%\[\]-]*$/.source }),
-      code: Type.String({ pattern: '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$' }),
+      name: Type.Optional(poolMachineName),
+      // user@host or an ssh config alias, never root.
+      destination: Type.String({ maxLength: 253, pattern: /^(?![Rr][Oo][Oo][Tt]@)(?:\w[\w.-]*@)?[\w:\[][\w.:%\[\]-]*$/.source }),
+      code: Type.Optional(Type.String({ pattern: '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$' })),
     }, { additionalProperties: false }),
-    rule: ({ name, destination, code }) => `${name} ${destination}`.toUpperCase().includes(String(code)) ? 'must keep the code out of the worker name and destination' : null,
-  },
-  'pool.project': {
-    description: 'Grant or remove a paired worker’s access to one checkout.',
-    runs: 'host', outside: true,
-    args: Type.Object({ name: poolMachineName, cwd: absolutePath, allow: Type.Boolean() }, { additionalProperties: false }),
+    rule: ({ name, destination, code }) => code !== undefined && `${name ?? ''} ${destination}`.toUpperCase().includes(String(code)) ? 'must keep the code out of the worker name and destination' : null,
   },
   'pool.remove': {
     description: 'Forget a paired SSH worker and try to unpair it. Refused while it holds a job.',
@@ -2137,7 +2133,6 @@ export interface CommandResults {
   'pool.overview': PoolOverview
   'pool.destinations': { destinations: PoolDestination[] }
   'pool.pair': { name: string }
-  'pool.project': { name: string }
   'pool.remove': { name: string; unpaired: boolean }
   /** The whole run. */
   'proof.get': ProofRun
@@ -2345,7 +2340,7 @@ export function checkArguments(name: string, args: unknown): ArgumentCheck {
   }
 
   // Even unexpected property names can contain the worker code. Never quote a rejected pairing request.
-  if (name === 'pool.pair') return { ok: false, code: 'invalid-arguments', message: 'Enter a lowercase worker name, an unprivileged SSH user@host and the one-time code from the worker.' }
+  if (name === 'pool.pair') return { ok: false, code: 'invalid-arguments', message: 'Enter the machine’s SSH address, such as hobkin@box or an ssh config alias, never root, and optionally a lowercase name.' }
 
   // The most specific error names the argument. An extra property is reported on the object that holds it.
   const errors = Errors(schema, args)

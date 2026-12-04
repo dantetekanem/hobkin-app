@@ -8,7 +8,7 @@ import { changeRun, readRun, runDirectory } from '../src/cli/ludicrous/run.mjs';
 import { sha256 } from '../src/cli/pool/protocol.mjs';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
-import { allowProject, listMachines, pairMachine } from '../src/cli/pool/machines.mjs';
+import { listMachines, pairMachine } from '../src/cli/pool/machines.mjs';
 import { tickPool } from '../src/cli/pool/coordinator.mjs';
 import { initWorker, readConfig } from '../src/cli/pool/worker-home.mjs';
 import { answerOp } from '../src/cli/pool/worker-ops.mjs';
@@ -29,7 +29,7 @@ async function setup(t) {
   const run = changeRun(h.root, readRun(h.root), { phase: 'plan-ready', approved: false });
   const directory = runDirectory(h.root, run.id);
   const pairedAt = new Date(h.clock.now).toISOString();
-  const machine = { ...workerMachine, link: { kind: 'local', home: join(h.base, 'studio') }, projects: [h.folder], pairedAt, slots: 1, token: '1'.repeat(64), tools: [] };
+  const machine = { ...workerMachine, link: { kind: 'local', home: join(h.base, 'studio') }, pairedAt, slots: 1, token: '1'.repeat(64), tools: [] };
   const machines = m => writeJson(join(poolFolder(h.root), 'machines.json'), { studio: m });
   const contact = capabilities => writeJson(join(poolFolder(h.root), 'contact.json'), { studio: { reachable: true, facts: { capabilities, tools: [] } } });
   machines(machine); contact(caps);
@@ -47,7 +47,6 @@ test('Go approves one exact project, run, pairing and positive capability; plann
   assert.deepEqual(readJobs(h.root), []);
   await assert.rejects(h.conductor.goOnCompute({ runId: 'another-run', workerMachine }));
   h.contact([]); await assert.rejects(h.go()); h.contact(caps);
-  h.machines({ ...h.machine, projects: [] }); await assert.rejects(h.go());
   h.machines({ ...h.machine, workerId: '3af11c66-e919-4a23-9ec0-123456789abc' }); await assert.rejects(h.go());
   assert.equal(readRun(h.root).phase, 'plan-ready');
   assert.equal(readJobs(h.root).length, 0);
@@ -87,7 +86,6 @@ test('a second plan within the same minute cannot reuse a stale Go or a differen
   await assert.rejects(h.go());
   const other = await setup(t);
   changeRun(h.root, next, { phase: 'plan-ready', planned: true, folder: other.folder, branch: other.run.branch });
-  h.machines({ ...h.machine, projects: [h.folder, other.folder] });
   await assert.rejects(h.conductor.goOnCompute({ runId: next.id, workerMachine: h.displayed }), /registered project/);
   assert.equal(readJobs(h.root).length, 0);
 });
@@ -181,7 +179,6 @@ test('the selected worker actually runs the packet Pi, returns its scoped propos
     return { ok: true, reply: { ...reply, worker: { id: config.workerId, name: config.name } } };
   } };
   const { name, workerId, pairedAt, pairingId } = await pairMachine(h.root, { name: 'remote', link: { kind: 'local', home: workerHome }, code: init.pairingCode }, { link });
-  allowProject(h.root, name, h.folder);
   const config = h.conductor.config;
   h.conductor.config = { ...config, tiers: { ...config.tiers, high: { model: 'openai/gpt-4.1', effort: 'off' } } };
   await h.conductor.goOnCompute({ runId: h.run.id, workerMachine: { name, workerId, pairedAt, pairingId } });

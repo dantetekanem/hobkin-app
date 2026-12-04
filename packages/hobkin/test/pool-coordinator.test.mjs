@@ -3,13 +3,15 @@
 // the same coordinator against real worker processes.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MOST_BRIEF_BYTES, newId } from '../src/cli/pool/protocol.mjs';
 import { startSession } from '../src/cli/session.mjs';
-import { allowProject, pairMachine, readMachines, revokeMachine } from '../src/cli/pool/machines.mjs';
-import { readJob, readJobs } from '../src/cli/pool/jobs.mjs';
+import { pairByAddress, pairMachine, readMachines, revokeMachine } from '../src/cli/pool/machines.mjs';
+import { createLink } from '../src/cli/pool/link.mjs';
+import { poolFolder, readJob, readJobs } from '../src/cli/pool/jobs.mjs';
 import { requestCancel, submitJob, tickPool } from '../src/cli/pool/coordinator.mjs';
 import { runPoolCommand } from '../src/cli/pool/pool-command.mjs';
 import { projectOf } from '../src/cli/pool/source.mjs';
@@ -117,7 +119,6 @@ async function pool(t, specs) {
   const link = fakeLink(workers);
   for (const name of Object.keys(specs)) {
     await pairMachine(space.root, { name, link: { kind: 'local', home: `/fake/${name}` }, code: 'ABCD-EFGH' }, { link, now: Date.now() });
-    allowProject(space.root, name, space.key);
   }
   return { ...space, link, workers: byName };
 }
@@ -279,23 +280,96 @@ test('a cancel before sending ends the job here, and one after the end is too la
   assert.deepEqual(readJobs(space.root).map(each => each.id), [queued.id, done.id]);
 });
 
-test('the pool command lists machines without their tokens and allows projects by path', async t => {
+test('the pool command lists machines without their tokens', async t => {
   const space = await pool(t, { vm1: { tools: ['git', 'cargo'] } });
   const out = { text: '', write(chunk) { this.text += chunk; return true; } };
 
-  await runPoolCommand(space.root, ['allow', 'vm1', join(space.project, '.')], { output: out });
-  out.text = '';
   await runPoolCommand(space.root, ['list'], { output: out });
 
   const [listed] = JSON.parse(out.text);
   assert.equal(listed.name, 'vm1');
-  assert.deepEqual(listed.projects, [space.key]);
   assert.deepEqual(listed.tools, ['git', 'cargo']);
   assert.equal(listed.free, 1);
   assert.equal('token' in listed, false);
   assert.equal(out.text.includes(readMachines(space.root).vm1.token), false);
   await assert.rejects(runPoolCommand(space.root, ['pair', 'vm2', '--code', 'ABCD-EFGH'], { output: out }), /--ssh/);
   await assert.rejects(runPoolCommand(space.root, ['pair', 'vm2', '--ssh', '-oProxyCommand=x', '--code', 'ABCD-EFGH'], { output: out }), /destination/);
+});
+
+test('a machine given by its SSH address alone pairs with a fresh code its worker makes over SSH, and the code is never kept or shown', async t => {
+  const space = scratch(t);
+  const workers = { 'hobkin@Box-1.lan': fakeWorker('box'), studio: fakeWorker('studio') };
+  for (const worker of Object.values(workers)) worker.code = null;
+  const fresh = 'WXYZ-2345';
+  const calls = [];
+  const link = {
+    async newCode(destination) {
+      calls.push(`${destination}:new-code`);
+      workers[destination].code = fresh;
+      return { ok: true, code: fresh };
+    },
+    async call(machine, header) {
+      calls.push(`${machine.link.destination}:${header.op}`);
+      return { ok: true, reply: answer(workers[machine.link.destination], header) };
+    },
+  };
+  const out = { text: '', write(chunk) { this.text += chunk; return true; } };
+
+  await runPoolCommand(space.root, ['pair', '--ssh', 'hobkin@Box-1.lan'], { output: out, link });
+  const alias = await pairByAddress(space.root, { destination: 'studio', name: 'mac-mini' }, { link });
+
+  assert.equal(JSON.parse(out.text).name, 'box-1-lan', 'named after its host');
+  assert.equal(alias.name, 'mac-mini');
+  const machines = readMachines(space.root);
+  assert.deepEqual(machines['box-1-lan'].link, { kind: 'ssh', destination: 'hobkin@Box-1.lan', remoteCommand: '~/.local/bin/hobkin-worker op' });
+  assert.deepEqual(machines['mac-mini'].link, { kind: 'ssh', destination: 'studio', remoteCommand: '~/.local/bin/hobkin-worker op' });
+  assert.deepEqual(calls, ['hobkin@Box-1.lan:new-code', 'hobkin@Box-1.lan:hello', 'hobkin@Box-1.lan:pair', 'studio:new-code', 'studio:hello', 'studio:pair']);
+  assert.equal(workers.studio.paired.token, machines['mac-mini'].token);
+  for (const file of ['machines.json', 'contact.json']) assert.equal(readFileSync(join(poolFolder(space.root), file), 'utf8').includes(fresh), false);
+  assert.equal(`${out.text}${JSON.stringify(alias)}`.includes(fresh), false);
+});
+
+test('adding a machine by its address says in one sentence when no worker is installed there or it is paired elsewhere', async t => {
+  const space = scratch(t);
+  const said = reason => ({ async newCode() { return { ok: false, reason, message: 'It gave no reply (exit 1).' }; }, async call() { throw Error('Nothing pairs without a code.'); } });
+
+  await assert.rejects(pairByAddress(space.root, { destination: 'hobkin@box' }, { link: said('no-worker') }),
+    { message: 'No worker is installed at ~/.local/bin/hobkin-worker on hobkin@box.' });
+  await assert.rejects(pairByAddress(space.root, { destination: 'hobkin@box' }, { link: said('paired') }),
+    { message: 'The worker on hobkin@box is already paired elsewhere, so run ~/.local/bin/hobkin-worker init --reset there first.' });
+  assert.deepEqual(readMachines(space.root), {});
+});
+
+test('the link asks the installed worker over SSH for a fresh code, and tells a missing or already paired worker apart', async () => {
+  const runs = [];
+  const results = [
+    { stdout: 'Welcome to box\n{\n  "workerId": "w",\n  "pairingCode": "WXYZ-2345",\n  "paired": false\n}\n' },
+    { code: 127, stderr: 'bash: line 1: /home/hobkin/.local/bin/hobkin-worker: No such file or directory\n' },
+    { code: 1, stderr: 'hobkin worker init: This worker is paired already, and --new-code only replaces a code nobody used.\n' },
+    { code: 255, stderr: 'ssh: connect to host box port 22: Connection refused\n' },
+  ];
+  const spawn = (file, args) => {
+    runs.push([file, ...args]);
+    const { code = 0, stdout = '', stderr = '' } = results.shift();
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} });
+    child.stdin = { on() {}, end() {
+      setImmediate(() => {
+        if (stdout) child.stdout.emit('data', Buffer.from(stdout));
+        if (stderr) child.stderr.emit('data', Buffer.from(stderr));
+        child.emit('close', code, null);
+      });
+    } };
+    return child;
+  };
+  const link = createLink({ spawn });
+
+  assert.deepEqual(await link.newCode('hobkin@box'), { ok: true, code: 'WXYZ-2345' });
+  assert.equal(runs[0][0], 'ssh');
+  assert.ok(runs[0].includes('StrictHostKeyChecking=yes') && runs[0].includes('BatchMode=yes'));
+  assert.deepEqual(runs[0].slice(-3), ['--', 'hobkin@box', '~/.local/bin/hobkin-worker init --new-code']);
+  assert.equal((await link.newCode('hobkin@box')).reason, 'no-worker');
+  assert.equal((await link.newCode('hobkin@box')).reason, 'paired');
+  assert.equal((await link.newCode('hobkin@box')).reason, 'unreachable');
 });
 
 test('a brief too long to reach an agent on Linux as one argument is refused before the session starts', async t => {

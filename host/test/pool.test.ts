@@ -30,7 +30,7 @@ test('pool overview projects public machine facts and only active jobs', async (
     writeFileSync(join(pool, 'machines.json'), JSON.stringify({
       alpha: { ...machine, name: 'alpha', workerId: '6d08943b-f091-4ac6-8dcc-0c299e88ce95', pairedAt: '2026-12-03T01:00:00.000Z' },
       beta: { ...machine, name: 'beta', revokedAt: 'yesterday' },
-      gamma: { ...machine, name: 'gamma', projects: [] },
+      gamma: { ...machine, name: 'gamma' },
     }))
     writeFileSync(join(pool, 'contact.json'), JSON.stringify({
       alpha: { reachable: false, facts: { capabilities: ['durable-chat-v1', 'private-detail'] } },
@@ -52,7 +52,7 @@ test('pool overview projects public machine facts and only active jobs', async (
       machines: [
         { name: 'alpha', workerId: '6d08943b-f091-4ac6-8dcc-0c299e88ce95', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: expect.stringMatching(/^[0-9a-f]{64}$/), capabilities: ['durable-chat-v1'], eligible: true, revoked: false, reachable: false, occupied: 1, slots: 2, free: 1 },
         { name: 'beta', eligible: false, revoked: true, reachable: true, occupied: 0, slots: 2, free: 0 },
-        { name: 'gamma', capabilities: ['workspace-chat-v1', 'test-chat-v1'], eligible: false, revoked: false, reachable: true, occupied: 0, slots: 2, free: 2 },
+        { name: 'gamma', capabilities: ['workspace-chat-v1', 'test-chat-v1'], eligible: true, revoked: false, reachable: true, occupied: 0, slots: 2, free: 2 },
       ],
       jobs: [
         { id: 'job-000000000001', title: '1', state: 'running', machine: 'alpha', pin: null, contactLost: true, cancelPending: true },
@@ -73,52 +73,58 @@ const code = ['FAKE', 'TEST'].join('-')
 const pair = (name: string) => ({ name, destination: `worker@${name}.test`, code })
 const receipt = (name: string) => ({ ok: true as const, value: { name } })
 
-test('Settings manages two independent machines in the same persistent pool as placement', () => withPool(async root => {
+test('Settings pairs machines by code or by address alone, lists them with no project lists, and any one takes any project', () => withPool(async root => {
   const ids = new Map<string, string>()
   const calls: string[] = []
-  const link: PoolLink = { async call(machine, request) {
-    calls.push(`${machine.name}:${request.op}`)
-    expect(machine.link).toEqual({ kind: 'ssh', destination: pair(machine.name).destination })
-    if (request.op === 'pair') expect(request.code === code).toBe(true)
-    if (!ids.has(machine.name)) ids.set(machine.name, crypto.randomUUID())
-    return { ok: true, reply: { ok: true, open: true, worker: { id: ids.get(machine.name)! }, slots: 2, tools: ['private-detail'] } }
-  } }
+  const fresh = ['WXYZ', '2345'].join('-')
+  const link: PoolLink = {
+    async newCode(destination: string) {
+      calls.push(`${destination}:new-code`)
+      return { ok: true as const, code: fresh }
+    },
+    async call(machine, request) {
+      calls.push(`${machine.name}:${request.op}`)
+      if (request.op === 'pair') expect(request.code === code || request.code === fresh).toBe(true)
+      if (!ids.has(machine.name)) ids.set(machine.name, crypto.randomUUID())
+      return { ok: true, reply: { ok: true, open: true, worker: { id: ids.get(machine.name)! }, slots: 2, tools: ['private-detail'], hobkin: '0.4.4', capabilities: ['durable-chat-v1'] } }
+    },
+  }
   const open = () => poolHandlers(() => root, { live: true, real: true, link })
   const handlers = open()
-  for (const name of ['first', 'second']) expect(await runCommand(handlers, 'pool.pair', pair(name))).toEqual(receipt(name))
-  expect(calls).toEqual(['first:hello', 'first:pair', 'second:hello', 'second:pair'])
-  expect(readFileSync(join(root, 'runtime/pool/machines.json'), 'utf8').includes(code)).toBe(false)
+  expect(await runCommand(handlers, 'pool.pair', pair('first'))).toEqual(receipt('first'))
+  // An address alone: the worker there makes the code, and the machine is named after its host.
+  expect(await runCommand(handlers, 'pool.pair', { destination: 'worker@second.test' })).toEqual(receipt('second-test'))
+  expect(calls).toEqual(['first:hello', 'first:pair', 'worker@second.test:new-code', 'second-test:hello', 'second-test:pair'])
+  const saved = readFileSync(join(root, 'runtime/pool/machines.json'), 'utf8')
+  expect(saved.includes(code) || saved.includes(fresh)).toBe(false)
   const list = () => runCommand(open(), 'pool.destinations', {})
-  const view = (name: string, projects: string[] = []) => ({ name, destination: pair(name).destination, projects, slots: 2, revoked: false })
-  expect(await list()).toEqual({ ok: true, value: { destinations: [view('first'), view('second')] } })
+  const view = (name: string, destination: string) => ({ name, destination, slots: 2, revoked: false, reachable: true, ready: true, version: '0.4.4' })
+  expect(await list()).toEqual({ ok: true, value: { destinations: [view('first', 'worker@first.test'), view('second-test', 'worker@second.test')] } })
   expect((await runCommand(handlers, 'pool.pair', pair('first'))).ok).toBe(false)
-  expect(calls).toHaveLength(4)
 
   const checkout = join(root, 'project')
   const cwd = join(checkout, 'subdir')
   mkdirSync(cwd, { recursive: true })
   execFileSync('git', ['init', '-q', checkout])
-  const key = realpathSync(checkout)
-  const grant = (name: string, allow: boolean) => runCommand(handlers, 'pool.project', { name, cwd, allow })
-  expect(await grant('second', true)).toEqual(receipt('second'))
-  expect(await grant('first', true)).toEqual(receipt('first'))
-  expect(await grant('first', false)).toEqual(receipt('first'))
-  expect(await list()).toEqual({ ok: true, value: { destinations: [view('first'), view('second', [key])] } })
-  expect(await runCommand(handlers, 'pool.overview', { cwd })).toMatchObject({ value: { machines: [{ name: 'first', eligible: false }, { name: 'second', eligible: true }] } })
+  expect(await runCommand(handlers, 'pool.overview', { cwd })).toMatchObject({ value: { machines: [{ name: 'first', eligible: true }, { name: 'second-test', eligible: true }] } })
 
   const id = 'job-000000000001'
   const jobs = join(root, 'runtime/pool/jobs')
   mkdirSync(jobs)
-  writeFileSync(join(jobs, `${id}.json`), JSON.stringify({ id, machine: 'second', state: 'running' }))
-  expect((await runCommand(handlers, 'pool.remove', { name: 'second' })).ok).toBe(false)
+  writeFileSync(join(jobs, `${id}.json`), JSON.stringify({ id, machine: 'second-test', state: 'running' }))
+  expect((await runCommand(handlers, 'pool.remove', { name: 'second-test' })).ok).toBe(false)
   expect(await runCommand(handlers, 'pool.remove', { name: 'first' })).toEqual({ ok: true, value: { name: 'first', unpaired: true } })
-  expect(calls.slice(4)).toEqual(['first:unpair'])
-  expect(await list()).toEqual({ ok: true, value: { destinations: [view('second', [key])] } })
-  // A moved checkout must not leave behind a grant that cannot be taken back.
-  rmSync(checkout, { recursive: true })
-  expect((await runCommand(handlers, 'pool.project', { name: 'second', cwd: key, allow: true })).ok).toBe(false)
-  expect(await runCommand(handlers, 'pool.project', { name: 'second', cwd: key, allow: false })).toEqual(receipt('second'))
-  expect(await list()).toEqual({ ok: true, value: { destinations: [view('second')] } })
+  expect(calls.slice(5)).toEqual(['first:unpair'])
+  expect(await list()).toEqual({ ok: true, value: { destinations: [view('second-test', 'worker@second.test')] } })
+}))
+
+test('adding a machine by address says plainly when no worker is installed there', () => withPool(async root => {
+  const link: PoolLink = {
+    async newCode() { return { ok: false as const, reason: 'no-worker', message: 'exit 127' } },
+    async call() { throw Error('Nothing pairs without a code.') },
+  }
+  const refused = await runCommand(poolHandlers(() => root, { live: true, real: true, link }), 'pool.pair', { destination: 'worker@box.test' })
+  expect(refused).toMatchObject({ ok: false, error: { message: 'No worker is installed at ~/.local/bin/hobkin-worker on worker@box.test.' } })
 }))
 
 test('local worker settings reveal its permissions but not its link or private configuration', () => withPool(async root => {
@@ -128,7 +134,7 @@ test('local worker settings reveal its permissions but not its link or private c
     name: 'old', link: { kind: 'local', home: '/private-worker-home' }, token: 'private-token', slots: 1, projects: ['/checkout'], revokedAt: 'yesterday',
   } }))
   expect(await runCommand(poolHandlers(() => root), 'pool.destinations', {})).toEqual({ ok: true, value: { destinations: [
-    { name: 'old', destination: null, projects: ['/checkout'], slots: 1, revoked: true },
+    { name: 'old', destination: null, slots: 1, revoked: true, reachable: null, ready: false, version: null },
   ] } })
 }))
 
@@ -167,13 +173,12 @@ test('Settings only pairs an unprivileged SSH target with the standard command',
     expect(refused).toMatchObject({ ok: false, error: { code: 'invalid-arguments' } })
     expect(JSON.stringify(refused).includes(code)).toBe(false)
   }
-  expect((await runCommand(handlers, 'pool.project', { name: good.name, cwd: 'relative', allow: true })).ok).toBe(false)
   expect(calls).toBe(0)
   expect(existsSync(join(root, 'runtime/pool'))).toBe(false)
 }))
 
-test('only the user on the real live host may change the pool', () => withPool(async root => {
-  const mutations = [['pool.pair', pair('one')], ['pool.project', { name: 'one', cwd: root, allow: true }], ['pool.remove', { name: 'one' }]] as const
+test('only the user on the real live host may change the pool', () => withPool(async () => {
+  const mutations = [['pool.pair', pair('one')], ['pool.remove', { name: 'one' }]] as const
   const client = createClientTool({ run: async () => { throw Error('unexpected dispatch') } })
   for (const [name, args] of mutations) {
     await expect(client.execute('check', { action: 'run', name, args })).rejects.toThrow('needs the user')

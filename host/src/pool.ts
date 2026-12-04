@@ -1,29 +1,18 @@
-import { allowProject, denyProject, listMachines, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
+import { listMachines, pairByAddress, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
 import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
-import { projectOf } from 'hobkin/src/cli/pool/source.mjs'
 import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 const isActive = (state: string): state is PoolJobState =>
   state === 'queued' || state === 'sending' || state === 'accepted' || state === 'running'
 
-function projectKey(cwd?: string): string | null {
-  if (!cwd) return null
-  try {
-    return projectOf(cwd).key
-  } catch {
-    return null // Do not offer a worker when the selected checkout cannot be identified.
-  }
-}
-
-/** Only the last known facts the window needs. Reading this never contacts a worker. */
-function overview(root: string, cwd?: string): PoolOverview {
-  const project = projectKey(cwd)
-  const machines = registeredMachines(root).map(({ name, workerId, pairedAt, pairingId, facts, projects, revokedAt, reachable, occupied, slots, free }) => ({
+/** Only the last known facts the window needs. Reading this never contacts a worker. Any machine not revoked takes any project. */
+function overview(root: string): PoolOverview {
+  const machines = registeredMachines(root).map(({ name, workerId, pairedAt, pairingId, facts, revokedAt, reachable, occupied, slots, free }) => ({
     name,
     ...(workerId && pairedAt && pairingId ? { workerId, pairedAt, pairingId } : {}),
     ...(Array.isArray(facts?.capabilities) ? { capabilities: POOL_CAPABILITIES.filter(cap => (facts.capabilities as unknown[]).includes(cap)) } : {}),
-    eligible: !revokedAt && project !== null && (projects ?? []).includes(project),
+    eligible: !revokedAt,
     revoked: Boolean(revokedAt),
     reachable: reachable ?? null,
     occupied,
@@ -56,14 +45,19 @@ function registeredMachines(root: string) {
 }
 
 function destinations(root: string) {
-  return registeredMachines(root).map(({ name, link, projects, slots, revokedAt }) => ({
+  return registeredMachines(root).map(({ name, link, slots, revokedAt, reachable, facts }) => ({
     name,
     destination: link?.kind === 'ssh' ? link.destination : null,
-    projects: projects ?? [],
     slots,
     revoked: Boolean(revokedAt),
+    reachable: reachable ?? null,
+    ready: Array.isArray(facts?.capabilities) && POOL_CAPABILITIES.some(cap => (facts.capabilities as unknown[]).includes(cap)),
+    version: typeof facts?.hobkin === 'string' ? facts.hobkin : null,
   }))
 }
+
+/** Our own sentences about adding a machine by address, which name only its address, may reach the window as they are. */
+const SAID = /^(No worker is installed at |The worker on .* is already paired elsewhere)/
 
 interface PoolSettings {
   live?: boolean
@@ -77,29 +71,25 @@ export function poolHandlers(root: () => string, { live, real, link }: PoolSetti
     return root()
   }
   return {
-    'pool.overview': ({ cwd }) => overview(root(), cwd),
+    'pool.overview': () => overview(root()),
     'pool.destinations': () => ({ destinations: destinations(root()) }),
     'pool.pair': async ({ name, destination, code }) => {
       const home = writableRoot()
+      if (code === undefined) {
+        // The address alone: the worker there makes the code over SSH, and it never comes back here.
+        try {
+          return { name: (await pairByAddress(home, { destination, ...(name ? { name } : {}) }, { link })).name }
+        } catch (error) {
+          const said = error instanceof Error ? error.message : ''
+          throw new Unavailable(SAID.test(said) ? said : `Could not pair ${destination}. Check that this Mac trusts its SSH host key and that its worker is installed.`)
+        }
+      }
+      if (!name) throw new Unavailable('A pairing code needs a worker name.')
       try {
         await pairMachine(home, { name, link: { kind: 'ssh', destination }, code }, { link })
       } catch {
         // SSH stderr and worker refusals can repeat anything they received, including the one-time code.
         throw new Unavailable('Could not pair the worker. Check that its name is unused, its SSH host key is trusted, and the worker is waiting with a fresh code.')
-      }
-      return { name }
-    },
-    'pool.project': ({ name, cwd, allow }) => {
-      const home = writableRoot()
-      // A saved canonical path can still be revoked after the checkout moves.
-      const savedGrant = !allow && registeredMachines(home).some(machine => machine.name === name && machine.projects?.includes(cwd))
-      const key = savedGrant ? cwd : projectKey(cwd)
-      if (!key) throw new Unavailable('Choose an existing checkout folder.')
-      try {
-        if (allow) allowProject(home, name, key)
-        else denyProject(home, name, key)
-      } catch {
-        throw new Unavailable('Could not change project access. Refresh the paired workers.')
       }
       return { name }
     },

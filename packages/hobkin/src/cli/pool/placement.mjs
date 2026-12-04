@@ -20,10 +20,11 @@ const at = time => (Number.isFinite(time) ? `${new Date(time).toISOString().slic
 
 const limitOf = machine => (Number.isSafeInteger(machine.slots) && machine.slots > 0 ? machine.slots : 1);
 const toolsOf = machine => (Array.isArray(machine.tools) ? machine.tools : []);
-// The only grant-free scope is not a Mac path. It cannot carry a revision, select another worker, or go unpinned.
-// The coordinator separately checks the window's persisted turn before it can send a named workspace job.
+// Any paired machine takes any project's job: the user chose the machine and what it gets at launch. The only scope that is no
+// Mac path, an empty workspace, cannot carry a revision, select another worker, or go unpinned. The coordinator separately
+// checks the window's persisted turn before it can send a named workspace job.
 export function allowedProject(machine, job) {
-  if (!emptyWorkspace(job.profile)) return Array.isArray(machine.projects) && machine.projects.includes(job.project);
+  if (!emptyWorkspace(job.profile)) return true;
   const { thread, turn } = job.profile;
   return validProfile(job.profile, job.id) && job.project === emptyScope(thread) && job.revision === null && job.top === null && job.cwd === null
     && job.id === chatTurnJobId(thread, turn) && job.caller?.kind === 'chat' && typeof job.caller.run === 'string' && isTurnRunId(job.caller.run) && job.caller.run.endsWith(`:${turn}`)
@@ -52,9 +53,7 @@ function placePinned(job, machines, jobs) {
   const machine = Object.hasOwn(machines, job.pin) ? machines[job.pin] : null;
   if (!machine) return { kind: 'refuse', reason: `No machine named ${job.pin} is paired with this hobkin.` };
   if (machine.revokedAt) return { kind: 'refuse', reason: `${machine.name} was revoked on ${at(machine.revokedAt)} and takes no new jobs.` };
-  if (!allowedProject(machine, job)) {
-    return { kind: 'refuse', reason: `${machine.name} is not allowed to work on ${job.project}. Allow it with hobkin pool allow ${machine.name} ${job.project}.` };
-  }
+  if (!allowedProject(machine, job)) return { kind: 'refuse', reason: `${machine.name} cannot take this empty workspace: its window did not grant it.` };
   const why = [];
   if (!online(machine)) why.push(offlineWords(machine));
   const missing = missingOn(machine, job);
@@ -67,12 +66,12 @@ function placeAnywhere(job, machines, jobs) {
   const byName = Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
   const candidates = byName.filter(machine => !machine.revokedAt && allowedProject(machine, job));
   if (!candidates.length) {
-    return { kind: 'refuse', reason: `No paired machine is allowed to work on ${job.project}. Allow one with hobkin pool allow <machine> ${job.project}.` };
+    return { kind: 'refuse', reason: 'No paired machine takes new jobs. Pair one with hobkin pool pair --ssh <address>.' };
   }
   const equipped = candidates.filter(machine => !missingOn(machine, job).length);
   if (!equipped.length) {
     const each = candidates.map(machine => `${machine.name} lacks ${missingOn(machine, job).join(', ')} (${hasWords(machine)})`);
-    return { kind: 'wait', reason: `Waiting: no machine allowed to work on ${job.project} has ${job.tools.join(', ')}. ${each.join('; ')}.` };
+    return { kind: 'wait', reason: `Waiting: no machine has ${job.tools.join(', ')}. ${each.join('; ')}.` };
   }
   const free = equipped.filter(machine => online(machine) && occupied(machine.name, jobs) < limitOf(machine));
   if (!free.length) {

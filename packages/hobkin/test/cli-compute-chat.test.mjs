@@ -30,7 +30,7 @@ async function fixture(t, { checkout = true } = {}) {
   }
   const config = initialize(root, { cwd });
   const target = { name: 'test', workerId: randomUUID(), pairedAt: new Date().toISOString() };
-  const machine = { ...target, link: { kind: 'local', home: join(base, 'worker') }, token: 'ab'.repeat(32), projects: [project], slots: 1 };
+  const machine = { ...target, link: { kind: 'local', home: join(base, 'worker') }, token: 'ab'.repeat(32), slots: 1 };
   const pair = (changes = {}) => writePrivate(join(poolFolder(root), 'machines.json'), JSON.stringify({ test: { ...machine, ...changes } }));
   pair();
   target.pairingId = poolMachines(root).test.pairingId;
@@ -96,7 +96,6 @@ for (const [kind, source, testing] of [
 ]) test(`${kind}: two external turns share one worker thread across restart, without local dispatch`, async t => {
   const empty = source === 'empty';
   const f = await fixture(t, { checkout: !empty });
-  if (empty) f.pair({ projects: [] });
   f.advertise(kind);
   const worker = chatWorker(f, kind);
   const workspace = { name: 'Sandbox_1', source, testing };
@@ -159,7 +158,6 @@ for (const [kind, source, testing] of [
 
 test('blank workspace authority cannot be inferred from old capabilities, a generic submission, or an arbitrary cwd', async t => {
   const f = await fixture(t, { checkout: false });
-  f.pair({ projects: [] });
   const workspace = { name: 'scratch', source: 'empty', testing: false };
   const args = { ...f.args, cwd: f.metadataHome, workspace };
   await assert.rejects(f.h.start({ ...args, machine: undefined }), /window|workspace/i);
@@ -189,12 +187,12 @@ test('blank workspace authority cannot be inferred from old capabilities, a gene
 
 test('a window grant pins the worker endpoint and cannot authorize a turn that lost its original window ownership', async t => {
   const f = await fixture(t, { checkout: false });
-  f.advertise('workspace-chat-v1'); f.pair({ projects: [] });
+  f.advertise('workspace-chat-v1');
   const args = { ...f.args, cwd: f.metadataHome, workspace: { name: 'private', source: 'empty', testing: false } };
   const { id } = await f.h.startWorkspaceOnCompute(args);
-  f.pair({ projects: [], link: { kind: 'local', home: join(f.root, 'different-worker-home') } });
+  f.pair({ link: { kind: 'local', home: join(f.root, 'different-worker-home') } });
   await assert.rejects(f.h.sayOnCompute(id, { text: 'do not send elsewhere' }, f.target), /pair|endpoint/i);
-  f.pair({ projects: [] });
+  f.pair();
   const { run } = await f.h.sayOnCompute(id, { text: 'original words' }, f.target);
   await f.h.tick();
   const worker = chatWorker(f, 'workspace-chat-v1', () => f.h.runtime.change(state => { delete state.runs[run].workspaceGrant; }));
@@ -207,7 +205,7 @@ test('a window grant pins the worker endpoint and cannot authorize a turn that l
 
 test('stopping an empty workspace while the worker proves its capability confirms cancellation without sending the turn', async t => {
   const f = await fixture(t, { checkout: false });
-  f.advertise('test-chat-v1'); f.pair({ projects: [] });
+  f.advertise('test-chat-v1');
   const workspace = { name: 'test', source: 'empty', testing: true };
   const { id, run } = await f.h.startWorkspaceOnCompute({ ...f.args, cwd: f.metadataHome, workspace, text: 'Never sent' });
   await f.h.tick();
@@ -217,21 +215,6 @@ test('stopping an empty workspace while the worker proves its capability confirm
   assert.equal((await f.h.read(id)).turns[0].status, 'interrupted');
   assert.equal(readJobs(f.root)[0].cancel.state, 'confirmed');
   assert.deepEqual(worker.calls, []);
-});
-
-test('a seeded testing chat rechecks its exact project grant after probing, before sending any bytes', async t => {
-  const f = await fixture(t);
-  const args = { ...f.args, workspace: { name: 'tests', source: 'project', testing: true }, text: 'Run the tests' };
-  f.advertise('test-chat-v1');
-  f.pair({ projects: [] });
-  await assert.rejects(f.h.startWorkspaceOnCompute(args), /allow|project/i);
-  f.pair();
-  await f.h.startWorkspaceOnCompute(args);
-  await f.h.tick();
-  const worker = chatWorker(f, 'test-chat-v1', () => f.pair({ projects: [] }));
-  assert.deepEqual((await worker.tick()).sent, []);
-  assert.deepEqual(worker.calls, []);
-  assert.equal(readJobs(f.root)[0].state, 'refused');
 });
 
 test('granting only a child destination keeps the parent local and records the child grant on the admitted run', async t => {
@@ -259,15 +242,13 @@ test('granting only a child destination keeps the parent local and records the c
   assert.equal(readJobs(f.root).length,0);
 });
 
-test('re-pair and revoked projects cannot receive new user turns', async t => {
+test('a re-paired or replaced worker cannot receive new user turns', async t => {
   const f = await fixture(t);
   const { id } = await f.h.startOnCompute(f.args);
   f.pair({token:'cd'.repeat(32)});
   await assert.rejects(f.h.sayOnCompute(id,{text:'not even the same worker with a new pairing'},f.target), /pair/i);
   f.pair({workerId:randomUUID()});
   await assert.rejects(f.h.sayOnCompute(id,{text:'not for a replacement'},f.target), /pair|worker/i);
-  f.pair({projects:[]});
-  await assert.rejects(f.h.sayOnCompute(id,{text:'not authorized now'},f.target), /allow|project/i);
   assert.equal((await f.h.read(id)).turns.length,0);
   assert.equal(readJobs(f.root).length,0);
 });
@@ -343,7 +324,7 @@ test('a project move refuses stale turns, source, pairing, extra capabilities an
     { expectedWorker: undefined }, { expectedWorker: { ...f.target, workerId: randomUUID() } }, { subagentMachine: f.target }, { task: '/run something' }]) {
     await assert.rejects(f.h.continueInProject(id, { ...args, ...change }));
   }
-  for (const change of [{ token: 'cd'.repeat(32) }, { link: { kind: 'local', home: join(f.project, 'other') } }, { projects: [] }, { revokedAt: Date.now() }]) {
+  for (const change of [{ token: 'cd'.repeat(32) }, { link: { kind: 'local', home: join(f.project, 'other') } }, { revokedAt: Date.now() }]) {
     f.pair(change);
     await assert.rejects(f.h.continueInProject(id, args));
   }
@@ -472,10 +453,10 @@ test('only the approved project turn can use its optional child grant; worker ca
   const calls = localTurns(h, request => { if (request.cwd !== f.project) return proposal; started.resolve(request); return release.promise; });
   const { id, run } = await h.start({ cwd: f.metadataHome, engine: f.args.engine, text: 'This needs the repo' }); await h.idle();
   const args = { ...move(f, run), subagentMachine: f.target };
-  f.pair({ projects: [] });
-  await assert.rejects(h.continueInProject(id, args));
+  f.advertise('durable-chat-v1');
+  await assert.rejects(h.continueInProject(id, args), /owned-subagent/);
   assert.equal(calls.length, 1);
-  f.pair();
+  f.advertise('durable-chat-v1', 'owned-subagent-v1');
   const accepted = await h.continueInProject(id, args);
   const request = await started.promise;
   const doc = await h.runtime.state(), grant = doc.runs[accepted.run].subagentCompute;

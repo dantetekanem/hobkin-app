@@ -12,11 +12,10 @@ import { startSession } from '../src/cli/session.mjs';
 import { sessionsToTell } from '../src/cli/session-log.mjs';
 import { endPoolSession } from '../src/cli/pool/sessions.mjs';
 import { runWorkerCommand } from '../src/cli/pool/worker-command.mjs';
-import { allowProject, pairMachine, revokeMachine } from '../src/cli/pool/machines.mjs';
+import { pairMachine, revokeMachine } from '../src/cli/pool/machines.mjs';
 import { createLink } from '../src/cli/pool/link.mjs';
 import { readJob } from '../src/cli/pool/jobs.mjs';
 import { requestCancel, submitJob, tickPool } from '../src/cli/pool/coordinator.mjs';
-import { projectOf } from '../src/cli/pool/source.mjs';
 
 const AGENT = fileURLToPath(new URL('./fixtures/pool-agent.mjs', import.meta.url));
 const LONG = { timeout: 120000 };
@@ -85,10 +84,9 @@ function spyLink() {
   };
 }
 
-async function pairAll(root, link, workers, key) {
+async function pairAll(root, link, workers) {
   for (const w of workers) {
     await pairMachine(root, { name: w.name, link: { kind: 'local', home: w.home }, code: w.code }, { link, now: Date.now() });
-    if (key) allowProject(root, w.name, key);
   }
 }
 
@@ -125,7 +123,7 @@ test('A1: with no machine paired a session stays local; paired, it reports its h
 
   const link = spyLink();
   const vm = await worker(base, 'vm1');
-  await pairAll(root, link, [vm], projectOf(repo).key);
+  await pairAll(root, link, [vm]);
   const sha = git(repo, 'rev-parse', 'HEAD');
 
   const started = await startSession({ root, title: 'Where am I', cwd: repo, brief: 'POOL-TEST: report', machine: 'vm1', revision: 'HEAD', tier: 'mid', approved: true });
@@ -150,7 +148,7 @@ test('A2: ten machines with one slot each run ten jobs at once, and an eleventh 
   const link = spyLink();
   const workers = [];
   for (let i = 1; i <= 10; i++) workers.push(await worker(base, `vm${i}`));
-  await pairAll(root, link, workers, projectOf(repo).key);
+  await pairAll(root, link, workers);
   const release = join(base, 'release');
   mkdirSync(release);
   const times = join(base, 'times.jsonl');
@@ -189,7 +187,7 @@ test('A3: a job pinned to an offline machine waits for it, and one needing a too
   const { repo } = project(base);
   const link = spyLink();
   const workers = [await worker(base, 'vm1'), await worker(base, 'vm2', { tools: ['git', 'pi', 'bun'] })];
-  await pairAll(root, link, workers, projectOf(repo).key);
+  await pairAll(root, link, workers);
   const release = join(base, 'release');
 
   link.offline.add('vm1');
@@ -219,7 +217,7 @@ test('A4: a job at revision R returns a patch against R, and the checkout and it
   const { base, root } = scratch(t);
   const { repo, upstream } = project(base);
   const link = spyLink();
-  await pairAll(root, link, [await worker(base, 'vm1')], projectOf(repo).key);
+  await pairAll(root, link, [await worker(base, 'vm1')]);
   writeFileSync(join(repo, 'scratch.txt'), 'uncommitted on the Mac\n');
   const before = { status: git(repo, 'status', '--porcelain'), head: git(repo, 'rev-parse', 'main'), upstream: git(upstream, 'rev-parse', 'main'),
     notes: readFileSync(join(repo, 'notes.txt'), 'utf8'), refs: git(repo, 'for-each-ref'), config: readFileSync(join(repo, '.git', 'config'), 'utf8') };
@@ -249,7 +247,7 @@ test('A5: after a lost connection the caller gets the one real outcome under the
   const { repo } = project(base);
   const link = spyLink();
   const vm = await worker(base, 'vm1', { slots: 2 });
-  await pairAll(root, link, [vm], projectOf(repo).key);
+  await pairAll(root, link, [vm]);
   const count = join(base, 'executions.txt');
   const release = join(base, 'release');
   const ended = join(base, 'ended.jsonl');
@@ -307,10 +305,9 @@ test('A5: after a lost connection the caller gets the one real outcome under the
   assert.equal(state(root, job.id), 'finished');
 });
 
-test('A6: an unpaired, revoked or project-ineligible machine never receives the brief or the source', LONG, async t => {
+test('A6: an unpaired or revoked machine never receives the brief or the source', LONG, async t => {
   const { base, root } = scratch(t);
   const { repo } = project(base, 'private');
-  const key = projectOf(repo).key;
   const link = spyLink();
   const vm = await worker(base, 'vm1');
   const leaked = () => link.calls.filter(call => call.op === 'accept' || call.brief !== null || call.source);
@@ -323,12 +320,7 @@ test('A6: an unpaired, revoked or project-ineligible machine never receives the 
   const stranger = await startSession({ root, title: 'Stranger', cwd: repo, brief: 'POOL-TEST: report', machine: 'vm9', tier: 'mid', approved: true });
   assert.equal(stranger.state, 'refused');
 
-  await pairAll(root, link, [vm], null);
-  const notAllowed = await startSession({ root, title: 'Not allowed', cwd: repo, brief: 'POOL-TEST: report', machine: 'vm1', revision: 'HEAD', tier: 'mid', approved: true });
-  assert.equal(notAllowed.state, 'refused');
-  assert.match(notAllowed.reason, /allow/i);
-
-  allowProject(root, 'vm1', key);
+  await pairAll(root, link, [vm]);
   revokeMachine(root, 'vm1', Date.now());
   const revoked = await startSession({ root, title: 'Revoked', cwd: repo, brief: 'POOL-TEST: report', machine: 'vm1', tier: 'mid', approved: true });
   assert.equal(revoked.state, 'refused');
@@ -345,7 +337,7 @@ test('A6: a machine revoked after a job was queued receives nothing, and a diffe
   const { repo } = project(base);
   const link = spyLink();
   const vm = await worker(base, 'vm1');
-  await pairAll(root, link, [vm], projectOf(repo).key);
+  await pairAll(root, link, [vm]);
 
   link.offline.add('vm1');
   const queued = submit(root, base, { name: 'late-revoke', cwd: repo, pin: 'vm1', text: 'POOL-TEST: report' });
@@ -361,7 +353,7 @@ test('A6: a machine revoked after a job was queued receives nothing, and a diffe
   const { base: other } = scratch(t);
   const impostor = await worker(other, 'vm1');
   const vm2 = await worker(base, 'vm2');
-  await pairAll(root, link, [vm2], projectOf(repo).key);
+  await pairAll(root, link, [vm2]);
   renameSync(vm2.home, `${vm2.home}-moved`);
   renameSync(impostor.home, vm2.home);
   const job = submit(root, base, { name: 'identity', cwd: repo, pin: 'vm2', text: 'POOL-TEST: report' });

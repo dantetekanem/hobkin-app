@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLink } from '../src/cli/pool/link.mjs';
 import { submitJob, tickPool } from '../src/cli/pool/coordinator.mjs';
-import { allowProject, pairMachine } from '../src/cli/pool/machines.mjs';
+import { pairMachine } from '../src/cli/pool/machines.mjs';
 import { fingerprint, signRequest } from '../src/cli/pool/profile-wire.mjs';
 import { JOB_FILES, initWorker, readPairing, readJobs as workerJobs } from '../src/cli/pool/worker-home.mjs';
 import { UUID, newId, newJobId } from '../src/cli/pool/protocol.mjs';
@@ -31,7 +31,6 @@ async function fixture(t) {
     return transport.call(machine, header, source);
   } };
   const paired = await pairMachine(root, { name: 'box', link: { kind: 'local', home }, code: worker.pairingCode }, { link });
-  allowProject(root, 'box', cwd);
   const spec = { pin: 'box', expectedWorkerId: paired.workerId, expectedPairedAt: paired.pairedAt, expectedPairingId: paired.pairingId,
     expectedProject: cwd, briefFile, cwd, revision, model: 'openai/gpt-4.1', effort: 'off' };
   async function execute(brief, profile, options) {

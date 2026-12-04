@@ -32,8 +32,6 @@ function checkTarget(root, target, project, capability, emptyThread) {
   const machine = poolMachines(root)[target.name];
   if (!machine || machine.workerId !== target.workerId || machine.pairedAt !== target.pairedAt || machine.pairingId !== target.pairingId || machine.revokedAt) throw Error('That worker pairing changed or was revoked.');
   const named = namedWorkspace({ kind: capability });
-  const noSource = named && UUID.test(emptyThread ?? '') && project === emptyScope(emptyThread);
-  if (!noSource && !machine.projects?.includes(project)) throw Error('That worker is not allowed this project.');
   if (!advertises(machine.contact?.facts, capability)) throw Error(`The selected worker does not support ${capability}.`);
   const endpointId = named && fingerprint(machine.link);
   if (named && target.endpointId !== undefined && target.endpointId !== endpointId) throw Error('The selected worker endpoint changed. Choose the pairing again.');

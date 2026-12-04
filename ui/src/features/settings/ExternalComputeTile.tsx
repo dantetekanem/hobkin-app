@@ -1,42 +1,50 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PoolDestination } from '#shared/protocol/pool.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
-import { folderOffers } from '@/features/hobkins/rules.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { Tile } from './SettingsScreen.tsx'
 
+/**
+ * The machines this Mac can run agents on (085-compute-pool). A machine is added by its SSH address alone: the worker
+ * installed there makes the pairing code over SSH. Any machine takes any project; what it gets is chosen at each launch.
+ */
 export function ExternalComputeTile() {
   const epoch = useHost((state) => state.epoch)
   const home = useHost((state) => state.home)
   const link = useHost((state) => state.link)
   const ready = useHost((state) => state.snapshotReady)
   return (
-    <Tile name="External compute" value="Paired workers" className="col-span-6 @max-[820px]:col-span-2">
-      {link === 'open' && ready && home ? <Workers key={`${epoch}:${home}`} epoch={epoch} home={home} /> : <p className="text-sm text-muted-foreground">Connect to Hobkin to manage paired machines.</p>}
+    <Tile name="External compute" value="Your machines" className="col-span-6 @max-[820px]:col-span-2">
+      {link === 'open' && ready && home ? <Machines key={`${epoch}:${home}`} epoch={epoch} home={home} /> : <p className="text-sm text-muted-foreground">Connect to Hobkin to see your machines.</p>}
     </Tile>
   )
 }
 
-function Workers({ epoch, home }: { epoch: number; home: string }) {
-  const projects = useHost((state) => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
-  const offers = folderOffers(projects).filter(({ cwd }) => cwd.startsWith('/'))
-  const [workers, setWorkers] = useState<PoolDestination[] | null>(null)
+/** How a machine stands, in a few words: whether it answers, and whether its worker can run anything yet. */
+function standing(machine: PoolDestination): string {
+  if (machine.revoked) return 'Removed'
+  const answers = machine.reachable === false ? 'Offline' : machine.reachable === null ? 'Not checked yet' : 'Online'
+  return `${answers} · ${machine.ready ? 'Ready' : 'Needs a worker update'}`
+}
+
+function Machines({ epoch, home }: { epoch: number; home: string }) {
+  const [machines, setMachines] = useState<PoolDestination[] | null>(null)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [address, setAddress] = useState('')
   const [name, setName] = useState('')
-  const [destination, setDestination] = useState('')
-  const [code, setCode] = useState('')
   const [remove, setRemove] = useState<string | null>(null)
   const current = () => {
     const state = hostStore.getState()
     return state.epoch === epoch && state.home === home && state.link === 'open' && state.snapshotReady
   }
 
-  async function update(mutation?: () => Promise<unknown>) {
+  /** Runs a change, then reads the machines again. `said` lets the host's own sentence through, which names only an address. */
+  async function update(mutation?: () => Promise<unknown>, said = false) {
     if (pending.current || !current()) return
     pending.current = true
     setBusy(true)
@@ -44,18 +52,17 @@ function Workers({ epoch, home }: { epoch: number; home: string }) {
     setNotice('')
     try {
       await mutation?.()
-    } catch {
-      // Never render server-side errors that might include submitted pairing material.
-      if (current()) setError('The change could not be confirmed. Check the worker configuration before trying again.')
+    } catch (problem) {
+      if (current()) setError(said && problem instanceof Error && problem.message ? problem.message : 'The change could not be confirmed. Refresh and try again.')
     }
     try {
       if (!current()) return
       const result = await runCommand('pool.destinations')
-      if (current()) setWorkers(result.destinations)
+      if (current()) setMachines(result.destinations)
     } catch {
       if (current()) {
-        setWorkers(null)
-        setError('Could not read paired workers. The host may need an update.')
+        setMachines(null)
+        setError('Could not read your machines. The host may need a restart.')
       }
     } finally {
       pending.current = false
@@ -63,82 +70,72 @@ function Workers({ epoch, home }: { epoch: number; home: string }) {
     }
   }
 
-  function confirmRemoval(name: string) {
+  // The list is what this tile is for, so it reads at once.
+  useEffect(() => {
+    void update()
+    // Read once per host and epoch; the tile is keyed by both.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function confirmRemoval(machine: string) {
     setRemove(null)
     void update(async () => {
-      const { unpaired } = await runCommand('pool.remove', { name })
-      if (current() && !unpaired) {
-        setNotice(`This Mac forgot ${name}. The worker did not confirm unpairing; reset its pairing before adding it again.`)
-      }
+      const { unpaired } = await runCommand('pool.remove', { name: machine })
+      if (current() && !unpaired) setNotice(`This Mac forgot ${machine}. Its worker did not confirm unpairing, so reset it there before adding it again.`)
     })
   }
 
-  function pair() {
-    if (pending.current || !current() || !name.trim() || !destination.trim() || !code) return
-    const args = { name: name.trim(), destination: destination.trim(), code }
-    setCode('')
+  function add() {
+    const destination = address.trim()
+    if (pending.current || !current() || !destination) return
+    const given = name.trim()
     void update(async () => {
-      await runCommand('pool.pair', args)
+      await runCommand('pool.pair', { destination, ...(given ? { name: given } : {}) })
       if (current()) {
+        setAddress('')
         setName('')
-        setDestination('')
       }
-    })
+    }, true)
   }
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3 @max-[820px]:flex-col @max-[820px]:items-start">
-        <p className="text-sm text-muted-foreground">Choose which projects each worker can run. Local sessions stay on this Mac.</p>
-        <Button variant="outline" size="sm" data-stop="" disabled={busy} onClick={() => void update()}>
-          {workers === null ? 'Manage workers' : 'Refresh workers'}
-        </Button>
-      </div>
-      {busy && <p role="status" className="text-sm text-muted-foreground">Updating paired workers…</p>}
+      <p className="text-sm text-muted-foreground">Machines this Mac can run agents on. Choose one when you start an agent; the folder you pick is what it gets.</p>
+      {busy && <p role="status" className="text-sm text-muted-foreground">Updating your machines…</p>}
       {error && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
-      {workers !== null && <>
-        {!workers.length && <p className="text-sm text-muted-foreground">No paired workers.</p>}
+      {machines === null ? null : (
         <ul className="flex flex-col gap-2">
-          {workers.map((worker) => <li key={worker.name} className="flex flex-col gap-2 rounded-2xl bg-surface p-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {!machines.length && <li className="text-sm text-muted-foreground">No machines yet.</li>}
+          {machines.map((machine) => (
+            <li key={machine.name} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface p-3 text-sm">
               <div className="min-w-0">
-                <p className="font-medium break-all">{worker.name}{worker.revoked ? ' (revoked)' : ''}</p>
-                <p className="break-all text-muted-foreground">{worker.destination ?? 'Local worker'} · {worker.slots} {worker.slots === 1 ? 'slot' : 'slots'}</p>
+                <p className="font-medium break-all">{machine.name}</p>
+                <p className="break-all text-muted-foreground">
+                  {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'}{machine.version ? ` · hobkin ${machine.version}` : ''}
+                </p>
               </div>
-              {!worker.destination ? <span className="text-muted-foreground">Remove with the pool command.</span> : remove === worker.name ? <div className="flex flex-wrap items-center gap-2">
-                <span>Remove this destination?</span>
-                <Button size="sm" variant="outline" data-stop="" disabled={busy} onClick={() => confirmRemoval(worker.name)}>Confirm removal</Button>
-                <Button size="sm" variant="ghost" data-stop="" onClick={() => setRemove(null)}>Cancel</Button>
-              </div> : <Button size="sm" variant="ghost" data-stop="" disabled={busy} onClick={() => setRemove(worker.name)}>Remove destination</Button>}
-            </div>
-            <p className="font-medium">Allowed projects</p>
-            {!worker.projects.length && <p className="text-muted-foreground">None</p>}
-            {worker.projects.map((cwd) => <div key={cwd} className="flex flex-wrap items-center justify-between gap-2">
-              <span className="break-all">{offers.find((offer) => offer.cwd === cwd)?.label ?? cwd}</span>
-              <Button size="sm" variant="outline" data-stop="" disabled={busy || worker.revoked} onClick={() => void update(() => runCommand('pool.project', { name: worker.name, cwd, allow: false }))}>Remove access</Button>
-            </div>)}
-            {offers.filter(({ cwd }) => !worker.projects.includes(cwd)).map(({ cwd, label }) => <div key={cwd} className="flex flex-wrap items-center justify-between gap-2">
-              <span title={cwd}>{label}</span>
-              <Button size="sm" variant="outline" data-stop="" disabled={busy || worker.revoked} onClick={() => void update(() => runCommand('pool.project', { name: worker.name, cwd, allow: true }))}>Grant access</Button>
-            </div>)}
-          </li>)}
+              {!machine.destination ? <span className="text-muted-foreground">Remove with hobkin pool remove.</span> : remove === machine.name ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>Remove {machine.name}?</span>
+                  <Button size="sm" variant="outline" data-stop="" disabled={busy} onClick={() => confirmRemoval(machine.name)}>Confirm removal</Button>
+                  <Button size="sm" variant="ghost" data-stop="" onClick={() => setRemove(null)}>Cancel</Button>
+                </div>
+              ) : <Button size="sm" variant="ghost" data-stop="" disabled={busy} onClick={() => setRemove(machine.name)}>Remove</Button>}
+            </li>
+          ))}
         </ul>
-        <div className="flex flex-col gap-2 rounded-2xl bg-surface p-3">
-          <p className="text-sm font-medium">Pair another machine</p>
-          <p className="text-sm text-muted-foreground">Run <code>hobkin worker init</code> on the worker. Verify its SSH host key on this Mac, then pair using a non-root account. Pairing alone grants no project access.</p>
-          <label className="flex flex-col gap-1 text-sm">Worker name
-            <Input name="name" data-stop="" disabled={busy} value={name} onChange={event => setName(event.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">SSH destination (user@host)
-            <Input name="destination" data-stop="" disabled={busy} value={destination} onChange={event => setDestination(event.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">One-time worker code
-            <Input name="code" type="password" autoComplete="off" data-stop="" disabled={busy} value={code} onChange={event => setCode(event.target.value)} />
-          </label>
-          <Button size="sm" data-stop="" className="w-fit" disabled={busy || !name.trim() || !destination.trim() || !code} onClick={pair}>Pair</Button>
-        </div>
-      </>}
+      )}
+      <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-surface p-3">
+        <label className="flex min-w-[14rem] flex-1 flex-col gap-1 text-sm">SSH address
+          <Input name="address" data-stop="" placeholder="hobkin@box, or an ssh config alias" disabled={busy} value={address} onChange={event => setAddress(event.target.value)} />
+        </label>
+        <label className="flex w-40 flex-col gap-1 text-sm">Name (optional)
+          <Input name="name" data-stop="" placeholder="its host" disabled={busy} value={name} onChange={event => setName(event.target.value)} />
+        </label>
+        <Button size="sm" data-stop="" disabled={busy || !address.trim()} onClick={add}>Add machine</Button>
+        <p className="basis-full text-[12px] text-muted-foreground">Its worker must be installed at ~/.local/bin/hobkin-worker, and this Mac must already trust its SSH host key.</p>
+      </div>
     </div>
   )
 }

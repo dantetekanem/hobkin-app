@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOLDS_SLOT, MACHINE_NAME, PAIRING_CODE, PROTOCOL, REFUSALS, UUID, newId, newToken, tokenHash } from './protocol.mjs';
 import { poolFolder, readJson, stamp, storedJobs, writePrivate } from './jobs.mjs';
-import { checkLinkSpec, createLink, linkWords } from './link.mjs';
+import { WORKER_BIN, WORKER_OP, checkLinkSpec, createLink, linkWords } from './link.mjs';
 
 /**
  * The machines the user paired with this hobkin (085-compute-pool). `machines.json` holds what the user decided: each
@@ -72,7 +72,8 @@ export function poolMachines(root) {
 
 /** A machine as the user reads it, with no token. */
 export function machineView(machine, { contact, jobs = [] } = {}) {
-  const { token, ...shown } = machine;
+  // A machine paired before any machine could take any project kept a project list; nothing reads it now.
+  const { token, projects: _projects, ...shown } = machine;
   const occupied = jobs.filter(job => job.machine === machine.name && HOLDS_SLOT.includes(job.state)).length;
   return {
     ...shown,
@@ -104,6 +105,29 @@ const answerOf = (answer, machine) => {
  * worker init` printed. The machine may work on no project until the user allows one. Fails, changing nothing, when the
  * worker cannot be reached, is held by another coordinator or refuses the code.
  */
+/** The name a machine gets from its address: its host as a machine name reads, so `hobkin@Box-1.lan` is `box-1-lan`. */
+export function nameOfAddress(destination) {
+  const host = String(destination ?? '').split('@').at(-1).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '');
+  return host.slice(0, 32).replace(/-+$/, '') || 'machine';
+}
+
+/**
+ * Pairs a machine by its SSH address alone. Its installed worker makes a fresh pairing code over SSH, which pairs it once
+ * and is neither kept nor shown: whoever can log in there could read the code anyway. The machine is named after its host
+ * unless `name` says otherwise.
+ */
+export async function pairByAddress(root, { destination, name, slots }, { link = createLink(), now = Date.now() } = {}) {
+  checkLinkSpec({ kind: 'ssh', destination });
+  const fresh = await link.newCode(destination);
+  if (!fresh.ok) {
+    if (fresh.reason === 'no-worker') throw Error(`No worker is installed at ${WORKER_BIN} on ${destination}.`);
+    if (fresh.reason === 'paired') throw Error(`The worker on ${destination} is already paired elsewhere, so run ${WORKER_BIN} init --reset there first.`);
+    throw Error(`${destination} could not be reached over SSH. ${fresh.message ?? ''}`.trim());
+  }
+  const spec = { kind: 'ssh', destination, remoteCommand: WORKER_OP };
+  return pairMachine(root, { name: name || nameOfAddress(destination), link: spec, code: fresh.code, ...(slots === undefined ? {} : { slots }) }, { link, now });
+}
+
 export async function pairMachine(root, { name, link: spec, code, slots }, { link = createLink(), now = Date.now() } = {}) {
   if (!MACHINE_NAME.test(name ?? '')) throw Error('A machine name is lowercase letters, digits and dashes, at most 32, such as proxmox-1.');
   if (!PAIRING_CODE.test(code ?? '')) throw Error('--code takes the pairing code hobkin worker init printed on that machine, such as ABCD-EFGH.');
@@ -123,7 +147,7 @@ export async function pairMachine(root, { name, link: spec, code, slots }, { lin
   if (Object.hasOwn(machines, name)) throw Error(`${name} was paired by another command meanwhile.`);
   const facts = factsOf(paired);
   const machine = {
-    name, link: probe.link, workerId: paired.worker.id, token, slots: slots ?? facts.slots ?? 1, tools: facts.tools, projects: [],
+    name, link: probe.link, workerId: paired.worker.id, token, slots: slots ?? facts.slots ?? 1, tools: facts.tools,
     pairedAt: stamp(now), revokedAt: null,
   };
   writeMachines(root, { ...machines, [name]: machine });
@@ -138,17 +162,6 @@ function change(root, name, update) {
   writeMachines(root, machines);
   return machineView(machine, { contact: readContact(root)[name], jobs: storedJobs(root) });
 }
-
-/** Lets a machine work on one project, named by its key (`projectOf(path).key`). */
-export const allowProject = (root, name, key) => change(root, name, machine => {
-  if (typeof key !== 'string' || !key.startsWith('/')) throw Error('A project is the real path of its checkout.');
-  machine.projects = [...new Set([...(machine.projects ?? []), key])].sort();
-});
-
-/** Takes a project back from a machine. Jobs already sent there carry on; no new one goes. */
-export const denyProject = (root, name, key) => change(root, name, machine => {
-  machine.projects = (machine.projects ?? []).filter(project => project !== key);
-});
 
 /** The number of jobs the user lets this machine run at once, shared by everyone who sends it work. */
 export const setSlots = (root, name, slots) => change(root, name, machine => {

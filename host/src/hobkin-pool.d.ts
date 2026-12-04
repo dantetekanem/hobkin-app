@@ -4,14 +4,15 @@ declare module 'hobkin/src/cli/pool/machines.mjs' {
     call(machine: { name: string; link: MachineLink }, request: { op: 'hello' | 'pair' | 'unpair'; code?: string }): Promise<
       { ok: true; reply: object } | { ok: false; message: string }
     >
+    /** Over SSH, a fresh pairing code from the installed worker, or why there is none. */
+    newCode?(destination: string): Promise<{ ok: true; code: string } | { ok: false; reason: string; message?: string }>
   }
   export function listMachines(root: string): Array<{
-    name: string; workerId?: string; pairedAt?: string; pairingId?: string; facts?: { capabilities?: unknown }; link: MachineLink; projects?: string[]; revokedAt?: string | null; reachable: boolean | null
+    name: string; workerId?: string; pairedAt?: string; pairingId?: string; facts?: { capabilities?: unknown; hobkin?: unknown }; link: MachineLink; revokedAt?: string | null; reachable: boolean | null
     occupied: number; slots: number; free: number
   }>
   export function pairMachine(root: string, machine: { name: string; link: MachineLink; code: string }, options?: { link?: PoolLink }): Promise<unknown>
-  export function allowProject(root: string, name: string, key: string): unknown
-  export function denyProject(root: string, name: string, key: string): unknown
+  export function pairByAddress(root: string, machine: { destination: string; name?: string }, options?: { link?: PoolLink }): Promise<{ name: string }>
   export function removeMachine(root: string, name: string, options?: { link?: PoolLink }): Promise<{ unpaired: boolean }>
 }
 
