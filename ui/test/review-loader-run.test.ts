@@ -4,7 +4,7 @@ import type { AssessmentStatus, ChangeAssessment } from '../../shared/review/ass
 import { IDLE_STATUS, type OpenedReview, type ReviewStatus } from '../../shared/review/status.ts'
 import type { Review } from '../../shared/review/types.ts'
 import { createReviewLoader, type ReviewCommands } from '../src/features/review/loader.ts'
-import { failureOf, underWay } from '../src/features/review/preparing-model.ts'
+import { failureOf, preparingOf, underWay } from '../src/features/review/preparing-model.ts'
 import { createReviewMemory } from '../src/features/review/state/memory.ts'
 import { onReviewStarted } from '../src/features/work/review-started.ts'
 
@@ -59,6 +59,24 @@ test('a pull request stays on the preparing view until its first change review i
   await loader.tick()
   const opened = loader.getState()
   assert.deepEqual([opened.status, opened.review?.id, opened.assessment?.story, opened.startedAt], ['ready', id, '# Story\n', null])
+  assert.equal(gets(), 1)
+  loader.dispose()
+})
+
+test('after all checks finish, show finalization until the next ready poll opens the review without a click', async () => {
+  const { loader, gets } = host([
+    graphReady({ state: 'running', head: 'h', percent: 100, now: 'blind-check: done', steps: [{ id: 'blind-check', status: 'done', done: 1, total: 1, seconds: 1 }] }),
+    graphReady({ state: 'ready', head: 'h', summary }),
+  ])
+  await loader.load()
+  const waiting = preparingOf(loader.getState().preparation, T0, T0 + 29_000)
+  assert.match(waiting.now, /finalizing the review/i)
+  assert.equal(waiting.percent, null, 'do not claim the review is ready while the host is still finalizing it')
+  assert.equal(gets(), 0)
+
+  await loader.tick()
+  assert.equal(loader.getState().review?.id, id)
+  assert.equal(loader.getState().assessment?.story, finished.story)
   assert.equal(gets(), 1)
   loader.dispose()
 })

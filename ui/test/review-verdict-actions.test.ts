@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Review } from '../../shared/review/types.ts'
 import type { Verdict } from '../../shared/review/verdict.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, heldDown, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, heldDown, matchesAgentAction, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
 
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
@@ -330,4 +330,13 @@ test('Remove and delete branch is the last choice for both kinds, with no key of
     assert.deepEqual(calls.at(-1), { name: 'review.verdict', args: { id, verdict: 'discard-branch', summary: '', confirm: TOKEN['discard-branch'], head: SHOWN } })
     assert.equal(sendsComments(id, 'discard-branch'), false)
   }
+})
+
+test('an agent verdict notification applies only to the matching live review at the reviewed commit', () => {
+  const action = { type: 'review-action' as const, id: 'change:x:1', head: 'a'.repeat(40), verdict: 'approve-merge' as const, message: 'Queued' }
+  const review = { id: action.id, change: { head: action.head } }
+  assert.equal(matchesAgentAction(action, review, true), true)
+  assert.equal(matchesAgentAction(action, review, false), false)
+  assert.equal(matchesAgentAction(action, { ...review, id: 'change:x:2' }, true), false)
+  assert.equal(matchesAgentAction(action, { ...review, change: { head: 'b'.repeat(40) } }, true), false)
 })

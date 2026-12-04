@@ -1,3 +1,4 @@
+import type { ReviewActionMessage } from '#shared/protocol/messages.ts'
 import { createStore } from 'zustand/vanilla'
 import type { CommandArgs, CommandResults } from '#shared/commands/registry.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
@@ -312,6 +313,8 @@ export function createVerdictChoices({ comments = () => [], markSent = () => {},
 export interface VerdictScreen {
   /** What the review on it is of: a finished hobkin change, or a pull request from GitHub. */
   kind: 'change' | 'pull'
+  /** The host already confirmed that the requested merge is still waiting. */
+  mergeWaiting?: boolean
   /** Whether the reviewer is still on this review. */
   here: () => boolean
   close: () => void
@@ -339,9 +342,14 @@ export async function afterVerdict(verdict: VerdictOutcome, message: string, scr
   }
 
   if (verdict === 'handed-over') return closeWith()
-  if (verdict !== 'approve-merge') return closeWith('done')
+  if (verdict !== 'approve-merge' || screen.mergeWaiting) return closeWith('done')
   const now = await screen.status().catch(() => null)
   if (now?.mergeAsked?.state === 'waiting') return closeWith('done')
   if (screen.kind === 'pull') return closeWith('tada')
   return closeWith(now?.landing?.state === 'merged' ? 'tada' : 'done')
+}
+
+/** Only the live review of this exact commit reacts to an agent's one-shot completion. */
+export function matchesAgentAction(action: ReviewActionMessage | undefined, review: { id: string; change: { head: string } }, live: boolean): action is ReviewActionMessage {
+  return live && action?.id === review.id && action.head === review.change.head
 }

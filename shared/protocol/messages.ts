@@ -1,3 +1,4 @@
+import type { Verdict } from '../review/verdict.ts'
 import type { StartupForceReceipt, StartupTarget } from '../commands/registry.ts'
 import type { AppearanceRequest } from './appearance.ts'
 import type { KeptThemes } from './theme-history.ts'
@@ -128,6 +129,17 @@ export interface AskMessage {
   question: PendingQuestion | null
 }
 
+/** A completed review action confirmed by the user from that review's agent. Never replayed on reconnect. */
+export interface ReviewActionMessage {
+  type: 'review-action'
+  id: string
+  head: string
+  verdict: Verdict
+  message: string
+  /** The host accepted a merge that still waits. Never show it as merged. */
+  mergeWaiting?: boolean
+}
+
 export interface CommandMessage {
   type: 'command'
   /** Chosen by the sender. The result carries it back. */
@@ -151,7 +163,7 @@ export interface PresenceMessage {
   typing: boolean
 }
 
-export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage
+export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage
 export type ClientMessage = CommandMessage | PresenceMessage | ShownMessage | WatchMessage
 
 /** Close codes the host uses. 4000 to 4999 are free for applications. */

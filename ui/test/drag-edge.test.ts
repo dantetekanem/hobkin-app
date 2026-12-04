@@ -8,3 +8,8 @@ test('the drag strip starts at the canvas shift, or at the edge a screen claimed
   assert.equal(dragLeft(0, 52), 52)
   assert.equal(dragLeft(300, 52), 300)
 })
+
+test('the window drag area leaves both the wider review agent’s close button and the adjacent review controls clickable', () => {
+  assert.equal(dragLeft(470, 0, true), 517)
+  assert.equal(dragLeft(470, 52, true), 569)
+})

@@ -219,17 +219,19 @@ export function preparingOf(status: ReviewStatus | null, startedAt: number | nul
       note: step.note ?? null,
     }
   })
+  // The engine can still be rating and saving the review after its last measured check.
+  const finalizing = going && steps.length > 0 && steps.every((step) => step.status === 'done' || step.status === 'skipped')
   const state: Preparing['state'] = isRun(shown) ? shown.state : status?.phase === 'queued' ? 'queued' : 'running'
   // The host words each thing the run does for its log, so the newest line says best what it does now.
   const said = going ? sentenceOf(log.at(-1)?.text || run.now || '', steps) : ''
   const fallback = run?.state === 'queued' && state === 'queued' ? QUEUED : state === 'failed' ? STOPPED : status?.phase ? PHASE_WORDS[status.phase] : 'Starting'
   return {
     state,
-    now: said || fallback,
-    percent: going && run.percent != null ? Math.min(100, Math.max(0, Math.round(run.percent))) : null,
+    now: finalizing ? 'Finalizing the review. It will open here automatically.' : said || fallback,
+    percent: going && !finalizing && run.percent != null ? Math.min(100, Math.max(0, Math.round(run.percent))) : null,
     elapsed: elapsedAt(startedAt, now),
-    left: going && run.eta != null && run.eta > 0 ? clockWords(run.eta) : null,
-    position: positionOf(lines, state),
+    left: going && !finalizing && run.eta != null && run.eta > 0 ? clockWords(run.eta) : null,
+    position: finalizing ? null : positionOf(lines, state),
     steps: lines,
     subject: status ? subjectOf(status) : null,
     log: logOf(log, startedAt),

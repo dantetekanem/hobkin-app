@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { KeyboardEvent } from 'react'
+import { reviewAgentWidth } from '@/app/drag-edge.ts'
 import { useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -28,7 +29,7 @@ export function AgentSide({ review, shown, width: chatWidth, onBack, onRetry }: 
   /** Asks the host again, after a start that failed. */
   onRetry: () => void
 }) {
-  const width = Math.round(chatWidth * 1.1)
+  const width = reviewAgentWidth(chatWidth)
   const still = useStill()
   const transition = still ? { duration: 0 } : spring.screen
   return (

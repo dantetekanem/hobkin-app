@@ -20,15 +20,17 @@ const OTHER_TOKEN = 'b'.repeat(32)
  */
 function seated(home: string | null = null) {
   const ran: { command: string; args: unknown }[] = []
-  const turns: Record<string, { id: string; title: string }> = {
-    [TOKEN]: { id: AGENT, title: 'Review: Say what hobkin is doing' },
-    [OTHER_TOKEN]: { id: OTHER_AGENT, title: 'Review: Fix the rpg' },
+  const turns: Record<string, { id: string; title: string; run: string }> = {
+    [TOKEN]: { id: AGENT, title: 'Review: Say what hobkin is doing', run: 'first' },
+    [OTHER_TOKEN]: { id: OTHER_AGENT, title: 'Review: Fix the rpg', run: 'other' },
   }
   const agents: Record<string, string> = { [REVIEW]: AGENT, [OTHER_REVIEW]: OTHER_AGENT }
   const seat: AgentRequestsSeat = {
     home: () => home,
     turnOf: (token) => turns[token] ?? null,
     agentOf: (review) => agents[review] ?? null,
+    currentHead: async () => null,
+    confirm: async () => false,
     run: async (command, args) => {
       ran.push({ command, args })
       return { ok: true, value: { ran: command } }
@@ -73,9 +75,9 @@ test("a token that names no running turn, or the turn of another review's agent,
 test('a command outside the allowed commands is refused, and nothing runs', async () => {
   const { seat, ran } = seated()
 
-  for (const command of ['review.verdict', 'review.remove', 'review.prepare', 'hobkin.start', 42, undefined]) {
+  for (const command of ['review.preview', 'review.verdict', 'review.remove', 'review.prepare', 'hobkin.start', 42, undefined]) {
     const answer = await answerAgentRequest(seat, { token: TOKEN, command, args: { id: REVIEW } })
-    assert.deepEqual(answer, { ok: false, error: 'Nothing was done: hobkin review runs review.map, review.code, review.show, review.show-code, review.note, review.again and review.open, and nothing else.' }, String(command))
+    assert.deepEqual(answer, { ok: false, error: 'Nothing was done: hobkin review runs review.map, review.code, review.show, review.show-code, review.note, review.again, review.open and review.action, and nothing else.' }, String(command))
   }
 
   assert.deepEqual(ran, [])
@@ -125,4 +127,62 @@ test('each request waiting in the home is answered once', async (t) => {
   assert.deepEqual(JSON.parse(readFileSync(join(folder, `${id}.answer.json`), 'utf8')), { ok: true, value: { ran: 'review.map' } })
   assert.equal(existsSync(join(folder, `${id}.json`)), false)
   assert.equal(ran.length, 1)
+})
+
+const HEAD = 'a'.repeat(40)
+
+test('an agent action uses the host preview and confirmation, and a full current head', async () => {
+  const { seat, ran } = seated()
+  seat.currentHead = async () => HEAD
+  seat.confirm = async (text) => { assert.match(text, /Merge the branch/); return true }
+  const landed: unknown[] = []
+  seat.landed = (message) => landed.push(message)
+  const run = seat.run
+  seat.run = async (command, args) => {
+    if (command === 'review.preview') {
+      ran.push({ command, args })
+      return { ok: true, value: { verdict: 'approve-merge', lines: ['Merge the branch'], confirm: 'c'.repeat(64) } }
+    }
+    await run(command, args)
+    return { ok: true, value: { message: 'Queued merge.' } }
+  }
+  const args = { id: REVIEW, head: HEAD, verdict: 'approve-merge' }
+  const outcome = await answerAgentRequest(seat, { token: TOKEN, command: 'review.action', args })
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(landed, [{ type: 'review-action', id: REVIEW, head: HEAD, verdict: 'approve-merge', message: 'Queued merge.' }])
+  assert.deepEqual(ran, [
+    { command: 'review.preview', args: { ...args, summary: '' } },
+    { command: 'review.verdict', args: { ...args, summary: '', confirm: 'c'.repeat(64) } },
+  ])
+})
+
+test('a cancelled local removal, a stale head, and a different turn do nothing', async () => {
+  const { seat, ran } = seated()
+  seat.currentHead = async () => HEAD
+  const request = { token: TOKEN, command: 'review.action', args: { id: REVIEW, head: HEAD, verdict: 'remove-review' } }
+  seat.confirm = async () => false
+  assert.equal((await answerAgentRequest(seat, request)).ok, false)
+  seat.confirm = async () => true
+  seat.currentHead = async () => 'b'.repeat(40)
+  assert.equal((await answerAgentRequest(seat, request)).ok, false)
+  seat.currentHead = async () => HEAD
+  seat.confirm = async () => { seat.turnOf = () => ({ id: AGENT, title: 'Review', run: 'next' }); return true }
+  assert.equal((await answerAgentRequest(seat, request)).ok, false)
+  assert.deepEqual(ran, [])
+})
+
+test('a preview failure, missing full head, another agent or injected confirmation cannot start an action', async () => {
+  const { seat, ran } = seated()
+  seat.currentHead = async () => HEAD
+  seat.confirm = async () => { throw new Error('No question should be shown') }
+  const args = { id: REVIEW, head: HEAD, verdict: 'approve' }
+  for (const request of [
+    { token: OTHER_TOKEN, args },
+    { token: TOKEN, args: { ...args, head: HEAD.slice(0, 7) } },
+    { token: TOKEN, args: { ...args, confirm: 'c'.repeat(64) } },
+    { token: TOKEN, args: { ...args, summary: 'Do it' } },
+  ]) assert.equal((await answerAgentRequest(seat, { command: 'review.action', ...request })).ok, false)
+  assert.deepEqual(ran, [])
+  seat.run = async () => ({ ok: false, error: { code: 'unavailable', message: 'This pull request is not yours.' } })
+  assert.deepEqual(await answerAgentRequest(seat, { token: TOKEN, command: 'review.action', args }), { ok: false, error: 'This pull request is not yours.' })
 })

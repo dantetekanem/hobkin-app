@@ -6,5 +6,9 @@ import { create } from 'zustand'
  */
 export const useDragEdge = create<{ edge: number; set: (edge: number) => void }>()((set) => ({ edge: 0, set: (edge) => set({ edge }) }))
 
-/** The drag strip's left edge: past the canvas's own shift, and past whatever a screen has claimed. */
-export const dragLeft = (shift: number, edge: number): number => Math.max(shift, edge)
+/** Width of the review agent beside the graph, relative to the chat space it covers. */
+export const reviewAgentWidth = (chatWidth: number): number => Math.round(chatWidth * 1.1)
+
+/** In a review split, the panel's controls start after the agent rather than at the canvas origin. */
+export const dragLeft = (shift: number, edge: number, besideReview = false): number =>
+  besideReview ? reviewAgentWidth(shift) + edge : Math.max(shift, edge)

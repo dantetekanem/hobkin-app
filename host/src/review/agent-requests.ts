@@ -2,11 +2,15 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { answerRequest, takeRequests } from 'hobkin/src/cli/hobkin-tell.mjs'
 import { REVIEW_REQUESTS } from 'hobkin/src/cli/review-command.mjs'
+import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
+import type { ReviewActionMessage } from '#shared/protocol/messages.ts'
+import type { Verdict } from '#shared/review/verdict.ts'
+import type { VerdictPreview } from '#shared/review/status.ts'
 import type { CommandOutcome } from '../commands.ts'
 
 /**
  * What a review's own agent asks from its turn's shell with `hobkin review` (086-review-rework): its review's map, a
- * node's lines, a move of the user's view, a note, a fresh review or a link back to it. Each request is answered once,
+ * node's lines, a move of the user's view, a note, a fresh review, a link back to it, or a user-confirmed action. Each request is answered once,
  * and only for the review whose agent the asking hobkin is. The hobkin is named by its turn's token, never by anything
  * the request says about itself.
  */
@@ -15,9 +19,15 @@ export interface AgentRequestsSeat {
   /** hobkin's home, where the requests wait, or null while hobkin is not open in this host. */
   home: () => string | null
   /** The durable hobkin whose running turn holds this token, or null. */
-  turnOf: (token: string) => { id: string; title: string } | null
+  turnOf: (token: string) => { id: string; title: string; run: string } | null
   /** The hobkin that is a review's own agent, or null when it has none. */
   agentOf: (review: string) => string | null
+  /** The exact live, reviewed commit, or null when it is not current. */
+  currentHead: (review: string) => Promise<string | null>
+  /** Asks the user, not the agent, to approve the host's exact preview. */
+  confirm: (text: string, from: string) => Promise<boolean>
+  /** Reports the successful result to open review windows. */
+  landed?: (message: ReviewActionMessage) => void
   /** Runs a review command as hobkin's client tool does, its arguments checked against the registry first. */
   run: (command: string, args: unknown) => Promise<CommandOutcome>
 }
@@ -26,10 +36,10 @@ export interface AgentRequestsSeat {
 export type AgentAnswer = { ok: true; value: unknown } | { ok: false; error: string }
 
 /** The review commands the agent may run, and nothing else. */
-const ITS_COMMANDS = ['review.map', 'review.code', 'review.show', 'review.show-code', 'review.note', 'review.again', 'review.open']
+const ITS_COMMANDS = ['review.map', 'review.code', 'review.show', 'review.show-code', 'review.note', 'review.again', 'review.open', 'review.action']
 
 const NOT_A_TURN = "Nothing was done: that is not a turn hobkin is running now. hobkin review works only from a review agent's own turn, while it runs."
-const NOT_ITS_COMMAND = 'Nothing was done: hobkin review runs review.map, review.code, review.show, review.show-code, review.note, review.again and review.open, and nothing else.'
+const NOT_ITS_COMMAND = 'Nothing was done: hobkin review runs review.map, review.code, review.show, review.show-code, review.note, review.again, review.open and review.action, and nothing else.'
 const NO_REVIEW = 'Nothing was done: name the review by its id, as in {"id": "<the review id in your brief>"}.'
 const notItsReview = (review: string) => `Nothing was done: you are not the agent of ${review}. Name the review you were started for, by the id in your brief.`
 
@@ -56,6 +66,35 @@ export async function answerAgentRequest(seat: AgentRequestsSeat, request: unkno
   if (!review) return refused(NO_REVIEW)
   if (seat.agentOf(review) !== turn.id) return refused(notItsReview(review))
 
+  if (command === 'review.action') {
+    const current = () => {
+      const now = token && seat.turnOf(token)
+      return now && now.id === turn.id && now.run === turn.run && seat.agentOf(review) === turn.id
+    }
+    const action = args as Record<string, unknown>
+    const { head, verdict } = action
+    if (typeof head !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head) || typeof verdict !== 'string' || !['approve', 'approve-merge', 'request-changes', 'comment', 'discard', 'discard-branch', 'remove-review'].includes(verdict) || Object.keys(action).some((key) => !['id', 'head', 'verdict'].includes(key))) {
+      return refused('Nothing was done: review.action needs id, the full reviewed head, and verdict. It takes no agent-written summary or confirmation.')
+    }
+    if (await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn is no longer current. Refresh and look again.')
+    const pinned = { id: review, head, verdict, summary: '' }
+    let preview: VerdictPreview | null = null
+    if (verdict !== 'remove-review') {
+      const result = await seat.run('review.preview', pinned)
+      if (!result.ok) return refused(result.error.message)
+      preview = result.value as VerdictPreview
+      if (preview.verdict !== verdict) return refused('Nothing was done: the host previewed a different verdict.')
+    }
+    const text = preview ? [...preview.lines, ...(preview.note ? [preview.note] : []), ...(preview.post ? [JSON.stringify(preview.post, null, 2)] : [])].join('\n\n') : 'Only remove the review and its notes from Hobkin. The branch and pull request are not touched.'
+    if (!current() || await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn is no longer current.')
+    if (!await seat.confirm(`${review} at ${head}\n\n${text}`, turn.title)) return refused('Nothing was done: the user did not confirm the action.')
+    if (!current() || await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn changed during confirmation.')
+    const result = preview ? await seat.run('review.verdict', { ...pinned, confirm: preview.confirm }) : await seat.run('review.remove', { id: review })
+    if (!result.ok) return refused(result.error.message)
+    const target = targetOfReviewId(review)
+    seat.landed?.({ type: 'review-action', id: target ? reviewIdOf(target) : review, head, verdict: verdict === 'remove-review' ? 'discard' : verdict as Verdict, message: preview ? (result.value as { message: string }).message : 'Removed the review.' })
+    return { ok: true, value: result.value }
+  }
   const outcome = await seat.run(command, args)
   return outcome.ok ? { ok: true, value: outcome.value } : refused(outcome.error.message)
 }

@@ -63,7 +63,7 @@ import { proofFrom, ProofBeside, type ProofKeys } from './proof/ProofBeside.tsx'
 import { MODE_KEYS } from './story/mode.ts'
 import { StoryLayer } from './story/StoryLayer.tsx'
 import { useCamera } from './story/useCamera.ts'
-import { afterVerdict, verdictKind, type VerdictCommands, type VerdictOutcome } from './verdict.ts'
+import { afterVerdict, matchesAgentAction, verdictKind, type VerdictCommands, type VerdictOutcome } from './verdict.ts'
 
 /**
  * What floats over the canvas, which the focus is never framed under: the frame's two menus at the top
@@ -318,7 +318,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   const goneNow = useRef(gone)
   goneNow.current = gone
   const landed = useMemo(
-    () => async (done: VerdictOutcome, message: string) => {
+    () => async (done: VerdictOutcome, message: string, mergeWaiting?: boolean) => {
       // A handoff returns the keyboard to the screen that opened the review, even during a review story.
       const handedOver = done === 'handed-over'
       if (!handedOver) useStory.getState().landed(review.id)
@@ -327,6 +327,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
       if (!handedOver) useReviewAgent.getState().setOpen(review.id, false)
       const closed = await afterVerdict(done, message, {
         kind: verdictKind(review.id),
+        ...(mergeWaiting ? { mergeWaiting } : {}),
         here: () => {
           const view = useView.getState()
           return here.current && view.screen === 'review' && (!live || view.openReview === review.id)
@@ -341,6 +342,13 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     },
     [close, loader, review.id, live],
   )
+  // Agent-originated verdicts land through the same panel path. Do not replay a result on mount or close a newer commit.
+  useEffect(() => hostStore.subscribe((state, before) => {
+    const action = state.reviewAction
+    const view = useView.getState()
+    if (action === before.reviewAction || !matchesAgentAction(action, review, live) || !here.current || view.screen !== 'review' || view.openReview !== review.id) return
+    void landed(action.verdict, action.message, action.mergeWaiting)
+  }), [landed, review, live])
   const graph = useRef<HTMLDivElement>(null)
   const camera = useCamera()
   const reduced = useReduced()

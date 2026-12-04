@@ -1162,6 +1162,19 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     home: () => owner.app?.runtime.directory ?? null,
     turnOf: (token) => owner.app?.hobkins?.turnOf?.(token) ?? null,
     agentOf: (review) => reviewAgentOf(root, review),
+    currentHead: async (id) => {
+      await reviews.lookAgain(id)
+      const { review, status } = reviews.get(id)
+      return !status.stale && status.head === review.change.head ? status.head : null
+    },
+    landed: (message) => {
+      let mergeWaiting = false
+      if (message.verdict === 'approve-merge') {
+        try { mergeWaiting = reviews.status(message.id).mergeAsked?.state === 'waiting' } catch { /* the completed result still goes to the window */ }
+      }
+      broadcast({ ...message, ...(mergeWaiting ? { mergeWaiting: true } : {}) })
+    },
+    confirm: async (question, from) => (await questions.ask({ question: 'Confirm review action?', tldr: question, from, choices: [{ label: 'Cancel', value: 'cancel' }, { label: 'Confirm', value: 'confirm' }], other: false, waitMs: 60000 })) === 'confirm',
     run: (command, args) => runCommand(reviewHandlers(reviews, 'hobkin'), command, args, integrationHost?.hooks('hobkin'), log),
   }
   const reviewAsks = setInterval(() => void takeAgentRequests(agentAsks), 500)

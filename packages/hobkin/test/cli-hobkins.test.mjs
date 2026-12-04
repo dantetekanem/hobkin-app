@@ -1538,11 +1538,31 @@ test('the live turn a token belongs to is named by its hobkin, and a token no tu
   const { id } = await app.hobkins.start({ text: 'Read this change.', cwd: h.folder, engine: FAST, title: 'Review: Billing' });
   const token = tokenOf(await turns.nth(0));
 
-  assert.deepEqual(app.hobkins.turnOf(token), { id, title: 'Review: Billing' });
+  assert.deepEqual(app.hobkins.turnOf(token), { id, title: 'Review: Billing', run: (await app.hobkins.read(id)).hobkin.run });
   assert.equal(app.hobkins.turnOf('b'.repeat(32)), null);
   assert.equal(app.hobkins.turnOf(undefined), null);
 
   await app.hobkins.end(id);
 
   assert.equal(app.hobkins.turnOf(token), null);
+});
+
+
+test('an existing review agent receives current host action guidance on its next direct user turn', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'Old brief: never merge.', cwd: h.folder, engine: FAST, title: 'Review: Billing' });
+  answer(await turns.nth(0), 'Ready.');
+  await waitingNow(app, id);
+  const folder = join(h.root, 'client', 'reviews');
+  mkdirSync(folder, { recursive: true });
+  atomicJson(join(folder, 'agents.json'), { 'change:billing:123': { hobkin: id, ended: false } });
+  await app.hobkins.say(id, { text: 'Let’s merge it.' });
+  const next = await turns.nth(1);
+  assert.match(next.request.prompt, /Review capability update.*change:billing:123/);
+  assert.match(next.request.prompt, /hobkin review action/);
+  assert.match(next.request.prompt, /User's message:\nLet’s merge it\./);
+  answer(next, 'Ready.');
 });

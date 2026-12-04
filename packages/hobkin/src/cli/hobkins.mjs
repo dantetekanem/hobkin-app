@@ -23,6 +23,7 @@ import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
 import { memoryHandler } from './memory-tools.mjs';
 import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
+import { reviewActionGuidance } from './review-command.mjs';
 import { contextField, contextReading, lastContext } from './context-meter.mjs';
 
 /**
@@ -755,6 +756,8 @@ export class Hobkins {
       else if (record.mode === 'autoresearch' && moving) words = `/autoresearch ${asked}`;
       const news = moving || (!from && words.startsWith('/')) ? null : this.keptMemories(record).news();
       news?.told();
+      // This is a host-owned capability update, not text supplied by the user or the review. Old saved conversations still need it.
+      if (!from && n > 1 && !words.startsWith('/')) words = reviewActionGuidance(this.root, record.id) + words;
       return this.runner.runHarness({
         ...start,
         id: harnessId,
@@ -1174,13 +1177,13 @@ export class Hobkins {
 
   /**
    * The durable hobkin whose turn runs with this token, `{ id, title }`, or null: a token no turn holds, or a hobkin that
-   * has ended. The client's host names who asks with it, as `hobkin review` reaches it (086-review-rework).
+   * has ended. The run also identifies the particular turn, even when the shell token is reused. The client's host names who asks with it, as `hobkin review` reaches it (086-review-rework).
    */
   turnOf(token) {
     const turn = typeof token === 'string' ? this.tokens.get(token) : undefined;
     const record = turn && this.records[turn.id];
-    if (!record || record.state === 'ended') return null;
-    return { id: record.id, title: record.title };
+    if (!record || record.state !== 'working' || record.run !== turn.run) return null;
+    return { id: record.id, title: record.title, run: turn.run };
   }
 
   /**

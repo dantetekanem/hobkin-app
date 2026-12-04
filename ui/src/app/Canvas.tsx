@@ -244,7 +244,7 @@ export function Canvas() {
         data-tauri-drag-region
         className="select-none-chrome absolute top-0 right-80 z-10 h-14"
         initial={false}
-        animate={{ left: dragLeft(shift, dragEdge) }}
+        animate={{ left: dragLeft(shift, dragEdge, besideReview) }}
         transition={growth}
       />
       {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
