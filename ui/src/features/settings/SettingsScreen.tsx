@@ -85,9 +85,9 @@ export function SettingsScreen() {
         <SoundTile />
         <MessageRevealTile />
         <WorkingVerbsTile />
+        <Keys />
         <OpenBlocksTile />
         <WhatLeaves />
-        <Keys />
         <BackupTile />
         <SetupAgainTile />
       </div>
@@ -679,7 +679,7 @@ function MessageRevealTile() {
   const choose = useSettings((state) => state.setMessageReveal)
   const current = REVEALS.find((option) => option.value === mode)!
   return (
-    <Tile name="Message rendering" value={current.label} className="col-span-6 @max-[820px]:col-span-2">
+    <Tile name="Message rendering" value={current.label} className="col-span-2">
       <p className="text-[12px] text-muted-foreground">{current.says}</p>
       <Choice<MessageReveal> label="Message rendering" value={mode} options={REVEALS} onChoose={choose} />
     </Tile>
@@ -695,7 +695,7 @@ function WorkingVerbsTile() {
   const [open, setOpen] = useState(false)
   const count = WORKING_ACTIONS.reduce((sum, action) => sum + verbsOf(lists[action]).length, 0)
   return (
-    <Tile name="Working verbs" value={count === 1 ? '1 verb' : `${count} verbs`} className="col-span-6 @max-[820px]:col-span-2">
+    <Tile name="Working verbs" value={count === 1 ? '1 verb' : `${count} verbs`} className="col-span-2">
       <div className="flex items-center justify-between gap-3">
         <p className="text-[12px] text-muted-foreground">What the line over a talk box says while an agent thinks, runs a command or works.</p>
         <Button type="button" variant="outline" size="sm" data-stop="" onClick={() => setOpen(true)}>Edit verbs</Button>
