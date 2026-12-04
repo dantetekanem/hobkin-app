@@ -1,5 +1,7 @@
 import 'hobkin/src/cli/bun-runtime.mjs'
 import { statSync } from 'node:fs'
+import { localErrorGroup } from './local-error-group.ts'
+import { CLIENT_PRODUCER_VERSION } from './producer-version.ts'
 import { homedir } from 'node:os'
 import { DEV_PORT } from './access.ts'
 import { originsFor, parseArguments, USAGE, type HostArguments } from './arguments.ts'
@@ -144,6 +146,7 @@ async function main(args: readonly string[]): Promise<void> {
 if (import.meta.main) {
   main(process.argv.slice(2)).catch((error: unknown) => {
     console.error(`hobkin host: ${error instanceof Error ? error.message : String(error)}`)
+    console.error('hobkin host error group:', JSON.stringify(localErrorGroup(error, CLIENT_PRODUCER_VERSION)))
     process.exitCode = 1
   })
 }
