@@ -199,6 +199,9 @@ test('approve and merge closes the review at once: with Merged! when it is known
   const asked = screenOf(null, 'pull', { at: '2026-11-12T21:00:00.000Z', state: 'waiting', message: 'The host merges it once its checks pass.' })
   await afterVerdict('approve-merge', 'Asked code.example.invalid to merge acme/shop#9. The host merges it once its checks pass.', asked.screen)
   assert.deepEqual(asked.seen, ['done: Asked code.example.invalid to merge acme/shop#9. The host merges it once its checks pass.', 'close'])
+  const knownWaiting = screenOf(null, 'pull')
+  await afterVerdict('approve-merge', 'Queued merge.', { ...knownWaiting.screen, mergeWaiting: true, status: () => Promise.reject(new Error('gone')) })
+  assert.deepEqual(knownWaiting.seen, ['done: Queued merge.', 'close'])
   // A status the host could not give leaves a pull request's merge as the host's answer said: merged.
   const unread = screenOf(null, 'pull')
   unread.screen.status = () => Promise.reject(new Error('the host went away'))
