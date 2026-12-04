@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.7 — 2026-12-04
+
+- Comments published from a review land on lines of the pull request. A comment written on a step, a part or a wire goes on the line it is about, placed and worded by hobkin, and Submit's preview shows each one there before anything is posted. GitHub no longer refuses a whole review because one comment sat outside its diff, and the comments the review's agent kept are posted with yours.
+- A request for changes whose comments are all on lines gets a one-line body, so GitHub takes it.
+- Questions handed to the review's agent leave the review once it has them, and the review's map no longer lists answered ones.
+- In the code panel, Shift+← and Shift+→ move between the code blocks of a step that shows several. With one block they still follow a wire.
+- A line where the code shown calls or uses a part it is wired to gets a darker band and a yellow label naming that part, in the code panel and the Code view.
+
 ## 0.4.6 — 2026-12-04
 
 Hobkin reuses calendar calculations, stored chat history and report classifications. Local benchmarks for the retained changes in [PR #25](https://github.com/dantetekanem/hobkin-app/pull/25):
