@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.12 — 2026-12-04
+
+- Two agents can share the screen. On an agent's page, drag another agent from the agents row at the top, or from the list under the chat, onto a side of the page. Both stay live, side by side or one over the other, each with its own talk box. While you drag, the page shows where each one will go.
+- Separate, beside End in each header, or ⌃Z, goes back to the page you had before. Drag a page by its face to move it to another side, and drag the line between the two to resize them. The agents row shows the two as one item, and the list under the chat lights both.
+
 ## 0.4.11 — 2026-12-04
 
 - While nobody touches the window, the working line rests too: its light stops and its verb stays put. When the agent moves on to something else, such as running a command, the new word shows at once. In 0.4.10 the line could keep saying what the agent had stopped doing until you touched the window.
