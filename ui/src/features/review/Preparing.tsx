@@ -56,7 +56,6 @@ export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader
     <div ref={root} data-reduced={reduced} className="@container scroll-quiet h-full overflow-y-auto">
       <motion.div {...enter} className="mx-auto flex w-full max-w-(--page-width) flex-col gap-5 px-6 pt-28 pb-12 @3xl:px-10">
         <Header run={run} awaiting={awaiting} reduced={reduced} />
-        {merge && ownsReview(merge.id, preparation?.owner) && <MergeWithoutReview id={merge.id} command={merge.command} close={closeReview} />}
         {awaiting ? (
           <Ask start={() => void loader.start()} close={closeReview} />
         ) : (
@@ -69,6 +68,12 @@ export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader
               <Log run={run} className="@3xl:col-start-1 @3xl:row-start-2" />
             </div>
           </>
+        )}
+        {merge && ownsReview(merge.id, preparation?.owner) && (
+          <details className="self-start rounded-xl border border-border bg-card px-4 py-2">
+            <summary data-stop className="cursor-pointer text-sm font-medium">Review actions</summary>
+            <div className="pt-3"><MergeWithoutReview id={merge.id} command={merge.command} close={closeReview} /></div>
+          </details>
         )}
       </motion.div>
     </div>

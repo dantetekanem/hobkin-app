@@ -63,6 +63,24 @@ test('a pull request stays on the preparing view until its first change review i
   loader.dispose()
 })
 
+test('an eight-step host shows step nine until the finished review arrives', async () => {
+  const ids = ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check']
+  const steps = ids.map((id) => ({ id, status: 'done', done: 1, total: 1, seconds: 1 }))
+  const { loader } = host([
+    graphReady({ state: 'running', head: 'h', steps, percent: 100 }),
+    graphReady({ state: 'ready', head: 'h', summary }),
+  ])
+  await loader.load()
+  const view = preparingOf(loader.getState().preparation, T0, T0 + 37_000)
+  assert.deepEqual(view.position, { step: 9, of: 9 })
+  assert.equal(view.steps.filter((s) => s.status === 'done').length, 8)
+  assert.equal(view.steps.at(-1)?.status, 'running')
+  assert.equal(view.percent, null)
+  await loader.tick()
+  assert.equal(loader.getState().review?.id, id)
+  loader.dispose()
+})
+
 test('after all checks finish, show finalization until the next ready poll opens the review without a click', async () => {
   const { loader, gets } = host([
     graphReady({ state: 'running', head: 'h', percent: 100, now: 'blind-check: done', steps: [{ id: 'confirm-ratings', status: 'done', done: 1, total: 1, seconds: 1 }] }),

@@ -222,6 +222,11 @@ export function preparingOf(status: ReviewStatus | null, startedAt: number | nul
   })
   // Older hosts don't report the rating calls, so they cannot tell us when finalization begins.
   const waitingForReady = going && steps.length > 0 && steps.every((step) => step.status === 'done' || step.status === 'skipped')
+  const legacyFinish = going && steps.some((step) => step.id === 'blind-check') && !steps.some((step) => step.id === 'confirm-ratings')
+  if (legacyFinish) {
+    // Old hosts count only through the blind check. They do not report individual rating attempts.
+    lines.push({ id: 'finish-review', label: 'Confirm ratings and finish the review', status: waitingForReady ? 'running' : 'waiting', took: null, since: null, count: null, note: null })
+  }
   const state: Preparing['state'] = isRun(shown) ? shown.state : status?.phase === 'queued' ? 'queued' : 'running'
   // The host words each thing the run does for its log, so the newest line says best what it does now.
   const said = going ? sentenceOf(log.at(-1)?.text || run.now || '', steps) : ''
@@ -230,7 +235,7 @@ export function preparingOf(status: ReviewStatus | null, startedAt: number | nul
   if (waitingForReady) {
     activity = steps.some((step) => step.id === 'confirm-ratings')
       ? 'Finalizing the review. It will open here automatically.'
-      : 'Waiting for the finished review. It will open here automatically.'
+      : legacyFinish ? 'Finishing the review after the blind check.' : 'Waiting for the finished review.'
   }
   return {
     state,
@@ -238,7 +243,7 @@ export function preparingOf(status: ReviewStatus | null, startedAt: number | nul
     percent: going && !waitingForReady && run.percent != null ? Math.min(100, Math.max(0, Math.round(run.percent))) : null,
     elapsed: elapsedAt(startedAt, now),
     left: going && !waitingForReady && run.eta != null && run.eta > 0 ? clockWords(run.eta) : null,
-    position: waitingForReady ? null : positionOf(lines, state),
+    position: waitingForReady && !legacyFinish ? null : positionOf(lines, state),
     steps: lines,
     subject: status ? subjectOf(status) : null,
     log: logOf(log, startedAt),
