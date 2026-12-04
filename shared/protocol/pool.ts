@@ -53,6 +53,8 @@ export interface PoolDestination {
   name: string
   destination: string | null
   slots: number
+  /** How many jobs it may hold waiting beyond its slots and start by itself (086). Absent means none. */
+  line?: number
   revoked: boolean
   /** Whether it answered when last asked; null before anyone asked. */
   reachable: boolean | null
@@ -72,6 +74,8 @@ export interface PoolJob {
   pin: string | null
   contactLost: boolean
   cancelPending: boolean
+  /** Set while the job waits in its machine's line: how many wait ahead of it there (086). It has not started. */
+  ahead?: number
 }
 
 export interface PoolOverview {

@@ -9,7 +9,7 @@ export const PROTOCOL = 1;
 export const REPLY_MARK = 'HOBKIN-WORKER-REPLY ';
 
 export const PROFILE_OPS = Object.freeze(['profile-probe', 'accept-profile', 'status-profile', 'result-profile', 'cancel-profile']);
-export const OPS = Object.freeze(['hello', 'pair', 'unpair', 'accept', 'status', 'result', 'cancel', 'list', ...PROFILE_OPS]);
+export const OPS = Object.freeze(['hello', 'pair', 'unpair', 'accept', 'status', 'result', 'cancel', 'list', 'withdraw', ...PROFILE_OPS]);
 /** The ops a worker answers without its coordinator's token: who it is, and the pairing that hands the token over. */
 export const OPEN_OPS = Object.freeze(['hello', 'pair']);
 
@@ -21,6 +21,8 @@ export const MOST_REPLY_BYTES = 64 * 1024 * 1024;
 export const MOST_BRIEF_BYTES = 120 * 1024;
 export const MOST_RESULT_CHARS = 1024 * 1024;
 export const MOST_PATCH_BYTES = 32 * 1024 * 1024;
+// The most jobs a worker holds waiting beyond its slots (086-work-while-asleep).
+export const MOST_LINE = 64;
 
 export const JOB_ID = /^job-[0-9a-f]{12}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -34,7 +36,8 @@ export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const PAIRING_CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export const WORKER_STATES = Object.freeze(['accepted', 'running', 'finished', 'failed', 'cancelled', 'interrupted']);
+// `waiting` is a job in the worker's line (086-work-while-asleep): accepted beyond the slots, with no runner yet.
+export const WORKER_STATES = Object.freeze(['waiting', 'accepted', 'running', 'finished', 'failed', 'cancelled', 'interrupted']);
 export const WORKER_ENDED = Object.freeze(['finished', 'failed', 'cancelled', 'interrupted']);
 export const JOB_STATES = Object.freeze(['queued', 'sending', 'accepted', 'running', 'finished', 'failed', 'cancelled', 'refused', 'interrupted']);
 export const JOB_ENDED = Object.freeze(['finished', 'failed', 'cancelled', 'refused', 'interrupted']);
@@ -83,6 +86,9 @@ const isObject = value => value !== null && typeof value === 'object' && !Array.
 const toolsOk = tools => Array.isArray(tools) && tools.length <= 64 && tools.every(tool => typeof tool === 'string' && TOOL.test(tool));
 const coordinatorOk = (coordinator, withToken) => isObject(coordinator) && UUID.test(coordinator.id ?? '')
   && (!withToken || TOKEN.test(coordinator.token ?? ''));
+const count = (value, most) => Number.isSafeInteger(value) && value >= 1 && value <= most;
+/** A place in the worker's line, as an accept asks for one: the slots its coordinator allows the machine, and the line's limit. */
+const lineOk = line => isObject(line) && count(line.slots, Number.MAX_SAFE_INTEGER) && count(line.limit, MOST_LINE);
 
 export const CHAT = 'durable-chat-v1';
 export const WORKSPACE_CHAT = 'workspace-chat-v1';
@@ -161,6 +167,7 @@ export function checkRequest(header) {
   if (header.v !== PROTOCOL) return refusal('version');
   if (!OPS.includes(header.op)) return refusal('bad-request', `Unknown op: ${String(header.op).slice(0, 40)}.`);
   if (header.source !== undefined && !['accept', 'accept-profile'].includes(header.op)) return refusal('bad-request', 'Only an accept carries source.');
+  if (header.line !== undefined && (header.op !== 'accept' || !lineOk(header.line))) return refusal('bad-request', 'Only an accept asks for a place in line, with its slots and its limit.');
   const open = OPEN_OPS.includes(header.op);
   if (header.op === 'hello') {
     if (header.coordinator !== undefined && !coordinatorOk(header.coordinator, false)) return refusal('bad-request', 'coordinator');
@@ -185,7 +192,7 @@ export function checkRequest(header) {
     }
     return null;
   }
-  if (['status', 'result', 'cancel'].includes(header.op) && !JOB_ID.test(header.jobId ?? '')) return refusal('bad-request', 'jobId');
+  if (['status', 'result', 'cancel', 'withdraw'].includes(header.op) && !JOB_ID.test(header.jobId ?? '')) return refusal('bad-request', 'jobId');
   return null;
 }
 
