@@ -33,6 +33,16 @@ export async function extensionPaths(cwd, { agentDir, builtIns = PI_BUILT_INS, l
   return extensions.filter(keptWithout([...LEFT_OUT, ...leaveOut])).map(({ path }) => path);
 }
 
+export const AUTORESEARCH_MISSING = 'Pi does not load pi-autoresearch in this folder, so Autoresearch cannot run. Install it from Settings › Check this Mac, or turn it on in Extensions.';
+
+export async function autoresearchMissing(cwd, paths = extensionPaths) {
+  try {
+    return (await paths(cwd)).some(path => path.split(sep).includes('pi-autoresearch')) ? null : AUTORESEARCH_MISSING;
+  } catch (error) {
+    return `hobkin could not read which extensions Pi loads here: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 /** Trusted inventory metadata only; selections without a provider are unavailable, never discovered implicitly. */
 export function mainSdkResources(selection, candidates = [], root) {
   const policy = resolveResourcePolicy(selection, 'main', candidates);

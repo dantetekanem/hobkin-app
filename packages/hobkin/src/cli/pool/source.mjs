@@ -56,6 +56,13 @@ export function projectOf(cwd) {
   return { key: real, top: real, git: true };
 }
 
+/** Git's recorded checkout roots, not a folder inferred from its name. */
+export function linkedWorktree(base, cwd) {
+  return readGit(base, ['worktree', 'list', '--porcelain', '-z']).split('\0').includes('worktree ' + cwd)
+    && realpathSync(readGit(base, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim())
+      === realpathSync(readGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim());
+}
+
 /** The whole name of the commit `rev` gives in the checkout at `top`. Anything that is not a commit there is refused. */
 export function resolveRevision(top, rev) {
   const text = String(rev ?? '').trim();

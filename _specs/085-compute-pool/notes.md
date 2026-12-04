@@ -59,7 +59,7 @@ Beside the jobs, `runtime/pool` holds `coordinator.json` (this hobkin's id, made
 
 Press ⌘N, choose **Folder** and the agent, then press **Start**. A local chat starts in the folder shown, without an extra routing turn. **Use external compute** is optional. A worker opens an empty workspace without copying files; using a committed project on that worker requires a separate explicit choice. A remote chat has a small **External** badge; hover or focus it for the machine name. The worker must support the selected engine; neither Claude Code nor Autoresearch is silently replaced with Pi.
 
-A reply never moves a chat or copies files. For a different folder, choose it in a new chat. Choosing a local folder does not grant remote tests or helpers, and a remote chat cannot grant itself children.
+In ordinary chats a reply never moves the chat or copies files. Local Home Autoresearch can start the requested experiment in its project (080); it never sends files to a worker. For a different folder, choose it in a new chat. Choosing a local folder does not grant remote tests or helpers, and a remote chat cannot grant itself children.
 
 In Ludicrous mode, choose **Packet workers run on** for the project. Planning and the conductor stay on the Mac. Only **Go Ludicrous** on the reviewed plan authorizes that pairing for its run. The window remembers its last successful choices separately for each home, project and launch form. A remembered worker that was removed, re-paired, revoked or became unsupported blocks submission rather than switching to This Mac.
 
