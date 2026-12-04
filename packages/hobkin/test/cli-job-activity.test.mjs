@@ -207,6 +207,37 @@ test("agents that came back as one group each get a report step from the group's
   assert.equal(JSON.parse(cards[0].input).tokens, 38);
 });
 
+test('a subagent that worked on after its call returned ends that call, and its report is a step keyed by the call', () => {
+  const feed = new JobActivity();
+  feed.accept({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'Agent', args: { description: 'Run the tests' } });
+  feed.accept({ type: 'tool_execution_update', toolCallId: 'call-1', toolName: 'Agent', partialResult: { content: [{ type: 'text', text: 'Launched.' }] } });
+  feed.accept(update('text_delta', { delta: 'Meanwhile ' }));
+  const report = { type: 'subagent_report', toolCallId: 'call-1', name: 'Run the tests', ok: true, summary: 'All pass.', text: 'All pass.\nIn 2s.', elapsedMs: 65000, tokens: 5400 };
+  feed.accept(report);
+  feed.accept(update('text_end', { content: 'Meanwhile I read the docs.' }));
+  feed.accept({ type: 'subagent_report', text: 'From no call.' });
+
+  const entries = feed.snapshot();
+  assert.deepEqual(entries.map(({ id, name, state, output }) => ({ id, name, state, output })), [
+    { id: 'tool:call-1', name: 'Agent', state: 'completed', output: 'Launched.' },
+    { id: 'message:0:0', name: undefined, state: 'completed', output: undefined },
+    { id: 'tool:report-call-1', name: 'agent_report', state: 'completed', output: 'All pass.\nIn 2s.' },
+  ], 'the call ends, the words it arrived in stay whole, and a report from no call is left out');
+  assert.deepEqual(JSON.parse(entries[2].input), { name: 'Run the tests', ok: true, summary: 'All pass.', elapsedMs: 65000, tokens: 5400 });
+
+  feed.accept({ ...report, ok: false, summary: 'It stopped.', text: 'It stopped.' });
+  assert.deepEqual(feed.snapshot().slice(2).map(({ id, state, output }) => ({ id, state, output })), [
+    { id: 'tool:report-call-1', state: 'failed', output: 'It stopped.' },
+  ], 'a later report from the same agent, as after it was resumed, is written in place');
+
+  const short = new JobActivity({ most: 2 });
+  short.accept({ type: 'tool_execution_start', toolCallId: 'call-2', toolName: 'Agent' });
+  short.accept({ type: 'tool_execution_start', toolCallId: 'read-1', toolName: 'read' });
+  short.accept({ type: 'tool_execution_start', toolCallId: 'read-2', toolName: 'read' });
+  short.accept({ ...report, toolCallId: 'call-2' });
+  assert.deepEqual(short.snapshot().map(entry => entry.id), ['tool:read-2', 'tool:report-call-2'], 'a call the bounded feed let go is not drawn again');
+});
+
 test('text end releases a buffered reply even when the last delta already contained its full text', () => {
   const feed = new JobActivity();
   feed.accept(update('text_delta', { delta: 'Hello' }));

@@ -386,6 +386,10 @@ export class JobActivity {
       if (isAgentReport(event.message)) this.report(event.message, true);
       return; // A display event must never advance the current Pi message or change its visibility.
     }
+    if (event.type === 'subagent_report') {
+      this.subagentReport(event);
+      return;
+    }
     if (event.type === 'entry_appended' && event.entry?.type === 'custom' && event.entry.customType === 'hobkin-cache-miss') {
       const { id, data } = event.entry;
       const key = `cache-miss:${id}`;
@@ -485,6 +489,27 @@ export class JobActivity {
     }
     this.tool(id, AGENT_REPORT, input.ok ? 'completed' : 'failed', input, message.content);
     if (persisted && Number.isFinite(details.createdAt)) this.byId.get(`tool:${id}`).at = details.createdAt;
+  }
+
+  /**
+   * A report from a subagent the run started with a call and that worked on after the call returned, as Claude Code's
+   * background agents do (host `claude-code/stream.ts`). The call ends with it, unless the feed already let the call go,
+   * and the report is a step as a teams agent's is, keyed by the call, so a later report from the same agent is written
+   * in place.
+   */
+  subagentReport({ toolCallId, name, ok, summary, text, elapsedMs, tokens }) {
+    if (typeof toolCallId !== 'string' || !toolCallId) return;
+    const state = ok === false ? 'failed' : 'completed';
+    const call = this.byId.get(`tool:${toolCallId}`);
+    if (call?.state === 'running') this.tool(toolCallId, call.name, state);
+    const input = {
+      name: typeof name === 'string' && name ? name : 'An agent',
+      ok: state === 'completed',
+      elapsedMs: boundedNumber(elapsedMs),
+      tokens: boundedNumber(tokens),
+      summary: typeof summary === 'string' ? summary : '',
+    };
+    this.tool(`report-${toolCallId}`, AGENT_REPORT, state, input, typeof text === 'string' ? text : '');
   }
 
   /**

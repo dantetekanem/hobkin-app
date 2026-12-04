@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { JobActivity } from 'hobkin/src/cli/job-activity.mjs'
-import type { ActivityEntry } from '#shared/protocol/activity.ts'
+import { AGENT_REPORT, type ActivityEntry } from '#shared/protocol/activity.ts'
 import { stepsOf } from '../../ui/src/features/agent-activity/steps.ts'
 import { ClaudeStream } from '../src/claude-code/stream.ts'
 
@@ -326,4 +326,75 @@ test("Claude's stream reads its context: each reply's tokens, the window from it
   unsure.accept(init)
   unsure.accept(streamed({ type: 'message_start', message: { id: 'msg_1', model: MODEL, usage: usage(10, 1) } }))
   assert.deepEqual(unsure.context, { engine: 'claude', tokens: 11, window: null, auto: null }, 'with no word on auto compaction it says so')
+})
+
+test("Claude's background subagents run on after their calls return, and each reports back as a teams agent does", () => {
+  const stream = new ClaudeStream({ cwd: '/work' })
+  const activity = new JobActivity()
+  const feed = (...records: Record<string, unknown>[]) => {
+    for (const record of records) for (const event of stream.accept(record).events) activity.accept(event)
+  }
+  const entries = () => activity.snapshot() as ActivityEntry[]
+  const calls = () => entries().filter((entry) => entry.kind === 'tool' && entry.name !== AGENT_REPORT).map(({ name, state }) => [name, state])
+  const reports = () => entries().filter((entry) => entry.name === AGENT_REPORT)
+  const system = (subtype: string, fields: Record<string, unknown>) => ({ type: 'system', subtype, ...fields, session_id: SESSION })
+  const agent = (id: string, description: string, background = true) => assistant(`msg_${id}`, {
+    type: 'tool_use', id, name: 'Agent',
+    input: { description, prompt: `${description}, then report back.`, subagent_type: 'general-purpose', ...(background ? { run_in_background: true } : {}) },
+  })
+  // Claude answers a background launch at once, with the id of the agent it started.
+  const launched = (id: string, agentId: string) => ({
+    ...toolResult(id, [{ type: 'text', text: `Async agent launched successfully.\nagentId: ${agentId}` }]),
+    tool_use_result: { isAsync: true, status: 'async_launched', agentId, outputFile: `/tmp/tasks/${agentId}.output` },
+  })
+
+  feed(
+    init,
+    replay('Check the suite and the docs.'),
+    agent('toolu_tests', 'Run the test suite'),
+    system('task_started', { task_id: 'a1b2c3', tool_use_id: 'toolu_tests', description: 'Run the test suite', task_type: 'local_agent', is_backgrounded: true }),
+    launched('toolu_tests', 'a1b2c3'),
+    agent('toolu_docs', 'Check the docs'),
+    launched('toolu_docs', 'd4e5f6'),
+    assistant('msg_said', { type: 'text', text: 'Both are working.' }),
+    { type: 'result', subtype: 'success', is_error: false, result: 'Both are working.', session_id: SESSION },
+  )
+  const working = stepsOf(entries(), { cwd: '/work' })
+  const rows = working.flatMap((step) => (step.kind === 'tool' ? [[step.name, step.summary, step.state]] : []))
+  assert.deepEqual(rows, [['Agent', 'Run the test suite', 'running'], ['Agent', 'Check the docs', 'running']], 'each launch is a row with its description that says it is running')
+  assert.deepEqual(reports(), [], 'no report before an agent ends')
+
+  feed(
+    system('task_progress', { task_id: 'a1b2c3', tool_use_id: 'toolu_tests', description: 'Run the test suite', usage: { total_tokens: 1200, tool_uses: 2, duration_ms: 9000 }, last_tool_name: 'Bash' }),
+    system('task_notification', {
+      task_id: 'a1b2c3', tool_use_id: 'toolu_tests', status: 'completed', output_file: '/tmp/tasks/a1b2c3.output',
+      summary: '## All 48 tests pass\n\nThe slowest takes 2s.', usage: { total_tokens: 5400, tool_uses: 7, duration_ms: 65000 },
+    }),
+    // A notification that names only its task is paired by the agent id its launch gave.
+    system('task_notification', { task_id: 'd4e5f6', status: 'failed', output_file: '', summary: 'Agent stalled.', usage: { total_tokens: 800, tool_uses: 1, duration_ms: 4000 } }),
+  )
+  assert.deepEqual(calls(), [['Agent', 'completed'], ['Agent', 'failed']], 'each launch ends with its agent')
+  const [tests, docs] = reports()
+  assert.deepEqual(JSON.parse(tests!.input!), { name: 'Run the test suite', ok: true, summary: 'All 48 tests pass', elapsedMs: 65000, tokens: 5400 })
+  assert.equal(tests!.output, '## All 48 tests pass\n\nThe slowest takes 2s.', 'the whole report opens under its row')
+  assert.deepEqual(JSON.parse(docs!.input!), { name: 'Check the docs', ok: false, summary: 'Agent stalled.', elapsedMs: 4000, tokens: 800 })
+
+  // The canvas draws each as the report of one of the agent's own agents.
+  const drawn = stepsOf(entries(), { cwd: '/work' }).flatMap((step) => (step.kind === 'report' ? [step] : []))
+  assert.deepEqual(drawn.map(({ from, ok, summary, elapsedMs, tokens }) => ({ from, ok, summary, elapsedMs, tokens })), [
+    { from: 'Run the test suite', ok: true, summary: 'All 48 tests pass', elapsedMs: 65000, tokens: 5400 },
+    { from: 'Check the docs', ok: false, summary: 'Agent stalled.', elapsedMs: 4000, tokens: 800 },
+  ])
+
+  // A foreground agent's words come back in its own result, and a background command is no agent: neither reports.
+  feed(
+    agent('toolu_now', 'Read the config', false),
+    system('task_notification', { task_id: 'f7a8b9', tool_use_id: 'toolu_now', status: 'completed', output_file: '', summary: 'Read the config', usage: { total_tokens: 300, tool_uses: 1, duration_ms: 2000 } }),
+    toolResult('toolu_now', [{ type: 'text', text: 'The config sets port 3000.' }]),
+    assistant('msg_cmd', { type: 'tool_use', id: 'toolu_cmd', name: 'Bash', input: { command: 'npm run dev', run_in_background: true } }),
+    toolResult('toolu_cmd', 'Command running in background with ID: b1'),
+    system('task_notification', { task_id: 'b1', tool_use_id: 'toolu_cmd', status: 'completed', output_file: '', summary: 'Background command "npm run dev" completed (exit code 0)' }),
+  )
+  assert.deepEqual(calls().slice(2), [['Agent', 'completed'], ['Bash', 'completed']])
+  assert.equal(reports().length, 2)
 })

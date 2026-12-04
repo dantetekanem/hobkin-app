@@ -94,6 +94,26 @@ function piOutput(tool: string, text: string, isError: boolean): string {
   return `${printed ? `${printed}\n\n` : ''}Command exited with code ${exit[1]}`
 }
 
+/** The tools Claude Code starts a subagent with: `Agent`, which it once called `Task`. */
+const AGENT_TOOLS = new Set(['Agent', 'Task'])
+/** A subagent one of the run's own calls started: the description the call gave, and how it runs. */
+interface Subagent {
+  description: string
+  /** Whether the call asked for it to work in the background. */
+  background: boolean
+  /** Whether the call returned while it went on working. Only such a one reports back on its own. */
+  launched: boolean
+}
+// How much of a report's first line the row it is drawn on keeps.
+const MAX_HEADLINE = 200
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+/** A report's first line with words in it, without heading marks, for the row it is drawn on. */
+function headline(text: string): string {
+  const lines = text.split('\n').map((line) => line.replace(/^#+\s*/, '').trim())
+  const first = lines.find(Boolean) ?? ''
+  return first.length > MAX_HEADLINE ? `${first.slice(0, MAX_HEADLINE - 1)}…` : first
+}
+
 const messageStart = (): PiEvent => ({ type: 'message_start', message: { role: 'assistant' } })
 const textDelta = (text: string): PiEvent => ({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } })
 const messageEnd = (role: 'assistant' | 'user', text: string, images: unknown[] = []): PiEvent => ({ type: 'message_end', message: { role, content: [{ type: 'text', text }, ...images] } })
@@ -140,6 +160,10 @@ export class ClaudeStream {
   private readonly recorded = new Set<string>()
   private readonly counted = none()
   private readonly tools = new Map<string, string>()
+  /** The subagents the run's own calls started, by call id. */
+  private readonly subagents = new Map<string, Subagent>()
+  /** The call that launched each background subagent, by the agent id Claude gave it, for a notification that names only that. */
+  private readonly launches = new Map<string, string>()
   /** Whether Claude works on a message: from the first sign of it to its result. */
   private working = false
   /** Whether the reply to come was asked for, by the message or by the tool results that went back. */
@@ -178,7 +202,8 @@ export class ClaudeStream {
       // What the context holds now is known again with the next reply.
       this.compacting = false
       this.holds = null
-    } else if (record.type === 'result') {
+    } else if (record.type === 'system' && record.subtype === 'task_notification') this.reported(record, events)
+    else if (record.type === 'result') {
       this.close(events)
       this.rest(events)
       this.flush(lines)
@@ -287,12 +312,22 @@ export class ClaudeStream {
         else if (text.trim()) events.push(messageStart(), messageEnd('assistant', text))
       } else if (block.type === 'tool_use' && textOf(block.id)) {
         this.close(events)
-        this.tools.set(textOf(block.id), textOf(block.name))
+        const id = textOf(block.id)
+        const name = textOf(block.name)
+        const input = isRecord(block.input) ? block.input : {}
+        this.tools.set(id, name)
+        if (AGENT_TOOLS.has(name)) {
+          this.subagents.set(id, {
+            description: oneLine(textOf(input.description)),
+            background: input.run_in_background === true,
+            launched: false,
+          })
+        }
         events.push({
           type: 'tool_execution_start',
-          toolCallId: textOf(block.id),
-          toolName: textOf(block.name),
-          args: isRecord(block.input) ? block.input : {},
+          toolCallId: id,
+          toolName: name,
+          args: input,
         })
       }
     }
@@ -312,22 +347,72 @@ export class ClaudeStream {
     if (!results.length) return
     this.close(events)
     this.flush(lines)
+    // What Claude says a call gave back belongs to the record, so it is one call's only when the record answers one.
+    const given = results.length === 1 ? record.tool_use_result : undefined
     for (const block of results) {
       const id = textOf(block.tool_use_id)
       const name = this.tools.get(id) || 'tool'
       const isError = block.is_error === true
       const output = piOutput(name, textIn(block.content, '\n'), isError)
+      const result = { content: [{ type: 'text', text: output }] }
+      // A subagent launched in the background works on after its call returns, so the call runs until it reports back.
+      if (!isError && this.launchedInBackground(id, given)) {
+        events.push({ type: 'tool_execution_update', toolCallId: id, toolName: name, partialResult: result })
+        continue
+      }
       events.push({
         type: 'tool_execution_end',
         toolCallId: id,
         toolName: name,
         isError,
-        result: { content: [{ type: 'text', text: output }] },
+        result,
       })
     }
     // Claude sends its next request with the results.
     this.ask(events)
     this.toolResults(record, lines)
+  }
+
+  /**
+   * Whether the subagent a call started went on working in the background once the call returned. Claude says so in
+   * what the call gave back (`tool_use_result`), with the id of the agent it launched. Without that, the call's own
+   * `run_in_background` says it.
+   */
+  private launchedInBackground(id: string, given: unknown): boolean {
+    const subagent = this.subagents.get(id)
+    if (!subagent) return false
+
+    const result = isRecord(given) ? given : {}
+    subagent.launched = result.status === undefined ? subagent.background : result.status === 'async_launched'
+    const agentId = textOf(result.agentId)
+    if (subagent.launched && agentId) this.launches.set(agentId, id)
+    return subagent.launched
+  }
+
+  /**
+   * One of Claude's tasks ended (`task_notification`). A background subagent reports back as a teams agent does, with
+   * hobkin's own event, since Pi has none (`subagent_report` in hobkin's `job-activity.mjs`): the description its call
+   * gave, how it ended, its report, and the time and tokens it took. Claude's summary of a subagent is its report, or
+   * the description when it has none. A foreground subagent's words come back in its call's own result instead.
+   */
+  private reported(record: ClaudeRecord, events: PiEvent[]): void {
+    const id = textOf(record.tool_use_id) || this.launches.get(textOf(record.task_id)) || ''
+    const subagent = this.subagents.get(id)
+    if (!subagent?.launched) return
+
+    const summary = textOf(record.summary).trim()
+    const report = oneLine(summary) === subagent.description ? '' : summary
+    const usage = isRecord(record.usage) ? record.usage : {}
+    events.push({
+      type: 'subagent_report',
+      toolCallId: id,
+      name: subagent.description,
+      ok: record.status === 'completed',
+      summary: headline(report),
+      text: report,
+      elapsedMs: usage.duration_ms,
+      tokens: usage.total_tokens,
+    })
   }
 
   /** Claude takes a message: the run works, and the message asks for the first reply. */
