@@ -39,4 +39,7 @@ BY SMT DEF First
 
 THEOREM RepeatedDraw == Repeat => shown'
 BY SMT DEF Repeat
+
+THEOREM ClearedHistory == Reset => ~recent' /\ ~shown'
+BY SMT DEF Reset
 ====
