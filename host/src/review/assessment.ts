@@ -527,6 +527,7 @@ const STEP_WORDS: Record<string, string> = {
   shape: 'Grouping the definitions into units',
   story: 'Writing the story',
   'blind-check': 'The blind check',
+  'confirm-ratings': 'Confirming ratings with the reviewer',
 }
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)

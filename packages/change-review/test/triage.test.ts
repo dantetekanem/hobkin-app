@@ -155,7 +155,7 @@ test('claims come from the description and commits, and orders in them are findi
 
 test('the plan estimates every step and reading time', () => {
   const result = triage(meta([file('app/a.rb', 120, 20), file('test/a_test.rb', 40, 0)]))
-  assert.deepEqual(result.plan.steps.map((step) => step.id), ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check'])
+  assert.deepEqual(result.plan.steps.map((step) => step.id), ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check', 'confirm-ratings'])
   assert.equal(result.plan.estimate_seconds, result.plan.steps.reduce((sum, step) => sum + step.estimate_seconds, 0))
   assert.ok(result.plan.steps.every((step) => step.estimate_seconds > 0))
   assert.ok((result.plan.reading_minutes ?? 0) > 0)

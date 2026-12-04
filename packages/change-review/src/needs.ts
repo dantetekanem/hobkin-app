@@ -213,7 +213,7 @@ function ratingsRequest({ held, missing, kind, review, monitoring, attempt, of, 
     'Never give a rating that is not in `missing`. Answer with one JSON object: {"needs":{"kind":"<one of ' + NEED_KINDS.join(', ') + '>","scores":{"<name>":{"score":7,"evidence":"one line","facts":["rating_evidence key"]}}}}. The kind is needed only when `missing` names it.',
   ].join('\n')
   const data = { rating_evidence: facts.evidence, measured: { unproven: facts.unproven, coverage_gaps: facts.coverageGaps, high: facts.high, changed_proof: facts.changedProof, undo_none: facts.undoNone }, ask: 'missing-ratings', try: attempt, of, kind: kind ?? null, missing, given: held, monitoring: monitoring?.length ? monitoring : 'unknown', review: review.slice(0, MOST_OF_REVIEW) }
-  return { system, prompt: `Ratings still missing\n${JSON.stringify(data)}` }
+  return { attempt, of, system, prompt: `Ratings still missing\n${JSON.stringify(data)}` }
 }
 
 /** The names of what is missing as words: "coverage", "coverage and proof", "the kind, coverage and proof". */
@@ -223,7 +223,7 @@ const lacking = (names: readonly ('kind' | NeedCriterion)[]) => {
 }
 
 /** One call to the Reviewer for ratings: its text, nothing when it gave none, or why it could not be asked. */
-export type AskRatings = (call: { system: string; prompt: string }) => Promise<{ text: string | null } | { failed: string }>
+export type AskRatings = (call: { attempt: number; of: number; system: string; prompt: string }) => Promise<{ text: string | null } | { failed: string }>
 
 /**
  * The five ratings of a review, always (spec 063). What the Reviewer's answer lacks, a missing score or one that did

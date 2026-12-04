@@ -304,6 +304,7 @@ function planOf(buckets: readonly Bucket[], files: number): Triage['plan'] {
     { id: 'shape', estimate_seconds: clamp(10 + definitions * 0.2, 10, 30) },
     { id: 'story', estimate_seconds: clamp(60 + units * 5, 60, 120), units },
     { id: 'blind-check', estimate_seconds: 20 },
+    { id: 'confirm-ratings', estimate_seconds: 20 },
   ]
   return {
     steps,

@@ -76,6 +76,7 @@ const STEP_WORDS: Record<string, string> = {
   shape: 'Group the definitions into units',
   story: 'Write the story',
   'blind-check': 'A blind check of the story',
+  'confirm-ratings': 'Confirm review ratings with the agent',
 }
 const STEP_STATES: Record<string, StepState> = { done: 'done', running: 'running', skipped: 'skipped', failed: 'failed' }
 /** What a preparation without a change review says: the old pull request walk, and a graph built again. */
@@ -219,19 +220,25 @@ export function preparingOf(status: ReviewStatus | null, startedAt: number | nul
       note: step.note ?? null,
     }
   })
-  // The engine can still be rating and saving the review after its last measured check.
-  const finalizing = going && steps.length > 0 && steps.every((step) => step.status === 'done' || step.status === 'skipped')
+  // Older hosts don't report the rating calls, so they cannot tell us when finalization begins.
+  const waitingForReady = going && steps.length > 0 && steps.every((step) => step.status === 'done' || step.status === 'skipped')
   const state: Preparing['state'] = isRun(shown) ? shown.state : status?.phase === 'queued' ? 'queued' : 'running'
   // The host words each thing the run does for its log, so the newest line says best what it does now.
   const said = going ? sentenceOf(log.at(-1)?.text || run.now || '', steps) : ''
   const fallback = run?.state === 'queued' && state === 'queued' ? QUEUED : state === 'failed' ? STOPPED : status?.phase ? PHASE_WORDS[status.phase] : 'Starting'
+  let activity = said || fallback
+  if (waitingForReady) {
+    activity = steps.some((step) => step.id === 'confirm-ratings')
+      ? 'Finalizing the review. It will open here automatically.'
+      : 'Waiting for the finished review. It will open here automatically.'
+  }
   return {
     state,
-    now: finalizing ? 'Finalizing the review. It will open here automatically.' : said || fallback,
-    percent: going && !finalizing && run.percent != null ? Math.min(100, Math.max(0, Math.round(run.percent))) : null,
+    now: activity,
+    percent: going && !waitingForReady && run.percent != null ? Math.min(100, Math.max(0, Math.round(run.percent))) : null,
     elapsed: elapsedAt(startedAt, now),
-    left: going && !finalizing && run.eta != null && run.eta > 0 ? clockWords(run.eta) : null,
-    position: finalizing ? null : positionOf(lines, state),
+    left: going && !waitingForReady && run.eta != null && run.eta > 0 ? clockWords(run.eta) : null,
+    position: waitingForReady ? null : positionOf(lines, state),
     steps: lines,
     subject: status ? subjectOf(status) : null,
     log: logOf(log, startedAt),

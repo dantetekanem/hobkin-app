@@ -316,7 +316,7 @@ test('progress names the step and measures every one', async (t) => {
   const seen: Progress[] = []
   const result = await reviewChange({ cwd: repo, base, head, out, clock: steadyClock(), scan: async () => ({ ok: true, scan: scanOf() }), onProgress: (progress) => seen.push(progress) })
 
-  assert.deepEqual(result.progress.steps.map((step) => step.id), ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check'])
+  assert.deepEqual(result.progress.steps.map((step) => step.id), ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check', 'confirm-ratings'])
   for (const step of result.progress.steps) {
     assert.ok(['done', 'skipped'].includes(step.status), `${step.id} finished`)
     if (step.status === 'done') assert.equal(typeof step.seconds, 'number', `${step.id} is measured`)
@@ -949,15 +949,23 @@ test('a whole review of the mentions change comes out rated, at its commit, and 
     },
   }
   const asks: string[] = []
+  let latest: Progress | undefined
   const answering = (withNeeds: boolean): ModelRunner => async ({ pass, prompt }) => {
     if (pass !== 'review') return 'nothing'
-    if (prompt.startsWith('Ratings still missing')) asks.push(prompt)
+    if (prompt.startsWith('Ratings still missing')) {
+      assert.equal(latest?.steps.find((step) => step.status === 'running')?.id, 'confirm-ratings')
+      assert.ok(latest && latest.percent < 100)
+      const { try: attempt, of } = JSON.parse(prompt.split('\n')[1]!)
+      assert.ok(latest.now.includes(`attempt ${attempt} of ${of}`), latest.now)
+      asks.push(prompt)
+    }
     return JSON.stringify({ events: [], claims: [], ...(withNeeds ? { needs } : {}) })
   }
   const review = (withNeeds: boolean, folder: string, more: { ratingTries?: number } = {}) =>
-    reviewChange({ cwd: repo, base, head, out: folder, clock: steadyClock(), scan: scanning(mentionsScan()), entriesAbove: mentionsEntries, entryTests: mentionsEntryTests, model: answering(withNeeds), ...more })
+    reviewChange({ cwd: repo, base, head, out: folder, clock: steadyClock(), scan: scanning(mentionsScan()), entriesAbove: mentionsEntries, entryTests: mentionsEntryTests, model: answering(withNeeds), onProgress: (progress) => { latest = progress }, ...more })
   const rated = await review(true, out)
   assert.equal(asks.length, 0, 'a complete answer is never asked again')
+  assert.equal(rated.progress.steps.at(-1)?.status, 'skipped')
   const plain = await review(false, `${out}-plain`)
   assert.equal(asks.length, 3, 'with no ratings the narrow call is made the default number of times, and no more')
   const once = await review(false, `${out}-once`, { ratingTries: 1 })

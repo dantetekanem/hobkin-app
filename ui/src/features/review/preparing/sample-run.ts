@@ -61,6 +61,7 @@ const STEPS: readonly ScriptStep[] = [
   { id: 'shape', seconds: 2, estimate: 2, items: 1, says: [[0, 'Grouped the definitions into 5 units, the same shape at every level.']] },
   { id: 'story', seconds: 6, estimate: 5, items: 1, says: [[0, 'Writing the story from the units.'], [4, 'The story has 5 steps, the riskiest first.']] },
   { id: 'blind-check', seconds: 5, estimate: 6, items: 1, says: [[0, 'A fresh, cheap model reads only the story and the units.'], [4, 'It told the change back as the story does. Nothing to add.']] },
+  { id: 'confirm-ratings', seconds: 3, estimate: 4, items: 1, says: [[0, 'Confirming missing ratings with the reviewer (attempt 1 of 3).']] },
 ]
 const BEGINS = STEPS.map((_, index) => CHECKED_OUT + STEPS.slice(0, index).reduce((sum, step) => sum + step.seconds, 0))
 /** When the run ends, in seconds from its start. */

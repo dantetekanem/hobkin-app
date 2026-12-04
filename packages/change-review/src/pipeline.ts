@@ -1103,9 +1103,14 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   // The user's five questions, held to what the review measured once every level is final. They set no level. They are
   // never optional: what the answer lacked is asked again, narrowly, up to the tries (spec 063).
   const dropped: string[] = []
+  let askedForRatings = false
   const askRatings: AskRatings | undefined = model
-    ? async ({ system, prompt }) => {
-        if (signal.aborted) throw stopped()
+    ? async ({ system, prompt, attempt: attemptNumber, of }) => {
+        halt('confirm-ratings')
+        const now = `confirm-ratings: confirming missing ratings with the reviewer (attempt ${attemptNumber} of ${of})`
+        if (askedForRatings) tracker.say(now)
+        else tracker.start('confirm-ratings', 1, now)
+        askedForRatings = true
         const asked = await attempt(() => model({ pass: 'review', system: system + (proofOnly ? '\nVerified proof-only changes are state-machine, not feature or unclear.' : ''), prompt, signal }))
         if (signal.aborted) throw stopped()
         return 'value' in asked ? { text: asked.value } : asked
@@ -1130,6 +1135,11 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const graph = graphOf(applied.nodes)
   save('graph.json', graph)
   if (applied.rejected.length) save('rejected-events.json', applied.rejected)
+  if (askedForRatings) {
+    tracker.end('confirm-ratings', notRated ? 'confirm-ratings: some ratings are still missing' : undefined)
+  } else {
+    tracker.skip('confirm-ratings', notRated?.why ?? 'the review already has its required ratings')
+  }
   return { triage, graph, units, story, blind, rejected: applied.rejected, problems, progress: tracker.progress(), storyBy, answer, ...(needs ? { needs } : {}), ...(notRated ? { notRated } : {}) }
 }
 

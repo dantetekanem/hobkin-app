@@ -132,8 +132,8 @@ export interface Claim {
   evidence?: string
 }
 
-export type StepId = 'triage' | 'map-search' | 'map-proof' | 'risk-floor' | 'risk-model' | 'shape' | 'story' | 'blind-check'
-export const STEP_IDS = ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check'] as const satisfies readonly StepId[]
+export type StepId = 'triage' | 'map-search' | 'map-proof' | 'risk-floor' | 'risk-model' | 'shape' | 'story' | 'blind-check' | 'confirm-ratings'
+export const STEP_IDS = ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check', 'confirm-ratings'] as const satisfies readonly StepId[]
 
 export interface PlanStep {
   id: StepId

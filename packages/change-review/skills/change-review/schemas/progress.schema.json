@@ -20,7 +20,7 @@
         "type": "object",
         "required": ["id", "status", "done", "total"],
         "properties": {
-          "id": { "enum": ["triage", "map-search", "map-proof", "risk-floor", "risk-model", "shape", "story", "blind-check"] },
+          "id": { "enum": ["triage", "map-search", "map-proof", "risk-floor", "risk-model", "shape", "story", "blind-check", "confirm-ratings"] },
           "status": { "enum": ["pending", "running", "done", "skipped", "failed"] },
           "started_at": { "type": ["string", "null"] },
           "ended_at": { "type": ["string", "null"] },

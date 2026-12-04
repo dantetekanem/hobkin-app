@@ -57,7 +57,7 @@ test('the sample pull request waits for "Start AI review", then its made-up run 
   assert.deepEqual(percents, [...percents].sort((a, b) => a - b), 'the percent only grows')
   assert.ok(percents.at(-1)! >= 80)
   assert.ok(logs.at(-1)! > logs.find((length) => length > 0)!, 'the log grows')
-  assert.deepEqual([...running], ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check'])
+  assert.deepEqual([...running], ['triage', 'map-search', 'map-proof', 'risk-floor', 'risk-model', 'shape', 'story', 'blind-check', 'confirm-ratings'])
   loader.dispose()
 })
 

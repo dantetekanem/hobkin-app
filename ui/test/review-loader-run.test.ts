@@ -65,7 +65,7 @@ test('a pull request stays on the preparing view until its first change review i
 
 test('after all checks finish, show finalization until the next ready poll opens the review without a click', async () => {
   const { loader, gets } = host([
-    graphReady({ state: 'running', head: 'h', percent: 100, now: 'blind-check: done', steps: [{ id: 'blind-check', status: 'done', done: 1, total: 1, seconds: 1 }] }),
+    graphReady({ state: 'running', head: 'h', percent: 100, now: 'blind-check: done', steps: [{ id: 'confirm-ratings', status: 'done', done: 1, total: 1, seconds: 1 }] }),
     graphReady({ state: 'ready', head: 'h', summary }),
   ])
   await loader.load()
