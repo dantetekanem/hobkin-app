@@ -18,11 +18,13 @@ Read == /\ reading' \in {"none", "empty", "servers"}
         /\ UNCHANGED live
 Next == Connect \/ Disconnect \/ Read
 \* words: Display originates exclusively from one source.
-Display == IF live THEN reading ELSE "sample"
+Display == IF ~live THEN "sample"
+           ELSE IF reading = "servers" THEN "servers" ELSE "empty"
 \* words: A connected screen never displays sample servers.
 Invariant == /\ live \in BOOLEAN
              /\ reading \in {"none", "empty", "servers"}
-             /\ (live => Display # "sample")
+             /\ (live /\ reading = "servers" => Display = "servers")
+             /\ (live /\ reading # "servers" => Display = "empty")
              /\ (~live => Display = "sample")
 THEOREM InitialSafety == Init => Invariant
 BY DEF Init, Invariant, Display
