@@ -90,7 +90,7 @@ test('a run on Claude Code is told to read a memory whole with hobkin memory, an
   for (const { request, launch } of sent) {
     const { memories } = JSON.parse(String(request.prompt)) as { memories: string }
     assert.match(memories, /Read one whole with hobkin_recall, or with `hobkin memory get <name>` in your shell when you have no such tool\./, String(request.id))
-    assert.match(memories, /You cannot save one: suggest/, String(request.id))
+    assert.match(memories, /You cannot save one\. Report your work; do not turn it into personal memory\. Only if asked to pass on a lasting fact about the user, suggest it /, String(request.id))
     assert.match(memories, /with hobkin_suggest_memory, or `hobkin memory suggest` with it as JSON on standard input/, String(request.id))
     assert.equal(launch!.env?.HOBKIN_RUN, RUNS[String(request.id)]!.title, 'its suggestion names the run')
   }
