@@ -384,6 +384,8 @@ function keptPlace(graph: Placed, kept: SessionPlace): { story: StoryState; hist
 export function createSession(opened: Review, memory: StoreApi<MemoryState>, kept: SessionPlace | null = null, opens: { look?: ReviewLook; flow?: GraphFlow } = {}): SessionStore {
   /** The review on screen: the one opened, then each newer copy of it taken in (`adopt`). */
   let review = opened
+  // Keep delivery receipts in memory, but a question that reached the agent is no longer a review item.
+  const visibleNotes = (state: MemoryState) => state.notesOf(review).filter((note) => note.intent !== 'question' || note.sent == null)
   /** Which of its groups are open. Kept here too, so the view can be worked out before the store holds it. */
   let fold: FocusState = kept?.fold ?? NO_FOCUS
   /** Which way the graph reads. The view carries it too (`view.flow`). */
@@ -518,6 +520,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
     }
 
     const first = derive(firstView, firstStory)
+    const notes = visibleNotes(memory.getState())
     return {
       review,
       ...first,
@@ -526,8 +529,8 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       move: { key: 0, fresh: { nodes: [], wires: [] }, travel: null, kind: 'open' },
       wire: null,
       code: back && kept!.code != null && first.nodeOf.has(kept!.code) ? kept!.code : null,
-      notes: memory.getState().notesOf(review),
-      counts: countNotes(memory.getState().notesOf(review)),
+      notes,
+      counts: countNotes(notes),
       selection: null,
       pointed: null,
       editor: null,
@@ -1085,7 +1088,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
   const sync = (state: MemoryState) => {
     const now = state.of(review)
     if (now.notes !== known.notes) {
-      const notes = state.notesOf(review)
+      const notes = visibleNotes(state)
       store.setState({ notes, counts: countNotes(notes) })
     }
     if (now.seen !== known.seen) takeSeen()

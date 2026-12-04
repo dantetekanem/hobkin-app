@@ -47,6 +47,23 @@ test('a note belongs to a step and to what the reviewer was on, and is still the
   assert.deepEqual(createReviewMemory(storage).getState().notesOf({ ...sample, snapshot: 'f'.repeat(64) }), [])
 })
 
+test('discussed questions leave the review list and badge; comments stay even after reopening', () => {
+  const memory = createReviewMemory(memoryStorage())
+  const { addNote, markSent } = memory.getState()
+  const target = { kind: 'node', node: idOf('send') } as const
+  const question = addNote(sample, { step: runtime.id, target, intent: 'question', text: 'Can we merge?' })!
+  const comment = addNote(sample, { step: runtime.id, target, intent: 'comment', text: 'Keep this.' })!
+  const session = createSession(sample, memory)
+  const disconnect = session.connect()
+  assert.equal(session.getState().counts.nodes[target.node], 2)
+  markSent(sample, [question.id, comment.id], 1000)
+  for (const view of [session, createSession(sample, memory)]) {
+    assert.deepEqual(view.getState().notes.map((note) => note.id), [comment.id])
+    assert.equal(view.getState().counts.nodes[target.node], 1)
+  }
+  disconnect()
+})
+
 test('notes are a log folded by id: an edit replaces a note and a removal drops it', () => {
   const note = (id: string, text: string, at: number): Note => ({ id, step: runtime.id, target: { kind: 'step' }, intent: 'comment', text, author: 'user', at })
   const log: NoteEntry[] = [
