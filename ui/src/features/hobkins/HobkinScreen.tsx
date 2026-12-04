@@ -77,8 +77,8 @@ import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashb
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
 import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
 import { useNewHobkin } from './store.ts'
-import { useShownPair } from '@/app/pair-store.ts'
-import { PairPages } from './PairPages.tsx'
+import { useShownGrid } from '@/app/grid-store.ts'
+import { GridPages } from './GridPages.tsx'
 import { usePane } from './pane.ts'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
 import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
@@ -106,21 +106,21 @@ import { DeliveryMark } from '@/features/work/DeliveryMark.tsx'
  * While a durable hobkin's canvas is open the page forms a split with it (`040-canvas-board`): the page takes the chat's
  * place and the canvas the right side. The agents list is covered then, so the page's keys no longer lead to it.
  *
- * An open agent that shares the screen with another shows both pages (`090-agents-side-by-side`, `PairPages`). Going
- * from one page to two, or back, the one fades into the other.
+ * An open agent that shares the screen with others shows all their pages (`091-agents-in-a-grid`, `GridPages`). Going
+ * from one page to more, or back, the one fades into the other.
  */
 export function HobkinScreen() {
-  // A screen on its way out keeps showing what it showed: two pages, or one.
+  // A screen on its way out keeps showing what it showed: the pages sharing it, or one.
   const present = useIsPresent()
-  const pair = useShownPair()
-  const kept = useRef(pair)
-  if (present) kept.current = pair
+  const grid = useShownGrid()
+  const kept = useRef(grid)
+  if (present) kept.current = grid
   const shown = kept.current
   return (
     <div className="relative h-full">
-      {/* Propagated, so the page or pair leaving with its screen counts as gone. */}
+      {/* Propagated, so the page or grid leaving with its screen counts as gone. */}
       <AnimatePresence initial={false} propagate>
-        <Swap key={shown ? 'pair' : 'one'}>{shown ? <PairPages pair={shown} page={paneOf} /> : <OnePage />}</Swap>
+        <Swap key={shown ? 'grid' : 'one'}>{shown ? <GridPages grid={shown} page={paneOf} /> : <OnePage />}</Swap>
       </AnimatePresence>
     </div>
   )
@@ -128,7 +128,7 @@ export function HobkinScreen() {
 
 const paneOf = (agent: string) => <AgentPane agent={agent} />
 
-/** One page or the pair, fading in over the other as the screen goes from one to two or back. Leaving, it takes no keyboard. */
+/** One page or the grid, fading in over the other as the screen goes from one page to more or back. Leaving, it takes no keyboard. */
 function Swap({ children }: { children: ReactNode }) {
   const present = useIsPresent()
   return (
@@ -818,7 +818,7 @@ interface TalkProps {
 
 function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
   const { hobkin, state, connected, fresh } = useHobkin(id)
-  // Side by side with another agent, the page has about the split's width (`090-agents-side-by-side`).
+  // Beside another agent, the page has about the split's width or less (`091-agents-in-a-grid`).
   const pane = usePane()
   const narrow = split || pane?.narrow === true
   // Images pasted or dropped on the box go with the words, as in the main input.
@@ -1081,8 +1081,8 @@ export function HobkinBeside({ id }: { id: string }) {
 }
 
 /**
- * One agent's page as a page of a pair (`090-agents-side-by-side`): a durable hobkin's or a run's header, lines,
- * conversation and talk box, for an agent the agent screen shows beside another. It counts as on screen while it shows,
+ * One agent's page as a page of a grid (`091-agents-in-a-grid`): a durable hobkin's or a run's header, lines,
+ * conversation and talk box, for an agent the agent screen shows beside others. It counts as on screen while it shows,
  * and it draws again only for its own agent.
  */
 export const AgentPane = memo(function AgentPane({ agent }: { agent: string }) {
@@ -1099,7 +1099,7 @@ export const AgentPane = memo(function AgentPane({ agent }: { agent: string }) {
   )
 })
 
-/** A durable hobkin's page in a pair: the turns it drew last are drawn first, so the page left for the pair shows as it was. */
+/** A durable hobkin's page in a grid: the turns it drew last are drawn first, so the page left for the grid shows as it was. */
 function HobkinPane({ id }: { id: string }) {
   const notes = useSentNotes()
   return (

@@ -1,18 +1,19 @@
 import { motionValue } from 'motion/react'
 import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
 import { create } from 'zustand'
-import { applyPlan, usePairs } from './pair-store.ts'
-import { dropTarget, pairOf, planDrop, type DropPlan, type DropTarget, type Pair, type Point, type Rect } from './pairs.ts'
+import { applyPlan, useGrids } from './grid-store.ts'
+import { dropTarget, gridOf, planDrop, type DropPlan, type DropTarget, type Grid, type Point, type Rect } from './grids.ts'
 import { useView } from './view-store.ts'
 
 /**
- * Dragging an agent onto an agent's page (`090-agents-side-by-side`): from the screen menu's agents row, from the agents
- * list under the chat, or a page of a pair by its face. A press becomes a drag once the pointer moves a few pixels with
- * the button held, so a click still opens the agent. While it drags, the store says where letting go lands and what it
- * makes, and `AgentDragLayer.tsx` draws that and the dragged face. Escape, or letting go where nothing lands, cancels.
+ * Dragging an agent onto an agent's page (`090-agents-side-by-side`, `091-agents-in-a-grid`): from the screen menu's
+ * agents row, from the agents list under the chat, or a page sharing the screen by its face. A press becomes a drag
+ * once the pointer moves a few pixels with the button held, so a click still opens the agent. While it drags, the store
+ * says where letting go lands and what it makes, and `AgentDragLayer.tsx` draws that and the dragged face. Escape, or
+ * letting go where nothing lands, cancels.
  */
 
-/** Where a drag started: the menu's agents row, the agents list under the chat, or a page's face in a pair. */
+/** Where a drag started: the menu's agents row, the agents list under the chat, or a page's face in a grid. */
 export type DragFrom = 'menu' | 'list' | 'page'
 
 export interface AgentDrag {
@@ -20,9 +21,9 @@ export interface AgentDrag {
   from: DragFrom
   /** Where the dragged face started, in the window. A drag that lands nowhere flies back there. */
   origin: Point
-  /** The agent's page or pair on screen as the drag started: `page` is the open agent, null on any other screen. */
+  /** The agent's page or grid on screen as the drag started: `page` is the open agent, null on any other screen. */
   page: string | null
-  pair: Pair | null
+  grid: Grid | null
   /** The agent screen in the window, while the pointer is over it. */
   screen: Rect | null
   /** The pointer is over the screen menu, where letting go cancels. */
@@ -57,15 +58,15 @@ export function useAgentDrag(agent: string, from: DragFrom): { onPointerDown: (e
 const rectOf = (box: DOMRect): Rect => ({ left: box.left, top: box.top, width: box.width, height: box.height })
 const inside = (point: Point, box: DOMRect) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
 
-/** Where `drag` lands with the pointer at `point`: over the agent screen, the side or the page it takes, and what that makes. */
+/** Where `drag` lands with the pointer at `point`: over the agent screen, beside a page or in its place, and what that makes. */
 function landing(drag: AgentDrag, point: Point): Pick<AgentDrag, 'screen' | 'overMenu' | 'target' | 'plan'> {
   const menu = document.querySelector('[data-menu-surface]')?.getBoundingClientRect()
   const overMenu = menu !== undefined && inside(point, menu)
   const surface = drag.page ? document.querySelector('[data-canvas-surface]')?.getBoundingClientRect() : undefined
   if (!surface || overMenu || !inside(point, surface)) return { screen: null, overMenu, target: null, plan: null }
   const screen = rectOf(surface)
-  const target = dropTarget({ point, screen, page: drag.page, pair: drag.pair, dragged: drag.agent })
-  const plan = target ? planDrop({ pairs: usePairs.getState().pairs, page: drag.page, dragged: drag.agent, target }) : null
+  const target = dropTarget({ point, screen, page: drag.page, grid: drag.grid, dragged: drag.agent })
+  const plan = target ? planDrop({ grids: useGrids.getState().grids, page: drag.page, dragged: drag.agent, target }) : null
   return { screen, overMenu, target, plan }
 }
 
@@ -86,7 +87,7 @@ function begin(agent: string, from: DragFrom, element: HTMLElement, pointer: num
     from,
     origin: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
     page,
-    pair: pairOf(usePairs.getState().pairs, page),
+    grid: gridOf(useGrids.getState().grids, page),
     screen: null,
     overMenu: false,
     target: null,
@@ -111,8 +112,8 @@ function end(letGo: boolean): void {
   delete document.documentElement.dataset.agentDrag
   const { drag } = useAgentDrags.getState()
   if (!drag) return
-  // Worked out again as it lands, from the pairs as they are now.
-  const plan = letGo && drag.target ? planDrop({ pairs: usePairs.getState().pairs, page: drag.page, dragged: drag.agent, target: drag.target }) : null
+  // Worked out again as it lands, from the grids as they are now.
+  const plan = letGo && drag.target ? planDrop({ grids: useGrids.getState().grids, page: drag.page, dragged: drag.agent, target: drag.target }) : null
   const view = useView.getState()
   // The page it was dragged onto is still the one on screen.
   const landed = plan !== null && view.screen === 'agent' && view.openAgent === drag.page ? plan : null

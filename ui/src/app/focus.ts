@@ -95,7 +95,7 @@ export function focusBoard(owner: string): boolean {
 }
 
 /**
- * The talk box of `agent`'s page, as a selector: with two agents on screen each has its own (`090-agents-side-by-side`).
+ * The talk box of `agent`'s page, as a selector: with agents sharing the screen each has its own (`091-agents-in-a-grid`).
  * Not one on a page on its way out, which takes no keyboard.
  */
 export const agentInputOf = (agent: string): string => `[data-agent-input="${CSS.escape(agent)}"]:not([inert] *)`

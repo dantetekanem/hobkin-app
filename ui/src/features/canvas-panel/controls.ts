@@ -1,6 +1,6 @@
 import { CANVAS_CLOSED, MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { focusInput, focusTalk } from '@/app/focus.ts'
-import { shownPairNow } from '@/app/pair-store.ts'
+import { shownGridNow } from '@/app/grid-store.ts'
 import { useView } from '@/app/view-store.ts'
 import { hasHost } from '@/lib/host/frame.ts'
 import { hostStore, runCommand } from '@/lib/host/index.ts'
@@ -74,13 +74,13 @@ export const openSaved = (path: string): void => void runCommand('file.open', { 
 /** The canvas on screen now, and where its agent takes the keyboard (`showingCanvas`). */
 export function canvasShowingNow(): { owner: string; agent: 'input' | 'talk' } | null {
   const { screen, openAgent } = useView.getState()
-  return showingCanvas({ screen, openAgent, paired: shownPairNow() !== null }, canvasNow)
+  return showingCanvas({ screen, openAgent, sharing: shownGridNow() !== null }, canvasNow)
 }
 
 /** The main canvas has its place in the menu: it is open, and no durable hobkin's split has the row. */
 export function mainCanvasInMenu(): boolean {
   const { screen, openAgent } = useView.getState()
-  return isOpen(canvasNow(MAIN_CANVAS)) && splitOwner({ screen, openAgent, paired: shownPairNow() !== null }, canvasNow) === null
+  return isOpen(canvasNow(MAIN_CANVAS)) && splitOwner({ screen, openAgent, sharing: shownGridNow() !== null }, canvasNow) === null
 }
 
 /** The canvas a key was pressed in, by the area or the menu's controls it came from: whose it is and what it shows. */

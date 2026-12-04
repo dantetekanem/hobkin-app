@@ -1,4 +1,3 @@
-import { Columns2, Rows2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -22,8 +21,9 @@ import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
 import { agentInputOf, requestCanvasFocus } from './focus.ts'
-import { usePairs } from './pair-store.ts'
-import { menuItems, pairOf, partnersIn, type Axis } from './pairs.ts'
+import { useGrids } from './grid-store.ts'
+import { GridGlyph } from './GridGlyph.tsx'
+import { gridOf, inGrid, menuItems, namesOf, partnersIn, type Grid } from './grids.ts'
 import { agentControls, agentCounts, askAgent, atRest, othersCount, useAgentControl, useAgentWords, useRunningAgents, waitingRowWords, type RunningAgent } from './running-agents.ts'
 import { holdStill, useStill } from './still.ts'
 import { useView } from './view-store.ts'
@@ -88,11 +88,11 @@ export function AgentsDock() {
   const helpers = helpersNow(useMainChildren())
   // With No Pet, hobkin's own face is not drawn, so its row starts at the words.
   const drawsPet = usePetChoice() !== 'none'
-  // Agents sharing the screen (`090-agents-side-by-side`): each is marked with how the two stand, and while they show,
-  // both rows are lit.
-  const pairs = usePairs((state) => state.pairs)
-  const partners = useMemo(() => partnersIn(menuItems(agents.map((agent) => agent.id), pairs)), [agents, pairs])
-  const shownPair = onAgent ? pairOf(pairs, openAgent) : null
+  // Agents sharing the screen (`091-agents-in-a-grid`): each is marked with how their pages stand, its own lit, and
+  // while they show, all their rows are lit.
+  const grids = useGrids((state) => state.grids)
+  const partners = useMemo(() => partnersIn(menuItems(agents.map((agent) => agent.id), grids)), [agents, grids])
+  const shownGrid = onAgent ? gridOf(grids, openAgent) : null
 
   const measure = () => {
     const element = list.current
@@ -248,6 +248,7 @@ export function AgentsDock() {
                   {rowsInView(shape, scrollTop, at).map((index) => {
                     const agent = agents[index]!
                     const partner = partners.get(agent.id)
+                    const partnerTitles = partner ? namesOf(partner.map((other) => agents.find((each) => each.id === other)?.title ?? 'another agent')) : null
                     return (
                       <AgentRow
                         key={agent.id}
@@ -255,9 +256,9 @@ export function AgentsDock() {
                         top={rowTop(shape, index)}
                         known={known}
                         selected={index === at}
-                        beside={index !== at && shownPair !== null && (shownPair.first === agent.id || shownPair.second === agent.id)}
-                        pairedAs={partner === undefined ? null : (pairOf(pairs, agent.id)?.axis ?? null)}
-                        partnerTitle={partner === undefined ? null : (agents.find((each) => each.id === partner)?.title ?? null)}
+                        beside={index !== at && shownGrid !== null && inGrid(shownGrid, agent.id)}
+                        grid={partner ? gridOf(grids, agent.id) : null}
+                        partnerTitles={partnerTitles}
                         still={still}
                         listId={id}
                         list={list}
@@ -284,11 +285,11 @@ interface AgentRowProps {
   /** The agents the list drew before this row was drawn. */
   known: RefObject<ReadonlySet<string>>
   selected: boolean
-  /** It shares the screen with the selected agent, so it is lit too (`090-agents-side-by-side`). */
+  /** It shares the screen with the selected agent, so it is lit too (`091-agents-in-a-grid`). */
   beside?: boolean
-  /** How it stands with the agent it shares the screen with, and that agent's name. Null for an agent alone. */
-  pairedAs?: Axis | null
-  partnerTitle?: string | null
+  /** The agents it shares the screen with, how their pages stand, and their names. Null for an agent alone. */
+  grid?: Grid | null
+  partnerTitles?: string | null
   still: boolean
   listId: string
   list: RefObject<HTMLDivElement | null>
@@ -301,11 +302,10 @@ interface AgentRowProps {
  * One agent's row. It draws again only when its own agent, or whether it is selected, changes: every row with a
  * layout prop reads the page's layout for each draw, and the list draws for every agent's latest words.
  */
-const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, pairedAs = null, partnerTitle = null, still, listId: id, list, faceBeside, openAgentCanvas }: AgentRowProps) {
+const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, grid = null, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas }: AgentRowProps) {
   const asks = agent.asks
-  // Dragged onto an agent's page, it joins it there (`090-agents-side-by-side`).
+  // Dragged onto an agent's page, it joins it there (`091-agents-in-a-grid`).
   const drag = useAgentDrag(agent.id, 'list')
-  const Paired = pairedAs === 'column' ? Rows2 : Columns2
   // A durable hobkin between turns, or a run waiting for its time: its face holds still and its label says it waits.
   const waits = atRest(agent)
   const faceSize = faceBeside ? (agent.durable ? 22 : 24) : 28
@@ -379,12 +379,10 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = 
               : 'group-hover/agent:bg-foreground/[0.04]',
         )}>
           <span className="flex min-w-0 items-center gap-1.5 text-[13px] leading-tight">
-            {pairedAs ? (
-              <Paired
-                role="img"
-                aria-label={partnerTitle ? `On screen with ${partnerTitle}` : 'On screen with another agent'}
-                className="size-3 shrink-0 text-muted-foreground"
-              />
+            {grid ? (
+              <span role="img" aria-label={`On screen with ${partnerTitles ?? 'other agents'}`} className="flex shrink-0 text-muted-foreground">
+                <GridGlyph grid={grid} lit={agent.id} />
+              </span>
             ) : null}
             <span className="truncate">{agent.title}</span>
           </span>

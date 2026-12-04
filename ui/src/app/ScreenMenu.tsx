@@ -1,6 +1,6 @@
-import { Columns2, Download, ExternalLink, Presentation, RotateCw, Rows2, X, type LucideIcon } from 'lucide-react'
+import { Download, ExternalLink, Presentation, RotateCw, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, type Transition } from 'motion/react'
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { useWorkUi } from '@/features/work/store.ts'
@@ -18,8 +18,9 @@ import { cn } from '@/lib/utils.ts'
 import { useAgentDrag, useDragging } from './agent-drag.ts'
 import { focusBoard, focusTalk, keyboardInCanvas, requestCanvasFocus } from './focus.ts'
 import { estimatedRow, putBack, rowPieces, type AroundMenu, type RowGeometry } from './menu-agents.ts'
-import { usePairs } from './pair-store.ts'
-import { menuItems, type Pair } from './pairs.ts'
+import { useGrids } from './grid-store.ts'
+import { GridGlyph } from './GridGlyph.tsx'
+import { menuItems, namesOf, type Grid } from './grids.ts'
 import { menuLayout, type SecondRow } from './menu-rows.ts'
 import { useRunningAgents, type RunningAgent } from './running-agents.ts'
 import { inMenu, screens, type ScreenId } from './screens.ts'
@@ -244,8 +245,8 @@ function Born({ label, children }: { label: string; children: ReactNode }) {
 /** Where the agents row lies on screen now, read from the page. Null until an item that is not open is drawn. */
 function measuredRow(): RowGeometry | null {
   const row = document.querySelector('[data-menu-agent]')?.parentElement
-  // A pair's item holds two faces, so an agent's own item says how wide one is.
-  const item = row?.querySelector<HTMLElement>('[data-menu-agent]:not([aria-current]):not([data-menu-pair])')?.offsetWidth
+  // A grid's item holds several faces, so an agent's own item says how wide one is.
+  const item = row?.querySelector<HTMLElement>('[data-menu-agent]:not([aria-current]):not([data-menu-grid])')?.offsetWidth
   if (!row || item === undefined) return null
   const open = row.querySelector<HTMLElement>('[data-menu-agent][aria-current]')?.offsetWidth ?? item
   return {
@@ -293,9 +294,9 @@ function Agents({ drawn }: { drawn: object }) {
   const still = useStill()
   const agents = useRunningAgents()
   const openAgent = useView((view) => view.openAgent)
-  const pairs = usePairs((state) => state.pairs)
-  // Two agents sharing the screen are one item, where the first of them in the row stands (`090-agents-side-by-side`).
-  const items = useMemo(() => menuItems(agents.map((agent) => agent.id), pairs), [agents, pairs])
+  const grids = useGrids((state) => state.grids)
+  // Agents sharing the screen are one item, where the first of them in the row stands (`091-agents-in-a-grid`).
+  const items = useMemo(() => menuItems(agents.map((agent) => agent.id), grids), [agents, grids])
   const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
   const at = items.findIndex((item) => (item.kind === 'one' ? item.id === openAgent : openAgent !== null && item.ids.includes(openAgent)))
   const openTitle = openAgent === null ? undefined : byId.get(openAgent)?.title
@@ -336,16 +337,21 @@ function Agents({ drawn }: { drawn: object }) {
 
   const row = geometry ?? estimatedRow(items.length, window.innerWidth)
   const keyboardAt = items.findIndex((item) => item.kind === 'one' && item.id === keyboard)
-  const pieces = rowPieces(items.length, at, row, keyboardAt < 0 ? null : keyboardAt)
+  // A grid's item holds a face for each of its agents, and how they stand.
+  const wider = (index: number) => {
+    const item = items[index]
+    return item?.kind === 'grid' ? (item.ids.length - 1) * row.item + GLYPH_ROOM : 0
+  }
+  const pieces = rowPieces(items.length, at, row, keyboardAt < 0 ? null : keyboardAt, wider)
   return pieces.map((piece) => {
     const item = items[piece.index]!
-    if (item.kind === 'pair') {
-      const both = [byId.get(item.ids[0])!, byId.get(item.ids[1])!] as const
+    if (item.kind === 'grid') {
       return (
-        <PairItem
-          key={`pair:${[...item.ids].sort().join('+')}`}
-          pair={item.pair}
-          agents={both}
+        <GridItem
+          // Kept by the agent it formed on, so the item stays as agents join and leave it.
+          key={`grid:${item.grid.joined[0]}`}
+          grid={item.grid}
+          agents={item.ids.map((id) => byId.get(id)!)}
           index={piece.index}
           at={at}
           openAgent={piece.index === at ? openAgent : null}
@@ -425,7 +431,7 @@ const AgentItem = memo(function AgentItem({ agent, index, at, moved, known, stil
   useLayoutEffect(() => {
     if (keyboard) element.current?.focus({ preventScroll: true })
   }, [keyboard])
-  // Dragged onto an agent's page, it joins it there (`090-agents-side-by-side`). Its place in the row stays faint meanwhile.
+  // Dragged onto an agent's page, it joins it there (`091-agents-in-a-grid`). Its place in the row stays faint meanwhile.
   const drag = useAgentDrag(agent.id, 'menu')
   const lifted = useDragging(agent.id)
   return (
@@ -472,13 +478,16 @@ const AgentItem = memo(function AgentItem({ agent, index, at, moved, known, stil
   )
 })
 
-interface PairItemProps {
-  pair: Pair
-  /** Its two agents, in their order on screen. */
-  agents: readonly [RunningAgent, RunningAgent]
+/** About how much room the glyph of how a grid's pages stand takes in its item, in pixels. */
+const GLYPH_ROOM = 22
+
+interface GridItemProps {
+  grid: Grid
+  /** Its agents in the row, in their order on screen. */
+  agents: readonly RunningAgent[]
   index: number
   at: number
-  /** The open agent while the pair is on screen, which marks the item. Null while it is not. */
+  /** The open agent while the grid is on screen, which marks the item. Null while it is not. */
   openAgent: string | null
   moved: object
   known: RefObject<ReadonlySet<string>>
@@ -486,14 +495,14 @@ interface PairItemProps {
 }
 
 /**
- * Two agents sharing the screen (`090-agents-side-by-side`), drawn as one item: both faces in their order on screen,
- * with how they stand between them. While the pair shows it carries the marker and both names, the open one's brighter.
- * Each face opens its agent, and drags as any agent of the row does.
+ * Agents sharing the screen (`091-agents-in-a-grid`), drawn as one item: how their pages stand, small, then their faces
+ * in their order on screen. While the grid shows it carries the marker, and the open agent's page is lit in the glyph.
+ * Two carry both names then, the open one's brighter; more carry the open one's. Each face opens its agent, and drags
+ * as any agent of the row does.
  */
-const PairItem = memo(function PairItem({ pair, agents, index, at, openAgent, moved, known, still }: PairItemProps) {
+const GridItem = memo(function GridItem({ grid, agents, index, at, openAgent, moved, known, still }: GridItemProps) {
   const current = openAgent !== null
   const layoutDependency = useMemo(() => ({}), [index, current, moved])
-  const Glyph = pair.axis === 'row' ? Columns2 : Rows2
   return (
     <motion.div
       layout={!still}
@@ -501,37 +510,39 @@ const PairItem = memo(function PairItem({ pair, agents, index, at, openAgent, mo
       transition={agentEntry(still)}
       role="group"
       data-menu-agent
-      data-menu-pair
+      data-menu-grid
       aria-current={current ? 'page' : undefined}
-      aria-label={`${agents[0].title} and ${agents[1].title}, ${pair.axis === 'row' ? 'side by side' : 'one over the other'}`}
+      aria-label={`${namesOf(agents.map((agent) => agent.title))}, on one screen`}
       className={cn(ITEM, 'gap-0 px-1')}
     >
       {current ? <Marker /> : null}
-      {agents.map((agent, place) => (
-        <Fragment key={agent.id}>
-          {place === 1 ? (
-            <motion.span layout={still ? false : 'position'} layoutDependency={layoutDependency} transition={agentEntry(still)} className="relative mx-0.5 text-muted-foreground/70">
-              <Glyph className="size-3" aria-hidden="true" />
-            </motion.span>
-          ) : null}
-          <PairMember
-            agent={agent}
-            named={current}
-            open={agent.id === openAgent}
-            toward={index > at ? 1 : -1}
-            known={known}
-            still={still}
-            layoutDependency={layoutDependency}
-          />
-        </Fragment>
+      <motion.span
+        layout={still ? false : 'position'}
+        layoutDependency={layoutDependency}
+        transition={agentEntry(still)}
+        className={cn('relative mr-0.5 ml-1.5 transition-colors duration-[160ms] ease-[ease]', current ? 'text-foreground/80' : 'text-muted-foreground/70')}
+      >
+        <GridGlyph grid={grid} lit={openAgent} />
+      </motion.span>
+      {agents.map((agent) => (
+        <GridMember
+          key={agent.id}
+          agent={agent}
+          named={current && (agents.length === 2 || agent.id === openAgent)}
+          open={agent.id === openAgent}
+          toward={index > at ? 1 : -1}
+          known={known}
+          still={still}
+          layoutDependency={layoutDependency}
+        />
       ))}
     </motion.div>
   )
 })
 
-interface PairMemberProps {
+interface GridMemberProps {
   agent: RunningAgent
-  /** The pair is on screen, so the face carries its name. */
+  /** The grid is on screen, and this face carries its name. */
   named: boolean
   /** It is the open agent. */
   open: boolean
@@ -541,8 +552,8 @@ interface PairMemberProps {
   layoutDependency: object
 }
 
-/** One face of a pair's item: it opens its agent, and the pair with it, and drags as any agent of the row does. */
-function PairMember({ agent, named, open, toward, known, still, layoutDependency }: PairMemberProps) {
+/** One face of a grid's item: it opens its agent, and the grid with it, and drags as any agent of the row does. */
+function GridMember({ agent, named, open, toward, known, still, layoutDependency }: GridMemberProps) {
   const drag = useAgentDrag(agent.id, 'menu')
   const lifted = useDragging(agent.id)
   return (
@@ -551,7 +562,7 @@ function PairMember({ agent, named, open, toward, known, still, layoutDependency
       layoutDependency={layoutDependency}
       transition={agentEntry(still)}
       type="button"
-      data-menu-pair-agent={agent.id}
+      data-menu-grid-agent={agent.id}
       aria-label={labelOf(agent)}
       title={agent.title}
       onMouseDown={(event) => event.preventDefault()}

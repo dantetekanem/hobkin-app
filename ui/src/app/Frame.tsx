@@ -20,7 +20,7 @@ import { KeyHints } from './KeyHints.tsx'
 import { useFrameKeys } from './keys.ts'
 import { watchKeyboard } from './keyboard-watch.ts'
 import { useView } from './view-store.ts'
-import { watchPairs } from './pair-store.ts'
+import { watchGrids } from './grid-store.ts'
 import { QuestionSheet } from '@/features/questions/QuestionSheet.tsx'
 // The Mac's notifications start with the frame, and only when the shell has them (`037-notifications`).
 import '@/features/notifications/live.ts'
@@ -48,8 +48,8 @@ export function Frame() {
   const chatSide = useRef<HTMLDivElement | null>(null)
   useFrameKeys()
   useEffect(watchKeyboard, [])
-  // Two agents sharing the screen come apart once one has left the list and the user has left them (090).
-  useEffect(watchPairs, [])
+  // Agents sharing the screen lose one that has left the list once the user has left them (091).
+  useEffect(watchGrids, [])
   useEffect(() => startAgentCompletion({
     host: hostStore,
     notice: (content) => useChat.setState(({ local }) => ({ local: [...local, {

@@ -116,22 +116,22 @@ test("control o opens or closes every block of the steps on an agent's screen an
   }
 })
 
-test('Control+Z separates the two agents on an agent\'s screen, and nowhere else', () => {
+test('Control+Z takes the open agent off a shared agent screen, and does nothing elsewhere', () => {
   const press = { key: 'z', code: 'KeyZ', ctrl: true }
-  const pair = { screen: 'agent', paired: true } as const
+  const shared = { screen: 'agent', sharing: true } as const
   // As End, it belongs to the screen, not to the control with the keyboard.
   for (const zone of ['input', 'canvas', 'agents', 'veil', 'other'] as const) {
     for (const inOverlay of [false, true]) {
-      assert.deepEqual(resolveKey(press, context({ ...pair, zone, inOverlay, messageEmpty: false })), { do: 'separate-pair' }, zone)
+      assert.deepEqual(resolveKey(press, context({ ...shared, zone, inOverlay, messageEmpty: false })), { do: 'separate-agent' }, zone)
     }
   }
   assert.equal(resolveKey(press, context({ screen: 'agent', zone: 'canvas' })), null, 'an agent alone keeps the key')
-  assert.equal(resolveKey({ ...press, repeat: true }, context({ ...pair, zone: 'canvas' })), null, 'holding the key is not a second press')
+  assert.equal(resolveKey({ ...press, repeat: true }, context({ ...shared, zone: 'canvas' })), null, 'holding the key is not a second press')
   for (const screen of ['home', 'work', 'mind', 'settings'] as const) {
-    assert.equal(resolveKey(press, context({ screen, paired: true, zone: 'canvas' })), null, screen)
+    assert.equal(resolveKey(press, context({ screen, sharing: true, zone: 'canvas' })), null, screen)
   }
   for (const other of [{ ctrl: false }, { meta: true }, { alt: true }, { shift: true }]) {
-    assert.equal(resolveKey({ ...press, ...other }, context(pair)), null, JSON.stringify(other))
+    assert.equal(resolveKey({ ...press, ...other }, context(shared)), null, JSON.stringify(other))
   }
 })
 

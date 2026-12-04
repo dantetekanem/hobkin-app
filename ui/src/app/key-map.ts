@@ -38,8 +38,8 @@ export interface KeyContext {
   dialog?: 'new-hobkin' | 'nerd-stats' | 'prompt'
   /** An agent is waiting for the user. */
   asking: boolean
-  /** Two agents share the agent screen (`090-agents-side-by-side`): Control+Z separates them. */
-  paired?: boolean
+  /** The open agent shares the agent screen with others (`091-agents-in-a-grid`): Control+Z takes it off. */
+  sharing?: boolean
   /** The screens the user took out of the menu. One of an integration's opened then is open only for now. */
   outOfMenu: readonly string[]
   /** The keyboard is in a text field: an input, a textarea, the prompt editor, anything editable. */
@@ -75,7 +75,7 @@ export type KeyAction =
   | { do: 'toggle-mind' }
   | { do: 'toggle-blocks' }
   | { do: 'end-agent' }
-  | { do: 'separate-pair' }
+  | { do: 'separate-agent' }
   | { do: 'go-back' }
   | { do: 'go-forward' }
   | { do: 'close-canvas'; owner: string }
@@ -157,10 +157,10 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
     if (context.screen !== 'agent' || press.repeat) return null
     return { do: 'end-agent' }
   }
-  // Separate belongs to the two agents on screen as End does to the open one: back to the page open before they shared it.
+  // Separate belongs to the open agent sharing the screen as End does: it leaves the screen, and the others stay.
   if (press.ctrl && !press.meta && !press.alt && !press.shift && press.code === 'KeyZ') {
-    if (context.screen !== 'agent' || !context.paired || press.repeat) return null
-    return { do: 'separate-pair' }
+    if (context.screen !== 'agent' || !context.sharing || press.repeat) return null
+    return { do: 'separate-agent' }
   }
   if (context.inOverlay) return null
 

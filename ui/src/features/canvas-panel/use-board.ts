@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CANVAS_CLOSED, MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
-import { usePairs } from '@/app/pair-store.ts'
-import { pairOf } from '@/app/pairs.ts'
+import { useGrids } from '@/app/grid-store.ts'
+import { gridOf } from '@/app/grids.ts'
 import { useStill } from '@/app/still.ts'
 import { splitSizes, useView } from '@/app/view-store.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
@@ -30,18 +30,18 @@ export function useBoard(owner: string | null): CanvasState | null {
   }, [owner, host, closed, dev, hasHost])
 }
 
-/** The agent whose page is on screen, if its canvas is open. Never while it shares the screen with another (090). */
+/** The agent whose page is on screen, if its canvas is open. Never while it shares the screen with others (091). */
 export function useSplit(): { owner: string; canvas: CanvasState & { url: string } } | null {
   const screen = useView((view) => view.screen)
   const openAgent = useView((view) => view.openAgent)
-  const paired = usePairs((state) => pairOf(state.pairs, openAgent) !== null)
-  const id = screen === 'agent' && !paired ? agentCanvasOwner(openAgent) : null
+  const sharing = useGrids((state) => gridOf(state.grids, openAgent) !== null)
+  const id = screen === 'agent' && !sharing ? agentCanvasOwner(openAgent) : null
   const canvas = useBoard(id)
   return useMemo(() => {
-    const owner = splitOwner({ screen, openAgent, paired }, () => canvas)
+    const owner = splitOwner({ screen, openAgent, sharing }, () => canvas)
     if (!owner || !canvas?.url) return null
     return { owner, canvas: { ...canvas, url: canvas.url } }
-  }, [screen, openAgent, paired, canvas])
+  }, [screen, openAgent, sharing, canvas])
 }
 
 /** The split's sizes now, from the window's width as it is resized and the chat's width. */

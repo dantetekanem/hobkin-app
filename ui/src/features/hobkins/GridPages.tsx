@@ -1,0 +1,183 @@
+import { motion } from 'motion/react'
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useAgentDrag, useDragging } from '@/app/agent-drag.ts'
+import { openPane, resizeGrid, separateAgent } from '@/app/grid-store.ts'
+import { agentsOf, cssOf, dividersOf, evened, nudged, placesOf, resized, sameLayout, shareBefore, type Divider, type Grid, type Place } from '@/app/grids.ts'
+import { useAgent } from '@/app/running-agents.ts'
+import { AGENT_PAGE_TOP } from '@/app/screen-layout.ts'
+import { useStill } from '@/app/still.ts'
+import { upToAgents } from '@/features/work/agent-keys.ts'
+import { spring } from '@/lib/motion.ts'
+import { cn } from '@/lib/utils.ts'
+import { PaneContext, type PaneInfo } from './pane.ts'
+
+/** Where the header of a page under another starts, in pixels from its own top: no menu floats over it. */
+const LOWER_TOP = 18
+/** How far a line between pages moves for each arrow key, as a share of the room. */
+const KEY_STEP = 0.05
+
+/**
+ * Agents' pages sharing the agent screen (`091-agents-in-a-grid`): up to three across and two down, each the agent's own
+ * page with its header, conversation and talk box, and the lines between them that resize them. `page` draws one
+ * agent's page. The pages keep one order in the window whatever their places, so none loses its place in its
+ * conversation as they move, and they travel to their new places on the screens' spring.
+ */
+export function GridPages({ grid, page }: { grid: Grid; page: (agent: string) => ReactNode }) {
+  const still = useStill()
+  const box = useRef<HTMLDivElement | null>(null)
+  /** The grid while a line between pages is dragged. The grid takes its sizes once the line is let go. */
+  const [moving, setMoving] = useState<Grid | null>(null)
+  const shown = moving && sameLayout(moving, grid) ? moving : grid
+  const places = useMemo(() => placesOf(shown), [shown])
+  const dividers = useMemo(() => dividersOf(shown), [shown])
+  const agents = useMemo(() => agentsOf(grid).sort(), [grid])
+
+  return (
+    <div ref={box} data-agent-grid className="relative h-full min-h-0 min-w-0">
+      {agents.map((agent) => {
+        const place = places.get(agent)
+        return place ? (
+          <Pane key={agent} agent={agent} grid={grid} place={place} travels={!still && moving === null}>
+            {page(agent)}
+          </Pane>
+        ) : null
+      })}
+      {dividers.map((divider) => (
+        <GridLine key={`${divider.line ?? 'lines'}:${divider.after}`} divider={divider} grid={shown} box={box} onMoving={setMoving} />
+      ))}
+    </div>
+  )
+}
+
+interface PaneProps {
+  agent: string
+  grid: Grid
+  place: Place
+  /** It travels to a new place on a spring, not while a line between the pages is dragged. */
+  travels: boolean
+  children: ReactNode
+}
+
+/**
+ * One page of the grid. A click or the keyboard in it makes its agent the open one, and its face in the header moves it
+ * onto another page (`pane.ts`).
+ */
+function Pane({ agent, grid, place, travels, children }: PaneProps) {
+  const handle = useAgentDrag(agent, 'page')
+  const lifted = useDragging(agent)
+  const others = agentsOf(grid).filter((each) => each !== agent)
+  const self = useAgent(agent)
+  const partner = useAgent(others.length === 1 ? others[0]! : null)
+  // A page at the screen's top leaves room for the floating menu. One that shares the width keeps its words short.
+  const atTop = place.top.part === 0 && place.top.px === 0
+  const narrow = place.width.part < 1
+  const separateTitle = others.length === 1 ? `Back to ${partner?.title ?? 'the other page'} alone` : `Show the others without ${self?.title ?? 'this agent'}`
+  const info = useMemo<PaneInfo>(
+    () => ({
+      headerTop: atTop ? AGENT_PAGE_TOP : LOWER_TOP,
+      narrow,
+      onHandleDown: handle.onPointerDown,
+      separate: () => void separateAgent(agent),
+      separateTitle,
+    }),
+    [atTop, narrow, handle, agent, separateTitle],
+  )
+  const style = { ...cssOf(place), '--page-gutter': narrow ? 'calc(2% + 14px)' : 'calc(8% + 0px)' } as CSSProperties
+  return (
+    <motion.section
+      data-agent-pane={agent}
+      layout={travels ? 'position' : false}
+      transition={spring.screen}
+      className={cn('@container absolute flex min-h-0 min-w-0 flex-col transition-opacity duration-150', lifted && 'opacity-40')}
+      style={style}
+      onPointerDownCapture={() => openPane(agent)}
+      onFocusCapture={() => openPane(agent)}
+      onKeyDown={upToAgents}
+    >
+      <PaneContext.Provider value={info}>{children}</PaneContext.Provider>
+    </motion.section>
+  )
+}
+
+interface GridLineProps {
+  divider: Divider
+  grid: Grid
+  box: RefObject<HTMLDivElement | null>
+  onMoving: (grid: Grid | null) => void
+}
+
+/**
+ * A line between two pages. Dragged, it resizes them; focused, the arrow keys move it and Home and End take it to
+ * either end; a double-click shares the room evenly again between all the pages it stands between. Each page keeps its
+ * smallest room (`resized`).
+ */
+function GridLine({ divider, grid, box, onMoving }: GridLineProps) {
+  const upright = divider.axis === 'row'
+  const held = useRef<{ rect: DOMRect; from: Grid } | null>(null)
+  const roomOf = (rect: DOMRect) => (upright ? rect.width : rect.height)
+  const along = (event: { clientX: number; clientY: number }, rect: DOMRect) => (upright ? event.clientX - rect.left : event.clientY - rect.top)
+  const room = () => {
+    const rect = box.current?.getBoundingClientRect()
+    return rect ? roomOf(rect) : 0
+  }
+  // The store finds the grid by any of its agents.
+  const member = agentsOf(grid)[0]!
+  const keep = (next: Grid) => resizeGrid(member, grid, next)
+  const [back, on] = upright ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
+
+  return (
+    <div
+      role="separator"
+      aria-orientation={upright ? 'vertical' : 'horizontal'}
+      aria-label="Resize the agents beside it"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(shareBefore(grid, divider) * 100)}
+      tabIndex={0}
+      data-grid-line
+      className={cn('group absolute z-10 touch-none outline-none', upright ? 'cursor-col-resize' : 'cursor-row-resize')}
+      style={cssOf(divider.place)}
+      onPointerDown={(event) => {
+        const rect = box.current?.getBoundingClientRect()
+        if (event.button !== 0 || !rect) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        held.current = { rect, from: grid }
+        onMoving(grid)
+      }}
+      onPointerMove={(event) => {
+        const start = held.current
+        if (start) onMoving(resized(start.from, divider, along(event, start.rect), roomOf(start.rect)))
+      }}
+      onPointerUp={(event) => {
+        const start = held.current
+        if (!start) return
+        held.current = null
+        resizeGrid(member, start.from, resized(start.from, divider, along(event, start.rect), roomOf(start.rect)))
+        onMoving(null)
+      }}
+      onPointerCancel={() => {
+        held.current = null
+        onMoving(null)
+      }}
+      onDoubleClick={() => keep(evened(grid, divider))}
+      onKeyDown={(event) => {
+        if (event.key === back) keep(nudged(grid, divider, -KEY_STEP, room()))
+        else if (event.key === on) keep(nudged(grid, divider, KEY_STEP, room()))
+        else if (event.key === 'Home') keep(nudged(grid, divider, -1, room()))
+        else if (event.key === 'End') keep(nudged(grid, divider, 1, room()))
+        else return
+        event.preventDefault()
+      }}
+    >
+      {/* The pages share one surface: a faint line between them says where one ends. A grip shows on hover and focus. */}
+      <span aria-hidden="true" className={cn('absolute bg-border', upright ? 'inset-y-4 left-1/2 w-px -translate-x-1/2' : 'inset-x-4 top-1/2 h-px -translate-y-1/2')} />
+      <span
+        aria-hidden="true"
+        className={cn(
+          'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border-strong opacity-0 transition-opacity duration-[160ms] ease-[ease] group-hover:opacity-60 group-focus-visible:opacity-100 group-active:opacity-100',
+          upright ? 'h-10 w-1' : 'h-1 w-10',
+        )}
+      />
+    </div>
+  )
+}

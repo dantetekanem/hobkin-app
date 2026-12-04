@@ -46,6 +46,14 @@ test("the menu's agents row draws the items on screen whole, keeps every other a
   )
 })
 
+test("an item wider than an agent's own, as a grid's is, moves the items after it by its width", () => {
+  const geometry = { left: -400, width: 1000, item: 36, open: 36, gap: 2 }
+  const kinds = (pieces: RowPiece[]) => pieces.slice(3, 9).map((piece) => piece.kind)
+  assert.deepEqual(kinds(rowPieces(20, -1, geometry)), ['bare', 'bare', 'bare', 'bare', 'bare', 'agent'])
+  // Item 2 is 150 pixels wider: the items after it stand that much further right, so more of them are on screen.
+  assert.deepEqual(kinds(rowPieces(20, -1, geometry, null, (index) => (index === 2 ? 150 : 0))), ['bare', 'agent', 'agent', 'agent', 'agent', 'agent'])
+})
+
 test('a focus that scrolled the window or a box that hides its overflow to show an agent past the edge is put back', () => {
   // Tab onto an agent past the window's right edge: the browser scrolls what it can to show it.
   const window = { scrollLeft: 340, scrollTop: 0 }

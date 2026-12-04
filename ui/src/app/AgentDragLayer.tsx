@@ -1,15 +1,15 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Replace, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Pin, Replace, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, useSpring, useTransform, useVelocity, type Variants } from 'motion/react'
 import { createPortal } from 'react-dom'
 import { AgentHood } from '@/components/Mark.tsx'
 import { dragFollow, spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { dragPoint, useAgentDrags, type AgentDrag } from './agent-drag.ts'
-import { paneRects, type Rect, type Side } from './pairs.ts'
+import { inGrid, paneRects, type Rect, type Side } from './grids.ts'
 import { useAgent } from './running-agents.ts'
 import { useStill } from './still.ts'
 
-/** What the dragged agent's card says it does: the side it takes, or whose place. */
+/** What the dragged agent's card says it does: the side it takes, beside whom, or whose place. */
 interface Landing {
   text: string
   icon: LucideIcon
@@ -22,6 +22,14 @@ const SIDES: Record<Side, Landing> = {
   bottom: { text: 'Bottom', icon: ArrowDown },
 }
 
+/** Beside a page of a grid, by its agent's name. */
+const BESIDE: Record<Side, (name: string) => string> = {
+  left: (name) => `Left of ${name}`,
+  right: (name) => `Right of ${name}`,
+  top: (name) => `Above ${name}`,
+  bottom: (name) => `Below ${name}`,
+}
+
 /** How far the preview's cards keep from the screen's edges, in pixels. */
 const MARGIN = 12
 
@@ -29,11 +37,11 @@ const MARGIN = 12
 const tint = (hue: number, alpha = 1) => `oklch(var(--agent-l, 0.62) 0.11 ${hue} / ${alpha})`
 
 /**
- * What a drag of an agent onto a page shows (`090-agents-side-by-side`, `agent-drag.ts`). Over the agent screen the page
+ * What a drag of an agent onto a page shows (`091-agents-in-a-grid`, `agent-drag.ts`). Over the agent screen the page
  * dims under a card for each page letting go makes, at its place: the dragged agent's in its own color, with the side it
- * takes or whose place. The dragged face follows the pointer over the whole window, and says why letting go there does
- * nothing. Mounted on the canvas's surface, under the screen menu, so the preview keeps to the surface and the menu stays
- * where the drag can go back to.
+ * takes, beside whom, or whose place. The dragged face follows the pointer over the whole window, and says why letting
+ * go there does nothing. Mounted on the canvas's surface, under the screen menu, so the preview keeps to the surface and
+ * the menu stays where the drag can go back to.
  */
 export function AgentDragLayer() {
   return (
@@ -67,28 +75,35 @@ function DropPreview() {
   )
 }
 
-/** The pages letting go makes, at their places on the screen, the dragged agent's lit. Nothing landing shows the page as it is. */
+/**
+ * The pages letting go makes, at their places on the screen, the dragged agent's lit. Where letting go changes nothing,
+ * the screen as it is: a page of the grid says it stays where it is.
+ */
 function Cards({ drag, screen, still }: { drag: AgentDrag; screen: Rect; still: boolean }) {
   const target = drag.target
-  const replaced = useAgent(target?.kind === 'replace' ? target.agent : null)
+  const near = useAgent(target?.agent ?? null)
   const room: Rect = { left: MARGIN, top: MARGIN, width: screen.width - MARGIN * 2, height: screen.height - MARGIN * 2 }
-  const pair = drag.plan?.pair ?? (target ? drag.pair : null)
-  if (!pair || !target) {
-    return drag.page ? <Card agentId={drag.page} rect={room} lifted={false} landing={null} still={still} /> : null
+  const grid = drag.plan?.grid ?? drag.grid
+  if (!grid) return drag.page ? <Card agentId={drag.page} rect={room} lifted={false} landing={null} still={still} /> : null
+
+  const landing = landingOf(drag, near?.title ?? 'this agent')
+  // In one order whatever their places, so each card travels to its new place.
+  const cards = [...paneRects(room, grid)].sort(([left], [right]) => (left < right ? -1 : 1))
+  return cards.map(([agent, rect]) => (
+    <Card key={agent} agentId={agent} rect={rect} lifted={agent === drag.agent} landing={agent === drag.agent ? landing : null} still={still} />
+  ))
+}
+
+/** What the dragged agent's card says: where it goes, beside or instead of `name`, or that it stays where it is. */
+function landingOf(drag: AgentDrag, name: string): Landing | null {
+  const target = drag.target
+  const member = drag.grid !== null && inGrid(drag.grid, drag.agent)
+  if (!target || !drag.plan) return member ? { text: 'Where it is', icon: Pin } : null
+  if (target.kind === 'replace') {
+    return member ? { text: `Swap with ${name}`, icon: ArrowLeftRight } : { text: `In place of ${name}`, icon: Replace }
   }
-  const landing: Landing =
-    target.kind === 'replace'
-      ? { text: `In place of ${replaced?.title ?? 'this agent'}`, icon: Replace }
-      : drag.plan
-        ? SIDES[target.side]
-        : { text: 'Where it is', icon: SIDES[target.side].icon }
-  const rects = paneRects(room, pair)
-  return (
-    <>
-      <Card key={pair.first} agentId={pair.first} rect={rects.first} lifted={pair.first === drag.agent} landing={pair.first === drag.agent ? landing : null} still={still} />
-      <Card key={pair.second} agentId={pair.second} rect={rects.second} lifted={pair.second === drag.agent} landing={pair.second === drag.agent ? landing : null} still={still} />
-    </>
-  )
+  // Beside a page alone the side says it all; beside a page of a grid, whose page too.
+  return drag.grid ? { text: BESIDE[target.side](name), icon: SIDES[target.side].icon } : SIDES[target.side]
 }
 
 /** One page of the preview: the agent's face and name at the middle of where its page will be. */
@@ -146,7 +161,7 @@ function DraggedFace() {
 /** Why letting go here would do nothing, under the face. Nothing where it would. */
 function hintOf(drag: AgentDrag): string | null {
   if (drag.overMenu) return 'Let go to cancel'
-  if (drag.page === null) return "Open an agent's page to put two side by side"
+  if (drag.page === null) return "Open an agent's page to put agents side by side"
   if (drag.screen === null) return 'Drop it on the page'
   if (drag.target === null) return 'Already on screen'
   return null

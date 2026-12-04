@@ -1,7 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { agentInputOf, focusInput, requestCanvasFocus } from '@/app/focus.ts'
 import { besideAgent } from '@/app/key-map.ts'
-import { endInPair } from '@/app/pair-store.ts'
+import { endInGrid } from '@/app/grid-store.ts'
 import { listedAgents } from '@/features/hobkins/list.ts'
 import { useView } from '@/app/view-store.ts'
 import { pressEnd, type Ending } from '@/features/hobkins/conversation.ts'
@@ -76,8 +76,8 @@ async function endAgent(agentId: string, target: EndTarget): Promise<void> {
     return
   }
   if (useEnding.getState().agent === agentId) useEnding.setState({ agent: null, ending: 'no', problem: null })
-  // One of two agents sharing the screen leaves the other alone there (`090-agents-side-by-side`).
-  if (endInPair(agentId)) return
+  // An agent sharing the screen leaves the others there (`091-agents-in-a-grid`).
+  if (endInGrid(agentId)) return
   const view = useView.getState()
   if (view.screen !== 'agent' || view.openAgent !== agentId) return
   const remaining = listedAgents(hostStore.getState().snapshot).filter(agent => agent.id !== agentId)

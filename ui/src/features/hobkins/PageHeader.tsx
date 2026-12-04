@@ -89,7 +89,7 @@ interface PageHeaderProps {
  */
 export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null }: PageHeaderProps) {
   const still = useStill()
-  // A page of a pair starts its header where its place on the screen leaves room (`090-agents-side-by-side`).
+  // A page sharing the screen starts its header where its place on it leaves room (`091-agents-in-a-grid`).
   const pane = usePane()
   const top = pane ? pane.headerTop : split ? 56 : AGENT_PAGE_TOP
   const [naming, setNaming] = useState<string | null>(null)
@@ -150,10 +150,10 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
     >
       <div className="flex items-center gap-3">
         {pane ? (
-          // In a pair the face is a handle: dragged to another side of the screen, it moves the page there.
+          // Sharing the screen, the face is a handle: dragged onto another page, it moves the page beside it or swaps the two.
           <span
             data-pane-handle
-            title="Drag to another side"
+            title="Drag onto another page to move it"
             className="shrink-0 cursor-grab touch-none active:cursor-grabbing"
             onPointerDown={pane.onHandleDown}
             onMouseDown={(event) => event.preventDefault()}
@@ -225,13 +225,13 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
         )}
         <ContextMeter context={context} />
         {pane ? (
-          // Separate, beside End: back to the page that was open before the two shared the screen. Control+Z presses it too.
+          // Separate, beside End: this page leaves the screen and the others stay. Control+Z presses it for the open one.
           <Button
             data-separate={agentId}
             variant="ghost"
             size="sm"
             className={cn('shrink-0', !end || asking ? '-mr-2.5' : '-mr-1')}
-            title={`Back to ${pane.backTo} alone`}
+            title={pane.separateTitle}
             onClick={pane.separate}
           >
             Separate <Kbd className="@max-[460px]:hidden">⌃Z</Kbd>
@@ -239,7 +239,7 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
         ) : null}
         {end && !asking ? (
           <Button data-end-agent={agentId} variant="ghost" size="sm" className="-mr-2.5" disabled={!end.ready} onClick={pressEnd}>
-            End <Kbd>⌃X</Kbd>
+            End <Kbd className={pane ? '@max-[380px]:hidden' : undefined}>⌃X</Kbd>
           </Button>
         ) : null}
       </div>

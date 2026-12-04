@@ -34,16 +34,22 @@ export function estimatedRow(count: number, width: number): RowGeometry {
   return { left: (width - (count * (ITEM + GAP) - GAP)) / 2, width, item: ITEM, open: ITEM, gap: GAP }
 }
 
-/** The row's pieces, one for each agent in order. `keyboard` is the place of an agent the keyboard reached. */
-export function rowPieces(count: number, open: number, geometry: RowGeometry, keyboard: number | null = null): RowPiece[] {
+/**
+ * The row's pieces, one for each item in order. `keyboard` is the place of an agent the keyboard reached. `wider` says
+ * how many pixels wider than an agent's own item each item that is not the open one is: a grid's holds several faces.
+ */
+export function rowPieces(count: number, open: number, geometry: RowGeometry, keyboard: number | null = null, wider: (index: number) => number = () => 0): RowPiece[] {
   const pitch = geometry.item + geometry.gap
   const margin = PAST_EDGE * pitch
-  // The items after the open one sit further right by as much as its name makes it wider.
+  // The items after the open one sit further right by as much as its name makes it wider, and after a wide one by its width.
   const widening = geometry.open - geometry.item
+  let before = 0
 
   return Array.from({ length: count }, (_, index) => {
-    const start = geometry.left + index * pitch + (open >= 0 && index > open ? widening : 0)
-    const onScreen = start + geometry.item > -margin && start < geometry.width + margin
+    const start = geometry.left + index * pitch + before + (open >= 0 && index > open ? widening : 0)
+    const extra = index === open ? 0 : wider(index)
+    before += extra
+    const onScreen = start + geometry.item + extra > -margin && start < geometry.width + margin
     const whole = onScreen || index === open || index === keyboard
     return { kind: whole ? 'agent' : 'bare', index }
   })

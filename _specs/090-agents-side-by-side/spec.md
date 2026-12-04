@@ -23,7 +23,7 @@ On an agent's page, the user drags any other agent, a durable hobkin or one hobk
 
 ### What forms a pair
 
-- Two agents at most share the screen ("i can see both running"). A third dragged onto a pair takes the place of the page it is dropped on.
+- ~~Two agents at most share the screen ("i can see both running"). A third dragged onto a pair takes the place of the page it is dropped on.~~ Changed on 2026-12-04, on the user's word ("make it support 3x2"): up to six share it, three across and two down, and one dropped on a side of a page joins beside it (`091-agents-in-a-grid`).
 - Dropped on an agent's page shown alone, an agent takes the half of the screen nearest the pointer: left or right puts the two side by side, top or bottom one over the other. Each starts with half of the room.
 - An agent dragged onto its own page lands nowhere.
 - An agent is in at most one pair. Dragged from one pair into another, it leaves the first, which comes apart.
@@ -39,7 +39,7 @@ On an agent's page, the user drags any other agent, a durable hobkin or one hobk
 
 ### Coming apart
 
-- Separate stands in each page's header, left of End ⌃X, and ⌃Z presses it. It goes back to the page that was open before the pair formed, alone. When that agent has gone, to the other one.
+- Separate stands in each page's header, left of End ⌃X, and ⌃Z presses it. ~~It goes back to the page that was open before the pair formed, alone. When that agent has gone, to the other one.~~ Changed on 2026-12-04 with `091-agents-in-a-grid`: Separate takes its own page off the screen, ⌃Z the open one's, and the others stay.
 - Ending an agent of the pair with End leaves the other one alone on the screen.
 
 ### Dragging
@@ -52,16 +52,16 @@ On an agent's page, the user drags any other agent, a durable hobkin or one hobk
 
 ## Out of scope
 
-- More than two agents on one screen.
+- ~~More than two agents on one screen.~~ In scope since 2026-12-04: `091-agents-in-a-grid`.
 - The main chat, hobkin's mind and any screen other than an agent's page as one side of a pair.
 - Dragging an agent between windows.
 
 ## Acceptance
 
 - A1. Dropping an agent on the left, right, top or bottom of another agent's page shows both on that page, the dropped one on that side, each with half of the room. Dropping it on its own page, off the page or over the menu changes nothing.
-- A2. Dropping a third agent on one page of a pair replaces that page and keeps the other. The agent dropped leaves any pair it was in, and that pair comes apart.
+- ~~A2. Dropping a third agent on one page of a pair replaces that page and keeps the other. The agent dropped leaves any pair it was in, and that pair comes apart.~~ Retired 2026-12-04: a third agent dropped on a side of a page joins beside it, and on its middle takes its place (`091-agents-in-a-grid` A1, A3).
 - A3. Dragging a page of the pair by its face onto another side rearranges the two, each keeping its size. Dropping it where it already is changes nothing.
-- A4. Separate in either header, and ⌃Z on the pair's screen, show the page that was open before the pair formed, alone, or the other agent when that one has gone. ⌃Z does nothing on any other screen or on an agent shown alone.
+- ~~A4. Separate in either header, and ⌃Z on the pair's screen, show the page that was open before the pair formed, alone, or the other agent when that one has gone. ⌃Z does nothing on any other screen or on an agent shown alone.~~ Retired 2026-12-04: Separate takes its own page off the screen (`091-agents-in-a-grid` A6).
 - A5. While a drag is over the page, the page shows a card for each page the drop would make, at its place, and the dragged agent's card says the side it takes or whose place it takes.
 - A6. The menu's agents row draws the pair as one item with both faces, marked while it is on screen, each face opening its agent. The agents list under the chat highlights both agents while the pair is on screen and marks each paired agent.
 - A7. The line between the pages resizes them within 300 pixels across and 220 down for each, and a double-click shares the room evenly again.
@@ -70,15 +70,15 @@ On an agent's page, the user drags any other agent, a durable hobkin or one hobk
 
 ## Proof
 
-- A1. `ui/test/agent-pairs.test.ts` › "an agent dropped on a side of a page alone joins it there, with half of the room"; check: in the live window, drag an agent from the menu's row onto each side of an agent's page. The user tried it in the live window on 2026-12-04: "this looks great".
-- A2. `ui/test/agent-pairs.test.ts` › "an agent dropped on one page of a pair takes its place and leaves its own pair".
-- A3. `ui/test/agent-pairs.test.ts` › "a page of the pair dragged to another side moves there and keeps its size".
-- A4. `ui/test/agent-pairs.test.ts` › "Separate goes back to the page open before the pair formed"; `ui/test/keys.test.ts` › "Control+Z separates the two agents on an agent's screen, and nowhere else".
+- A1. `ui/test/agent-grids.test.ts` › "an agent dropped on a side of a page alone joins it there, with half of the room"; check: in the live window, drag an agent from the menu's row onto each side of an agent's page. The user tried it in the live window on 2026-12-04: "this looks great".
+- ~~A2. `ui/test/agent-pairs.test.ts` › "an agent dropped on one page of a pair takes its place and leaves its own pair".~~ Retired with A2.
+- A3. `ui/test/agent-grids.test.ts` › "a page of the grid dragged beside another moves there keeping its size, and onto the middle of another swaps with it".
+- ~~A4. `ui/test/agent-pairs.test.ts` › "Separate goes back to the page open before the pair formed"; `ui/test/keys.test.ts` › "Control+Z separates the two agents on an agent's screen, and nowhere else".~~ Retired with A4.
 - A5. check: in the live window, the preview follows the pointer between the four sides and over each page of a pair. The user tried it in the live window on 2026-12-04: "this looks great".
-- A6. `ui/test/agent-pairs.test.ts` › "the menu draws a pair as one item where its first agent stands"; check: the menu's row and the agents list in the live window. The user tried it in the live window on 2026-12-04: "this looks great".
-- A7. `ui/test/agent-pairs.test.ts` › "a share keeps both pages at least their smallest size".
-- A8. `ui/test/agent-pairs.test.ts` › "a pair whose agent left the list comes apart once the user leaves it" and › "only well-formed pairs are read back from disk".
-- A9. `ui/test/agent-pairs.test.ts` › "an agent that ends leaves its partner alone".
+- A6. `ui/test/agent-grids.test.ts` › "the menu draws a grid as one item where its first agent stands"; check: the menu's row and the agents list in the live window. The user tried it in the live window on 2026-12-04: "this looks great".
+- A7. `ui/test/agent-grids.test.ts` › "a divider shares the room between the pages beside it, each keeping its smallest size".
+- A8. `ui/test/agent-grids.test.ts` › "a grid whose agent left the list loses it once the user leaves it" and › "only well-formed grids are read back from disk, and pairs saved before come back as grids".
+- A9. `ui/test/agent-grids.test.ts` › "an agent that ends leaves the others on the screen".
 
 ## Steps
 

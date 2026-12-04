@@ -19,7 +19,7 @@ import { travel } from './location.ts'
 import { inMenu, walkScreens, type ScreenId } from './screens.ts'
 import { useView } from './view-store.ts'
 import { agentInputOf, focusInput, messageInput, requestCanvasFocus } from './focus.ts'
-import { separateShown, shownPairNow } from './pair-store.ts'
+import { separateShown, shownGridNow } from './grid-store.ts'
 export { focusCanvas, focusInput } from './focus.ts'
 
 /**
@@ -86,7 +86,7 @@ function contextOf(target: EventTarget | null): KeyContext {
     veilSection: veil,
     dialog: useNewHobkin.getState().open ? 'new-hobkin' : useNerdStats.getState().open ? 'nerd-stats' : promptOpen ? 'prompt' : undefined,
     get asking() { return nextAgentQuestion() !== null },
-    paired: safely(() => shownPairNow() !== null, false),
+    sharing: safely(() => shownGridNow() !== null, false),
     outOfMenu: useSettings.getState().screensOutOfMenu,
     typing: typingIn(target),
     agentComposer: target instanceof Element && target.matches('[data-agent-input]'),
@@ -208,8 +208,8 @@ function perform(action: KeyAction): boolean {
     case 'end-agent':
       // The same press as End on the page: the first asks, the next ends a durable hobkin or force stops a run.
       return pressEndOf(view.openAgent)
-    case 'separate-pair':
-      // The same as Separate in either page's header: back to the page open before the two shared the screen.
+    case 'separate-agent':
+      // The same as Separate in the open page's header: it leaves the screen, and the others stay.
       return separateShown()
     case 'reload':
       location.reload()
@@ -233,7 +233,7 @@ function perform(action: KeyAction): boolean {
       const next = besideAgent(agentGroups(runningAgents()).walk.map((agent) => agent.id), view.openAgent, action.step)
       if (next === null) return false
       view.openAgentCanvas(next)
-      // Its own talk box: an agent sharing the screen has the other's beside it.
+      // Its own talk box: an agent sharing the screen has the others' beside it.
       requestCanvasFocus(agentInputOf(next))
       return true
     }

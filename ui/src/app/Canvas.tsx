@@ -279,7 +279,7 @@ export function Canvas() {
             </ScreenBoundary>
           </motion.section>
         </AnimatePresence>
-        {/* An agent dragged onto an agent's page: where letting go lands (090-agents-side-by-side). */}
+        {/* An agent dragged onto an agent's page: where letting go lands (091-agents-in-a-grid). */}
         <AgentDragLayer />
       </div>
     </motion.main>
