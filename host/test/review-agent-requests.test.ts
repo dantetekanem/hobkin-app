@@ -150,10 +150,20 @@ test('an agent action uses the host preview and confirmation, and a full current
   const outcome = await answerAgentRequest(seat, { token: TOKEN, command: 'review.action', args })
   assert.equal(outcome.ok, true)
   assert.deepEqual(landed, [{ type: 'review-action', id: REVIEW, head: HEAD, verdict: 'approve-merge', message: 'Queued merge.' }])
+  // Both are held to the reviewed commit alone: the host refuses a change or pull request that moved since.
   assert.deepEqual(ran, [
-    { command: 'review.preview', args: { ...args, summary: '' } },
-    { command: 'review.verdict', args: { ...args, summary: '', confirm: 'c'.repeat(64) } },
+    { command: 'review.preview', args: { ...args, summary: '', exact: true } },
+    { command: 'review.verdict', args: { ...args, summary: '', exact: true, confirm: 'c'.repeat(64) } },
   ])
+})
+
+test("the host's refusal of an exact merge, as for a pull request that moved, comes back before any confirmation", async () => {
+  const { seat } = seated()
+  seat.currentHead = async () => HEAD
+  seat.confirm = async () => { throw new Error('No question should be shown') }
+  seat.run = async () => ({ ok: false, error: { code: 'unavailable', message: 'Nothing was merged: acme/shop#7 moved to fffffff after its review at aaaaaaa. Look at the review again.' } })
+  const outcome = await answerAgentRequest(seat, { token: TOKEN, command: 'review.action', args: { id: REVIEW, head: HEAD, verdict: 'approve-merge' } })
+  assert.deepEqual(outcome, { ok: false, error: 'Nothing was merged: acme/shop#7 moved to fffffff after its review at aaaaaaa. Look at the review again.' })
 })
 
 test('a cancelled local removal, a stale head, and a different turn do nothing', async () => {
