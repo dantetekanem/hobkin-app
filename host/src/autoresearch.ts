@@ -1,8 +1,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { extensionPaths } from 'hobkin/src/cli/pi-extensions.mjs'
 import { parseLog } from '#shared/autoresearch/log.ts'
 import { hobkinSessionName } from '#shared/protocol/hobkins.ts'
 import type { AutoresearchPhase, AutoresearchView } from '#shared/protocol/autoresearch.ts'
@@ -15,27 +14,10 @@ import { Unavailable, type HostHandlers } from './commands.ts'
  * (`namingExtensions` in hobkin's `harnesses.mjs`), so the host asks the same question, the same way, and installs or
  * starts nothing to answer it. It reads the session where pi-autoresearch reads it, and changes nothing there.
  */
-
-const PACKAGE = 'pi-autoresearch'
-
-export const AUTORESEARCH_MISSING =
-  'Pi does not load pi-autoresearch in this folder, so Autoresearch cannot run. Install it from Settings › Check this Mac, or turn it on in Extensions.'
+export { autoresearchMissing, AUTORESEARCH_MISSING } from 'hobkin/src/cli/pi-extensions.mjs'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
-
-/** Why an Autoresearch hobkin cannot run in `cwd`, or null when Pi loads pi-autoresearch there. A failed look says so. */
-export async function autoresearchMissing(cwd: string, paths: (cwd: string) => Promise<string[]> = extensionPaths): Promise<string | null> {
-  let loaded: string[]
-  try {
-    loaded = await paths(cwd)
-  } catch (error) {
-    return `hobkin could not read which extensions Pi loads here: ${messageOf(error)}`
-  }
-
-  const fromThePackage = loaded.some((path) => path.split(sep).includes(PACKAGE))
-  return fromThePackage ? null : AUTORESEARCH_MISSING
-}
 
 /** pi-autoresearch's session files, under `.auto/` or, from before it, flat beside the code (`paths.ts` in pi-autoresearch). */
 const SESSION_FILES = {

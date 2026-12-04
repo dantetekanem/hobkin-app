@@ -37,7 +37,8 @@ function ExperimentForm({ id, fromRun, projects, initialProject, initialGoal }: 
     try { await runCommand('hobkin.startExperiment', { id, fromRun, project: selected, task }) }
     catch (error) { setProblem(error instanceof Error ? error.message : String(error)); setBusy(false) }
   }
-  return <section aria-label="Start experiment" className="mx-[var(--page-gutter,10%)] mb-2 shrink-0 space-y-2 rounded-2xl border border-border bg-surface px-4 py-3 text-sm">
+  return <details open={problem ? true : undefined} aria-label="Start experiment" className="mx-[var(--page-gutter,10%)] mb-2 shrink-0 space-y-2 rounded-2xl border border-border bg-surface px-4 py-3 text-sm">
+    <summary className="cursor-pointer">Start an experiment manually</summary>
     <label className="block">Project
       <select className="block w-full rounded-md border border-border bg-surface p-1" value={selected} disabled={busy} onChange={event => setProject(event.target.value)}>
         <option value="">Choose a project</option>
@@ -49,5 +50,5 @@ function ExperimentForm({ id, fromRun, projects, initialProject, initialGoal }: 
     </label>
     <Button type="button" size="sm" disabled={!canStart} onClick={() => void start()}>Start experiment</Button>
     {problem && <p role="alert" className="text-bad-fg">{problem}</p>}
-  </section>
+  </details>
 }

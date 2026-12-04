@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'nod
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { experimentCheckout, experimentRequest } from './experiment-handoff.mjs';
+import { autoresearchMissing as checkAutoresearch } from './pi-extensions.mjs';
 import { presidentialBrief } from './presidential-brief.mjs';
 import { canvasSkill, closeCanvas, readCanvases } from './canvas.mjs';
 import { loadConfig } from './config.mjs';
@@ -316,8 +318,8 @@ export class Hobkins {
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below).
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir() }) {
-    Object.assign(this, { runtime, runner, root, config, now, warms, home });
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch }) {
+    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing });
     // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
     // Each hobkin's index of memories as its process was first started with it while hobkin runs, and what it was told since.
@@ -443,7 +445,7 @@ export class Hobkins {
     return { id: record.id, run: record.run };
   }
 
-  /** Only the window calls this, after matching the final proposal to one registered project and getting confirmation. */
+  /** A window confirmation or a local Autoresearch handoff continues the latest completed user turn. */
   async continueInProject(id, { fromRun, cwd, revision, task, expectedWorker, testing = false, subagentMachine } = {}) {
     message(task);
     if (task.trimStart().startsWith('/') || task.length > 8192) throw Error('The approved task must be bounded, ordinary text.');
@@ -733,6 +735,7 @@ export class Hobkins {
       ...(inHome && !from ? { homeBinding: homeBinding(record, binding) } : {}),
       ...(!from && (n === 1 || moving) && record.compute?.subagentMachine ? { subagentCompute: { ...record.compute.subagentMachine, project: record.compute.project, revision: record.compute.revision, relativeCwd: record.compute.relativeCwd } } : {}),
     };
+    let experiment;
     const { work } = this.runner.startTracked(request, async signal => {
       const admitted = Date.now();
       // An end that came before this run was admitted had nothing to stop, so the turn stops itself.
@@ -758,7 +761,7 @@ export class Hobkins {
       news?.told();
       // This is a host-owned capability update, not text supplied by the user or the review. Old saved conversations still need it.
       if (!from && n > 1 && !words.startsWith('/')) words = reviewActionGuidance(this.root, record.id) + words;
-      return this.runner.runHarness({
+      const result = await this.runner.runHarness({
         ...start,
         id: harnessId,
         prompt: news ? `${news.text}${words}` : words,
@@ -769,8 +772,36 @@ export class Hobkins {
       }, { onEvent: event => this.runner.onActivity(runId, event), onReady: send => inbox.resolve(send),
         // When the turn began and what it has passed, for whichever engine times its stages.
         turn: { ...began, kind: 'durable', marks: { ...began.marks, admitted } } });
+      if (from || !inHome || record.mode !== 'autoresearch' || result.status !== 'completed' || signal.aborted) return result;
+      try {
+        const proposal = experimentRequest(result.text);
+        if (!proposal) return result;
+        const { cwd, revision } = experimentCheckout(this.root, this.home, proposal);
+        const missing = await this.autoresearchMissing(cwd);
+        if (missing) throw Error(missing);
+        experiment = { proposal, cwd, revision };
+        return { ...result, text: `Starting the experiment in ${cwd}.` };
+      } catch (error) {
+        return { ...result, text: `Experiment did not start: ${error.message}` };
+      }
     });
-    const ended = work.then(run => this.finishTurn(record.id, runId, run)).catch(() => {});
+    const ended = work.then(async run => {
+      await this.finishTurn(record.id, runId, run);
+      if (!experiment || run?.status !== 'completed') return;
+      const { proposal, cwd, revision } = experiment;
+      try {
+        const current = experimentCheckout(this.root, this.home, proposal);
+        if (current.cwd !== cwd || current.revision !== revision) throw Error('The checkout changed.');
+        await this.continueInProject(record.id, { fromRun: runId, cwd, revision, task: proposal.task });
+      } catch (error) {
+        await this.change((hobkins, state) => {
+          const source = state.runs[runId], latest = hobkins[record.id];
+          if (!source?.result || latest?.turns !== n || latest.state !== 'waiting') return;
+          source.result.text = `Experiment did not start: ${error.message}`;
+          latest.last = lastOf(source, this.at());
+        });
+      }
+    }).catch(() => {});
     this.ending.set(record.id, ended);
     void ended.then(() => {
       if (this.ending.get(record.id) === ended) this.ending.delete(record.id);

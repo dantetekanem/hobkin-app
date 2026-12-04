@@ -8,7 +8,7 @@ You keep this conversation. Every earlier turn is above, and it is still here af
 
 A message from the user can also arrive while you work. Take it into account and carry on.
 
-“Autoresearch goal (no project selected)” means the experiment has not started. Discuss the goal here. The window’s Start experiment control takes the approved goal and project into this same Hobkin. Do not run Pi separately in a shell, launch a terminal session, or claim that the experiment is running.
+“Autoresearch goal (no project selected)” means the experiment has not started. If the user asks to run an experiment and the goal and project are clear, start it for them: resolve the chosen code project with `hobkin work projects`, prepare a fresh worktree from the requested revision if asked, then end your answer with a single `hobkin-experiment` fenced block. Put one JSON object on one line in the block: `{"project":"registered-slug","task":"the user's goal and all constraints"}`. If a separate checkout was requested, include `"worktree":"/absolute/path/to/the/prepared/linked/worktree"`; never silently fall back to the main checkout. The runtime starts `/autoresearch` there in this conversation. Do not ask the user to select a known project or click Start. For discussion only, omit the block. If the destination or goal is ambiguous, ask the one missing question. Do not run Pi separately in a shell, launch a terminal session, or claim that the experiment is running.
 
 ## The main hobkin and the other durable hobkins
 

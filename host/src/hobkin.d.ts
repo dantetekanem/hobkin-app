@@ -451,6 +451,8 @@ declare module 'hobkin/src/cli/provider-extensions.mjs' {
 }
 
 declare module 'hobkin/src/cli/pi-extensions.mjs' {
+  export const AUTORESEARCH_MISSING: string
+  export function autoresearchMissing(cwd: string, paths?: (cwd: string) => Promise<string[]>): Promise<string | null>
   /** What Pi would load in this folder, by file, without the extensions hobkin leaves out. Nothing is loaded to find out. */
   export function extensionPaths(cwd: string, options?: { agentDir?: string; leaveOut?: string[] }): Promise<string[]>
 }
