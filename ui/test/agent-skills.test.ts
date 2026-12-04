@@ -89,6 +89,20 @@ test('only a file named SKILL.md is a skill, named by its folder', () => {
   assert.deepEqual(skillsOf(entries), ['ticket-writer'])
 })
 
+test('display projection follows the bounded first-seen name traces', () => {
+  const observations = [loadSkill('a', 'a'), loadSkill('b', 'b'), bash('ignored', 'ls')]
+  const expected = (names: readonly string[], index: number) => {
+    const name = ['a', 'b'][index]
+    return name && !names.includes(name) ? [...names, name] : names
+  }
+  function check(entries: ActivityEntry[], names: readonly string[], depth: number) {
+    assert.deepEqual(skillsOf(entries), names)
+    if (depth) observations.forEach((entry, index) => check([...entries, entry], expected(names, index), depth - 1))
+  }
+  check([], [], 3)
+  assert.throws(() => assert.deepEqual(skillsOf([observations[0]!, observations[0]!]), ['a', 'a']))
+})
+
 const kinds = (steps: readonly Step[]) => steps.map((step) => step.kind)
 
 test('where the page shows the loaded skills in their own line, the loads are not steps, and one that failed still is', () => {
