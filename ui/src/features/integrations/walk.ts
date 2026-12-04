@@ -40,8 +40,8 @@ export function walk(boxes: readonly Box[], from: number, key: ArrowKey): number
   const reading = rows.flat()
   const at = reading.indexOf(from)
   if (at === -1) return reading[0] ?? -1
-  if (key === 'ArrowLeft') return reading[Math.max(0, at - 1)]!
-  if (key === 'ArrowRight') return reading[Math.min(reading.length - 1, at + 1)]!
+  if (key === 'ArrowLeft') return reading[at - 1] ?? from
+  if (key === 'ArrowRight') return reading[at + 1] ?? from
 
   const row = rows.findIndex((members) => members.includes(from))
   const target = rows[row + (key === 'ArrowDown' ? 1 : -1)]
