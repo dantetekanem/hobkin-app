@@ -50,6 +50,21 @@ test('a guide never run, one being read, one that could not be read and one hobk
   assert.deepEqual(guideRunLine(read({ refused: 'A goal has no run guide.' }), NOW), { text: 'A goal has no run guide.', tone: 'quiet' })
 })
 
+test('last-run observation trace agrees with GuideRunDisplay', () => {
+  const trace: Array<[GuideRead, string]> = [
+    [{ state: 'reading' }, 'quiet'],
+    [read(), 'quiet'],
+    [read({ lastRun: run() }), 'ok'],
+    [read({ lastRun: run({ worked: false }) }), 'warn'],
+    [{ state: 'failed', error: 'Lost host' }, 'bad'],
+    [read({ refused: 'No guide', lastRun: run() }), 'quiet'],
+  ]
+  const allowed = (tones: string[]) => tones.every((tone, i) => tone === trace[i]?.[1]) && tones.length === trace.length
+  const observed = trace.map(([input]) => guideRunLine(input, NOW).tone)
+  assert.ok(allowed(observed))
+  assert.equal(allowed(observed.map((tone, i) => i === 3 ? 'ok' : tone)), false)
+})
+
 test('the sources line names the files the guide was written from and its commit, or says there is no guide yet', () => {
   assert.equal(sourcesLine(read()), 'From README.md, bin/setup and .env.example, at 3f1a9c2')
   assert.equal(sourcesLine(read({ sources: ['README.md'], commit: null })), 'From README.md')

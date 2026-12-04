@@ -8,6 +8,7 @@ import { createClientTool } from '../src/client-tool.ts'
 import { runCommand } from '../src/commands.ts'
 import { newProjectHandlers, type NewProjectRuntime } from '../src/work-new-project.ts'
 import { temporaryDirectory } from './support.ts'
+import { newProjectArgs } from '../../ui/src/features/work/new-project.ts'
 
 type Known = { slug: string; name?: string; path?: string; remote?: string; state?: string }
 type Added = { root: string; path: string; kind: string; wants?: string; level: string }
@@ -92,6 +93,21 @@ test('the look reads only: it never calls hobkin to add and never refreshes', as
   const { paths, look, added, refreshed } = world(t)
   await look(paths.repo)
   assert.deepEqual([added, refreshed], [[], []])
+})
+
+test('a previously available folder is refused if it becomes known before Add', async t => {
+  let known = false
+  const { paths, look, add, added } = world(t, ({ repo }) => known ? [{ slug: 'storefront', path: repo, state: 'chosen' }] : [])
+  const observedLook = await look(paths.repo)
+  assert.equal(observedLook.known, null)
+  const args = newProjectArgs({ folder: paths.repo, looked: { asked: paths.repo, look: observedLook }, picked: 'code', wants: '', yoloChoice: false, from: 'work' })
+  assert.ok(args)
+  known = true
+  const refused = await add(args)
+  const observed = [refused.ok, added.length]
+  const check = (trace: (boolean | number)[]) => assert.deepEqual(trace, [false, 0])
+  check(observed)
+  assert.throws(() => check([true, 1]), { name: 'AssertionError' })
 })
 
 test('an add passes hobkin the real folder, the kind and the words, then reads hobkin again', async (t) => {

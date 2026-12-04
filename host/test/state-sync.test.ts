@@ -347,6 +347,25 @@ test('hobkin\'s work status reaches the window as its projects alone, so a runni
   assert.deepEqual(sync.full().set?.work, { projects: [{ ...shown.projects[0], open: 3 }] })
 })
 
+test('GitHub publication and window retention agree across full, equal and changed observations', () => {
+  const facts = { owner: { state: 'live', limits: { images: 1, imageBytes: 1 } } as const, signIn: { status: 'unknown' } as const, models: null, snapshot: null }
+  const first = { connection: 'connected', login: 'sample', issues: [] }
+  const second = { ...first, issues: [{ number: 1 }] }
+  const sync = new StateSync({ ...facts, slices: { github: first } })
+  const full = sync.full()
+  const held = applyHostMessage(initialHostState, full)
+  assert.deepEqual(held.slices.github, first)
+  assert.equal(sync.update({ ...facts, slices: { github: { ...first } } }), null)
+  const changed = sync.update({ ...facts, slices: { github: second } })!
+  assert.deepEqual(changed.slices?.github, second)
+  const updated = applyHostMessage(held, changed)
+  assert.deepEqual(updated.slices.github, second)
+  const reset = new StateSync(facts).full()
+  const absent = applyHostMessage(updated, reset)
+  assert.equal(absent.slices.github, undefined)
+  assert.throws(() => assert.equal(updated.slices.github, undefined), 'a retained observation after an absent reset is incompatible')
+})
+
 test("an integration's slice is sent whole when it differs and with every reset, and an equal one sends nothing", () => {
   const facts = { owner: { state: 'live', limits: { images: 1, imageBytes: 1 } } as const, signIn: { status: 'unknown' } as const, models: null, snapshot: null }
   const sync = new StateSync({ ...facts, slices: { echo: { said: 0 }, other: { n: 1 } } })

@@ -2,6 +2,24 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { useStory } from '../src/features/work/story-store.ts'
 
+test('stop and leaving the current review clear the passive story display', () => {
+  const cases = [
+    { dismiss: (state: ReturnType<typeof useStory.getState>) => state.stop(), active: false },
+    { dismiss: (state: ReturnType<typeof useStory.getState>) => state.left('r1'), active: false },
+    { dismiss: (state: ReturnType<typeof useStory.getState>) => state.left('other'), active: true },
+  ]
+  const matches = (visible: () => boolean) => cases.every(({ dismiss, active }) => {
+    useStory.getState().start(['r1', 'r2'])
+    dismiss(useStory.getState())
+    const observed = visible()
+    useStory.getState().stop()
+    return observed === active
+  })
+
+  assert.equal(matches(() => useStory.getState().story !== null), true)
+  assert.equal(matches(() => true), false)
+})
+
 test('leaving the open review without a verdict ends the story, and a verdict that landed on it keeps the story going', () => {
   const story = useStory.getState()
   assert.equal(story.start(['r1', 'r2', 'r3']), 'r1')

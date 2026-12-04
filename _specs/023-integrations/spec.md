@@ -53,7 +53,7 @@ Integrations is a canvas screen where the user sees every service hobkin can rea
 
 ## Proof
 
-Formal model (A11, display source only): [`IntegrationDisplay.tla`](../tla/IntegrationDisplay.tla) and [`IntegrationDisplay.cfg`](../tla/IntegrationDisplay.cfg). Connect, Disconnect and Read model the inputs to `shownServers`; InitialSafety and StepSafety establish exclusive display source. An absent reading represents an empty display when connected. The model assumes the host connection flag is accurate (002-host); it does not prove the transport lifecycle, the sample label, or host configuration contents. A8 and visual portions of A12 still require window evidence.
+Formal model (A11, display source only): [`IntegrationDisplay.tla`](../tla/IntegrationDisplay.tla) and [`IntegrationDisplay.cfg`](../tla/IntegrationDisplay.cfg). Connect, Disconnect and Read model the inputs to `shownServers`; InitialSafety and StepSafety establish exclusive display source. An absent or empty reading projects to an empty display when connected. `ui/test/integration-display-conformance.test.ts` enumerates the six states and single-action transitions against `shownServers`, rejecting an incompatible sample-only projection. The model assumes the host connection flag is accurate (002-host); it does not prove the transport lifecycle, the sample label, or host configuration contents. A8 and visual portions of A12 still require window evidence.
 
 - A2. `host/test/integrations.test.ts` › "lists configured servers with Pi's state"
 - A5. `host/test/integrations.test.ts` › "off and on change only enabled"

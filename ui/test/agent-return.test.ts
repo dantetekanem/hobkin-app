@@ -121,6 +121,32 @@ test('an agent chosen from the list stays, and a walk from a screen goes back to
   assert.equal(view().screen, 'routines')
 })
 
+test('agent preview return follows the bounded AgentPreviewReturn traces', () => {
+  const check = (finish: (chosen: boolean) => void) => {
+    for (const chosen of [false, true]) {
+      for (const first of ['a1', 'a2']) {
+        const second = first === 'a1' ? 'a2' : 'a1'
+        view().openScreen('routines')
+        view().openAgentCanvas(first)
+        view().previewAgent(second, 1)
+        view().previewAgent(first, -1)
+        view().previewAgent(second, 1)
+        finish(chosen)
+        assert.equal(view().openAgent, chosen ? second : first)
+        assert.equal(view().previewFrom, null)
+        view().closeAgentCanvas()
+        assert.equal(view().screen, 'routines')
+      }
+    }
+  }
+  check(chosen => {
+    if (chosen) view().openAgentCanvas(view().openAgent!)
+    view().endAgentPreview()
+  })
+  assert.throws(() => check(() => view().openAgentCanvas(view().openAgent!)), assert.AssertionError)
+  view().closeAgentCanvas()
+})
+
 test('the remembered agent is forgotten when the view moves to another screen', () => {
   view().openScreen('routines')
   view().openAgentCanvas('a1')

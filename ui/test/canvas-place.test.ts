@@ -152,6 +152,20 @@ test('a new launch comes back on the place under the canvas, and keeps what was 
   assert.deepEqual(saved({ screen: 'home', canvasSeen: { main: 3 } }).canvasSeen, { main: 3 })
 })
 
+test('page inset movement agrees with the bounded PageInsetProjection', () => {
+  const check = (project: typeof pageInsetMove) => {
+    for (let mask = 0; mask < 64; mask++) {
+      const [onPage, wasOnPage, split, wasSplit, matches, still] = Array.from({ length: 6 }, (_, bit) => Boolean(mask & (1 << bit))) as [boolean, boolean, boolean, boolean, boolean, boolean]
+      const target = split ? 400 : 0
+      const input = { onPage, wasOnPage, split, wasSplit, sent: matches ? target : 200, canvasWidth: 400, still }
+      const expected = !onPage || matches ? 'leave' : wasOnPage && split !== wasSplit && !still ? 'travel' : 'jump'
+      assert.equal(project(input), expected)
+    }
+  }
+  check(pageInsetMove)
+  assert.throws(() => check(() => 'travel'), assert.AssertionError)
+})
+
 test("a hobkin's page narrows beside its sketch, and a draw puts it right when it was missed", () => {
   const at = { onPage: true, wasOnPage: true, split: true, wasSplit: false, sent: 0, canvasWidth: 400, still: false }
   assert.equal(pageInsetMove(at), 'travel', 'the split forming on the page travels')

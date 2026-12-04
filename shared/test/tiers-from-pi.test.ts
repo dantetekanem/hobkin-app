@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { choicesFromPi } from '../tiers/from-pi.ts'
+import { choicesFromPi, effortsOf } from '../tiers/from-pi.ts'
 
 const providers = [
   { id: 'openai-codex', name: 'ChatGPT', signIn: { label: 'Sign in with ChatGPT', subscription: true }, connected: true },
@@ -33,6 +33,19 @@ test('Pi\'s off is a level, levels the tiers do not know are left out, and a mod
 test('every level Pi lists for a model is kept in Pi\'s order, max included', () => {
   const [choice] = choicesFromPi({ providers, models: [{ id: 'qwen3.6', provider: 'ollama', name: 'qwen3.6', thinking: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindow: null }] })
   assert.deepEqual(choice!.efforts, ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+})
+
+test('EffortDisplay observation traces preserve recognized levels in order', () => {
+  const known = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  const inputs = [...known, 'future']
+  const allowed = (listed: string[]) => listed.filter(level => known.includes(level))
+  for (const a of inputs) {
+    for (const b of inputs) {
+      const listed = [a, b]
+      assert.deepEqual(effortsOf(listed), allowed(listed))
+    }
+  }
+  assert.throws(() => assert.deepEqual(['max', 'low'], allowed(['low', 'max'])))
 })
 
 test('an id that already starts with its provider is kept, and an unknown provider keeps its id as its name', () => {

@@ -51,7 +51,9 @@ test('a second press while the chooser is open gets the first one\'s answer, and
   finish()
   assert.deepEqual(await first, { ok: true, value: { folder: '/a/b' } })
   assert.deepEqual(await second, { ok: true, value: { folder: '/a/b' } })
-  assert.equal(calls.length, 1)
+  const check = (starts: number) => assert.equal(starts, 1)
+  check(calls.length)
+  assert.throws(() => check(2), { name: 'AssertionError' })
   // Once it has ended, the next press opens a new one.
   const third = runCommand(handlers, 'work.folder.pick', {})
   assert.equal(calls.length, 2)

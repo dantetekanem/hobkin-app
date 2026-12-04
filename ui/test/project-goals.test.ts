@@ -40,6 +40,32 @@ test('each goal reads where it stands, with its tasks counted', () => {
   assert.deepEqual([rows[1]!.title, rows[1]!.rest], ['Plan a paid option to monetize the application.', null])
 })
 
+test('bounded goal card observations agree with GoalCardDisplay', () => {
+  for (let total = 0; total <= 2; total++) {
+    for (let finished = 0; finished <= total; finished++) {
+      for (const linked of [false, true]) {
+        for (const present of [false, true]) {
+          for (const busy of [false, true]) {
+            const phase = total === 0 ? 'planning' : finished === total ? 'done' : 'building'
+            const observation = goal('a00001', phase, { total, finished, working: 0 }, { hobkin: linked ? PLANNER : null })
+            const planners = [{
+              id: present ? PLANNER : 'other',
+              state: busy ? 'working' as const : 'waiting' as const,
+              waiting: null,
+            }]
+
+            const [row] = goalRowsOf([observation], planners)
+
+            assert.ok(row)
+            assert.equal(row.progress, total === 0 ? null : finished / total)
+            assert.equal(row.talk, !linked ? null : !present ? 'ended' : busy ? 'working' : 'your-turn')
+          }
+        }
+      }
+    }
+  }
+})
+
 test("a goal's conversation says whose turn it is, and when it is gone", () => {
   const planning = goal('a00001', 'planning', { total: 0, finished: 0, working: 0 })
   const standing = (hobkins: Parameters<typeof goalRowsOf>[1]) => goalRowsOf([planning], hobkins)[0]!.standing

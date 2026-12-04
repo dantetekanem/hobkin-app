@@ -114,6 +114,27 @@ test('project filter observations follow the repository projection model', () =>
   assert.notDeepEqual(source.issues.map(({ number }) => number), expected.get('billing-api'), 'an unfiltered transition is incompatible')
 })
 
+test('project availability preserves the remembered projection or falls back to All', () => {
+  const source = { sections: { requested: [], mine: [], reviewed: [] }, issues: [
+    { ...elsewhere, number: 1, repo: 'hobkin-sample/api' },
+    { ...elsewhere, number: 2, repo: 'hobkin-sample/api' },
+    elsewhere,
+  ] }
+  const candidates = [project('api', { repo: 'hobkin-sample/api' }), project('elsewhere', { repo: elsewhere.repo }), project('quiet', { repo: 'hobkin-sample/quiet' })]
+  for (const wanted of [null, 'api', 'elsewhere', 'quiet']) {
+    for (let subset = 0; subset < 8; subset++) {
+      const available = candidates.filter((_, index) => (subset & (1 << index)) !== 0)
+      const tabs = projectTabs(available, source)
+      assert.deepEqual(tabs.map(tab => tab.slug), available.length ? [null, ...available.map(project => project.slug)] : [])
+      if (available.some(project => project.slug === 'quiet')) assert.equal(tabs.find(tab => tab.slug === 'quiet')?.count, 0)
+      const tab = chosenTab(tabs, wanted)
+      const expected = available.some(project => project.slug === wanted) ? wanted === 'api' ? [1, 2] : wanted === 'quiet' ? [] : [3] : [1, 2, 3]
+      assert.deepEqual(pageIn(source, tab).issues.map(issue => issue.number), expected)
+    }
+  }
+  assert.throws(() => assert.deepEqual([1, 2], [1, 2, 3]), 'retaining the unavailable project filter is incompatible')
+})
+
 test('the chosen tab is the one remembered, and a project hobkin no longer works on falls back to All', () => {
   const tabs = projectTabs(PROJECTS, page())
   assert.equal(chosenTab(tabs, 'billing-api')?.slug, 'billing-api')

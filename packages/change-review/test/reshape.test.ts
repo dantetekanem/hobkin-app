@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { curate, standsAloneIn } from '../src/curate.ts'
+import { floor } from '../src/floor.ts'
 import { readReviewAnswer } from '../src/model.ts'
 import { addedParts, carryWords, reshapeMap, type MapOp } from '../src/reshape.ts'
 import { applyRiskEvents } from '../src/risk.ts'
@@ -122,6 +123,26 @@ test('the Reviewer may rename a zone: words only, no part moves and no level cha
   const allowed = (candidate: typeof reshaped.nodes) => JSON.stringify(candidate) === JSON.stringify(nodes)
   assert.ok(allowed(reshaped.nodes))
   assert.equal(allowed(reshaped.nodes.map((part) => ({ ...part, zone: '-/model/b' }))), false)
+})
+
+test('a zone rename preserves the assessment of a checked model', () => {
+  const zone = '-/model/a'
+  for (const result of ['holds', 'violated', 'unchecked', 'error'] as const) {
+    const assessment = floor({ effect: 'text', proof: 'unknown', exposure: 'everyone', undo: 'rollback', model: { result, said: result } })
+    const nodes = [node('a', assessment.level, { zone, critical: assessment.critical })]
+    const before = shaped(nodes)
+    const renamed = reshapeMap({
+      nodes, units: before.units, ops: [{ op: 'zone', zone, name: 'Proofs' }],
+      added: new Set(), claims: [], alone: () => false, zones: [{ id: zone, label: 'Original' }],
+    })
+    const expectedLevel = result === 'holds' ? 'safe' : 'mid'
+    const allowed = (candidate: ReviewNode) => candidate.zone === zone && candidate.level.current === expectedLevel && !candidate.critical
+
+    assert.equal(renamed.zones[zone], 'Proofs')
+    assert.equal(renamed.layout, null)
+    assert.ok(allowed(renamed.nodes[0]!))
+    assert.equal(allowed({ ...renamed.nodes[0]!, level: { ...renamed.nodes[0]!.level, current: 'high' } }), false)
+  }
 })
 
 // ───────────────────────── Applying it ─────────────────────────

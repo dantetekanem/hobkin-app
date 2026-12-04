@@ -46,21 +46,24 @@ test('a new version is shown once for each version the host names, and reads sto
   })
 
   await settle()
-  assert.deepEqual(shown, [], 'nothing newer, nothing shown')
+  assert.equal(shown.length, 0, 'nothing newer, nothing shown')
 
   const asksLeft = hostAnswers.length
   for (let ask = 0; ask < asksLeft; ask++) {
     askAgain()
     await settle()
   }
-  assert.deepEqual(
-    shown,
-    [
-      ['0.2.4', null],
-      ['0.2.4', UNCOMMITTED],
-      ['0.2.5', null],
-    ],
-    'each version once, again when what is in the way changes, and a failed read shows nothing',
+  const allowedTrace = [
+    ['0.2.4', null],
+    ['0.2.4', UNCOMMITTED],
+    ['0.2.5', null],
+  ]
+  const checkTrace = (trace: typeof shown) => assert.deepEqual(trace, allowedTrace)
+  checkTrace(shown)
+  assert.throws(
+    () => checkTrace([['0.2.4', null], ...shown]),
+    { code: 'ERR_ASSERTION' },
+    'the model rejects an incompatible duplicate notice',
   )
 
   let answerLate: (value: VersionStatus) => void = () => {}
