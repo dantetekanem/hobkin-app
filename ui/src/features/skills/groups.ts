@@ -25,24 +25,25 @@ function groupStartedBy(skill: SkillEntry, key: string): SkillGroup {
   return { key, ...PLACES[skill.from], skills: [] }
 }
 
-/** Group the skills that match every search word across name, description and package name. */
-export function groupsOf(skills: readonly SkillEntry[], query: string): SkillGroup[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+export function groupsOf(skills: readonly SkillEntry[]): SkillGroup[] {
   const groups = new Map<string, SkillGroup>()
   for (const skill of skills) {
-    if (words.length) {
-      const text = `${skill.name} ${skill.description} ${skill.package?.name ?? ''}`.toLowerCase()
-      if (!words.every((word) => text.includes(word))) continue
-    }
     const key = skill.package ? `package:${skill.package.source}` : skill.from
-    let group = groups.get(key)
-    if (!group) {
-      group = groupStartedBy(skill, key)
-      groups.set(key, group)
-    }
+    const group = groups.get(key) ?? groupStartedBy(skill, key)
     group.skills.push(skill)
+    groups.set(key, group)
   }
 
   const rank = (key: string) => (ORDER.includes(key) ? ORDER.indexOf(key) : ORDER.length)
   return [...groups.values()].sort((left, right) => rank(left.key) - rank(right.key))
+}
+
+/** The skills whose name or description holds every word typed, in any case. */
+export function matching(skills: readonly SkillEntry[], query: string): SkillEntry[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return [...skills]
+  return skills.filter((skill) => {
+    const text = `${skill.name} ${skill.description} ${skill.package?.name ?? ''}`.toLowerCase()
+    return words.every((word) => text.includes(word))
+  })
 }
