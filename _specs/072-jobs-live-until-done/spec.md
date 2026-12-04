@@ -71,6 +71,11 @@ The user, 2026-11-24: "review how hobkins work when asked, they keep creating wo
 - A7. A card choice that could not be sent is sent on the next try.
 - A8. Everything the chat hears of a job or a durable hobkin, a turn it ended, its end or its message, names the folder it works in (`cwd`). A job the user stopped is told as over, with its brief, its report as written before the stop and its schedules as ended.
 
+## Formal evidence (display slice)
+
+- A1/A2 window presentation: `_specs/tla/sessions/JobIdleDisplay.tla` and `_specs/tla/sessions/JobIdleDisplay.cfg` model the idle badge from host snapshots. Observe corresponds to `agentsFrom` / `buildAgents` in `ui/src/lib/host/frame.ts`; InitSafe and StepSafe preserve the badge rule. `ui/test/run-idle.test.ts` compares observations and rejects the inverted badge.
+- Assumes host snapshots are supplied; it does not establish lifecycle transitions, scheduling or delivery. The neighboring [053-run-waits](../053-run-waits/spec.md) retains waiting receipts, whereas the display classifies a waiting snapshot separately from a running idle snapshot. Joint runtime invariants remain unverified. Native window rendering remains empirical.
+
 ## Steps
 
 - [x] S1 (A1, A2, A3, A4, A5, A6, A7). The spec (lead). 093c77b.
