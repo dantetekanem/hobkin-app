@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.5 — 2026-12-03
+
+- The main chat's bubble says what hobkin is doing, so the row beside it keeps only "esc esc stops": no second Working… line, time or tokens. Spawned agents' pages get the same working line as durable hobkins, and it no longer crashes a page when the verbs setting holds an older or broken shape.
+- Nothing moves while the window is behind another app: its clocks and every animation rest, and catch up when it comes back.
+- Settings → All Shortcuts lists every keyboard shortcut and where it works, Tips teach them, and rendering, verbs and keys sit together in Settings.
+- Command-G opens the question an agent is waiting on, even from a message box holding a draft.
+- A review's agent can approve, merge, comment, request changes or close a pull request when you ask, after you confirm the exact effect. A merge the host already queued still closes the review when its status can't be read.
+- Make it a stack is in every unmerged change's menu, and requests that arrive together start one stack agent.
+- Images in a pull request's description are fetched only from public addresses, never from this Mac, its network or a cloud metadata address.
+- A paired machine keeps a line of jobs and starts each one itself (Work while asleep).
+- A host that stops on an error prints one line naming its release and an error key.
+- 33 specs gained TLA+ models, checked and proved, with tests that hold the code to them.
+
 ## 0.4.4 — 2026-12-03
 
 - Agent pages show work as it happens again. A command, an edit or a codemode script appears the moment it starts, as a closed row with a live status, and finishes in place. Code streams into a closed Code row that names its language and counts its lines, words arrive a few at a time with no raw Markdown, and a row's time no longer loses its first digit.
