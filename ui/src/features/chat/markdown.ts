@@ -5,6 +5,7 @@ import { reviewOfLink } from '#shared/review/ids.ts'
 import { useView } from '../../app/view-store.ts'
 import { foldRanges } from '../reports/folds.ts'
 import { remarkFolds } from './remark-folds.ts'
+import { CARD_ROW, LinkCard, cardName, onlyWebPictures } from '../viewer/link-card.ts'
 import { localPathOf, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
@@ -81,11 +82,13 @@ const inline: Components = {
       className: LINK,
     })
   },
-  // A picture of a file on this Mac draws in the message, read by the host (`shown-file.ts`). One at an address shows
-  // as its words, linked to where it is: nothing loads from the network until the user opens it.
+  // A picture of a file on this Mac draws in the message, read by the host (`shown-file.ts`). One of a web page draws
+  // as the card an agent kept for it with `hobkin link` (`link-card.ts`), and as its words, linked, with none: nothing
+  // loads from the network until the user opens it.
   img: ({ alt, src }) => {
     const file = typeof src === 'string' ? localPathOf(src) : null
     if (file) return createElement(ShownFile, { path: file, words: alt })
+    if (typeof src === 'string' && cardName(src)) return createElement(LinkCard, { href: src, words: alt })
     return createElement('a', { href: typeof src === 'string' ? src : undefined, target: '_blank', rel: 'noopener noreferrer', className: 'underline decoration-border-strong underline-offset-2' }, alt || 'image')
   },
 }
@@ -95,6 +98,11 @@ const blockNames = Object.keys(BLOCKS) as (keyof typeof BLOCKS)[]
 const components: Components = {
   ...inline,
   ...Object.fromEntries(blockNames.map((tag) => [tag, styled(tag, BLOCKS[tag])])),
+  // Pictures of web pages on lines of their own draw side by side, as a row of cards.
+  p: ({ node, className: given, ...props }) =>
+    onlyWebPictures(node)
+      ? createElement('div', { className: CARD_ROW }, props.children)
+      : createElement('p', { ...props, className: given ? `${given} ${BLOCKS.p}` : BLOCKS.p }),
   details: styled('details', 'mb-3 rounded-lg border border-border px-3 py-2 last:mb-0 [&[open]>summary]:mb-2'),
   summary: styled('summary', 'cursor-pointer rounded-sm text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline'),
   pre: Fence,

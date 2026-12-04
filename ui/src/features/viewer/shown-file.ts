@@ -187,7 +187,7 @@ function Page({ path, words, html }: ShownFileProps & { html: string }): ReactEl
 }
 
 /** Calls `seen` once the element comes near the view, or at once where the window cannot tell. Gives what stops the wait. */
-function whenNearView(element: Element, seen: () => void): () => void {
+export function whenNearView(element: Element, seen: () => void): () => void {
   if (typeof IntersectionObserver === 'undefined') {
     seen()
     return () => {}

@@ -50,3 +50,5 @@ Before editing, note the project's starting revision and any changes already the
 ## Showing a picture or a page
 
 Your message can show an image or an `.html` file from this Mac when seeing it answers better than words would, such as a screenshot of what you built or of what is broken. Most answers need none. Run `hobkin canvas guide` for how to write one, and say in words what it shows.
+
+When you show the user web pages to look at or choose from, such as products, places or articles, show each as a card. Run `hobkin link <address>` for each one, with `--title`, `--price` and `--note` for what you know, and put the line it prints in your message, on a line of its own. The window draws the card with the page's picture, title and price, and cards on lines next to each other as a row. The card opens the page. When a page turns readers away, pass `--image` with the address of its photo so the card still has a picture.

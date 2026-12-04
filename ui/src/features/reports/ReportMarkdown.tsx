@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useMemo, type ComponentProps } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { LinkCard, cardName, onlyWebPictures } from '../viewer/link-card.ts'
 import { localPathOf, rehypeCodePaths, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
@@ -57,8 +58,15 @@ function Link({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: un
   )
 }
 
+const PARAGRAPH = 'my-3 first:mt-0 last:mb-0'
 const components: Components = {
-  p: styled('p', 'my-3 first:mt-0 last:mb-0'),
+  // Pictures of web pages on lines of their own draw side by side, as a row of cards (`link-card.ts`).
+  p: ({ node, className: given, ...props }) =>
+    onlyWebPictures(node) ? (
+      <div className={`${PARAGRAPH} flex flex-wrap items-start gap-2.5`}>{props.children}</div>
+    ) : (
+      <p {...props} className={given ? `${given} ${PARAGRAPH}` : PARAGRAPH} />
+    ),
   h1: styled('h1', 'mt-7 mb-2 font-heading text-[20px] leading-snug font-semibold first:mt-0'),
   h2: styled('h2', 'mt-7 mb-2 font-heading text-[17px] leading-snug font-semibold first:mt-0'),
   h3: styled('h3', 'mt-5 mb-1.5 font-heading text-[15px] leading-snug font-semibold first:mt-0'),
@@ -82,11 +90,13 @@ const components: Components = {
     </div>
   ),
   a: Link,
-  // A picture of a file on this Mac draws in the report, as in the chat (`shown-file.ts`). One at an address shows as
-  // its words, linked to where it is: nothing loads from the network until the user opens it.
+  // A picture of a file on this Mac draws in the report, as in the chat (`shown-file.ts`), and one of a web page as the
+  // card an agent kept for it (`link-card.ts`). Without one it shows as its words, linked to where it is: nothing loads
+  // from the network until the user opens it.
   img: ({ alt, src }) => {
     const file = typeof src === 'string' ? localPathOf(src) : null
     if (file) return <ShownFile path={file} words={alt} />
+    if (typeof src === 'string' && cardName(src)) return <LinkCard href={src} words={alt} />
     return (
       <a href={typeof src === 'string' ? src : undefined} target="_blank" rel="noopener noreferrer" className={LINK}>
         {alt || 'image'}
