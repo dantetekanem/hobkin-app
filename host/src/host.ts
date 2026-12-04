@@ -49,6 +49,7 @@ import { piModelRunner } from './review/agent.ts'
 import { mainImage } from './message-images.ts'
 import { readJobSession } from './job-session.ts'
 import { olderStepsHandlers } from './older-steps.ts'
+import { runtimeDocument } from './runtime-reader.ts'
 import { teamsReportHandlers } from './teams-report.ts'
 import { removeHostFile, runningHost, writeHostFile } from './host-file.ts'
 import { Integrations, type McpSource } from './integrations.ts'
@@ -1046,9 +1047,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       guidance: async () => (await import('hobkin/src/cli/presidential-brief.mjs')).presidentialBrief(),
       ...(options.reviewGh ? { token: ghTokenOf(options.reviewGh) } : {}),
     }),
-    'agent.session': ({ report }) => readJobSession({ data: () => hobkin().runtime.directory, snapshot: () => ({ reports: owner.snapshot?.reports, completedJobReports: owner.snapshot?.completedJobReports }), state: () => hobkin().runtime.state() }, report),
+    'agent.session': ({ report }) => readJobSession({ data: () => hobkin().runtime.directory, snapshot: () => ({ reports: owner.snapshot?.reports, completedJobReports: owner.snapshot?.completedJobReports }), state: () => runtimeDocument(hobkin().runtime) }, report),
     // A run's steps its feed let go, and a tool's whole output, read back from its saved session (052 S18).
-    ...olderStepsHandlers({ data: () => hobkin().runtime.directory, state: () => hobkin().runtime.state() }),
+    ...olderStepsHandlers({ data: () => hobkin().runtime.directory, state: () => runtimeDocument(hobkin().runtime) }),
     ...teamsReportHandlers(),
     // An integration's workflows: the user's press, and turning one on or off.
     ...workflowHandlers({ app: hobkin }),
