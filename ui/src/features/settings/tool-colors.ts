@@ -1,6 +1,12 @@
 /** One green, light and dark, for what an agent reads, searches, edits and writes: the user wants them the same. */
 const GREEN = ['#426421', '#b7db87'] as const
 
+/**
+ * The number in a row that adds steps up, "Read 3 files" or a script's "3 read": a whiter gold beside the tool's
+ * color, with the rest of the words plain (the user, 2026-12-03: "3 in a more white golden color").
+ */
+export const COUNT_COLOR = 'light-dark(#7a5c12, #f3e2b0)'
+
 /** Tools whose names have a color of their own. A command has none: its line is read as it is. */
 export const TOOL_COLORS = {
   codemode: ['#6848a5', '#c4afff'],

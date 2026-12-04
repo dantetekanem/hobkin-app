@@ -5,6 +5,7 @@ import { FilePath } from '@/components/FilePath.tsx'
 import { BufferedMarkdown, GrowingMarkdown } from '@/features/chat/markdown.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { ToolName } from '@/features/settings/ToolName.tsx'
+import { COUNT_COLOR } from '@/features/settings/tool-colors.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { nextReveal } from '@/features/chat/stream-buffer.ts'
 import { usePaced } from '@/features/chat/use-paced.ts'
@@ -28,7 +29,7 @@ import { earlierWords, type EarlierRow } from './newest.ts'
 import { wholeOutput } from './older-steps.ts'
 import { previewOf } from './preview.ts'
 import { RowStamp, Stamped } from './Stamp.tsx'
-import { atOf, foldOf, looksSummary, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
+import { atOf, foldOf, looksParts, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
 import { useUnfold, type Unfold } from './unfold.ts'
 import { ExperimentStep } from '@/features/autoresearch/ExperimentStep.tsx'
 import { proofCheckOf } from '@/features/proofs/proof-match.ts'
@@ -353,12 +354,13 @@ function ShownCommand({ command, time }: { command: Command; time?: EntryTime })
 
 /**
  * A command as its row says it (command-label.ts): what it does, then the command after any leading `cd`, in one line,
- * as "Running tests: bun test a.test.ts" while it runs and "Ran tests: …" once done. One it does not know is its line as
- * it is. `whole` shows every line of the command as the agent wrote it.
+ * as "Testing: bun test a.test.ts". One it does not know is its line as it is. `whole` shows every line of the command as
+ * the agent wrote it. The command is a little grayer than what it does (the user, 2026-12-03: "'Run tests' should still
+ * be white, but the rest a bit grayer. for all commands").
  */
 function CommandWords({ command, running, whole = false }: { command: string; running: boolean; whole?: boolean }) {
   const named = nameCommand(command)
-  const line = <code className="font-mono">{whole ? command : shortCommand(named?.rest ?? command)}</code>
+  const line = <code className="font-mono opacity-75">{whole ? command : shortCommand(named?.rest ?? command)}</code>
   if (!named) return line
   return (
     <>
@@ -672,8 +674,11 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   const failed = looks.filter((look) => look.state === 'failed').length
   const latest = looks.at(-1)!
   const entries = useContext(StepEntries)
-  const names = new Set(looks.map(look => entries.find(entry => entry.id === look.id)?.name ?? look.kind))
-  const groupName = names.size === 1 ? names.values().next().value : undefined
+  // Each verb takes the color of the tool that did the first look of its kind.
+  const toolOf = (kind: LookKind) => {
+    const first = looks.find((look) => look.kind === kind)
+    return entries.find((entry) => entry.id === first?.id)?.name ?? kind
+  }
   if (looks.length === 1) {
     return (
       <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
@@ -687,7 +692,17 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   return (
     <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
       <FoldRow inFrame icon={LOOK_ICON[latest.kind]} open={open} onToggle={toggle}>
-        {groupName ? <ToolName name={groupName} className="shrink-0 font-medium">{looksSummary(looks)}</ToolName> : <span className="shrink-0 font-medium">{looksSummary(looks)}</span>}
+        <span className="shrink-0 font-medium">
+          {looksParts(looks).map((part, index) =>
+            part.kind === 'verb' ? (
+              <ToolName key={index} name={toolOf(part.look)}>{part.text}</ToolName>
+            ) : part.kind === 'count' ? (
+              <span key={index} style={{ color: COUNT_COLOR }}>{part.text}</span>
+            ) : (
+              <Fragment key={index}>{part.text}</Fragment>
+            ),
+          )}
+        </span>
         {failed ? <span className="shrink-0 text-[12px] text-bad-fg">{failed === 1 ? '1 failed' : `${failed} failed`}</span> : null}
         {latest.state === 'running' ? <RunningLook look={latest} /> : null}
       </FoldRow>
@@ -864,8 +879,20 @@ function CodemodeLine({ words }: { words: CodemodeWords }) {
         ) : null}
       </span>
       {calls?.names ? <span className="shrink-0 text-bad-fg">: {calls.names}</span> : null}
-      {calls?.tally ? <span className="min-w-0 truncate whitespace-pre">{' · '}{calls.tally.split(', ').map((label, index) => <Fragment key={label}>{index > 0 ? ', ' : ''}<ToolName name={label.replace(/^\d+ /, '')}>{label}</ToolName></Fragment>)}</span> : null}
+      {calls?.tally ? <span className="min-w-0 truncate whitespace-pre">{' · '}{calls.tally.split(', ').map((label, index) => <TallyLabel key={label} label={label} first={index === 0} />)}</span> : null}
       {calls?.files?.length ? <FittingFiles files={calls.files} /> : null}
     </span>
+  )
+}
+
+/** One tool in a script's tally, "3 read": the number in the count's gold and the name in its tool's color, as a group of reads says it. */
+function TallyLabel({ label, first }: { label: string; first: boolean }) {
+  const [, count, name = label] = /^(?:(\d+) )?(.+)$/.exec(label) ?? []
+  return (
+    <>
+      {first ? '' : ', '}
+      {count ? <><span style={{ color: COUNT_COLOR }}>{count}</span> </> : null}
+      <ToolName name={name}>{name}</ToolName>
+    </>
   )
 }

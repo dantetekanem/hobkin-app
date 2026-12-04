@@ -661,21 +661,46 @@ export function tailOf(text: string, most: number): { lines: string[]; hidden: n
   return lines.length <= most ? { lines, hidden: 0 } : { lines: lines.slice(-most), hidden: lines.length - most }
 }
 
-const times = (count: number) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`)
-const some = (count: number, one: string, many: string) => (count === 1 ? `a ${one}` : `${count} ${many}`)
+/** A piece of a group's summary: a verb, a number, or the words around them. */
+export type SummaryPart = { kind: 'verb'; look: LookKind; text: string } | { kind: 'count' | 'text'; text: string }
 
-/** A group of reads and searches in a few words, in the present: "Read 3 files, search twice and list a folder". */
-export function looksSummary(looks: readonly Look[]): string {
+const words = (text: string): SummaryPart => ({ kind: 'text', text })
+const counted = (count: number, one: string, many: string): SummaryPart[] => [words(' '), { kind: 'count', text: String(count) }, words(` ${count === 1 ? one : many}`)]
+const times = (count: number): SummaryPart[] => (count === 1 ? [words(' once')] : count === 2 ? [words(' twice')] : counted(count, 'time', 'times'))
+const some = (count: number, one: string, many: string): SummaryPart[] => (count === 1 ? [words(` a ${one}`)] : counted(count, one, many))
+
+/**
+ * A group of reads and searches in a few words, in the present, in pieces: "Read 3 files, search twice and list a
+ * folder". Its row draws each verb in its tool's color, each number in the count's own, and the rest as plain words
+ * (the user, 2026-12-03: "Read should be green, 3 in a more white golden color, and the rest just white").
+ */
+export function looksParts(looks: readonly Look[]): SummaryPart[] {
   const count = (kind: LookKind) => looks.filter((look) => look.kind === kind).length
   const files = new Set(looks.filter((look) => look.kind === 'read').map((look) => look.what)).size
-  const parts = [
-    files ? `read ${files === 1 ? '1 file' : `${files} files`}` : '',
-    count('search') ? `search ${times(count('search'))}` : '',
-    count('list') ? `list ${some(count('list'), 'folder', 'folders')}` : '',
-    count('fetch') ? `fetch ${some(count('fetch'), 'page', 'pages')}` : '',
-  ].filter(Boolean)
-  const words = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
-  return words.charAt(0).toUpperCase() + words.slice(1)
+  const said: [LookKind, SummaryPart[]][] = [
+    ['read', files ? counted(files, 'file', 'files') : []],
+    ['search', count('search') ? times(count('search')) : []],
+    ['list', count('list') ? some(count('list'), 'folder', 'folders') : []],
+    ['fetch', count('fetch') ? some(count('fetch'), 'page', 'pages') : []],
+  ]
+  const shown = said.filter(([, rest]) => rest.length > 0)
+  const parts: SummaryPart[] = []
+  shown.forEach(([kind, rest], index) => {
+    if (index > 0) parts.push(words(index === shown.length - 1 ? ' and ' : ', '))
+    parts.push({ kind: 'verb', look: kind, text: index === 0 ? kind.charAt(0).toUpperCase() + kind.slice(1) : kind }, ...rest)
+  })
+  // Words side by side are one piece.
+  return parts.reduce<SummaryPart[]>((joined, part) => {
+    const last = joined.at(-1)
+    if (part.kind === 'text' && last?.kind === 'text') joined[joined.length - 1] = words(last.text + part.text)
+    else joined.push(part)
+    return joined
+  }, [])
+}
+
+/** The same summary as one line: "Read 3 files, search twice and list a folder". */
+export function looksSummary(looks: readonly Look[]): string {
+  return looksParts(looks).map((part) => part.text).join('')
 }
 
 /** How many steps the agent has taken: each tool call and each thing it said. */

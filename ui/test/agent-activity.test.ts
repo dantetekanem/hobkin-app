@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import { atOf, doingNow, exchangeOf, foldOf, looksSummary, pauseOf, stepCount, stepsOf, tailOf, type Step } from '../src/features/agent-activity/steps.ts'
+import { atOf, doingNow, exchangeOf, foldOf, looksParts, looksSummary, pauseOf, stepCount, stepsOf, tailOf, type Step } from '../src/features/agent-activity/steps.ts'
 
 const said = (id: string, text: string): ActivityEntry => ({ id: `message:${id}`, kind: 'assistant', text })
 const tool = (id: string, name: string, args: object, state: ActivityEntry['state'] = 'completed', output = ''): ActivityEntry => ({
@@ -239,6 +239,17 @@ test('reads and searches in a row are one group', () => {
   assert.equal(group.looks.at(-1)!.failure, 'ENOENT: no such file or directory')
   assert.equal(looksSummary(group.looks), 'Read 3 files, search twice, list a folder and fetch a page')
   assert.equal(looksSummary(group.looks.slice(2, 3)), 'Search once')
+  // The row draws each verb in its tool's color, each number in the count's gold and the rest as plain words.
+  assert.deepEqual(looksParts(group.looks), [
+    { kind: 'verb', look: 'read', text: 'Read' }, { kind: 'text', text: ' ' }, { kind: 'count', text: '3' }, { kind: 'text', text: ' files, ' },
+    { kind: 'verb', look: 'search', text: 'search' }, { kind: 'text', text: ' twice, ' },
+    { kind: 'verb', look: 'list', text: 'list' }, { kind: 'text', text: ' a folder and ' },
+    { kind: 'verb', look: 'fetch', text: 'fetch' }, { kind: 'text', text: ' a page' },
+  ])
+  const search = group.looks[2]!
+  assert.deepEqual(looksParts([search, search, search]), [
+    { kind: 'verb', look: 'search', text: 'Search' }, { kind: 'text', text: ' ' }, { kind: 'count', text: '3' }, { kind: 'text', text: ' times' },
+  ])
 })
 
 test('a read keeps the text it gave back, from the line it started at, without Pi\'s closing note', () => {

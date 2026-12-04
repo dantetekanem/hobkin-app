@@ -4,10 +4,10 @@ import { nameCommand, shortCommand } from '../src/features/agent-activity/comman
 
 const running = (command: string) => nameCommand(command)?.running ?? null
 
-test('a test run is named by what it does, in the present, the same while it runs and once done, with the leading cd left out of what follows', () => {
+test('a test run says Testing, the same while it runs and once done, with the leading cd left out of what follows', () => {
   assert.deepEqual(nameCommand('cd /Users/someone/app/packages/hobkin && bun test test/pool-placement.test.mjs'), {
-    running: 'Run tests',
-    done: 'Run tests',
+    running: 'Testing',
+    done: 'Testing',
     rest: 'bun test test/pool-placement.test.mjs',
   })
   for (const command of [
@@ -15,13 +15,13 @@ test('a test run is named by what it does, in the present, the same while it run
     'pytest -q tests/test_api.py', 'python -m pytest', 'uv run pytest', 'cargo test --workspace', 'go test ./...', 'rspec spec/models',
     'bundle exec rspec', 'bin/rails test test/models/user_test.rb', 'rails test:system', 'vitest run src', 'npx vitest', 'jest --watch=false',
     'npx playwright test', 'node --test test/a.test.mjs', 'bun test --timeout 30000 --parallel=4 ui/test/command-label.test.ts',
-  ]) assert.equal(running(command), 'Run tests', command)
+  ]) assert.equal(running(command), 'Testing', command)
 })
 
 test('env assignments, runners that only start the command and any number of leading cds are passed over', () => {
   const rest = 'CI=1 NODE_OPTIONS="--max-old-space-size=4096" bun test a'
-  assert.deepEqual(nameCommand(rest), { running: 'Run tests', done: 'Run tests', rest }, 'what is shown keeps its env assignments')
-  assert.equal(running('cd "/tmp/my app" && env DEBUG=1 time npx jest'), 'Run tests')
+  assert.deepEqual(nameCommand(rest), { running: 'Testing', done: 'Testing', rest }, 'what is shown keeps its env assignments')
+  assert.equal(running('cd "/tmp/my app" && env DEBUG=1 time npx jest'), 'Testing')
   assert.equal(nameCommand('cd a && cd b; bun test')?.rest, 'bun test')
   assert.equal(nameCommand('cd a &&\n  bun test 2>&1 | tail -20')?.rest, 'bun test 2>&1 | tail -20')
 })
@@ -66,7 +66,7 @@ test('a command it does not know still says it runs, in its own row, without the
 
 test("env's own options are passed over to find the command", () => {
   const command = 'env -u HOBKIN_TURN -u HOBKIN_HOME CI=1 bun test --timeout 30000 host/test/pool.test.ts'
-  assert.deepEqual(nameCommand(`cd /Users/someone/app && ${command}`), { running: 'Run tests', done: 'Run tests', rest: command })
+  assert.deepEqual(nameCommand(`cd /Users/someone/app && ${command}`), { running: 'Testing', done: 'Testing', rest: command })
   assert.equal(nameCommand('env -i PATH=/bin git status')?.running, 'Check status')
 })
 
