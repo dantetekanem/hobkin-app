@@ -125,8 +125,11 @@ test('the six tiles say what the sketch says from the last 30 days', () => {
   )
   for (const tile of tiles) {
     assert.equal(tile.series.length, 30, tile.key)
-    assert.ok(tile.counts.length > 20, tile.key)
   }
+  const detail = Object.fromEntries(tiles.map(({ key, counts }) => [key, counts]))
+  assert.match(detail['first-pass']!, /29 of 36/)
+  assert.match(detail['by-itself']!, /4 of 36/)
+  assert.match(detail.tokens!, /62M tokens left/)
 })
 
 test('a tile counts in full with thousands marked', () => {

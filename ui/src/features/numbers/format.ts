@@ -143,7 +143,7 @@ export interface Tile {
   after?: string
   /** One line of context under the figure. */
   context: string
-  /** A sentence that says what the tile counts and what its bars are. */
+  /** The breakdown behind the figure. */
   counts: string
   /** One value for each of the last 30 days, oldest first. Null where a rate has nothing under it. */
   series: readonly (number | null)[]
@@ -192,7 +192,8 @@ export function workTiles(input: TilesInput): Tile[] {
     return [...Array<null>(TILE_DAYS - values.length).fill(null), ...values]
   }
   const rates = ratesOf(days)
-  const decided = rates.merged + days.reduce((total, day) => total + day.declined, 0)
+  const total = sumDays(days)
+  const decided = rates.merged + total.declined
   const today = days.at(-1) ?? null
   const period = input.merged === 'period'
   const mergedDays = period ? days : today ? [today] : []
@@ -200,6 +201,8 @@ export function workTiles(input: TilesInput): Tile[] {
   const mergedByItself = mergedDays.reduce((total, day) => total + day.mergedByItself, 0)
   const nothingMerged = period ? 'nothing in 30 days' : 'nothing yet today'
   const tokensToday = input.tokens?.today ?? today?.tokens ?? null
+  const limit = input.tokens?.limit
+  const noHistory = 'No daily history available.'
 
   return [
     {
@@ -207,7 +210,7 @@ export function workTiles(input: TilesInput): Tile[] {
       label: 'Waiting for you',
       figure: input.waiting ? countWords(input.waiting.count) : NO_DATA,
       context: waitingContext(input.waiting),
-      counts: 'Finished changes waiting for your yes or no now. The bars are the changes that finished each day, over 30 days.',
+      counts: known ? `Finished in the last 30 days: ${countWords(total.finished)}. Each bar shows one day’s arrivals.` : noHistory,
       series: series((day) => day.finished),
     },
     {
@@ -215,7 +218,7 @@ export function workTiles(input: TilesInput): Tile[] {
       label: period ? 'Merged (30 d)' : 'Merged today',
       figure: known ? countWords(merged) : NO_DATA,
       context: !known ? '' : merged === 0 ? nothingMerged : `${countWords(mergedByItself)} by itself`,
-      counts: `Changes merged ${period ? 'over 30 days' : 'today'}, by itself or on your yes. The bars are the merges of each day, over 30 days.`,
+      counts: known ? `Last 30 days: ${countWords(total.mergedByYou)} merged with your approval, ${countWords(total.mergedByItself)} automatically.` : noHistory,
       series: series(merges),
     },
     {
@@ -223,7 +226,9 @@ export function workTiles(input: TilesInput): Tile[] {
       label: 'First pass',
       figure: known ? shareWords(rates.firstPassRate) : NO_DATA,
       context: !known ? '' : decided === 0 ? 'nothing decided yet' : `of ${countWords(decided)} decided`,
-      counts: 'Of the changes merged or declined over 30 days, the share never sent back first. The bars are that share for each day.',
+      counts: decided
+        ? `${countWords(total.firstPass)} of ${countWords(decided)} changes were decided without being sent back in the last 30 days.`
+        : known ? 'No merges or declines in the last 30 days.' : noHistory,
       series: series((day) => shareOf(day.firstPass, merges(day) + day.declined)),
       most: 1,
     },
@@ -232,7 +237,9 @@ export function workTiles(input: TilesInput): Tile[] {
       label: 'By itself',
       figure: known ? shareWords(rates.byItselfShare) : NO_DATA,
       context: !known ? '' : rates.merged === 0 ? 'nothing merged yet' : `of ${countWords(rates.merged)} merged`,
-      counts: 'Of the changes merged over 30 days, the share hobkin merged by itself in YOLO mode. The bars are that share for each day.',
+      counts: rates.merged
+        ? `YOLO mode merged ${countWords(total.mergedByItself)} of ${countWords(rates.merged)} changes automatically in the last 30 days.`
+        : known ? 'No merges in the last 30 days.' : noHistory,
       series: series((day) => shareOf(day.mergedByItself, merges(day))),
       most: 1,
     },
@@ -241,7 +248,7 @@ export function workTiles(input: TilesInput): Tile[] {
       label: 'Reviews',
       ...(input.reviews ? { figure: countWords(input.reviews.running), after: 'running' } : { figure: NO_DATA }),
       context: input.reviews ? `${countWords(input.reviews.ready)} ready · ${countWords(input.reviews.failed)} failed` : '',
-      counts: 'Reviews running now, and those ready or stopped. The bars are the reviews that answered each day, over 30 days.',
+      counts: known ? `Last 30 days: ${countWords(total.reviewsSafe)} reviews marked safe, ${countWords(total.reviewsRisky)} risky, ${countWords(total.reviewsFailed)} stopped without an answer.` : noHistory,
       series: series((day) => day.reviewsSafe + day.reviewsRisky),
     },
     {
@@ -249,7 +256,9 @@ export function workTiles(input: TilesInput): Tile[] {
       label: 'Tokens today',
       ...tokensFigure(tokensToday, input.tokens?.limit),
       context: tokensToday === null ? '' : 'resets at midnight',
-      counts: "Fresh tokens work mode spent today, of the day's allowance. The bars are the tokens of each day, over 30 days.",
+      counts: tokensToday !== null && limit != null && limit > 0
+        ? `${tokenWords(Math.max(0, limit - tokensToday))} tokens left in today’s allowance.`
+        : known ? `Tokens used in the last 30 days: ${tokenWords(total.tokens)}.` : noHistory,
       series: series((day) => day.tokens),
     },
   ]

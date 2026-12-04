@@ -1,5 +1,6 @@
 import { memo, useId, useMemo } from 'react'
 import { OpenArrow } from '@/components/ui/open-arrow.tsx'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
 import { pressProps } from './ChartFrame.tsx'
 import { NO_DATA, type Tile, type TileKey } from './format.ts'
@@ -13,7 +14,7 @@ export interface StatTileProps {
   after?: string
   /** One line of context under the figure. */
   context: string
-  /** What the tile counts, in a sentence: its title, and its description for a reader. */
+  /** The breakdown behind the figure. */
   counts: string
   /** One value for each of the last 30 days, oldest first. */
   series: readonly (number | null)[]
@@ -53,14 +54,25 @@ export const StatTile = memo(function StatTile({ label, figure, after, context, 
       </span>
       <span className="h-5 truncate text-[12.5px] leading-5 text-muted-foreground">{loading ? '' : context}</span>
       <Sparkline values={series} most={most} className="mt-auto" />
-      <span id={described} className="sr-only">
-        {counts}
-      </span>
     </>
   )
+  if (onOpen) {
+    return (
+      <Tooltip>
+        <TooltipTrigger delay={250} render={<div {...pressProps(onOpen)} className={cn(TILE, 'pressable bg-transparent')} aria-label={name} />}>
+          {body}
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={8} className="max-w-64 flex-col items-start gap-1.5 rounded-lg px-3.5 py-2.5 text-left leading-snug">
+          {!loading && <span>{counts}</span>}
+          <span className="font-medium text-muted-foreground">Open in Numbers →</span>
+        </TooltipContent>
+      </Tooltip>
+    )
+  }
   return (
-    <div {...pressProps(onOpen)} title={counts} aria-label={name} aria-describedby={described} className={cn(TILE, onOpen && 'pressable')}>
+    <div role="group" title={counts} aria-label={name} aria-describedby={described} className={TILE}>
       {body}
+      <span id={described} className="sr-only">{counts}</span>
     </div>
   )
 })
