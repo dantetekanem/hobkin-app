@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.9 — 2026-12-04
+
+- A window nobody touches for ten seconds rests: every endless animation holds still where it is, and comes back the moment you move the pointer, click, scroll or type. What runs once still runs, an animation that starts meanwhile plays for two seconds so you still see an agent start or a question arrive, and a clock's seconds change without their roll. On a 120 to 180 Hz display, any loop on screen kept macOS redrawing at that rate.
+- The window draws what the host sends at most 30 times a second instead of once per display frame, so a streaming reply costs the same at 180 Hz as at 60 Hz. The first word still shows at once. An open window picks this up when it reloads.
+- Home's weather picture, its second walker and the Work map's weather move on the graphics card instead of being redrawn every frame.
+
 ## 0.4.8 — 2026-12-04
 
 - In the code panel, Shift+← and Shift+→ move between the blocks of code it draws, and on into the next file it shows. With one block they do nothing, and they never move the graph. In 0.4.7 they only switched between a step's parts and otherwise followed a wire.
