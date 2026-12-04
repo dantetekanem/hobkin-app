@@ -100,17 +100,21 @@ const DAYS = 7
 /** How each of the last seven days' runs ended, oldest day first. */
 export function outcomeWeek(list: readonly Report[], now: number): OutcomeDay[] {
   const days: OutcomeDay[] = []
+  const weekday = new Intl.DateTimeFormat('en', { weekday: 'short' })
   for (let back = DAYS - 1; back >= 0; back -= 1) {
     const day = new Date(now)
     day.setDate(day.getDate() - back)
-    const label = back === 0 ? 'Today' : new Intl.DateTimeFormat('en', { weekday: 'short' }).format(day)
+    const label = back === 0 ? 'Today' : weekday.format(day)
     days.push({ key: dayKey(day.getTime()), label, today: back === 0, completed: 0, failed: 0, stopped: 0, openId: null })
   }
   const byKey = new Map(days.map((day) => [day.key, day]))
   const worstOf = new Map<OutcomeDay, number>()
+  // A coarse archive cutoff, padded for clock and date-line changes. Only local day keys decide membership.
+  const oldestPossible = now - (DAYS + 3) * 86_400_000
   for (const report of list) {
     const at = timeOf(report.at)
-    const day = at === null ? undefined : byKey.get(dayKey(at))
+    if (at === null || at < oldestPossible) continue
+    const day = byKey.get(dayKey(at))
     if (!day) continue
     const how = report.outcome === 'completed' ? 'completed' : report.outcome === 'failed' ? 'failed' : 'stopped'
     day[how] += 1
