@@ -21,7 +21,7 @@ test("the review's agent opens beside the review with the hobkin the host names,
   // Another review has its own agent, or none yet.
   assert.equal(agentShownFor('change:hobkin:2', useReviewAgent.getState().agents), false)
 
-  // Hidden, as its close button or a verdict does: it is the same hobkin when it opens again.
+  // Hidden locally, as verdict handling does: it is the same hobkin when it opens again.
   useReviewAgent.getState().setOpen('change:hobkin:1', false)
   assert.deepEqual(useReviewAgent.getState().of('change:hobkin:1'), { hobkin: 'h7', open: false, busy: false, error: null })
   await useReviewAgent.getState().discuss('change:hobkin:1', command)
@@ -51,4 +51,73 @@ test('⌘D, and an Escape nothing in the agent used, give the keyboard back to t
   assert.equal(agentPaneKey(press('Escape', { composing: true })), null)
   assert.equal(agentPaneKey(press('d')), null)
   assert.equal(agentPaneKey(press('d', { meta: true, shift: true })), null)
+})
+
+test('explicit close and Escape leave end only the review being closed, unlike navigation', async (t) => {
+  const { useView } = await import('../src/app/view-store.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { HostConnection } = await import('../src/lib/host/connection.ts')
+  const before = hostStore.getState()
+  t.after(() => hostStore.setState(before, true))
+  hostStore.setState({ home: '/fake' })
+  const calls: unknown[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: string, args: unknown) => {
+    calls.push([name, args]); return { ended: true }
+  })
+  const a = 'change:project:a', b = 'change:project:b'
+  const view = useView.getState
+  useReviewAgent.setState({ agents: {} })
+  useReviewAgent.getState().setOpen(a, true)
+  useReviewAgent.getState().setOpen(b, true)
+  useView.setState({ screen: 'work', trail: [], openReview: null })
+  view().openReviewFor(a)
+  view().openReviewFor(b)
+  assert.deepEqual(calls, [])
+  view().leave()
+  assert.deepEqual(calls, [['review.discuss-end', { id: b }]])
+  assert.equal(useReviewAgent.getState().of(b).open, false)
+  assert.equal(useReviewAgent.getState().of(a).open, true)
+  view().openReviewFor(a)
+  view().closeReview()
+  assert.deepEqual(calls.at(-1), ['review.discuss-end', { id: a }])
+  assert.equal(useReviewAgent.getState().of(a).open, false)
+})
+
+test('clicking the pane X requests end even during a pending start, without leaving the review', async (t) => {
+  const { createElement } = await import('react')
+  const { mountView } = await import('./view-draws.ts')
+  const { AgentPane } = await import('../src/features/review/agent/AgentPane.tsx')
+  const { useView } = await import('../src/app/view-store.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { HostConnection } = await import('../src/lib/host/connection.ts')
+  const before = hostStore.getState()
+  t.after(() => hostStore.setState(before, true))
+  hostStore.setState({ home: '/fake' })
+  const id = 'change:project:a'
+  const commands: string[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: string, args: { id: string }) => {
+    commands.push(name)
+    assert.equal(args.id, id)
+    return { ended: true }
+  })
+  useReviewAgent.setState({ agents: {} })
+  useView.setState({ screen: 'review', openReview: id, trail: [] })
+  let release!: (done: { hobkin: string; started: boolean; reopened: boolean; sent: boolean }) => void
+  const starting = useReviewAgent.getState().discuss(id, () => new Promise(resolve => { release = resolve }))
+  let returned = false
+  const mounted = await mountView(() => useReviewAgent(state => state.of(id).open)
+    ? createElement(AgentPane, { review: id, onBack: () => { returned = true }, onRetry: () => {} }) : null)
+  try {
+    const buttons = (node: typeof mounted.container): typeof mounted.container[] => node.tagName === 'BUTTON' ? [node] : node.childNodes.flatMap(buttons)
+    const close = buttons(mounted.container).find(button => button.attributes['aria-label']?.startsWith('Close the review'))
+    assert.ok(close)
+    await mounted.change(() => close.click())
+    assert.equal(returned, true)
+    assert.equal(useView.getState().screen, 'review')
+    assert.deepEqual(commands, ['review.discuss-end'])
+    assert.equal(useReviewAgent.getState().of(id).open, false)
+    await mounted.change(() => release({ hobkin: 'h7', started: true, reopened: false, sent: false }))
+    await starting
+    assert.equal(useReviewAgent.getState().of(id).open, false)
+  } finally { await mounted.unmount() }
 })

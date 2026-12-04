@@ -7,6 +7,7 @@ import { isPartScreen } from '../integration/screens.ts'
 import { screenIndex, type ScreenId, type VeilSection } from './screens.ts'
 import { MOST_PLACES, samePlace, shownTrail, stopOf, whereOf, type Stop } from './trail.ts'
 import type { Place } from '../features/main-agent/mind.ts'
+import { useReviewAgent } from '../features/review/agent/agent-store.ts'
 
 /** Width of the chat, in pixels. */
 export const CONVERSATION_WIDTH = { min: 360, initial: 460, max: 720 } as const
@@ -153,7 +154,7 @@ interface ViewState {
   closeSpotlight: () => void
   resizeConversation: (width: number) => void
   openReviewFor: (reviewId: string) => void
-  closeReview: () => void
+  closeReview: (endDiscussion?: boolean) => void
   /** Shows an agent's canvas while the agents list has the keyboard. Leaving the list undoes it. */
   previewAgent: (agentId: string, direction: 1 | -1) => void
   endAgentPreview: () => void
@@ -402,8 +403,10 @@ export const useView = create<ViewState>()(
         set({ canvasEngaged: true })
         requestCanvasFocus()
       },
-      closeReview: () => {
-        if (get().screen === 'review') {
+      closeReview: (endDiscussion = true) => {
+        const view = get()
+        if (view.screen === 'review') {
+          if (endDiscussion && view.openReview) void useReviewAgent.getState().close(view.openReview)
           get().back()
           requestCanvasFocus()
         }

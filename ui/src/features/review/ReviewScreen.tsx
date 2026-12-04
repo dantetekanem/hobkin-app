@@ -194,9 +194,11 @@ function backToReview() {
  * Puts the keyboard in the talk box of the review's agent, once it is drawn: the agent's page comes in after the host
  * answers, so it is looked for over the next frames, for at most two seconds.
  */
-function focusAgentBox() {
+function focusAgentBox(review: string) {
   const until = performance.now() + 2000
   const look = () => {
+    const view = useView.getState()
+    if (view.screen !== 'review' || view.openReview !== review || !useReviewAgent.getState().of(review).open) return
     const box = document.querySelector<HTMLElement>('[data-review-agent] [data-agent-input]')
     if (box) return box.focus({ preventScroll: true })
     if (performance.now() < until) requestAnimationFrame(look)
@@ -281,7 +283,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   source: ReviewSource
   loader: ReviewLoader
   live: boolean
-  close: () => void
+  close: (endDiscussion?: boolean) => void
   verdict: VerdictCommands | null
   ask: AskCommand | null
   describe: DescriptionCommand | null
@@ -293,9 +295,9 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   const [kept] = useState(() => placeOf(placeKey))
   const closing = useRef(false)
   const close = useMemo(
-    () => () => {
+    () => (endDiscussion = true) => {
       closing.current = true
-      closeReview()
+      closeReview(endDiscussion)
     },
     [closeReview],
   )
@@ -332,7 +334,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
           const view = useView.getState()
           return here.current && view.screen === 'review' && (!live || view.openReview === review.id)
         },
-        close: () => here.current && close(),
+        close: () => here.current && close(false),
         celebrate: (kind, words) => celebrate({ kind, message: words }),
         status: loader.look,
       })
@@ -476,9 +478,9 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     const agent = useReviewAgent.getState().of(review.id)
     const waiting = questionsToDiscuss(reviewMemory.getState().notesOf(review)).length
     // An agent that ended, as a verdict or End ends one, is reopened by the host, with its history.
-    if (agent.open && agent.hobkin && waiting === 0 && !hostAgent?.ended) return focusAgentBox()
+    if (agent.open && agent.hobkin && waiting === 0 && !hostAgent?.ended) return focusAgentBox(review.id)
     await discussWaiting(session, reviewMemory, ask)
-    focusAgentBox()
+    focusAgentBox(review.id)
   }
   useEffect(() => {
     const element = root.current

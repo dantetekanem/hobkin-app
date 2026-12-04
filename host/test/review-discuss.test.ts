@@ -125,7 +125,7 @@ function discussing(t: TestContext, options: Parameters<typeof fakeHobkins>[0] =
   const handlers = discussHandlers(reviews, fake.seat(root))
   const discuss = (text?: string) => handlers['review.discuss']!({ id: ID, ...(text === undefined ? {} : { text }) })
   const end = () => handlers['review.discuss-end']!({ id: ID })
-  return { ...fake, root, reviews, lines, discuss, end }
+  return { ...fake, root, reviews, lines, discuss, end, handlers }
 }
 
 test("the brief by whose change it is: hobkin's own change and the user's own pull request may be changed, another author's may not", () => {
@@ -351,4 +351,30 @@ test('conversation findings remain local drafts and work on own PRs is separatel
     assert.match(brief, /Push only when the user explicitly asks you to push/)
   }
   assert.doesNotMatch(discussBrief(ID, OTHER, HOME), /Work through draft comments/)
+})
+
+test('explicit close of a review waits for its agent still being created and preserves its history', async (t) => {
+  const { discuss, end, calls, reviews, holdStarts } = discussing(t)
+  const release = holdStarts()
+  const starting = discuss('Question')
+  await settle()
+  const ending = end()
+  release()
+  await starting
+  assert.deepEqual(await ending, { ended: true })
+  assert.deepEqual(calls, ['start 00000001', 'end 00000001'])
+  assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: true })
+  assert.equal((await discuss()).reopened, true)
+})
+
+
+test('explicitly ending one review leaves every other durable agent live', async (t) => {
+  const { discuss, end, handlers, hobkins } = discussing(t)
+  const own = await discuss()
+  const other = await handlers['review.discuss']!({ id: 'pr:them/rpg/183' })
+  hobkins.set('ordinary-agent', 'live')
+  await end()
+  assert.equal(hobkins.get(own.hobkin), 'ended')
+  assert.equal(hobkins.get(other.hobkin), 'live')
+  assert.equal(hobkins.get('ordinary-agent'), 'live')
 })

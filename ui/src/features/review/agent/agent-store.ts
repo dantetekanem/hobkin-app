@@ -2,10 +2,13 @@
  * The review's own agent, as the window holds it (086-review-rework): which reviews have their agent open beside them,
  * which hobkin each one's agent is, and what the last ask to it did. The host keeps which hobkin is a review's
  * (`review.discuss`), across restarts. The window keeps only what it shows: a review whose agent the user opened shows
- * it again when they come back to the review, until a verdict closes it.
+ * it again when they come back to the review, until the user explicitly closes it or a verdict ends it.
  */
 import { create } from 'zustand'
 import { useView } from '@/app/view-store.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
+import { toast } from 'sonner'
 
 /** What `review.discuss` answers: the review's hobkin, and whether it was started, reopened, or told the words. */
 export interface DiscussResult {
@@ -43,8 +46,10 @@ interface AgentState {
   discuss(review: string, command: DiscussCommand, text?: string): Promise<DiscussResult | null>
   /** The host named the review's agent, as a review's status does after a restart. */
   know(review: string, hobkin: string | null): void
-  /** Shows the review's agent beside it again, or hides it. Hiding leaves the agent as it is: it goes on working. */
+  /** Changes the pane alone, e.g. after a verdict whose host has already ended the agent. */
   setOpen(review: string, open: boolean): void
+  /** Closes the pane and ends only this review’s durable agent, even if its start is pending. */
+  close(review: string): Promise<void>
 }
 
 export const useReviewAgent = create<AgentState>()((set, get) => {
@@ -68,6 +73,18 @@ export const useReviewAgent = create<AgentState>()((set, get) => {
     know: (review, hobkin) => {
       if (get().of(review).hobkin === hobkin) return
       change(review, { hobkin })
+    },
+    close: async (review) => {
+      const target = targetOfReviewId(review)
+      const canonical = target ? reviewIdOf(target) : review
+      get().setOpen(review, false)
+      if (canonical !== review) get().setOpen(canonical, false)
+      if (!hostStore.getState().home || !target) return
+      try {
+        await runCommand('review.discuss-end', { id: canonical })
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error))
+      }
     },
     setOpen: (review, open) => {
       if (get().of(review).open === open) return

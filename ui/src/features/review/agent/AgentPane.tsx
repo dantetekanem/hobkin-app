@@ -77,11 +77,11 @@ export function agentPaneKey(press: PaneKey): 'review' | null {
 
 /**
  * The agent's page, or while it starts, a line that says so. Escape in its talk box, when the turn has nothing to stop,
- * and ⌘D give the keyboard back to the review; the agent stays open and goes on working. Its close button hides it.
+ * and ⌘D give the keyboard back to the review; the agent stays open and goes on working. Its close button ends it, with its history kept.
  */
-function AgentPane({ review, onBack, onRetry }: { review: string; onBack: () => void; onRetry: () => void }) {
+export function AgentPane({ review, onBack, onRetry }: { review: string; onBack: () => void; onRetry: () => void }) {
   const agent = useReviewAgent((state) => state.agents[review])
-  const setOpen = useReviewAgent((state) => state.setOpen)
+  const close = useReviewAgent((state) => state.close)
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const press = { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, used: event.defaultPrevented, composing: event.nativeEvent.isComposing }
     if (agentPaneKey(press) !== 'review') return
@@ -95,10 +95,10 @@ function AgentPane({ review, onBack, onRetry }: { review: string; onBack: () => 
       <div data-tauri-drag-region className="select-none-chrome absolute inset-x-0 top-0 z-10 h-12" />
       <button
         type="button"
-        aria-label="Hide the review's agent. It goes on working, and ⌘D brings it back."
-        title="Hide the agent (it goes on working)"
+        aria-label="Close the review's agent. Its conversation stays in History."
+        title="Close the agent"
         onClick={() => {
-          setOpen(review, false)
+          void close(review)
           onBack()
         }}
         className="absolute top-3 right-3 z-20 grid size-8 place-items-center rounded-full text-muted-foreground transition-[background-color,color] duration-[160ms] hover:bg-secondary hover:text-foreground [&_svg]:size-4"
