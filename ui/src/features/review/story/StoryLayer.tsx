@@ -1,4 +1,4 @@
-import { useStore as useFlowStore } from '@xyflow/react'
+import { useNodesStore } from '@xyflow/react'
 import { AnimatePresence, motion, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BlindCheck, Unit } from '#shared/review/assessment.ts'
@@ -190,7 +190,7 @@ function NotesBeside({ area, step }: { area: Rect; step: Rect | null }) {
   const view = useSession((session) => session.view)
   const nodeOf = useSession((session) => session.nodeOf)
   const focus = useSession((session) => session.focus)
-  const lookup = useFlowStore((flow) => flow.nodeLookup)
+  const lookup = useNodesStore((flow) => flow.nodeLookup)
   const measure = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<BesidePlace | null>(null)
