@@ -26,6 +26,7 @@ export interface WallTime extends CalendarDate {
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
+const isoLayout = new WeakSet<Intl.DateTimeFormat>()
 // The day, week and next minute ask about the same civil times. Bound their reuse as the scheduler does.
 const instants = new Map<string, number | null>()
 const MAX_INSTANTS = 4096
@@ -42,6 +43,8 @@ function formatterOf(timezone: string): Intl.DateTimeFormat {
       minute: '2-digit',
       hourCycle: 'h23',
     })
+    const layout = formatter.formatToParts(0).map(part => part.type === 'literal' ? part.value : part.type).join('')
+    if (layout === 'year-month-day, hour:minute') isoLayout.add(formatter)
     formatters.set(timezone, formatter)
   }
   return formatter
@@ -49,8 +52,12 @@ function formatterOf(timezone: string): Intl.DateTimeFormat {
 
 /** The date and time a clock on the wall shows in a timezone at an instant. */
 export function wallTime(timezone: string, instant: number): WallTime {
+  const formatter = formatterOf(timezone)
+  // Other ICU patterns keep using named parts.
+  const iso = isoLayout.has(formatter) && /^(\d+)-(\d{2})-(\d{2}), (\d{2}):(\d{2})$/.exec(formatter.format(instant))
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]), hour: Number(iso[4]), minute: Number(iso[5]) }
   const found = { year: 0, month: 0, day: 0, hour: 0, minute: 0 }
-  for (const part of formatterOf(timezone).formatToParts(instant)) {
+  for (const part of formatter.formatToParts(instant)) {
     if (part.type in found) found[part.type as keyof WallTime] = Number(part.value)
   }
   return found
