@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.6 — 2026-12-04
+
+Hobkin reuses calendar calculations, stored chat history and report classifications. Local benchmarks for the retained changes in [PR #25](https://github.com/dantetekanem/hobkin-app/pull/25):
+
+| Workload | Before | After | Result |
+| --- | ---: | ---: | ---: |
+| Routine calendar, first preparation | 22.370 ms | 2.752 ms | 87.7% less time |
+| Routine calendar, next refresh | 19.889 ms | 0.493 ms | 97.5% less time |
+| Streamed chat update, 47 stored messages | 0.236 ms | 0.055 ms | 4.33× faster |
+| Home model preparation | 0.650 ms | 0.403 ms | 38.0% less time |
+| Performance snapshot preparation | 0.0592 ms | 0.0417 ms | 29.6% less time |
+| Sample proof summaries, cold load | 3.001 ms | 1.885 ms | 37.2% less time |
+
+With 1,803 reports, the first live Home commit took 8.8% less time on both tested board layouts in paired runs. With one report, the change ranged from 0% to 2.7% less time. These measurements cover scripting in synthetic workloads, not native desktop launch or visible paint.
+
 ## 0.4.5 — 2026-12-03
 
 - The main chat's bubble says what hobkin is doing, so the row beside it keeps only "esc esc stops": no second Working… line, time or tokens. Spawned agents' pages get the same working line as durable hobkins, and it no longer crashes a page when the verbs setting holds an older or broken shape.
