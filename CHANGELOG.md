@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10 — 2026-12-04
+
+- A window rests while an agent writes in it, too. In 0.4.9 the chat scrolling to each new line under a still pointer counted as you moving it, so a window with a busy agent stayed awake.
+
 ## 0.4.9 — 2026-12-04
 
 - A window nobody touches for ten seconds rests: every endless animation holds still where it is, and comes back the moment you move the pointer, click, scroll or type. What runs once still runs, an animation that starts meanwhile plays for two seconds so you still see an agent start or a question arrive, and a clock's seconds change without their roll. On a 120 to 180 Hz display, any loop on screen kept macOS redrawing at that rate.
