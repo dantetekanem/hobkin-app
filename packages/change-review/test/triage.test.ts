@@ -227,21 +227,24 @@ test('a missing locale key or a dangling removal breaks; complete ones pass', as
   assert.match(removal.checks!.map((check) => check.detail).join('\n'), /app\/jobs\/rate_job\.rb:1.*TaxEngine::Rates/)
 
   const clean = await checkBuckets(triage(removalMeta), fakeRepo({ base: legacy, head: { 'config/routes.rb': "post 'tax', to: 'tax#create'\n" } }), removalMeta)
-  assert.ok(clean.buckets.find((bucket) => bucket.treatment === 'removal')!.checks!.every((check) => check.passed === true))
+  const scoped = clean.buckets.find((bucket) => bucket.treatment === 'removal')!.checks![0]!
+  assert.equal(scoped.passed, null)
+  assert.match(scoped.detail, /outside .*app.*not checked/)
 })
 
-test('a removal is searched for every name it defined, in one pass over the whole tree', async () => {
+test('a removal searches all defined names in one pass inside its nested component only', async () => {
   const names = Array.from({ length: 60 }, (_, index) => `legacyHelper${index}`)
-  const removalMeta = meta([file('web/src/legacy/helpers.ts', 0, 600, { status: 'deleted' })])
+  const component = 'areas/core/components/web'
+  const path = `${component}/src/legacy/helpers.ts`
+  const removalMeta = meta([file(path, 0, 600, { status: 'deleted' })])
   const repo = fakeRepo({
-    base: { 'web/src/legacy/helpers.ts': names.map((name) => `export function ${name}() {}\n`).join('') },
+    base: { [path]: names.map((name) => `export function ${name}() {}\n`).join('') },
     head: {
       'web/src/app.ts': 'export const app = 1\n',
-      'test/fixtures/helpers.json': '{ "call": "legacyHelper59" }\n',
+      [`${component}/test/helpers.json`]: '{ "call": "legacyHelper59" }\n',
       'android/app/Bridge.kt': 'val helper = legacyHelper58()\n',
     },
   })
-  // The folders each search was limited to: none is the whole tree.
   const searches: (readonly string[] | undefined)[] = []
   const counted: RepoReader = {
     ...repo,
@@ -254,22 +257,32 @@ test('a removal is searched for every name it defined, in one pass over the whol
   const result = await checkBuckets(triage(removalMeta), counted, removalMeta)
 
   const check = result.buckets.find((bucket) => bucket.treatment === 'removal')!.checks![0]!
-  assert.deepEqual(searches, [undefined])
+  assert.deepEqual(searches, [[component]])
   assert.equal(check.passed, false)
   assert.deepEqual(check.detail.split('\n'), [
-    'test/fixtures/helpers.json:1 still refers to legacyHelper59: { "call": "legacyHelper59" }',
-    'android/app/Bridge.kt:1 still refers to legacyHelper58: val helper = legacyHelper58()',
+    `${component}/test/helpers.json:1 still refers to legacyHelper59: { "call": "legacyHelper59" }`,
   ])
+})
+
+test('a move checks the old and new components but not their siblings', async () => {
+  const move = meta([file('packages/new/src/after.ts', 0, 0, { status: 'renamed', oldPath: 'packages/old/src/before.ts', similarity: 100 })])
+  const repo = fakeRepo({ base: {}, head: Object.fromEntries(['old', 'new', 'other'].map((home) => [`packages/${home}/use.ts`, "import 'old/before'\n"])) })
+  const result = await checkBuckets(triage(move), repo, move)
+  const check = result.buckets[0]!.checks![0]!
+  assert.equal(check.passed, false)
+  assert.match(check.detail, /packages\/old\/use/)
+  assert.match(check.detail, /packages\/new\/use/)
+  assert.doesNotMatch(check.detail, /packages\/other/)
 })
 
 test('a removal whose search fails says it could not tell', async () => {
   const removalMeta = meta([file('web/src/legacy/helpers.ts', 0, 600, { status: 'deleted' })])
   const repo = fakeRepo({ base: { 'web/src/legacy/helpers.ts': 'export function legacyHelper() {}\n' }, head: {} })
-  const failing: RepoReader = { ...repo, grep: () => Promise.reject(new Error('git grep took longer than 600 seconds.')) }
+  const failing: RepoReader = { ...repo, grep: () => Promise.reject(new Error('git grep took longer than 20 seconds.')) }
 
   const result = await checkBuckets(triage(removalMeta), failing, removalMeta)
 
   const check = result.buckets.find((bucket) => bucket.treatment === 'removal')!.checks![0]!
   assert.equal(check.passed, null)
-  assert.match(check.detail, /git grep took longer than 600 seconds/)
+  assert.match(check.detail, /git grep took longer than 20 seconds/)
 })

@@ -614,13 +614,18 @@ function importPathOf(path: string): string {
   return parts.slice(-2).join('/')
 }
 
-/**
- * Every line at head outside `skip` that names a term, found in one search of the whole tree for all of them, so
- * fixtures, other platforms' code and other projects in the repository count too.
- */
-async function referencesTo(reader: RepoReader, head: string, terms: readonly string[], skip: ReadonlySet<string>): Promise<string[]> {
+/** Prefer the innermost named component. Otherwise use the enclosing source project or the file's own folder. */
+function searchFolder(path: string): string | undefined {
+  const folders = path.split('/').slice(0, -1)
+  const home = folders.findLastIndex((part, index) => /^(areas|apps|components|engines|gems|packages)$/.test(part) && index + 1 < folders.length)
+  if (home >= 0) return folders.slice(0, home + 2).join('/')
+  const source = folders.findIndex((part) => /^(app|lib|src|spec|test|tests)$/.test(part))
+  return (source < 0 ? folders : folders.slice(0, Math.max(1, source))).join('/') || undefined
+}
+
+async function referencesTo(reader: RepoReader, head: string, terms: readonly string[], skip: ReadonlySet<string>, folders: string[]): Promise<string[]> {
   if (!terms.length) return []
-  const hits = await reader.grep(head, wholeWord(terms))
+  const hits = await reader.grep(head, wholeWord(terms), folders)
 
   // The one search says which lines name some term; each line then says which terms it names.
   const words = terms.map((term) => ({ term, word: new RegExp(wholeWord([term])) }))
@@ -633,20 +638,23 @@ async function referencesTo(reader: RepoReader, head: string, terms: readonly st
   return found
 }
 
-/** Breaks on each line that still names a term, passes with `cleanDetail` when none does, and cannot tell when the search fails. */
+/** A local hit proves a reference; a local miss cannot rule out callers elsewhere. */
 async function nothingRefersTo(
   name: string,
   reader: RepoReader,
-  { head, terms, skip, cleanDetail }: { head: string; terms: readonly string[]; skip: ReadonlySet<string>; cleanDetail: string },
+  { head, terms, skip, paths, cleanDetail }: { head: string; terms: readonly string[]; skip: ReadonlySet<string>; paths: readonly string[]; cleanDetail: string },
 ): Promise<BucketCheck> {
+  if (!terms.length) return { name, passed: true, detail: cleanDetail }
+  const folders = [...new Set(paths.map(searchFolder).filter((path): path is string => !!path))]
+  if (!folders.length) return { name, passed: null, detail: 'No component folder to search; repository-wide search skipped.' }
   let references: string[]
   try {
-    references = await referencesTo(reader, head, terms, skip)
+    references = await referencesTo(reader, head, terms, skip, folders)
   } catch (error) {
     return { name, passed: null, detail: `could not search the tree: ${error instanceof Error ? error.message : String(error)}` }
   }
   if (references.length) return { name, passed: false, breaks: true, detail: references.join('\n') }
-  return { name, passed: true, detail: cleanDetail }
+  return { name, passed: null, detail: `No references found in the searched folders; outside ${folders.join(', ')} was not checked.` }
 }
 
 async function removalChecks(bucket: Bucket, reader: RepoReader, { base, head, files }: Pick<ChangeMeta, 'base' | 'head' | 'files'>): Promise<BucketCheck[]> {
@@ -661,6 +669,7 @@ async function removalChecks(bucket: Bucket, reader: RepoReader, { base, head, f
     await nothingRefersTo('nothing refers to what was removed', reader, {
       head,
       terms: [...terms],
+      paths: deleted.map((file) => file.path),
       skip: new Set(bucket.paths),
       cleanDetail: `no file at head refers to the ${deleted.length} removed files (${terms.size} names searched)`,
     }),
@@ -693,6 +702,7 @@ async function renameChecks(bucket: Bucket, reader: RepoReader, { head, files }:
     await nothingRefersTo('nothing refers to the old paths', reader, {
       head,
       terms,
+      paths: moved.flatMap((file) => [file.oldPath!, file.path]),
       skip: new Set(bucket.paths),
       cleanDetail: moved.map((file) => `${file.oldPath} → ${file.path}`).join('\n') || 'no renames',
     }),

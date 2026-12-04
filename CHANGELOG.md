@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13 — 2026-12-04
+
+- Reviews search the affected folders for references to deleted or renamed files instead of scanning an entire monorepo. Each Git search gets two workers and a 20-second deadline. When a search finds no references, the review tells you what it didn’t check.
+
 ## 0.4.12 — 2026-12-04
 
 - Two agents can share the screen. On an agent's page, drag another agent from the agents row at the top, or from the list under the chat, onto a side of the page. Both stay live, side by side or one over the other, each with its own talk box. While you drag, the page shows where each one will go.

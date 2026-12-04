@@ -229,8 +229,9 @@ export function runProgram(program: string, args: readonly string[], options: Ru
 // ───────────────────────── git ─────────────────────────
 
 export const GIT_TIMEOUT_MS = 60_000
-/** `grep` reads every file at the revision: one search for every name a removal defined takes minutes on a very large repository. */
-export const GIT_SEARCH_TIMEOUT_MS = 10 * 60_000
+export const GIT_SEARCH_TIMEOUT_MS = 20_000
+/** An unscoped check (e.g. proving a document has no readers) is affordable only in a small tree. */
+const SMALL_TREE_PATHS = 256
 const GIT_MAX_BYTES = 512 * 1024 * 1024
 
 /** git never prompts, never takes optional locks, and speaks the same language everywhere so its errors can be read. */
@@ -274,10 +275,17 @@ export function gitRepo(
 ): GitRepo {
   const env = { ...process.env, ...GIT_ENV }
   const run = async (folder: string, args: readonly string[], ok: readonly number[] = [0], limitMs = timeoutMs) => {
-    const result = await runProgram('git', [...GIT_CONFIG, ...args], { cwd: folder, env, timeoutMs: limitMs, maxBytes: GIT_MAX_BYTES })
+    const search = args[0] === 'grep'
+    const result = await runProgram('git', [...GIT_CONFIG, ...args], {
+      cwd: folder,
+      env: search ? { ...env, GIT_LITERAL_PATHSPECS: '1', GIT_NO_LAZY_FETCH: '1' } : env,
+      group: search,
+      timeoutMs: limitMs,
+      maxBytes: search ? 1024 * 1024 : GIT_MAX_BYTES,
+    })
     if (!result.started) throw new GitError(`git could not start: ${result.reason}`)
     if (result.timedOut) throw new GitError(`git ${args[0]} took longer than ${Math.round(limitMs / 1000)} seconds.`)
-    if (result.overflow) throw new GitError(`git ${args[0]} wrote more than ${GIT_MAX_BYTES} bytes.`)
+    if (result.overflow) throw new GitError(`git ${args[0]} exceeded its output limit.`)
     if (!ok.includes(result.code)) throw new GitError(firstLine(result.stderr.toString('utf8')) || `git ${args[0]} stopped with code ${result.code}.`)
     return result
   }
@@ -329,7 +337,17 @@ export function gitRepo(
 
     async grep(rev, pattern, paths) {
       if (paths && paths.length === 0) return []
-      const result = await git(['grep', '-n', '-z', '-I', '-E', '--full-name', '--no-color', '-e', pattern, revision(rev), '--', ...(paths ?? [])], [0, 1], searchTimeoutMs)
+      if (!paths) {
+        // Read path names, not blobs. Stop the listing early on a giant or incomplete checkout.
+        const tree = await runProgram('git', ['ls-tree', '-r', '-z', '--name-only', revision(rev)], {
+          cwd: await top(), env: { ...env, GIT_NO_LAZY_FETCH: '1' }, group: true, timeoutMs: Math.min(searchTimeoutMs, 1000), maxBytes: 16 * 1024,
+        })
+        if (!tree.started || tree.code !== 0 || tree.timedOut || tree.overflow || tree.stdout.toString().split('\0').length - 1 > SMALL_TREE_PATHS) {
+          throw new GitError('This revision requires a component scope to search.')
+        }
+      }
+      const result = await git(['grep', '--threads=2', '-n', '-z', '-I', '-E', '--full-name', '--no-color', '-e', pattern, revision(rev), '--', ...(paths ?? [])], [0, 1], searchTimeoutMs)
+      if (/^(error|fatal):/m.test(result.stderr.toString('utf8'))) throw new GitError(firstLine(result.stderr.toString('utf8')))
       return result.code === 0 ? grepHits(result.stdout.toString('utf8'), `${rev}:`) : []
     },
 

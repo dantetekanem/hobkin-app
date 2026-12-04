@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { gitRepo, runProgram } from '../src/git.ts'
+import { GIT_SEARCH_TIMEOUT_MS, gitRepo, runProgram } from '../src/git.ts'
 
 /** A repository of this test's own under the system's temporary folder, removed when the test ends. */
 function tempRepo(t: TestContext) {
@@ -160,12 +160,29 @@ test('text, list and grep answer what the revision holds, never the working tree
   assert.deepEqual(await repo.grep(head, 'nothing matches this'), [])
 })
 
+test('large trees require a scope; scoped grep uses literal paths, two threads and a short deadline', async (t) => {
+  const { dir, write, commit } = tempRepo(t)
+  for (let i = 0; i < 300; i++) write(`packages/other/${i}`, 'needle')
+  write('packages/a[0]/use', 'needle')
+  const head = commit('two components')
+  const trace = join(dir, 'trace.jsonl')
+  const previous = process.env.GIT_TRACE2_EVENT
+  process.env.GIT_TRACE2_EVENT = trace
+  const repo = gitRepo(dir)
+  if (previous === undefined) delete process.env.GIT_TRACE2_EVENT
+  else process.env.GIT_TRACE2_EVENT = previous
+  await assert.rejects(repo.grep(head, 'needle'), /scope/)
+  assert.deepEqual(await repo.grep(head, 'needle', ['packages/a[0]']), [{ path: 'packages/a[0]/use', line: 1, text: 'needle' }])
+  assert.match(readFileSync(trace, 'utf8'), /--threads=2/)
+  assert.ok(GIT_SEARCH_TIMEOUT_MS <= 20_000)
+})
+
 test('a search of the tree runs under its own time limit, not the one for other git calls', async (t) => {
   const { dir, head } = changedRepo(t)
   const repo = gitRepo(dir, { searchTimeoutMs: 1 })
 
   assert.equal(await repo.text(head, 'src/gone.ts'), null)
-  await assert.rejects(repo.grep(head, 'reduce'), /git grep took longer than/)
+  await assert.rejects(repo.grep(head, 'reduce', ['src']), /git grep took longer than/)
 })
 
 test('head, resolve, merge base and clean', async (t) => {
