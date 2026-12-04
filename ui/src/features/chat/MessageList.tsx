@@ -137,7 +137,7 @@ const Row = memo(function Row({ entry, order }: { entry: Entry; order: number | 
     <li
       data-notice={entry.kind === 'notice' ? '' : undefined}
       // Extend only the background paint; the scroll pane clips it at its edges without changing row widths.
-      className={cn('min-w-0', entry.kind === 'notice' && 'relative isolate bg-[var(--hb-surface-2)] px-2 py-1 before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:[box-shadow:0_0_0_100vmax_var(--hb-surface-2)] before:[clip-path:inset(0_-100vmax)]')}
+      className={cn('min-w-0', entry.kind === 'notice' && 'relative isolate bg-[var(--hb-surface-2)] px-2 py-2 before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:[box-shadow:0_0_0_100vmax_var(--hb-surface-2)] before:[clip-path:inset(0_-100vmax)]')}
     >
       <div
         className={cn('group/row flex min-w-0', entry.kind !== 'notice' ? 'flex-col gap-1' : 'items-baseline gap-2', mine && 'items-end')}
