@@ -92,7 +92,6 @@ export function Detail({ item, still, live, path, actions, onClose, onRemove }: 
             <Actions server={server} live={live} actions={actions} run={run} onRemove={onRemove} />
             {failure ? <p className="rounded-2xl bg-bad/10 px-4 py-3 text-[13px] text-bad-fg">{failure}</p> : null}
             <Notice server={server} live={live} />
-            <CanDo server={server} />
             <Tools server={server} />
             {/* Which routines use a server is sample data until the host reports it. */}
             {live ? null : <Routines of={server.name} />}
@@ -232,39 +231,37 @@ function Effect({ effect }: { effect: ServerTool['effect'] }) {
   )
 }
 
-function CanDo({ server }: { server: ConfiguredServer }) {
-  const reads = server.tools.filter((tool) => tool.effect === 'reads').length
-  return (
-    <Block label="What hobkin can do with it">
-      <p className="text-[13px] text-muted-foreground">
-        hobkin knows a server by its tools: {reads} that read, and {server.tools.length - reads} that change something.
-      </p>
-    </Block>
-  )
-}
-
 function Tools({ server }: { server: ConfiguredServer }) {
-  const tools = server.tools
-  const reads = tools.filter((tool) => tool.effect === 'reads').length
+  const { tools } = server
+  let reads = 0
+  for (const tool of tools) if (tool.effect === 'reads') reads++
+  const changes = tools.length - reads
   const caption = server.state === 'connected' ? 'As the server reports them.' : tools.length > 0 ? 'As the server last reported them.' : 'They show here once it connects.'
 
   return (
-    <Block label="Tools" aside={tools.length > 0 ? `${reads} read, ${tools.length - reads} change` : undefined}>
-      <p className="text-[12px] text-muted-foreground">{caption}</p>
-      {tools.length > 0 ? (
-        <ul className="grid grid-cols-2 gap-1.5 @max-[720px]:grid-cols-1">
-          {tools.map((tool) => (
-            <li key={tool.name} className="flex min-w-0 items-center gap-2 rounded-xl bg-tone-1 py-1.5 pr-1.5 pl-3">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-mono text-[12px]">{tool.name}</span>
-                <span className="block truncate text-[12px] text-muted-foreground">{tool.does}</span>
-              </span>
-              <Effect effect={tool.effect} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </Block>
+    <>
+      <Block label="What hobkin can do with it">
+        <p className="text-[13px] text-muted-foreground">
+          hobkin knows a server by its tools: {reads} that read, and {changes} that change something.
+        </p>
+      </Block>
+      <Block label="Tools" aside={tools.length > 0 ? `${reads} read, ${changes} change` : undefined}>
+        <p className="text-[12px] text-muted-foreground">{caption}</p>
+        {tools.length > 0 ? (
+          <ul className="grid grid-cols-2 gap-1.5 @max-[720px]:grid-cols-1">
+            {tools.map((tool) => (
+              <li key={tool.name} className="flex min-w-0 items-center gap-2 rounded-xl bg-tone-1 py-1.5 pr-1.5 pl-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-mono text-[12px]">{tool.name}</span>
+                  <span className="block truncate text-[12px] text-muted-foreground">{tool.does}</span>
+                </span>
+                <Effect effect={tool.effect} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Block>
+    </>
   )
 }
 
