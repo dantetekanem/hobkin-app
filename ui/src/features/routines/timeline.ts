@@ -58,6 +58,18 @@ export function wallTime(timezone: string, instant: number): WallTime {
 
 const asUtc = (time: WallTime) => Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute)
 
+// Offset probes for successive dates and clock times often land on the exact same instant.
+const readings = new Map<string, number>()
+function clockAt(timezone: string, instant: number): number {
+  const key = `${timezone}\0${instant}`
+  const cached = readings.get(key)
+  if (cached !== undefined) return cached
+  const reading = asUtc(wallTime(timezone, instant))
+  if (readings.size >= MAX_INSTANTS) readings.clear()
+  readings.set(key, reading)
+  return reading
+}
+
 const two = (value: number) => String(value).padStart(2, '0')
 
 /** "2026-11-09". */
@@ -84,11 +96,11 @@ export function instantOf(timezone: string, date: CalendarDate, time: string): n
   // The offset is read on both sides of any clock change near the date, then each candidate is checked exactly.
   for (let offset = -36; offset <= 36; offset += 6) {
     const probe = target + offset * HOUR
-    const candidate = target - (asUtc(wallTime(timezone, probe)) - probe)
+    const candidate = target - (clockAt(timezone, probe) - probe)
     if (tried.has(candidate)) continue
     tried.add(candidate)
 
-    const showsWanted = asUtc(wallTime(timezone, candidate)) === target
+    const showsWanted = clockAt(timezone, candidate) === target
     if (showsWanted && (first === null || candidate < first)) first = candidate
   }
   if (instants.size >= MAX_INSTANTS) instants.clear()
