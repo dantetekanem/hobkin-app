@@ -18,6 +18,7 @@ import { appStateHandlers } from './app-state.ts'
 import { createClientTool } from './client-tool.ts'
 import { claudeStatus, findClaude } from './claude-code/install.ts'
 import { ClaudeCommands } from './claude-code/commands.ts'
+import { ContextWindows } from './claude-code/context-windows.ts'
 import { ClaudeRuns } from './claude-code/runs.ts'
 import { ClaudeCodeSettingsFile } from './claude-code/settings.ts'
 import type { ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
@@ -354,6 +355,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // How hobkin's other agents use Claude Code (033-claude-code-agents), kept beside the custom theme in the home's data root.
   const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
   const claudeCode = new ClaudeCodeSettingsFile(resolveDataRoot(root))
+  // The window each model last reported, which a run on Claude Code shows until it reports its own (083-context-meter).
+  const contextWindows = new ContextWindows(resolveDataRoot(root))
   // The runs sent to Claude Code, which the window's snapshot marks so it draws the crab pal beside their faces.
   const claudeRuns = new ClaudeRuns({ onChange: publish })
   // The schedules agents keep for themselves (056-agent-schedules), read without trust on their way to the window.
@@ -403,6 +406,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       findClaude,
       ask: questions.ask,
       runs: claudeRuns,
+      windows: contextWindows,
       // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token hobkin gives it (056-agent-schedules).
       scheduling: (harnessId, options) => scheduleEnvironmentOf(owner.app, harnessId, options),
     },

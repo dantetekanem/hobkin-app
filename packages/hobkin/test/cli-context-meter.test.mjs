@@ -128,6 +128,9 @@ test('a reading from an engine is kept only when it is one', () => {
   assert.deepEqual(contextReading({ ...reading, extra: 'dropped' }), reading);
   assert.deepEqual(contextReading({ ...reading, compacting: true, compactAt: 3, keepRecent: 2 }), { ...reading, compacting: true, compactAt: 3, keepRecent: 2 });
   assert.deepEqual(contextReading({ ...reading, compacting: false }), reading);
+  const remembered = { ...reading, window: 1000000, windowRemembered: true };
+  assert.deepEqual(contextReading(remembered), remembered, 'a window remembered from the last session on its model stays marked');
+  assert.deepEqual(contextReading({ ...reading, windowRemembered: true }), reading, 'with no window, none is remembered');
   for (const bad of [null, 'reading', { ...reading, engine: 'gpt' }, { ...reading, tokens: -1 }, { ...reading, tokens: 1.5 }, { ...reading, window: 0 },
     { ...reading, auto: 'yes' }, { ...reading, compactAt: -3 }, { engine: 'pi', tokens: 1, auto: true }]) {
     assert.equal(contextReading(bad), null, JSON.stringify(bad));

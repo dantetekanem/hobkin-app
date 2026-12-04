@@ -11,13 +11,15 @@ const positive = value => (Number.isSafeInteger(value) && value > 0 ? value : un
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * A reading as the wire carries it, `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent? }`, or null for
- * anything that is not one. Tokens and window are whole counts or null, and only what is known is kept.
+ * A reading as the wire carries it, `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent?,
+ * windowRemembered? }`, or null for anything that is not one. Tokens and window are whole counts or null, and only what
+ * is known is kept. `windowRemembered` marks a window the last session on its model reported, which the host gives a
+ * Claude Code session until it reports its own.
  */
 export function contextReading(value) {
   if (typeof value !== 'object' || value === null) return null;
 
-  const { engine, auto, compacting, compactAt, keepRecent } = value;
+  const { engine, auto, compacting, compactAt, keepRecent, windowRemembered } = value;
   const tokens = value.tokens === null ? null : count(value.tokens);
   const window = value.window === null ? null : positive(value.window);
   if (engine !== 'pi' && engine !== 'claude') return null;
@@ -34,6 +36,7 @@ export function contextReading(value) {
     ...(compacting === true ? { compacting } : {}),
     ...(compactAt !== undefined ? { compactAt } : {}),
     ...(keepRecent !== undefined ? { keepRecent } : {}),
+    ...(windowRemembered === true && window !== null ? { windowRemembered } : {}),
   };
 }
 

@@ -71,6 +71,7 @@ export function ContextMeter({ context }: { context: AgentContext | null }) {
         <span className="flex w-48 flex-col gap-1.5 py-0.5 tabular-nums">
           <span>{reading}</span>
           <UsageBar fill={fill} tone={meter.tone} limit={limit} />
+          {context.windowRemembered && <span className="text-muted-foreground">Context window from the last session on this model</span>}
           {limit !== null && <span className="sr-only">Auto-compaction threshold: {context.compactAt?.toLocaleString()} tokens.</span>}
         </span>
       </TooltipContent>

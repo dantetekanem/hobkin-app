@@ -69,5 +69,7 @@ test("an agent's page shows its turn's reading while one runs, and its last one 
   const claude = (fields: Partial<AgentContext>): AgentContext => ({ engine: 'claude', tokens: 40_000, window: null, auto: true, ...fields })
   assert.deepEqual(currentContext(claude({}), claude({ tokens: 30_000, window: 200_000 })), claude({ window: 200_000 }),
     "a Claude Code turn's reading takes the window its last turn gave until its own result gives one")
+  assert.deepEqual(currentContext(claude({}), claude({ window: 1_000_000, windowRemembered: true })), claude({ window: 1_000_000, windowRemembered: true }),
+    'a remembered window it takes stays marked as remembered')
   assert.deepEqual(currentContext(claude({}), pi()), claude({}), "another engine's window is not this one's")
 })

@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test'
 import type { QuestionAnswer } from 'hobkin/src/cli/application.mjs'
 import { followUsage, sessionError, sessionUsage } from 'hobkin/src/cli/work/store.mjs'
 import { CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
+import { ContextWindows } from '../src/claude-code/context-windows.ts'
 import { autoCompacts, runClaudeHarness, type ClaudeChild, type ClaudeHarnessOptions, type ClaudeHarnessRequest, type ClaudeRunSetup } from '../src/claude-code/harness.ts'
 import type { Ask, AskRequest } from '../src/questions.ts'
 import { temporaryDirectory } from './support.ts'
@@ -479,6 +480,30 @@ test('a finished run reports its text, cost and tokens, and records its usage', 
   assert.equal(followUsage(run.request.sessionFile).tokens, tokens)
   assert.equal(sessionError(run.request.sessionFile), null)
   assert.equal(statSync(run.request.sessionFile).mode & 0o777, 0o600)
+})
+
+test('until its result gives its own window, a run reads the one the last session on its model reported', async (t) => {
+  const windows = new ContextWindows(temporaryDirectory(t))
+  const own = { engine: 'claude' as const, tokens: 12 + 3000 + 1, window: 200_000, auto: true }
+  // An earlier session on its model reported a million.
+  windows.reading(MODEL, { ...own, window: 1_000_000 })
+  const run = launch(t, { setup: { windows } })
+  await until(() => run.send(), 'the run to start')
+  const readings = () => run.events.flatMap((event) => (event.type === 'hobkin_context' ? [event.context] : []))
+  run.fake.print(
+    init(),
+    replay('Fix the flaky cache test.'),
+    { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_1', model: MODEL, usage: usage(12, 1, 3000) } }, parent_tool_use_id: null, session_id: RUN_ID },
+  )
+  await until(() => readings().length, 'the first reading')
+  assert.deepEqual(readings(), [{ ...own, window: 1_000_000, windowRemembered: true }])
+
+  run.fake.print(result('Done.', { modelUsage: { [MODEL]: { inputTokens: 12, outputTokens: 1, cacheCreationInputTokens: 3000, contextWindow: 200_000 } } }))
+  await until(() => run.fake.inputClosed, 'the input to close')
+  run.fake.exit(0)
+  assert.deepEqual((await run.finished).context, own, 'its own window replaces the remembered one')
+  assert.deepEqual(readings().at(-1), own)
+  assert.deepEqual(windows.reading(MODEL, { ...own, window: null }), { ...own, windowRemembered: true }, 'and the next session on its model starts with it')
 })
 
 test("a run Claude ends with an error fails in Claude's words, and its session says so", async (t) => {

@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["034-durable-hobkins", "054-working-line"],
-  "updated": "2026-11-30"
+  "updated": "2026-12-03"
 }
 ---
 # Every agent's context meter beside End, with how it compacts
@@ -19,6 +19,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 ### The user's words
 
 - 2026-11-30: "i want to add token consumption/max in a durable/spawned agent, like pi does, so I can follow. should show near the end shortcut to track. and auto compaction and how it works".
+- 2026-12-03: "why some agents have the claude 1mi and others doenst? why we dont memorize/learn from this and keep that 1m for all other sessions? so we at least start with a base and we can modify later when detect".
 
 ### What the meter says
 
@@ -26,13 +27,14 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - After a compaction the share is unknown until the next reply, and it reads `?/272k`, as Pi's does.
 - While the agent compacts it reads `Compacting…`.
 - Without a window yet (Claude Code gives its window when a turn ends), it reads the tokens alone: `123k`. A durable hobkin's turn shows its last turn's window until then, when both are the same engine's.
+- A Claude Code session on a model that reported a window in an earlier session shows that window until it reports its own, and its hover card says "Context window from the last session on this model". Only with none remembered does it read the tokens alone.
 - Its tone is Pi's: plain up to 70%, a warning above 70% and trouble above 90%.
 - The bar fills as tokens are used and falls when compaction frees space. A trailing edge shows the change; reduced motion shows the reading immediately. The header keeps its gauge and text; its hover or focus card shows the usage bar instead of the explanation.
 
 ### Where it comes from
 
 - A Pi run: its own Pi over RPC. `get_session_stats` gives `contextUsage`, the number Pi's footer reads, asked when the turn starts, after each reply and after each compaction, one ask at a time. `get_state` gives `autoCompactionEnabled`. The reserve and the kept tokens come from Pi's settings for the run's folder and model (`SettingsManager.getCompactionSettings`), read only.
-- A Claude Code run: its stream. The tokens are the latest reply's input, cache reads, cache writes and output. The window is the turn result's `modelUsage[model].contextWindow`. A `status` record of `compacting` starts a compaction and a `compact_boundary` record ends it, after which the tokens are unknown until the next reply. Auto is Claude Code's `autoCompactEnabled`, on unless its config turns it off or `DISABLE_AUTO_COMPACT` or `DISABLE_COMPACT` is set.
+- A Claude Code run: its stream. The tokens are the latest reply's input, cache reads, cache writes and output. The window is the turn result's `modelUsage[model].contextWindow`. Until that result, the host gives the window its model last reported, marked `windowRemembered`. It keeps each model's last window by the model the session's `init` names (`claude-opus-4-6[1m]` apart from `claude-opus-4-6`) in `<data root>/client/context-windows.json`, so a restart keeps them. A `status` record of `compacting` starts a compaction and a `compact_boundary` record ends it, after which the tokens are unknown until the next reply. Auto is Claude Code's `autoCompactEnabled`, on unless its config turns it off or `DISABLE_AUTO_COMPACT` or `DISABLE_COMPACT` is set.
 - A reading is `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent? }` (`shared/protocol/context.ts`). Each engine's harness sends it as a `hobkin_context` event among the run's own, and the runtime keeps the latest by run.
 - On the wire: `contexts`, by run id, for working runs, published with the activity. A run that ended or waits keeps its last reading as `context` on its row, and a durable hobkin keeps its last turn's as `context` on its summary, which a restart does not lose.
 - A host or a runtime older than this sends none, and the page shows what it shows today.
@@ -54,6 +56,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - A3. While a run works, the snapshot carries its reading under `contexts`, by run id, and none once it no longer runs. A finished or waiting run's row carries its last reading as `context`, and a durable hobkin's summary carries its last turn's.
 - A4. A reading reads as Pi's footer: `45.2%/272k`, `?/272k` after a compaction, `Compacting…`, `123k` with no window, plain to 70%, a warning above 70% and trouble above 90%. The bar shows the fraction used, capped at full. An unknown count does not show a measured fill.
 - A5. A durable hobkin's page and a run's page show the meter left of End, and its bar only inside the hover or focus card. With no reading the header is as it was.
+- A6. A Claude Code session on a model an earlier session reported a window for, before a restart too, reads that window marked as remembered until its own result gives one, which replaces it and is remembered for the next session. With none remembered it reads as before.
 
 ## Proof
 
@@ -62,6 +65,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - A3. `packages/hobkin/test/cli-context-meter.test.mjs` › "the runtime keeps each working run's reading and lets it go when the run stops"; `packages/hobkin/test/cli-hobkins.test.mjs` › "a durable hobkin keeps its last turn's context reading, and its turn's reading is live while it works"; `packages/hobkin/test/cli-run-waits.test.mjs` › "a waiting run's row keeps how full its context was when it went to wait".
 - A4. `shared/test/context.test.ts`, every test in it.
 - A5. check: a durable hobkin's page in the live window shows the meter left of End, and its card on hover. Seen 2026-11-30 only as a still render (server markup with the live dev server's CSS, through QuickLook): every state of the meter, light and dark, in the split, and the card.
+- A6. `host/test/claude-code-context-windows.test.ts` › "a session reads the window the last session on its model reported until it reports its own, which a restart remembers"; `host/test/claude-code-harness.test.ts` › "until its result gives its own window, a run reads the one the last session on its model reported".
 
 ## Steps
 
@@ -70,3 +74,4 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - [x] S3 (A2). Claude Code's reading in its stream and harness.
 - [x] S4 (A3). The runtime keeps and publishes readings, and runs and durable hobkins keep their last.
 - [ ] S5 (A5). Check the usage bar and its hover and focus treatment in the live page header.
+- [x] S6 (A6). The host remembers each model's last window, and a Claude Code session reads it until it reports its own.

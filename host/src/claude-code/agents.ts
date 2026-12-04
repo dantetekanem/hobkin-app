@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import type { Ask } from '../questions.ts'
+import type { ContextWindows } from './context-windows.ts'
 import { claudeDirections } from './directions.ts'
 import { runClaudeHarness, type ClaudeHarnessOptions, type ClaudeHarnessRequest } from './harness.ts'
 import { routeHarness, type Harness, type HarnessRoute } from './route.ts'
@@ -18,6 +19,8 @@ export interface ClaudeCodeHooks {
   scheduling?: HarnessRoute['scheduling']
   /** Pi's AGENTS.md for a run that would otherwise lack its rules, read for each run (`sharedPiDirections`). */
   sharedPi?: () => string
+  /** The window each model last reported, for a run's context meter until the run reports its own (083-context-meter). */
+  windows?: ContextWindows
 }
 
 /**
@@ -38,7 +41,7 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
     },
     claude: (request, options, launch) =>
       runClaudeHarness(request as unknown as ClaudeHarnessRequest, (options ?? {}) as ClaudeHarnessOptions, {
-        ...launch, ask: hooks.ask, onBinding: hooks.runs?.routed(String(request.id)),
+        ...launch, ask: hooks.ask, onBinding: hooks.runs?.routed(String(request.id)), windows: hooks.windows,
       }),
     settings: hooks.settings,
     workTier: (run, root) => (root ? workTier(store, root, run) : null),

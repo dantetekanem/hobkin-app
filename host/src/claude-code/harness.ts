@@ -12,6 +12,7 @@ import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claud
 import type { AgentContext } from '#shared/protocol/context.ts'
 import type { Ask } from '../questions.ts'
 import { answerToolRequest, type ToolRequest } from './asking.ts'
+import type { ContextWindows } from './context-windows.ts'
 import type { ReportBinding } from './runs.ts'
 import { ClaudeStream, type ClaudeRecord, type PiEvent, type SessionLine } from './stream.ts'
 import { turnTiming, type TurnContext, type TurnFacts, type TurnTiming } from './timing.ts'
@@ -102,6 +103,11 @@ export interface ClaudeRunSetup {
   interruptTakeMs?: number
   askRetryMs?: number
   askGiveUpMs?: number
+  /**
+   * The window each model last reported (083-context-meter). Claude Code gives a session's own only when a turn ends,
+   * so until then the run's readings take the one the last session on its model reported.
+   */
+  windows?: Pick<ContextWindows, 'reading'>
 }
 
 export interface ClaudeHarnessResult {
@@ -128,6 +134,8 @@ const NEWLINE = 0x0a
 const MAX_STDERR = 4096
 const MAX_ERROR = 2000
 const TURN_ENDED = 'Its turn has ended.'
+/** The event the stream sends a context reading in (`context-meter.mjs`). */
+const CONTEXT_EVENT = 'hobkin_context'
 // Claude Code's levels for a tier's. It has nothing below low.
 const EFFORTS = new Map([
   ['off', 'low'],
@@ -396,6 +404,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   }
 
   const stream = new ClaudeStream({ cwd: request.cwd, auto: autoCompacts(env) })
+  // A reading takes the window its model last reported until the session reports its own, which is remembered.
+  const reading = (context: AgentContext) => setup.windows?.reading(stream.model, context) ?? context
   const record = sessionWriter(request.sessionFile)
   const signalAll = setup.signalGroup ?? signalGroup
   const timers: NodeJS.Timeout[] = []
@@ -479,7 +489,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   const emit = (events: PiEvent[]) => {
     for (const event of events) {
       try {
-        onEvent(event)
+        onEvent(event.type === CONTEXT_EVENT ? { ...event, context: reading(event.context as AgentContext) } : event)
       } catch {
         // What is drawn must not fail the run.
       }
@@ -685,7 +695,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   if (stream.model) result.model = `claude-code/${stream.model}`
   if (stream.sessionId) result.tokens = stream.tokens
   const context = stream.context
-  if (context) result.context = context
+  if (context) result.context = reading(context)
   const last = stream.result
   const usd = last?.total_cost_usd
   const costSession = stream.sessionId ?? (typeof last?.session_id === 'string' ? last.session_id : null)

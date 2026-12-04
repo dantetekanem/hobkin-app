@@ -13,6 +13,8 @@ export interface AgentContext {
   tokens: number | null
   /** The model's context window in tokens. Null until the engine gives it: Claude Code gives it when its turn ends. */
   window: number | null
+  /** The window is the one the last session on this model reported, until this session reports its own. */
+  windowRemembered?: boolean
   /** Whether the engine compacts by itself. Null when it does not say. */
   auto: boolean | null
   /** While it compacts. */
@@ -76,12 +78,13 @@ export function contextFill(context: AgentContext): number | null {
 
 /**
  * The reading an agent's page shows: its turn's while one runs, else its last. A turn's reading with no window yet takes
- * the last one's window when both are the same engine's, as Claude Code gives its window only when a turn ends.
+ * the last one's window when both are the same engine's, as Claude Code gives its window only when a turn ends. A
+ * remembered window stays marked as one.
  */
 export function currentContext(live: AgentContext | null | undefined, last: AgentContext | null | undefined): AgentContext | null {
   if (!live) return last ?? null
   if (live.window !== null || !last || last.engine !== live.engine) return live
-  return { ...live, window: last.window }
+  return { ...live, window: last.window, ...(last.windowRemembered ? { windowRemembered: true } : {}) }
 }
 
 const NO_CONTEXTS: Readonly<Record<string, AgentContext>> = Object.freeze({})
