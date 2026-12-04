@@ -1,6 +1,7 @@
 import { RotateCw } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion, type Variants } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { stopsIn, useLanding } from '@/app/key-stops.ts'
 import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
@@ -25,11 +26,6 @@ const pieces: Variants = {
   center: { transition: { staggerChildren: stagger, delayChildren: staggerDelay } },
 }
 
-/** The controls the keyboard can reach in a layer (the tiles, or the open detail), as they are now. */
-function stopsIn(layer: HTMLElement): HTMLElement[] {
-  return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled') && stop.getClientRects().length > 0)
-}
-
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Where the servers on screen come from, and when they were looked at, in one line. */
@@ -38,27 +34,6 @@ function piLine(pi: IntegrationsState): string {
   if (pi.checking) return `${from} Looking at each server now.`
   if (!pi.checkedAt) return from
   return `${from} Looked at ${new Date(pi.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
-}
-
-/**
- * When the frame hands the keyboard to the screen, it lands on the first tile. The screen loads when it is
- * first opened, so the keyboard may have arrived before the tiles were drawn: then it lands as they are.
- */
-function useLanding(root: RefObject<HTMLDivElement | null>, scroller: RefObject<HTMLDivElement | null>) {
-  useEffect(() => {
-    const screen = root.current?.closest<HTMLElement>('[data-canvas-screen]')
-    if (!screen) return
-    const land = () => {
-      const first = scroller.current ? stopsIn(scroller.current)[0] : undefined
-      first?.focus({ preventScroll: true })
-    }
-    if (document.activeElement === screen) land()
-    const onFocus = (event: FocusEvent) => {
-      if (event.target === screen) land()
-    }
-    screen.addEventListener('focus', onFocus)
-    return () => screen.removeEventListener('focus', onFocus)
-  }, [root, scroller])
 }
 
 /**
