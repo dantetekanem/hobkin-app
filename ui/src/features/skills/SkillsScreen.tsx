@@ -8,7 +8,7 @@ import { useStill } from '@/app/still.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { cn } from '@/lib/utils.ts'
-import { groupsOf, matching } from './groups.ts'
+import { groupsOf } from './groups.ts'
 import { Empty, messageOf, Notices, PageHeading, Part, pieces, sentence, timeOf, useLanding, walkWithArrows } from './page-parts.tsx'
 import { SkillDetail } from './SkillDetail.tsx'
 import { skillActions, useShownSkills, useSkills } from './store.ts'
@@ -68,7 +68,7 @@ export function SkillsScreen() {
   }, [actions])
 
   const skills = useMemo(() => state?.skills ?? [], [state])
-  const groups = useMemo(() => groupsOf(matching(skills, query)), [skills, query])
+  const groups = useMemo(() => groupsOf(skills, query), [skills, query])
   const shownSkill = open ? (skills.find((skill) => skill.path === open.path) ?? null) : null
 
   // A skill that went away while it was open takes its detail with it.
