@@ -63,6 +63,28 @@ Or do it yourself:
 
 When a new version of hobkin is out on GitHub, the window says "New version available". Press Update, and an agent brings your copy up to date and installs its packages, and hobkin restarts into it once nothing is running. If your copy is on another branch or has changes of its own, the agent asks you before it touches them.
 
+## Edit window preferences as JSON
+
+Edit `ui-settings.json` in Hobkin’s active data folder (normally `~/.hobkin/ui-settings.json`, beside `config.json`). A development host uses its own home. Settings shows the path. You can edit the file in any text editor, with Hobkin open or closed. Use a JSON object, without comments. For example, to set the three lists of working verbs, **merge this field** into the existing file; `\n` separates the words:
+
+```json
+{
+  "workingVerbs": {
+    "thinking": "Marinating\nConsulting the council of ducks",
+    "running": "Scampering\nChasing semicolons",
+    "working": "Whittling\nAssembling tiny miracles"
+  }
+}
+```
+
+The first connected window copies its existing preferences into missing fields, keeping values already in the file. UI changes save back there. Refocus or reopen the window to pick up manual edits. After migration, removing a field restores its default. A malformed file is left untouched: correct it and refocus to retry. Changes made without a host are cached in the window until it reconnects. The file must be an owned, ordinary file (not a link), not writable by other users, at most 1 MiB; Hobkin writes it with mode `0600`.
+
+* **Window:** `themeChoice` (built-in base), `movement`, `sound`, `soundStyle`, `messageReveal`, `typeFace`, `fontSize`, `backgroundOpacity`, `conversationWidth`, `screensOutOfMenu`, `pet`, `customPets`, `openByDefault`, `toolColors`, `workingVerbs`.
+* **Review and workflow:** `reviewOrder`, `reviewView`, `reviewGraphFlow`, `reviewPanel`, `routines` (list view and open groups), `newHobkin` (next launch defaults), `lastCompute` (per-project form defaults for this home; not permission to run).
+* **Local fallback choices:** `agents`, `dailyTokens`, `usageEvents` and `feedback`. Where a live host owns the setting, its own configuration and consent controls still apply.
+
+This is not an export of Hobkin’s home. Model tiers and other host settings keep their existing files; custom themes live in `client/themes.json`, with the active colors and style in `client/custom.css` and `client/custom-style.json`. Credentials, notification approvals, prompts, drafts, browsing history and running jobs are not copied into window preferences.
+
 ## A tour
 
 ### Talk to it

@@ -4,6 +4,7 @@ import { BASE_THEME_SETTINGS, DARK_PALETTE, LIGHT_PALETTE, adjustedPalette, back
 import { themeToRestore } from '@/features/settings/kept-themes.ts'
 import { useSettings, watchAppearance } from '@/features/settings/store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { baseTheme, onBaseThemeRestored } from './base-theme.ts'
 import { tellHostTheme } from './theme-host.ts'
 import { showThemeStyle } from './theme-sheet.ts'
 
@@ -20,15 +21,6 @@ const REVEAL_MS = 620
 const listeners = new Set<() => void>()
 const system = matchMedia('(prefers-color-scheme: dark)')
 
-function saved(): Theme | null {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY)
-    return value === 'light' || value === 'dark' ? value : null
-  } catch {
-    return null
-  }
-}
-
 function remember(theme: Theme | null) {
   try {
     if (theme) localStorage.setItem(STORAGE_KEY, theme)
@@ -43,7 +35,7 @@ function current(): Theme {
 }
 
 function choice(): ThemeChoice {
-  return useSettings.getState().customTheme ? 'custom' : (saved() ?? 'system')
+  return useSettings.getState().customTheme ? 'custom' : baseTheme.getState()
 }
 
 /** The custom colors to show, with text nudged until it reads: null when none are saved or they are not a palette. */
@@ -191,6 +183,7 @@ function showThemeChoice(next: ThemeChoice, origin?: { x: number; y: number }) {
   const palette = next === 'custom' ? customPalette() : null
   const background = palette ? customBackground() : null
   const theme: Theme = palette ? baseOf(palette) : next === 'light' || next === 'dark' ? next : system.matches ? 'dark' : 'light'
+  if (next !== 'custom') baseTheme.setState(next, true)
   remember(next === 'system' ? null : theme)
   settings.setCustomTheme(palette !== null)
   const showingCustom = document.documentElement.dataset.palette === 'custom'
@@ -208,6 +201,14 @@ export function originOf(element: Element): { x: number; y: number } {
   const box = element.getBoundingClientRect()
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
 }
+
+function restoreBaseTheme() {
+  if (useSettings.getState().customTheme) return
+  const base = baseTheme.getState()
+  remember(base === 'system' ? null : base)
+  apply(base === 'system' ? system.matches ? 'dark' : 'light' : base)
+}
+const stopBaseTheme = onBaseThemeRestored(restoreBaseTheme)
 
 // While the choice is to follow the Mac, follow it.
 const followMac = (event: MediaQueryListEvent) => {
@@ -244,13 +245,14 @@ const stopSettings = useSettings.subscribe((state, before) => {
     before.customTheme &&
     !state.customTheme
   ) {
-    apply(saved() ?? current(), null)
+    restoreBaseTheme()
   }
 })
 
 const stopAppearance = watchAppearance(hostStore)
 // A hot update starts these again, so the old ones go first and nothing is applied twice.
 import.meta.hot?.dispose(() => {
+  stopBaseTheme()
   stopAppearance()
   stopSettings()
   system.removeEventListener('change', followMac)
@@ -260,6 +262,7 @@ import.meta.hot?.dispose(() => {
 showOpacity(useSettings.getState().backgroundOpacity)
 const startPalette = useSettings.getState().customTheme ? customPalette() : null
 if (startPalette) apply(baseOf(startPalette), startPalette, customBackground())
+else restoreBaseTheme()
 
 function subscribe(listener: () => void) {
   listeners.add(listener)

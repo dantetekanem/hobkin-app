@@ -1,6 +1,6 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useState, useSyncExternalStore } from 'react'
 import { poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget, type PoolWorkspace } from '#shared/protocol/pool.ts'
-import { lastCompute, type ComputeChoices, type ComputeScope } from './last-compute.ts'
+import { computeRevision, lastCompute, subscribeCompute, validWorkerFolder, type ComputeChoices, type ComputeScope } from './last-compute.ts'
 import type { PoolReading } from '@/lib/host/pool.ts'
 
 function capacity({ reachable, free, slots }: PoolMachine): string {
@@ -51,7 +51,7 @@ export function hasTestRunner(reading: PoolReading, target: PoolTarget | null) {
   return !!target && reading.snapshot?.machines.some(machine => same(machine, target) && !machine.revoked && machine.capabilities?.includes('test-chat-v1')) === true
 }
 
-export const validWorkerFolder = (name: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(name)
+export { validWorkerFolder } from './last-compute.ts'
 
 export function workspaceCapability(workspace: PoolWorkspace): PoolCapability {
   return workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1'
@@ -124,6 +124,7 @@ export function WorkerChoice({ reading, pick, allowed, project, onChoose }: {
 
 /** Keep temporary choices scoped to this form; stored choices never submit anything. */
 export function useComputeChoices(scope: ComputeScope) {
+  useSyncExternalStore(subscribeCompute, computeRevision, computeRevision)
   const key = JSON.stringify(scope)
   const [draft, setDraft] = useState<{ key: string; choices: ComputeChoices } | null>(null)
   const choices = draft?.key === key ? draft.choices : lastCompute(scope)

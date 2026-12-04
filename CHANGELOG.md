@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14 — 2026-12-04
+
+- Window preferences now live in an editable `ui-settings.json` file. Settings shows its location. Existing preferences are carried over, manual edits appear when the window regains focus, and malformed files are never silently replaced.
+
 ## 0.4.13 — 2026-12-04
 
 - Reviews search the affected folders for references to deleted or renamed files instead of scanning an entire monorepo. Each Git search gets two workers and a 20-second deadline. When a search finds no references, the review tells you what it didn’t check.

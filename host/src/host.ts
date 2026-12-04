@@ -82,6 +82,7 @@ import { autoresearchHandlers, autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
 import { appearanceRequest, loadHostAppearance } from './appearance-host.ts'
+import { UiSettingsFile } from './ui-settings-file.ts'
 import { readThemeImage } from './appearance-file.ts'
 import { appearanceSession } from './appearance-session.ts'
 import * as canvasStore from 'hobkin/src/cli/canvas.mjs'
@@ -795,6 +796,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }),
     // hobkin's directions, AGENTS.md in its data root, edited in Settings. hobkin reads it fresh each turn and run.
     ...directionsHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
+    'settings.read': args => {
+      const file = new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root))
+      return { ...file.read(args), path: file.path }
+    },
+    'settings.save': args => new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root)).save(args),
     // Pi on this Mac. Nothing installs unless the caller hands the installers in: only the entry does (main.ts).
     ...piSetupHandlers({
       live,

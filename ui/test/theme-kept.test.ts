@@ -46,8 +46,18 @@ test('choosing Custom after a built-in theme puts the last kept theme back on, t
     hostStore.setState({ appearance: { id: 1, name: 'Burger Joint', palette: burger }, themes: { themes: kept, worn: '0000000b', showing: true } })
     assert.equal(properties.get('--hb-custom-bg'), burger.background)
 
+    const { applyBaseTheme } = await import('../src/app/base-theme.ts')
+    applyBaseTheme('dark')
+    assert.equal(properties.get('--hb-custom-bg'), burger.background, 'settings JSON cannot remove a host-owned custom theme')
+    assert.equal(saved.get('hobkin-theme'), 'light', 'first paint still matches the custom palette')
+    assert.deepEqual(ran, [])
+
     setThemeChoice('light')
     assert.equal(properties.has('--hb-custom-bg'), false)
+    applyBaseTheme('dark')
+    assert.equal(classes.has('dark'), true)
+    assert.equal(saved.get('hobkin-theme'), 'dark')
+    assert.equal(ran.length, 1, 'restoring a base preference makes no host command')
     assert.deepEqual(ran.at(-1), ['appearance.use', { theme: 'light' }])
     hostStore.setState({ appearance: { id: 2, name: null, palette: burger, use: 'light' }, themes: { themes: kept, worn: '0000000b', showing: false } })
 

@@ -10,7 +10,11 @@ import { App } from './app/App.tsx'
 import { strictWhenAsked } from './app/strict.ts'
 import { startWindowBackdrop } from './app/window-backdrop.ts'
 import { startLearningCodeHosts } from './features/review/code-hosts-start.ts'
+import { startFileSettings } from './features/settings/start-file-sync.ts'
 import { shell } from './lib/native.ts'
+
+const stopSettingsFile = startFileSettings()
+import.meta.hot?.dispose(stopSettingsFile)
 
 // The window learns the code hosts the home names, so their pull request pages open as reviews.
 startLearningCodeHosts()

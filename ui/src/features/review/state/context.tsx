@@ -7,6 +7,7 @@ import { useSettings } from '@/features/settings/store.ts'
 import { useDev } from '../dev/dev.ts'
 import type { CameraRig } from '../story/useCamera.ts'
 import { createReviewMemory, memoryStorage, type MemoryState, type ReviewMemoryStore } from './memory.ts'
+import { bindPanelLayout } from './panel-preferences.ts'
 import type { Session, SessionStore } from './session.ts'
 
 function browserStorage(): StateStorage {
@@ -35,6 +36,9 @@ if (reloading) location.reload()
 
 /** What the reviewer left in every review, kept across reloads. */
 export const reviewMemory: ReviewMemoryStore = kept && (!fresh || reloading) ? kept.store : keepMemory()
+const stopPanelLayout = bindPanelLayout(reviewMemory)
+import.meta.hot?.dispose(stopPanelLayout)
+
 function keepMemory(): ReviewMemoryStore {
   return (holder.__hobkinReviewMemory = { store: createReviewMemory(browserStorage(), { every: WRITE_EVERY_MS }), made: createReviewMemory }).store
 }

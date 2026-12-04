@@ -32,6 +32,7 @@ import { useReadClaudeCode } from './claude-code-store.ts'
 import { SubscriptionsTile } from './SubscriptionsTile.tsx'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { useSettingsFileStatus } from './file-status.ts'
 import { AboutLine } from './AboutLine.tsx'
 import { NotificationsLine } from '@/features/notifications/NotificationsLine.tsx'
 import { NerdStats } from './NerdStats.tsx'
@@ -55,6 +56,7 @@ import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
  * This file is the entry the frame mounts. Spec: 020-settings.
  */
 export function SettingsScreen() {
+  const settingsFile = useSettingsFileStatus()
   const closeSettings = useView((view) => view.closeSettings)
   const root = useRef<HTMLDivElement | null>(null)
   useStops(root)
@@ -92,6 +94,10 @@ export function SettingsScreen() {
         <SetupAgainTile />
       </div>
       <NotificationsLine className="mx-auto mt-6 max-w-[60ch] text-center text-[13px] text-muted-foreground" />
+      {settingsFile.path && <p className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
+        Window preferences: <code className="select-all break-all">{settingsFile.path}</code>. Edit the JSON, then refocus this window.
+        {settingsFile.problem && <span role="status" className="block">Could not sync preferences: {settingsFile.problem}</span>}
+      </p>}
       <AboutLine />
       <section aria-label="Nerd stats" className="absolute top-5 right-16 z-10">
         <NerdStats />

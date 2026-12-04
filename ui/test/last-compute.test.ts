@@ -47,3 +47,40 @@ test('without storage or a complete scope a form still opens locally', () => {
   rememberCompute(disconnected, { machine: worker, subagents: worker }, storage)
   expect(lastCompute(disconnected, storage)).toEqual(local)
 })
+
+test('the file only describes this home, resets removed choices and cannot grant testing or inject target fields', async () => {
+  const { applyComputeDefaults, readComputeDefaults } = await import('../src/features/hobkins/last-compute.ts')
+  const scope = { ...chat, home: '/work-A' }
+  const other = { ...scope, home: '/work-B' }
+  readComputeDefaults(other.home) // The file syncer is active for this home, even without browser storage.
+  rememberCompute(other, { machine: worker, subagents: null })
+  applyComputeDefaults([{ home: '/work-B', project: scope.project, form: 'chat', machine: { ...worker, token: 'private' }, subagents: null, workspace: { name: 'work', source: 'project', testing: true } }], scope.home)
+  expect(lastCompute(scope)).toEqual({ machine: worker, subagents: null, workspace: { name: 'work', source: 'project', testing: false } })
+  expect(JSON.stringify(readComputeDefaults(scope.home))).not.toMatch(/work-B|private/)
+  applyComputeDefaults([], scope.home)
+  expect(lastCompute(scope)).toEqual(local)
+  expect(lastCompute(other)).toEqual({ machine: worker, subagents: null })
+})
+
+test('legacy import reads only the selected home, and a reset survives in its offline mirror', async () => {
+  const { applyComputeDefaults, readComputeDefaults } = await import('../src/features/hobkins/last-compute.ts')
+  const home = '/legacy-A', scope = { ...chat, home }
+  const key = (h: string) => 'hobkin-compute:1:' + JSON.stringify([h, chat.project, chat.form])
+  const values = new Map([[key(home), JSON.stringify({ machine: worker, token: 'no' })], [key('/legacy-B'), 'secret']])
+  const reads: string[] = []
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    get length() { return values.size }, key(i: number) { return [...values.keys()][i] },
+    getItem(k: string) { reads.push(k); return values.get(k) ?? null }, setItem(k: string, v: string) { values.set(k, v) },
+  } })
+  try {
+    expect(readComputeDefaults(home)).toEqual([{ project: chat.project, form: chat.form, machine: worker, subagents: null }])
+    expect(reads).not.toContain(key('/legacy-B'))
+    applyComputeDefaults([], home)
+    expect(values.get('hobkin-compute-defaults:' + home)).toBe('[]')
+    expect(lastCompute(scope)).toEqual(local)
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})

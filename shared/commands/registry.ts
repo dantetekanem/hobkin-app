@@ -17,6 +17,7 @@ import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, 
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '../protocol/directions.ts'
 import { MEMORY_KINDS, MEMORY_NAME, type MemoryForgot, type MemoryList, type MemoryNowChanged, type MemorySaved, type MemoryUndone } from '../protocol/memory.ts'
+import type { SettingsFile } from '../protocol/ui-settings.ts'
 import type { FileContent } from '../protocol/files.ts'
 import type { KeyHelp, ModelsState, ModelsUpdate } from '../protocol/models.ts'
 import { NUDGE_SCREENS } from '../protocol/nudge.ts'
@@ -566,6 +567,16 @@ export const COMMANDS = {
       { additionalProperties: false },
     ),
     rule: (change) => (Object.keys(change).length > 0 ? null : 'need a name, an email or a computer to save'),
+  },
+  'settings.read': {
+    description: 'Read editable window preferences from ui-settings.json in this home.',
+    runs: 'host',
+    args: nothing,
+  },
+  'settings.save': {
+    description: 'Save window preferences only if the version read still matches the file.',
+    runs: 'host',
+    args: Type.Object({ version: words(128), values: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false }),
   },
   // hobkin's directions, edited in Settings (020-settings). hobkin's agents write the file themselves, so these are the window's alone.
   'directions.read': {
@@ -2017,6 +2028,8 @@ export interface CommandResults {
   'profile.read': UserProfile
   /** The profile as saved. */
   'profile.set': UserProfile
+  'settings.read': SettingsFile & { path: string }
+  'settings.save': { saved: boolean; file: SettingsFile }
   'directions.read': DirectionsFile
   'directions.save': DirectionsSaved
   'setup.pi': PiSetup

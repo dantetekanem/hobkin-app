@@ -1,16 +1,17 @@
 import { create } from 'zustand'
+import { pickFilePreferences, readFilePreferences } from './file-preferences.ts'
 import { persist } from 'zustand/middleware'
 import type { AppearanceRequest, Background, BorderColors, BuiltInTheme } from '#shared/protocol/appearance.ts'
 import { asThemeStyle, type ThemeStyle } from '#shared/protocol/theme-style.ts'
 import { readFlow, type GraphFlow } from '#shared/review/layout.ts'
 import type { StoreApi } from 'zustand/vanilla'
 import type { HostState } from '../../lib/host/state.ts'
-import { parsePetDesign, petKey, petLibrary, PET_LIMIT, type PetDesign } from '../../avatar/custom-pet.ts'
-import { DEFAULT_PET, petOr, type PetChoice } from '../../avatar/pets.ts'
+import { parsePetDesign, petKey, PET_LIMIT, type PetDesign } from '../../avatar/custom-pet.ts'
+import { petOr, type PetChoice } from '../../avatar/pets.ts'
 import { clampAgents } from '../work/agents-at-once.ts'
-import { AGENTS, BUDGET, OPACITY, OPEN_BY_DEFAULT, adjustedPalette, migrateSettings, receiveAppearance, stepBudget, stepOpacity, themeRequestText, type BlockKind, type Palette } from './rules.ts'
+import { AGENTS, OPEN_BY_DEFAULT, adjustedPalette, migrateSettings, receiveAppearance, stepBudget, stepOpacity, themeRequestText, type BlockKind, type Palette } from './rules.ts'
 import { readLook, type ReviewLook } from '../review/state/look.ts'
-import { isToolColor, readToolColors, toolColorKey, validToolName, type ToolColors } from './tool-colors.ts'
+import { isToolColor, toolColorKey, validToolName, type ToolColors } from './tool-colors.ts'
 import { DEFAULT_WORKING_VERBS, readWorkingVerbs, type WorkingAction, type WorkingVerbs } from './working-verbs.ts'
 
 /** Lively keeps faces moving all the time, even when the Mac asks for less. System moves a face when its mood changes. Still never moves. */
@@ -171,14 +172,7 @@ function outOfMenuFrom(saved: Record<string, unknown>): Record<string, unknown> 
 export const useSettings = create<SettingsState>()(
   persist(
     (set, get) => ({
-      movement: 'system',
-      sound: false,
-      soundStyle: 'basic',
-      messageReveal: 'natural',
-      typeFace: 'space-grotesk',
-      fontSize: 'default',
-      pet: DEFAULT_PET,
-      customPets: [],
+      ...readFilePreferences({}),
       removePet: (id) => set(state => ({ customPets: state.customPets.filter(p => p.id !== id), pet: state.pet === `custom:${id}` ? 'none' : state.pet })),
       wearPet: (input) => {
         const design = parsePetDesign(input)
@@ -188,20 +182,9 @@ export const useSettings = create<SettingsState>()(
         set({ pet: petKey(design), customPets: [...others, design] })
         return true
       },
-      agents: AGENTS.initial,
-      dailyTokens: BUDGET.initial,
-      usageEvents: true,
-      feedback: true,
-      screensOutOfMenu: [],
-      backgroundOpacity: OPACITY.initial,
-      openByDefault: { ...OPEN_BY_DEFAULT },
-      reviewView: 'graph',
-      reviewGraphFlow: 'left-to-right',
       palette: null,
-      workingVerbs: DEFAULT_WORKING_VERBS,
       setWorkingVerbs: (action, text) => set((state) => ({ workingVerbs: readWorkingVerbs({ ...state.workingVerbs, [action]: text }) })),
       resetWorkingVerbs: () => set({ workingVerbs: DEFAULT_WORKING_VERBS }),
-      toolColors: {},
       setToolColor: (name, color) => {
         const key = toolColorKey(name)
         if (validToolName(key) && isToolColor(color)) set(state => ({ toolColors: { ...state.toolColors, [key]: color.toLowerCase() } }))
@@ -268,44 +251,26 @@ export const useSettings = create<SettingsState>()(
       migrate: (saved, from) => outOfMenuFrom(migrateSettings(saved, from)),
       // Storage can hold anything: a look it does not know opens reviews in Graph, and a flow it does not know reads left to right.
       merge: (saved, current) => {
-        const kept = (saved ?? {}) as Partial<SettingsState>
-        const fontSize = kept.fontSize === 'small' || kept.fontSize === 'large' || kept.fontSize === 'extra-large' ? kept.fontSize : 'default'
-        // A kept style is checked again against the kept colors, as one from the host is.
-        const themeStyle = asThemeStyle(kept.themeStyle, adjustedPalette(kept.palette))
-        const customPets = petLibrary(kept.customPets)
-        const soundStyle = kept.soundStyle === 'lively' ? 'lively' : 'basic'
-        const messageReveal = kept.messageReveal === 'blocks' ? 'blocks' : 'natural'
-        return { ...current, ...kept, toolColors: readToolColors(kept.toolColors), workingVerbs: readWorkingVerbs(kept.workingVerbs), soundStyle, messageReveal, customPets, pet: petOr(kept.pet, customPets), fontSize, themeStyle, reviewView: readLook(kept.reviewView), reviewGraphFlow: readFlow(kept.reviewGraphFlow) }
+        const kept = (saved ?? {}) as Record<string, unknown>
+        // Appearance is a first-paint cache of the canonical host files, not a second editable theme.
+        const theme = migrateSettings(kept, 6)
+        const palette = adjustedPalette(theme.palette)
+        return {
+          ...current, ...readFilePreferences(kept), palette,
+          themeStyle: asThemeStyle(kept.themeStyle, palette),
+          background: theme.background as Background | null,
+          themeName: theme.themeName as string | null,
+          border: theme.border as string | undefined, borderStrong: theme.borderStrong as string | undefined,
+          customTheme: theme.customTheme === true,
+          appearanceId: Number.isSafeInteger(kept.appearanceId) ? kept.appearanceId as number : 0,
+          appearanceHome: typeof kept.appearanceHome === 'string' ? kept.appearanceHome : null,
+        }
       },
-      partialize: ({ movement, sound, soundStyle, messageReveal, typeFace, fontSize, pet, customPets, agents, dailyTokens, usageEvents, feedback, screensOutOfMenu, backgroundOpacity, openByDefault, reviewView, reviewGraphFlow, palette, workingVerbs, toolColors, background, themeName, themeStyle, border, borderStrong, customTheme, appearanceId, appearanceHome }) => ({
-        movement,
-        sound,
-        soundStyle,
-        messageReveal,
-        typeFace,
-        fontSize,
-        pet,
-        customPets,
-        agents,
-        dailyTokens,
-        usageEvents,
-        feedback,
-        screensOutOfMenu,
-        backgroundOpacity,
-        openByDefault,
-        reviewView,
-        reviewGraphFlow,
-        palette,
-        workingVerbs,
-        toolColors,
-        background,
-        themeName,
-        themeStyle,
-        border,
-        borderStrong,
-        customTheme,
-        appearanceId,
-        appearanceHome,
+      partialize: (state) => ({
+        ...pickFilePreferences(state),
+        palette: state.palette, background: state.background, themeName: state.themeName, themeStyle: state.themeStyle,
+        border: state.border, borderStrong: state.borderStrong, customTheme: state.customTheme,
+        appearanceId: state.appearanceId, appearanceHome: state.appearanceHome,
       }),
     },
   ),
