@@ -99,11 +99,11 @@ The client is a second front end for the hobkin that the terminal app runs. It u
 
 ## Proof
 
-- A1. See `001-foundation` A10 and `008-review-code` A2. Bounded geometry model: [`ProductCanvas.tla`](../tla/product/ProductCanvas.tla), [`ProductCanvas.cfg`](../tla/product/ProductCanvas.cfg). `Next` models ordinary, engaged review and review-proof canvas modes; `InitSafe` and `StepSafe` preserve an uncovered strip at a fixed 1440×460 window/chat geometry. This excludes durable splits (which intentionally cover the chat) and does not establish conversation readability or rendered code-panel visibility. Joint review selection and canvas ownership remain unproved.
+- A1. See `001-foundation` A10 and `008-review-code` A2. Bounded geometry model: [`ProductCanvas.tla`](../tla/product/ProductCanvas.tla), [`ProductCanvas.cfg`](../tla/product/ProductCanvas.cfg). `Next` models ordinary, engaged review and review-proof canvas modes; `InitSafe` and `StepSafe` preserve an uncovered strip at a fixed 1440×460 window/chat geometry. This excludes durable splits (which intentionally cover the chat) and does not establish conversation readability or rendered code-panel visibility. The bounded geometry projection is exercised by `ui/test/product-canvas-conformance.test.ts` along every three-step model trace, with incompatible growth and a disallowed edge as negative controls. This checks the geometry function, not actual navigation or the rendered window. Joint review selection and canvas ownership remain unproved.
 - A2. See `001-foundation` A2 and `013-hobkin-access` A1.
-- A3. See `014-continuity` A1.
+- A3. See `014-continuity` A1. The current review place is an in-memory map in `ui/src/features/review/state/place.ts`; `ui/test/review-kept-place.test.ts` checks restoration between pages while the window is open, including a changed commit starting afresh. `ui/src/app/location.ts` describes session storage for reloads, not reopening a new window. `ui/test/location.test.ts` also exercises the saved screen and return trail on a simulated reload, including restoration of a report once its home supplies it and fallback to the list when a routine is missing. These checks do not establish A3 after a full quit; native restart evidence and a persisted review-position contract are missing.
 - A4. See `014-continuity` A5.
-- A5. See `001-foundation` A5.
+- A5. See `001-foundation` A5. `node scripts/contrast.ts` checks 45 declared foreground/background pairs per theme against WCAG AA (4.5:1 for text, 3:1 for interface glyphs). All 90 pairs pass. This is empirical token evidence, not a temporal invariant; `ui/test/theme-kept.test.ts` checks returning from a built-in theme to the last custom palette using a simulated host and DOM. Rendered contrast, full process restart and the shared appearance boundary with Settings (`020-settings`) still need separate evidence.
 
 ## Open questions
 
