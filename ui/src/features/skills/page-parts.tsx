@@ -1,5 +1,6 @@
 import type { Variants } from 'motion/react'
 import { useEffect, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { bindCanvasLanding } from '@/app/focus.ts'
 import { isArrowKey, walk } from '@/features/integrations/walk.ts'
 import { stagger, staggerDelay } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -44,20 +45,7 @@ export function walkWithArrows(event: KeyboardEvent<HTMLElement>, layer: HTMLEle
  * the keyboard arrives: then it lands as the controls are drawn.
  */
 export function useLanding(root: RefObject<HTMLDivElement | null>, scroller: RefObject<HTMLDivElement | null>): void {
-  useEffect(() => {
-    const screen = root.current?.closest<HTMLElement>('[data-canvas-screen]')
-    if (!screen) return
-    const land = () => {
-      const first = scroller.current ? stopsIn(scroller.current)[0] : undefined
-      first?.focus({ preventScroll: true })
-    }
-    if (document.activeElement === screen) land()
-    const onFocus = (event: FocusEvent) => {
-      if (event.target === screen) land()
-    }
-    screen.addEventListener('focus', onFocus)
-    return () => screen.removeEventListener('focus', onFocus)
-  }, [root, scroller])
+  useEffect(() => bindCanvasLanding(root.current, () => scroller.current ? stopsIn(scroller.current)[0] : undefined), [root, scroller])
 }
 
 /** The page's heading, as each kind of integration has one. */
