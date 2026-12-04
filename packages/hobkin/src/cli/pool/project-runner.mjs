@@ -13,17 +13,18 @@ const WALL_MS = 120_000, OUTPUT_LIMIT = 64 * 1024;
 
 function localEngine() {
   if (process.platform !== 'linux' || !process.getuid?.()) throw Error('Project tests need a non-root Linux worker with local rootless Podman.');
-  const uid = process.getuid(), home = userInfo().homedir, runtime = `/run/user/${uid}`;
+  // The worker user's own home, never a hobkin home.
+  const uid = process.getuid(), userHome = userInfo().homedir, runtime = `/run/user/${uid}`;
   for (const file of ['/usr/bin/podman', '/usr/bin/timeout', PYTHON]) accessSync(file, constants.X_OK);
   accessSync(SECCOMP, constants.R_OK);
   // Podman also reads mounts.conf independently of containers.conf. Do not inherit any automatic host mounts.
-  for (const file of ['/usr/share/containers/mounts.conf', '/etc/containers/mounts.conf', join(home, '.config/containers/mounts.conf')]) {
+  for (const file of ['/usr/share/containers/mounts.conf', '/etc/containers/mounts.conf', join(userHome, '.config/containers/mounts.conf')]) {
     const info = lstatSync(file, { throwIfNoEntry: false });
     if (info && (!info.isFile() || info.size > 64 * 1024 || readFileSync(file, 'utf8').split('\n').some(line => line.trim() && !line.trimStart().startsWith('#')))) {
       throw Error('Project tests require Podman without automatic host mounts.');
     }
   }
-  return { file: '/usr/bin/podman', watchdog: true, prefix: ['--remote=false'], env: { PATH: HOST_PATH, HOME: home, XDG_RUNTIME_DIR: runtime,
+  return { file: '/usr/bin/podman', watchdog: true, prefix: ['--remote=false'], env: { PATH: HOST_PATH, HOME: userHome, XDG_RUNTIME_DIR: runtime,
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtime}/bus`, CONTAINERS_CONF: '/dev/null' } };
 }
 

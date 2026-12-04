@@ -10,11 +10,11 @@ const result = text => ({ content: [{ type: 'text', text }], details: {} });
 /** These tools can create regular files and directories, never links. No process is allowed to run repository code here. */
 export function workspacePath(workspace, cwd, path) {
   if (!safeRelative(path)) throw Error('Use a path in the worker workspace.');
-  const root = realpathSync(workspace), file = resolve(realpathSync(cwd), path), inside = relative(root, file);
-  if (inside === '') return root;
+  const top = realpathSync(workspace), file = resolve(realpathSync(cwd), path), inside = relative(top, file);
+  if (inside === '') return top;
   if (!safeRelative(inside)) throw Error('Use a path in the worker workspace.');
-  const metadata = lstatSync(join(root, '.git'), { throwIfNoEntry: false });
-  let parent = root;
+  const metadata = lstatSync(join(top, '.git'), { throwIfNoEntry: false });
+  let parent = top;
   for (const part of inside.split('/')) {
     parent = join(parent, part);
     const info = lstatSync(parent, { throwIfNoEntry: false });

@@ -120,10 +120,11 @@ test('background Work streams through the application and host to the agent exch
   await app.director.closing
   await app.refresh()
   assert.deepEqual(entries().map(({ kind, text, state, output }) => ({ kind, text, state, output })), [
-    { kind: 'assistant', text: 'Reading **login**\n  now.', state: undefined, output: undefined },
+    // Words a message ended are done; words still arriving when the run ended were being written, and the ended run reads them whole.
+    { kind: 'assistant', text: 'Reading **login**\n  now.', state: 'completed', output: undefined },
     { kind: 'tool', text: undefined, state: 'completed', output: 'export const login = true\n' },
     { kind: 'tool', text: undefined, state: 'completed', output: 'Spawned 2/2.' },
-    { kind: 'assistant', text: 'Finished.\n\n  Exact final text.', state: undefined, output: undefined },
+    { kind: 'assistant', text: 'Finished.\n\n  Exact final text.', state: 'running', output: undefined },
   ])
   assert.equal(agentsFrom(client.snapshot).length, 0)
   await app.refresh() // The application releases it; the host retains the final feed.
