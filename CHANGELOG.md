@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11 — 2026-12-04
+
+- While nobody touches the window, the working line rests too: its light stops and its verb stays put. When the agent moves on to something else, such as running a command, the new word shows at once. In 0.4.10 the line could keep saying what the agent had stopped doing until you touched the window.
+
 ## 0.4.10 — 2026-12-04
 
 - A window rests while an agent writes in it, too. In 0.4.9 the chat scrolling to each new line under a still pointer counted as you moving it, so a window with a busy agent stayed awake.
