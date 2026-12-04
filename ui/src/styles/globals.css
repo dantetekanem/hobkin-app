@@ -435,3 +435,14 @@
     scrollbar-color: color-mix(in oklab, var(--hb-border-strong) 55%, transparent) transparent;
   }
 }
+
+/*
+ * While the window is behind another app or hidden, nothing on it moves (`lib/clock.ts` marks it `data-away`): every CSS
+ * animation, such as the working line's light and the running dots, rests where it is and goes on once the window is in
+ * front again. Its clocks rest with it.
+ */
+:root[data-away] *,
+:root[data-away] *::before,
+:root[data-away] *::after {
+  animation-play-state: paused !important;
+}

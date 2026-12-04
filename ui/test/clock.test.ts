@@ -3,23 +3,38 @@ import { after, mock, test } from 'node:test'
 import { createElement } from 'react'
 import { mountCounting } from './render-count.ts'
 
-// The page's visibility, which the clocks follow.
+// The page's visibility and the window's focus, which the clocks follow.
 let visibility: 'visible' | 'hidden' = 'visible'
 const changed: (() => void)[] = []
+const focusing: Record<string, (() => void)[]> = { focus: [], blur: [] }
+const marks = new Set<string>()
 Object.defineProperty(globalThis, 'document', { configurable: true, value: {
   get visibilityState() { return visibility },
   addEventListener: (type: string, listener: () => void) => type === 'visibilitychange' && changed.push(listener),
+  documentElement: { toggleAttribute: (name: string, on: boolean) => (on ? marks.add(name) : marks.delete(name)) },
 } })
+Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+  addEventListener: (type: string, listener: () => void) => focusing[type]?.push(listener),
+} })
+/** What the Mac window says when the page loses the keyboard: false when another app is in front. */
+let inFront = false
+const focus = async (type: 'focus' | 'blur') => {
+  for (const listener of focusing[type]!) listener()
+  await Promise.resolve()
+  await Promise.resolve()
+}
 const show = (now: 'visible' | 'hidden') => {
   visibility = now
   for (const listener of changed) listener()
 }
 mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1_000_000 })
-const { readClock, subscribeClock } = await import('../src/lib/clock.ts')
+const { readClock, setWindowCheck, subscribeClock } = await import('../src/lib/clock.ts')
+setWindowCheck(async () => inFront)
 const { useNow, useToday } = await import('../src/features/chat/use-now.ts')
 after(() => {
   mock.timers.reset()
   Reflect.deleteProperty(globalThis, 'document')
+  Reflect.deleteProperty(globalThis, 'window')
 })
 
 test('everything shown at one pace reads one time and moves on one tick', () => {
@@ -43,6 +58,26 @@ test('nothing ticks while the window is hidden, and the time is read again as it
   show('visible')
   assert.deepEqual(heard, [Date.now()], 'back in sight, it reads the time at once')
   mock.timers.tick(30_000)
+  assert.equal(heard.length, 2)
+  stop()
+})
+
+test('nothing ticks and no animation runs while the window is behind another app, and it comes back at once', async () => {
+  const heard: number[] = []
+  const stop = subscribeClock(1000, () => heard.push(readClock(1000)))
+  inFront = false
+  await focus('blur')
+  assert.ok(marks.has('data-away'), 'the page is marked, so its CSS animations rest')
+  mock.timers.tick(5000)
+  assert.deepEqual(heard, [], 'the working line and every clock rest')
+  await focus('focus')
+  assert.ok(!marks.has('data-away'))
+  assert.deepEqual(heard, [Date.now()], 'back in focus, it reads the time at once')
+  // The keyboard moving into the canvas, with the window still in front, keeps everything moving.
+  inFront = true
+  await focus('blur')
+  assert.ok(!marks.has('data-away'))
+  mock.timers.tick(1000)
   assert.equal(heard.length, 2)
   stop()
 })
