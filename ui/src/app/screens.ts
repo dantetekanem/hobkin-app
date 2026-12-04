@@ -69,7 +69,8 @@ export function screenIndex(id: ScreenId): number {
 
 /** Whether a screen has a place in the menu's first row. An integration's screens have one unless the user took them out of the menu. */
 export function inMenu(id: ScreenId, outOfMenu: readonly string[] = []): boolean {
-  return !outOfMenu.includes(id) && (BEFORE_INTEGRATIONS.some((screen) => screen.id === id) || isPartScreen(id))
+  const entry = screens().find((screen) => screen.id === id)
+  return entry !== undefined && !('contextual' in entry) && !outOfMenu.includes(id)
 }
 
 export interface WalkView {
