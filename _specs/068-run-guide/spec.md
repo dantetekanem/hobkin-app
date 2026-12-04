@@ -100,7 +100,7 @@ Commands, `shared/commands/registry.ts`, both `runs: 'host'` and `hobkin: true`:
 
 ## Proof
 
-(Filled in as each step is checked.)
+Partial A7 last-run display model: [`GuideRunDisplay.tla`](../tla/work/GuideRunDisplay.tla) and [`GuideRunDisplay.cfg`](../tla/work/GuideRunDisplay.cfg). `Observe` abstracts each normalized read passed to `guideRunLine`; `InitialSafety` and `StepSafety` require the tone to match that outcome. Assumes well-formed read data. Date and stopped-step wording remain concrete test claims; native layout requires window evidence. Other criteria and shared boundaries are not covered by this model.
 
 ## Steps
 
