@@ -107,6 +107,10 @@ Formal checkpoint for the local A7 undo boundary: `_specs/tla/reports/ReportUndo
 - A12. `ui/test/actions-discuss.test.ts` › "r, or m as on Reports, discusses the item that has the keyboard, never while typing or with a modifier"; check: Right to Discuss on a card and Up and Down to it on an open card, then Enter.
 - A13. `ui/test/reports-folds.test.ts`, every test in it; check: a still render of a report with a fold, closed and open.
 
+A7 also shares the deletion tombstone with [051-short-reports](../051-short-reports/spec.md). [`ShortReportDeletion.tla`](../tla/reports/ShortReportDeletion.tla) and [`ShortReportDeletion.cfg`](../tla/reports/ShortReportDeletion.cfg) model Ask, Accept, Discard and Delete. InitiallySafe and Preserved exclude a stored short version after deletion, including when the answer arrives late. The isolated `packages/hobkin/test/cli-short-reports.test.mjs` deletion comparator checks this invariant and rejects a deleted report with a stored summary. Assumptions: one eligible report, one process, successful filesystem operations and no ID reuse. This does not prove the live inventory or cross-process deletion boundary.
+
+A13 is separately checked by the parser fixtures in `ui/test/reports-folds.test.ts`: nested folds, initial open state, code literals, unclosed folds and other HTML remain distinguishable. The actual native reader rendering is empirical evidence, not a theorem of the report-state models.
+
 ## Steps
 
 - [ ] S1 (A1, A2, A3, A7). Reports: list, filters, reader, reply, delete. Client side built on sample data (2026-11-09, 31 UI tests). Left: recording reads in hobkin, the composer sending the report with the next message, and hobkin's deleted list.
