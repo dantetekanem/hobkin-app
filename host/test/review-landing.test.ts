@@ -148,6 +148,41 @@ test('a branch that moved since its review is merged where it is now, and the pr
   assert.deepEqual(twice.actions, [])
 })
 
+test("an exact merge, as a review's own agent asks it, lands only the reviewed commit: a branch that moved, or one a refresh would write again, is never merged", async (t) => {
+  // Behind a main that moved elsewhere, still at the reviewed commit: merged, pinned to it.
+  const clean = await seat(t)
+  clean.moveMain()
+  const preview = await clean.reviews.preview(ID, 'approve-merge', '', clean.reviewed, true)
+  await clean.reviews.verdict(ID, 'approve-merge', '', preview.confirm, clean.reviewed, true)
+  assert.deepEqual(clean.actions, [['merge', 'shop', 'f07742', { head: clean.reviewed }]])
+
+  // The branch gained a commit since the review: refused, where the screen's own yes would merge it where it is now.
+  const grown = await seat(t)
+  const after = grown.moveTo(grown.addToBranch('Say cents are next'))
+  await assert.rejects(grown.reviews.preview(ID, 'approve-merge', '', grown.reviewed, true), new RegExp(`Nothing was merged: its branch moved to ${after.slice(0, 7)} after the review at ${grown.reviewed.slice(0, 7)}\\.`))
+  assert.deepEqual(grown.actions, [])
+
+  // It moved while the user was confirming: refused at the yes, before hobkin is asked anything.
+  const confirming = await seat(t)
+  const asked = await confirming.reviews.preview(ID, 'approve-merge', '', confirming.reviewed, true)
+  confirming.moveTo(confirming.addToBranch('Pushed after the review'))
+  await assert.rejects(confirming.reviews.verdict(ID, 'approve-merge', '', asked.confirm, confirming.reviewed, true), /Nothing was merged: its branch moved to/)
+  assert.deepEqual(confirming.actions, [])
+
+  // A real conflict is brought up to date first, which writes a new commit: an exact merge refuses it.
+  const conflict = await seat(t, { landing: 'merge' })
+  conflict.moveMain(true)
+  await assert.rejects(conflict.reviews.preview(ID, 'approve-merge', '', conflict.reviewed, true), /Nothing was merged: it conflicts with main, and bringing it up to date makes a new commit/)
+  assert.deepEqual(conflict.actions, [])
+
+  // With its pull request open, it merges as that pull request, held to the reviewed commit.
+  const pull = await seat(t, { landing: 'refreshMerge', pr: 'https://github.com/acme/shop/pull/9' })
+  pull.moveMain()
+  const merged = await pull.reviews.preview(ID, 'approve-merge', '', pull.reviewed, true)
+  await pull.reviews.verdict(ID, 'approve-merge', '', merged.confirm, pull.reviewed, true)
+  assert.deepEqual(pull.actions, [['mergePr', 'shop', 'f07742', { head: pull.reviewed, expectedPr: 'https://github.com/acme/shop/pull/9' }]])
+})
+
 test('refresh and merge preview follow the open PR even when a failed merge pinned the old local branch', async (t) => {
   const { repo, git, reviewed, addToBranch } = project(t)
   const published = addToBranch('Publish a fix')

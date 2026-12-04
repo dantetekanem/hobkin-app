@@ -40,18 +40,137 @@
   }
 }
 
-/*
- * A verb turning into the next (Pulse.tsx), letter by letter from left to right: the letter that just turned comes in
- * softly from the left (the user, 2026-12-03: "move from left to right turning into other thing"). Each letter is in the
- * word's own flow, so the word is never wider than what it shows. Only opacity and transforms move (spec 052).
- */
-.pulse-turn-in {
-  display: inline-block;
-  animation: pulse-turn-in 220ms ease-out both;
+.pulse-verb {
+  position: relative;
+  flex-shrink: 0;
 }
-@keyframes pulse-turn-in {
+
+/* The verb waiting to come in, unseen, so the line knows how wide it is before it turns. */
+.pulse-next {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+/*
+ * A verb turning into the next (Pulse.tsx), under one pass of the light, left to right (the user, 2026-12-03: "move from
+ * left to right turning into other thing"; 2026-12-04: still "not perfectly smooth" in steps of a letter). The light
+ * crosses the wider word, --pulse-span, and where it is brightest the old word gives way to the new one: one gate shows
+ * the new word behind that point and one the old word ahead of it, through soft edges 0.6em wide. Each gate is twice the
+ * span and moves with the light, and the word in it moves back as far, so it stays put. The same two gates draw the
+ * light's own copy. Only transforms move (spec 052).
+ */
+.pulse-turn {
+  width: var(--pulse-span);
+}
+.pulse-turn > .pulse-shine,
+.pulse-turn > .pulse-shine > span {
+  animation-iteration-count: 1;
+  animation-fill-mode: forwards;
+}
+.pulse-gate {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(2 * var(--pulse-span));
+  overflow: hidden;
+}
+.pulse-gate > span {
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+}
+.pulse-gate,
+.pulse-gate > span {
+  animation-duration: 2.4s;
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: both;
+}
+.pulse-gate-new {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 0.6em), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 0.6em), transparent);
+  animation-name: pulse-gate-new;
+}
+.pulse-gate-new > span {
+  animation-name: pulse-gate-new-back;
+}
+.pulse-gate-old {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 0.6em);
+  mask-image: linear-gradient(90deg, transparent, #000 0.6em);
+  animation-name: pulse-gate-old;
+}
+.pulse-gate-old > span {
+  animation-name: pulse-gate-old-back;
+}
+/* The light's middle goes from half a span before the word to half a span after it: the new word's gate ends there… */
+@keyframes pulse-gate-new {
   from {
-    opacity: 0;
-    transform: translateX(-0.25em);
+    transform: translateX(calc(-125% + 0.3em));
+  }
+  70%,
+  to {
+    transform: translateX(calc(-25% + 0.3em));
+  }
+}
+@keyframes pulse-gate-new-back {
+  from {
+    transform: translateX(calc(125% - 0.3em));
+  }
+  70%,
+  to {
+    transform: translateX(calc(25% - 0.3em));
+  }
+}
+/* …and the old word's gate starts there. */
+@keyframes pulse-gate-old {
+  from {
+    transform: translateX(calc(-25% - 0.3em));
+  }
+  70%,
+  to {
+    transform: translateX(calc(75% - 0.3em));
+  }
+}
+@keyframes pulse-gate-old-back {
+  from {
+    transform: translateX(calc(25% + 0.3em));
+  }
+  70%,
+  to {
+    transform: translateX(calc(-75% + 0.3em));
+  }
+}
+
+/*
+ * The rest of the line glides to where the new word ends: out before a longer word comes in, while the light is still on
+ * its way, and back once the light has passed a shorter one, so it never covers a letter. The verb keeps the wider word's
+ * room until the turn ends, so the line's own edge never cuts what glides; --pulse-shift is the difference, left of it.
+ */
+.pulse-glide-out {
+  animation: pulse-glide-out 2.4s ease-in-out both;
+}
+.pulse-glide-in {
+  animation: pulse-glide-in 2.4s ease-in-out both;
+}
+@keyframes pulse-glide-out {
+  from {
+    transform: translateX(var(--pulse-shift));
+  }
+  20%,
+  to {
+    transform: none;
+  }
+}
+@keyframes pulse-glide-in {
+  from,
+  52% {
+    transform: none;
+  }
+  88%,
+  to {
+    transform: translateX(var(--pulse-shift));
   }
 }

@@ -122,6 +122,13 @@ test("on a pull request an agent opened because the user asked, approve and merg
   assert.deepEqual(moving.writes().map(([, path]) => path), ['repos/acme/shop/pulls/7/reviews'])
 })
 
+test("an exact merge, as a review's own agent asks it, is never asked of a named host: a merge comment holds no commit", async (t) => {
+  const { reviews, writes } = corp(t)
+  await assert.rejects(reviews.preview(id, 'approve-merge', '', sample.change.head, true), /^Error: Nothing was merged: corp merges on a comment, which cannot hold its merge to 7d02c99\. Merge it from the review screen\.$/)
+  await assert.rejects(reviews.verdict(id, 'approve-merge', '', 'a'.repeat(64), sample.change.head, true), /corp merges on a comment/)
+  assert.deepEqual(writes(), [])
+})
+
 test("approve and merge on a named host's layer over open pull requests is refused before anything is sent, naming them in order", async (t) => {
   const { reviews, writes } = corp(t, { base: 's2', layers: [{ number: 5, head: 's1', base: 'main' }, { number: 6, head: 's2', base: 's1' }] })
   await assert.rejects(reviews.preview(id, 'approve-merge', ''), /#7 is layer 3 of 3: merge #5 and #6 first/)

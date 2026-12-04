@@ -340,9 +340,10 @@ function pullSeat(
   const calls: { args: readonly string[]; input?: string }[] = []
   /**
    * GitHub as these calls find it. `gate`, while set, holds the close until a test lets it go; `pushOnClose` is a commit
-   * someone pushes to the branch just as the pull request closes; `deleted` says whether its branch went.
+   * someone pushes to the branch just as the pull request closes, and `pushOnMerge` one pushed just as its merge is
+   * asked; `deleted` says whether its branch went.
    */
-  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[], mergeable, mergeStateStatus, rollup: [] as unknown[] }
+  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, pushOnMerge: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[], mergeable, mergeStateStatus, rollup: [] as unknown[] }
   const branchPath = `repos/acme/shop/branches/${headRef.split('/').map(encodeURIComponent).join('/')}`
   const listed = (numbers: number[]) => ({ kind: 'done' as const, stdout: JSON.stringify(numbers.map((number) => ({ number }))) })
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
@@ -386,6 +387,10 @@ function pullSeat(
     }
     if (path === 'repos/acme/shop/pulls/482/reviews') return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
     if (path === 'repos/acme/shop/pulls/482/merge') {
+      if (github.pushOnMerge) github.head = github.pushOnMerge
+      // GitHub's own condition: with `sha`, it merges only while the pull request is still at that commit.
+      const { sha } = JSON.parse(input ?? '{}') as { sha?: string }
+      if (sha && sha !== github.head) return { kind: 'failed', code: 1, stdout: '', stderr: 'gh: Head branch was modified. Review and try the merge again. (HTTP 409)' }
       return refuseMerge ? { kind: 'failed', code: 1, stdout: '', stderr: refuseMerge } : { kind: 'done', stdout: JSON.stringify({ merged: github.mergeResult, sha: 'e'.repeat(40) }) }
     }
     return { kind: 'failed', code: 1, stdout: '', stderr: `HTTP 404: ${args.join(' ')}` }
@@ -616,6 +621,52 @@ test('a pull request that moved since its review is merged where it is now: the 
   assert.equal((await rebased.reviews.preview(rebased.id, 'approve-merge', '')).lines[2], 'Since this review it was rebased onto main: the same change, now at fffffff.')
   const unread = pullSeat(t, { current: NEWER })
   assert.equal((await unread.reviews.preview(unread.id, 'approve-merge', '')).lines[2], 'Since this review it moved to fffffff.')
+})
+
+test("an exact merge, as a review's own agent asks it, goes only at the reviewed commit, and one that moved is never merged", async (t) => {
+  const reviewed = sample.change.head
+  // At the reviewed commit: GitHub's merge carries it, so GitHub itself refuses any other.
+  const { id, reviews, sent } = pullSeat(t)
+  const preview = await reviews.preview(id, 'approve-merge', '', reviewed, true)
+  assert.equal(preview.lines.at(-1), PINNED)
+  await reviews.verdict(id, 'approve-merge', '', preview.confirm, reviewed, true)
+  assert.deepEqual(JSON.parse(sent().at(-1)!.input!), { sha: reviewed, merge_method: 'squash' })
+
+  // Moved before the preview: refused with nothing sent, where the screen's own yes would merge it where it is now.
+  const moved = pullSeat(t, { current: NEWER })
+  await assert.rejects(moved.reviews.preview(moved.id, 'approve-merge', '', reviewed, true), /: Nothing was merged: acme\/shop#482 moved to fffffff after its review at 7d02c99\. Look at the review again\.$/)
+  assert.deepEqual(moved.sent(), [])
+
+  // Moved while the user was confirming: refused at the yes, before anything is sent.
+  const confirming = pullSeat(t)
+  const asked = await confirming.reviews.preview(confirming.id, 'approve-merge', '', reviewed, true)
+  confirming.github.head = NEWER
+  await assert.rejects(confirming.reviews.verdict(confirming.id, 'approve-merge', '', asked.confirm, reviewed, true), /moved to fffffff after its review at 7d02c99/)
+  assert.deepEqual(confirming.sent(), [])
+
+  // Pushed just as the merge is asked, after hobkin's last read: GitHub refuses the merge it was held to.
+  const racing = pullSeat(t)
+  const raced = await racing.reviews.preview(racing.id, 'approve-merge', '', reviewed, true)
+  racing.github.pushOnMerge = NEWER
+  await assert.rejects(racing.reviews.verdict(racing.id, 'approve-merge', '', raced.confirm, reviewed, true), /it was not merged: .*Head branch was modified/)
+  assert.deepEqual(racing.merges, [])
+  assert.equal(racing.reviews.status(racing.id).mergeAsked?.state, 'failed')
+
+  // A yes to an exact preview is no yes without it, nor the other way round.
+  const twice = pullSeat(t)
+  const plain = await twice.reviews.preview(twice.id, 'approve-merge', '', reviewed)
+  await assert.rejects(twice.reviews.verdict(twice.id, 'approve-merge', '', plain.confirm, reviewed, true), /has changed since it was shown/)
+  const pinned = await twice.reviews.preview(twice.id, 'approve-merge', '', reviewed, true)
+  await assert.rejects(twice.reviews.verdict(twice.id, 'approve-merge', '', pinned.confirm, reviewed), /has changed since it was shown/)
+  assert.deepEqual(twice.sent(), [])
+
+  // Without the full reviewed commit, or without a review to hold it to, nothing is merged.
+  await assert.rejects(twice.reviews.preview(twice.id, 'approve-merge', '', reviewed.slice(0, 7), true), /names the full commit its review was built from/)
+  await assert.rejects(twice.reviews.preview(twice.id, 'approve-merge', '', undefined, true), /names the full commit its review was built from/)
+  await assert.rejects(twice.reviews.preview(twice.id, 'approve-merge', '', NEWER, true), /this review was built at 7d02c99, not at fffffff/)
+  const unreviewed = pullSeat(t, { unreviewed: true })
+  await assert.rejects(unreviewed.reviews.preview(unreviewed.id, 'approve-merge', '', reviewed, true), /no review of it here to hold its merge to/)
+  assert.deepEqual([...twice.sent(), ...unreviewed.sent()], [])
 })
 
 test('a reviewed pull request that GitHub says is no longer open leaves the list, whoever merged or closed it', async (t) => {

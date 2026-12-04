@@ -77,7 +77,9 @@ export async function answerAgentRequest(seat: AgentRequestsSeat, request: unkno
       return refused('Nothing was done: review.action needs id, the full reviewed head, and verdict. It takes no agent-written summary or confirmation.')
     }
     if (await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn is no longer current. Refresh and look again.')
-    const pinned = { id: review, head, verdict, summary: '' }
+    // Exact: the host holds the preview and the verdict to this commit alone, read fresh where the change lives, and a
+    // merge goes to its code host carrying it, so a commit pushed after the review can never land on this yes.
+    const pinned = { id: review, head, verdict, summary: '', exact: true }
     let preview: VerdictPreview | null = null
     if (verdict !== 'remove-review') {
       const result = await seat.run('review.preview', pinned)

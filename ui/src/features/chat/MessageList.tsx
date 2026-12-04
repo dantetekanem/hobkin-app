@@ -87,7 +87,7 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
               >
                 {day.label}
               </h2>
-              <ol className="flex flex-col gap-4">
+              <ol className="flex flex-col [&>li+li]:mt-4 [&>li[data-notice]+li[data-notice]]:mt-1">
                 {day.entries.map((entry) => (
                   <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} />
                 ))}
@@ -134,7 +134,11 @@ const Row = memo(function Row({ entry, order }: { entry: Entry; order: number | 
   if (writing && (!text || !visible)) return null
   const mine = entry.kind === 'message' && entry.role === 'user'
   return (
-    <li className="min-w-0">
+    <li
+      data-notice={entry.kind === 'notice' ? '' : undefined}
+      // Extend only the background paint; the scroll pane clips it at its edges without changing row widths.
+      className={cn('min-w-0', entry.kind === 'notice' && 'relative isolate [--notice-bg:var(--hb-surface-2)] dark:[--notice-bg:var(--hb-surface)] px-2 py-3 before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-[var(--notice-bg)] before:opacity-[var(--hb-opacity,1)] before:[box-shadow:0_0_0_100vmax_var(--notice-bg)] before:[clip-path:inset(0_-100vmax)]')}
+    >
       <div
         className={cn('group/row flex min-w-0', entry.kind !== 'notice' ? 'flex-col gap-1' : 'items-baseline gap-2', mine && 'items-end')}
       >

@@ -765,8 +765,8 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.show': ({ id, step, node }) => reviews.show(id, { step, node }),
     'review.show-code': ({ id, ...place }) => reviews.showCode(id, place),
     'review.note': ({ id, ...note }) => ({ id: reviews.note(id, note).id }),
-    // `head` is the commit of the review on the user's screen: a verdict never acts on another one.
-    'review.preview': ({ id, verdict, summary, head }) => reviews.preview(id, verdict, summary, head),
-    'review.verdict': ({ id, verdict, summary, confirm, head }) => reviews.verdict(id, verdict, summary, confirm, head),
+    // `head` is the commit of the review on the user's screen: a verdict never acts on another one. `exact` holds it to that commit alone.
+    'review.preview': ({ id, verdict, summary, head, exact }) => reviews.preview(id, verdict, summary, head, exact === true),
+    'review.verdict': ({ id, verdict, summary, confirm, head, exact }) => reviews.verdict(id, verdict, summary, confirm, head, exact === true),
   }
 }

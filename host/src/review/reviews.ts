@@ -504,6 +504,8 @@ const PULL_QUIET_MS = 10 * 60_000
 
 /** A version of something the background prepares, which it looks at once: its commit, and when it last changed on its host. */
 const versionOf = (head: string | null, updatedAt: string | null = null) => `${head ?? ''}@${updatedAt ?? ''}`
+/** A whole commit id, SHA-1 or SHA-256: what an exact verdict is held to, never a prefix. */
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 /**
  * The rules the host draws a graph by. A review asked for whose graph was drawn by older rules is drawn again: 2 is the
@@ -1935,30 +1937,40 @@ export class Reviews {
    * What a verdict will do, built from the review and the notes in the home, with the token that lets it go.
    * Nothing is sent here. `head` is the commit of the review on the user's screen: when the host holds a review of
    * another commit, prepared again since, it is refused, so nobody answers one review with what another would do.
+   * `exact` holds it to that commit alone, as `planned` says.
    */
-  async preview(id: string, verdict: Verdict, summary: string, head?: string): Promise<VerdictPreview> {
-    const planned = await this.planned(id, verdict, summary, head)
+  async preview(id: string, verdict: Verdict, summary: string, head?: string, exact = false): Promise<VerdictPreview> {
+    const planned = await this.planned(id, verdict, summary, head, exact)
     const pin = planned.merge?.head ?? planned.plan?.head ?? planned.review?.change.head
     if (verdict === 'approve-merge' && pin) this.mergePreviews.set(reviewIdOf(this.target(id)), { confirm: planned.preview.confirm, head: pin })
     return planned.preview
   }
 
-  /** The preview, and the review, card and pull request it was built from, so a verdict does exactly what was shown. */
-  private async planned(id: string, verdict: Verdict, summary: string, head?: string): Promise<Planned> {
+  /**
+   * The preview, and the review, card and pull request it was built from, so a verdict does exactly what was shown.
+   * `exact`, as a review's own agent asks it, holds the verdict to `head`, the full commit its review was built from: a
+   * merge goes only at that very commit, read fresh where it lives, and one that moved, has no review, or cannot be held
+   * to that commit is refused before anything is sent.
+   */
+  private async planned(id: string, verdict: Verdict, summary: string, head?: string, exact = false): Promise<Planned> {
     const target = this.target(id)
+    if (exact && (head == null || !FULL_COMMIT.test(head))) throw new Unavailable('Nothing was done: an exact verdict names the full commit its review was built from.')
     if (verdict === 'approve-merge' && !this.opened.has(id) && !this.options.store.latest(target)) {
+      if (exact) throw new Unavailable('Nothing was merged: there is no review of it here to hold its merge to.')
       return this.unreviewedMerge(id, target, head)
     }
     const loaded = this.loaded(id)
     const { files, review: prepared, meta } = loaded
     const review = this.shown(target, loaded)
     const at = review.change.head
-    // Every token holds the commit it was shown for, so no verdict ever acts on another one.
-    const token = (...shown: unknown[]) => sha256(JSON.stringify([target.kind, id, verdict, review.change.base, at, ...shown]))
+    if (exact && at !== head) throw new Unavailable(`Nothing was done: this review was built at ${at.slice(0, 7)}, not at ${head!.slice(0, 7)}. Look at the review again.`)
+    // Every token holds the commit it was shown for, so no verdict ever acts on another one, and an exact one says so.
+    const token = (...shown: unknown[]) => sha256(JSON.stringify([target.kind, id, verdict, review.change.base, at, ...(exact ? ['exact'] : []), ...shown]))
     // A merged change is merged whatever the verdict, and one being brought up to date to merge has the user's word already.
     const landing = this.landingOf(target)
     if (landing?.state === 'merged') return { review, card: null, done: mergedWords(landing), preview: { verdict, lines: [mergedWords(landing)], confirm: token('merged', landing.sha ?? null) } }
     if (landing?.state === 'refreshing' && verdict === 'approve-merge') {
+      if (exact) throw new Unavailable(`Nothing was merged: it is being brought up to date, which makes a new commit, so it cannot merge at ${at.slice(0, 7)}.`)
       const said = landing.message ?? 'It is being brought up to date already, and hobkin merges it once that run ends well.'
       return { review, card: null, done: said, preview: { verdict, lines: [said], confirm: token('refreshing') } }
     }
@@ -2014,6 +2026,8 @@ export class Reviews {
       }
       const lineComments = (post: PullReviewPost) => (post.comments.length ? `with ${post.comments.length === 1 ? 'one comment' : `${post.comments.length} comments`} on lines` : 'with no comments on lines')
       const pinned = `At commit ${at.slice(0, 7)}, the one this review was built from. GitHub refuses if the pull request has moved since.`
+      // A named host merges on a comment, which nothing holds to one commit, so an exact merge is never asked there.
+      if (verdict === 'approve-merge' && target.host && exact) throw new Unavailable(`Nothing was merged: ${target.host} merges on a comment, which cannot hold its merge to ${at.slice(0, 7)}. Merge it from the review screen.`)
       if (verdict === 'approve-merge' && target.host) return this.hostMergePlan({ target, name, review, notes, summary, loose, at, token })
       if (verdict === 'approve-merge') {
         const { mine, method, base, head: now, ref, defaultBranch } = await this.pullFacts(target)
@@ -2021,6 +2035,8 @@ export class Reviews {
         // It merges where the pull request is now, which the preview says: a head that moved since the review is no refusal.
         const reviewed = head != null && !at.startsWith(head) ? head : at
         if (!now) throw new Unavailable(`GitHub did not identify the exact head of ${name}.`)
+        // An exact merge only at the reviewed commit, as GitHub says it is now: the merge then carries that commit.
+        if (exact && now !== at) throw new Unavailable(`Nothing was merged: ${name} moved to ${now.slice(0, 7)} after its review at ${at.slice(0, 7)}. Look at the review again.`)
         const current = now
         const movedOn = !(current.startsWith(reviewed) || reviewed.startsWith(current))
         const said = movedOn ? await this.pullMovedWords(target, reviewed, current, base) : null
@@ -2101,9 +2117,13 @@ export class Reviews {
       } catch (error) {
         throw new Unavailable(messageOf(error))
       }
+      // An exact merge lands the reviewed commit itself: not a branch that moved, nor one a refresh would write again.
+      if (exact && plan.head !== at) throw new Unavailable(`Nothing was merged: its branch moved to ${plan.head.slice(0, 7)} after the review at ${at.slice(0, 7)}. Look at the review again.`)
+      if (exact && plan.route === 'refreshMerge' && !card.pr) throw new Unavailable(`Nothing was merged: it conflicts with ${plan.into}, and bringing it up to date makes a new commit, so it cannot merge at ${at.slice(0, 7)}.`)
       return { review, card, plan, preview: { verdict, lines: landingLines(plan, card.pr, this.status(id).carried), confirm: token(plan) } }
     }
     if (verdict === 'approve-merge') {
+      if (exact && card.landing === 'refreshMerge' && !card.pr) throw new Unavailable(`Nothing was merged: it is brought up to date before it merges, which makes a new commit, so it cannot merge at ${at.slice(0, 7)}.`)
       return { review, card, preview: { verdict, lines: [card.yes, `${reviewedAt(at, this.status(id).carried)} A branch that moved since is refused.`], confirm: token(card.landing) } }
     }
     const note = askForChanges(review, notes, summary)
@@ -2357,7 +2377,7 @@ export class Reviews {
    * when given, the commit of the review they were shown. A pull request gets one GitHub review through gh, and
    * approve and merge merges it too; a finished change gets one of hobkin's own work actions.
    */
-  async verdict(id: string, verdict: Verdict, summary: string, confirm: string, head?: string): Promise<{ message: string }> {
+  async verdict(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false): Promise<{ message: string }> {
     // One verdict at a time on a review, from however many windows: the same yes again joins the one under way.
     const key = reviewIdOf(this.target(id))
     const under = this.deciding.get(key)
@@ -2370,7 +2390,7 @@ export class Reviews {
       this.skipForMerge(id, shown.head)
       this.mergePreviews.delete(key)
     }
-    const done = this.decide(id, verdict, summary, confirm, head)
+    const done = this.decide(id, verdict, summary, confirm, head, exact)
     this.deciding.set(key, { confirm, done })
     try {
       const said = await done
@@ -2384,14 +2404,14 @@ export class Reviews {
     }
   }
 
-  private async decide(id: string, verdict: Verdict, summary: string, confirm: string, head?: string): Promise<{ message: string }> {
-    if (verdict !== 'approve-merge') return this.give(id, verdict, summary, confirm, head)
+  private async decide(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false): Promise<{ message: string }> {
+    if (verdict !== 'approve-merge') return this.give(id, verdict, summary, confirm, head, exact)
     // A merge the user asked for is kept until it happens: one that is refused, or that waits for something first,
     // stays in the list with why, so a yes that did not land is never lost from sight.
     const target = this.target(id)
     const at = new Date(this.now()).toISOString()
     try {
-      const { waiting, ...done } = await this.give(id, verdict, summary, confirm, head)
+      const { waiting, ...done } = await this.give(id, verdict, summary, confirm, head, exact)
       // A named host merges in its own time: the merge waits, with what the host does, until the host has closed it.
       if (waiting != null) {
         this.options.store.saveMergeAsked(target, { at, state: 'waiting', message: waiting, confirm })
@@ -2431,10 +2451,11 @@ export class Reviews {
     return undefined
   }
 
-  private async give(id: string, verdict: Verdict, summary: string, confirm: string, head?: string): Promise<{ message: string; waiting?: string }> {
+  private async give(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false): Promise<{ message: string; waiting?: string }> {
     // Done with what the token was checked against: a review prepared again meanwhile is never the one acted on.
-    let planned = await this.planned(id, verdict, summary, head)
-    if (verdict === 'approve-merge' && planned.preview.confirm !== confirm) {
+    let planned = await this.planned(id, verdict, summary, head, exact)
+    // An exact merge has its review to hold it to, so it is never taken for a merge without one.
+    if (verdict === 'approve-merge' && planned.preview.confirm !== confirm && !exact) {
       const unreviewed = await this.unreviewedMerge(id, this.target(id), head).catch(() => null)
       if (unreviewed?.preview.confirm === confirm) planned = unreviewed
     }

@@ -1,4 +1,4 @@
-import { EdgeLabelRenderer, useStore, type EdgeProps } from '@xyflow/react'
+import { EdgeLabelRenderer, useNodesStore, type EdgeProps } from '@xyflow/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { wirePins } from '#shared/review/layout.ts'
@@ -45,7 +45,7 @@ function WireComponent({ id, source, target }: EdgeProps) {
 
   // The pins are worked out from where the nodes are, not from measured handles: the screen arrives scaled,
   // and a handle measured mid-flight would stay a few pixels off for good.
-  const ends = useStore(
+  const ends = useNodesStore(
     useCallback(
       (flow) => {
         const from = flow.nodeLookup.get(source)?.internals.positionAbsolute

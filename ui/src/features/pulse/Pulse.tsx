@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type AnimationEvent, type CSSProperties, type ReactNode } from 'react'
 import { pulseLine, pulsesOf, type PulseTone, type RunPulse } from '#shared/protocol/pulse.ts'
 import { useStill } from '@/app/still.ts'
 import { useAgentActivityOf, type AgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
@@ -94,54 +94,111 @@ export function WorkingPulse({ run, fallback, className }: { run: string | null;
   settled.current = settleAction(settled.current, actionOf(pulse, waiting), now, pulse.startedAt)
   const { shown } = settled.current
   const line = workingLineOf({ pulse, settled: shown, verbs: verbs[shown.action], now })!
-  return (
-    <span className={cn('tabular-nums', className)}>
-      <Verb verb={line.verb} />
-      <span className="ml-1.5">{line.count}</span>
+  const rest = (
+    <>
+      {line.count}
       {line.notice ? <> · <span className={TONE_TEXT[line.tone]}>{line.notice}</span></> : null}
+    </>
+  )
+  // A row, so the verb stays whole and what follows it can glide while the verb turns, and still end in an ellipsis.
+  return (
+    <span className={cn('flex tabular-nums', className)}>
+      <Verb verb={line.verb} rest={rest} />
     </span>
   )
 }
 
-/** How long each letter takes to turn before the next one does, left to right. */
-const LETTER_MS = 55
+/** The verb the line says while it turns into the next one: the word it leaves, and how wide each word is. */
+interface Turn {
+  from: string
+  fromWidth: number
+  toWidth: number
+}
 
 /**
- * The verb, with a light sweeping across it (pulse.css). When it changes, it turns into the next one letter by letter
- * from left to right: the letters already turned are the new word's, the one turning comes in softly, and the rest are
- * still the old word's, so the word is only ever as wide as what it shows. Held still, the next takes its place at once.
+ * The verb, with a light sweeping across it (pulse.css), and the rest of the line after it. A new verb waits for the
+ * light's next pass and turns under it, left to right: ahead of the light's middle the old word, behind it the new one.
+ * The rest of the line glides to where the new word ends, out before a longer word comes in and back after a shorter
+ * one. The light keeps its beat, and only transforms move, so a busy window cannot make the change stutter. Held still,
+ * the next verb takes its place at once.
  */
-function Verb({ verb }: { verb: string }) {
+function Verb({ verb, rest }: { verb: string; rest: ReactNode }) {
   const still = useStill()
-  const [turning, setTurning] = useState<{ from: string; to: string; at: number } | null>(null)
-  const [said, setSaid] = useState(verb)
-  if (verb !== said) {
-    setSaid(verb)
-    if (!still) setTurning({ from: turning ? turning.to : said, to: verb, at: 0 })
-  }
-  useEffect(() => {
-    if (!turning) return
-    const last = Math.max(turning.from.length, turning.to.length)
-    const timer = setTimeout(() => setTurning(turning.at >= last ? null : { ...turning, at: turning.at + 1 }), LETTER_MS)
-    return () => clearTimeout(timer)
-  }, [turning])
-  if (still) return <>{verb}</>
-  if (turning) {
-    const { from, to, at } = turning
+  const [word, setWord] = useState(verb)
+  const [turn, setTurn] = useState<Turn | null>(null)
+  const box = useRef<HTMLSpanElement>(null)
+  const next = useRef<HTMLSpanElement>(null)
+
+  if (still) {
+    // Held still, nothing turns: the line says the verb as it is, and goes on from it once things move again.
+    if (word !== verb || turn) {
+      setWord(verb)
+      setTurn(null)
+    }
     return (
-      <span className="whitespace-pre" aria-label={to}>
-        <span aria-hidden="true">{to.slice(0, at)}</span>
-        <span key={at} aria-hidden="true" className="pulse-turn-in">{to.slice(at, at + 1)}</span>
-        <span aria-hidden="true" className="opacity-70">{from.slice(at + 1)}</span>
-      </span>
+      <>
+        {verb}
+        <span className="ml-1.5 min-w-0 truncate">{rest}</span>
+      </>
     )
   }
+
+  const pending = verb !== word
+
+  // Each pass of the light ends with it off the word, so a waiting verb turns in as the next pass begins.
+  const passed = (event: AnimationEvent<HTMLSpanElement>) => {
+    if (event.animationName !== 'pulse-shine' || turn || !pending) return
+
+    const fromWidth = box.current?.getBoundingClientRect().width
+    const toWidth = next.current?.getBoundingClientRect().width
+    if (fromWidth === undefined || toWidth === undefined) return
+
+    setTurn({ from: word, fromWidth, toWidth })
+    setWord(verb)
+  }
+
+  const turned = (event: AnimationEvent<HTMLSpanElement>) => {
+    if (event.animationName === 'pulse-shine') setTurn(null)
+  }
+
+  // While it turns, the verb keeps the wider word's room, and the rest of the line glides by the difference.
+  const words = turn ? <Swap from={turn.from} to={word} /> : word
+  const room = turn ? ({ '--pulse-span': `${Math.max(turn.fromWidth, turn.toWidth)}px` } as CSSProperties) : undefined
+  const glide = turn ? (turn.toWidth > turn.fromWidth ? 'pulse-glide-out' : 'pulse-glide-in') : undefined
+  const shift = turn ? ({ '--pulse-shift': `${-Math.abs(turn.toWidth - turn.fromWidth)}px` } as CSSProperties) : undefined
+
   return (
-    <span className="relative inline-block">
-      {verb}
-      <span aria-hidden="true" className="pulse-shine">
-        <span>{verb}</span>
+    <>
+      <span ref={box} className={cn('pulse-verb', turn && 'pulse-turn')} style={room} onAnimationIteration={passed} onAnimationEnd={turned}>
+        {/* The word in the line's flow. While it turns, it only holds the place, and the gates draw both words. */}
+        <span className={turn ? 'text-transparent' : undefined}>{word}</span>
+        {turn ? words : null}
+        <span key={turn ? 'turn' : 'rest'} aria-hidden="true" className="pulse-shine">
+          <span>{words}</span>
+        </span>
+        {pending && !turn ? (
+          <span ref={next} aria-hidden="true" className="pulse-next">
+            {verb}
+          </span>
+        ) : null}
       </span>
-    </span>
+      <span className={cn('ml-1.5 min-w-0 truncate', glide)} style={shift}>
+        {rest}
+      </span>
+    </>
+  )
+}
+
+/** The old word ahead of the light's middle and the new word behind it, each through its own gate (pulse.css). */
+function Swap({ from, to }: { from: string; to: string }) {
+  return (
+    <>
+      <span aria-hidden="true" className="pulse-gate pulse-gate-old">
+        <span>{from}</span>
+      </span>
+      <span aria-hidden="true" className="pulse-gate pulse-gate-new">
+        <span>{to}</span>
+      </span>
+    </>
   )
 }
