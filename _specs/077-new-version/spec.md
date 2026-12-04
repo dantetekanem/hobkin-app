@@ -55,6 +55,14 @@ hobkin knows which version it is and the newest version on GitHub. When a new on
 - A8. `host/test/new-version.test.ts` › "Update opens one agent in the copy, told both versions and the branch, and opens it again while it is there"; check: Update pressed in a window of a copy one version behind opens the agent, and it brings the copy up to date.
 - A9. `host/test/new-version.test.ts` › "a copy on another branch, with uncommitted changes, or with commits its origin lacks reads what is in the way, and its agent is told"
 
+### Notice model (A7, partial)
+
+`_specs/tla/notifications/VersionNotice.tla` and `_specs/tla/notifications/VersionNotice.cfg` model `watchNewVersion` observations and window closure. `Observe` admits only a changed available notice key; `Stop` suppresses late replies. The four theorems establish initial safety, step preservation, admission and closure. The bounded keys stand for two versions and one changed warning; observations represent completed reads, not the network schedule. The focused UI test checks this projection, including failed reads and a late reply. Actual toast layout, button behavior and native window evidence are not established. The host (002-host) and packaged updater (016-packaging) boundaries and A1/A5/A6/A8/A9 are outside this partial proof.
+
+### Version order model (A1, numeric comparison)
+
+`_specs/tla/notifications/VersionOrder.tla` and `_specs/tla/notifications/VersionOrder.cfg` model the pure comparison in `host/src/new-version.ts` (`isNewer`). `Observe` admits a pair of ranked values; the initialization, preservation and rejection theorems forbid a newer result for equal, lower or absent values. Ranks abstract the ordered versions `0.2.9`, `0.2.10`, `0.3.0-beta.1`, `0.3.0`, `1.0.0`, with zero for unknown. `host/test/version-order.test.ts` checks every pair and rejects lexical ordering. This finite comparison does not establish arbitrary version parsing, origin discovery, refresh timing or any update operation.
+
 ## Steps
 
 - [x] S1 (A1, A2, A3, A4, A5, A6). The host's look and Update, with `version.read` and `version.update`. `new-version.test.ts` 7 of 7 on Node 26.13.1, on real git repositories in a temporary folder, with a stand-in for the install. Seen through a live host on a scratch copy at 0.2.3: `version.read` found 0.2.4, and `version.update` fast-forwarded the copy and ran `pnpm run bootstrap`.
