@@ -97,12 +97,44 @@ test('two asks at once start one agent', async () => {
   assert.equal(second.already, true)
 })
 
+test('two asks after an agent ends start just one replacement', async () => {
+  const { seat, started, ended } = fakeSeat()
+  const ask = stackHandlers(seat)['review.stack']!
+  const request = { id: 'change:shop:billing' }
+  const first = await ask(request)
+  ended.add(first.hobkin)
+  const [replacement, reused] = await Promise.all([ask(request), ask(request)])
+  assert.equal(started.length, 2)
+  assert.equal(replacement.hobkin, reused.hobkin)
+  assert.equal(replacement.already, false)
+  assert.equal(reused.already, true)
+})
+
 test('a merged change and a repository with no folder are refused in plain words', async () => {
   const merged = fakeSeat({ ...OWN, merged: true })
   await assert.rejects(async () => stackHandlers(merged.seat)['review.stack']!({ id: 'change:shop:billing' }), /This change has merged, so there is nothing to split\./)
   const nowhere = fakeSeat({ ...MINE, folder: null })
   await assert.rejects(async () => stackHandlers(nowhere.seat)['review.stack']!({ id: 'pr:me/shop/7' }), /me\/shop.*on this Mac/)
   assert.equal(merged.started.length + nowhere.started.length, 0)
+})
+
+test('new stack requests obey the recorded admission model for every ownership and fact combination', async () => {
+  const matchesAdmission = (merged: boolean, folder: boolean, starts: number) => starts === Number(!merged && folder)
+  for (const facts of [OWN, MINE, OTHER]) {
+    for (const merged of [false, true]) {
+      for (const landed of [false, true]) {
+        for (const folder of [false, true]) {
+          const recorded = merged || landed
+          const { seat, started } = fakeSeat({ ...facts, merged: recorded, folder: folder ? facts.folder : null })
+          const request = async () => stackHandlers(seat)['review.stack']!({ id: 'change:shop:billing' })
+          if (recorded || !folder) await assert.rejects(request)
+          else await request()
+          assert.ok(matchesAdmission(recorded, folder, started.length))
+        }
+      }
+    }
+  }
+  assert.equal(matchesAdmission(true, true, 1), false, 'a start after a recorded merge is incompatible')
 })
 
 test("only the window sends it: hobkin's own client tool neither lists nor runs it", async () => {

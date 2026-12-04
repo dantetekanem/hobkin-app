@@ -80,8 +80,18 @@ test('stack landing traces match the bounded prefix model and reject an incompat
     const observed = items.map(item => read(h, item).state === 'merged');
     const expected = items.map((_, index) => index < landed);
     assert.deepEqual(observed, expected);
-    if (landed + 1 < items.length) {
-      await assert.rejects(mergeItem(h.root, 'api', items[landed + 1].id, { now: NOW }));
+    const remaining = items.slice(landed);
+    const numbers = remaining.map(item => placeOf(h, item)?.layer ?? 1);
+    const expectedNumbers = remaining.map((_, index) => index + 1);
+    assert.deepEqual(numbers, expectedNumbers);
+    if (remaining.length > 1) {
+      assert.throws(() => assert.deepEqual(numbers, expectedNumbers.with(1, 1)), { name: 'AssertionError' });
+    }
+    for (const blocked of items.slice(landed + 1)) {
+      assert.equal(row(h, blocked).gap, 'stacked');
+      assert.equal(offerFor({ slug: 'api', item: read(h, blocked), unit: {}, gap: row(h, blocked).gap, records: new Map() }).offerable, false);
+      await assert.rejects(publishItem(h.root, 'api', blocked.id, { now: NOW, gh: async () => assert.fail('no host is asked') }), /lands first/);
+      await assert.rejects(mergeItem(h.root, 'api', blocked.id, { now: NOW }), /lands first/);
       assert.deepEqual(items.map(item => read(h, item).state === 'merged'), expected);
       const incompatible = expected.with(landed + 1, true);
       assert.throws(() => assert.deepEqual(observed, incompatible), { name: 'AssertionError' });
@@ -212,4 +222,13 @@ test('branches built on one base each count the layers under their own line, and
   assert.deepEqual([base, left, right].map(item => placeOf(h, item).of), [3, 3, 3]);
   assert.deepEqual([left, right].map(item => placeOf(h, item).below), [base.id, base.id]);
   assert.equal(placeOf(h, left).id, base.id);
+  const observed = [left, right].map(item => placeOf(h, item).base);
+  const expected = [tipOf(h, 'hobkin/base'), tipOf(h, 'hobkin/base')];
+  assert.deepEqual(observed, expected);
+  assert.throws(() => assert.deepEqual(observed, [null, expected[1]]), { name: 'AssertionError' });
+
+  await mergeItem(h.root, 'api', base.id, { now: NOW });
+  await survey(h);
+  assert.deepEqual([left, right].map(item => placeOf(h, item)), [null, null]);
+  assert.deepEqual([left, right].map(item => row(h, item).gap), ['land', 'land']);
 });

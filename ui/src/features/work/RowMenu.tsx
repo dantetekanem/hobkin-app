@@ -4,7 +4,6 @@ import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
 import { finishedReviewId } from '@/features/review/entry.ts'
-import { BIG_CHANGE_LINES } from '@/features/review/stack-start.ts'
 import { useStackStart } from '@/features/review/use-stack-start.ts'
 import type { FinishedChange } from '@/lib/host/index.ts'
 import { openAddress } from '@/lib/open-link.ts'
@@ -14,8 +13,7 @@ import { TryItItem, TryItSheet } from './TryItSheet.tsx'
 
 /**
  * A row's "⋯": every action the change can take, so the row's one action is never the only way. It lists hobkin's own
- * choices for the change in its words, Review, a reply, Try it for a code project's change, and Make it a stack above 300
- * lines. Close without merging asks twice, as it does in the open row. It is one of the row's own controls, in a fixed
+ * choices for the change in its words, Review, a reply, Try it for a code project's change, and Make it a stack. Close without merging asks twice, as it does in the open row. It is one of the row's own controls, in a fixed
  * place right after its one action.
  */
 type Actions = ReturnType<typeof useChangeActions>
@@ -35,7 +33,7 @@ export function RowMenu({ change, live, actions, reviewing, onReply }: { change:
   }
   // The list is worked out only while the menu is open.
   const items = open ? menuItemsOf(change, { canReview: Boolean(reviewId), reviewing, canReply: Boolean(onReply) }) : []
-  const offersStack = Boolean(reviewId) && !change.stack && (change.size?.lines ?? 0) > BIG_CHANGE_LINES
+  const offersStack = Boolean(reviewId)
 
   return (
     <>
