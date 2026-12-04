@@ -40,7 +40,10 @@ test('a goal takes no pull request or issue setting, and code still does', t => 
 
   assert.throws(() => setProjectPrMode(h.root, 'novel', 'draft'), /A goal has no pull requests/);
   assert.throws(() => setProjectIssues(h.root, 'novel', 'all'), /A goal has no GitHub issues/);
-  assert.equal(readProject(h.root, 'novel').prMode, undefined);
+  const noSettings = values => assert.deepEqual(values, [undefined, undefined]);
+  const goal = readProject(h.root, 'novel');
+  noSettings([goal.prMode, goal.issues]);
+  assert.throws(() => noSettings(['draft', undefined]), { name: 'AssertionError' });
   assert.equal(setProjectPrMode(h.root, 'api', 'draft').prMode, 'draft');
 });
 
@@ -52,6 +55,10 @@ test('the user\'s words are written as the directions, and blank words write not
   assert.equal(existsSync(paths(h.root, 'novel').directions), false);
   writeDirections(h.root, 'novel', 'Finish chapter three.\n');
   assert.equal(readFileSync(paths(h.root, 'novel').directions, 'utf8'), 'Finish chapter three.\n');
+  writeDirections(h.root, 'novel', '  \n');
+  const check = text => assert.equal(text, 'Finish chapter three.\n');
+  check(readFileSync(paths(h.root, 'novel').directions, 'utf8'));
+  assert.throws(() => check(''), { name: 'AssertionError' });
 });
 
 test('YOLO mode files nothing on a goal, refuses its switch, leaves it out of the view, and still treats code as before', t => {
@@ -111,7 +118,9 @@ test('status carries a goal\'s kind and how many steps are done, and gives code 
   const { projects } = workStatus(h.root);
 
   const novel = projects.find(({ slug }) => slug === 'novel');
-  assert.deepEqual([novel.kind, novel.done, novel.open], ['goal', 1, 1]);
+  const check = observation => assert.deepEqual(observation, ['goal', 1, 1]);
+  check([novel.kind, novel.done, novel.open]);
+  assert.throws(() => check(['goal', 2, 0]), { name: 'AssertionError' });
   assert.equal('done' in projects.find(({ slug }) => slug === 'api'), false);
 });
 
@@ -246,6 +255,23 @@ test('every project has a repository of its own: a plain folder gets one whose f
   assert.equal(readProject(h.root, 'tool').kind, undefined);
 });
 
+test('repository admission trace preserves a new first commit on a duplicate add', async t => {
+  const h = director(t);
+  const folder = goalFolder(h, 'papers');
+  const snapshot = () => [existsSync(join(folder, '.git')), readProjects(h.root).length];
+  const before = snapshot();
+  await newProject(h.root, { path: folder, kind: 'goal', wants: words });
+  const head = git(folder, 'rev-parse', 'HEAD');
+  const accepted = snapshot();
+  await assert.rejects(newProject(h.root, { path: folder, kind: 'goal', wants: words }));
+  const refused = snapshot();
+  const check = trace => assert.deepEqual(trace, [[false, 0], [true, 1], [true, 1]]);
+  check([before, accepted, refused]);
+  assert.equal(git(folder, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(folder, 'rev-list', '--count', 'HEAD'), '1');
+  assert.throws(() => check([before, accepted, [false, 1]]), { name: 'AssertionError' });
+});
+
 test('an empty folder gets a repository with an empty first commit', async t => {
   const h = director(t);
   const folder = goalFolder(h, 'empty');
@@ -330,7 +356,9 @@ test('a step\'s run ends with one commit of exactly what it changed, recorded on
   assert.equal(item.commit, git(folder, 'rev-parse', 'HEAD'));
   assert.equal(git(folder, 'log', '-1', '--format=%an|%s', 'HEAD'), 'Hobkin|Draft chapter three');
   assert.match(git(folder, 'log', '-1', '--format=%b', 'HEAD'), new RegExp(id));
-  assert.deepEqual(git(folder, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['chapter3.md', 'notes.md']);
+  const check = paths => assert.deepEqual(paths, ['chapter3.md', 'notes.md']);
+  check(git(folder, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort());
+  assert.throws(() => check(['chapter3.md', 'mine.md', 'notes.md']), { name: 'AssertionError' });
   assert.equal(git(folder, 'status', '--porcelain'), 'M mine.md');
 });
 

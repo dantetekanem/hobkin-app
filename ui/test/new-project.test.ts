@@ -43,6 +43,18 @@ test('an answer for older text is no answer: the line says it is looking', () =>
   assert.equal(folderLine({ ...form, looked: { asked: '~/Projects/app', look: look() } }), 'Looking…')
 })
 
+test('form admission follows the modeled lookup and description traces', () => {
+  const ready = formFor({ found: { git: false }, wants: 'Draft chapter three' })
+  const stale = { ...ready, folder: '~/Projects/other' }
+  const blankGoal = { ...ready, wants: ' ' }
+  const trace = [ready, stale, blankGoal, { ...blankGoal, picked: 'code' as const }]
+  const allowed = [true, false, false, true]
+  const check = (observed: boolean[]) => assert.deepEqual(observed, allowed)
+  const observed = trace.map(form => newProjectArgs(form) !== null)
+  check(observed)
+  assert.throws(() => check([true, true, false, true]), { name: 'AssertionError' })
+})
+
 test('the kind follows the folder until the user picks, and either kind can be picked for any folder', () => {
   const repository = formFor({ found: { git: true } })
   const plainFolder = formFor({ found: { git: false } })
@@ -127,6 +139,26 @@ test('N opens the popup alone, once, outside fields; Command+Enter adds', () => 
   assert.equal(opensNewProject({ ...press, key: 'w' }), false)
   assert.equal(addsFromKey({ key: 'Enter', metaKey: true, ctrlKey: false }), true)
   assert.equal(addsFromKey({ key: 'Enter', metaKey: false, ctrlKey: false }), false)
+})
+
+test('keyboard openings conform to the bounded input ownership model', () => {
+  const observations: boolean[] = []
+  const allowed: boolean[] = []
+  for (const key of ['n', 'w']) {
+    for (const modified of [false, true]) {
+      for (const repeat of [false, true]) {
+        for (const handled of [false, true]) {
+          for (const typing of [false, true]) {
+            observations.push(opensNewProject({ key, metaKey: modified, ctrlKey: false, altKey: false, repeat, handled, typing }))
+            allowed.push(key === 'n' && !modified && !repeat && !handled && !typing)
+          }
+        }
+      }
+    }
+  }
+  const check = (trace: boolean[]) => assert.deepEqual(trace, allowed)
+  check(observations)
+  assert.throws(() => check(observations.map((value, index) => index === 1 ? true : value)), { name: 'AssertionError' })
 })
 
 test('the keyboard goes to the project’s row on Work and its card on YOLO mode', () => {
