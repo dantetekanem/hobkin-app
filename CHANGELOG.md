@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.15 — 2026-12-04
+
+- Up to six agents can share the screen, never more than three across or two down: two by two, three in a row, three by two, or a shape in between. Drop an agent on the edge of a page to put it beside that page, or on its middle to take its place. Drag a page by its face onto another page to move it there or swap the two, and drag any line between pages to resize them.
+- Separate, and ⌃Z, now take just that page off the screen while the others stay. Press ⌃Z again to take the next one off, newest first. The agents row shows the group as one item with a small map of where each page stands.
+- When a review's change merges, its "review is ready" line in Chat turns into "Merged: …" with View merged review.
+
 ## 0.4.14 — 2026-12-04
 
 - Window preferences now live in an editable `ui-settings.json` file. Settings shows its location. Existing preferences are carried over, manual edits appear when the window regains focus, and malformed files are never silently replaced.
