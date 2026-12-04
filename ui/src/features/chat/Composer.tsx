@@ -290,7 +290,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}
                 />
-                <SendButton turnRunning={turnRunning} canSend={canSend} stopping={stopping} onStop={() => stop()} />
+                <SendButton turnRunning={turnRunning} canSend={canSend} stopping={stopping} onStop={() => stop()} onSendKey={runSendKey} />
               </div>
             </form>
           </div>

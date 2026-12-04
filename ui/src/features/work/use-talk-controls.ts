@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { sameFields } from '@/lib/host/frame.ts'
 import { runCommand, useHost, useHostEqual } from '@/lib/host/index.ts'
-import { composerKey } from '../chat/composer-keys.ts'
+import { composerKey, type ComposerKeyAction } from '../chat/composer-keys.ts'
 import { STOP_ARMED_MS, stopKey } from '../chat/stop-key.ts'
 import { armedAt, type ArmedStop } from '../chat/stop-turn.ts'
 import { executionKey } from './actions.ts'
@@ -43,6 +43,8 @@ export interface TalkControls {
   takeBack: () => Promise<void>
   /** Puts what a turn gave back unread into the box, as a message that interrupted it does. */
   giveBack: (unsent: readonly TakenBack[]) => void
+  /** Does what a sending key asks, for the keys and for the button's list alike. */
+  runSendKey: (action: ComposerKeyAction['do']) => void
   /** The keys the box shares with the main chat. True when the key was used; Escape with no turn running is left to the page. */
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
 }
@@ -93,6 +95,22 @@ export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
     }
   }
 
+  const runSendKey = (action: ComposerKeyAction['do']) => {
+    switch (action) {
+      case 'send':
+        return box.send()
+      case 'follow-up':
+      case 'interrupt':
+        return box.send(undefined, action)
+      case 'continue':
+        return box.send(CONTINUE_WORDS)
+      case 'dequeue':
+        return void takeBack()
+      case 'nothing':
+        return
+    }
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.defaultPrevented) return false
     const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
@@ -113,27 +131,10 @@ export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
       { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey },
       { turnRunning: working, canSend: box.canSend, empty: box.empty, stopped, queued: box.queued },
     )
-    switch (action?.do) {
-      case undefined:
-        return false
-      case 'send':
-        box.send()
-        break
-      case 'follow-up':
-      case 'interrupt':
-        box.send(undefined, action.do)
-        break
-      case 'continue':
-        box.send(CONTINUE_WORDS)
-        break
-      case 'dequeue':
-        void takeBack()
-        break
-      case 'nothing':
-        break
-    }
+    if (!action) return false
+    runSendKey(action.do)
     return true
   }
 
-  return { talk, working, stopping, stopArmed: armedSince !== null, stopped, stop, force, takeBack, giveBack, onKeyDown }
+  return { talk, working, stopping, stopArmed: armedSince !== null, stopped, stop, force, takeBack, giveBack, runSendKey, onKeyDown }
 }

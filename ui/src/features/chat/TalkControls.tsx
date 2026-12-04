@@ -1,5 +1,6 @@
 import { ArrowUp, Square } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import type { ReactNode } from 'react'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { spring, tween } from '@/lib/motion.ts'
@@ -16,6 +17,8 @@ export interface SendButtonProps {
   canSend: boolean
   stopping: boolean
   onStop: () => void
+  /** What the box's sending keys do (`composer-keys.ts`), for the list's entries: Enter steers, Alt+Enter follows up, Control+Enter interrupts. */
+  onSendKey: (action: 'send' | 'follow-up' | 'interrupt') => void
   /** What the button sends to and stops, for a screen reader: "Send", "Stop hobkin", "Stop this agent". */
   sendLabel?: string
   stopLabel?: string
@@ -33,8 +36,11 @@ const LOOK = {
   empty: 'border-transparent bg-surface-2 text-muted-foreground',
 } as const
 
-/** Send, and Stop while a turn runs, in the same place and size, so nothing moves when it swaps. Its hover lists the keys for each. */
-export function SendButton({ turnRunning, canSend, stopping, onStop, sendLabel = 'Send', stopLabel = 'Stop hobkin', className }: SendButtonProps) {
+/**
+ * Send, and Stop while a turn runs, in the same place and size, so nothing moves when it swaps. Its hover lists the keys
+ * for each, and while a turn runs each entry of that list does what its keys do.
+ */
+export function SendButton({ turnRunning, canSend, stopping, onStop, onSendKey, sendLabel = 'Send', stopLabel = 'Stop hobkin', className }: SendButtonProps) {
   const icon = 'col-start-1 row-start-1 transition-[opacity,transform] duration-[140ms] ease-out'
   const look = turnRunning ? 'stop' : canSend ? 'ready' : 'empty'
   return (
@@ -59,15 +65,11 @@ export function SendButton({ turnRunning, canSend, stopping, onStop, sendLabel =
       </TooltipTrigger>
       <TooltipContent>
         {turnRunning ? (
-          <span className="grid grid-cols-[auto_auto] items-center gap-x-3 gap-y-1">
-            <span>Stop</span>
-            <span className="flex gap-1"><Kbd>esc</Kbd><Kbd>esc</Kbd><Kbd>⌃C</Kbd></span>
-            <span>Steer</span>
-            <Kbd>↵</Kbd>
-            <span>Send after the turn</span>
-            <Kbd>⌥↵</Kbd>
-            <span>Stop and send now</span>
-            <Kbd>⌃↵</Kbd>
+          <span className="-my-0.5 -ml-1.5 grid grid-cols-[auto_auto] items-center gap-x-3">
+            <TurnEntry label="Stop" keys={<span className="flex gap-1"><Kbd>esc</Kbd><Kbd>esc</Kbd><Kbd>⌃C</Kbd></span>} onClick={onStop} />
+            <TurnEntry label="Steer" keys={<Kbd>↵</Kbd>} disabled={!canSend} onClick={() => onSendKey('send')} />
+            <TurnEntry label="Send after the turn" keys={<Kbd>⌥↵</Kbd>} disabled={!canSend} onClick={() => onSendKey('follow-up')} />
+            <TurnEntry label="Stop and send now" keys={<Kbd>⌃↵</Kbd>} disabled={!canSend} onClick={() => onSendKey('interrupt')} />
           </span>
         ) : (
           <>
@@ -76,6 +78,21 @@ export function SendButton({ turnRunning, canSend, stopping, onStop, sendLabel =
         )}
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+/** One entry of the list Stop shows: what it does to the turn, its keys beside it, and a click that does the same. */
+function TurnEntry({ label, keys, disabled, onClick }: { label: string; keys: ReactNode; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="col-span-2 grid grid-cols-subgrid items-center rounded-sm px-1.5 py-0.5 text-left transition-colors duration-[140ms] ease-out hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
+    >
+      <span>{label}</span>
+      {keys}
+    </button>
   )
 }
 

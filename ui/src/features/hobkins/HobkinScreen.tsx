@@ -991,6 +991,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
             canSend={canSend}
             stopping={controls.stopping}
             onStop={controls.stop}
+            onSendKey={controls.runSendKey}
             sendLabel={working ? 'Send to the turn in flight' : 'Send'}
             stopLabel="Stop this turn"
             className="size-9"

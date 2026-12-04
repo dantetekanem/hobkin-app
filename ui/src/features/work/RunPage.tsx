@@ -632,6 +632,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
             canSend={canSend}
             stopping={controls.stopping}
             onStop={controls.stop}
+            onSendKey={controls.runSendKey}
             sendLabel={answering ? 'Send the answer' : 'Send to this agent'}
             stopLabel="Stop this agent"
             className="size-9"
