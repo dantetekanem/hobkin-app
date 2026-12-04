@@ -73,6 +73,7 @@ export function projectPerformance(root, runs, { connection = 'connected', asOf 
   const tail = recentPerformanceEvents(root);
   const events = new Map(tail.events.map(event => [JSON.stringify([event.runId, event.sessionId]), event]));
   const parents = runs.filter(run => metricId(run.id) && !run.parentRunId);
+  let helperEvents;
   const selected = [...parents.filter(run => run.status === 'running'), ...parents.filter(run => run.status !== 'running')].slice(0, 100);
   return { schemaVersion: 1, connection, stale: connection !== 'connected', asOf: metricTime(asOf),
     scope: 'own-parent-and-helpers', helpers: 'owned',
@@ -90,7 +91,7 @@ export function projectPerformance(root, runs, { connection = 'connected', asOf 
       const previous = Array.isArray(savedTelemetry?.runs)
         ? savedTelemetry.runs.slice(0, 100).find(row => row?.runId === run.id && row.sessionId === sessionId)
         : null;
-      const helperEvents = tail.events.filter(item => item.ownedHelper?.id === item.runId && terminalHelper(item.ownedHelper.status))
+      helperEvents ??= tail.events.filter(item => item.ownedHelper?.id === item.runId && terminalHelper(item.ownedHelper.status))
         .map(item => ({ ...item.ownedHelper, sessionId: item.sessionId, performance: item.schemaVersion === 1 ? item : null }));
       return { runId: run.id, sessionId: metricId(sessionId) ? sessionId : null,
         kind: ['main', 'background'].includes(run.kind) ? run.kind : 'unknown',
