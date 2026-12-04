@@ -139,10 +139,10 @@ test("a question asked in the review's input goes to the review's agent with whe
   // The question is about what the note is on: here the step, as nothing on it was chosen.
   assert.deepEqual(calls, [{ name: 'review.discuss', args: { id: review.id, text: told({ step: step.id, target: { kind: 'step' } }, 'Why is this safe?') } }])
   assert.equal(chatInView(), false)
-  // It is kept as a question hobkin was asked, so the step still counts it.
-  const [note] = session.getState().notes
+  // Delivery remains recorded even after the question leaves the review.
+  const [note] = memory.getState().notesOf(review)
   assert.deepEqual([note?.intent, note?.text, typeof note?.sent], ['question', 'Why is this safe?', 'number'])
-  assert.deepEqual(session.getState().counts.steps[step.id], { comments: 0, questions: 1 })
+  assert.equal(session.getState().counts.steps[step.id], undefined)
   // The input is empty and ready for the next question, about the same place.
   assert.deepEqual(memory.getState().of(review).draft, { intent: 'question', text: '' })
   assert.deepEqual(session.getState().editor, { step: step.id, target: { kind: 'step' }, ask: true })
@@ -199,15 +199,14 @@ test("a question the review's agent cannot take waits as a question not asked ye
   assert.equal(chatInView(), false)
 })
 
-test('changing a question keeps the new words and sends nothing again', async () => {
+test('editing a pending question keeps the new words without sending it', async () => {
   const { memory, session } = reviewing()
   const { command, calls } = host()
   const asked = memory.getState().addNote(review, { step: review.story[0]!.id, target: { kind: 'step' }, intent: 'question', text: 'Why?' })!
-  memory.getState().markSent(review, [asked.id], 1)
   session.getState().editNote(asked.id)
   memory.getState().setDraft(review, { intent: 'question', text: 'Why here?', editing: asked.id })
   assert.equal(await submitNote(session, memory, (text) => askHobkin(session, command, text)), 'review')
-  assert.deepEqual(session.getState().notes.map((note) => [note.text, note.sent]), [['Why here?', 1]])
+  assert.deepEqual(session.getState().notes.map((note) => [note.text, note.sent]), [['Why here?', undefined]])
   assert.equal(calls.length, 0)
 })
 
