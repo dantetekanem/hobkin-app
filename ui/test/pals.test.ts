@@ -24,6 +24,41 @@ test('both are happy when a run ends well, and both sleep once they have rested 
   assert.deepEqual(palsState({ mood: 'working', restedLong: true }), { face: 'working', crab: 'working', moving: true }, 'a working run never sleeps')
 })
 
+test('PalDisplay agrees with the display projection for every observation', () => {
+  const groups = {
+    idle: ['idle'],
+    working: ['working', 'focused'],
+    thinking: ['thinking'],
+    searching: ['searching'],
+    listening: ['listening', 'confused'],
+    happy: ['hello', 'happy', 'celebrating', 'love', 'wink'],
+    surprised: ['surprised'],
+    sad: ['sad', 'grumpy', 'error'],
+    dizzy: ['dizzy'],
+    sleepy: ['sleepy'],
+  } as const
+
+  for (const [crab, moods] of Object.entries(groups)) {
+    for (const mood of moods) {
+      for (const asking of [false, true]) {
+        for (const working of [false, true]) {
+          for (const endedWell of [false, true]) {
+            for (const restedLong of [false, true]) {
+              const sleeping = !working && restedLong
+              const expected = {
+                face: endedWell ? 'happy' : sleeping ? 'sleepy' : mood,
+                crab: endedWell ? 'happy' : sleeping ? 'sleepy' : asking || !working ? 'listening' : crab,
+                moving: !endedWell && working,
+              }
+              assert.deepEqual(palsState({ mood, asking, working, endedWell, restedLong }), expected)
+            }
+          }
+        }
+      }
+    }
+  }
+})
+
 test('the pair has rested long ten minutes after it began to rest', () => {
   const since = Date.parse('2026-11-23T10:00:00.000Z')
   assert.equal(SLEEP_AFTER_MS, 10 * 60_000)

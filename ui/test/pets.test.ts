@@ -34,14 +34,51 @@ test('the pet is kept with the window settings, and settings saved before it loa
     assert.equal(useSettings.getState().movement, 'still', 'the saved settings loaded')
     assert.equal(useSettings.getState().pet, 'ears', 'a save from before the pets has none, so Ears')
 
-    // PetChoice.tla Select and Reload: each stored choice is observed unchanged.
-    for (const choice of PET_CHOICES) {
-      useSettings.getState().setPet(choice)
-      const saved = JSON.parse(values.get('hobkin-client-settings')!).state.pet
-      assert.equal(saved, choice)
-      await useSettings.persist.rehydrate()
-      assert.equal(petOr(useSettings.getState().pet), choice)
+    // PetChoice.tla: exhaust the seven initial states and all 35 Select / 7 Reload edges.
+    const observe = () => {
+      const choice = petOr(useSettings.getState().pet)
+      return {
+        saved: JSON.parse(values.get('hobkin-client-settings')!).state.pet,
+        choice,
+        setup: characterPet(choice),
+        tinted: drawingOf({ choice, tint: 'red' }),
+        decoration: drawingOf({ choice }),
+      }
     }
+    const expected = (saved: unknown) => {
+      const choice = saved === 'round' || saved === 'antenna' || saved === 'sprout' || saved === 'none' ? saved : 'ears'
+      return {
+        saved,
+        choice,
+        setup: choice === 'none' ? 'ears' : choice,
+        tinted: choice === 'none' ? 'dot' : 'pet',
+        decoration: choice === 'none' ? 'nothing' : 'pet',
+      }
+    }
+    const load = async (saved: unknown) => {
+      useSettings.getState().setPet('ears')
+      // The model abstracts older-version migrations; exercise current-version storage.
+      values.set('hobkin-client-settings', JSON.stringify({ version: 6, state: { pet: saved } }))
+      await useSettings.persist.rehydrate()
+    }
+    for (const initial of [...PET_CHOICES, undefined, 'hood']) {
+      await load(initial)
+      assert.deepEqual(observe(), expected(initial))
+      await useSettings.persist.rehydrate()
+      assert.deepEqual(observe(), expected(initial))
+      for (const choice of PET_CHOICES) {
+        await load(initial)
+        useSettings.getState().setPet(choice)
+        assert.deepEqual(observe(), expected(choice))
+        await useSettings.persist.rehydrate()
+        assert.deepEqual(observe(), expected(choice))
+      }
+    }
+    // An incompatible Select that changes the face without saving must be rejected.
+    await load('ears')
+    useSettings.getState().setPet('sprout')
+    values.set('hobkin-client-settings', JSON.stringify({ version: 6, state: { pet: 'ears' } }))
+    assert.throws(() => assert.deepEqual(observe(), expected('sprout')), { name: 'AssertionError' })
 
     const design = { id: 'fox', name: 'Fox', color: '#ab5252', eyes: '#ffefda', body: 'M35 185 Q30 70 100 70 L165 185 Z', left: 'M55 103 L42 38 L91 81 Z', right: 'M145 103 L158 38 L109 81 Z' }
     assert.equal(useSettings.getState().wearPet(design), true)
