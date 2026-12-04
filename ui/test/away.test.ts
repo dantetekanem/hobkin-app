@@ -85,10 +85,16 @@ function fakePage({ focused = true } = {}) {
     },
     /** The user moves the pointer over the window, clicks, scrolls it or presses a key in it. */
     use(type: 'pointermove' | 'pointerdown' | 'wheel' | 'keydown') {
-      window.dispatchEvent(new Event(type))
+      if (type === 'pointermove') pointerX += 1
+      window.dispatchEvent(Object.assign(new Event(type), { screenX: pointerX, screenY: 40 }))
+    },
+    /** WebKit's own pointer move where the pointer already is, as it sends one after a scroll under a still pointer. */
+    nudge() {
+      window.dispatchEvent(Object.assign(new Event('pointermove'), { screenX: pointerX, screenY: 40 }))
     },
   }
 }
+let pointerX = 0
 
 test('the page is away when hidden or a minute in the background, and back at once', () => {
   assert.equal(AWAY_AFTER_MS, 60_000)
@@ -242,6 +248,27 @@ test('a window in front that nobody touches rests its loops after ten seconds, a
   stop()
   assert.equal(moving(spinner), true, 'a stopped watcher lets its loops go')
   assert.equal(fake.resting, false, 'and takes its mark away')
+})
+
+test('a pointer move that goes nowhere, as WebKit sends after the content scrolls under a still pointer, does not wake a resting window', () => {
+  const fake = fakePage()
+  const spinner = fake.start(loop())
+  const stop = watchAway(fake.page)
+  fake.use('pointermove')
+  mock.timers.tick(10_000)
+  assert.equal(moving(spinner), false)
+
+  fake.nudge()
+  assert.equal(moving(spinner), false, 'the chat scrolling to a new line under the pointer is not the user')
+  assert.equal(fake.resting, true)
+  fake.use('pointermove')
+  assert.equal(moving(spinner), true, 'the pointer moving is')
+
+  mock.timers.tick(6_000)
+  fake.nudge()
+  mock.timers.tick(4_000)
+  assert.equal(moving(spinner), false, 'and a move that goes nowhere does not keep it awake either')
+  stop()
 })
 
 test('a loop that starts while the window rests plays for two seconds first, and one that starts away holds at once', () => {

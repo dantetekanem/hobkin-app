@@ -161,8 +161,8 @@ export interface Page {
   window: EventTarget
 }
 
-/** What over the window says the user is there. */
-const PRESENCE = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
+/** What over the window says the user is there, besides the pointer moving. */
+const PRESENCE = ['pointerdown', 'wheel', 'keydown'] as const
 const QUIET_LISTENER = { capture: true, passive: true } as const
 
 /**
@@ -204,6 +204,17 @@ export function watchAway({ document, window }: Page): () => void {
     state.quietSince = Date.now()
     if (motion !== 'moving') apply()
   }
+  // A move to where the pointer already was is WebKit's own: it sends one after the page or a box scrolls under a still
+  // pointer (`EventHandler::dispatchFakeMouseMoveEventSoon`), as the chat does each time it follows a new line.
+  let pointerX = Number.NaN
+  let pointerY = Number.NaN
+  const onPointerMove = (event: Event) => {
+    const { screenX, screenY } = event as MouseEvent
+    if (screenX === pointerX && screenY === pointerY) return
+    pointerX = screenX
+    pointerY = screenY
+    onPresence()
+  }
   // The window's own focus and blur, never an element's.
   const onBlur = (event: Event) => {
     if (event.target !== window) return
@@ -226,12 +237,14 @@ export function watchAway({ document, window }: Page): () => void {
   }
 
   for (const type of PRESENCE) window.addEventListener(type, onPresence, QUIET_LISTENER)
+  window.addEventListener('pointermove', onPointerMove, QUIET_LISTENER)
   window.addEventListener('blur', onBlur)
   window.addEventListener('focus', onFocus)
   document.addEventListener('visibilitychange', onVisibility)
   apply()
   return () => {
     for (const type of PRESENCE) window.removeEventListener(type, onPresence, QUIET_LISTENER)
+    window.removeEventListener('pointermove', onPointerMove, QUIET_LISTENER)
     window.removeEventListener('blur', onBlur)
     window.removeEventListener('focus', onFocus)
     document.removeEventListener('visibilitychange', onVisibility)
