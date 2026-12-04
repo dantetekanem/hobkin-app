@@ -1,6 +1,7 @@
 import type { Variants } from 'motion/react'
 import { useEffect, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { isArrowKey, walk } from '@/features/integrations/walk.ts'
+import { focusNeighbor, stopsIn } from '@/features/integrations/key-stops.ts'
+import { isArrowKey } from '@/features/integrations/walk.ts'
 import { stagger, staggerDelay } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 
@@ -18,10 +19,7 @@ export const pieces: Variants = {
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** The controls the keyboard can reach in a layer (the list, or the open detail), as they are now. */
-export function stopsIn(layer: HTMLElement): HTMLElement[] {
-  return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled') && stop.getClientRects().length > 0)
-}
+export { stopsIn }
 
 /** An arrow moves the keyboard to the control that sits that way. Left and Right in a text field move its caret instead. */
 export function walkWithArrows(event: KeyboardEvent<HTMLElement>, layer: HTMLElement | null | undefined, still: boolean): void {
@@ -31,12 +29,7 @@ export function walkWithArrows(event: KeyboardEvent<HTMLElement>, layer: HTMLEle
   if (movesCaret) return
 
   event.preventDefault()
-  const stops = stopsIn(layer)
-  const boxes = stops.map(stop => stop.getBoundingClientRect())
-  const next = stops[walk(boxes, stops.indexOf(document.activeElement as HTMLElement), event.key)]
-  if (!next || next === document.activeElement) return
-  next.focus({ preventScroll: true })
-  next.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
+  focusNeighbor(layer, event.key, still)
 }
 
 /**

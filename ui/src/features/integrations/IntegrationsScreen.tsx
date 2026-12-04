@@ -17,17 +17,13 @@ import { itemsOf, type Item } from './items.ts'
 import { actionsFor, useServers } from './live.ts'
 import { needsLook } from './source.ts'
 import { ServerTile, useStill } from './tiles.tsx'
-import { isArrowKey, walk } from './walk.ts'
+import { focusNeighbor, stopsIn } from './key-stops.ts'
+import { isArrowKey } from './walk.ts'
 
 /** The screen's own pieces land one after another, the largest first, once the screen has arrived. */
 const pieces: Variants = {
   enter: {},
   center: { transition: { staggerChildren: stagger, delayChildren: staggerDelay } },
-}
-
-/** The controls the keyboard can reach in a layer (the tiles, or the open detail), as they are now. */
-function stopsIn(layer: HTMLElement): HTMLElement[] {
-  return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled') && stop.getClientRects().length > 0)
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -156,12 +152,7 @@ export function IntegrationsScreen() {
     const layer = openKey === null ? scroller.current : root.current?.querySelector<HTMLElement>('[data-detail]')
     if (!layer) return
     event.preventDefault()
-    const stops = stopsIn(layer)
-    const boxes = stops.map(stop => stop.getBoundingClientRect())
-    const next = stops[walk(boxes, stops.indexOf(document.activeElement as HTMLElement), event.key)]
-    if (!next || next === document.activeElement) return
-    next.focus({ preventScroll: true })
-    next.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
+    focusNeighbor(layer, event.key, still)
   }
 
   const working = items.filter((item) => item.server.state === 'connected').length
