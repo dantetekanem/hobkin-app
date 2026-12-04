@@ -160,11 +160,15 @@ function emptySample(): RoutinesData {
   }
 }
 
+const initialHostState = hostStore.getState()
+const initialSample = !hasHost(initialHostState) ? 'full' : null
+const initialData = initialSample ? freshSample() : routinesFromHost(initialHostState.snapshot, [])
+
 export const useRoutines = create<RoutinesState>()(
   persist(
     (set, get) => ({
-      ...ready(freshSample()),
-      sample: 'full',
+      ...ready(initialData),
+      sample: initialSample,
       view: 'all',
       groups: {},
       navigation: 0,
@@ -334,7 +338,8 @@ function syncRoutines(state: HostState, previous?: HostState): void {
   })
 }
 
-syncRoutines(hostStore.getState())
+// Initial data is already prepared. A connected home still needs its templates.
+templatesFor(initialHostState)
 const unsubscribe = hostStore.subscribe(syncRoutines)
 const unsubscribeNavigation = useView.subscribe((view, before) => {
   if (view.screen !== before.screen) useRoutines.setState((state) => ({ navigation: state.navigation + 1, deletion: null }))
