@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '../../shared/protocol/activity.ts'
 import type { RunPulse } from '../../shared/protocol/pulse.ts'
-import { actionOf, FIRST_MS, SETTLE_MS, settleAction, VARY_MS, VERB_MS, verbAt, waitingOn, workingLineOf } from '../src/features/pulse/working-line.ts'
+import { actionOf, FIRST_MS, restVerb, SETTLE_MS, settleAction, VARY_MS, VERB_MS, verbAt, waitingOn, workingLineOf } from '../src/features/pulse/working-line.ts'
 import { DEFAULT_WORKING_VERBS, readWorkingVerbs, verbsOf } from '../src/features/settings/working-verbs.ts'
 
 const STARTED = Date.parse('2026-12-03T10:00:00Z')
@@ -49,6 +49,16 @@ test('a new action takes over once it has lasted a moment, and starts at its own
   assert.deepEqual(held.shown, { action: 'running', since: NOW + 3 * SECOND + SETTLE_MS })
   const line = workingLineOf({ pulse: pulse({ lastTokenAt: STARTED }), settled: held.shown, verbs: verbsOf(DEFAULT_WORKING_VERBS.running), now: held.shown.since })
   assert.deepEqual(line, { verb: 'Running…', count: '(2m 7s · ↓ 4.2k tokens)', notice: null, tone: 'plain' }, 'no quiet notice while a command runs')
+})
+
+test('while nobody touches the window the line keeps its verb, says a new action at once, and goes on once touched', () => {
+  const pondering = { action: 'thinking' as const, verb: 'Pondering…' }
+  const mulling = { action: 'thinking' as const, verb: 'Mulling…' }
+  const running = { action: 'running' as const, verb: 'Running…' }
+  assert.deepEqual(restVerb(null, mulling, true), mulling, 'a line drawn while resting says its verb')
+  assert.deepEqual(restVerb(pondering, mulling, true), pondering, 'resting, the same action keeps the verb it said')
+  assert.deepEqual(restVerb(pondering, running, true), running, 'a new action shows at once, so the line never says what the agent stopped doing')
+  assert.deepEqual(restVerb(pondering, mulling, false), mulling, 'touched, the verbs go on')
 })
 
 test('the line keeps the time, the tokens and the quiet notice, and without a pulse the place shows what it showed before', () => {

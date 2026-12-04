@@ -86,6 +86,22 @@ export function settleAction(held: Settled | null, action: WorkingAction, now: n
   return now - next.since >= SETTLE_MS ? { shown: { action, since: now }, next } : { shown: held.shown, next }
 }
 
+/** The verb the line says, and the action it says it for. */
+export interface SaidVerb {
+  action: WorkingAction
+  verb: string
+}
+
+/**
+ * The verb the line says, given what it said and the verb of the moment. While nobody touches the window (`resting`,
+ * app/away.ts) it keeps the verb it said for as long as the agent does the same thing, and says a new action's verb at
+ * once, so the line never says what the agent stopped doing. Touched, the verbs go on.
+ */
+export function restVerb(said: SaidVerb | null, now: SaidVerb, resting: boolean): SaidVerb {
+  if (!resting || !said || said.action !== now.action) return now
+  return said
+}
+
 /**
  * The command the turn waits on: its newest running step, when that is a command with words. Where the window timed the
  * call (`timeOf`) it began then, else when hobkin first saw it.

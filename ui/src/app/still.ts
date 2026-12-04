@@ -20,3 +20,20 @@ export function useStill(): boolean {
   const macAsksForLess = useSyncExternalStore(subscribe, () => reduce?.matches ?? false, () => false)
   return isStill(movement, macAsksForLess)
 }
+
+function subscribeResting(listener: () => void): () => void {
+  if (typeof MutationObserver !== 'function' || typeof document === 'undefined') return () => {}
+  const watcher = new MutationObserver(listener)
+  watcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-resting'] })
+  return () => watcher.disconnect()
+}
+
+const resting = () => typeof document !== 'undefined' && document.documentElement.hasAttribute('data-resting')
+
+/**
+ * True while nobody has touched the window for a while (`<html data-resting>`, app/away.ts). What moves only to look
+ * alive rests then; what says something new still says it, without moving.
+ */
+export function useResting(): boolean {
+  return useSyncExternalStore(subscribeResting, resting, () => false)
+}

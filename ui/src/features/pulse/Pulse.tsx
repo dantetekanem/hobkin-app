@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type AnimationEvent, type CSSProperties, type ReactNode } from 'react'
 import { pulseLine, pulsesOf, type PulseTone, type RunPulse } from '#shared/protocol/pulse.ts'
-import { useStill } from '@/app/still.ts'
+import { useResting, useStill } from '@/app/still.ts'
 import { useAgentActivityOf, type AgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -8,7 +8,7 @@ import { readWorkingVerbs, verbsOf } from '@/features/settings/working-verbs.ts'
 import { useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import './pulse.css'
-import { actionOf, sameWaiting, settleAction, waitingOn, workingLineOf, type Settled, type Waiting } from './working-line.ts'
+import { actionOf, restVerb, sameWaiting, settleAction, waitingOn, workingLineOf, type SaidVerb, type Settled, type Waiting } from './working-line.ts'
 
 const TONE_TEXT: Record<PulseTone, string | undefined> = { plain: undefined, warn: 'text-warn-fg', bad: 'text-bad-fg' }
 
@@ -86,14 +86,19 @@ export function WorkingPulse({ run, fallback, className }: { run: string | null;
     return { thinking: verbsOf(lists.thinking), running: verbsOf(lists.running), working: verbsOf(lists.working) }
   }, [held])
   const now = useNow(pulse !== null)
+  const resting = useResting()
   const settled = useRef<Settled | null>(null)
+  const said = useRef<SaidVerb | null>(null)
   if (!pulse) {
     settled.current = null
+    said.current = null
     return <>{fallback}</>
   }
   settled.current = settleAction(settled.current, actionOf(pulse, waiting), now, pulse.startedAt)
   const { shown } = settled.current
   const line = workingLineOf({ pulse, settled: shown, verbs: verbs[shown.action], now })!
+  // While nobody touches the window, the verb holds for as long as the action does (working-line.ts).
+  said.current = restVerb(said.current, { action: shown.action, verb: line.verb }, resting)
   const rest = (
     <>
       {line.count}
@@ -103,7 +108,7 @@ export function WorkingPulse({ run, fallback, className }: { run: string | null;
   // A row, so the verb stays whole and what follows it can glide while the verb turns, and still end in an ellipsis.
   return (
     <span className={cn('flex tabular-nums', className)}>
-      <Verb verb={line.verb} rest={rest} />
+      <Verb verb={said.current.verb} rest={rest} resting={resting} />
     </span>
   )
 }
@@ -120,10 +125,10 @@ interface Turn {
  * light's next pass and turns under it, left to right: ahead of the light's middle the old word, behind it the new one.
  * The rest of the line glides to where the new word ends, out before a longer word comes in and back after a shorter
  * one. The light keeps its beat, and only transforms move, so a busy window cannot make the change stutter. Held still,
- * the next verb takes its place at once.
+ * and while nobody touches the window, no light is drawn and the next verb takes its place at once.
  */
-function Verb({ verb, rest }: { verb: string; rest: ReactNode }) {
-  const still = useStill()
+function Verb({ verb, rest, resting }: { verb: string; rest: ReactNode; resting: boolean }) {
+  const still = useStill() || resting
   const [word, setWord] = useState(verb)
   const [turn, setTurn] = useState<Turn | null>(null)
   const box = useRef<HTMLSpanElement>(null)

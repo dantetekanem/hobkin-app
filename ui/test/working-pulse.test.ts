@@ -15,13 +15,15 @@ const NOW = STARTED + 123_000
 const pulse = { startedAt: STARTED, lastTokenAt: NOW, phase: 'thinking', direction: 'down', tokens: 4_200 }
 const settings: { workingVerbs: unknown } = { workingVerbs: undefined }
 const host = { snapshot: { pulses: { 'run-1': pulse } } }
+/** Settings' Movement, as `useStill` reads it, and whether nobody has touched the window lately (`useResting`). */
+const motion = { still: true, resting: false }
 
 readViews({
   'lib/host/index.ts': { useHost: (select: (state: typeof host) => unknown) => select(host) },
   'features/agent-activity/use-agent-activity.ts': { useAgentActivityOf: () => null },
   'features/settings/store.ts': { useSettings: (select: (state: typeof settings) => unknown) => select(settings) },
   'features/chat/use-now.ts': { useNow: () => NOW },
-  'app/still.ts': { useStill: () => true },
+  'app/still.ts': { useStill: () => motion.still, useResting: () => motion.resting },
 })
 const { WorkingPulse } = await import('../src/features/pulse/Pulse.tsx')
 const { DEFAULT_WORKING_VERBS } = await import('../src/features/settings/working-verbs.ts')
@@ -43,4 +45,18 @@ test('the working line draws whatever shape the verbs setting holds, and keeps i
     assert.ok(verb && ['Thinking', 'Pondering', ...DEFAULT_WORKING_VERBS.thinking.split('\n')].includes(verb), `${JSON.stringify(shape)}: ${verb}`)
     assert.match(html, /\(2m 3s · ↓ 4\.2k tokens\)/, JSON.stringify(shape))
   }
+})
+
+test('while nobody touches the window the line says its verb without the moving light, and gets the light back once touched', () => {
+  settings.workingVerbs = undefined
+  motion.still = false
+  motion.resting = false
+  assert.match(draw(), /class="pulse-shine"/, 'touched, a light sweeps across the verb')
+  motion.resting = true
+  const resting = draw()
+  assert.doesNotMatch(resting, /pulse-shine/, 'resting, nothing of the line moves')
+  assert.match(resting, /tabular-nums">[^<…]+…/, 'and it still says what the agent does')
+  assert.match(resting, /\(2m 3s · ↓ 4\.2k tokens\)/)
+  motion.still = true
+  motion.resting = false
 })
