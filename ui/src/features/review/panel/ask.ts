@@ -107,8 +107,9 @@ export async function askHobkin(
 /**
  * ⌘D, Discuss and Submit's "Discuss with the agent": the questions kept to discuss go to the review's agent in one
  * message, in the story's order, each with where it was asked, as pi-coder's "Start discussion with agents" hands its
- * DISCUSS notes over. They are marked asked once the agent has them. With none waiting the agent only opens, and reads
- * the review by itself. True once the agent is open with what waited.
+ * DISCUSS notes over. Once the agent has them they leave the review: the agent answers them in its own conversation, and
+ * an answered question has no place in the review any more (the user, 2026-12-04). With none waiting the agent only
+ * opens, and reads the review by itself. True once the agent is open with what waited.
  */
 export async function discussWaiting(session: SessionStore, memory: StoreApi<MemoryState>, command: AskCommand): Promise<boolean> {
   const { review } = session.getState()
@@ -116,7 +117,7 @@ export async function discussWaiting(session: SessionStore, memory: StoreApi<Mem
   const message = discussionMessage(review, waiting)
   const done = await useReviewAgent.getState().discuss(review.id, command, message ?? undefined)
   if (!done) return false
-  if (message && done.sent) memory.getState().markSent(review, waiting.map((note) => note.id), Date.now())
+  if (message && done.sent) for (const note of waiting) memory.getState().removeNote(review, note.id)
   return !message || done.sent
 }
 
@@ -124,7 +125,7 @@ export async function discussWaiting(session: SessionStore, memory: StoreApi<Mem
  * Keeps what the reviewer wrote in the review's input, and says where the keyboard goes next. A comment, and a question
  * to discuss with the agent (D), are kept as notes on what they are on, and the keyboard goes back to the review: the
  * comments wait for Submit, the questions for ⌘D. A question for the agent now (H) is kept too and goes to the review's
- * agent at once through `send`, with where the note is, which marks it asked once the agent has it; the input is ready
+ * agent at once through `send`, with where the note is, and leaves the review once the agent has it; the input is ready
  * for the next question, about what the reviewer is on now, and the keyboard stays in it. One that did not go waits, not
  * asked yet, as a question to discuss. With no hobkin to send to, as in a sample review, it waits too. A note being
  * changed is only changed.
@@ -134,6 +135,6 @@ export async function submitNote(session: SessionStore, memory: StoreApi<MemoryS
   const note = session.getState().saveNote()
   if (!note || note.intent !== 'question' || !asksHobkin || !send) return 'review'
   session.getState().startNote('question', { ask: true })
-  if (await send(note.text, undefined, { step: note.step, target: note.target })) memory.getState().markSent(session.getState().review, [note.id], Date.now())
+  if (await send(note.text, undefined, { step: note.step, target: note.target })) memory.getState().removeNote(session.getState().review, note.id)
   return 'input'
 }

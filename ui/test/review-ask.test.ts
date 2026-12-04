@@ -139,9 +139,8 @@ test("a question asked in the review's input goes to the review's agent with whe
   // The question is about what the note is on: here the step, as nothing on it was chosen.
   assert.deepEqual(calls, [{ name: 'review.discuss', args: { id: review.id, text: told({ step: step.id, target: { kind: 'step' } }, 'Why is this safe?') } }])
   assert.equal(chatInView(), false)
-  // Delivery remains recorded even after the question leaves the review.
-  const [note] = memory.getState().notesOf(review)
-  assert.deepEqual([note?.intent, note?.text, typeof note?.sent], ['question', 'Why is this safe?', 'number'])
+  // Once the agent has it, the question leaves the review: the agent answers it in its own conversation.
+  assert.deepEqual(memory.getState().notesOf(review), [])
   assert.equal(session.getState().counts.steps[step.id], undefined)
   // The input is empty and ready for the next question, about the same place.
   assert.deepEqual(memory.getState().of(review).draft, { intent: 'question', text: '' })
@@ -210,7 +209,7 @@ test('editing a pending question keeps the new words without sending it', async 
   assert.equal(calls.length, 0)
 })
 
-test("⌘D hands the questions that wait to the review's agent in one message, marks them asked, and opens it with none", async () => {
+test("⌘D hands the questions that wait to the review's agent in one message, they leave the review once it has them, and it opens with none", async () => {
   const { memory, session } = reviewing()
   const { command, calls } = host()
   // With nothing waiting, the agent opens beside the review with nothing said: it reads the review by itself.
@@ -225,8 +224,10 @@ test("⌘D hands the questions that wait to the review's agent in one message, m
   assert.equal(await discussWaiting(session, memory, command), true)
   // The questions in the story's order, each with where it was asked; the comment waits for the verdict.
   assert.deepEqual(calls.at(-1), { name: 'review.discuss', args: { id: review.id, text: discussionMessage(review, notes)! } })
-  const asked = memory.getState().notesOf(review)
-  assert.deepEqual(asked.filter((note) => note.sent != null).map((note) => note.id).sort(), [first.id, second.id].sort())
+  // Once the agent has them, the questions leave the review (the user, 2026-12-04: answered, they "make no sense being part
+  // of the review anymore"); the comment stays for the verdict.
+  assert.deepEqual(memory.getState().notesOf(review).map((note) => [note.intent, note.text]), [['comment', 'Rename it.']])
+  assert.ok(first.id && second.id)
   // Asked once: nothing waits now, so the next ⌘D only opens the agent.
   assert.equal(await discussWaiting(session, memory, command), true)
   assert.deepEqual(calls.at(-1), { name: 'review.discuss', args: { id: review.id } })

@@ -47,6 +47,20 @@ test("hobkin reads a review as a map: every node with what goes in and out, ever
   assert.equal(JSON.stringify(map).includes('hash'), false, 'no hashes or positions, only what explains the change')
 })
 
+test("the map leaves out a question the review's agent was given: answered in its conversation, it is no part of the review", (t) => {
+  const { reviews } = seated(t)
+  const step = sample.story[1]!.id
+  reviews.saveNotes(ID, {
+    entries: [
+      { op: 'put', note: { id: 'q1', step, target: { kind: 'step' }, intent: 'question', text: 'Answered already?', author: 'user', at: 1, sent: 2 } },
+      { op: 'put', note: { id: 'q2', step, target: { kind: 'step' }, intent: 'question', text: 'Still to discuss.', author: 'user', at: 3 } },
+      { op: 'put', note: { id: 'c1', step, target: { kind: 'step' }, intent: 'comment', text: 'Sent with a verdict.', author: 'user', at: 4, sent: 5 } },
+    ],
+    draft: null,
+  })
+  assert.deepEqual(reviewMap(reviews, ID).notes.map((note) => note.id), ['q2', 'c1'])
+})
+
 test("the map carries a pull request's description from the stored review, as its author wrote it, so every agent reads the same words", (t) => {
   const store = reviewStore(temporaryDirectory(t))
   const described = { ...sample, change: { ...sample.change, description: 'Rounds money half to even.\n\n## How to test\n1. Run it.' } }
