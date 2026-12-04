@@ -1,6 +1,6 @@
 import { RotateCw } from 'lucide-react'
-import { AnimatePresence, LayoutGroup, motion, type Variants } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
@@ -10,7 +10,7 @@ import { useView } from '@/app/view-store.ts'
 import { windowPart, windowParts } from '@/integration/registry.ts'
 import { partScreens } from '@/integration/screens.ts'
 import { useHost } from '@/lib/host/hooks.ts'
-import { spring, stagger, staggerDelay } from '@/lib/motion.ts'
+import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { Detail } from './Detail.tsx'
 import { itemsOf, type Item } from './items.ts'
@@ -18,15 +18,8 @@ import { actionsFor, useServers } from './live.ts'
 import { needsLook } from './source.ts'
 import { ServerTile, useStill } from './tiles.tsx'
 import { focusNeighbor, stopsIn } from './key-stops.ts'
+import { Empty, messageOf, Notices, PageHeading, pieces, useLanding } from './resource-page.tsx'
 import { isArrowKey } from './walk.ts'
-
-/** The screen's own pieces land one after another, the largest first, once the screen has arrived. */
-const pieces: Variants = {
-  enter: {},
-  center: { transition: { staggerChildren: stagger, delayChildren: staggerDelay } },
-}
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Where the servers on screen come from, and when they were looked at, in one line. */
 function piLine(pi: IntegrationsState): string {
@@ -34,27 +27,6 @@ function piLine(pi: IntegrationsState): string {
   if (pi.checking) return `${from} Looking at each server now.`
   if (!pi.checkedAt) return from
   return `${from} Looked at ${new Date(pi.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
-}
-
-/**
- * When the frame hands the keyboard to the screen, it lands on the first tile. The screen loads when it is
- * first opened, so the keyboard may have arrived before the tiles were drawn: then it lands as they are.
- */
-function useLanding(root: RefObject<HTMLDivElement | null>, scroller: RefObject<HTMLDivElement | null>) {
-  useEffect(() => {
-    const screen = root.current?.closest<HTMLElement>('[data-canvas-screen]')
-    if (!screen) return
-    const land = () => {
-      const first = scroller.current ? stopsIn(scroller.current)[0] : undefined
-      first?.focus({ preventScroll: true })
-    }
-    if (document.activeElement === screen) land()
-    const onFocus = (event: FocusEvent) => {
-      if (event.target === screen) land()
-    }
-    screen.addEventListener('focus', onFocus)
-    return () => screen.removeEventListener('focus', onFocus)
-  }, [root, scroller])
 }
 
 /**
@@ -174,7 +146,7 @@ export function IntegrationsScreen() {
             {cards.length || reviewedScreens.length ? (
               <Hero>
                 <section aria-label="Full integrations" className="flex flex-col gap-4">
-                  <KindHeading title="Full integrations" line="Open an integration’s own page in hobkin." />
+                  <PageHeading title="Full integrations" line="Open an integration’s own page in hobkin." />
                   {cards.map(({ id, Card }) => (
                     <Card key={id} still={still} />
                   ))}
@@ -202,7 +174,7 @@ export function IntegrationsScreen() {
             ) : null}
             <section aria-label="MCP servers" className="flex flex-col gap-10">
               <Rise>
-                <KindHeading title="MCP servers" line="Allow connections to the services you use. Each is an MCP server in Pi's configuration, and routines and agents use its tools." />
+                <PageHeading title="MCP servers" line="Allow connections to the services you use. Each is an MCP server in Pi's configuration, and routines and agents use its tools." />
               </Rise>
               <Rise>
                 <Part
@@ -218,15 +190,7 @@ export function IntegrationsScreen() {
                     ) : null
                   }
                 >
-                  {notices.length > 0 ? (
-                    <ul className="flex flex-col gap-1.5">
-                      {notices.map((text) => (
-                        <li key={text} className="rounded-2xl bg-warn/15 px-4 py-2.5 text-[13px] break-words text-warn-fg">
-                          {text}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
+                  <Notices items={notices} />
                   <Grid
                     count={items.length}
                     empty={live && pi?.checking ? "Reading Pi's configuration." : 'Nothing in Pi\'s configuration yet.'}
@@ -271,16 +235,6 @@ export function IntegrationsScreen() {
   )
 }
 
-/** The heading of one kind of integration: full integrations, or MCP servers. */
-function KindHeading({ title, line }: { title: string; line: string }) {
-  return (
-    <header>
-      <h2 className="font-heading text-[26px] leading-tight font-semibold tracking-[-0.025em]">{title}</h2>
-      <p className="mt-1 max-w-[72ch] text-[13px] text-muted-foreground">{line}</p>
-    </header>
-  )
-}
-
 /** A part of the screen: a label, a line that sums it up, and its tiles. The heading glides when the parts above it change size. */
 function Part({ label, title, line, aside, children }: { label: string; title: string; line: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
@@ -302,7 +256,7 @@ function Grid({ count, empty, className, children }: { count: number; empty: str
   return (
     <motion.div layout="position" transition={spring.screen} className={cn('grid', className)}>
       {children}
-      {count === 0 ? <p className="col-span-full rounded-[22px] border border-dashed border-border-strong/40 px-4 py-5 text-[13px] text-muted-foreground">{empty}</p> : null}
+      {count === 0 ? <Empty>{empty}</Empty> : null}
     </motion.div>
   )
 }
