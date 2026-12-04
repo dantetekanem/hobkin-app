@@ -36,7 +36,7 @@ import { useNow } from '@/features/chat/use-now.ts'
 import { PageHeader, PartFrame } from '@/features/hobkins/PageHeader.tsx'
 import { SubagentActivity } from '@/features/teams/SubagentActivity.tsx'
 import { openNavigator } from '@/features/teams/use-activity.ts'
-import { Pulse, usePulse } from '@/features/pulse/Pulse.tsx'
+import { usePulse, WorkingPulse } from '@/features/pulse/Pulse.tsx'
 import { agentsFrom } from '@/lib/host/frame.ts'
 import { runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
@@ -440,7 +440,8 @@ function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: bo
       {says ? (
         <>
           <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-          <Pulse run={agentId} fallback={<>Thinking{seconds >= 2 ? ` · ${lasted}` : ''}</>} className="min-w-0 truncate" />
+          {/* The same line as a durable hobkin's and the main chat's: Thinking, Running or Working and their verbs. */}
+          <WorkingPulse run={agentId} fallback={<>Thinking{seconds >= 2 ? ` · ${lasted}` : ''}</>} className="min-w-0 truncate" />
         </>
       ) : null}
     </p>
