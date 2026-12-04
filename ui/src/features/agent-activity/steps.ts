@@ -60,8 +60,13 @@ export interface Look {
   kind: LookKind
   /** A path, a pattern, a query or an address. */
   what: string
-  /** Where or how much: "in src", "lines 40 to 80". */
+  /** Where a search looked: "in src". */
   where?: string
+  /**
+   * The lines a read asked for, as an editor names them after the path: "1184-1238", or "40" from line 40 on (the user,
+   * 2026-12-03: "host.ts:1000-1200", "not this lines").
+   */
+  lines?: string
   state: CallState
   failure?: string
   /** What a read gave back: the file's text, without Pi's closing note. */
@@ -308,9 +313,9 @@ export function lookOf(entry: ActivityEntry, kind: LookKind, options: ReadOption
     const what = path(firstText(args, 'path', 'file_path', 'filePath', 'dir', 'value') ?? '.')
     const offset = typeof args.offset === 'number' ? args.offset : undefined
     const limit = typeof args.limit === 'number' ? args.limit : undefined
-    const where = kind === 'read' && offset !== undefined ? (limit ? `lines ${offset} to ${offset + limit - 1}` : `from line ${offset}`) : undefined
+    const lines = kind === 'read' && offset !== undefined ? (limit ? `${offset}-${offset + limit - 1}` : `${offset}`) : undefined
     const read = kind === 'read' && state !== 'failed' && entry.output ? { ...readText(entry.output), from: offset ?? 1 } : {}
-    return { ...base, what, ...(where ? { where } : {}), ...read }
+    return { ...base, what, ...(lines ? { lines } : {}), ...read }
   }
   if (kind === 'fetch') {
     const urls = Array.isArray(args.urls) ? args.urls.filter((url): url is string => typeof url === 'string') : []

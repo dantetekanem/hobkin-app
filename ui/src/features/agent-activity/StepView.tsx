@@ -5,7 +5,7 @@ import { FilePath } from '@/components/FilePath.tsx'
 import { BufferedMarkdown, GrowingMarkdown } from '@/features/chat/markdown.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { ToolName } from '@/features/settings/ToolName.tsx'
-import { COUNT_COLOR } from '@/features/settings/tool-colors.ts'
+import { COUNT_COLOR, RANGE_COLOR } from '@/features/settings/tool-colors.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { nextReveal } from '@/features/chat/stream-buffer.ts'
 import { usePaced } from '@/features/chat/use-paced.ts'
@@ -353,10 +353,11 @@ function ShownCommand({ command, time }: { command: Command; time?: EntryTime })
 }
 
 /**
- * A command as its row says it (command-label.ts): what it does, then the command after any leading `cd`, in one line,
- * as "Testing: bun test a.test.ts". One it does not know is its line as it is. `whole` shows every line of the command as
- * the agent wrote it. The command is a little grayer than what it does (the user, 2026-12-03: "'Run tests' should still
- * be white, but the rest a bit grayer. for all commands").
+ * A command as its row says it (command-label.ts): what it does in bold, then the command after any leading `cd`, in one
+ * line, as "**Testing** bun test a.test.ts". One it does not know is its line as it is. `whole` shows every line of the
+ * command as the agent wrote it. The command is grayer than what it does (the user, 2026-12-03: "'Run tests' should still
+ * be white, but the rest a bit grayer. for all commands", and "We dont need the ':', if is bold and have a bit more gap
+ * in there, 3px more").
  */
 function CommandWords({ command, running, whole = false }: { command: string; running: boolean; whole?: boolean }) {
   const named = nameCommand(command)
@@ -364,7 +365,7 @@ function CommandWords({ command, running, whole = false }: { command: string; ru
   if (!named) return line
   return (
     <>
-      {running ? named.running : named.done}: {line}
+      <span className="mr-[3px] font-semibold">{running ? named.running : named.done}</span> {line}
     </>
   )
 }
@@ -612,7 +613,17 @@ function LookLine({ look }: { look: Look }) {
       <span className="flex min-w-0 items-baseline gap-1.5">
         {/* The verb in its tool's color and the path plain, as an edit's row says it (the user, 2026-12-03: "my read is not colored anymore"). */}
         {look.state === 'failed' ? <span className="shrink-0 text-bad-fg">{words}</span> : <ToolName name={name} className="shrink-0">{words}</ToolName>}
-        {aboutPath(look.kind) ? <FilePath path={look.what} className="font-mono text-[12px]" /> : <code className="truncate font-mono text-[12px]">{look.what}</code>}
+        {look.lines ? (
+          // The part read follows its path as an editor names it, host.ts:1184-1238, with the lines in their own color.
+          <span className="flex min-w-0 items-baseline font-mono text-[12px]">
+            <FilePath path={look.what} />
+            <span className="shrink-0">:<span style={{ color: RANGE_COLOR }}>{look.lines}</span></span>
+          </span>
+        ) : aboutPath(look.kind) ? (
+          <FilePath path={look.what} className="font-mono text-[12px]" />
+        ) : (
+          <code className="truncate font-mono text-[12px]">{look.what}</code>
+        )}
         {look.where ? <span className="shrink-0 text-[12px] text-muted-foreground">{look.where}</span> : null}
         {look.state === 'running' ? <span className="aa-running size-1.5 shrink-0 self-center rounded-full bg-current opacity-70" aria-hidden="true" /> : null}
       </span>

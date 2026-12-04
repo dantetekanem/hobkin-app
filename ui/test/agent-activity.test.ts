@@ -223,11 +223,12 @@ test('reads and searches in a row are one group', () => {
   assert.deepEqual(kinds(steps), ['looks', 'shell'])
   const [group] = steps
   assert.ok(group?.kind === 'looks')
+  // A part of a file is named as an editor names it after the path, src/auth/redirect.ts:40-80, and a search by where it looked.
   assert.deepEqual(
-    group.looks.map(({ kind, what, where }) => [kind, what, where]),
+    group.looks.map(({ kind, what, where, lines }) => [kind, what, where ?? lines]),
     [
       ['read', 'src/auth/session.ts', undefined],
-      ['read', 'src/auth/redirect.ts', 'lines 40 to 80'],
+      ['read', 'src/auth/redirect.ts', '40-80'],
       ['search', 'redirect', 'in src'],
       ['search', '**/*.test.ts', undefined],
       ['list', 'src/auth', undefined],
@@ -236,6 +237,7 @@ test('reads and searches in a row are one group', () => {
       ['read', 'missing.ts', undefined],
     ],
   )
+  assert.equal(group.looks[1]!.where, undefined, 'a read has no "lines 40 to 80" any more')
   assert.equal(group.looks.at(-1)!.failure, 'ENOENT: no such file or directory')
   assert.equal(looksSummary(group.looks), 'Read 3 files, search twice, list a folder and fetch a page')
   assert.equal(looksSummary(group.looks.slice(2, 3)), 'Search once')

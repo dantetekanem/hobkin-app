@@ -1,11 +1,12 @@
 /**
  * What a shell command does, named from its text (the user, 2026-12-03: "we could allow terminal commands to be smarter,
- * so in here, could say 'running tests: {actual command}'"). A test run reads "Testing: bun test
- * test/pool-placement.test.mjs" ("we should verb more here 'Testing:'"), and the others say what they do in the present,
- * "Check types: tsc". Each says the same while it runs and once done ("after done should stay the same"). It names tests,
- * type checks, builds, installs, lint and format, git, searches, reads and GitHub. A leading `cd … &&`, env and its options, and env
- * assignments are passed over to find the command, and the `cd` is left out of what follows the colon. A command it does
- * not know says only that it runs: "Run: ./deploy.sh". Pure, so its rules are tested without a window.
+ * so in here, could say 'running tests: {actual command}'"). A test run reads "Testing bun test
+ * test/pool-placement.test.mjs", its word in bold ("we should verb more here 'Testing:'"), and the others say what they
+ * do in the present, "Check types tsc". Each says the same while it runs and once done ("after done should stay the
+ * same"). It names tests, type checks, builds, installs, lint and format, git, searches, reads and GitHub. A leading
+ * `cd … &&`, env and its options, and env assignments are passed over to find the command, and the `cd` is left out of
+ * what follows the word. A command it does not know says only that it runs: "Run ./deploy.sh". Pure, so its rules are
+ * tested without a window.
  */
 
 /** What a command does while it runs and once done, and the command as it reads after the colon. */

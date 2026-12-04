@@ -7,6 +7,9 @@ const GREEN = ['#426421', '#b7db87'] as const
  */
 export const COUNT_COLOR = 'light-dark(#7a5c12, #f3e2b0)'
 
+/** The lines a read took after its path, host.ts:1184-1238: a yellow orange (the user, 2026-12-03). */
+export const RANGE_COLOR = 'light-dark(#9a5a07, #f5b04b)'
+
 /** Tools whose names have a color of their own. A command has none: its line is read as it is. */
 export const TOOL_COLORS = {
   codemode: ['#6848a5', '#c4afff'],
