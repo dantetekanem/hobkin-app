@@ -34,12 +34,12 @@ export function rowsOf(boxes: readonly Box[]): number[][] {
 /** Where the keyboard goes from box `from` for an arrow key. With nothing to start from it lands on the first box. With no boxes it is -1. */
 export function walk(boxes: readonly Box[], from: number, key: ArrowKey): number {
   const rows = rowsOf(boxes)
-  const reading = rows.flat()
-  if (reading.length === 0) return -1
-  const at = reading.indexOf(from)
-  if (at === -1) return reading[0]!
-  if (key === 'ArrowLeft') return reading[Math.max(0, at - 1)]!
-  if (key === 'ArrowRight') return reading[Math.min(reading.length - 1, at + 1)]!
+  if (!boxes[from]) return rows[0]?.[0] ?? -1
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const reading = rows.flat()
+    const step = key === 'ArrowLeft' ? -1 : 1
+    return reading[reading.indexOf(from) + step] ?? from
+  }
 
   const row = rows.findIndex((members) => members.includes(from))
   const target = rows[row + (key === 'ArrowDown' ? 1 : -1)]
