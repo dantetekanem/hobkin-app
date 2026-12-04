@@ -11,17 +11,22 @@ const isDate = (value: unknown): value is string => typeof value === 'string' &&
 const TEMPLATE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/
 
 /** The host validates files; this boundary rejects shapes the screen cannot safely draw. */
-function isRoutine(row: unknown): row is Routine {
+function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
   if (!isRecord(row)) return false
   if (!['id', 'title', 'timezone', 'effort', 'cwd', 'path', 'prompt'].every((key) => typeof row[key] === 'string')) return false
   if (!row.id || typeof row.enabled !== 'boolean' || row.harness !== 'pi') return false
   if (!(row.model === null || typeof row.model === 'string') || !isStringArray(row.context)) return false
   if (!RECURRENCES.some((cadence) => cadence === row.cadence)) return false
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: row.timezone as string })
-  } catch {
-    return false
+  const zone = row.timezone as string
+  if (!zones.has(zone)) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: zone })
+      zones.set(zone, true)
+    } catch {
+      zones.set(zone, false)
+    }
   }
+  if (!zones.get(zone)) return false
 
   if (row.window !== undefined) {
     if (row.at !== undefined || !isRecord(row.window)) return false
@@ -90,10 +95,11 @@ export function routinesFromHost(snapshot: WireSnapshot, templates: RoutineTempl
     }
   }
   const seen = new Set<string>()
+  const zones = new Map<string, boolean>()
   for (const [index, row] of (Array.isArray(snapshot.schedules) ? snapshot.schedules : []).entries()) {
     // An integration's workflow is listed apart, in its own group (`Workflows.tsx`).
     if (isWorkflowRow(row)) continue
-    if (isRoutine(row) && !seen.has(row.id)) {
+    if (isRoutine(row, zones) && !seen.has(row.id)) {
       data.routines.push(row)
       seen.add(row.id)
     } else {
