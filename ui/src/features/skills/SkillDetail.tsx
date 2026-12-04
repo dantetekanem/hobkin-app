@@ -72,8 +72,7 @@ export function SkillDetail({ skill, ask, still, actions, busy, onTurn, onClose 
   // The keyboard lands in the panel as it opens: in the request when it was opened to ask, and otherwise on its first control.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const firstControl = panel.current ? stopsIn(panel.current)[0] : undefined
-      const landing = ask ? field.current : firstControl
+      const landing = ask ? field.current : panel.current && stopsIn(panel.current)[0]
       landing?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
