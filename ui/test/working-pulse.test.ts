@@ -17,12 +17,8 @@ const settings: { workingVerbs: unknown } = { workingVerbs: undefined }
 const host = { snapshot: { pulses: { 'run-1': pulse } } }
 
 readViews({
-  'lib/host/index.ts': {
-    useHost: (select: (state: typeof host) => unknown) => select(host),
-    useHostEqual: (select: (state: typeof host) => unknown) => select(host),
-  },
-  'features/agent-activity/use-agent-activity.ts': { useAgentActivityOf: () => null, mainTimeOf: () => undefined },
-  'features/main-agent/mind.ts': { mainActivityOf: () => null },
+  'lib/host/index.ts': { useHost: (select: (state: typeof host) => unknown) => select(host) },
+  'features/agent-activity/use-agent-activity.ts': { useAgentActivityOf: () => null },
   'features/settings/store.ts': { useSettings: (select: (state: typeof settings) => unknown) => select(settings) },
   'features/chat/use-now.ts': { useNow: () => NOW },
   'app/still.ts': { useStill: () => true },

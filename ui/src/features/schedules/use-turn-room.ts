@@ -13,7 +13,7 @@ const GAP = 8
 export interface TurnRoom {
   /** The status row, whose width is measured. */
   row: RefObject<HTMLDivElement | null>
-  /** What sits at the row's right while a turn runs: the working line or the elapsed time, and "esc esc stops". */
+  /** What sits at the row's right while a turn runs: "esc esc stops", or how to go on after a first Escape. */
   keeps: RefObject<HTMLSpanElement | null>
   /** The schedules line's width: none without a schedule. */
   line: number
@@ -24,16 +24,16 @@ export interface TurnRoom {
 /**
  * The main chat's status row shared with the schedules line (`line-fit.ts`). With no schedule the line takes nothing and
  * the row is as it always was. With one, while the row is quiet, the line takes its whole room; while a turn runs, the
- * working line and the stop keys keep theirs, the line takes the widest form that fits, and the bubble the rest. The
- * row is measured only while a schedule exists, and what is at its right only while a turn runs beside one.
+ * stop keys keep theirs, the line takes the widest form that fits, and the bubble the rest. The row is measured only
+ * while a schedule exists, and what is at its right only while a turn runs beside one.
  */
-export function useTurnRoom({ crowded, givesWay, doing }: { crowded: boolean; givesWay: boolean; doing: string }): TurnRoom {
+export function useTurnRoom({ crowded, doing }: { crowded: boolean; doing: string }): TurnRoom {
   const row = useRef<HTMLDivElement>(null)
   const keeps = useRef<HTMLSpanElement>(null)
   const schedules = useSchedules(HOME)
   const any = schedules.length > 0
   const rowWidth = useWidth(row, any)
-  const { natural, least } = useNaturalWidth(keeps, any && crowded)
+  const natural = useNaturalWidth(keeps, any && crowded)
   const measure = useTextMeasure(row, 400, '12px')
 
   if (!any) return { row, keeps, line: 0, reserve: undefined }
@@ -42,9 +42,7 @@ export function useTurnRoom({ crowded, givesWay, doing }: { crowded: boolean; gi
   const room = turnRoom({
     row: rowWidth,
     natural,
-    least,
     bubble: doing ? measure(doing) + BUBBLE_FRAME : 0,
-    givesWay,
     count: schedules.filter(isLive).length,
   })
   return { row, keeps, line: room.line, reserve: { '--status-reserve': `${room.reserve}px` } as CSSProperties }
@@ -66,23 +64,18 @@ function useWidth(element: RefObject<HTMLElement | null>, active: boolean): numb
 }
 
 /**
- * The width the element's parts would take uncut, and the least they can take, where a part that cuts its words (the
- * working line) can go to nothing, with the gaps between them, while `active`: read again when their words change, as
- * the working line's do every second, or when the element is resized.
+ * The width the element's parts take, with the gaps between them, while `active`: read again when their words change,
+ * as they do after a first Escape, or when the element is resized.
  */
-function useNaturalWidth(element: RefObject<HTMLElement | null>, active: boolean): { natural: number; least: number } {
+function useNaturalWidth(element: RefObject<HTMLElement | null>, active: boolean): number {
   const [natural, setNatural] = useState(0)
-  const [least, setLeast] = useState(0)
   useLayoutEffect(() => {
     const node = element.current
     if (!active || !node) return
     const read = () => {
       const parts = [...node.children]
       const gaps = GAP * Math.max(0, parts.length - 1)
-      const uncut = parts.reduce((total, part) => total + part.scrollWidth, 0)
-      const fixed = parts.reduce((total, part) => total + (getComputedStyle(part).overflowX === 'hidden' ? 0 : part.scrollWidth), 0)
-      setNatural(Math.ceil(uncut + gaps))
-      setLeast(Math.ceil(fixed + gaps))
+      setNatural(Math.ceil(parts.reduce((total, part) => total + part.scrollWidth, 0) + gaps))
     }
     read()
     const words = new MutationObserver(read)
@@ -94,5 +87,5 @@ function useNaturalWidth(element: RefObject<HTMLElement | null>, active: boolean
       sizes.disconnect()
     }
   }, [element, active])
-  return { natural, least }
+  return natural
 }

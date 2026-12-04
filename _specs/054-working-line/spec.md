@@ -5,14 +5,14 @@
   "kind": "work",
   "status": "done",
   "depends": ["011-work", "034-durable-hobkins"],
-  "updated": "2026-11-27"
+  "updated": "2026-12-03"
 }
 ---
 # Every hobkin's working line: time, tokens and when it goes quiet
 
 ## Outcome
 
-While any hobkin works, the main agent, a durable hobkin or an agent hobkin started, the window shows one line for it, as the user's Pi extension does in the terminal: whether it works or thinks, how long the run has gone, which way tokens last moved and how many, and a notice once it has been quiet for one minute, three and five.
+While a durable hobkin or an agent hobkin started works, the window shows one line for it, as the user's Pi extension does in the terminal: whether it works or thinks, how long the run has gone, which way tokens last moved and how many, and a notice once it has been quiet for one minute, three and five. The main agent's turn is said by its bubble in the main chat instead (see Where it shows).
 
 ## Decisions
 
@@ -39,7 +39,7 @@ While any hobkin works, the main agent, a durable hobkin or an agent hobkin star
 
 ### Where it shows
 
-- The main agent: the status row above the input, where its elapsed time is.
+- The main agent: nowhere. The bubble in the main chat's status row already says what its turn does, so a second line there, with its time and tokens, only repeated it (the user, 2026-12-03: "see, this is duplicated. we dont need the second working and tokens here"). The row keeps the bubble and "esc esc stops".
 - A durable hobkin: the working row of its page, and its row in the list.
 - An agent hobkin started: its row in the list, and the thinking row of its own page.
 - In the list the line goes ahead of the agent's latest words and does not take their place (the user, 2026-11-23, asked for both). A run that went quiet says so first, so a narrow row cuts the words and never the notice.
@@ -55,7 +55,7 @@ While any hobkin works, the main agent, a durable hobkin or an agent hobkin star
 - A1. A pulse follows a run's events as the extension does. It starts with the prompt's estimate and the arrow up, turns down as an answer's tokens arrive, says thinking from each request until words or a tool call arrive, takes the provider's output count at a message's end when that is more, and never counts down.
 - A2. For a pulse and a time the line reads as the extension's does, `Working… (7m 7s · ↓ 30.0k tokens)`, with the quiet notices after one, three and five minutes without a token: a warning, a warning and trouble.
 - A3. While the main agent, a durable hobkin or a started agent works, the snapshot carries its pulse, on Pi and on Claude Code, and none once it stops. A run's pulse changes on the wire at most once a second.
-- A4. The window shows the line for each of the three where its working sign is today, and nothing moves when the line appears, changes or goes.
+- A4. The window shows the line for a durable hobkin and a started agent where its working sign is today, and nothing moves when the line appears, changes or goes.
 - A5. With no pulse on the wire, each place shows what it showed before.
 
 ## Proof

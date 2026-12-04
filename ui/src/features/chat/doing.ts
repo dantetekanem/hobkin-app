@@ -27,10 +27,3 @@ export function heldBy(snapshot: WireSnapshot, sentAt: number): Holder | null {
   const turnBeganBefore = startedAt !== null && startedAt <= sentAt
   return snapshot.busy && turnBeganBefore ? 'turn' : null
 }
-
-/** `8s`, then `1m 05s`, as the terminal app counts a turn. */
-export function elapsed(since: number, now: number): string {
-  const seconds = Math.max(0, Math.floor((now - since) / 1000))
-  if (seconds < 60) return `${seconds}s`
-  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`
-}

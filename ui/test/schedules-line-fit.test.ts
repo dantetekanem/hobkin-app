@@ -30,49 +30,33 @@ test('while the row is quiet the line takes 40% of it, between 8.5rem and 14rem'
   assert.equal(quietRoom(WIDE_ROW), 224)
 })
 
-// What a running turn shows at the row's right, with the 8px gap inside it: the stop keys ("esc esc stops", 85px) after
-// the elapsed time ("0:42", 28px) or after the working line ("Working… (7m 7s · ↓ 30.0k tokens)", 230px).
-const ELAPSED = 28 + 8 + 85
-const WORKING = 230 + 8 + 85
-// The working line can be cut to nothing, the stop keys cannot: the least they take.
-const STOP_KEYS = 8 + 85
+// What a running turn shows at the row's right: the stop keys ("esc esc stops", 85px).
+const STOP_KEYS = 85
 // The bubble saying "reading StatusLine.tsx".
 const READING = 172
 
-const elapsedAt = (row: number, count = 3): TurnRow => ({ row, natural: ELAPSED, least: ELAPSED, bubble: READING, givesWay: false, count })
-const workingAt = (row: number, count = 3): TurnRow => ({ row, natural: WORKING, least: STOP_KEYS, bubble: READING, givesWay: true, count })
+const turnAt = (row: number, count = 3): TurnRow => ({ row, natural: STOP_KEYS, bubble: READING, count })
 
-/** What the working line and the stop keys get, and the most the bubble may take, beside a line of `line` pixels. */
+/** What the stop keys get, and the most the bubble may take, beside a line of `line` pixels. */
 function shares(turn: TurnRow) {
   const { line, reserve } = turnRoom(turn)
   const beside = turn.row - 8 - line
   return { line, kept: reserve - BUBBLE_START - 8, bubbleMost: beside - reserve }
 }
 
-test('while a turn runs the elapsed time and the stop keys keep their whole width, and the line takes what the bubble can give', () => {
-  assert.equal(shares(elapsedAt(WIDE_ROW)).line, 224, 'whole in a wide chat')
-  assert.equal(shares(elapsedAt(FIRST_ROW)).line, quietRoom(FIRST_ROW), 'whole at the first width too')
-  assert.equal(shares(elapsedAt(NARROWEST_ROW)).line, COUNT_WIDTH, 'its dot with the count at the narrowest')
-  for (const row of [WIDE_ROW, FIRST_ROW, NARROWEST_ROW]) assert.equal(shares(elapsedAt(row)).kept, ELAPSED, `all of it at ${row}`)
+test('while a turn runs the stop keys keep their whole width, and the line takes what the bubble can give', () => {
+  assert.equal(shares(turnAt(WIDE_ROW)).line, 224, 'whole in a wide chat')
+  assert.equal(shares(turnAt(FIRST_ROW)).line, quietRoom(FIRST_ROW), 'whole at the first width too')
+  assert.equal(shares(turnAt(NARROWEST_ROW)).line, COUNT_WIDTH, 'its dot with the count at the narrowest')
+  assert.equal(shares(turnAt(NARROWEST_ROW, 1)).line, DOT_WIDTH, 'one schedule has no count to show')
+  for (const row of [WIDE_ROW, FIRST_ROW, NARROWEST_ROW]) assert.equal(shares(turnAt(row)).kept, STOP_KEYS, `all of it at ${row}`)
 })
 
-test('the working line keeps what it has on a row with no schedules, and the line shows its dot with the count in what is left', () => {
-  // With no schedule the bubble keeps its 172px and the working line has the rest: 360 - 8 - 172.
-  const first = shares(workingAt(FIRST_ROW))
-  assert.equal(first.kept, 180)
-  assert.equal(first.line, COUNT_WIDTH)
-  assert.equal(shares(workingAt(FIRST_ROW, 1)).line, DOT_WIDTH, 'one schedule has no count to show')
-
-  const narrowest = shares(workingAt(NARROWEST_ROW))
-  assert.equal(narrowest.kept, STOP_KEYS, 'at the narrowest the working line is cut to nothing, but the stop keys keep their room')
-  assert.equal(narrowest.line, COUNT_WIDTH)
-})
-
-test('the bubble never reaches the working line: it takes what is left beside the line', () => {
-  for (const turn of [elapsedAt(WIDE_ROW), elapsedAt(FIRST_ROW), elapsedAt(NARROWEST_ROW), workingAt(FIRST_ROW), workingAt(NARROWEST_ROW)]) {
+test('the bubble never reaches the stop keys: it takes what is left beside the line', () => {
+  for (const turn of [turnAt(WIDE_ROW), turnAt(FIRST_ROW), turnAt(NARROWEST_ROW)]) {
     const { line, kept, bubbleMost } = shares(turn)
     assert.ok(bubbleMost > 0, `the bubble has room at ${turn.row}`)
-    assert.equal(BUBBLE_START + bubbleMost + 8 + kept + 8 + line, turn.row, 'the bubble, the working line and the line fill the row and do not overlap')
+    assert.equal(BUBBLE_START + bubbleMost + 8 + kept + 8 + line, turn.row, 'the bubble, the stop keys and the line fill the row and do not overlap')
   }
 })
 

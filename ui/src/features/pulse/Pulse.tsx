@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import { MAIN_PULSE, pulseLine, pulsesOf, type PulseTone, type RunPulse } from '#shared/protocol/pulse.ts'
+import { pulseLine, pulsesOf, type PulseTone, type RunPulse } from '#shared/protocol/pulse.ts'
 import { useStill } from '@/app/still.ts'
-import { mainTimeOf, useAgentActivityOf, type AgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
+import { useAgentActivityOf, type AgentActivity } from '@/features/agent-activity/use-agent-activity.ts'
 import { useNow } from '@/features/chat/use-now.ts'
-import { mainActivityOf } from '@/features/main-agent/mind.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { readWorkingVerbs, verbsOf } from '@/features/settings/working-verbs.ts'
-import { useHost, useHostEqual, type HostState } from '@/lib/host/index.ts'
+import { useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import './pulse.css'
 import { actionOf, sameWaiting, settleAction, waitingOn, workingLineOf, type Settled, type Waiting } from './working-line.ts'
@@ -68,27 +66,13 @@ function PulseWords({ pulse, className, noticeFirst, phaseOnly }: { pulse: RunPu
 
 const waitingOfRun = (activity: AgentActivity | null): Waiting | null => (activity && !activity.ended ? waitingOn(activity.entries, activity.timeOf) : null)
 
-let mainHeld: { entries: readonly ActivityEntry[] | null; waiting: Waiting | null } = { entries: null, waiting: null }
-
-/** What the main turn waits on, worked out once for each list of its steps. */
-function mainWaiting(state: HostState): Waiting | null {
-  const entries = mainActivityOf(state.snapshot)
-  if (entries !== mainHeld.entries) mainHeld = { entries, waiting: entries ? waitingOn(entries, mainTimeOf) : null }
-  return mainHeld.waiting
-}
-
-const noWaiting = (): Waiting | null => null
-
-/** The command the turn waits on, the main turn's for `MAIN_PULSE` and else the run's. It draws again only when that changes. */
+/** The command the run waits on. It draws again only when that changes. */
 function useWaiting(run: string | null): Waiting | null {
-  const main = run === MAIN_PULSE
-  const ofRun = useAgentActivityOf(main ? null : run, waitingOfRun, { same: sameWaiting })
-  const ofMain = useHostEqual(main ? mainWaiting : noWaiting, sameWaiting)
-  return main ? ofMain : ofRun
+  return useAgentActivityOf(run, waitingOfRun, { same: sameWaiting })
 }
 
 /**
- * The working line over a talk box, for the main turn (`MAIN_PULSE`) or a run (working-line.ts): a verb for what the agent
+ * The working line over a run's talk box (working-line.ts), a durable hobkin's or a started agent's: a verb for what the agent
  * is doing, thinking, running a command or working, from the lists Settings keeps; then the time, the tokens and the quiet
  * notice. What a command is shows on its own row. Without a pulse it shows `fallback`, what the place showed before.
  */

@@ -20,13 +20,11 @@ export const COMPACT_WIDTH = 96
 export const COUNT_WIDTH = 40
 export const DOT_WIDTH = 28
 
-/** Where the bubble starts, at the row's left edge over the input's own, and the gap between the bubble, the working line and the line. */
+/** Where the bubble starts, at the row's left edge over the input's own, and the gap between the bubble, the stop keys and the line. */
 const BUBBLE_START = 0
 const GAP = 8
 /** The bubble's least room before the line gives way to it: about "writing…". */
 const BUBBLE_LEAST = 72
-/** The room the bubble leaves at its right on a row with no schedules (`SpeechBubble.tsx`): where it starts and 100px more. */
-const PLAIN_RESERVE = 100
 
 /** The pill around its words: its padding, the dot and the gap after it, and the arrow at its end with its gap. */
 const PADDING = 16
@@ -45,31 +43,24 @@ export function quietRoom(row: number): number {
 /** The status row while a turn runs, measured: what sits at its right and the bubble, each at its natural width. */
 export interface TurnRow {
   row: number
-  /** The working line (or the elapsed time) and "esc esc stops", with the gap between them. */
+  /** "esc esc stops", or how to go on after a first Escape. */
   natural: number
-  /** The least of that: what cannot be cut, as the stop keys cannot. */
-  least: number
   /** The bubble saying what the turn does. */
   bubble: number
-  /** The working line gives way to the bubble, as a pulse does on a row with no schedules; the elapsed time does not. */
-  givesWay: boolean
   /** How many schedules are live, for the dot with the count. */
   count: number
 }
 
 /**
- * Who keeps their room while a turn runs, in order. First the working line and "esc esc stops", with what they have
- * on a row with no schedules. Then the schedules line, in the widest of its forms that fits in what is left after
- * them and the bubble's least room. Then the bubble, with the rest. `line` is the line's width; `reserve` is what the
- * bubble leaves at its right, so it ends before the working line.
+ * Who keeps their room while a turn runs, in order. First the stop keys, whole. Then the schedules line, in the
+ * widest of its forms that fits in what is left after them and the bubble's least room. Then the bubble, with the
+ * rest. `line` is the line's width; `reserve` is what the bubble leaves at its right, so it ends before the stop keys.
  */
-export function turnRoom({ row, natural, least, bubble, givesWay, count }: TurnRow): { line: number; reserve: number } {
-  const bubbleWithoutSchedules = Math.min(bubble, row - PLAIN_RESERVE)
-  const kept = givesWay ? Math.max(least, Math.min(natural, row - BUBBLE_START - GAP - bubbleWithoutSchedules)) : natural
-  // The line's margin, where the bubble starts, the gap before the working line and the working line itself.
-  const forLineAndBubble = row - GAP - BUBBLE_START - GAP - kept
+export function turnRoom({ row, natural, bubble, count }: TurnRow): { line: number; reserve: number } {
+  // The line's margin, where the bubble starts, the gap before the stop keys and the stop keys themselves.
+  const forLineAndBubble = row - GAP - BUBBLE_START - GAP - natural
   const forLine = forLineAndBubble - Math.min(bubble, BUBBLE_LEAST)
-  return { line: widestForm(forLine, quietRoom(row), count), reserve: BUBBLE_START + GAP + kept }
+  return { line: widestForm(forLine, quietRoom(row), count), reserve: BUBBLE_START + GAP + natural }
 }
 
 function widestForm(room: number, whole: number, count: number): number {

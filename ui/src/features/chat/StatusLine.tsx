@@ -1,9 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useRef, useState } from 'react'
-import { MAIN_PULSE, pulsesOf } from '#shared/protocol/pulse.ts'
+import { useState } from 'react'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { WorkingPulse } from '@/features/pulse/Pulse.tsx'
 import { ScheduleLine } from '@/features/schedules/ScheduleLine.tsx'
 import { useTurnRoom } from '@/features/schedules/use-turn-room.ts'
 import type { SchedulePlace } from '@/features/schedules/schedules.ts'
@@ -13,9 +11,9 @@ import { useChat } from './chat-store.ts'
 import { cn } from '@/lib/utils.ts'
 import { DiscoveryCard } from '../discovery/DiscoveryCard.tsx'
 import { bubbleNow, GREETING_MS } from './bubble.ts'
-import { doingNow, elapsed, turnStartedAt } from './doing.ts'
+import { doingNow } from './doing.ts'
 import { SpeechBubble } from './SpeechBubble.tsx'
-import { useNow, useWakeAt } from './use-now.ts'
+import { useWakeAt } from './use-now.ts'
 
 export interface StatusLineProps {
   /** Why nothing can be sent, when that is so. */
@@ -33,20 +31,13 @@ export interface StatusLineProps {
   stopping?: boolean
 }
 
-/** How long the turn has run: the one part of the row that counts the seconds, so only it draws again each second. */
-function Elapsed({ since }: { since: number }) {
-  const now = useNow(true)
-  return <span className="tabular-nums">{elapsed(since, now)}</span>
-}
-
 /**
- * The row above the input. hobkin speaks there in a bubble from its face: what its turn is doing, for how long and
- * how to stop it, or, while it waits, the terminal app's greeting and tips. A problem, what a command said, or why
- * nothing can be sent show there as a plain line.
+ * The row above the input. hobkin speaks there in a bubble from its face: what its turn is doing and how to stop it,
+ * or, while it waits, the terminal app's greeting and tips. A problem, what a command said, or why nothing can be sent
+ * show there as a plain line.
  */
 export function StatusLine({ reason, problem, said, turnRunning, typing, stopArmed = false, stopping = false }: StatusLineProps) {
   const doing = useHost((state) => doingNow(state.snapshot))
-  const startedAt = useHost((state) => turnStartedAt(state.snapshot))
   const userName = useHost((state) => (typeof state.snapshot.userName === 'string' && state.snapshot.userName.trim() ? state.snapshot.userName.trim() : null))
   const home = useHost((state) => state.home)
   const working = turnRunning && doing !== null
@@ -54,21 +45,14 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
   const now = Date.now()
   useWakeAt(now < openedAt + GREETING_MS ? openedAt + GREETING_MS : null)
   const still = useStill()
-  // hobkin's runs say when the turn began. Until they do, the moment this line appeared stands in.
-  const seenAt = useRef<number | null>(null)
-  if (!working) seenAt.current = null
-  else seenAt.current ??= Date.now()
 
   const line = stopping ? 'stopping' : problem ? 'problem' : said ? 'said' : reason ? 'reason' : null
   const busy = typing || turnRunning || stopArmed || line !== null
   const bubble = bubbleNow({ doing: working ? doing : null, typing: busy, line, userName, openedAt, now })
   const shownLine = bubble ? null : line
-  const pulsing = useHost((state) => Object.hasOwn(pulsesOf(state.snapshot), MAIN_PULSE))
-  // The turn's working line stands where its elapsed time was, and gets the room between the bubble and the stop keys.
-  const pulseShown = pulsing && bubble?.kind === 'doing' && !stopArmed
-  // Beside a schedule the row is shared: the working line and the stop keys keep their room, the schedules line takes
-  // what fits, and the bubble the rest (056).
-  const room = useTurnRoom({ crowded: bubble?.kind === 'doing' || stopArmed, givesWay: pulseShown, doing: bubble?.kind === 'doing' ? bubble.text : '' })
+  // Beside a schedule the row is shared: the stop keys keep their room, the schedules line takes what fits, and the
+  // bubble the rest (056).
+  const room = useTurnRoom({ crowded: bubble?.kind === 'doing' || stopArmed, doing: bubble?.kind === 'doing' ? bubble.text : '' })
 
   return (<>
     <DiscoveryCard key={home} home={home} quiet={!busy && !bubble} />
@@ -77,17 +61,10 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
     <div ref={room.row} className="relative col-start-2 row-start-3 mb-1 flex h-6 items-center">
       <div className="relative flex h-6 min-w-0 flex-1 items-center gap-2 pl-4" style={room.reserve}>
         <SpeechBubble bubble={bubble} />
-        {pulseShown ? (
-          // Unseen and as wide as the bubble floating at the row's left, so the working line is cut before it goes under it.
-          <span aria-hidden="true" className="invisible -ml-4 max-w-[calc(100%+16px-var(--status-reserve,100px))] shrink-0 truncate border px-2.5 text-[12px]">
-            {bubble?.text}
-          </span>
-        ) : null}
+        {/* The bubble says what the turn does, so the row's right says only how to stop it: no second working line, time
+            or tokens (the user, 2026-12-03: "this is duplicated. we dont need the second working and tokens here"). */}
         {bubble?.kind === 'doing' || stopArmed ? (
-          <span ref={room.keeps} className={cn('ml-auto flex items-center gap-2 text-[12px] text-muted-foreground', pulseShown ? 'min-w-0' : 'shrink-0')}>
-            {bubble?.kind === 'doing' && !stopArmed ? (
-              <WorkingPulse run={MAIN_PULSE} fallback={<Elapsed since={startedAt ?? seenAt.current ?? Date.now()} />} className="min-w-0 truncate" />
-            ) : null}
+          <span ref={room.keeps} className="ml-auto flex shrink-0 items-center gap-2 text-[12px] text-muted-foreground">
             {/* One Escape never stops hobkin: the first asks, and this says how to go on. */}
             {stopArmed ? (
               <span role="status" className="flex items-center gap-1 text-foreground">
@@ -122,7 +99,7 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
           )}
         </AnimatePresence>
       </div>
-      {/* With no schedule it takes no room. While a turn runs it takes what the working line and the stop keys leave, before the bubble. */}
+      {/* With no schedule it takes no room. While a turn runs it takes what the stop keys leave, before the bubble. */}
       <ScheduleLine place={HOME} inRow={{ width: room.line }} />
     </div>
   </>)
