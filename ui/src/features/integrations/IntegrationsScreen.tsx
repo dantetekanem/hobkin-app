@@ -1,6 +1,6 @@
 import { RotateCw } from 'lucide-react'
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { AnimatePresence, LayoutGroup, motion, type Variants } from 'motion/react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
@@ -10,14 +10,32 @@ import { useView } from '@/app/view-store.ts'
 import { windowPart, windowParts } from '@/integration/registry.ts'
 import { partScreens } from '@/integration/screens.ts'
 import { useHost } from '@/lib/host/hooks.ts'
-import { messageOf, pieces, stopsIn, useLanding, walkWithArrows } from './page-interaction.ts'
-import { spring } from '@/lib/motion.ts'
+import { spring, stagger, staggerDelay } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { Detail } from './Detail.tsx'
 import { itemsOf, type Item } from './items.ts'
 import { actionsFor, useServers } from './live.ts'
 import { needsLook } from './source.ts'
 import { ServerTile, useStill } from './tiles.tsx'
+import { isArrowKey, walk, type Box } from './walk.ts'
+
+/** The screen's own pieces land one after another, the largest first, once the screen has arrived. */
+const pieces: Variants = {
+  enter: {},
+  center: { transition: { staggerChildren: stagger, delayChildren: staggerDelay } },
+}
+
+/** The controls the keyboard can reach in a layer (the tiles, or the open detail), as they are now. */
+function stopsIn(layer: HTMLElement): HTMLElement[] {
+  return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled') && stop.getClientRects().length > 0)
+}
+
+function boxOf(element: HTMLElement): Box {
+  const { left, top, width, height } = element.getBoundingClientRect()
+  return { left, top, width, height }
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Where the servers on screen come from, and when they were looked at, in one line. */
 function piLine(pi: IntegrationsState): string {
@@ -25,6 +43,27 @@ function piLine(pi: IntegrationsState): string {
   if (pi.checking) return `${from} Looking at each server now.`
   if (!pi.checkedAt) return from
   return `${from} Looked at ${new Date(pi.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
+}
+
+/**
+ * When the frame hands the keyboard to the screen, it lands on the first tile. The screen loads when it is
+ * first opened, so the keyboard may have arrived before the tiles were drawn: then it lands as they are.
+ */
+function useLanding(root: RefObject<HTMLDivElement | null>, scroller: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const screen = root.current?.closest<HTMLElement>('[data-canvas-screen]')
+    if (!screen) return
+    const land = () => {
+      const first = scroller.current ? stopsIn(scroller.current)[0] : undefined
+      first?.focus({ preventScroll: true })
+    }
+    if (document.activeElement === screen) land()
+    const onFocus = (event: FocusEvent) => {
+      if (event.target === screen) land()
+    }
+    screen.addEventListener('focus', onFocus)
+    return () => screen.removeEventListener('focus', onFocus)
+  }, [root, scroller])
 }
 
 /**
@@ -116,8 +155,17 @@ export function IntegrationsScreen() {
       close()
       return
     }
+    if (event.shiftKey || !isArrowKey(event.key)) return
+    // In a field, Left and Right move the caret.
+    if (event.target instanceof HTMLInputElement && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) return
     const layer = openKey === null ? scroller.current : root.current?.querySelector<HTMLElement>('[data-detail]')
-    walkWithArrows(event, layer, still)
+    if (!layer) return
+    event.preventDefault()
+    const stops = stopsIn(layer)
+    const next = stops[walk(stops.map(boxOf), stops.indexOf(document.activeElement as HTMLElement), event.key)]
+    if (!next || next === document.activeElement) return
+    next.focus({ preventScroll: true })
+    next.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
   }
 
   const working = items.filter((item) => item.server.state === 'connected').length
