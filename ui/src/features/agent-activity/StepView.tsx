@@ -610,8 +610,8 @@ function LookLine({ look }: { look: Look }) {
   return (
     <span className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-baseline gap-1.5">
-        {/* A read is colored only where reads are counted (`Looks`, a script's tally), not on each file's own row. */}
-        {look.state === 'failed' ? <span className="shrink-0 text-bad-fg">{words}</span> : look.kind === 'read' ? <span className="shrink-0">{words}</span> : <ToolName name={name} className="shrink-0">{words}</ToolName>}
+        {/* The verb in its tool's color and the path plain, as an edit's row says it (the user, 2026-12-03: "my read is not colored anymore"). */}
+        {look.state === 'failed' ? <span className="shrink-0 text-bad-fg">{words}</span> : <ToolName name={name} className="shrink-0">{words}</ToolName>}
         {aboutPath(look.kind) ? <FilePath path={look.what} className="font-mono text-[12px]" /> : <code className="truncate font-mono text-[12px]">{look.what}</code>}
         {look.where ? <span className="shrink-0 text-[12px] text-muted-foreground">{look.where}</span> : null}
         {look.state === 'running' ? <span className="aa-running size-1.5 shrink-0 self-center rounded-full bg-current opacity-70" aria-hidden="true" /> : null}
