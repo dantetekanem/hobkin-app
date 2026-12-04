@@ -1,7 +1,7 @@
 import { CAPABILITIES, pairingGeneration } from './profile-wire.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOLDS_SLOT, MACHINE_NAME, PAIRING_CODE, PROTOCOL, REFUSALS, UUID, newId, newToken, tokenHash } from './protocol.mjs';
+import { HOLDS_SLOT, MACHINE_NAME, MOST_LINE, PAIRING_CODE, PROTOCOL, REFUSALS, UUID, newId, newToken, tokenHash } from './protocol.mjs';
 import { poolFolder, readJson, stamp, storedJobs, writePrivate } from './jobs.mjs';
 import { WORKER_BIN, WORKER_OP, checkLinkSpec, createLink, linkWords } from './link.mjs';
 
@@ -55,6 +55,8 @@ export const factsOf = reply => ({
   arch: reply.arch ?? null, hobkin: reply.hobkin ?? null, tools: Array.isArray(reply.tools) ? reply.tools : [],
   capabilities: CAPABILITIES.filter(kind => Array.isArray(reply.capabilities) && reply.capabilities.includes(kind)),
   slots: Number.isSafeInteger(reply.slots) ? reply.slots : null,
+  // Whether its worker holds a line of jobs beyond its slots (086-work-while-asleep). One from before never says so.
+  ...(reply.line === true ? { line: true } : {}),
 });
 
 /**
@@ -70,11 +72,13 @@ export function poolMachines(root) {
   }));
 }
 
-/** A machine as the user reads it, with no token. */
+/** A machine as the user reads it, with no token. Jobs waiting in its line are counted apart from the slots in use. */
 export function machineView(machine, { contact, jobs = [] } = {}) {
   // A machine paired before any machine could take any project kept a project list; nothing reads it now.
   const { token, projects: _projects, ...shown } = machine;
-  const occupied = jobs.filter(job => job.machine === machine.name && HOLDS_SLOT.includes(job.state)).length;
+  const held = jobs.filter(job => job.machine === machine.name && HOLDS_SLOT.includes(job.state));
+  const waiting = held.filter(job => job.line).length;
+  const occupied = held.length - waiting;
   return {
     ...shown,
     pairingId: pairingGeneration(tokenHash(token)),
@@ -83,6 +87,7 @@ export function machineView(machine, { contact, jobs = [] } = {}) {
     ...(contact?.since ? { contactSince: stamp(contact.since) } : {}),
     ...(contact?.facts ? { facts: contact.facts, tools: contact.facts.tools } : {}),
     occupied,
+    ...(waiting ? { waiting } : {}),
     free: machine.revokedAt ? 0 : Math.max(0, machine.slots - occupied),
   };
 }
@@ -167,6 +172,16 @@ function change(root, name, update) {
 export const setSlots = (root, name, slots) => change(root, name, machine => {
   if (!Number.isSafeInteger(slots) || slots < 1 || slots > MOST_SLOTS) throw Error(`A machine takes from 1 to ${MOST_SLOTS} slots.`);
   machine.slots = slots;
+});
+
+/**
+ * How many jobs the machine may hold waiting beyond its slots, each starting there by itself when a slot frees, also while
+ * this Mac sleeps (086-work-while-asleep). 0, as before a line is set, keeps every waiting job on this Mac. Jobs already in
+ * the line stay there when the limit is lowered.
+ */
+export const setLine = (root, name, line) => change(root, name, machine => {
+  if (!Number.isSafeInteger(line) || line < 0 || line > MOST_LINE) throw Error(`A machine's line takes from 0 to ${MOST_LINE} waiting jobs.`);
+  machine.line = line;
 });
 
 /** Stops every new job going to a machine. Jobs it already has are still followed to their end, so nothing is lost. */

@@ -47,7 +47,24 @@ function offlineWords(machine) {
   return `offline${since ? ` since ${since}` : ''}${message}`;
 }
 
-const slotWords = (machine, jobs) => `(${occupied(machine.name, jobs)}/${limitOf(machine)})`;
+/** The line the user set for a machine (086-work-while-asleep), and the part of it this job may use on the worker as it is. */
+const lineSet = machine => (Number.isSafeInteger(machine.line) && machine.line > 0 ? machine.line : 0);
+const holdsLine = machine => machine.contact?.facts?.line === true;
+// Only an ordinary job waits in a line, and only on a worker that said it holds one.
+const lineFor = (machine, job) => (job.profile || !holdsLine(machine) ? 0 : lineSet(machine));
+const full = (machine, job, jobs) => occupied(machine.name, jobs) >= limitOf(machine) + lineFor(machine, job);
+
+/** Why a full machine takes no more, after "every slot is busy": its slots, then its line, or why its line goes unused. */
+function slotWords(machine, jobs, job) {
+  const held = occupied(machine.name, jobs);
+  const slots = limitOf(machine);
+  const line = lineFor(machine, job);
+  if (line) return `(${Math.min(held, slots)}/${slots}) and its line is full (${Math.max(0, held - slots)}/${line})`;
+  const busySlots = `(${held}/${slots})`;
+  const lineUnused = !job.profile && lineSet(machine) && machine.contact?.facts && !holdsLine(machine);
+  if (!lineUnused) return busySlots;
+  return `${busySlots}; its worker cannot hold waiting jobs yet, so update hobkin on ${machine.name} to use its line of ${lineSet(machine)}`;
+}
 
 function placePinned(job, machines, jobs) {
   const machine = Object.hasOwn(machines, job.pin) ? machines[job.pin] : null;
@@ -58,7 +75,7 @@ function placePinned(job, machines, jobs) {
   if (!online(machine)) why.push(offlineWords(machine));
   const missing = missingOn(machine, job);
   if (missing.length) why.push(`it lacks ${missing.join(', ')} (${hasWords(machine)})`);
-  if (occupied(machine.name, jobs) >= limitOf(machine)) why.push(`every slot is busy ${slotWords(machine, jobs)}`);
+  if (full(machine, job, jobs)) why.push(`every slot is busy ${slotWords(machine, jobs, job)}`);
   return why.length ? { kind: 'wait', reason: `Waiting for ${machine.name}: ${why.join('; ')}.` } : { kind: 'send', machine: machine.name };
 }
 
@@ -73,15 +90,19 @@ function placeAnywhere(job, machines, jobs) {
     const each = candidates.map(machine => `${machine.name} lacks ${missingOn(machine, job).join(', ')} (${hasWords(machine)})`);
     return { kind: 'wait', reason: `Waiting: no machine has ${job.tools.join(', ')}. ${each.join('; ')}.` };
   }
-  const free = equipped.filter(machine => online(machine) && occupied(machine.name, jobs) < limitOf(machine));
+  const free = equipped.filter(machine => online(machine) && !full(machine, job, jobs));
   if (!free.length) {
-    const each = equipped.map(machine => (online(machine) ? `${machine.name} has every slot busy ${slotWords(machine, jobs)}`
+    const each = equipped.map(machine => (online(machine) ? `${machine.name} has every slot busy ${slotWords(machine, jobs, job)}`
       : `${machine.name} is ${offlineWords(machine)}`));
     return { kind: 'wait', reason: `Waiting for a free machine: ${each.join('; ')}.` };
   }
-  // Sorted by name already, so the first of the least busy is the tie's winner.
-  const least = Math.min(...free.map(machine => occupied(machine.name, jobs)));
-  return { kind: 'send', machine: free.find(machine => occupied(machine.name, jobs) === least).name };
+  // A free slot comes before a place in a line. Then the least busy, or the shortest line. Sorted by name already, so the
+  // first of those is the tie's winner.
+  const open = free.filter(machine => occupied(machine.name, jobs) < limitOf(machine));
+  const load = machine => occupied(machine.name, jobs) - (open.length ? 0 : limitOf(machine));
+  const choices = open.length ? open : free;
+  const least = Math.min(...choices.map(load));
+  return { kind: 'send', machine: choices.find(machine => load(machine) === least).name };
 }
 
 /**

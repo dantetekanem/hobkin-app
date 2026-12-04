@@ -82,6 +82,8 @@ export function poolReport(job) {
   const where = job.machine ? ` on ${job.machine}` : '';
   const lines = [];
   if (job.state === 'refused') lines.push(`Not sent: ${job.reason ?? 'the compute pool refused this job.'} Nothing left this Mac.`);
+  // A job with no cancel was taken back from a machine's line before it started (086-work-while-asleep), and says why.
+  else if (job.state === 'cancelled' && !job.cancel && job.reason) lines.push(job.reason);
   else if (job.state === 'cancelled') lines.push(`Stopped${where} at the user's request${job.cancel?.state === 'confirmed' ? ', and the machine confirmed the stop' : ''}.`);
   else if (job.state === 'interrupted') lines.push(`The machine${where ? ` (${job.machine})` : ''} stopped before this job ended. It was not run again.`);
   const text = job.result?.text?.trim();

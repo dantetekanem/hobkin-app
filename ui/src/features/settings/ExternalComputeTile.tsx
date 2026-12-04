@@ -29,6 +29,43 @@ function standing(machine: PoolDestination): string {
   return `${answers} · ${machine.ready ? 'Ready' : 'Needs a worker update'}`
 }
 
+const lineOf = (text: string) => (/^\d{1,2}$/.test(text) && Number(text) <= 64 ? Number(text) : null)
+
+/** How many jobs a machine may hold waiting beyond its slots. Its worker starts each one itself, so they run while this Mac sleeps. */
+function WaitingLine({ machine, busy, save }: { machine: PoolDestination; busy: boolean; save: (line: number) => void }) {
+  const current = machine.line ?? 0
+  const [draft, setDraft] = useState(String(current))
+  const line = lineOf(draft)
+  const locked = busy || machine.revoked
+  const nothingToSave = line === null || line === current
+
+  return (
+    <div className="flex basis-full flex-wrap items-end gap-2">
+      <label className="flex flex-col gap-1">Waiting line (0 to 64 jobs)
+        <Input
+          name={`line-${machine.name}`}
+          inputMode="numeric"
+          className="w-24"
+          data-stop=""
+          disabled={locked}
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+        />
+      </label>
+      <Button
+        size="sm"
+        variant="outline"
+        data-stop=""
+        disabled={locked || nothingToSave}
+        onClick={() => { if (line !== null) save(line) }}
+      >
+        Save line
+      </Button>
+      <p className="basis-full text-muted-foreground">Jobs beyond its slots wait on the worker and start there as a slot frees, also while this Mac sleeps. 0 keeps waiting jobs on this Mac.</p>
+    </div>
+  )
+}
+
 function Machines({ epoch, home }: { epoch: number; home: string }) {
   const [machines, setMachines] = useState<PoolDestination[] | null>(null)
   const [busy, setBusy] = useState(false)
@@ -116,7 +153,7 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
               <div className="min-w-0">
                 <p className="font-medium break-all">{machine.name}</p>
                 <p className="break-all text-muted-foreground">
-                  {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'}{machine.version ? ` · hobkin ${machine.version}` : ''}
+                  {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'} · {machine.line ? `up to ${machine.line} waiting` : 'no waiting line'}{machine.version ? ` · hobkin ${machine.version}` : ''}
                 </p>
               </div>
               {machine.destination && !machine.ready && !machine.revoked && remove !== machine.name ? (
@@ -129,6 +166,7 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
                   <Button size="sm" variant="ghost" data-stop="" onClick={() => setRemove(null)}>Cancel</Button>
                 </div>
               ) : <Button size="sm" variant="ghost" data-stop="" disabled={busy} onClick={() => setRemove(machine.name)}>Remove</Button>}
+              <WaitingLine key={machine.line ?? 0} machine={machine} busy={busy} save={line => void update(() => runCommand('pool.line', { name: machine.name, line }))} />
             </li>
           ))}
         </ul>

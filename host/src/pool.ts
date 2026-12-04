@@ -1,4 +1,4 @@
-import { listMachines, pairByAddress, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
+import { listMachines, pairByAddress, pairMachine, removeMachine, setLine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
 import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
 import { updateWorker } from 'hobkin/src/cli/pool/worker-install.mjs'
 import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
@@ -23,6 +23,7 @@ function overview(root: string): PoolOverview {
   const jobs = storedJobs(root).flatMap(({ id }) => {
     const job = readJob(root, id)
     if (!job || !isActive(job.state)) return []
+    const ahead = job.state === 'accepted' ? job.line?.ahead : undefined
     return [{
       id,
       title: job.title,
@@ -31,6 +32,8 @@ function overview(root: string): PoolOverview {
       pin: job.pin ?? null,
       contactLost: job.contact?.lost === true,
       cancelPending: job.cancel?.state === 'pending',
+      // In its machine's line (086): accepted there, not started.
+      ...(Number.isSafeInteger(ahead) ? { ahead } : {}),
     }]
   })
   return { machines, jobs }
@@ -46,10 +49,11 @@ function registeredMachines(root: string) {
 }
 
 function destinations(root: string) {
-  return registeredMachines(root).map(({ name, link, slots, revokedAt, reachable, facts }) => ({
+  return registeredMachines(root).map(({ name, link, slots, line, revokedAt, reachable, facts }) => ({
     name,
     destination: link?.kind === 'ssh' ? link.destination : null,
     slots,
+    ...(line ? { line } : {}),
     revoked: Boolean(revokedAt),
     reachable: reachable ?? null,
     ready: Array.isArray(facts?.capabilities) && POOL_CAPABILITIES.some(cap => (facts.capabilities as unknown[]).includes(cap)),
@@ -106,6 +110,15 @@ export function poolHandlers(root: () => string, { live, real, link, update }: P
         throw new Unavailable(/^(No machine named |\S+ (is not reached|has a job running|'s worker is not)|\S+ has no Bun |Could not update the worker on )/.test(said) ? said : 'Could not update the worker. Check that the machine is online.')
       }
     },
+    'pool.line': ({ name, line }) => {
+      const home = writableRoot()
+      try {
+        setLine(home, name, line)
+      } catch {
+        throw new Unavailable('Could not change the waiting line. Refresh the paired workers.')
+      }
+      return { name }
+    },
     'pool.remove': async ({ name }) => {
       const home = writableRoot()
       const machine = registeredMachines(home).find(machine => machine.name === name)
@@ -113,7 +126,7 @@ export function poolHandlers(root: () => string, { live, real, link, update }: P
       if (machine.link?.kind !== 'ssh' || /^root@/i.test(machine.link.destination)) {
         throw new Unavailable('Settings can only remove unprivileged SSH destinations. Manage this worker with hobkin pool remove.')
       }
-      if (machine.occupied) throw new Unavailable('This worker may still have a job. Wait for it to finish or cancel it before removing the destination.')
+      if (machine.occupied || machine.waiting) throw new Unavailable('This worker may still have a job. Wait for it to finish or cancel it before removing the destination.')
       try {
         const { unpaired } = await removeMachine(home, name, { link })
         return { name, unpaired }
