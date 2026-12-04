@@ -32,6 +32,10 @@ const at = (iso: string) => Date.parse(iso)
 const iso = (instant: number | null | undefined) => (instant == null ? null : new Date(instant).toISOString())
 const next = (item: Routine, now: string) => iso(nextRun(item, at(now))?.at)
 
+test('an annotated instant is not a routine timezone identifier', () => {
+  assert.throws(() => instantOf('2020-01-01T00:00Z[UTC]', { year: 2020, month: 1, day: 1 }, '00:00'), RangeError)
+})
+
 test('repeated wall times reuse the exact result, including a gap, without crossing timezones', (t) => {
   const parts = t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts')
   for (const [zone, month, day, time, expected] of [

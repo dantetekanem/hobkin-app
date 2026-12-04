@@ -54,6 +54,14 @@ function formatterOf(timezone: string): Intl.DateTimeFormat {
 /** The date and time a clock on the wall shows in a timezone at an instant. */
 export function wallTime(timezone: string, instant: number): WallTime {
   const formatter = formatterOf(timezone)
+  if (typeof Temporal !== 'undefined') {
+    try {
+      const { year, month, day, hour, minute } = Temporal.Instant.fromEpochMilliseconds(Math.trunc(instant)).toZonedDateTimeISO(timezone)
+      return { year: year > 0 ? year : 1 - year, month, day, hour, minute }
+    } catch {
+      // Keep Intl's timezone aliases and errors on platforms with different support.
+    }
+  }
   // Other ICU patterns keep using named parts.
   const iso = isoLayout.has(formatter) && /^(\d+)-(\d{2})-(\d{2}), (\d{2}):(\d{2})$/.exec(formatter.format(instant))
   if (iso) return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]), hour: Number(iso[4]), minute: Number(iso[5]) }
@@ -106,6 +114,7 @@ export function instantOf(timezone: string, date: CalendarDate, time: string): n
 
 function resolveInstant(timezone: string, wanted: WallTime, target: number): number | null {
   if (typeof Temporal !== 'undefined' && wanted.year >= 100) {
+    formatterOf(timezone) // Temporal also accepts annotated timestamps; routine zones are Intl identifiers.
     try {
       const earlier = Temporal.ZonedDateTime.from({ ...wanted, timeZone: timezone }, { disambiguation: 'earlier' })
       if (asUtc(earlier) === target && earlier.epochMilliseconds % MINUTE === 0) return earlier.epochMilliseconds
