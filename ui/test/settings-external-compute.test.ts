@@ -31,7 +31,8 @@ test('Settings lists your machines at once, adds one by its SSH address alone, a
       return { ok: true, reply: { ok, open: true, worker: workers.get(machine.name), slots: 1, hobkin: '0.4.4', capabilities: machine.name === 'studio' ? ['durable-chat-v1'] : [] } }
     },
   }
-  const host = poolHandlers(() => home, { live: true, real: true, link })
+  const updated: string[] = []
+  const host = poolHandlers(() => home, { live: true, real: true, link, update: async (_root, name) => { updated.push(name); return { name } } })
   expect(await runHostCommand(host, 'pool.pair', { name: 'studio', destination: 'worker@studio', code: fresh })).toEqual({ ok: true, value: { name: 'studio' } })
   const calls: string[] = []
   const fields = new Map<string, Field>()
@@ -67,6 +68,11 @@ test('Settings lists your machines at once, adds one by its SSH address alone, a
     expect(fields.get('address')?.value).toBe('')
     expect(listMachines(home).map(machine => machine.name)).toEqual(['mini', 'studio'])
     expect(view.container.textContent).toContain('worker@mini · Online · Needs a worker update')
+    // A machine whose worker can run nothing yet offers to update it, and only that one.
+    await click('Update worker', find(view.container, 'LI', 'worker@mini')!)
+    expect(updated).toEqual(['mini'])
+    expect(calls.slice(-2)).toEqual(['pool.update', 'pool.destinations'])
+    expect(find(find(view.container, 'LI', 'worker@studio')!, 'BUTTON', 'Update worker')).toBeUndefined()
     const studio = find(view.container, 'LI', 'worker@studio')!
     await click('Remove', studio)
     expect(calls).not.toContain('pool.remove')

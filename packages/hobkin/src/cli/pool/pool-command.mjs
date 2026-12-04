@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { refreshMachines, requestCancel, tickPool } from './coordinator.mjs';
 import { readJob, readJobs } from './jobs.mjs';
 import { listMachines, pairByAddress, pairMachine, removeMachine, revokeMachine, setSlots } from './machines.mjs';
+import { updateWorker } from './worker-install.mjs';
 
 /**
  * `hobkin pool`, the compute pool on this Mac (085-compute-pool): pair the user's other machines, set their slots, revoke or remove it, and see or cancel the jobs that run there. Every answer is JSON. Tokens are never
@@ -18,6 +19,7 @@ const USAGE = `hobkin pool  the compute pool on this Mac, as JSON
   pair <name> --local <worker home> --code <code> [--slots n]
                                          pair a worker home on this Mac, run as this user, to try the pool out
   slots <name> <n>                       how many jobs the machine runs at once, shared by everyone who sends work
+  update <name>                          install this Mac's hobkin as the machine's worker over SSH, then ask it again
   revoke <name>                          no new job goes to the machine; jobs it has are still followed to their end
   remove <name>                          forget the machine and ask its worker to forget this hobkin
   refresh [name]                         ask each machine, or one, who it is and what it has now
@@ -76,6 +78,11 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
         : { kind: 'local', home: resolve(flags.local) };
       const slots = flags.slots === undefined ? undefined : Number(flags.slots);
       print(await pairMachine(root, { name, link: spec, code: flags.code, slots }, { ...linkOption, now: now() }));
+      return 0;
+    }
+    case 'update': {
+      if (words.length !== 1) throw Error('hobkin pool update takes a machine\'s name.');
+      print(await updateWorker(root, words[0]));
       return 0;
     }
     case 'slots': {

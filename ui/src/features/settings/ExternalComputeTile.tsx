@@ -85,6 +85,10 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
     })
   }
 
+  function updateWorker(machine: string) {
+    void update(() => runCommand('pool.update', { name: machine }), true)
+  }
+
   function add() {
     const destination = address.trim()
     if (pending.current || !current() || !destination) return
@@ -115,6 +119,9 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
                   {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'}{machine.version ? ` · hobkin ${machine.version}` : ''}
                 </p>
               </div>
+              {machine.destination && !machine.ready && !machine.revoked && remove !== machine.name ? (
+                <Button size="sm" variant="outline" data-stop="" disabled={busy} onClick={() => updateWorker(machine.name)}>Update worker</Button>
+              ) : null}
               {!machine.destination ? <span className="text-muted-foreground">Remove with hobkin pool remove.</span> : remove === machine.name ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <span>Remove {machine.name}?</span>

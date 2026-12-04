@@ -16,6 +16,10 @@ declare module 'hobkin/src/cli/pool/machines.mjs' {
   export function removeMachine(root: string, name: string, options?: { link?: PoolLink }): Promise<{ unpaired: boolean }>
 }
 
+declare module 'hobkin/src/cli/pool/worker-install.mjs' {
+  export function updateWorker(root: string, name: string): Promise<{ name: string }>
+}
+
 declare module 'hobkin/src/cli/pool/jobs.mjs' {
   export function storedJobs(root: string): Array<{ id: string }>
   export function readJob(root: string, id: string): {

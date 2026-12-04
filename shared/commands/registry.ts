@@ -1526,6 +1526,11 @@ export const COMMANDS = {
     }, { additionalProperties: false }),
     rule: ({ name, destination, code }) => code !== undefined && `${name ?? ''} ${destination}`.toUpperCase().includes(String(code)) ? 'must keep the code out of the worker name and destination' : null,
   },
+  'pool.update': {
+    description: 'Install this Mac’s hobkin as a paired SSH machine’s worker, beside the copy it runs, then switch to it and ask the machine again what it can do.',
+    runs: 'host', outside: true,
+    args: Type.Object({ name: poolMachineName }, { additionalProperties: false }),
+  },
   'pool.remove': {
     description: 'Forget a paired SSH worker and try to unpair it. Refused while it holds a job.',
     runs: 'host', outside: true,
@@ -2133,6 +2138,7 @@ export interface CommandResults {
   'pool.overview': PoolOverview
   'pool.destinations': { destinations: PoolDestination[] }
   'pool.pair': { name: string }
+  'pool.update': { name: string }
   'pool.remove': { name: string; unpaired: boolean }
   /** The whole run. */
   'proof.get': ProofRun

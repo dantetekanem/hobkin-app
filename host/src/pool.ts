@@ -1,5 +1,6 @@
 import { listMachines, pairByAddress, pairMachine, removeMachine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
 import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
+import { updateWorker } from 'hobkin/src/cli/pool/worker-install.mjs'
 import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
@@ -63,9 +64,11 @@ interface PoolSettings {
   live?: boolean
   real?: boolean
   link?: PoolLink
+  /** How a worker is updated; the tests give their own. */
+  update?: (root: string, name: string) => Promise<{ name: string }>
 }
 
-export function poolHandlers(root: () => string, { live, real, link }: PoolSettings = {}): Pick<HostHandlers, Extract<keyof HostHandlers, `pool.${string}`>> {
+export function poolHandlers(root: () => string, { live, real, link, update }: PoolSettings = {}): Pick<HostHandlers, Extract<keyof HostHandlers, `pool.${string}`>> {
   function writableRoot() {
     if (!live || !real) throw new Unavailable('Only the live host on your own Hobkin home can change paired workers.')
     return root()
@@ -92,6 +95,16 @@ export function poolHandlers(root: () => string, { live, real, link }: PoolSetti
         throw new Unavailable('Could not pair the worker. Check that its name is unused, its SSH host key is trusted, and the worker is waiting with a fresh code.')
       }
       return { name }
+    },
+    'pool.update': async ({ name }) => {
+      const home = writableRoot()
+      try {
+        return await (update ?? updateWorker)(home, name)
+      } catch (error) {
+        // Its own sentences name the machine and its address only; anything else stays generic.
+        const said = error instanceof Error ? error.message : ''
+        throw new Unavailable(/^(No machine named |\S+ (is not reached|has a job running|'s worker is not)|\S+ has no Bun |Could not update the worker on )/.test(said) ? said : 'Could not update the worker. Check that the machine is online.')
+      }
     },
     'pool.remove': async ({ name }) => {
       const home = writableRoot()
