@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createStore } from 'zustand/vanilla'
 import { mirrorStore, type Pace } from '../src/lib/host/mirror.ts'
+import { SCREEN_EVERY_MS, screenMirrors } from '../src/lib/host/screen.ts'
 
-/** A host store that takes numbered messages, a page with frames and timers on a made-up clock, and a mirror of it. */
-function page() {
+/**
+ * A host store that takes numbered messages, a page with frames and timers on a made-up clock, and a mirror of it. The
+ * page draws a frame every `frameMs`: 16 for a 60 Hz display.
+ */
+function page(frameMs = 16) {
   const host = createStore<{ received: number[] }>(() => ({ received: [] }))
   const receive = (n: number) => host.setState(({ received }) => ({ received: [...received, n] }))
   let now = 0
@@ -26,7 +30,7 @@ function page() {
         timers = timers.filter((each) => each !== timer)
         timer.then()
       }
-      if (now % 16 === 0 && !hidden) for (const then of frames.splice(0)) then()
+      if (now % frameMs === 0 && !hidden) for (const then of frames.splice(0)) then()
     }
   }
   const hide = (value: boolean) => {
@@ -70,6 +74,25 @@ test('messages in one frame draw once, a hidden page draws none, and showing it 
 
   // No message is lost and none is applied twice: the mirror draws the host's own state.
   assert.deepEqual(screen.store.getState().received, Array.from({ length: 40 }, (_, index) => index + 1))
+})
+
+test('on a display of 200 frames a second the screen still draws the host at most 30 times a second, its first message at once', () => {
+  const { host, receive, pace, pass } = page(5)
+  const { frame: screen } = screenMirrors(host, pace)
+  const draws: number[] = []
+  screen.store.subscribe(() => void draws.push(pace.now()))
+
+  // A reply streaming fast: a message every 5 ms for a second.
+  for (let n = 1; n <= 200; n++) {
+    receive(n)
+    pass(5)
+  }
+  assert.equal(draws[0], 0, 'the first message draws at once, so the first word waits for nothing')
+  assert.ok(draws.length <= 31, `${draws.length} draws in a second`)
+  assert.ok(draws.every((at, index) => index === 0 || at - draws[index - 1]! >= SCREEN_EVERY_MS), `draws at ${draws.join(', ')}`)
+  pass(SCREEN_EVERY_MS)
+  assert.equal(screen.store.getState(), host.getState(), 'the last message reaches the screen')
+  assert.deepEqual(screen.store.getState().received, Array.from({ length: 200 }, (_, index) => index + 1), 'and none is lost')
 })
 
 test('a page that gets no frames draws within a tenth of a second', () => {

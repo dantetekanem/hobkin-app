@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": [],
-  "updated": "2026-11-23"
+  "updated": "2026-12-04"
 }
 ---
 # Ten times lighter: 100 agents on one Mac
@@ -17,7 +17,7 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 ## Decisions
 
 - Work follows what changed and what is on screen. Nothing is redone per agent, per kept step or per second while its inputs are the same.
-- The window draws host messages once per animation frame. A list of agents takes new words at most five times a second. The open agent's page and the chat follow every frame. A hidden window applies messages and draws nothing.
+- The window draws host messages at most 30 times a second (every 33 ms), whatever the display's refresh rate, and the first after a quiet spell at once. A list of agents takes new words at most five times a second. A hidden window applies messages and draws nothing. Until 2026-12-04 it drew once per animation frame, up to 180 times a second on a 180 Hz display. The user, that day, on a 180 Hz 8K display: "in high resolutions (180hz 8k) hobkin is a killing machine", asking for the fixes a look at the live app proposed, the first of them streaming updates at 20 to 30 a second.
 - Endless motion runs on the compositor: transform and opacity of HTML boxes only. A face under 40 px moves as a whole. Larger faces move their parts, drawn as stacked layers. A face nobody can see is not mounted or holds still.
 - Faces move on change (2026-11-23). The user chose: "Move on change: A face and its crab play their motion for about 2 seconds when the mood changes (starts working, asks, finishes), then rest in the mood's pose. Idle cost near 0. Blinks can stay as a rare single blink." Each face animation plays the whole number of loops closest to two seconds and holds its last frame, so it stops where a loop ends and nothing jumps. A face that mounts already in a mood rests without playing (`ui/src/avatar/mood-play.ts`). A face of 40 px or more blinks once every 6 to 10 seconds, every face on one timer for the window, and none blinks while the window is hidden or away, under Still, or off screen (`ui/src/avatar/blink.ts`). No face animation is endless. This replaces larger faces keeping their moods' loops: measured that day in WebKit, an idle agent's page cost 13 to 14.5% of a core with every animation on and 0% with none, and the faces' loops were nearly all of it.
 - The runtime rebuilds its whole view when a message, a turn or a run ends, or when a file it reads changes. Words and tool steps travel as activity.
@@ -29,6 +29,8 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 - While the window is hidden the face makes no sound of its own: its babble and its hop chirp wait until the window shows. Notices and their chime are as before.
 - Activity reaches the window at most ten times a second after its first publish, which goes out as fast as before. The window shows growing text on a 100 ms cadence anyway.
 - A window in the background for a minute holds its endless loops still and nothing else. A pointer, a wheel or a key over it brings them back at once.
+- Rest when untouched (2026-12-04). The user: "lets think on keeping animation but freezing what doesnt need when idle". A window nobody touches for ten seconds, in front or not, holds every endless loop where it is (`ui/src/app/away.ts`), and a pointer, a click, a wheel or a key over it brings them back at once. What runs once still runs. A loop that starts while the window rests plays two seconds first, so a change (an agent starts, a question comes) still shows. A clock's seconds still change, without their roll. A held loop has a playback rate of 0. WebKit takes a loop whose rate is not 1 off the compositor and gives it no frames while its rate is 0 (`animationCanBeAccelerated` in GraphicsLayerCA.cpp, `timeToNextTick` in WebAnimation.cpp), so it costs what a pause costs and leaves CSS's own pauses working.
+- WebKit never runs a loop in reverse (`reverse`, `alternate-reverse`) on the compositor, so a loop runs forwards with its keyframes written the other way, and the motion check fails one in reverse. A part inside an SVG cannot move on the compositor either, so the weather miniature on Home draws each moving part as a layer of its own (2026-12-04).
 - The audio context is left running. Suspending it when quiet could silence the notice chime, which plays with no press.
 - Limits, on the user's word of 2026-11-21 ("raise to 100"): work mode may run up to 100 agents at once, 16 routines and session jobs, and 48 durable hobkins. The defaults stay as they were. "Agents at once" in Settings is hobkin's own number, with the same stepper on the Work screen.
 - Starts come 30 seconds apart whether or not something runs (it was five minutes while a run was going), on the user's word that work mode was too slow. The budget paces work from there: the hour's share and the day.
@@ -47,10 +49,10 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 
 - A1. One host message builds the list of running agents once, however many rows and screens read it, and a dock row reads only its own agent's words.
 - A2. With 100 agents writing at once, the window's script time for each 25 ms of host messages is 4.8 ms or less with production React. It was 48 ms.
-- A3. Host messages that arrive inside one animation frame draw once. A list of agents takes new words at most five times a second. A hidden window draws nothing and shows the latest state when it comes back, with no message lost.
+- ~~A3. Host messages that arrive inside one animation frame draw once. A list of agents takes new words at most five times a second. A hidden window draws nothing and shows the latest state when it comes back, with no message lost.~~ Retired 2026-12-04: the screen follows a 33 ms pace, not frames (A26).
 - A4. The agents dock mounts at most six rows however many agents run, and the arrow keys still reach every agent.
 - A5. While a reply streams, a chat row whose message did not change does not draw again, and streaming text parses only its open block.
-- A6. No endless animation needs the main thread: each moves only transform or opacity of an HTML box, and none is set on part of an SVG. No face animation is endless (2026-11-23).
+- A6. No endless animation needs the main thread: each moves only transform or opacity of an HTML box, none is set on part of an SVG, and none runs in reverse (2026-12-04). No face animation is endless (2026-11-23).
 - A7. Motion nobody can see is stopped: the chat while the canvas covers it, and everything while the window is hidden or has been in the background for a minute.
 - A8. The lines that change with every step of an agent (its current line, its counts, its tasks, hobkin's speech bubble) swap without adding a style sheet to the page.
 - A9. On the live app with two agents running, the window's content and GPU processes together use 4% of a core or less. They used 39%.
@@ -69,15 +71,17 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 - A23. With a free worker and room in the budget, the next start comes 30 seconds after the last, also in a home that saved the old five minutes.
 - A24. A backup leaves out what is not hobkin's own at the home's root, in `runtime/` and in a project's folder, lists it with its size, and never counts a socket as a failure.
 - A25. On an agent's page ten updates inside one frame scroll the view to its end once and never smoothly, nothing is read of the page while it draws, and a step's words carry no motion of their own (2026-11-23).
+- A26. Host messages draw at most 30 times a second, however fast the display refreshes, and the first after a quiet spell draws at once. A list of agents takes new words at most five times a second. A hidden window draws nothing and shows the latest state when it comes back, with no message lost.
+- A27. A window nobody touches for ten seconds, in front or not, holds every endless loop still where it is, and a pointer, a click, a wheel or a key brings them back at once. What runs once still runs, a loop that starts while it rests plays two seconds first, and a loop that starts while the window is away holds at once.
 - A21. Nothing else the user sees changes: the time to the first word, notifications, completion sounds, keyboard walks and the agent's page read as before. The focused tests of every changed module pass and typecheck adds no error.
 
 ## Proof
 
-Partial formal model for A3: `_specs/tla/ScreenMirror.tla` and `_specs/tla/ScreenMirror.cfg`. Receive, Take, Hide and Show model an append-only host and its frame mirror; InitPrefix, StepPrefix and HiddenStep establish snapshot ordering and hidden stability. The fake-clock screen-store tests exercise the actual mirror. The model abstracts callback scheduling and does not establish list pacing, fallback timing, or joint behavior with 021-agent-rendering and 030-canvas-panel. CPU, GPU, layout, animation and native opacity claims require separate empirical evidence. Other acceptance criteria remain outside this model.
+Partial formal model for A3, which A26 keeps: `_specs/tla/ScreenMirror.tla` and `_specs/tla/ScreenMirror.cfg`. Receive, Take, Hide and Show model an append-only host and its frame mirror; InitPrefix, StepPrefix and HiddenStep establish snapshot ordering and hidden stability. The fake-clock screen-store tests exercise the actual mirror. The model abstracts callback scheduling and does not establish list pacing, fallback timing, or joint behavior with 021-agent-rendering and 030-canvas-panel. CPU, GPU, layout, animation and native opacity claims require separate empirical evidence. Other acceptance criteria remain outside this model.
 
 - A1. `ui/test/agent-redraws.test.ts` › "100 rows and five list readers build the agents list once for a message"
 - A2. check: `node scripts/perf/window-frames.ts` prints the script time per message at 100 agents.
-- A3. `ui/test/screen-store.test.ts` › "messages in one frame draw once, a hidden page draws none, and showing it draws the latest"
+- ~~A3. `ui/test/screen-store.test.ts` › "messages in one frame draw once, a hidden page draws none, and showing it draws the latest"~~ Retired with A3.
 - A4. `ui/test/agents-dock-rows.test.ts` › "100 agents mount six rows and the keys walk all of them"
 - A5. `ui/test/chat-rows.test.ts` › "a token draws the writing row only"
 - A6. check: `node scripts/perf/motion.ts` lists every endless animation and fails on one that breaks the rule.
@@ -100,6 +104,8 @@ Partial formal model for A3: `_specs/tla/ScreenMirror.tla` and `_specs/tla/Scree
 - A23. hobkin `test/cli-work-plan.test.mjs` › "with a free worker and room in the budget the second start comes 30 seconds after the first, not five minutes"
 - A24. `host/test/backup-strays.test.ts` › "what is not hobkin's own at the root, in runtime/ and in a project's folder is left out, told with its size, and is no failure"
 - A25. `ui/test/agent-follow-frames.test.ts` › "ten updates inside one frame scroll the view to the end once, at once, and read no layout while drawing"
+- A26. `ui/test/screen-store.test.ts` › "on a display of 200 frames a second the screen still draws the host at most 30 times a second, its first message at once"; `ui/test/screen-store.test.ts` › "messages in one frame draw once, a hidden page draws none, and showing it draws the latest"; `ui/test/outbox-settle.test.ts` › "a message sent just before the window is hidden is right when it shows again"
+- A27. `ui/test/away.test.ts` › "a window in front that nobody touches rests its loops after ten seconds, and any input brings them back at once"; `ui/test/away.test.ts` › "a loop that starts while the window rests plays for two seconds first, and one that starts away holds at once"
 
 ## Steps
 
@@ -126,6 +132,9 @@ Partial formal model for A3: `_specs/tla/ScreenMirror.tla` and `_specs/tla/Scree
 - [x] S22 (A24). Backups hold only hobkin's own: b53c75c, 341504a, acc9d2b, e549b45; hobkin 322ae19 tells agents to keep builds and virtual machines out of the home.
 - [x] S23 (A25). An agent's page moves as it did before this work: 5f4ce62, e8738de.
 - [x] S24 (A6). Faces move on change and blink on one timer: d11d28a, f8fba78, 44ef73a, a06eaa2. The motion check went from 144 endless animations, 120 of them on faces, to 24 and none on a face. Not yet seen in a window.
+- [x] S25 (A27). Rest when untouched: `app/away.ts` rests every endless loop after ten untouched seconds, plays a loop that starts meanwhile for two seconds, and marks `data-resting`, which takes the roll off a clock's seconds. In 0.4.9. Not yet seen in a window on a 180 Hz display.
+- [x] S26 (A6). The motion check fails a loop in reverse. Home's second walker and the Work map's weather run forwards, and the weather miniature's sun, clouds, fog and falling drops are layers of their own. In 0.4.9. The check still fails Ludicrous mode's flow, which moves `stroke-dashoffset`.
+- [x] S27 (A26). The screen takes the host at most 30 times a second. In 0.4.9; a window takes the new pace when it reloads.
 - [x] S20 (A21). Post-processing of the changed code, a review by someone who did not write it, and the closing numbers in `notes.md`. Three reviews, twelve defects found and fixed; 178 client and 232 runtime tests of the changed files pass, typecheck is clean, and the 3 runtime tests that fail did so before this work.
 
 ## Open questions

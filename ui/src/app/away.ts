@@ -1,18 +1,26 @@
 /**
- * Away (spec 052, S9). The page is away while it is hidden, or once the window has been in the background for a
- * minute with no pointer, wheel or key over it. It is back at once when it shows again, takes focus, or the user moves
- * over it. While away, the page's endless loops hold still (holdLoops); everything that runs once (an entrance, a
- * fade, a tooltip opening) runs as usual, so a window someone can still see never looks broken. `<html data-away>`
- * marks the state; no style depends on it.
+ * Away and resting (spec 052, S9 and S20). The page is away while it is hidden, or once the window has been in the
+ * background for a minute with no pointer, wheel or key over it. It rests once nobody has touched the window for ten
+ * seconds, in front or not: someone may be reading it, but nothing they do needs a loop to move. It moves again at once
+ * when it shows, takes focus, or the user moves, clicks, scrolls or types over it. While away or resting, the page's
+ * endless loops hold still where they are (holdLoops); everything that runs once (an entrance, a fade, a tooltip
+ * opening) runs as usual, so a window someone can still see never looks broken. A loop that starts while the page rests
+ * plays two seconds before it rests too, so a change (an agent starts, a question comes) still shows; one that starts
+ * away holds at once. `<html data-away>` and `<html data-resting>` mark the two; resting rests the seconds' roll of
+ * Home's clocks (home.css).
  */
 
 /** How long the window stays in the background, with nothing moving over it, before the page is away. */
 export const AWAY_AFTER_MS = 60_000
+/** How long the window stays untouched, in front or not, before its loops rest. */
+export const REST_AFTER_MS = 10_000
+/** How long a loop that starts while the page rests plays before it rests too. */
+export const LATE_LOOP_MS = 2_000
 
 export interface PageState {
   hidden: boolean
   focused: boolean
-  /** When the user last showed up while the window was in the background: it left focus, or a pointer, wheel or key. */
+  /** When the user last showed up: the window showed, took or left focus, or a pointer, wheel or key over it. */
   quietSince: number
 }
 
@@ -21,6 +29,22 @@ export function isAway({ hidden, focused, quietSince }: PageState, now: number):
   if (hidden) return true
   if (focused) return false
   return now - quietSince >= AWAY_AFTER_MS
+}
+
+/** How the page moves at `now`: away, resting after ten untouched seconds, or moving. */
+type Motion = 'moving' | 'resting' | 'away'
+
+function motionOf(state: PageState, now: number): Motion {
+  if (isAway(state, now)) return 'away'
+  return now - state.quietSince >= REST_AFTER_MS ? 'resting' : 'moving'
+}
+
+/** When the page, left untouched, next changes how it moves: it rests, then goes away out of focus. Null for never. */
+function nextChangeAt({ hidden, focused, quietSince }: PageState, now: number): number | null {
+  if (hidden) return null
+  if (now - quietSince < REST_AFTER_MS) return quietSince + REST_AFTER_MS
+  if (!focused && now - quietSince < AWAY_AFTER_MS) return quietSince + AWAY_AFTER_MS
+  return null
 }
 
 /** What holdLoops reads and changes of an animation: `Animation` in the page, a stand-in in a test. */
@@ -62,17 +86,24 @@ function letGo(animation: Loopable): void {
 
 /**
  * Holds every endless loop in `scope` still, the ones running now and the ones that start until the returned function
- * lets them go, which plays exactly those again at the speed they had. A loop stands still at a playback rate of 0:
- * pausing it through script would take it out of CSS's hands for good (a `:hover` pause would stop working), and a
- * rate leaves its play state to CSS. Animations that run once are never touched.
+ * lets them go, which plays exactly those again at the speed they had. A loop that starts later holds at once, or after
+ * playing `lateMs`. A loop stands still at a playback rate of 0: pausing it through script would take it out of CSS's
+ * hands for good (a `:hover` pause would stop working), and a rate leaves its play state to CSS. WebKit also takes a
+ * loop whose rate is not 1 off the compositor and gives it no frames while its rate is 0, so a held loop costs nothing
+ * (`GraphicsLayerCA`'s `animationCanBeAccelerated`, `WebAnimation::timeToNextTick`). Animations that run once are never
+ * touched.
  */
-export function holdLoops(scope: EventTarget, animationsNow: () => Iterable<Loopable>): () => void {
+export function holdLoops(scope: EventTarget, animationsNow: () => Iterable<Loopable>, lateMs = 0): () => void {
   const mine = new Set<Loopable>()
+  /** Loops that started after the hold began and play until the time beside each, when they hold too. */
+  const late = new Map<Loopable, number>()
+  let lateTimer: ReturnType<typeof setTimeout> | undefined
   let pruneAt = 64
 
   const take = (animations: Iterable<Loopable>) => {
     for (const animation of animations) {
       if (mine.has(animation) || !isLoop(animation)) continue
+      late.delete(animation)
       mine.add(animation)
       hold(animation)
     }
@@ -85,16 +116,36 @@ export function holdLoops(scope: EventTarget, animationsNow: () => Iterable<Loop
     }
     pruneAt = Math.max(64, mine.size * 2)
   }
+
+  const takeDue = () => {
+    lateTimer = undefined
+    const now = Date.now()
+    take([...late].filter(([, at]) => at <= now).map(([animation]) => animation))
+    if (late.size > 0) lateTimer = setTimeout(takeDue, Math.min(...late.values()) - now)
+  }
+
+  const takeLater = (animations: Iterable<Loopable>) => {
+    const at = Date.now() + lateMs
+    for (const animation of animations) {
+      if (!mine.has(animation) && !late.has(animation) && isLoop(animation)) late.set(animation, at)
+    }
+    if (late.size > 0 && lateTimer === undefined) lateTimer = setTimeout(takeDue, lateMs)
+  }
+
   // The element an animation starts on, with its pseudo-elements and what is inside it.
   const onStart = (event: Event) => {
     const target = event.target as { getAnimations?: (options?: { subtree: boolean }) => Iterable<Loopable> } | null
-    take(target?.getAnimations?.({ subtree: true }) ?? [])
+    const started = target?.getAnimations?.({ subtree: true }) ?? []
+    if (lateMs > 0) takeLater(started)
+    else take(started)
   }
 
   take(animationsNow())
   scope.addEventListener('animationstart', onStart)
   return () => {
     scope.removeEventListener('animationstart', onStart)
+    clearTimeout(lateTimer)
+    late.clear()
     for (const animation of mine) letGo(animation)
     mine.clear()
   }
@@ -110,45 +161,48 @@ export interface Page {
   window: EventTarget
 }
 
-/** What over a window in the background says the user is there. */
+/** What over the window says the user is there. */
 const PRESENCE = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
 const QUIET_LISTENER = { capture: true, passive: true } as const
 
 /**
- * Keeps `data-away` on the page's root and its loops held while it is away, as it is hidden, shown, sent to the
- * background, brought back or moved over. Returns the stop, which lets every held loop go.
+ * Keeps `data-away` and `data-resting` on the page's root and its loops held while it is away or resting, as it is
+ * hidden, shown, sent to the background, brought back, left untouched or used. Returns the stop, which lets every held
+ * loop go.
  */
 export function watchAway({ document, window }: Page): () => void {
+  const root = document.documentElement
   const state: PageState = {
     hidden: document.visibilityState === 'hidden',
     focused: document.hasFocus(),
     quietSince: Date.now(),
   }
-  let away = false
+  let motion: Motion = 'moving'
   let release: (() => void) | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const apply = () => {
     const now = Date.now()
-    away = isAway(state, now)
-    document.documentElement.toggleAttribute('data-away', away)
-    if (away && !release) release = holdLoops(document, () => document.getAnimations())
-    if (!away && release) {
-      release()
-      release = null
+    const next = motionOf(state, now)
+    if (next !== motion) {
+      release?.()
+      release = next === 'moving' ? null : holdLoops(document, () => document.getAnimations(), next === 'resting' ? LATE_LOOP_MS : 0)
+      // Each mark is written only when it changes: `lib/clock.ts` also marks the page away as the window leaves the front.
+      if ((next === 'away') !== (motion === 'away')) root.toggleAttribute('data-away', next === 'away')
+      if ((next === 'resting') !== (motion === 'resting')) root.toggleAttribute('data-resting', next === 'resting')
+      motion = next
     }
 
-    // In the background and not away yet: look again when its quiet minute would be up.
+    // Look again when, left untouched, it would rest or go away.
     clearTimeout(timer)
-    timer = undefined
-    if (!away && !state.focused) timer = setTimeout(apply, state.quietSince + AWAY_AFTER_MS - now)
+    const at = nextChangeAt(state, now)
+    timer = at === null ? undefined : setTimeout(apply, at - now)
   }
 
-  // Called for every pointer move over the window, so it only notes the time unless the page is away.
+  // Called for every pointer move over the window, so it only notes the time unless the page is resting or away.
   const onPresence = () => {
-    if (state.focused) return
     state.quietSince = Date.now()
-    if (away) apply()
+    if (motion !== 'moving') apply()
   }
   // The window's own focus and blur, never an element's.
   const onBlur = (event: Event) => {
@@ -160,9 +214,10 @@ export function watchAway({ document, window }: Page): () => void {
   const onFocus = (event: Event) => {
     if (event.target !== window) return
     state.focused = true
+    state.quietSince = Date.now()
     apply()
   }
-  // Showing again is coming back: a window still in the background starts its quiet minute over.
+  // Showing again is coming back: its quiet seconds, and a window in the background its quiet minute, start over.
   const onVisibility = () => {
     state.hidden = document.visibilityState === 'hidden'
     state.focused = document.hasFocus()
@@ -182,7 +237,8 @@ export function watchAway({ document, window }: Page): () => void {
     document.removeEventListener('visibilitychange', onVisibility)
     clearTimeout(timer)
     release?.()
-    document.documentElement.toggleAttribute('data-away', false)
+    root.toggleAttribute('data-away', false)
+    root.toggleAttribute('data-resting', false)
   }
 }
 

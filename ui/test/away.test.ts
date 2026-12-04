@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, mock, test } from 'node:test'
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
-const { AWAY_AFTER_MS, holdLoops, startAway, watchAway } = await import('../src/app/away.ts')
+const { AWAY_AFTER_MS, LATE_LOOP_MS, REST_AFTER_MS, holdLoops, startAway, watchAway } = await import('../src/app/away.ts')
 const { canvasGrowth, covered, CONVERSATION_WIDTH } = await import('../src/app/view-store.ts')
 after(() => mock.timers.reset())
 
@@ -42,7 +42,7 @@ function fakePage({ focused = true } = {}) {
     getAnimations: () => animations,
     documentElement: {
       toggleAttribute(name: string, force: boolean) {
-        if (force && !root.has(name)) writes += 1
+        if (force && !root.has(name) && name === 'data-away') writes += 1
         if (force) root.add(name)
         else root.delete(name)
         return force
@@ -54,6 +54,10 @@ function fakePage({ focused = true } = {}) {
     get away() {
       return root.has('data-away')
     },
+    get resting() {
+      return root.has('data-resting')
+    },
+    /** How many times the page was marked away. */
     get writes() {
       return writes
     },
@@ -79,8 +83,8 @@ function fakePage({ focused = true } = {}) {
       document.visibilityState = 'visible'
       document.dispatchEvent(new Event('visibilitychange'))
     },
-    /** The user moves the pointer over the window, scrolls it or presses a key in it. */
-    use(type: 'pointermove' | 'wheel' | 'keydown') {
+    /** The user moves the pointer over the window, clicks, scrolls it or presses a key in it. */
+    use(type: 'pointermove' | 'pointerdown' | 'wheel' | 'keydown') {
       window.dispatchEvent(new Event(type))
     },
   }
@@ -200,4 +204,78 @@ test('a loop held by both the away page and the covered chat plays again only wh
   releaseCovered()
   assert.equal(moving(spinner), true)
   assert.equal(spinner.playbackRate, 1, 'at the speed it had')
+})
+
+test('a window in front that nobody touches rests its loops after ten seconds, and any input brings them back at once', () => {
+  assert.equal(REST_AFTER_MS, 10_000)
+  const fake = fakePage()
+  const spinner = fake.start(loop())
+  const stop = watchAway(fake.page)
+
+  mock.timers.tick(9_999)
+  assert.equal(moving(spinner), true, 'touched under ten seconds ago, it moves')
+  assert.equal(fake.resting, false)
+  mock.timers.tick(1)
+  assert.equal(moving(spinner), false, 'ten untouched seconds in front, its loops rest')
+  assert.equal(fake.resting, true)
+  assert.equal(fake.away, false, 'resting is not away, which would pause what runs once too')
+
+  const fadeIn = fake.start(oneShot())
+  assert.equal(moving(fadeIn), true, 'an entrance that starts while resting runs, so nothing stays blank')
+
+  for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const) {
+    fake.use(type)
+    assert.equal(moving(spinner), true, `a ${type} brings its loops back at once`)
+    assert.equal(fake.resting, false)
+    mock.timers.tick(10_000)
+    assert.equal(moving(spinner), false, 'and ten quiet seconds rest them again')
+  }
+
+  fake.use('pointermove')
+  mock.timers.tick(6_000)
+  fake.use('keydown')
+  mock.timers.tick(9_999)
+  assert.equal(moving(spinner), true, 'the ten seconds count from the last input')
+  mock.timers.tick(1)
+  assert.equal(moving(spinner), false)
+
+  stop()
+  assert.equal(moving(spinner), true, 'a stopped watcher lets its loops go')
+  assert.equal(fake.resting, false, 'and takes its mark away')
+})
+
+test('a loop that starts while the window rests plays for two seconds first, and one that starts away holds at once', () => {
+  assert.equal(LATE_LOOP_MS, 2_000)
+  const fake = fakePage()
+  const stop = watchAway(fake.page)
+  mock.timers.tick(10_000)
+
+  const working = fake.start(loop())
+  assert.equal(moving(working), true, 'an agent that starts working while nobody touches the window still shows it')
+  mock.timers.tick(1_000)
+  const asking = fake.start(loop())
+  mock.timers.tick(999)
+  assert.equal(moving(working), true)
+  mock.timers.tick(1)
+  assert.equal(moving(working), false, 'two seconds on, it rests where it is')
+  assert.equal(moving(asking), true, 'a loop that started later plays its own two seconds')
+  mock.timers.tick(1_000)
+  assert.equal(moving(asking), false)
+
+  const brief = fake.start(loop())
+  fake.use('pointermove')
+  assert.deepEqual([working, asking, brief].map(moving), [true, true, true], 'input brings every loop back')
+  mock.timers.tick(2_000)
+  assert.equal(moving(brief), true, 'and a loop woken before its two seconds were up is not rested later')
+
+  fake.blur()
+  mock.timers.tick(60_000)
+  assert.equal(fake.away, true)
+  assert.deepEqual([working, asking, brief].map(moving), [false, false, false])
+  const unseen = fake.start(loop())
+  assert.equal(moving(unseen), false, 'away, nobody sees it, so it holds at once')
+
+  fake.focus()
+  assert.deepEqual([working, asking, brief, unseen].map(moving), [true, true, true, true])
+  stop()
 })

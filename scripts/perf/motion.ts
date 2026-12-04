@@ -13,6 +13,9 @@
  * be live (`[data-live]`). The user asked on 2026-11-24 for "a glow animated border, giving life like the dots and
  * rectangles are" on an agent's tasks, helpers and schedules lines; it may loop only while something on the line is live,
  * so nothing loops while the agent is idle.
+ * And it fails an endless animation that runs in reverse (`reverse` or `alternate-reverse`): WebKit never hands such a
+ * loop to the compositor (`animationCanBeAccelerated` in GraphicsLayerCA.cpp), so it restyles on the main thread every
+ * frame even when it moves only a transform. Write its keyframes the other way and run them forwards.
  * Run from the repository root:
  *
  *   node scripts/perf/motion.ts [path ...]
@@ -42,6 +45,7 @@ const SVG_PARTS = new Set<string>()
 const GLOW = /\.aa-glow(?![\w-])/
 const LIVE = /\[data-live\]/
 const LIVELY = /^:root\[data-motion=(['"])lively\1\]/
+const REVERSE = new Set(['reverse', 'alternate-reverse'])
 /** The keyframes of a rule that sets an animation's count but not its name. */
 const SET_ELSEWHERE = '(set elsewhere)'
 // Words of the `animation` shorthand that are never a keyframes name.
@@ -207,28 +211,37 @@ function nameIn(tokens: string[], keyframes: Map<string, Set<string>>): string {
   return known ?? unclaimed ?? '(no name)'
 }
 
-/** The animations a rule runs forever: each one's keyframes name. */
-function endlessNames(block: Block, keyframes: Map<string, Set<string>>): string[] {
+/** An animation a rule runs forever: its keyframes name, and whether it runs in reverse. */
+interface Looping {
+  name: string
+  reverse: boolean
+}
+
+/** The animations a rule runs forever. */
+function endlessNames(block: Block, keyframes: Map<string, Set<string>>): Looping[] {
   const declared = new Map(block.declarations.map(({ property, value }) => [property, value]))
-  const names: string[] = []
+  const names: Looping[] = []
+  const directions = declared.get('animation-direction')
+  const reversed = directions ? splitTop(directions).some((direction) => REVERSE.has(direction.replace(/!important/, '').trim())) : false
 
   const shorthand = declared.get('animation')
   for (const animation of shorthand ? splitTop(shorthand) : []) {
     const tokens = words(animation.replace(/!important/, ''))
-    if (tokens.includes('infinite')) names.push(nameIn(tokens, keyframes))
+    if (tokens.includes('infinite')) names.push({ name: nameIn(tokens, keyframes), reverse: reversed || tokens.some((token) => REVERSE.has(token)) })
   }
 
   const counts = declared.get('animation-iteration-count')
   if (counts && /\binfinite\b/.test(counts)) {
-    names.push(...splitTop(declared.get('animation-name') ?? SET_ELSEWHERE))
+    names.push(...splitTop(declared.get('animation-name') ?? SET_ELSEWHERE).map((name) => ({ name, reverse: reversed })))
   }
   return names
 }
 
 /** What keeps an endless animation off the compositor, or off a face, if anything. */
-function problemsOf(file: string, selector: string, name: string, changes: Set<string> | undefined): string[] {
+function problemsOf(file: string, selector: string, { name, reverse }: Looping, changes: Set<string> | undefined): string[] {
   const problems: string[] = []
   if (!changes) problems.push(`no @keyframes ${name} under ui/src`)
+  if (reverse) problems.push('runs in reverse, which WebKit never runs on the compositor: write its keyframes the other way')
 
   const offThread = [...(changes ?? [])].filter((property) => !MOVES_ON_THE_COMPOSITOR.has(property))
   if (offThread.length > 0) problems.push(`changes ${offThread.sort().join(', ')}`)
@@ -263,7 +276,8 @@ function endlessIn(file: string, keyframes: Map<string, Set<string>>): Endless[]
   walk(blocks, (block, parents) => {
     if (block.prelude.startsWith('@')) return
 
-    for (const name of endlessNames(block, keyframes)) {
+    for (const looping of endlessNames(block, keyframes)) {
+      const { name } = looping
       const setElsewhere = name === SET_ELSEWHERE
       const changes = setElsewhere ? changesSetIn(blocks, keyframes) : keyframes.get(name)
       for (const selector of selectorsOf(block.prelude, parents)) {
@@ -273,7 +287,7 @@ function endlessIn(file: string, keyframes: Map<string, Set<string>>): Endless[]
           selector,
           keyframes: setElsewhere ? 'any this file sets' : name,
           properties: [...(changes ?? [])].sort(),
-          problems: problemsOf(file, selector, name, changes),
+          problems: problemsOf(file, selector, looping, changes),
         })
       }
     }

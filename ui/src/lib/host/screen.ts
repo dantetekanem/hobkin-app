@@ -4,18 +4,30 @@ import { mirrorStore, type Mirror, type Pace } from './mirror.ts'
 import type { HostState } from './state.ts'
 
 /**
- * What the screen reads of the host (spec 052, A3). `hostStore` takes every socket message at once, and every listener
+ * What the screen reads of the host (spec 052, A26). `hostStore` takes every socket message at once, and every listener
  * outside React (notifications, completion, the first word, the chat store) hears each one there. React reads these
- * mirrors instead: the screen's takes the host's state once per animation frame, and the lists of agents take the
- * screen's at most five times a second. A hidden page takes nothing, and takes the latest the moment it shows.
+ * mirrors instead: the screen's takes the host's state at most 30 times a second, whatever the display's refresh rate
+ * (once per frame drew up to 180 times a second on a 180 Hz display), and the first change after a quiet spell at once.
+ * The lists of agents take the screen's at most five times a second. A hidden page takes nothing, and takes the latest
+ * the moment it shows. A hot update keeps the pair made before it, so a new pace takes hold when the window reloads.
  */
 
 /** How often a list of agents takes new words and steps: five times a second. */
 export const LIST_EVERY_MS = 200
+/** How often the screen takes the host's state. */
+export const SCREEN_EVERY_MS = 33
 
-interface Screen {
-  frame: Mirror<HostState>
-  list: Mirror<HostState>
+/** The screen's mirror (`frame`, the name an older copy of this file kept it under) and the lists' mirror of it. */
+interface Screen<State = HostState> {
+  frame: Mirror<State>
+  list: Mirror<State>
+}
+
+/** The screen's mirror of `source` and the lists' mirror of the screen's, on `page`'s clock. */
+export function screenMirrors<State>(source: Pick<StoreApi<State>, 'getState' | 'subscribe'>, page: Pace): Screen<State> {
+  const frame = mirrorStore(source, page, SCREEN_EVERY_MS)
+  const list = mirrorStore(frame.store, page, LIST_EVERY_MS)
+  return { frame, list }
 }
 
 function mirrors(): Screen | null {
@@ -27,8 +39,7 @@ function mirrors(): Screen | null {
     now: () => Date.now(),
     hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
   }
-  const frame = mirrorStore(hostStore, page, 'frame')
-  const list = mirrorStore(frame.store, page, LIST_EVERY_MS)
+  const { frame, list } = screenMirrors(hostStore, page)
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       frame.show()

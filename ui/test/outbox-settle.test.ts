@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, mock, test } from 'node:test'
 import type { HostMessage } from '../../shared/protocol/messages.ts'
 
-// A page with animation frames and a visibility the tests turn, so the screen draws the host's state through its frame
-// mirror as the window does, and takes nothing while hidden.
+// A page with animation frames and a visibility the tests turn, so the screen draws the host's state through its
+// mirror as the window does, and takes nothing while hidden. The mirror follows the clock, which the tests move.
 const frames: (() => void)[] = []
 const page = { visibilityState: 'visible', shown: [] as (() => void)[] }
 const storage = { getItem: () => null, setItem() {}, removeItem() {} }
@@ -28,7 +28,7 @@ Object.defineProperty(globalThis, 'document', {
 })
 // The app's `@/` imports point at ui/src, as Vite resolves them.
 
-mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
 const { HostConnection } = await import('../src/lib/host/connection.ts')
 mock.method(HostConnection.prototype, 'start', () => {
   throw new Error('Connection must stay stopped')
@@ -38,7 +38,7 @@ let answer: (value: unknown) => void = () => {}
 mock.method(HostConnection.prototype, 'command', () => new Promise((resolve) => (answer = resolve)))
 const { hostStore } = await import('../src/lib/host/client.ts')
 const { applyHostMessage } = await import('../src/lib/host/state.ts')
-const { screenStore } = await import('../src/lib/host/screen.ts')
+const { SCREEN_EVERY_MS, screenStore } = await import('../src/lib/host/screen.ts')
 const { useChat } = await import('../src/features/chat/chat-store.ts')
 const { emptyOutbox } = await import('../src/features/chat/outbox.ts')
 const { buildConversation } = await import('../src/features/chat/conversation.ts')
@@ -51,7 +51,9 @@ after(() => {
 
 let rev = 1
 const receive = (message: HostMessage) => hostStore.setState((state) => applyHostMessage(state, message), true)
-const nextFrame = () => {
+/** The screen's next draw: what the host changed since the last one, the screen takes now. */
+const nextDraw = () => {
+  mock.timers.tick(SCREEN_EVERY_MS)
   for (const then of frames.splice(0)) then()
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve))
@@ -64,7 +66,7 @@ const turnTo = (visibility: 'visible' | 'hidden') => {
 function startWith({ busy }: { busy: boolean }) {
   receive({ type: 'hello', protocol: 1, home: '/fake/home', model: 'live', models: null, viewState: null, owner: { state: 'live', limits: { images: 4, imageBytes: 1 } }, signIn: { status: 'signed-in' } })
   receive({ type: 'state', rev: rev++, reset: true, set: { busy }, messages: [{ op: 'reset', messages: [] }] })
-  nextFrame()
+  nextDraw()
 }
 
 /** hobkin stores what was sent, and works on it. */
@@ -106,14 +108,14 @@ test('the message just sent keeps its row until the screen draws its stored copy
   draw()
 
   receive(stored('hello there', sentAt))
-  const beforeFrame = draw()
-  nextFrame()
+  const beforeDraw = draw()
+  nextDraw()
 
-  assert.deepEqual(beforeFrame, { rows: ['sent'], arrivals: [] }, 'the row stays until the screen has the stored copy')
+  assert.deepEqual(beforeDraw, { rows: ['sent'], arrivals: [] }, 'the row stays until the screen has the stored copy')
   assert.deepEqual(draw(), { rows: ['u1'], arrivals: [] }, 'the stored copy takes its place without rising in')
 })
 
-test('a message sent while hobkin is idle keeps its row when hobkin stores it and then answers, within one frame', async () => {
+test('a message sent while hobkin is idle keeps its row when hobkin stores it and then answers, within one draw', async () => {
   startWith({ busy: false })
   const draw = drawing()
   const send = sendThrough('hello there')
@@ -121,10 +123,10 @@ test('a message sent while hobkin is idle keeps its row when hobkin stores it an
 
   receive(stored('hello there', send.at))
   await send.accept()
-  const beforeFrame = draw()
-  nextFrame()
+  const beforeDraw = draw()
+  nextDraw()
 
-  assert.deepEqual(beforeFrame, { rows: ['sent'], arrivals: [] })
+  assert.deepEqual(beforeDraw, { rows: ['sent'], arrivals: [] })
   assert.deepEqual(draw(), { rows: ['u1'], arrivals: [] })
 })
 
@@ -136,13 +138,13 @@ test('a message sent while hobkin is idle keeps its row when hobkin answers befo
 
   await send.accept()
   const afterAnswer = draw()
-  nextFrame()
-  const atNextFrame = draw()
+  nextDraw()
+  const atNextDraw = draw()
   receive(stored('hello there', send.at))
-  nextFrame()
+  nextDraw()
 
   assert.deepEqual(afterAnswer, { rows: ['sent'], arrivals: [] }, 'an answer alone does not take the row away')
-  assert.deepEqual(atNextFrame, { rows: ['sent'], arrivals: [] }, 'nor a frame that shows hobkin still idle')
+  assert.deepEqual(atNextDraw, { rows: ['sent'], arrivals: [] }, 'nor a draw that shows hobkin still idle')
   assert.deepEqual(draw(), { rows: ['u1'], arrivals: [] })
 })
 
@@ -153,10 +155,10 @@ test('a message sent while hobkin works stays until its copy is stored, and goes
   draw()
 
   await send.accept()
-  nextFrame()
+  nextDraw()
   const whileWorking = draw()
   receive({ type: 'state', rev: rev++, set: { busy: false } })
-  nextFrame()
+  nextDraw()
 
   assert.deepEqual(whileWorking, { rows: ['sent'], arrivals: [] })
   assert.deepEqual(draw().rows, [], 'hobkin took it and the turn ended without storing it')
@@ -171,7 +173,7 @@ test('a message sent just before the window is hidden is right when it shows aga
   turnTo('hidden')
   receive(stored('hello there', send.at))
   await send.accept()
-  nextFrame()
+  nextDraw()
   const whileHidden = { rows: useChat.getState().outbox.entries.length, shown: screenStore.getState().messages.length }
   turnTo('visible')
 

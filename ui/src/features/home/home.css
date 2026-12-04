@@ -48,6 +48,8 @@
 .sky-rays { animation: home-sun-turn 45s linear infinite; }
 .sky-fall { animation: home-weather-fall 1.4s linear infinite; }
 :root[data-motion="still"] :is(.home-seconds-reel, .sky-drift, .sky-rays, .sky-fall) { animation: none; }
+/* While nobody touches the window (app/away.ts), a clock's seconds still change, without the roll. */
+:root[data-resting] .home-seconds-reel { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   :is(.home-seconds-reel, .sky-drift, .sky-rays, .sky-fall) { animation: none; }
 }
@@ -63,7 +65,7 @@
 
 .home-twinkle { animation: home-twinkle 3s ease-in-out infinite; opacity: 0.6; }
 .home-walk-a { animation: home-walk 16s ease-in-out infinite alternate; }
-.home-walk-b { animation: home-walk 21s ease-in-out infinite alternate-reverse; }
+.home-walk-b { animation: home-walk-back 21s ease-in-out infinite alternate; }
 /* A walker the pointer or the keyboard is on holds still, so it never slides out from under a click. */
 .home-walk-a:hover, .home-walk-a:focus-within,
 .home-walk-b:hover, .home-walk-b:focus-within { animation-play-state: paused; }
@@ -85,6 +87,8 @@
 
 @keyframes home-twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 @keyframes home-walk { from { transform: translateX(-12px); } to { transform: translateX(12px); } }
+/* The other way, as its own keyframes: WebKit never runs a loop in reverse on the compositor (scripts/perf/motion.ts). */
+@keyframes home-walk-back { from { transform: translateX(12px); } to { transform: translateX(-12px); } }
 @keyframes home-pulse {
   from { transform: scale(0.3); opacity: 0.7; }
   to { transform: scale(1); opacity: 0; }

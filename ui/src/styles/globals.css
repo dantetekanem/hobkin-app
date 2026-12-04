@@ -272,7 +272,7 @@
 }
 /*
  * Nothing of a chat the canvas covers shows (app/ChatDim.tsx), so the blur over it has nothing to blur. Its loops, and
- * the whole page's while it is away, hold still through app/away.ts, which leaves animations that run once alone.
+ * the whole page's while it is away or resting, hold still through app/away.ts, which leaves animations that run once alone.
  */
 [data-chat-side][data-covered] [data-chat-blur] {
   -webkit-backdrop-filter: none !important;

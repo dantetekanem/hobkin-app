@@ -44,7 +44,7 @@
 .world-weather {
   position: absolute;
   inset: 0;
-  animation: world-turn 320s linear infinite reverse;
+  animation: world-turn-back 320s linear infinite;
 }
 .world-cloud {
   position: absolute;
@@ -191,6 +191,10 @@
 
 @keyframes world-turn {
   to { transform: rotate(360deg); }
+}
+/* The other way, as its own keyframes: WebKit never runs a loop in reverse on the compositor (scripts/perf/motion.ts). */
+@keyframes world-turn-back {
+  to { transform: rotate(-360deg); }
 }
 @keyframes world-rise {
   from { opacity: 0; transform: scale(0.96); }
