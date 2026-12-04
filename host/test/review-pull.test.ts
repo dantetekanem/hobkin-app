@@ -260,7 +260,7 @@ test('a pull request’s change review says what it reviews and logs what it did
   // Present at once, before GitHub is asked anything, with every step still to come.
   assert.equal(asked.assessment?.state, 'queued')
   assert.ok(asked.assessment?.startedAt)
-  assert.deepEqual(asked.assessment?.steps?.map((step) => step.status), Array(8).fill('pending'))
+  assert.deepEqual(asked.assessment?.steps?.map((step) => step.status), Array(9).fill('pending'))
 
   await reviews.settled(ID)
   await assessments.settled()
