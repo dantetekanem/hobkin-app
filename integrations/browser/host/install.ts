@@ -58,6 +58,11 @@ const engineFolder = (root: string, version: string): string => join(root, `agen
 /** Where a version's binary is kept under the tools folder. */
 export const engineBinary = (root: string, version = ENGINE_VERSION): string => join(engineFolder(root, version), 'agent-browser')
 
+/** Prefer our pinned copy. macOS GUI apps may not inherit the shell's PATH, so check the package-manager bins directly. */
+export function existingEngine(root: string, systemBins: readonly string[], version = ENGINE_VERSION): string | undefined {
+  return [engineBinary(root, version), ...systemBins.map(dir => join(dir, 'agent-browser'))].find(path => existsSync(path))
+}
+
 /** The build for this computer, or why there is none, in words for the user. */
 export function buildFor(platform: string, arch: string, builds: Readonly<Record<string, Build>> = BUILDS): Build {
   const build = builds[`${platform}-${arch}`]
@@ -67,21 +72,19 @@ export function buildFor(platform: string, arch: string, builds: Readonly<Record
   throw Error(`The browser engine has no build for this computer (${platform} ${arch}). It installs on ${installsOn.join(' or ')}.`)
 }
 
+class ExecutionDenied extends Error {}
+
 /** The version a binary says it is, such as 0.45.0. Throws when it does not run or does not say. */
 export async function engineVersion(exec: Exec, binary: string): Promise<string> {
-  const { stdout, code } = await exec(binary, ['--version'], { env: engineEnv() })
-  const version = /(\d+\.\d+\.\d+[\w.-]*)/.exec(stdout)?.[1]
+  const { stdout, code } = await exec(binary, ['--version'], { env: engineEnv() }).catch(error => {
+    if (error?.code === 'EPERM' || error?.code === 'EACCES') {
+      throw new ExecutionDenied(`The operating system denied permission to run agent-browser (${error.code}). On a managed Mac, ask IT for an approved installation.`, { cause: error })
+    }
+    throw error
+  })
+  const version = /^agent-browser\s+(\d+\.\d+\.\d+[\w.-]*)$/.exec(stdout.trim())?.[1]
   if (code !== 0 || !version) throw Error('agent-browser did not say its version.')
   return version
-}
-
-/** Whether the binary there runs and is this version. One that does not run is as good as none. */
-async function runsAs(exec: Exec, binary: string, version: string): Promise<boolean> {
-  try {
-    return (await engineVersion(exec, binary)) === version
-  } catch {
-    return false
-  }
 }
 
 function chromeIn(folder: string): string | null {
@@ -165,6 +168,7 @@ const lastLine = (...outputs: string[]): string => outputs.join('\n').trim().spl
 export interface InstallOptions {
   /** The tools folder the engine lives in, `<data root>/tools/browser`. */
   root: string
+  systemBins: readonly string[]
   build: Build
   fetch: Fetch
   exec: Exec
@@ -211,7 +215,7 @@ async function putInPlace(binary: Buffer, root: string, version: string, exec: E
     writeFileSync(staged, binary)
     chmodSync(staged, 0o755)
 
-    if (!(await runsAs(exec, staged, version))) {
+    if ((await engineVersion(exec, staged)) !== version) {
       throw Error(`The downloaded agent-browser does not run as version ${version} on this computer, so it was not installed.`)
     }
 
@@ -255,10 +259,16 @@ async function installChrome(binary: string, browsersDir: string, exec: Exec): P
  */
 export async function installEngine(options: InstallOptions): Promise<{ binary: string; version: string; chrome: Chrome }> {
   const { root, exec, browsersDir, note, version = ENGINE_VERSION } = options
-  const binary = engineBinary(root, version)
-
-  const alreadyThere = existsSync(binary) && (await runsAs(exec, binary, version))
-  if (!alreadyThere) await installBinary(options, version)
+  let binary = existingEngine(root, options.systemBins, version)
+  // Install can repair a broken copy, but a refusal from the OS must reach the user.
+  const installedVersion = binary && await engineVersion(exec, binary).catch(error => {
+    if (error instanceof ExecutionDenied) throw error
+    return null
+  })
+  if (!binary || installedVersion !== version) {
+    await installBinary(options, version)
+    binary = engineBinary(root, version)
+  }
 
   let chrome = findChrome(browsersDir)
   if (!chrome) {

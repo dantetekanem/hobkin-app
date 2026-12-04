@@ -19,7 +19,7 @@ import {
   type ReadKind,
   type Verb,
 } from './host/engine.ts'
-import { buildFor, BUILDS, engineBinary, engineVersion, ENGINE_VERSION, findChrome, installEngine, type Build, type Chrome, type Fetch } from './host/install.ts'
+import { buildFor, BUILDS, existingEngine, engineVersion, ENGINE_VERSION, findChrome, installEngine, type Build, type Chrome, type Fetch } from './host/install.ts'
 import { HOBKIN_WINDOW_PLACES } from './host/places.ts'
 import { canvasNavigation } from './host/canvas.ts'
 import { sessionFor } from './host/sessions.ts'
@@ -46,6 +46,8 @@ interface Options {
   now?: () => number
   /** An engine that is already there, used as it is and never installed over. */
   binary?: string
+  /** Package-manager bin directories. Scripted hosts never search the computer. */
+  systemBins?: readonly string[]
   /** A Chrome for Testing binary that is already there. */
   chrome?: string
   /** agent-browser's own folder of browsers. `~/.agent-browser/browsers` on a live host. */
@@ -195,6 +197,7 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
   const runBinary = options.exec ?? (context.live ? execFileOnce : undefined)
   const refused = [...HOBKIN_WINDOW_PLACES, ...(options.refusedPlaces ?? [])]
   const fetcher: Fetch | undefined = options.fetch ?? (context.live ? (url) => fetch(url) : undefined)
+  const systemBins = options.systemBins ?? (context.live && process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])
   const browsersDir = options.browsersDir ?? (context.live ? join(homedir(), '.agent-browser', 'browsers') : undefined)
   const guide = readFileSync(new URL('./guide.md', import.meta.url), 'utf8').trim()
   const sample = sampleState(clock())
@@ -328,9 +331,9 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
     if (!exec || engine.state === 'installing') return
     if (!hobkinIsOpen()) return
 
-    let found: string
+    let found: string | undefined
     try {
-      found = options.binary ?? engineBinary(toolsRoot())
+      found = options.binary ?? existingEngine(toolsRoot(), systemBins)
     } catch {
       // hobkin is not open, so there is no folder to look in, or to run the engine from, yet.
       return
@@ -339,9 +342,7 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
     const chrome = chromeThere()
     const chromeVersion = chrome?.version || null
 
-    // A binary a test handed in is taken at its word; one of the host's own has to be on disk.
-    const binaryIsThere = options.binary !== undefined || existsSync(found)
-    if (!binaryIsThere) {
+    if (!found) {
       binary = null
       setEngine(notInstalled(null, chromeVersion))
       return
@@ -353,6 +354,12 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
     } catch (error) {
       binary = null
       setEngine({ state: 'failed', version: null, chrome: chromeVersion, note: `agent-browser is there but does not run: ${message(error)}` })
+      return
+    }
+
+    if (version !== ENGINE_VERSION) {
+      binary = null
+      setEngine({ state: 'failed', version, chrome: chromeVersion, note: installFailure ?? `Found agent-browser ${version}; Hobkin needs ${ENGINE_VERSION}.` })
       return
     }
 
@@ -570,7 +577,7 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
     setEngine({ state: 'installing', version: null, chrome: null, note: 'Starting.' })
 
     const saysWhatItIsDoing = (words: string) => setEngine({ ...engine, note: words })
-    void installEngine({ root, build, fetch: fetcher, exec, browsersDir, note: saysWhatItIsDoing }).then(installed, installFailed)
+    void installEngine({ root, systemBins, build, fetch: fetcher, exec, browsersDir, note: saysWhatItIsDoing }).then(installed, installFailed)
     return state()
   }
 

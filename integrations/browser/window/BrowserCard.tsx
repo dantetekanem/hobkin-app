@@ -1,10 +1,11 @@
-import { Download, LoaderCircle } from 'lucide-react'
+import { Download, LoaderCircle, MessageSquarePlus } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { useStore } from 'zustand'
 import type { BrowserState } from '../protocol.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { useNow } from '@/features/chat/use-now.ts'
+import { askHobkin } from '@/features/home/Widgets.tsx'
 import { serviceMark } from '@/features/integrations/marks.ts'
 import { ServiceMark } from '@/features/integrations/ServiceMark.tsx'
 import { heldDown } from '@/features/review/verdict.ts'
@@ -259,6 +260,14 @@ export function BrowserCard({ still }: { still: boolean }) {
             <Download aria-hidden="true" />
             {asking ? 'Starting…' : card.button}
           </Button>
+          {live && card.installHelp ? (
+            <Button variant="outline" data-key-stop="" disabled={asking} focusableWhenDisabled onClick={() => {
+              if (card.installHelp) askHobkin(card.installHelp)
+            }}>
+              <MessageSquarePlus aria-hidden="true" />
+              Ask hobkin
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {refusal !== null ? (

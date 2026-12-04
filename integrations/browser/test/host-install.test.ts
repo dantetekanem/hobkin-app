@@ -28,13 +28,17 @@ interface Setup {
   chrome?: () => { code: number; stderr?: string }
   platform?: string
   arch?: string
+  systemBinary?: boolean
+  denied?: 'EPERM' | 'EACCES'
 }
 
 /** A part on an empty home, with a registry and an engine that are not real ones. */
-async function setup(t: TestContext, { sent, status = 200, version, chrome, platform = 'darwin', arch = 'arm64' }: Setup = {}) {
+async function setup(t: TestContext, { sent, status = 200, version, chrome, platform = 'darwin', arch = 'arm64', systemBinary, denied }: Setup = {}) {
   const root = temporaryFolder(t)
   const browsersDir = join(root, 'agent-browser-home', 'browsers')
   const pinned = archive({ 'package/package.json': '{}', 'package/bin/agent-browser': BINARY, 'package/README.md': 'x' })
+  const system = join(root, 'bin', 'agent-browser')
+  if (systemBinary) put(system, BINARY)
   const fetched: string[] = []
   const engine = fakeEngine({}, {
     version,
@@ -49,7 +53,11 @@ async function setup(t: TestContext, { sent, status = 200, version, chrome, plat
   const part = await partFor({
     root: join(root, 'home'),
     options: {
-      exec: engine.exec,
+      systemBins: [join(root, 'bin')],
+      exec: (...args: Parameters<typeof engine.exec>) => {
+        if (denied) throw Object.assign(new Error('execution refused'), { code: denied })
+        return engine.exec(...args)
+      },
       fetch: async (url: string) => {
         fetched.push(url)
         await held
@@ -65,7 +73,7 @@ async function setup(t: TestContext, { sent, status = 200, version, chrome, plat
   const seen: BrowserState['engine'][] = []
   part.heard.onChange = () => seen.push(stateOf(part).engine)
   const tools = join(root, 'home', 'tools', 'browser')
-  return { part, engine, fetched, seen, release, tools, home: join(root, 'home'), browsersDir, pinned }
+  return { part, engine, fetched, seen, release, tools, system, home: join(root, 'home'), browsersDir, pinned }
 }
 
 const settled = (part: Part) => until(() => stateOf(part).engine.state !== 'installing', 'the install to end')
@@ -189,6 +197,41 @@ test('a host that starts with the engine there says ready, and a Chrome already 
   const shut = await partFor({ options: { exec: engine.exec, browsersDir, fetch: async () => assert.fail('nothing is downloaded') } })
   assert.equal((await answered<BrowserState>(shut, 'browser.status')).engine.state, 'unknown')
   assert.deepEqual(await run(shut, 'browser.install'), { ok: false, error: { code: 'unavailable', message: 'hobkin is not open.' } })
+})
+
+test('status and Install reuse a compatible package-manager engine, preferring the managed copy when present', async t => {
+  const { part, system, release, tools, engine, fetched } = await setup(t, { systemBinary: true })
+  release()
+  assert.equal((await answered<BrowserState>(part, 'browser.status')).engine.version, ENGINE_VERSION)
+  await answered(part, 'browser.install')
+  await settled(part)
+  assert.equal((await answered<BrowserState>(part, 'browser.status')).engine.state, 'ready')
+  assert.deepEqual(installs(engine.calls).map(call => call.binary), [system])
+  assert.deepEqual(fetched, [])
+  put(engineBinary(tools), BINARY)
+  await answered(part, 'browser.status')
+  assert.equal(engine.calls.at(-1)?.binary, engineBinary(tools))
+})
+
+test('an older system engine cannot make the browser ready', async t => {
+  const { part, browsersDir } = await setup(t, { systemBinary: true, version: '0.29.0' })
+  put(join(browsersDir, 'chrome-158.0.1', CHROME))
+  const { engine } = await answered<BrowserState>(part, 'browser.status')
+  assert.equal(engine.state, 'failed')
+  assert.match(engine.note!, /0\.29\.0.*0\.45\.0/)
+})
+
+test('Install keeps an OS execution denial visible after removing its staging folder', async t => {
+  for (const denied of ['EPERM', 'EACCES'] as const) {
+    const { part, release, tools } = await setup(t, { denied })
+    release()
+    await answered(part, 'browser.install')
+    await settled(part)
+    const { engine } = await answered<BrowserState>(part, 'browser.status')
+    assert.equal(engine.state, 'failed')
+    assert.match(engine.note!, new RegExp(`denied.*${denied}`))
+    assert.deepEqual(readdirSync(tools), [OWN_CONFIG])
+  }
 })
 
 test('bytes that do not match the pin are refused, and nothing is left behind', async (t) => {
