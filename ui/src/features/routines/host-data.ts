@@ -10,14 +10,6 @@ const isDate = (value: unknown): value is string => typeof value === 'string' &&
 /** How a routine names its template, as hobkin's loader holds it: the template's id, then its version. */
 const TEMPLATE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/
 
-// Intl lists primary zone names, not every accepted alias or offset. An unlisted name
-// still goes through the formatter so the platform decides whether it is valid.
-let primaryZones: Set<string> | undefined
-function isPrimaryZone(zone: string): boolean {
-  primaryZones ??= new Set(Intl.supportedValuesOf?.('timeZone'))
-  return primaryZones.has(zone)
-}
-
 /** The host validates files; this boundary rejects shapes the screen cannot safely draw. */
 function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
   if (!isRecord(row)) return false
@@ -26,7 +18,7 @@ function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
   if (!(row.model === null || typeof row.model === 'string') || !isStringArray(row.context)) return false
   if (!RECURRENCES.some((cadence) => cadence === row.cadence)) return false
   const zone = row.timezone as string
-  if (!isPrimaryZone(zone) && !zones.has(zone)) {
+  if (!zones.has(zone)) {
     try {
       new Intl.DateTimeFormat('en', { timeZone: zone })
       zones.set(zone, true)
@@ -34,7 +26,7 @@ function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
       zones.set(zone, false)
     }
   }
-  if (zones.get(zone) === false) return false
+  if (!zones.get(zone)) return false
 
   if (row.window !== undefined) {
     if (row.at !== undefined || !isRecord(row.window)) return false
