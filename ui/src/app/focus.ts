@@ -106,20 +106,13 @@ export function keyboardInCanvas(): boolean {
   return document.activeElement?.closest('[data-canvas-board], [data-canvas-controls], [data-canvas-screen="canvas"]') != null
 }
 
-/** Hand the section's focus to the current destination, including a handoff missed while the page loaded. */
-export function bindCanvasLanding(element: HTMLElement | null, destination: (section: HTMLElement) => HTMLElement | null | undefined): () => void {
-  const section = element?.closest<HTMLElement>('[data-canvas-screen]')
-  if (!section) return () => {}
-  const land = () => destination(section)?.focus({ preventScroll: true })
-  const onFocus = (event: FocusEvent) => {
-    if (event.target === section) land()
-  }
-  section.addEventListener('focus', onFocus)
-  if (document.activeElement === section) land()
-  return () => section.removeEventListener('focus', onFocus)
-}
-
 /** A lazy screen takes a pending handoff, never focus that has since moved to typing or an overlay. */
 export function handOffCanvasFocus(element: HTMLElement): () => void {
-  return bindCanvasLanding(element, (section) => section === activeCanvasScreen() ? element : null)
+  const section = element.closest<HTMLElement>('[data-canvas-screen]')
+  const take = (event: FocusEvent) => {
+    if (event.target === section && section === activeCanvasScreen()) element.focus({ preventScroll: true })
+  }
+  section?.addEventListener('focus', take)
+  if (section && document.activeElement === section && section === activeCanvasScreen()) element.focus({ preventScroll: true })
+  return () => section?.removeEventListener('focus', take)
 }

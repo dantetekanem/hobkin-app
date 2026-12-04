@@ -5,7 +5,7 @@ import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { bindCanvasLanding, requestCanvasFocus } from '@/app/focus.ts'
+import { requestCanvasFocus } from '@/app/focus.ts'
 import { useView } from '@/app/view-store.ts'
 import { windowPart, windowParts } from '@/integration/registry.ts'
 import { partScreens } from '@/integration/screens.ts'
@@ -45,7 +45,20 @@ function piLine(pi: IntegrationsState): string {
  * first opened, so the keyboard may have arrived before the tiles were drawn: then it lands as they are.
  */
 function useLanding(root: RefObject<HTMLDivElement | null>, scroller: RefObject<HTMLDivElement | null>) {
-  useEffect(() => bindCanvasLanding(root.current, () => scroller.current ? stopsIn(scroller.current)[0] : undefined), [root, scroller])
+  useEffect(() => {
+    const screen = root.current?.closest<HTMLElement>('[data-canvas-screen]')
+    if (!screen) return
+    const land = () => {
+      const first = scroller.current ? stopsIn(scroller.current)[0] : undefined
+      first?.focus({ preventScroll: true })
+    }
+    if (document.activeElement === screen) land()
+    const onFocus = (event: FocusEvent) => {
+      if (event.target === screen) land()
+    }
+    screen.addEventListener('focus', onFocus)
+    return () => screen.removeEventListener('focus', onFocus)
+  }, [root, scroller])
 }
 
 /**
