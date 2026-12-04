@@ -16,14 +16,14 @@ test('Blocks waits for complete Markdown and flushes the last block at the end',
   const during = draw(source, true)
   assert.match(during, /First paragraph\./)
   assert.doesNotMatch(during, /aria-expanded|unfinished|<pre/)
-  assert.match(draw(source, false), /aria-expanded="false"/)
+  assert.match(draw(source, false), /unfinished/)
   const closing = `${source}\n\`\`\``
   assert.doesNotMatch(draw(closing, true), /aria-expanded/)
   assert.doesNotMatch(draw(`${closing}not-a-close\n`, true), /aria-expanded/)
-  assert.match(draw(`${closing}\n`, true), /aria-expanded="false"/)
-  assert.match(draw(`${closing}\nNext partial`, true), /aria-expanded="false"/)
+  assert.match(draw(`${closing}\n`, true), /unfinished/)
+  assert.match(draw(`${closing}\nNext partial`, true), /unfinished/)
   assert.doesNotMatch(draw(`${closing}\nNext partial`, true), /Next partial/)
-  assert.match(draw(closing, false), /aria-expanded="false"/)
+  assert.match(draw(closing, false), /unfinished/)
   assert.match(draw('Final sentence.', false), /Final sentence\./)
   assert.match(draw('One.\n\nTwo.\n\nThree.', true), /Two\./)
 })
@@ -167,13 +167,12 @@ test('a definition that arrives late parses the blocks before it again once', as
   assert.match(html, /<a href="https:\/\/example.invalid"/)
 })
 
-test('a growing reply shows its unfinished code at once, closed, and never a half-written card', () => {
+test('a growing reply shows its unfinished code at once, and never a half-written card', () => {
   const draw = (text: string, whole = false) => renderToStaticMarkup(createElement(GrowingMarkdown, { text, whole }))
   for (const fence of ['```ts', '~~~']) {
     const growing = draw(`Before.\n\n${fence}\npartial body\n`)
     assert.match(growing, /Before\./, fence)
-    assert.match(growing, /aria-expanded="false"/, fence)
-    assert.doesNotMatch(growing, /partial body/, `${fence} code starts closed`)
+    assert.match(growing, /partial body/, fence)
   }
   // Text to copy is words, not code: they read as they come.
   assert.match(draw('Before.\n\n```copy\nDear Sam,\n'), /Dear Sam,/)
@@ -181,8 +180,8 @@ test('a growing reply shows its unfinished code at once, closed, and never a hal
     assert.equal(draw(`Before.\n\n${fence}\npartial body\n`), whole('Before.\n\n'), fence)
   }
   const closed = '```ts\nconst a = 1\n```'
-  for (const text of [closed, `${closed}\n`, `${closed}not-a-close\n`]) assert.match(draw(text), /aria-expanded="false"/, text)
-  assert.match(draw(closed, true), /aria-expanded="false"/)
+  for (const text of [closed, `${closed}\n`, `${closed}not-a-close\n`]) assert.match(draw(text), /const a = 1/, text)
+  assert.match(draw(closed, true), /const a = 1/)
 })
 
 test('stopped special fences cannot turn into an action in either mode or saved replies', () => {

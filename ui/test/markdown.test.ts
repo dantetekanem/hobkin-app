@@ -97,9 +97,9 @@ test('the preview and the sent message render the same markdown', async () => {
   const sent = renderToStaticMarkup(createElement(MessageText, { text: SAMPLE, role: 'user' }))
   const answered = renderToStaticMarkup(createElement(MessageText, { text: SAMPLE, role: 'assistant' }))
 
-  // A user's own message matches the editor. In assistant replies the same code is a disclosure.
+  // A user's own message matches the editor. Assistant replies also show the code immediately.
   assert.equal(sent, preview)
-  assert.match(answered, /aria-expanded="false"/)
+  assert.match(answered, /<code[^>]*language-ts[^>]*>const tag =/)
   for (const html of [sent, answered]) {
     assert.match(html, /<h1[^>]*>Release plan<\/h1>/)
     assert.match(html, /<table/)
@@ -113,7 +113,7 @@ test('Home handoffs stay out of live replies and chat history, while ordinary co
   for (const view of [createElement(GrowingMarkdown, { text }), createElement(MessageText, { text, role: 'assistant' })]) {
     const html = renderToStaticMarkup(view)
     assert.match(html, /Continuing in hobkin-app/)
-    assert.equal(html.match(/>Code</g)?.length, 1)
+    assert.match(html, /run\(\)/)
   }
   const handoff = text.slice(text.indexOf('```hobkin-project'))
   assert.equal(renderToStaticMarkup(createElement(MessageText, { text: handoff, role: 'assistant' })), '')

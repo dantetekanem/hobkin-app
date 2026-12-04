@@ -1,6 +1,9 @@
 import { PetPreview } from '../../avatar/PetPreview.tsx'
 import { Check, ChevronRight, Copy } from 'lucide-react'
-import { createContext, createElement, isValidElement, useContext, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
+import { GRAMMARS, languageOf } from '../review/code/languages.ts'
+import { tokenStyle } from '../review/code/tokens.ts'
+import { useHighlighted } from '../review/code/use-highlighted.ts'
+import { cloneElement, createContext, createElement, Fragment, isValidElement, useContext, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 
 /**
  * A fenced block with a Copy button at its top. A fence whose info string is `copy` is a draft to send elsewhere
@@ -60,7 +63,26 @@ const BOX = 'mb-3 w-full min-w-0 max-w-full rounded-xl pb-3 last:mb-0'
 const BODY = 'max-h-[10lh] overflow-y-auto px-3 whitespace-pre-wrap [overflow-wrap:anywhere]'
 const HEADER = 'flex h-7 items-center justify-end pr-1 pt-1'
 
-/** What closed code says after its name: its language and how many lines it holds, which grow while it is written. */
+/** Show the original Markdown until its colors arrive. Diff lines use the app's addition and deletion colors. */
+function FenceCode({ text, child }: { text: string; child: ReactElement<{ className?: string; children?: ReactNode }> }) {
+  const tag = child.props.className?.match(/(?:^|\s)language-(\S+)/)?.[1]?.toLowerCase() ?? ''
+  const diff = tag === 'diff' || tag === 'patch'
+  const language = Object.hasOwn(GRAMMARS, tag) ? tag : languageOf(`fence.${tag}`)
+  const known = typeof language === 'string' && Object.hasOwn(GRAMMARS, language) ? language : null
+  const colored = useHighlighted(known ? text : null, known)
+  if (!diff && !colored.lines.length) return child
+  const lines = text.split('\n').map((line, i) => {
+    const content = diff
+      ? createElement('span', { className: line.startsWith('+') ? 'text-ok-fg' : line.startsWith('-') ? 'text-bad-fg' : undefined }, line)
+      : colored.lines[i]?.map(([token, style], j) => createElement('span', {
+        key: j, className: 'text-[color:var(--tl)] dark:text-[color:var(--td)]', style: tokenStyle(colored.styles[style]!),
+      }, token)) ?? line
+    return createElement(Fragment, { key: i }, content, '\n')
+  })
+  return cloneElement(child, {}, lines)
+}
+
+/** The code header shows the language and line count as the reply grows. */
 function codeAbout(className: string | undefined, text: string): string | null {
   const language = /(?:^|\s)language-(\S+)/.exec(className ?? '')?.[1]
   const lines = text ? text.split('\n').length : 0
@@ -71,7 +93,7 @@ function codeAbout(className: string | undefined, text: string): string | null {
 /** The `pre` of Markdown: a `copy` fence as text in a quiet box, any other fence as code, each with the Copy button above its text. */
 export function Fence({ node: _node, children, className, ...props }: ComponentProps<'pre'> & { node?: unknown }): ReactElement | null {
   const inReply = useContext(AgentReply)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const child = Array.isArray(children) ? children[0] : children
   const { copy, text } = fenceOf(child)
   if (inReply && isValidElement<{ className?: string }>(child)) {
@@ -107,7 +129,7 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
         ...props,
         className: `${BODY} font-mono text-[13px] leading-[1.7] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[13px]`,
       },
-      children,
+      isValidElement<{ className?: string; children?: ReactNode }>(child) ? createElement(FenceCode, { text, child }) : children,
     ) : null,
   )
 }
