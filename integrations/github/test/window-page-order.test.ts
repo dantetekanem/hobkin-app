@@ -78,6 +78,24 @@ test('a pull request in no stack is one unit with no place, as before', () => {
   assert.deepEqual(unit && unit.kind === 'pull' ? [unit.key, unit.place, unit.elsewhere] : null, [pull(7, 5).url, null, []])
 })
 
+test('a two-layer stack retains its identity and locations across both lists', () => {
+  const bottom = stack[0]!, top = stack[1]!
+  for (const bottomMine of [false, true]) {
+    for (const topMine of [false, true]) {
+      const mine = [bottomMine ? bottom : null, topMine ? top : null].filter((pull): pull is GitHubPull => pull !== null)
+      const requested = [bottomMine ? null : bottom, topMine ? null : top].filter((pull): pull is GitHubPull => pull !== null)
+      const { sections, places } = page(requested, mine)
+      const result = arrangePulls(sections, places, 'newest')
+      const layers = (units: readonly PullUnit[]) => units.flatMap(unit => unit.kind === 'stack' ? unit.layers.map(({ place }) => place) : unit.place ? [unit.place] : [])
+      const observed = [layers(result.mine), layers(result.requested)].map(list => list.map(place => [place.layer, place.of]))
+      const expected = [mine, requested].map(list => list.map(pull => [pull === bottom ? 1 : 2, 2]))
+      const compare = (actual: unknown) => assert.deepEqual(actual, expected)
+      compare(observed)
+      assert.throws(() => compare([[[1, 1]], [[2, 1]]]), 'a split stack cannot reset global layer counts')
+    }
+  }
+})
+
 test('a stack the page holds in two lists keeps its count, and each list says plainly where its other layers are', () => {
   // The user's own bottom, and two layers a colleague put on it that ask for the user's review.
   const { sections, places } = page([stack[2]!, stack[1]!], [stack[0]!, pull(479, 120)])

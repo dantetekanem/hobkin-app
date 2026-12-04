@@ -51,4 +51,12 @@ THEOREM StepSafety == Safety /\ Next => Safety'
 <1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5 DEF Next
 THEOREM ResetSafety == Safety /\ Reset /\ live => Shown' = "unknown"
 BY DEF Safety, Reset, Shown
+
+\* words: An incremental update to another slice cannot erase the GitHub observation.
+THEOREM GitHubKeep == Safety /\ Keep /\ live /\ held = "value" => Shown' = "value"
+BY DEF Safety, Keep, vars, Shown
+
+\* words: Supplying the GitHub slice replaces the absent observation even while connected.
+THEOREM GitHubReplace == Safety /\ Replace /\ live => Shown' = "value"
+BY DEF Safety, Replace, Shown
 ====

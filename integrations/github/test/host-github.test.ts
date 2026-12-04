@@ -67,6 +67,31 @@ function connected(read: GitHubRead): Extract<GitHubRead, { found: 'connected' }
   return read
 }
 
+test('issue membership follows the assigned and authored union model', () => {
+  const node = issueNode(10, '2026-11-08T09:00:00Z')
+  for (const assigned of [false, true]) {
+    for (const authored of [false, true]) {
+      const read = connected(readAnswer(answer({ assigned: assigned ? [node] : [], authored: authored ? [node] : [] })))
+      const expected = assigned || authored ? [{ number: 10, assigned, authored }] : []
+      assert.deepEqual(read.lists.issues.map(({ number, assigned, authored }) => ({ number, assigned, authored })), expected)
+      if (assigned && authored) assert.throws(() => assert.deepEqual([...expected, ...expected], expected), 'duplicate membership is incompatible')
+    }
+  }
+})
+
+test('list coverage indicator follows raw returned and reported counts', () => {
+  for (let received = 0; received <= 2; received++) {
+    for (let total = 0; total <= 3; total++) {
+      const nodes = Array.from({ length: received }, (_, index) => pullNode(index + 1, { state: 'CLOSED' }))
+      const read = connected(readAnswer(answer({ pulls: nodes, counts: { pulls: total } })))
+      assert.deepEqual(read.lists.pulls, [])
+      const compare = (observed: boolean) => assert.equal(observed, total > received)
+      compare(read.lists.more.pulls)
+      assert.throws(() => compare(!(total > received)), 'the opposite coverage indication is incompatible')
+    }
+  }
+})
+
 test('reads the three lists from one gh answer', () => {
   const stdout = answer({
     // A node GitHub left empty, and one it hid, stand among the real ones.
@@ -148,6 +173,18 @@ test("a pull request's head commit, when it was opened and when its head was com
   assert.equal(GH_QUERY.match(/search\(/g)?.length, 4)
 })
 
+test('branch projection agrees with all bounded missing-name and fork combinations', () => {
+  for (const base of ['main', 'topic', undefined]) {
+    for (const head of ['main', 'topic', undefined]) {
+      for (const fork of [false, true]) {
+        const [row] = connected(readAnswer(answer({ pulls: [pullNode(1, { baseRefName: base, headRefName: head, isCrossRepository: fork })] }))).lists.pulls
+        assert.deepEqual([row?.baseBranch, row?.headBranch], [base, fork ? undefined : head])
+        if (fork && head) assert.throws(() => assert.deepEqual([base, head], [base, undefined]), 'a fork head is incompatible')
+      }
+    }
+  }
+})
+
 test("a pull request's base and head branch come from the same read, and a fork's head, which lives in another repository, is left out", () => {
   const stdout = answer({
     pulls: [
@@ -178,6 +215,24 @@ test("a pull request's base and head branch come from the same read, and a fork'
   assert.equal(GH_QUERY.match(/search\(/g)?.length, 4)
 })
 
+test('review and check status projections agree for every bounded source combination', () => {
+  const decisions = [[null, null], ['APPROVED', 'approved'], ['CHANGES_REQUESTED', 'changes-requested'], ['REVIEW_REQUIRED', 'waiting']] as const
+  const checks = [[null, 'none'], ['SUCCESS', 'passing'], ['FAILURE', 'failing'], ['ERROR', 'failing'], ['PENDING', 'pending'], ['EXPECTED', 'pending']] as const
+  for (const [sourceDecision, decision] of decisions) {
+    for (let flags = 0; flags < 8; flags++) {
+      const changes = Boolean(flags & 1), approval = Boolean(flags & 2), asked = Boolean(flags & 4)
+      const nodes = [changes && { state: 'CHANGES_REQUESTED' }, approval && { state: 'APPROVED' }].filter(Boolean)
+      const expectedReview = decision ?? (changes ? 'changes-requested' : approval ? 'approved' : asked ? 'waiting' : 'none')
+      for (const [sourceCheck, expectedCheck] of checks) {
+        const input = pullNode(1, { reviewDecision: sourceDecision, latestReviews: { nodes }, reviewRequests: { totalCount: asked ? 1 : 0 }, commits: rollup(sourceCheck) })
+        const [row] = connected(readAnswer(answer({ pulls: [input] }))).lists.pulls
+        assert.deepEqual([row?.review, row?.checks], [expectedReview, expectedCheck])
+      }
+    }
+  }
+  assert.throws(() => assert.deepEqual(['approved', 'passing'], ['approved', 'failing']), 'a failing rollup cannot display passing')
+})
+
 test('a review and its checks read as one of a few plain states', () => {
   const cases: [Record<string, unknown>, GitHubPull['review'], GitHubPull['checks']][] = [
     [{ reviewDecision: 'APPROVED', commits: rollup('SUCCESS') }, 'approved', 'passing'],
@@ -204,6 +259,23 @@ test('an answer that comes with errors keeps what GitHub sent and says what it l
   const nothing = readAnswer(JSON.stringify({ data: null, errors: [{ message: 'Something went wrong while executing your query.' }] }))
   assert.deepEqual(nothing, { found: 'failed', message: 'GitHub could not answer: Something went wrong while executing your query.' })
   assert.equal(readAnswer('<html>').found, 'failed')
+})
+
+test('connection display follows the modeled read outcome categories', async () => {
+  const cases: [GhOutcome, GitHubRead['found']][] = [
+    [{ kind: 'missing' }, 'missing'],
+    [{ kind: 'failed', code: 4, stdout: '', stderr: '' }, 'signed-out'],
+    [{ kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 401' }, 'signed-out'],
+    [{ kind: 'timeout', ms: 20000 }, 'failed'],
+    [{ kind: 'failed', code: 1, stdout: '', stderr: 'offline' }, 'failed'],
+    [{ kind: 'failed', code: 1, stdout: answer(), stderr: 'partial' }, 'connected'],
+    [{ kind: 'done', stdout: answer() }, 'connected'],
+  ]
+  for (const [outcome, expected] of cases) {
+    const observed = await ghSource(async () => outcome).read()
+    assert.equal(observed.found, expected)
+  }
+  assert.throws(() => assert.equal('connected', 'signed-out'), 'a refused sign-in cannot appear connected')
 })
 
 test('gh runs only the fixed read, and how it ends becomes the connection', async () => {
@@ -242,6 +314,26 @@ test('gh runs only the fixed read, and how it ends becomes the connection', asyn
   assert.equal(connected(partial).lists.pulls.length, 1)
 })
 
+test('recognized synthetic secrets are absent from error state and log', async () => {
+  const compare = (observed: string, secret: boolean) => {
+    assert.match(observed, /offline/)
+    assert.equal(observed.includes(TOKEN), false)
+    if (secret) assert.match(observed, /\[hidden\]/)
+  }
+  for (const stderr of ['ordinary offline error', `offline: ${TOKEN}`]) {
+    const logs: string[] = []
+    const github = new GitHub({ source: ghSource(async () => ({ kind: 'failed', code: 1, stdout: '', stderr })), onChange: () => {}, log: line => logs.push(line) })
+    try {
+      const state = await github.refresh()
+      const observed = [state.error, ...logs].join(' ')
+      compare(observed, stderr.includes(TOKEN))
+    } finally {
+      github.close()
+    }
+  }
+  assert.throws(() => compare(`offline: ${TOKEN}`, true), 'leaking a recognized secret is incompatible')
+})
+
 test('nothing shaped like a token reaches what gh said', async () => {
   const stderr = `HTTP 403: token ${TOKEN} has no access, Authorization: Bearer ${TOKEN}`
 
@@ -267,6 +359,31 @@ function handSource() {
 }
 
 const lists = (count: number) => connected(readAnswer(answer({ pulls: Array.from({ length: count }, (_, index) => pullNode(index + 1)) }))).lists
+
+test('a closed row stays hidden across an overlapping stale read and a failed read', async () => {
+  const hand = handSource()
+  const github = new GitHub({ source: hand.source, onChange: () => {} })
+  try {
+    const initial = github.refresh()
+    hand.answer({ found: 'connected', login: 'sample', lists: lists(2), note: null })
+    await initial
+    const active = github.refresh()
+    const closed = github.state.pulls.find(row => row.number === 1)!
+    github.closed({ url: closed.url })
+    assert.deepEqual(github.state.pulls.map(row => row.number), [2])
+    assert.equal(hand.reads(), 2)
+    hand.answer({ found: 'connected', login: 'sample', lists: lists(2), note: null })
+    await active
+    assert.deepEqual(github.state.pulls.map(row => row.number), [2])
+    const failed = github.refresh()
+    hand.answer({ found: 'failed', message: 'offline' })
+    await failed
+    assert.deepEqual(github.state.pulls.map(row => row.number), [2])
+    assert.throws(() => assert.deepEqual([1, 2], [2]), 'a stale closed row is incompatible')
+  } finally {
+    github.close()
+  }
+})
 
 test('there is never more than one read at a time', async () => {
   const hand = handSource()
@@ -354,6 +471,7 @@ test('it reads again on a gentle timer, only while someone is looking', async (t
   looking = false
   t.mock.timers.tick(GITHUB_EVERY_MS)
   assert.equal(reads, 2, 'with nobody looking, the timer leaves GitHub alone')
+  assert.throws(() => assert.equal(3, 2), 'a hidden tick increasing the read count is incompatible with the refresh model')
 
   github.close()
   looking = true

@@ -31,6 +31,22 @@ function summary(places: ReadonlyMap<string, StackPlace>): Record<number, [numbe
   return Object.fromEntries([...places].map(([url, place]) => [numberOf(url), [place.layer, place.of, numberOf(place.below)]]))
 }
 
+test('all three-node parent graphs reject cyclic and ungrounded stack edges', () => {
+  for (const a of [0, 2, 3]) {
+    for (const b of [0, 1, 3]) {
+      for (const c of [0, 1, 2]) {
+        const parent = [0, a, b, c]
+        const rows = [1, 2, 3].map(n => pull(n, parent[n] === 0 ? 'main' : `branch-${parent[n]}`, `branch-${n}`))
+        const expected = [1, 2, 3].filter(n => parent[n] !== 0 && parent[parent[parent[n]!]!] === 0)
+        const observed = Object.entries(summary(pullStacks(rows))).filter(([, place]) => place[2] !== null).map(([n]) => Number(n))
+        assert.deepEqual(observed, expected, `parent graph ${a},${b},${c}`)
+        for (const n of observed) assert.equal(summary(pullStacks(rows))[n]?.[2], parent[n])
+      }
+    }
+  }
+  assert.throws(() => assert.deepEqual([1, 2], []), 'a two-node cycle cannot contribute edges')
+})
+
 test('a chain of 2 to 5 is one stack, bottom first, whatever order the lists hold it in', () => {
   for (let size = 2; size <= 5; size++) {
     const chain = Array.from({ length: size }, (_, at) => pull(10 + at, at === 0 ? 'main' : `layer-${at}`, `layer-${at + 1}`))
