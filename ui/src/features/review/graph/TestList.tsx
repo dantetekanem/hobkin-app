@@ -1,4 +1,4 @@
-import { useStore, ViewportPortal } from '@xyflow/react'
+import { useNodesStore, ViewportPortal } from '@xyflow/react'
 import { Wrench, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef } from 'react'
@@ -34,7 +34,7 @@ function OpenList({ id }: { id: string }) {
   const code = useSession((session) => session.code)
   const reduced = useReduced()
   const list = useRef<HTMLDivElement>(null)
-  const at = useStore(
+  const at = useNodesStore(
     useCallback(
       (flow) => {
         const place = flow.nodeLookup.get(id)?.internals.positionAbsolute

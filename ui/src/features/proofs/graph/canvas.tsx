@@ -1,5 +1,5 @@
-import { Handle, Position, ReactFlow, useNodesInitialized, useReactFlow, useStore, type Edge, type EdgeProps, type FitViewOptions, type Node, type NodeProps } from '@xyflow/react'
-import '@xyflow/react/dist/base.css'
+import { Handle, Position, ReactFlow, useNodesInitialized, useReactFlow, useViewportStore, type Edge, type EdgeProps, type FitViewOptions, type Node, type NodeProps } from '@xyflow/react'
+import '@xyflow/react/base.css'
 import { memo, useEffect, useMemo, useRef } from 'react'
 import { useTheme } from '@/app/theme.ts'
 import { moveCurve, type Curve } from './curves.ts'
@@ -227,7 +227,7 @@ export function GraphCanvas({ picture, positions, vertical = false, marks, focus
       multiSelectionKeyCode={null}
       panActivationKeyCode={null}
       onlyRenderVisibleElements
-      colorMode={theme}
+      forceColorMode={theme}
       proOptions={PRO_OPTIONS}
       aria-label="The state graph"
     >
@@ -253,8 +253,8 @@ const MARGIN = 28
 function Camera({ focus, fit, still }: { focus: Box | null; fit: FitViewOptions; still: boolean }) {
   const flow = useReactFlow()
   const ready = useNodesInitialized()
-  const width = useStore((state) => state.width)
-  const height = useStore((state) => state.height)
+  const width = useViewportStore((state) => state.width)
+  const height = useViewportStore((state) => state.height)
   const fitted = useRef(false)
   const latest = useRef({ focus, width, height })
   latest.current = { focus, width, height }
