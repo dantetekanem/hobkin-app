@@ -47,6 +47,6 @@ const shortcutLessons = Object.fromEntries(KEY_LIST.map(entry => [shortcutLesson
   text: `${entry.keys} — ${entry.does}. Where it works: ${entry.keys === '⌘L' ? 'outside dialogs and menus, to focus the main message box' : entry.where}.`,
 }])) as Record<ShortcutLesson, { title: string; text: string }>
 
-export const lessons = { ...featureLessons, ...shortcutLessons }
+export const lessons: typeof featureLessons & typeof shortcutLessons = { ...featureLessons, ...shortcutLessons }
 export type Lesson = keyof typeof lessons
 export const isLesson = (id: unknown): id is Lesson => typeof id === 'string' && Object.hasOwn(lessons, id)
