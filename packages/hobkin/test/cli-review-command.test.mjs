@@ -74,6 +74,10 @@ test("inside a turn it hands the running hobkin the turn's token, the command an
   const fromInput = await runReviewCommand(root, ['note', '-'], { env: IN_A_TURN, input: Readable.from([JSON.stringify(note)]) });
 
   assert.deepEqual(JSON.parse(printed), { took: { token: TOKEN, command: 'review.show', args: { id: REVIEW, step: 2 } } });
+  const code = { id: REVIEW, node: 'n1', startLine: 2 };
+  assert.deepEqual(await runReviewCommand(root, ['show-code', JSON.stringify(code)], { env: IN_A_TURN }), { took: { token: TOKEN, command: 'review.show-code', args: code } });
+  assert.deepEqual(await runReviewCommand(root, ['again', JSON.stringify({ id: REVIEW })], { env: IN_A_TURN }), { took: { token: TOKEN, command: 'review.again', args: { id: REVIEW } } });
+  assert.deepEqual(await runReviewCommand(root, ['open', JSON.stringify({ id: REVIEW })], { env: IN_A_TURN }), { took: { token: TOKEN, command: 'review.open', args: { id: REVIEW } } });
   assert.deepEqual(fromInput, { took: { token: TOKEN, command: 'review.note', args: note } });
 });
 

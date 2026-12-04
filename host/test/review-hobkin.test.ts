@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { targetOfReviewId } from '#shared/review/ids.ts'
+import { hashLines } from '#shared/review/lines.ts'
 import { foldNotes, type Note } from '#shared/review/notes.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import { reviewBrief, reviewCode, reviewMap } from '../src/review/guide.ts'
@@ -85,6 +86,30 @@ test("hobkin moves the user's view to a step or a node, and the window sees wher
   assert.equal(changes.length, 2)
   assert.throws(() => reviews.show(ID, { step: 99 }), /has 15 steps/)
   assert.throws(() => reviews.show(ID, { node: 'nowhere' }), /no node nowhere/)
+})
+
+test('show code binds to the exact prepared review and only selects lines in its node', (t) => {
+  const { reviews } = seated(t)
+  const anchor = code.anchors[0]!
+  const file = files.find((entry) => entry.fileId === anchor.fileId)!
+  const text = (anchor.side === 'added' ? file.head : file.base)!
+  const cursor = reviews.showCode(ID, { node: code.id, side: anchor.side, startLine: anchor.startLine })
+  assert.equal(cursor.code, true)
+  assert.equal(cursor.review, sample.id)
+  assert.equal(cursor.snapshot, sample.snapshot)
+  assert.deepEqual(cursor.lines, {
+    kind: 'lines',
+    fileId: anchor.fileId,
+    side: anchor.side,
+    startLine: anchor.startLine,
+    endLine: anchor.startLine,
+    hash: hashLines(text, anchor.startLine, anchor.startLine),
+  })
+  assert.deepEqual(reviews.status(ID).cursor, cursor)
+  assert.throws(() => reviews.showCode(ID, { node: code.id, startLine: 99999 }), /inside one of this node/)
+  assert.throws(() => reviews.showCode(ID, { node: 'unknown' }), /no code/)
+  assert.deepEqual(reviews.status(ID).cursor, cursor)
+  assert.equal(reviews.showCode(ID, { node: code.id }).lines, undefined)
 })
 
 test('hobkin leaves notes signed as hobkin, and a save from the window keeps them unless the user removed them', (t) => {

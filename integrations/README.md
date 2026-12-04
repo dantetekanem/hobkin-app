@@ -538,3 +538,9 @@ user's own home (`~/.hobkin`) or Pi's folder (`~/.pi`). End every made-up addres
 - [ ] A scripted host (`live: false`) shows sample data and reaches nothing real.
 - [ ] Your tests pass, and `bun run typecheck` is clean.
 - [ ] With your folder moved out of `integrations/`, the app still typechecks and starts.
+
+### Review CI status
+
+Review polls locally through its existing minute-scale review lookup, independently of the AI assessment. GitHub and configured named code hosts answer `GET repos/{owner}/{repo}/commits/{head}/check-runs?per_page=100`; the named host adapter can translate its own CI provider into this GitHub-compatible response (`total_count`, `check_runs` with `name`, `status`, `conclusion`, `head_sha`). Status polling requests no job logs. Incomplete or malformed responses are unavailable, mismatched commits are stale, and empty results are pending, not success.
+
+Other integration implementations can supply the host `ReviewsOptions.ciStatus(target, head, pull)` hook with `Promise<ReviewCi>` (see `shared/review/ci.ts`). `head` must identify the exact candidate, not a branch or the latest CI run. Return pending, failed, unavailable, or stale as applicable and only return passed for a complete set of successful reported checks (at least one actual success). The hook is advisory, not permission to merge, nor evidence that every required check or local test ran. It should be a bounded read-only request with its own timeout; no job logs or model work is needed. The host keeps snapshots in memory and the window compares their commit to the candidate it displays.

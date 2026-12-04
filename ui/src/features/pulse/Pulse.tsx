@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { MAIN_PULSE, pulseLine, pulsesOf, type PulseTone, type RunPulse } from '#shared/protocol/pulse.ts'
 import { useStill } from '@/app/still.ts'
@@ -115,39 +115,36 @@ export function WorkingPulse({ run, fallback, className }: { run: string | null;
   )
 }
 
-/** How long each letter waits after the one before it as a verb turns into the next, left to right (pulse.css). */
-const LETTER_MS = 45
-/** How long a letter takes to turn. */
-const TURN_MS = 420
+/** How long each letter takes to turn before the next one does, left to right. */
+const LETTER_MS = 55
 
 /**
  * The verb, with a light sweeping across it (pulse.css). When it changes, it turns into the next one letter by letter
- * from left to right, each old letter going as the new one comes in its place. Held still, the next takes its place at once.
+ * from left to right: the letters already turned are the new word's, the one turning comes in softly, and the rest are
+ * still the old word's, so the word is only ever as wide as what it shows. Held still, the next takes its place at once.
  */
 function Verb({ verb }: { verb: string }) {
   const still = useStill()
-  const [turning, setTurning] = useState<{ from: string; to: string; key: number } | null>(null)
+  const [turning, setTurning] = useState<{ from: string; to: string; at: number } | null>(null)
   const [said, setSaid] = useState(verb)
   if (verb !== said) {
     setSaid(verb)
-    if (!still) setTurning({ from: said, to: verb, key: (turning?.key ?? 0) + 1 })
+    if (!still) setTurning({ from: turning ? turning.to : said, to: verb, at: 0 })
   }
   useEffect(() => {
     if (!turning) return
-    const timer = setTimeout(() => setTurning(null), Math.max(turning.from.length, turning.to.length) * LETTER_MS + TURN_MS)
+    const last = Math.max(turning.from.length, turning.to.length)
+    const timer = setTimeout(() => setTurning(turning.at >= last ? null : { ...turning, at: turning.at + 1 }), LETTER_MS)
     return () => clearTimeout(timer)
   }, [turning])
   if (still) return <>{verb}</>
   if (turning) {
-    const length = Math.max(turning.from.length, turning.to.length)
+    const { from, to, at } = turning
     return (
-      <span key={turning.key} className="pulse-turn" aria-label={turning.to}>
-        {Array.from({ length }, (_, index) => (
-          <span key={index} className="pulse-turn-letter" style={{ '--pulse-letter': index } as CSSProperties} aria-hidden="true">
-            <span className="pulse-turn-out">{turning.from[index] ?? ''}</span>
-            <span className="pulse-turn-in">{turning.to[index] ?? ''}</span>
-          </span>
-        ))}
+      <span className="whitespace-pre" aria-label={to}>
+        <span aria-hidden="true">{to.slice(0, at)}</span>
+        <span key={at} aria-hidden="true" className="pulse-turn-in">{to.slice(at, at + 1)}</span>
+        <span aria-hidden="true" className="opacity-70">{from.slice(at + 1)}</span>
       </span>
     )
   }

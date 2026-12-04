@@ -178,7 +178,9 @@ test('refresh and merge preview follow the open PR even when a failed merge pinn
   remote = published
   const preview = await reviews.preview(ID, 'approve-merge', '', reviewed)
   assert.match(preview.lines[0]!, new RegExp(published.slice(0, 7)))
-  await refresh()
+  const requested = await reviewHandlers(reviews, 'hobkin')['review.again']!({ id: ID })
+  assert.equal(requested.link, `[Open review](#review/${ID})`)
+  assert.equal(requested.again, undefined, 'a newly published head does not need the unchanged-head confirmation')
   await reviews.settled(ID)
   assert.equal(reviews.get(ID).review.change.head, published)
   assert.equal(git('rev-parse', BRANCH), reviewed)

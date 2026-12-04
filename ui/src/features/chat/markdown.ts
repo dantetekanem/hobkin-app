@@ -1,6 +1,8 @@
 import { createElement, Fragment, memo, type ComponentProps, type ElementType, type ReactElement } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { reviewOfLink } from '#shared/review/ids.ts'
+import { useView } from '../../app/view-store.ts'
 import { foldRanges } from '../reports/folds.ts'
 import { remarkFolds } from './remark-folds.ts'
 import { localPathOf, remarkFilePaths } from '../viewer/paths.ts'
@@ -58,6 +60,16 @@ const inline: Components = {
   th: styled('th', 'border-b border-border-strong px-2.5 py-1.5 text-left font-semibold'),
   td: styled('td', 'border-b border-border px-2.5 py-1.5 align-top'),
   a: ({ node: _node, ...props }) => {
+    const review = reviewOfLink(props.href)
+    if (review) {
+      return createElement('button', {
+        type: 'button',
+        className: LINK,
+        title: props.title,
+        'data-review-id': review,
+        onClick: () => useView.getState().openReviewFor(review),
+      }, props.children)
+    }
     const file = localPathOf(props.href)
     // A local file opens in the viewer (the app's link catcher, `viewer/catch.ts`). It opens no window of its own.
     if (file) return createElement('a', { ...props, href: '#', 'data-file': file, title: file, className: LINK })

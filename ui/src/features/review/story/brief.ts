@@ -346,6 +346,6 @@ export function closingBrief({ index, total, notes, unseen }: ClosingInput): Bri
   return ordered({
     eyebrow: placed(`Step ${index + 1} of ${total}`),
     claim: { part: 'claim', text: left.length > 0 ? `${counted(left.length, 'thing is', 'things are')} left` : 'Ready to submit' },
-    todo: { part: 'todo', items: [...left, { text: 'Submit', keys: 'S' }] },
+    todo: { part: 'todo', items: [...left, { text: 'Review actions', keys: 'S' }] },
   })
 }

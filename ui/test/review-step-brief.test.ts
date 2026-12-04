@@ -156,11 +156,11 @@ test('the closing says what is left, and Submit', () => {
     { text: '1 question waits to discuss', keys: '⌘D' },
     { text: '3 comments are not sent yet' },
     { text: '2 parts that need you are not seen yet', keys: 'U' },
-    { text: 'Submit', keys: 'S' },
+    { text: 'Review actions', keys: 'S' },
   ])
   const done = closingBrief({ index: 13, total: 14, notes: [note('question', 5)], unseen: 0 })
   assert.equal(partOf(done, 'claim')!.text, 'Ready to submit')
-  assert.deepEqual(partOf(done, 'todo')!.items, [{ text: 'Submit', keys: 'S' }])
+  assert.deepEqual(partOf(done, 'todo')!.items, [{ text: 'Review actions', keys: 'S' }])
 })
 
 test('how sure says how many of the tests ran in CI rather than here (spec 087)', () => {

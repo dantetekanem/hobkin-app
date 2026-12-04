@@ -22,6 +22,7 @@ interface EvidenceProps {
   parts: EvidenceFacts['parts']
   /** For a pull request, its merge as its code host last said it. */
   merge?: PullMerge | null
+  ci?: EvidenceFacts['ci']
   /** The class of its heading, the panel's own. */
   heading: string
 }
@@ -34,12 +35,13 @@ interface EvidenceProps {
  * next node not seen. A line with nothing to open is plain text. Each line keeps its height and its place as the
  * evidence comes in. It reads the seen marks on its own, so a move through the review draws only this again.
  */
-export function Evidence({ assessment, status, parts, merge, heading }: EvidenceProps) {
+export function Evidence({ assessment, status, parts, merge, ci, heading }: EvidenceProps) {
   const store = useSessionStore()
   const nodes = useSession((session) => session.review.nodes)
+  const candidate = useSession((session) => session.review.change.head)
   const seen = useSession((session) => session.seen)
   const models = useModelRows()
-  const lines = useMemo(() => evidenceLines({ nodes, assessment, status, parts, models, seen, merge: merge ?? null }), [assessment, merge, models, nodes, parts, seen, status])
+  const lines = useMemo(() => evidenceLines({ nodes, assessment, status, parts, models, seen, merge: merge ?? null, ci, candidate }), [assessment, merge, ci, candidate, models, nodes, parts, seen, status])
 
   const open = (opens: EvidenceOpens) => {
     const session = store.getState()

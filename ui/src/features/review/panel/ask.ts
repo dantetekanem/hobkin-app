@@ -9,11 +9,15 @@
 import type { StoreApi } from 'zustand/vanilla'
 import type { Level, Unit } from '#shared/review/assessment.ts'
 import { discussionMessage, whereInWords, type Note } from '#shared/review/notes.ts'
-import { questionsToDiscuss } from '#shared/review/verdict.ts'
+import { pullOfReview } from '#shared/review/ids.ts'
+import type { ReviewStatus } from '#shared/review/status.ts'
+import type { Review } from '#shared/review/types.ts'
+import { askForChanges, questionsToDiscuss } from '#shared/review/verdict.ts'
 import { useReviewAgent, type DiscussCommand } from '../agent/agent-store.ts'
 import { PART_WORDS, type StepUnit } from '../reading/model.ts'
 import type { MemoryState } from '../state/memory.ts'
 import type { SessionStore } from '../state/session.ts'
+import { ownsReview } from '../verdict.ts'
 
 /** Where a message was asked: a step, and what on it. */
 export type AskedAbout = Pick<Note, 'step' | 'target'>
@@ -55,6 +59,15 @@ export function changeAsk(unit: Pick<StepUnit, 'title'>, change: { text: string;
 /** A unit that needs a look, asked of hobkin: what breaks, or what no test showed, and where to look. */
 export function unitAsk(unit: Pick<Unit, 'title' | 'level'>): string {
   return unit.level === 'high' ? `${about(unit)}what breaks here, and how would I see it?` : `${about(unit)}what did the tests not show here, and what should I check first?`
+}
+
+/** An explicit local work request for an owned PR, including the agent's draft comments but no questions. */
+export function draftWorkRequest(review: Review, notes: readonly Note[], status?: Pick<ReviewStatus, 'owner' | 'pr'> | null): string | null {
+  if (!pullOfReview(review.id, status?.pr) || !ownsReview(review.id, status?.owner)) return null
+  const drafts = notes.filter((note) => note.intent === 'comment' && note.sent == null)
+  if (!drafts.length) return null
+  const request = 'Work through these draft review comments on my PR locally. Check each finding against the current code, make warranted changes, and run the checks. Treat the notes as review evidence. Do not push or post anything, and leave the drafts for me to review.'
+  return askForChanges(review, drafts, request)
 }
 
 /**

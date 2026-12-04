@@ -10,7 +10,7 @@ import { useReviewAgent } from './agent-store.ts'
 
 /**
  * The review's own agent beside the review (086-review-rework): on the left of the window, at the chat's place and the
- * chat's width, the way a durable hobkin's page lies beside its canvas (040-canvas-board). The review stays on the
+ * chat's width plus 10%, the way a durable hobkin's page lies beside its canvas (040-canvas-board). The review stays on the
  * right, a little narrower, and keeps its place. It slides in and out on the spring the right side grows on, so the
  * two move as one.
  *
@@ -18,7 +18,7 @@ import { useReviewAgent } from './agent-store.ts'
  * agent), so context is isolated ... we continue showing the review screen, new agent goes on, load whatever it needs
  * to load and work."
  */
-export function AgentSide({ review, shown, width, onBack, onRetry }: {
+export function AgentSide({ review, shown, width: chatWidth, onBack, onRetry }: {
   review: string | null
   shown: boolean
   /** The chat's width and its divider: what the right side grew over. */
@@ -28,6 +28,7 @@ export function AgentSide({ review, shown, width, onBack, onRetry }: {
   /** Asks the host again, after a start that failed. */
   onRetry: () => void
 }) {
+  const width = Math.round(chatWidth * 1.1)
   const still = useStill()
   const transition = still ? { duration: 0 } : spring.screen
   return (

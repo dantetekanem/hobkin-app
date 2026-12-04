@@ -1,4 +1,4 @@
-import { CircleCheck } from 'lucide-react'
+import { CircleCheck, CornerDownLeft } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { questionsToDiscuss, type Verdict } from '#shared/review/verdict.ts'
@@ -52,7 +52,7 @@ export function Actions({ layout = 'panel', ...props }: VerdictProps & {
         </p>
       ) : (
         <Button data-stop data-submit variant="default" className={cn(size, 'justify-between gap-2 rounded-full px-3 font-semibold', !line && 'flex-1')} onClick={() => open(null)}>
-          Submit
+          <span className="inline-flex items-center gap-1.5">Review actions <CornerDownLeft aria-hidden="true" className="size-3.5" /></span>
           <Kbd className="bg-primary-foreground/15 text-primary-foreground">S</Kbd>
         </Button>
       )}

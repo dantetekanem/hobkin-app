@@ -1,3 +1,4 @@
+import type { ReviewCi } from '#shared/review/ci.ts'
 /**
  * The evidence above the verdict (053-work-control-room, "The review of a large change"): one line each, in this order,
  * for the tests, the AI review's answer, the models and proofs, and how many of the nodes that need the reviewer are
@@ -26,6 +27,8 @@ export interface EvidenceFacts {
   seen: ReadonlySet<string>
   /** For a pull request, its merge as its code host last said it; none for a change with no pull request read. */
   merge?: PullMerge | null
+  ci?: ReviewCi | null
+  candidate?: string
 }
 
 /** What a line opens: a node of the graph, a step, the proof beside the review, or the next node that needs the reviewer and is not seen. */
@@ -163,8 +166,24 @@ function mergeLines({ state, base, ci, unread }: PullMerge): EvidenceLine[] {
   return [{ key: 'merge', label: 'Merge', text: words(base ?? 'its base'), tone, opens: null }, ciLine(ci)]
 }
 
+function statusLine(ci: ReviewCi, candidate?: string): EvidenceLine {
+  const line = (text: string, tone: Tone): EvidenceLine => ({ key: 'ci', label: 'CI', text, tone, opens: null })
+  if (ci.state === 'stale' || (candidate && ci.head !== candidate)) return line('For another commit', 'quiet')
+  if (ci.state === 'unavailable') return line('Unavailable', 'quiet')
+  if (ci.state === 'pending') return line(ci.total ? `Pending · ${ci.total - ci.running} of ${ci.total} done` : 'Pending · none reported', 'live')
+  if (ci.state === 'failed') return line(`Failed: ${ci.failed.join(', ')}`, 'bad')
+  return line('Reported checks passed', 'ok')
+}
+
 export function evidenceLines(facts: EvidenceFacts): EvidenceLine[] {
-  return [testsLine(facts.nodes), answerLine(facts), modelsLine(facts.models), seenLine(facts), ...(facts.merge ? mergeLines(facts.merge) : [])]
+  const merge = facts.merge ? mergeLines(facts.merge) : []
+  const lines = [testsLine(facts.nodes), answerLine(facts), modelsLine(facts.models), seenLine(facts), ...merge.filter((line) => line.key !== 'ci')]
+  if (facts.ci) return [...lines, statusLine(facts.ci, facts.candidate)]
+  // A merge snapshot is only relevant to the candidate on screen.
+  if (facts.merge && facts.candidate && facts.merge.head !== facts.candidate) {
+    return [...lines, { key: 'ci', label: 'CI', text: 'For another commit', tone: 'quiet', opens: null }]
+  }
+  return [...lines, ...merge.filter((line) => line.key === 'ci')]
 }
 
 /** What the first press of a yes says while nodes that need the reviewer are not seen. Null when every one is. */

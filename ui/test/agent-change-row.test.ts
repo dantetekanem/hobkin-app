@@ -67,11 +67,11 @@ test('a running edit is one folded row from its start, and a failed one keeps it
   const draw = (entry: ActivityEntry) => stepsOf([entry]).map(step => renderToStaticMarkup(createElement(StepItem, { step, timeOf: () => undefined, ended: false }))).join('')
   said.openByDefault = { change: false, other: false }
   const running = draw(call)
-  assert.match(running, /Editing/)
+  assert.match(running, />Edit</, 'one present verb while it runs')
   assert.match(running, /aria-expanded="false"/)
   assert.doesNotMatch(running, /new text/)
   const complete = draw({ ...call, state: 'completed' })
-  assert.match(complete, /Edited/)
+  assert.match(complete, />Edit</, 'and the same once done')
   assert.match(complete, /aria-expanded="false"/)
   assert.doesNotMatch(complete, /new text/)
   const failed = draw({ ...call, state: 'failed', output: 'Could not locate old text' })
@@ -82,7 +82,7 @@ test('a running edit is one folded row from its start, and a failed one keeps it
 
 test('a closed change is one row that says what changed, and builds no diff, no rows and no colors', () => {
   const closed = drawn(false)
-  assert.match(closed.html, /Edited/)
+  assert.match(closed.html, />Edit</)
   assert.match(closed.html, /\+4/)
   assert.match(closed.html, /−3/)
   assert.match(closed.html, /2 edits/)

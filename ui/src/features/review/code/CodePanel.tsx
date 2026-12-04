@@ -102,7 +102,9 @@ export function CodePanel({ height, windowHeight, units, ask }: {
     return tabsOf(shown && !focused.includes(shown) ? [shown] : focused, review.files)
   }, [focus, nodeOf, review.files, shownCode])
   const [fileOf, setFileOf] = useState<Record<string, string>>({})
-  const active = tabs.find((tab) => tab.node.id === shownCode && (fileOf[tab.node.id] ?? tab.fileId) === tab.fileId) ?? tabs.find((tab) => tab.node.id === shownCode) ?? tabs[0]
+  const active =
+    tabs.find((tab) => tab.node.id === shownCode && (picked?.fileId ?? fileOf[tab.node.id] ?? tab.fileId) === tab.fileId) ??
+    tabs.find((tab) => tab.node.id === shownCode) ?? tabs[0]
 
   // What the change review says about this code: the unit of the node shown, else the unit the step tells, else the
   // most worrying unit of what is in focus.
@@ -175,6 +177,14 @@ export function CodePanel({ height, windowHeight, units, ask }: {
 
   // Lines selected for a note, and the lines of this file that already carry notes.
   const selection = useMemo<Emphasis | null>(() => (picked && picked.fileId === fileId ? { side: picked.side, startLine: picked.startLine, endLine: picked.endLine } : null), [fileId, picked])
+  // An external line selection may be in a different file or below the opening scroll position. Keep it visible.
+  useEffect(() => {
+    if (selection && open && narrow) setTab('code')
+  }, [selection, open, narrow])
+  useEffect(() => {
+    if (!selection || !open || !file || 'failed' in file || (narrow && tab !== 'code')) return
+    diffView.current?.keepInView({ side: selection.side, line: selection.startLine })
+  }, [selection, open, narrow, tab, file])
   const marks = useMemo<LineMark[]>(() => lineCounts.filter((range) => range.fileId === fileId).map(({ side, startLine, endLine, count }) => ({ side, startLine, endLine, count })), [fileId, lineCounts])
   const onSelect = useMemo(
     () => (range: Emphasis | null) => {

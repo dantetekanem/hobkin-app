@@ -39,6 +39,10 @@ test("an ask from hobkin's agent waits its turn in the line, one in no line is b
   // Out of the line: the agent hears why, and nothing is built.
   const waiting = await agent({ id: 'change:shop:c3' })
   assert.match(waiting.turn?.why ?? '', /^Waits its turn: 2 ahead in Shop\./)
+  const fresh = await reviewHandlers(reviews, 'hobkin')['review.again']!({ id: 'change:shop:c3' })
+  assert.match(fresh.turn?.why ?? '', /^Waits its turn: 2 ahead in Shop\./)
+  assert.equal(fresh.link, '[Open review](#review/change:shop:c3)')
+  assert.deepEqual(await reviewHandlers(reviews, 'hobkin')['review.open']!({ id: 'change:shop:c3' }), { link: fresh.link })
   // In no line, it is built, however many were built today.
   for (const id of ['pr:acme/api/1', 'pr:acme/api/2', 'pr:acme/api/3']) {
     const built = await agent({ id })
@@ -94,4 +98,31 @@ test("the caps, the tries and the pull requests rated by themselves are read fro
   assert.equal(pullsOf({ reviewPulls: 'sometimes' as never }, 'mine'), 'mine', 'a word the page does not know leaves the workload as it was')
   assert.equal(pullsOf(undefined, 'waiting'), 'waiting')
   assert.equal(pullsOf(undefined, undefined), 'none')
+})
+
+test('review.again checks the current head before refusing an existing merge order', async (t) => {
+  const checked: string[] = []
+  const reviews = new Reviews({
+    store: reviewStore(temporaryDirectory(t)),
+    sources: {
+      change: {
+        head: async (target) => {
+          checked.push(reviewIdOf(target))
+          return sha(22)
+        },
+        read: async () => Promise.reject(new Error('not read here')),
+      },
+      pull: { head: async () => null, read: async () => Promise.reject(new Error('not read here')) },
+    },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+    keepCurrent: () => 1,
+    now: () => TODAY,
+  })
+  t.after(() => reviews.close())
+  const again = reviewHandlers(reviews, 'hobkin')['review.again']!
+  const id = 'change:shop:c3'
+  reviews.skipForMerge(id, sha(22))
+  await assert.rejects(async () => again({ id }), /merge was requested at/)
+  assert.deepEqual(checked, [id], 'the current head was verified before the guard')
 })

@@ -37,12 +37,15 @@ function seated(home: string | null = null) {
   return { seat, ran }
 }
 
-test("the review's agent reads and acts on its own review: each of the four commands runs as asked", async () => {
+test("the review's agent reads and acts on its own review: each allowed command runs as asked", async () => {
   const { seat, ran } = seated()
   const asks = [
     { command: 'review.map', args: { id: REVIEW } },
+    { command: 'review.again', args: { id: REVIEW } },
+    { command: 'review.open', args: { id: REVIEW } },
     { command: 'review.code', args: { id: REVIEW, node: 'n1' } },
     { command: 'review.show', args: { id: REVIEW, step: 2 } },
+    { command: 'review.show-code', args: { id: REVIEW, node: 'n1', startLine: 2 } },
     { command: 'review.note', args: { id: REVIEW, intent: 'comment', node: 'n1', text: 'It retries forever.' } },
   ]
 
@@ -55,7 +58,7 @@ test("the review's agent reads and acts on its own review: each of the four comm
 
 test("a token that names no running turn, or the turn of another review's agent, is refused, and nothing runs", async () => {
   const { seat, ran } = seated()
-  const ask = { command: 'review.map', args: { id: REVIEW } }
+  const ask = { command: 'review.again', args: { id: REVIEW } }
 
   const unknown = await answerAgentRequest(seat, { token: 'c'.repeat(32), ...ask })
   const tokenless = await answerAgentRequest(seat, ask)
@@ -67,12 +70,12 @@ test("a token that names no running turn, or the turn of another review's agent,
   assert.deepEqual(ran, [])
 })
 
-test('a command outside the four is refused, and nothing runs', async () => {
+test('a command outside the allowed commands is refused, and nothing runs', async () => {
   const { seat, ran } = seated()
 
   for (const command of ['review.verdict', 'review.remove', 'review.prepare', 'hobkin.start', 42, undefined]) {
     const answer = await answerAgentRequest(seat, { token: TOKEN, command, args: { id: REVIEW } })
-    assert.deepEqual(answer, { ok: false, error: 'Nothing was done: hobkin review runs review.map, review.code, review.show and review.note, and nothing else.' }, String(command))
+    assert.deepEqual(answer, { ok: false, error: 'Nothing was done: hobkin review runs review.map, review.code, review.show, review.show-code, review.note, review.again and review.open, and nothing else.' }, String(command))
   }
 
   assert.deepEqual(ran, [])

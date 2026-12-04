@@ -523,13 +523,14 @@ function ChangeBlock({ id, change }: { id: string; change: Change }) {
   }, [places])
   const additions = places.reduce((sum, place) => sum + place.additions, 0)
   const deletions = places.reduce((sum, place) => sum + place.deletions, 0)
-  const verb = change.whole !== null ? 'Wrote' : 'Edited'
+  // One present verb, the same while it runs and once done.
+  const verb = change.whole !== null ? 'Write' : 'Edit'
   const hasDetails = places.length > 0 || change.failures.length > 0
   const shown = block.open && hasDetails
   return (
     <div ref={unfold.box} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col gap-1.5')}>
       <FoldRow inFrame icon={FilePenLine} open={shown} onToggle={hasDetails ? block.toggle : undefined} failed={change.state === 'failed'}>
-        <ToolName name={change.whole !== null ? 'write' : 'edit'} className="shrink-0 font-medium">{change.state === 'running' ? (change.whole !== null ? 'Writing' : 'Editing') : change.state === 'failed' ? 'Could not change' : change.state === 'stopped' ? 'Stopped editing' : verb}</ToolName>
+        <ToolName name={change.whole !== null ? 'write' : 'edit'} className="shrink-0 font-medium">{change.state === 'failed' ? 'Could not change' : change.state === 'stopped' ? 'Stopped editing' : verb}</ToolName>
         <FilePath path={change.path} className="font-mono text-[12px]" />
         {additions || deletions ? <LineCounts added={additions} removed={deletions} /> : null}
         {change.calls > 1 ? <span className="shrink-0 text-[11px] text-muted-foreground">{change.calls} edits</span> : null}
@@ -590,10 +591,10 @@ function ChangeDiffs({ places, unfold }: { places: readonly Place[]; unfold: Unf
 
 const LOOK_ICON: Record<LookKind, LucideIcon> = { read: FileText, search: Search, list: FolderOpen, fetch: Globe }
 const LOOK_WORDS: Record<LookKind, [running: string, done: string, failed: string]> = {
-  read: ['Reading', 'Read', 'Could not read'],
-  search: ['Searching for', 'Searched for', 'Could not search for'],
-  list: ['Listing', 'Listed', 'Could not list'],
-  fetch: ['Fetching', 'Fetched', 'Could not fetch'],
+  read: ['Read', 'Read', 'Could not read'],
+  search: ['Search for', 'Search for', 'Could not search for'],
+  list: ['List', 'List', 'Could not list'],
+  fetch: ['Fetch', 'Fetch', 'Could not fetch'],
 }
 
 /** A read or a listing is about a path, which is cut from its front. A search's pattern and a fetch's address are cut at their end. */
@@ -761,7 +762,7 @@ function CodemodeStep({ step, timeOf }: { step: Extract<Step, { kind: 'codemode'
   return (
     <div {...liveIf(state === 'running')} className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1.5')}>
       <FoldRow inFrame icon={Braces} open={open} onToggle={toggle} failed={state === 'failed'}>
-        <span className="shrink-0 font-medium">{state === 'running' ? 'Running' : 'Ran'}</span>
+        <span className="shrink-0 font-medium">Run</span>
         <ToolName name="codemode" className="shrink-0 font-mono text-[12px]" />
         <CodemodeLine words={words} />
         <span className="ml-auto">

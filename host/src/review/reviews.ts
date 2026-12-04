@@ -15,11 +15,13 @@ import { completeReview, draftReview } from '#shared/review/prepare.ts'
 import { reviewIdOf, targetOfReviewId, type NamedCodeHost, type ReviewTarget } from '#shared/review/ids.ts'
 import { detached as detachedNotes, foldNotes, type Note, type NoteEntry, type NoteIntent, type NoteTarget } from '#shared/review/notes.ts'
 import { deployOf, deployWhy, type AssessmentLogLine, type AssessmentRequest, type AssessmentStatus } from '#shared/review/assessment.ts'
+import { unavailableCi, validatedCi, type ReviewCi } from '#shared/review/ci.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { ratingOf } from './ratings.ts'
 import { count } from '#shared/review/prose.ts'
 import { IDLE_STATUS, shownAsRow, type MergeAsked, type OpenedReview, type ReviewCursor, type ReviewLanding, type ReviewList, type ReviewListItem, type ReviewNotes, type ReviewPeople, type ReviewRepoLine, type ReviewStatus, type ReviewTurn, type VerdictPreview } from '#shared/review/status.ts'
-import type { Review, ReviewFileContents } from '#shared/review/types.ts'
+import { hashLines, lineCount } from '#shared/review/lines.ts'
+import type { AnchorSide, Review, ReviewFileContents } from '#shared/review/types.ts'
 import { openReview } from '#shared/review/validate.ts'
 import { githubApi, type HostApi } from './code-hosts.ts'
 import { layerNames, pullLayers } from './pull-layers.ts'
@@ -154,6 +156,8 @@ export interface ReviewsOptions {
   mergePollMs?: number
   /** A pull request's check runs at a commit, on GitHub or on its named code host, for what its CI says. A host given none reads none on a named host. */
   pullChecks?: (target: PullTarget, head: string) => Promise<HostedChecks>
+  /** Optional normalized CI provider, polled independently of review preparation. */
+  ciStatus?: (target: ReviewTarget, head: string, pull: PullTarget | null) => Promise<ReviewCi>
   /** How long to wait to read a pull request's merge once more, when its code host was still working it out. */
   mergeAgainMs?: number
   /**
@@ -600,6 +604,9 @@ export class Reviews {
   private readonly changedAt = new Map<string, number>()
   /** What each review is about, as its change read when it was prepared. */
   private readonly about = new Map<string, { title: string; project: string }>()
+  /** Last advisory CI status, and one active read per candidate. */
+  private readonly ciStatuses = new Map<string, ReviewCi>()
+  private readonly ciReads = new Map<string, { head: string; request: object }>()
   /** Each pull request's merge, as its code host last said it when its review opened, looked again or was built again. */
   private readonly merges = new Map<string, PullMerge>()
   /** The read of each pull request's merge under way, and the one more read waiting after a code host still working it out. */
@@ -849,6 +856,7 @@ export class Reviews {
     const current = this.decisionRange(target, head)
     const scores = current ? card?.scores : null
     // What its code host says now of a conflict outweighs what it said when the review read the pull request.
+    const ci = this.ciStatuses.get(id)
     const merge = target.kind === 'pull' ? this.merges.get(id) : undefined
     const was = card?.code ?? known.code
     const conflict = merge?.state === 'conflicts' ? true : merge?.state && merge.state !== 'unknown' ? false : (was?.conflict ?? null)
@@ -878,6 +886,7 @@ export class Reviews {
       ...(code ? { code } : {}),
       ...(startsAt ? { startsAt } : {}),
       ...(merge ? { merge } : {}),
+      ...(ci ? { ci: ci.head === head ? ci : { ...unavailableCi(ci.head), state: 'stale' as const } } : {}),
       ...(this.agents ? { agent: this.agents.of(id) } : {}),
     }
   }
@@ -1148,6 +1157,7 @@ export class Reviews {
       // hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
       const linked = target.kind === 'change' ? targetOfReviewId(this.options.card(target.slug, target.item)?.pr ?? '') : null
       if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked)
+      this.lookCi(id, target, head, target.kind === 'pull' ? target : linked?.kind === 'pull' ? linked : null)
       this.cardAtLook.set(id, this.options.head?.(target) ?? null)
       // A review this host knows of moves to the commit. Of any other only the commit is kept: a look makes no status,
       // so what the user removed or stopped is not listed again for it.
@@ -1166,6 +1176,29 @@ export class Reviews {
       if (target.kind === 'change') this.lookedStart.delete(id)
       this.options.log?.(`Review ${id} could not look up its commit: ${messageOf(error)}`)
     }
+  }
+
+  private lookCi(id: string, target: ReviewTarget, head: string, pull: PullTarget | null): void {
+    const provider = this.options.ciStatus
+    if (!provider || this.ciReads.get(id)?.head === head) return
+    const request = {}
+    this.ciReads.set(id, { head, request })
+    const previous = this.ciStatuses.get(id)
+    if (!previous) this.ciStatuses.set(id, unavailableCi(head))
+
+    const isCurrent = () => this.ciReads.get(id)?.request === request && !this.controller.signal.aborted
+    void Promise.resolve()
+      .then(() => provider(target, head, pull))
+      .then((result) => validatedCi(result, head), () => unavailableCi(head))
+      .then((next) => {
+        if (!isCurrent()) return
+        const before = this.ciStatuses.get(id)
+        this.ciStatuses.set(id, next)
+        if (JSON.stringify(before) !== JSON.stringify(next)) this.notify()
+      })
+      .finally(() => {
+        if (isCurrent()) this.ciReads.delete(id)
+      })
   }
 
   /**
@@ -1249,7 +1282,7 @@ export class Reviews {
   }
 
   /** Refresh checks the actual head before applying a previous merge order or the unchanged-review prompt. */
-  async refresh(id: string, changeReview = true): Promise<ReviewStatus> {
+  async refresh(id: string, changeReview = true, byAgent = false): Promise<ReviewStatus> {
     const target = this.target(id)
     if (this.closedOn(target)) throw new Unavailable(closedWords(target))
     const head = await this.options.sources[target.kind].head(target)
@@ -1262,7 +1295,7 @@ export class Reviews {
     const pull = target.kind === 'pull' ? target : this.pullOfChange(target)?.pull
     if (pull && this.autoSelected(target)) this.observePull(target, pull, head)
     if (target.kind === 'pull') void this.lookMerge(id, target)
-    return this.prepare(id, { head, refresh: true, asked: true, changeReview })
+    return this.prepare(id, { head, refresh: true, asked: true, changeReview, byAgent })
   }
 
   /**
@@ -1730,7 +1763,7 @@ export class Reviews {
     // A pending automatic re-review is removed too, until another push changes its head.
     const observed = this.observationFor(target)
     if (observed) this.watched.set(id, versionOf(observed.head))
-    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges]) kept.delete(id)
+    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges, this.ciStatuses, this.ciReads]) kept.delete(id)
     this.asked.delete(id)
     this.notify()
     this.endAgent(id)
@@ -1745,6 +1778,27 @@ export class Reviews {
     if (step != null && !isStepNumber(step, review)) throw new Unavailable(`This review has ${review.story.length} steps.`)
     if (node != null && !review.nodes.some((entry) => entry.id === node)) throw new Unavailable(`This review has no node ${node}.`)
     const cursor: ReviewCursor = { ...(step != null ? { step } : {}), ...(node != null ? { node } : {}), at: (this.options.now ?? Date.now)() }
+    this.set(id, { cursor }, cursor.at)
+    return cursor
+  }
+
+  /** Opens a node's code, optionally selecting an inclusive range within one of its anchors. */
+  showCode(id: string, { node, side, startLine, endLine }: { node: string; side?: AnchorSide; startLine?: number; endLine?: number }): ReviewCursor {
+    const review = this.shown(this.target(id), this.loaded(id))
+    const anchors = review.nodes.find((entry) => entry.id === node)?.anchors
+    if (!anchors?.length) throw new Unavailable(`This review has no code for node ${node}.`)
+    let lines: ReviewCursor['lines']
+    if (startLine != null) {
+      const end = endLine ?? startLine
+      const matching = anchors.filter((anchor) => (!side || anchor.side === side) && anchor.startLine <= startLine && end <= anchor.endLine)
+      const anchor = matching.find((entry) => entry.side === 'added') ?? matching[0]
+      if (!Number.isInteger(startLine) || !Number.isInteger(end) || end < startLine || !anchor) throw new Unavailable('Name lines inside one of this node’s code anchors.')
+      const file = this.file(id, anchor.fileId)
+      const text = anchor.side === 'added' ? file.head : file.base
+      if (text == null || end > lineCount(text)) throw new Unavailable('Those code lines are not available.')
+      lines = { kind: 'lines', fileId: anchor.fileId, side: anchor.side, startLine, endLine: end, hash: hashLines(text, startLine, end) }
+    } else if (side != null || endLine != null) throw new Unavailable('Name a startLine to select code lines.')
+    const cursor: ReviewCursor = { code: true, review: review.id, snapshot: review.snapshot, node, ...(lines ? { lines } : {}), at: (this.options.now ?? Date.now)() }
     this.set(id, { cursor }, cursor.at)
     return cursor
   }

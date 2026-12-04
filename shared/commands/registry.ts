@@ -1139,6 +1139,16 @@ export const COMMANDS = {
     args: Type.Object({ id: reviewId, refresh: Type.Optional(Type.Boolean()), changeReview: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     hobkin: true,
   },
+  'review.again': {
+    description: 'Request a fresh review of this exact review on the user’s word. Verifies the current commit, keeps the agent in the review queue and returns the review status, including any wait or confirmation needed, and a native Markdown link back.',
+    runs: 'host',
+    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+  },
+  'review.open': {
+    description: 'Return a native Markdown link to this exact review. It navigates only when the user clicks it and runs no review.',
+    runs: 'host',
+    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+  },
   'review.status': {
     description: 'How the preparation of a review stands: ready to open, being prepared and what it is doing, or failed and why. `stale` says the change has moved on to a commit the ready review was not built for.',
     runs: 'host',
@@ -1229,6 +1239,17 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: reviewId, step: Type.Optional(Type.Integer({ minimum: 1, maximum: 999 })), node: Type.Optional(words(512)) }, { additionalProperties: false }),
     rule: ({ step, node }) => ((step === undefined) === (node === undefined) ? 'need "step" or "node", and only one' : null),
+    hobkin: true,
+  },
+  'review.show-code': {
+    description: "Opens a node's code in the user's review, as Enter does. Optionally select inclusive lines within a node anchor.",
+    runs: 'host',
+    args: Type.Object({ id: reviewId, node: words(512), side: Type.Optional(oneOf(['added', 'deleted'])), startLine: Type.Optional(Type.Integer({ minimum: 1 })), endLine: Type.Optional(Type.Integer({ minimum: 1 })) }, { additionalProperties: false }),
+    rule: ({ side, startLine, endLine }) => {
+      if (startLine == null && (side != null || endLine != null)) return 'need "startLine" when naming lines'
+      if (startLine != null && endLine != null && endLine < startLine) return 'endLine must not precede startLine'
+      return null
+    },
     hobkin: true,
   },
   'review.note': {
@@ -2057,6 +2078,8 @@ export interface CommandResults {
   'file.read': FileContent
   'file.open': { ok: true }
   'review.prepare': ReviewStatus
+  'review.again': ReviewStatus & { link: string }
+  'review.open': { link: string }
   'review.status': ReviewStatus
   'review.list': ReviewList
   'review.codeHosts': { hosts: { name: string; web: string }[] }
@@ -2079,6 +2102,7 @@ export interface CommandResults {
   'review.map': ReviewMap
   'review.code': ReviewCode
   'review.show': ReviewCursor
+  'review.show-code': ReviewCursor
   /** The note's id. */
   'review.note': { id: string }
   'review.preview': VerdictPreview

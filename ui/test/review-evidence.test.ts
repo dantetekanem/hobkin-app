@@ -134,3 +134,14 @@ test("the first press of a yes says when hobkin's own review gives it nothing to
     assert.equal(unansweredWords(badge(status)), null, status?.state ?? 'none asked for')
   }
 })
+
+test('normalized CI overrides merge rollup and cannot pass another commit', () => {
+  const merge: PullMerge = { head: 'old', base: 'main', state: 'clean', ci: { state: 'passed', total: 1, running: 0, failed: [] } }
+  const ci = { head: 'new', state: 'passed' as const, total: 1, running: 0, failed: [] }
+  const visible = (facts: Partial<EvidenceFacts>) => lines(facts).find(line => line.key === 'ci')
+  assert.equal(visible({ merge, candidate: 'new' })?.text, 'For another commit')
+  assert.equal(visible({ ci, candidate: 'old' })?.tone, 'quiet')
+  assert.equal(visible({ ci, candidate: 'new' })?.text, 'Reported checks passed')
+  assert.equal(visible({ merge, ci: { ...ci, state: 'unavailable' }, candidate: 'new' })?.text, 'Unavailable')
+  assert.equal(visible({ ci: { ...ci, state: 'pending' }, candidate: 'new' })?.tone, 'live')
+})

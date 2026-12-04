@@ -142,7 +142,7 @@ test("the brief by whose change it is: hobkin's own change and the user's own pu
   assert.equal(new Set([own, ownPull, mine, other]).size, 4)
   // It reads and acts on its own review from its shell, with the review's id filled in.
   for (const brief of [own, other]) {
-    for (const command of ['map', 'code', 'show']) assert.ok(brief.includes(`hobkin review ${command} '{"id": "${ID}"`), command)
+    for (const command of ['map', 'code', 'show', 'show-code', 'again', 'open']) assert.ok(brief.includes(`hobkin review ${command} '{"id": "${ID}"`), command)
     assert.ok(brief.includes(`hobkin review note - <<'NOTE'\n{"id": "${ID}", "intent": "comment"`))
   }
   // On a large change it reads the scouts' answers first, from the real path, and never takes an area not read as safe.
@@ -154,7 +154,7 @@ test("the brief by whose change it is: hobkin's own change and the user's own pu
   // A change hobkin or the user owns is changed on the user's ask, in a worktree on its branch.
   for (const brief of [own, ownPull, mine]) assert.match(brief, /When the user asks for a change, make it\. Work in a git worktree of your own on the change's branch/)
   // One with a pull request is pushed plainly once the tests pass, and one without is pushed nowhere.
-  for (const brief of [ownPull, mine]) assert.match(brief, /Once the tests pass, push the branch with a plain `git push`/)
+  for (const brief of [ownPull, mine]) assert.match(brief, /once the tests pass use a plain `git push`/)
   assert.match(own, /Push nothing/)
 
   // Another author's is explained, read and researched, and never changed, pushed or posted.
@@ -336,4 +336,19 @@ test('removing a review ends its agent, and its record outlives the review', asy
 
   assert.deepEqual(calls, ['start 00000001', 'end 00000001'])
   assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: true })
+})
+
+test('conversation findings remain local drafts and work on own PRs is separately authorized', () => {
+  for (const facts of [OWN, OWN_PULL, MINE, OTHER]) {
+    const brief = discussBrief(ID, facts, HOME)
+    assert.match(brief, /Save each agreed finding as one local draft comment/)
+    assert.match(brief, /Do not duplicate an existing draft/)
+    assert.ok(brief.includes(`[Open review](#review/${ID})`))
+  }
+  for (const facts of [OWN_PULL, MINE]) {
+    const brief = discussBrief(ID, facts, HOME)
+    assert.match(brief, /Work through draft comments/)
+    assert.match(brief, /Push only when the user explicitly asks you to push/)
+  }
+  assert.doesNotMatch(discussBrief(ID, OTHER, HOME), /Work through draft comments/)
 })

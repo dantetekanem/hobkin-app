@@ -133,3 +133,15 @@ test('a reply being written uses the same Markdown as ordinary prose', async () 
   const hostile = renderToStaticMarkup(createElement(GrowingMarkdown, { text: 'Hi <script>alert(1)</script>' }))
   assert.doesNotMatch(hostile, /<script/i)
 })
+
+test('a canonical review link is a native button, preserving its exact identity', () => {
+  for (const id of ['change:shop:AbC', 'pr:acme/shop/17', 'pr:work:acme/shop/17']) {
+    const html = render(`[Open review](#review/${id})`)
+    assert.match(html, /<button[^>]*type="button"[^>]*>Open review<\/button>/)
+    assert.ok(html.includes(`data-review-id="${id}"`))
+    assert.doesNotMatch(html, /target="_blank"/)
+  }
+  for (const id of ['pr:Acme/shop/17', 'change:shop:../x', 'https://github.com/acme/shop/pull/17']) {
+    assert.doesNotMatch(render(`[Open review](#review/${id})`), /<button/)
+  }
+})

@@ -102,12 +102,12 @@ function groupsOf(flow: GraphFlow): KeyGroup[] {
       ],
     },
     {
-      title: 'Submit',
+      title: 'Review actions',
       keys: [
-        [['S'], 'Submit: what to do with the review, each choice with its key. A key or a click shows what it does, and the same key, ↵ or a second click within ten seconds does it. esc closes it with nothing done'],
-        [['A', 'M'], 'Submit on Approve, or on Approve and merge, showing what it does and how many parts that need you are not seen'],
-        [['R', 'P'], 'In Submit: Request changes, and on a pull request Publish comments'],
-        [['D'], 'In Submit: discuss the questions that wait with the agent'],
+        [['S'], 'Open review actions. A key or a click shows what it does, and the same key, ↵ or a second click within ten seconds does it. esc closes it with nothing done'],
+        [['A', 'M'], 'Open Approve or Approve and merge, showing what it does and how many parts that need you are not seen'],
+        [['R', 'P'], 'In review actions: Request changes, and on a pull request Publish comments'],
+        [['D'], 'In review actions: discuss the questions that wait with the agent'],
       ],
     },
     {

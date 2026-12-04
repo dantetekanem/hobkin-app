@@ -64,6 +64,14 @@ export function targetOfReviewId(id: string): ReviewTarget | null {
   return { kind: 'pull', ...(host ? { host } : {}), owner: owner.toLowerCase(), repo: repo.toLowerCase(), number: Number(number) }
 }
 
+/** A chat link to a review: only a canonical review id, never a web address or alias. */
+export function reviewOfLink(href: string | undefined): string | null {
+  if (!href?.startsWith('#review/')) return null
+  const id = href.slice('#review/'.length)
+  const target = targetOfReviewId(id)
+  return target && reviewIdOf(target) === id ? id : null
+}
+
 /** The folder a review keeps its files in, under the home. `+` is in none of the names, so one target is always one folder. */
 export function reviewFolder(target: ReviewTarget): string {
   if (target.kind === 'change') return `change+${target.slug}+${target.item}`

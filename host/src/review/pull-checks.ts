@@ -1,3 +1,4 @@
+import { unavailableCi, type ReviewCi } from '#shared/review/ci.ts'
 import type { ReviewTarget } from '#shared/review/ids.ts'
 import { readCiJob, type CiJob } from '../../../packages/change-review/src/ci-receipts.ts'
 import type { HostedChecks } from '../../../packages/change-review/src/types.ts'
@@ -61,7 +62,7 @@ async function ciJobsOf(target: PullTarget, done: readonly DoneJob[], gh: GhCall
  * code host through that host's API, which answers GitHub's paths. On GitHub, each completed GitHub Actions job's log
  * says which test files it ran and how each went (`ci`, spec 087).
  */
-export async function pullChecks({ target, head, gh, apiOf }: { target: PullTarget; head: string; gh?: GhCall; apiOf?: (target: PullTarget) => HostApi | null }): Promise<HostedChecks> {
+export async function pullChecks({ target, head, gh, apiOf, logs = true }: { target: PullTarget; head: string; gh?: GhCall; apiOf?: (target: PullTarget) => HostApi | null; logs?: boolean }): Promise<HostedChecks> {
   const unknown = (reason: string): HostedChecks => ({ status: 'unknown', headSha: head, checks: [], truncated: false, reason })
   const where = target.host ?? 'GitHub'
   if (!target.host && !gh) return unknown('GitHub CLI is unavailable.')
@@ -93,9 +94,32 @@ export async function pullChecks({ target, head, gh, apiOf }: { target: PullTarg
       const actions = run.app?.slug === 'github-actions' && run.status === 'completed' && Number.isSafeInteger(run.id) && run.head_sha === head
       if (actions) done.push({ id: run.id, name: run.name.slice(0, 240), url: typeof run.html_url === 'string' ? run.html_url : '', conclusion: run.conclusion ?? null })
     }
-    const ci = !target.host && gh && done.length ? await ciJobsOf(target, done, gh) : []
+    const ci = logs && !target.host && gh && done.length ? await ciJobsOf(target, done, gh) : []
     return { status: 'available', headSha: head, checks, truncated: data.total_count > checks.length, ...(ci.length ? { ci } : {}) }
   } catch {
     return unknown(`${where} checks could not be read.`)
   }
+}
+
+/** The lightweight status poll: no job logs or assessment work. */
+export async function readCiStatus(options: Parameters<typeof pullChecks>[0]): Promise<ReviewCi> {
+  const { head } = options
+  const checks = await pullChecks({ ...options, logs: false })
+  const unknown = unavailableCi(head)
+  if (checks.status !== 'available') return unknown
+  if (checks.headSha !== head || checks.checks.some((check) => check.headSha !== head)) return { ...unknown, state: 'stale' }
+  if (checks.truncated) return unknown
+  const total = checks.checks.length
+  const running = checks.checks.filter((check) => check.status !== 'completed').length
+  const failures = ['failure', 'timed_out', 'action_required', 'cancelled', 'stale', 'startup_failure']
+  const failed = checks.checks
+    .filter((check) => check.status === 'completed' && failures.includes(check.conclusion ?? ''))
+    .map((check) => check.name)
+  const allPassed = checks.checks.every((check) => check.status === 'completed' && ['success', 'neutral', 'skipped'].includes(check.conclusion ?? ''))
+    && checks.checks.some((check) => check.conclusion === 'success')
+
+  const counts = { head, total, running, failed }
+  if (failed.length) return { ...counts, state: 'failed' }
+  if (!total || running) return { ...counts, state: 'pending' }
+  return { ...counts, state: allPassed ? 'passed' : 'unavailable' }
 }

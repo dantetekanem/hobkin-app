@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.4 — 2026-12-03
+
+- Agent pages show work as it happens again. A command, an edit or a codemode script appears the moment it starts, as a closed row with a live status, and finishes in place. Code streams into a closed Code row that names its language and counts its lines, words arrive a few at a time with no raw Markdown, and a row's time no longer loses its first digit.
+- Tool names have colors: one green for reads, searches, edits and writes, purple for codemode, and none for commands. Settings → Day and night → Tool name colors changes them. Replies draw collapsible details sections.
+- New hobkin brings back the Folder picker, and agents start in the folder you choose. Use external compute is one choice beside its box, so the sheet keeps its height. The Folder is what a worker gets, and the footer says what leaves this Mac before Start.
+- Settings → External compute lists your machines, Online or Offline and Ready or not, and adds one by its SSH address alone: the worker there makes the pairing code. Folder access lists are gone, and any paired machine takes any project you send it. A machine that needs a worker update gets one from there, over SSH.
+- Claude Code's background agents show on the agent's page while they work, then as a report with their summary, time and tokens, as pi-extended-teams helpers do.
+- The list under Stop works: Stop, Steer, Send after the turn and Stop and send now each do what their key does.
+- Autoresearch is an explicit choice on each launch. It starts in a chosen project folder, or from a Home conversation through Start experiment. The "This Mac" handoff card is gone.
+- A review keeps its own agent beside it (⌘D), tucks the outline behind the panel, asks once in Submit, sends a large change to scouts, opens a pull request's description beside the panel, and says "Passed in CI" or "Failed in CI" for tests that ran only there.
+- Routines can raise alerts you opt into, task corrections and work results stay out of personal memory, and typing makes no sound.
+- hobkin runs on Bun alone. The Bun version lives in package.json, so `.tool-versions` and mise are no longer needed, and offline installs no longer fall back to Node and pnpm.
+
 ## 0.4.3 — 2026-12-03
 
 - Each agent reads your Pi AGENTS.md once. hobkin no longer copies its rules into its own AGENTS.md: the main chat reads Pi's file as Pi does, and a Claude Code run gets it from your Claude Code memory or, when that does not import it, from hobkin.

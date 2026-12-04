@@ -24,7 +24,7 @@ for (const mode of ['natural', 'blocks'] as const) {
     assert.match(running, /aria-expanded="false"/)
     assert.doesNotMatch(running, /PAYLOAD_END|OUTPUT_BODY/)
     const editing = render([edit])
-    assert.match(editing, /Editing/)
+    assert.match(editing, />Edit</)
     assert.match(editing, /x\.ts/)
     assert.match(editing, /aria-expanded="false"/)
     assert.doesNotMatch(editing, /EDIT_BODY/)

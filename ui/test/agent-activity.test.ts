@@ -237,8 +237,8 @@ test('reads and searches in a row are one group', () => {
     ],
   )
   assert.equal(group.looks.at(-1)!.failure, 'ENOENT: no such file or directory')
-  assert.equal(looksSummary(group.looks), 'Read 3 files, searched twice, listed a folder and fetched a page')
-  assert.equal(looksSummary(group.looks.slice(2, 3)), 'Searched once')
+  assert.equal(looksSummary(group.looks), 'Read 3 files, search twice, list a folder and fetch a page')
+  assert.equal(looksSummary(group.looks.slice(2, 3)), 'Search once')
 })
 
 test('a read keeps the text it gave back, from the line it started at, without Pi\'s closing note', () => {
@@ -296,13 +296,13 @@ test('thinking is hidden except when long or important', () => {
 })
 
 test('what it is doing now fits one line: the tool it runs, or the last thing it said', () => {
-  assert.deepEqual(doingNow([bash('1', 'pnpm test auth\n# and more', 'running')]), { lead: 'Running', subject: 'pnpm test auth', code: true })
+  assert.deepEqual(doingNow([bash('1', 'pnpm test auth\n# and more', 'running')]), { lead: 'Run', subject: 'pnpm test auth', code: true })
   // A file path says it is one, so the line cuts it from its front and keeps the file's name.
-  assert.deepEqual(doingNow([edit('1', '/repo/src/app.ts', 'a', 'b', 'running')], { cwd: '/repo' }), { lead: 'Editing', subject: 'src/app.ts', code: true, path: true })
-  assert.deepEqual(doingNow([tool('1', 'read', { path: 'README.md' }, 'running')]), { lead: 'Reading', subject: 'README.md', code: true, path: true })
-  assert.deepEqual(doingNow([tool('1', 'grep', { pattern: 'redirect' }, 'running')]), { lead: 'Searching for', subject: 'redirect', code: true })
+  assert.deepEqual(doingNow([edit('1', '/repo/src/app.ts', 'a', 'b', 'running')], { cwd: '/repo' }), { lead: 'Edit', subject: 'src/app.ts', code: true, path: true })
+  assert.deepEqual(doingNow([tool('1', 'read', { path: 'README.md' }, 'running')]), { lead: 'Read', subject: 'README.md', code: true, path: true })
+  assert.deepEqual(doingNow([tool('1', 'grep', { pattern: 'redirect' }, 'running')]), { lead: 'Search for', subject: 'redirect', code: true })
   assert.deepEqual(doingNow([bash('1', 'pnpm test', 'failed', 'x\n\nCommand exited with code 1')]), { lead: 'Failed', subject: 'pnpm test', code: true, failed: true, note: 'exit code 1' })
-  assert.deepEqual(doingNow([bash('1', 'pnpm lint')]), { lead: 'Ran', subject: 'pnpm lint', code: true })
+  assert.deepEqual(doingNow([bash('1', 'pnpm lint')]), { lead: 'Run', subject: 'pnpm lint', code: true })
   assert.deepEqual(doingNow([said('1:0', 'The redirect loop came from `next`. I fixed it in **session.ts**. Running the tests again.'), said('2:0', '')]), { lead: 'Running the tests again.' })
   assert.equal(doingNow([]), null)
   assert.equal(stepCount([said('1:0', 'Hi.'), said('2:0', ''), bash('1', 'ls'), edit('2', 'a.ts', 'a', 'b')]), 3)

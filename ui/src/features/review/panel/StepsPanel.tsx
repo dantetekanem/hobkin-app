@@ -1,3 +1,4 @@
+import { unavailableCi } from '#shared/review/ci.ts'
 import { ChevronsRight } from 'lucide-react'
 import { animate, motion, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -13,7 +14,7 @@ import type { Size } from '../story/camera.ts'
 import type { VerdictCommands, VerdictOutcome } from '../verdict.ts'
 import { Actions } from './Actions.tsx'
 import { Evidence } from './Evidence.tsx'
-import type { AskCommand } from './ask.ts'
+import { draftWorkRequest, type AskCommand } from './ask.ts'
 import { MENU, PanelHeader } from './Header.tsx'
 import { pullMergeOf } from './merge.ts'
 import { NoteRow } from './notes.tsx'
@@ -143,6 +144,8 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const merge = useMemo(() => pullMergeOf(chrome.preparation), [chrome.preparation])
   // A quick link's words go to the review's agent at once, which answers beside the review.
   const ask = useAskHobkin(chrome.ask)
+  const draftWork = draftWorkRequest(review, notes, chrome.preparation)
+  const [draftSend, setDraftSend] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle')
 
   // The notes in the order they were written, the newest last.
   const listed = useMemo(() => [...notes].sort((a, b) => a.at - b.at), [notes])
@@ -207,6 +210,27 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
           {shows.comments ? (
             <section aria-label="Comments and questions" className="flex flex-col gap-2 px-4 pt-3 pb-3">
               <h3 className={HEADING}>Comments and questions</h3>
+              {draftWork && ask && chrome.live && !chrome.preparation?.landing ? (
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    data-stop
+                    disabled={draftSend === 'sending'}
+                    className="self-start rounded-full bg-secondary px-3 py-1.5 font-heading text-[13px] font-semibold"
+                    onClick={async () => {
+                      setDraftSend('sending')
+                      try {
+                        setDraftSend((await ask(draftWork)) ? 'sent' : 'failed')
+                      } catch {
+                        setDraftSend('failed')
+                      }
+                    }}
+                  >
+                    {draftSend === 'sending' ? 'Sending…' : 'Work through draft comments'}
+                  </button>
+                  <p className="text-[12.5px] text-muted-foreground">{draftSend === 'failed' ? 'Not sent. Try again.' : draftSend === 'sent' ? 'Sent to the review’s agent. Your drafts are kept.' : 'Ask the review’s agent to work on your PR locally. Nothing is pushed or posted.'}</p>
+                </div>
+              ) : null}
               <div ref={noteList} className="rv-scroll max-h-[240px] overflow-y-auto" aria-label="Notes">
                 <ol className="flex flex-col gap-1.5">
                   {listed.map((note) => (
@@ -219,7 +243,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
 
           {/* What the verdict rests on, last in the middle, right above the foot (spec 053). */}
           <div className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
-            <Evidence assessment={chrome.assessment} status={chrome.preparation ? assessmentOf(chrome.preparation) : undefined} parts={matters.units} merge={merge} heading={HEADING} />
+            <Evidence assessment={chrome.assessment} status={chrome.preparation ? assessmentOf(chrome.preparation) : undefined} parts={matters.units} merge={merge} ci={chrome.preparation?.ci ?? (chrome.live ? unavailableCi(review.change.head) : null)} heading={HEADING} />
           </div>
 
           {looks > 0 ? (

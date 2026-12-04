@@ -7,7 +7,7 @@ import { useView } from '../src/app/view-store.ts'
 import { pressKey, type KeyEffects } from '../src/features/review/keys.ts'
 import { discussionMessage, whereInWords } from '#shared/review/notes.ts'
 import { useReviewAgent } from '../src/features/review/agent/agent-store.ts'
-import { askHobkin, changeAsk, discussWaiting, questionAsk, submitNote, type AskCommand } from '../src/features/review/panel/ask.ts'
+import { askHobkin, changeAsk, discussWaiting, draftWorkRequest, questionAsk, submitNote, type AskCommand } from '../src/features/review/panel/ask.ts'
 import { whatMatters } from '../src/features/review/panel/sidebar.ts'
 import { toStepUnit } from '../src/features/review/reading/model.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
@@ -242,4 +242,35 @@ test("questions the review's agent could not take still wait", async () => {
   assert.equal(await discussWaiting(session, memory, failing), false)
   assert.deepEqual(memory.getState().notesOf(review).map((note) => note.sent ?? null), [null])
   assert.equal(useReviewAgent.getState().of(review.id).error, 'The host is restarting.')
+})
+
+test('working through PR drafts uses both authors’ unsent comments, never questions or sent notes, only for own PRs', () => {
+  const pull = { ...review, id: 'pr:me/project/1' }
+  const note = {
+    id: 'draft',
+    step: review.story[0]!.id,
+    target: { kind: 'step' } as const,
+    intent: 'comment' as const,
+    author: 'hobkin' as const,
+    text: 'Fix the first issue.',
+    at: 1,
+  }
+  const notes = [
+    note,
+    { ...note, id: 'mine', author: 'user' as const, text: 'Fix the second issue.' },
+    { ...note, id: 'asked', intent: 'question' as const, text: 'Not a fix.' },
+    { ...note, id: 'sent', sent: 2, text: 'Already sent.' },
+  ]
+  const owner = { author: 'me', mine: true }
+  const request = draftWorkRequest(pull, notes, { owner })
+  assert.ok(request)
+  assert.match(request, /Fix the first issue\./)
+  assert.match(request, /Fix the second issue\./)
+  assert.match(request, /Do not push or post/)
+  assert.doesNotMatch(request, /Not a fix|Already sent/)
+  assert.equal(draftWorkRequest(pull, notes, null), null)
+  assert.equal(draftWorkRequest(pull, notes, { owner: { ...owner, mine: false } }), null)
+  assert.equal(draftWorkRequest(review, notes, { owner }), null)
+  assert.equal(draftWorkRequest(pull, [], { owner }), null)
+  assert.match(draftWorkRequest(review, notes, { pr: 'https://github.com/me/project/pull/1' })!, /Fix the first issue/)
 })

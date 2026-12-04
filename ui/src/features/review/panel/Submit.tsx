@@ -423,11 +423,11 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
   return (
     // A focus or a blur in Submit is its own: the steps panel it is drawn from must not come out for it.
     <div className="absolute inset-0 z-40 flex justify-center px-6 pt-[16vh] pb-6" onFocus={(event) => event.stopPropagation()} onBlur={(event) => event.stopPropagation()}>
-      <button type="button" tabIndex={-1} aria-label="Close Submit" className="absolute inset-0 cursor-default bg-background/40" onClick={close} />
+      <button type="button" tabIndex={-1} aria-label="Close review actions" className="absolute inset-0 cursor-default bg-background/40" onClick={close} />
       <motion.div
         ref={dialog}
         role="dialog"
-        aria-label="Submit the review"
+        aria-label="Review actions"
         tabIndex={-1}
         initial={{ opacity: 0, transform: 'translateY(6px) scale(0.98)' }}
         animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: tween.enter }}
@@ -441,7 +441,7 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
         }}
       >
         <header className="flex items-center gap-2 px-2.5 pt-1.5 pb-1">
-          <h2 className="min-w-0 flex-1 font-heading text-[15px] font-semibold">Submit</h2>
+          <h2 className="min-w-0 flex-1 font-heading text-[15px] font-semibold">Review actions</h2>
           <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
             <Kbd>esc</Kbd> closes
           </span>
@@ -656,7 +656,7 @@ function Preview({ kind, codeHost, preview, unseen, unanswered, suggestion }: { 
             <Kbd>{choice.keys}</Kbd> again,
           </>
         ) : null}
-        <Kbd>↵</Kbd> or a second click within ten seconds does it. <Kbd>esc</Kbd> closes Submit with nothing done.
+        <Kbd>↵</Kbd> or a second click within ten seconds does it. <Kbd>esc</Kbd> closes without taking action.
       </p>
     </div>
   )

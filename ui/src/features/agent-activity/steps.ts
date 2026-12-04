@@ -664,15 +664,15 @@ export function tailOf(text: string, most: number): { lines: string[]; hidden: n
 const times = (count: number) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`)
 const some = (count: number, one: string, many: string) => (count === 1 ? `a ${one}` : `${count} ${many}`)
 
-/** A group of reads and searches in a few words: "Read 3 files, searched twice and listed a folder". */
+/** A group of reads and searches in a few words, in the present: "Read 3 files, search twice and list a folder". */
 export function looksSummary(looks: readonly Look[]): string {
   const count = (kind: LookKind) => looks.filter((look) => look.kind === kind).length
   const files = new Set(looks.filter((look) => look.kind === 'read').map((look) => look.what)).size
   const parts = [
     files ? `read ${files === 1 ? '1 file' : `${files} files`}` : '',
-    count('search') ? `searched ${times(count('search'))}` : '',
-    count('list') ? `listed ${some(count('list'), 'folder', 'folders')}` : '',
-    count('fetch') ? `fetched ${some(count('fetch'), 'page', 'pages')}` : '',
+    count('search') ? `search ${times(count('search'))}` : '',
+    count('list') ? `list ${some(count('list'), 'folder', 'folders')}` : '',
+    count('fetch') ? `fetch ${some(count('fetch'), 'page', 'pages')}` : '',
   ].filter(Boolean)
   const words = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
   return words.charAt(0).toUpperCase() + words.slice(1)
@@ -696,12 +696,12 @@ export interface Doing {
 }
 
 const DOING: Record<Family, [running: string, done: string, failed: string]> = {
-  shell: ['Running', 'Ran', 'Failed'],
-  change: ['Editing', 'Edited', 'Could not edit'],
-  read: ['Reading', 'Read', 'Could not read'],
-  list: ['Listing', 'Listed', 'Could not list'],
-  search: ['Searching for', 'Searched for', 'Found nothing for'],
-  fetch: ['Fetching', 'Fetched', 'Could not fetch'],
+  shell: ['Run', 'Run', 'Failed'],
+  change: ['Edit', 'Edit', 'Could not edit'],
+  read: ['Read', 'Read', 'Could not read'],
+  list: ['List', 'List', 'Could not list'],
+  search: ['Search for', 'Search for', 'Found nothing for'],
+  fetch: ['Fetch', 'Fetch', 'Could not fetch'],
   other: ['Using', 'Used', 'Failed'],
 }
 
@@ -737,7 +737,7 @@ export function doingNow(entries: readonly ActivityEntry[], options: ReadOptions
   }
   const [running, done, failed] = DOING[family]
   const writes = /^write$/i.test(entry.name ?? '')
-  const lead = writes ? (state === 'running' ? 'Writing' : 'Wrote') : state === 'running' ? running : done
+  const lead = writes ? 'Write' : state === 'running' ? running : done
 
   if (state === 'failed') {
     const command = family === 'shell' ? commandOf(entry, false) : undefined

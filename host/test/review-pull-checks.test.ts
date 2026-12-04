@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { validatedCi, type ReviewCi } from '#shared/review/ci.ts'
 import type { Review } from '#shared/review/types.ts'
 import type { HostedChecks } from '../../packages/change-review/src/types.ts'
 import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
-import { checksPending, ciPassedAtHead, pullChecks } from '../src/review/pull-checks.ts'
+import { checksPending, ciPassedAtHead, pullChecks, readCiStatus } from '../src/review/pull-checks.ts'
 import type { ApiCall, HostApi } from '../src/review/code-hosts.ts'
 import type { GhCall } from '../src/review/gh.ts'
 import { Reviews } from '../src/review/reviews.ts'
@@ -188,4 +189,93 @@ test('a log longer than five megabytes is read from its end', async () => {
   const big = actions([job(201, 'big', 'failure')], { '201': long })
   const evidence = await pullChecks({ target: { kind: 'pull' as const, owner: 'owner', repo: 'big-log', number: 1 }, head, gh: big.gh })
   assert.deepEqual(evidence.ci?.[0]?.files, [{ path: 'test/late.test.js', outcome: 'failed' }])
+})
+
+test('CI status is conservative, exact and does not download logs', async () => {
+  const read = (runs: unknown[], total = runs.length) => readCiStatus({ target, head, gh: response(runs, total) })
+  assert.equal((await read([run()])).state, 'passed')
+  assert.equal((await read([run('completed', 'skipped')])).state, 'unavailable')
+  assert.equal((await read([run(), run('in_progress', null)])).state, 'pending')
+  assert.equal((await read([run('completed', 'failure'), run('in_progress', null)])).state, 'failed')
+  assert.equal((await read([])).state, 'pending')
+  assert.equal((await read([run()], 2)).state, 'unavailable')
+  assert.equal((await read([run('completed', 'success', 'b'.repeat(40))])).state, 'stale')
+  const calls: (readonly string[])[] = []
+  const gh: GhCall = async (args) => {
+    calls.push(args)
+    return response([{ ...run(), id: 55, app: { slug: 'github-actions' } }])(args)
+  }
+  await readCiStatus({ target, head, gh })
+  assert.equal(calls.length, 1)
+})
+
+test('CI status lookup never waits for the provider and cannot carry green to a new commit', async (t) => {
+  const root = temporaryDirectory(t)
+  const store = reviewStore(root)
+  let currentHead = head
+  let complete!: (value: ReviewCi) => void
+  const provider = new Promise<ReviewCi>((resolve) => { complete = resolve })
+  const reviews = new Reviews({
+    store,
+    sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => currentHead, read: async () => Promise.reject(new Error('no')) } },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+    ciStatus: () => provider,
+  })
+  t.after(() => reviews.close())
+  const id = 'pr:owner/repo/7'
+  await reviews.lookAgain(id, () => 1000)
+  assert.notEqual(reviews.status(id).ci?.state, 'passed')
+
+  complete({ head, state: 'passed', total: 1, running: 0, failed: [] })
+  await provider
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(reviews.status(id).ci?.state, 'passed')
+
+  currentHead = 'b'.repeat(40)
+  await reviews.lookAgain(id, () => 1000 + 61_000)
+  assert.equal(reviews.status(id).ci?.state, 'stale')
+})
+
+test('generic CI results are checked before they can read as green', () => {
+  const good = { head, state: 'passed', total: 1, running: 0, failed: [] }
+  assert.equal(validatedCi(good, head).state, 'passed')
+  assert.equal(validatedCi({ ...good, head: 'b'.repeat(40) }, head).state, 'stale')
+  assert.equal(validatedCi({ ...good, total: 0 }, head).state, 'unavailable')
+  assert.equal(validatedCi({ ...good, running: 1 }, head).state, 'unavailable')
+  assert.equal(validatedCi({ ...good, failed: ['build'] }, head).state, 'unavailable')
+  assert.equal(validatedCi({ ...good, failed: null }, head).state, 'unavailable')
+  assert.equal(validatedCi(null, head).state, 'unavailable')
+})
+
+test('a superseded CI read cannot overwrite a newer candidate', async (t) => {
+  const store = reviewStore(temporaryDirectory(t))
+  const newHead = 'b'.repeat(40)
+  let currentHead = head
+  let finishOld!: (value: ReviewCi) => void
+  const oldRead = new Promise<ReviewCi>((resolve) => { finishOld = resolve })
+  const passing = (at: string): ReviewCi => ({ head: at, state: 'passed', total: 1, running: 0, failed: [] })
+  const failing: ReviewCi = { head: newHead, state: 'failed', total: 1, running: 0, failed: ['Tests'] }
+  const reviews = new Reviews({
+    store,
+    sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => currentHead, read: async () => Promise.reject(new Error('no')) } },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+    ciStatus: (_target, at) => at === head ? oldRead : Promise.resolve(failing),
+  })
+  t.after(() => reviews.close())
+  const id = 'pr:owner/repo/7'
+  await reviews.lookAgain(id, () => 1000)
+  currentHead = newHead
+  await reviews.lookAgain(id, () => 62_000)
+  assert.deepEqual(reviews.status(id).ci, failing)
+
+  finishOld(passing(head))
+  await oldRead
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(reviews.status(id).ci, failing)
 })

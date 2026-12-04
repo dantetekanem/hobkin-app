@@ -280,7 +280,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
           </button>
         </div>
       </div>
-      <div className="flex h-5 items-center gap-x-2.5 overflow-hidden px-3 text-[12px] whitespace-nowrap text-muted-foreground">
+      <div className="flex min-h-6 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-border bg-card px-3 py-1 text-[12px] leading-none whitespace-nowrap text-foreground">
         {target ? (
           <>
             <span className="min-w-0 truncate">on {target}</span>
@@ -303,7 +303,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
               <Kbd>D</Kbd> discuss
             </span>
             <span className="flex shrink-0 items-center gap-1">
-              <Kbd>S</Kbd> submit
+              <Kbd>S</Kbd> review actions
             </span>
             <span className="flex shrink-0 items-center gap-1">
               <Kbd>⌘D</Kbd> agent

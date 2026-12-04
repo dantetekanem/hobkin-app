@@ -1,3 +1,4 @@
+import { unavailableCi } from '#shared/review/ci.ts'
 /**
  * Change Review's place in the host: where its changes are read from, what is prepared in the background, the change
  * review that tells each one, and the commands the window runs. Specs: 005-review-model (S6), 009-review-notes,
@@ -28,7 +29,7 @@ import { githubApi, namedApi, readCodeHosts, type CodeHosts, type HostApi } from
 import { reviewCode, reviewMap } from './guide.ts'
 import { mergePlan, movedSince } from './landing.ts'
 import { checkerForReview, reviewModelChecks } from './model-checks.ts'
-import { pullChecks } from './pull-checks.ts'
+import { pullChecks, readCiStatus } from './pull-checks.ts'
 import { monitoringLines } from './ratings.ts'
 import { capOf, triesOf } from './rules.ts'
 import { GradesBridge } from './grades.ts'
@@ -427,6 +428,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     ...(seat.live ? { grammar: quickGrammar(seat) } : {}),
     // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do, and so
     // does the read of a pull request's check runs, for what its CI says.
+    ...(seat.live ? { ciStatus: (_target: ReviewTarget, head: string, pull: PullTarget | null) => pull ? readCiStatus({ target: pull, head, gh: seat.gh, apiOf: hosts.apiOf }) : Promise.resolve(unavailableCi(head)) } : {}),
     ...(seat.live && seat.gh ? { apiOf: hosts.apiOf, pullChecks: (target: PullTarget, head: string) => pullChecks({ target, head, gh: seat.gh, apiOf: hosts.apiOf }) } : {}),
     checksOut: hosts.checksOut,
     namedHosts: hosts.named,
@@ -717,7 +719,13 @@ export function toPrepare(work: WorkState | null, known: KnownPulls | null = nul
   return [...changes, ...watched.values()]
 }
 
-type ReviewCommand = 'review.prepare' | 'review.status' | 'review.list' | 'review.codeHosts' | 'review.people' | 'review.remove' | 'review.stop' | 'review.get' | 'review.file' | 'review.notes' | 'review.map' | 'review.code' | 'review.show' | 'review.note' | 'review.preview' | 'review.verdict'
+type ReviewCommand = 'review.again' | 'review.open' | 'review.prepare' | 'review.status' | 'review.list' | 'review.codeHosts' | 'review.people' | 'review.remove' | 'review.stop' | 'review.get' | 'review.file' | 'review.notes' | 'review.map' | 'review.code' | 'review.show' | 'review.show-code' | 'review.note' | 'review.preview' | 'review.verdict'
+
+function reviewLink(id: string): string {
+  const target = targetOfReviewId(id)
+  if (!target) throw new Unavailable('That is not a review id.')
+  return `[Open review](#review/${reviewIdOf(target)})`
+}
 
 /**
  * The review commands, as the window runs them or as hobkin's agent does (`from`). Only the window's Review now is the
@@ -730,6 +738,12 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.prepare': ({ id, refresh, changeReview }) => refresh && from === 'window'
       ? reviews.refresh(id, changeReview)
       : reviews.prepare(id, { refresh, changeReview, asked: true, ...(from === 'hobkin' ? { byAgent: true } : {}) }),
+    'review.again': async ({ id }) => {
+      const link = reviewLink(id)
+      const status = await reviews.refresh(id, true, from === 'hobkin')
+      return { ...status, link }
+    },
+    'review.open': ({ id }) => ({ link: reviewLink(id) }),
     'review.list': () => reviews.list(),
     'review.codeHosts': () => ({ hosts: reviews.codeHosts() }),
     'review.people': ({ id }) => reviews.people(id),
@@ -749,6 +763,7 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.map': ({ id }) => reviewMap(reviews, id),
     'review.code': ({ id, node }) => reviewCode(reviews, id, node),
     'review.show': ({ id, step, node }) => reviews.show(id, { step, node }),
+    'review.show-code': ({ id, ...place }) => reviews.showCode(id, place),
     'review.note': ({ id, ...note }) => ({ id: reviews.note(id, note).id }),
     // `head` is the commit of the review on the user's screen: a verdict never acts on another one.
     'review.preview': ({ id, verdict, summary, head }) => reviews.preview(id, verdict, summary, head),

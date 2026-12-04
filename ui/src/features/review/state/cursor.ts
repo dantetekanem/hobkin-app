@@ -68,5 +68,19 @@ export function showPlace(session: SessionStore, place: { step?: number; node?: 
 export function followCursor(session: SessionStore, places: ShownPlaces, review: string, cursor: ReviewCursor | null | undefined): boolean {
   if (!cursor || cursor.at <= places.shown(review)) return false
   places.mark(review, cursor.at)
+  if (cursor.code) {
+    const state = session.getState()
+    if (state.review.id !== cursor.review || state.review.snapshot !== cursor.snapshot) return false
+    if (!cursor.node || !state.nodeOf.get(cursor.node)?.anchors.length) return false
+    if (!state.openCode(cursor.node)) return false
+
+    const lines = cursor.lines ?? null
+    if (lines && state.look === 'code') {
+      const { fileId, side, startLine, endLine } = lines
+      state.showFile(fileId, { side, startLine, endLine })
+    }
+    state.selectLines(lines)
+    return true
+  }
   return showPlace(session, cursor)
 }

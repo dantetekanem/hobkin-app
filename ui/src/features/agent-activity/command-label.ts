@@ -1,10 +1,11 @@
 /**
  * What a shell command does, named from its text (the user, 2026-12-03: "we could allow terminal commands to be smarter,
- * so in here, could say 'running tests: {actual command}'"). A command row reads "Running tests: bun test
- * test/pool-placement.test.mjs" while it runs and "Ran tests: …" once done. It names tests, type checks, builds,
+ * so in here, could say 'running tests: {actual command}'"). A command row reads "Run tests: bun test
+ * test/pool-placement.test.mjs", in the present, the same while it runs and once done ("I want all in the present verb
+ * 'Write', 'Run' … after done should stay the same"). It names tests, type checks, builds,
  * installs, lint and format, git, searches, reads and GitHub. A leading `cd … &&`, env and its options, and env
  * assignments are passed over to find the command, and the `cd` is left out of what follows the colon. A command it does
- * not know says only that it runs: "Running: ./deploy.sh". Pure, so its rules are tested without a window.
+ * not know says only that it runs: "Run: ./deploy.sh". Pure, so its rules are tested without a window.
  */
 
 /** What a command does while it runs and once done, and the command as it reads after the colon. */
@@ -17,14 +18,14 @@ export interface CommandName {
 
 type Words = readonly [running: string, done: string]
 
-const TEST: Words = ['Running tests', 'Ran tests']
-const TYPES: Words = ['Checking types', 'Checked types']
-const BUILD: Words = ['Building', 'Built']
-const INSTALL: Words = ['Installing packages', 'Installed packages']
-const LINT: Words = ['Linting', 'Linted']
-const FORMAT: Words = ['Formatting', 'Formatted']
-const SEARCH: Words = ['Searching', 'Searched']
-const READ: Words = ['Reading', 'Read']
+const TEST: Words = ['Run tests', 'Run tests']
+const TYPES: Words = ['Check types', 'Check types']
+const BUILD: Words = ['Build', 'Build']
+const INSTALL: Words = ['Install packages', 'Install packages']
+const LINT: Words = ['Lint', 'Lint']
+const FORMAT: Words = ['Format', 'Format']
+const SEARCH: Words = ['Search', 'Search']
+const READ: Words = ['Read', 'Read']
 
 /** Each name in `names`, split at spaces, saying `words`. */
 const named = (rows: readonly (readonly [Words, string])[]) => new Map(rows.flatMap(([words, names]) => names.split(' ').map((name) => [name, words] as const)))
@@ -37,7 +38,7 @@ const BY_NAME = named([
   [FORMAT, 'prettier gofmt black rustfmt'],
   [SEARCH, 'rg grep egrep fgrep find fd'],
   [READ, 'cat head tail wc'],
-  [['Using GitHub', 'Used GitHub'], 'gh'],
+  [['Use GitHub', 'Use GitHub'], 'gh'],
 ])
 
 const INSTALLS = named([[INSTALL, 'install']])
@@ -60,15 +61,15 @@ const BY_COMMAND = new Map<string, ReadonlyMap<string, Words>>([
 const SCRIPTS = named([[TEST, 'test e2e'], [TYPES, 'typecheck type-check check-types tsc'], [BUILD, 'build'], [LINT, 'lint'], [FORMAT, 'format fmt']])
 
 const GIT = new Map<string, Words>([
-  ['status', ['Checking status', 'Checked status']],
-  ['diff', ['Reading the diff', 'Read the diff']],
-  ['log', ['Reading history', 'Read history']],
-  ['show', ['Reading a commit', 'Read a commit']],
-  ['commit', ['Committing', 'Committed']],
-  ['push', ['Pushing', 'Pushed']],
-  ['pull', ['Pulling', 'Pulled']],
-  ['fetch', ['Fetching', 'Fetched']],
-  ['checkout', ['Checking out', 'Checked out']],
+  ['status', ['Check status', 'Check status']],
+  ['diff', ['Read the diff', 'Read the diff']],
+  ['log', ['Read history', 'Read history']],
+  ['show', ['Read a commit', 'Read a commit']],
+  ['commit', ['Commit', 'Commit']],
+  ['push', ['Push', 'Push']],
+  ['pull', ['Pull', 'Pull']],
+  ['fetch', ['Fetch', 'Fetch']],
+  ['checkout', ['Check out', 'Check out']],
   ['grep', SEARCH],
 ])
 
@@ -81,7 +82,7 @@ const ASSIGNMENT = /^[A-Za-z_]\w*=/
 /** env's options that take the word after them. */
 const ENV_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string'])
 /** What a command this does not know says: that it runs, and then that it ran. */
-const RUNS: Words = ['Running', 'Ran']
+const RUNS: Words = ['Run', 'Run']
 /** What lets a leading `cd` lead on to the command after it. */
 const GOES_ON = new Set(['&&', ';', '\n'])
 

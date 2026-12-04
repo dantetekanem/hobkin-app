@@ -2,10 +2,11 @@
  * How a review's preparation stands, and what a verdict will do, as the host tells the window.
  * See _specs/005-review-model and _specs/009-review-notes.
  */
+import type { ReviewCi } from './ci.ts'
 import type { ChangeScores } from '../protocol/work.ts'
 import type { AssessmentStatus, ChangeAssessment } from './assessment.ts'
 import type { ReviewNeeds } from './needs.ts'
-import type { NoteEntry, NoteIntent } from './notes.ts'
+import type { NoteEntry, NoteIntent, NoteTarget } from './notes.ts'
 import { isCleanProse } from './prose.ts'
 import type { NodeIO, NodeKind, NodeStatus, Review, ReviewPath } from './types.ts'
 import type { PullReviewPost, Verdict } from './verdict.ts'
@@ -28,6 +29,8 @@ export interface ReviewStatus {
   startedAt?: string
   /** The commit the change is at, when known. */
   head: string | null
+  /** Advisory CI status of the exact candidate. */
+  ci?: ReviewCi
   /** A review is ready, for an older commit than the change is at now. It opens, and a new one is on its way. */
   stale: boolean
   /** When the ready review was prepared, as an ISO time. */
@@ -148,6 +151,11 @@ export interface ReviewLanding {
 }
 
 export interface ReviewCursor {
+  /** Code requests belong to exactly the prepared review they were made for. */
+  code?: true
+  review?: string
+  snapshot?: string
+  lines?: Extract<NoteTarget, { kind: 'lines' }>
   step?: number
   node?: string
   /** When it was set, in milliseconds. */

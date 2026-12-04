@@ -448,3 +448,35 @@ test('a review opens where hobkin pointed, at a step or a node, once', () => {
   assert.deepEqual(session.getState().focus, [send])
   assert.equal(shownPlaces(storage).shown(sample.id), 40)
 })
+
+test('show-code opens the same node code as Enter, with a selection, never on another snapshot', () => {
+  const session = createSession(sample, createReviewMemory(memoryStorage()))
+  const places = shownPlaces(null)
+  const node = sample.nodes.find((entry) => entry.kind === 'code' && entry.anchors.length > 0)!
+  const anchor = node.anchors[0]!
+  const command = {
+    node: node.id,
+    code: true as const,
+    review: sample.id,
+    snapshot: sample.snapshot,
+    lines: { kind: 'lines' as const, ...anchor },
+    at: 10,
+  }
+
+  // Neither another review nor another snapshot can change this session.
+  assert.equal(followCursor(session, places, sample.id, { ...command, review: 'other', at: 9 }), false)
+  assert.equal(followCursor(session, places, sample.id, { ...command, snapshot: 'other' }), false)
+  assert.equal(session.getState().code, null)
+
+  assert.equal(followCursor(session, places, sample.id, { ...command, at: 11 }), true)
+  assert.equal(session.getState().code, node.id)
+  assert.deepEqual(session.getState().selection, command.lines)
+  assert.equal(followCursor(session, places, sample.id, { ...command, at: 11 }), false)
+  assert.equal(followCursor(session, places, sample.id, { ...command, lines: undefined, at: 12 }), true)
+  assert.equal(session.getState().selection, null)
+
+  session.getState().setLook('code')
+  assert.equal(followCursor(session, places, sample.id, { ...command, at: 13 }), true)
+  assert.equal(session.getState().diff.file, anchor.fileId)
+  assert.deepEqual(session.getState().diff.at, { side: anchor.side, startLine: anchor.startLine, endLine: anchor.endLine })
+})
