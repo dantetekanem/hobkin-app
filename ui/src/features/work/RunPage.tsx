@@ -440,7 +440,7 @@ function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: bo
       {says ? (
         <>
           <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-          {/* The same line as a durable hobkin's and the main chat's: Thinking, Running or Working and their verbs. */}
+          {/* The same line as a durable hobkin's: Thinking, Running or Working and their verbs. */}
           <WorkingPulse run={agentId} fallback={<>Thinking{seconds >= 2 ? ` · ${lasted}` : ''}</>} className="min-w-0 truncate" />
         </>
       ) : null}
