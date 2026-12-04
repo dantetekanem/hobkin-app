@@ -6,7 +6,7 @@ import { mainTimeOf, useAgentActivityOf, type AgentActivity } from '@/features/a
 import { useNow } from '@/features/chat/use-now.ts'
 import { mainActivityOf } from '@/features/main-agent/mind.ts'
 import { useSettings } from '@/features/settings/store.ts'
-import { verbsOf } from '@/features/settings/working-verbs.ts'
+import { readWorkingVerbs, verbsOf } from '@/features/settings/working-verbs.ts'
 import { useHost, useHostEqual, type HostState } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import './pulse.css'
@@ -95,8 +95,12 @@ function useWaiting(run: string | null): Waiting | null {
 export function WorkingPulse({ run, fallback, className }: { run: string | null; fallback: ReactNode; className?: string }) {
   const pulse = usePulse(run)
   const waiting = useWaiting(run)
-  const lists = useSettings((state) => state.workingVerbs)
-  const verbs = useMemo(() => ({ thinking: verbsOf(lists.thinking), running: verbsOf(lists.running), working: verbsOf(lists.working) }), [lists])
+  // Read as storage is read, so any shape the store holds (an earlier build's one list, or a stale store's) draws.
+  const held = useSettings((state) => state.workingVerbs as unknown)
+  const verbs = useMemo(() => {
+    const lists = readWorkingVerbs(held)
+    return { thinking: verbsOf(lists.thinking), running: verbsOf(lists.running), working: verbsOf(lists.working) }
+  }, [held])
   const now = useNow(pulse !== null)
   const settled = useRef<Settled | null>(null)
   if (!pulse) {

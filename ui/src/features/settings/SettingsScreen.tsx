@@ -46,7 +46,7 @@ import { useSettings, type FontSize, type MessageReveal, type Movement, type Sou
 import { ToolName } from './ToolName.tsx'
 import { defaultToolColor, TOOL_COLORS, toolColorKey, validToolName } from './tool-colors.ts'
 import { usageSwitch, useUsageUpload } from './usage-upload.ts'
-import { verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
+import { readWorkingVerbs, verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
 import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
 
 /**
@@ -690,7 +690,7 @@ function MessageRevealTile() {
  * are, and its button opens them side by side in a sheet (WorkingVerbsSheet.tsx), as the Workload sheet opens.
  */
 function WorkingVerbsTile() {
-  const lists = useSettings((state) => state.workingVerbs)
+  const lists = readWorkingVerbs(useSettings((state) => state.workingVerbs as unknown))
   const [open, setOpen] = useState(false)
   const count = WORKING_ACTIONS.reduce((sum, action) => sum + verbsOf(lists[action]).length, 0)
   return (

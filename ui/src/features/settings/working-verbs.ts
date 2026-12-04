@@ -46,8 +46,9 @@ export function readWorkingVerbs(value: unknown): WorkingVerbs {
   return { thinking: text('thinking'), running: text('running'), working: text('working') }
 }
 
-/** The verbs in a list's text: one a line, trimmed, without an ellipsis typed after one, and no blank lines. */
-export function verbsOf(text: string): string[] {
+/** The verbs in a list's text: one a line, trimmed, without an ellipsis typed after one, and no blank lines. Anything but text has none. */
+export function verbsOf(text: unknown): string[] {
+  if (typeof text !== 'string') return []
   return text
     .split('\n')
     .map((line) => line.trim().replace(/(?:\.{3}|…)+$/, '').trim().slice(0, VERB_MOST))

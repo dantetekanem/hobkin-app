@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import { useSettings } from './store.ts'
-import { ACTION_WORD, DEFAULT_WORKING_VERBS, verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
+import { ACTION_WORD, DEFAULT_WORKING_VERBS, readWorkingVerbs, verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
 
 /**
  * The verbs the working line over a talk box says, in a sheet built as the Workload sheet is (the user, 2026-12-03: "a
@@ -34,7 +34,7 @@ export function WorkingVerbsSheet({ open, onClose }: { open: boolean; onClose: (
 }
 
 function Lists() {
-  const lists = useSettings((state) => state.workingVerbs)
+  const lists = readWorkingVerbs(useSettings((state) => state.workingVerbs as unknown))
   const setList = useSettings((state) => state.setWorkingVerbs)
   const reset = useSettings((state) => state.resetWorkingVerbs)
   const unchanged = WORKING_ACTIONS.every((action) => lists[action] === DEFAULT_WORKING_VERBS[action])
