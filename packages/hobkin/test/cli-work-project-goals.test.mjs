@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { runWorkCommand, workStatus } from '../src/cli/work/commands.mjs';
-import { addGoal, changeGoal, linkGoal, readGoals } from '../src/cli/work/goals.mjs';
+import { addGoal, changeGoal, goalRows, linkGoal, readGoals } from '../src/cli/work/goals.mjs';
 import { planWork } from '../src/cli/work/plan.mjs';
-import { chooseProject, fileItem, paths, readItems, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, paths, readItems, setProjectPaused, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
 import { writeJson } from './helpers/work-fixture.mjs';
 
 // 080-project-goals: goals the user writes for a project, planned with them and built as its items.
@@ -124,6 +124,70 @@ test('a removed goal drops its open tasks, and none of its tasks starts again', 
   assert.equal(readGoals(root, slug)[0].state, 'removed');
   assert.throws(() => changeGoal(root, slug, goal.id, 'active', now), /was removed/);
   assert.throws(() => changeGoal(root, slug, 'ffffff', 'paused', now), /has no goal ffffff/);
+});
+
+test('passive goal counts exclude unrelated, declined and dropped records', t => {
+  const root = dataRoot(t);
+  const slug = project(root);
+  const goal = addGoal(root, slug, 'A project-specific goal.', now);
+  const states = ['open', 'stuck', 'doing', 'done', 'merged', 'declined', 'dropped'];
+  const observations = states.flatMap(state => [
+    { goal: goal.id, state },
+    { goal: 'unrelated', state },
+    { state },
+  ]);
+
+  for (const record of observations) {
+    const [single] = goalRows(root, slug, [record]);
+    const counted = record.goal === goal.id && !['declined', 'dropped'].includes(record.state);
+    const finished = counted && ['done', 'merged'].includes(record.state);
+    const working = counted && record.state === 'doing';
+    assert.deepEqual(single.tasks, { total: Number(counted), finished: Number(finished), working: Number(working) });
+    assert.equal(single.phase, !counted ? 'planning' : finished ? 'done' : 'building');
+  }
+
+  const [row] = goalRows(root, slug, observations);
+  assert.equal(row.phase, 'building');
+  assert.deepEqual(row.tasks, { total: 5, finished: 2, working: 1 });
+
+  changeGoal(root, slug, goal.id, 'paused', now);
+  for (const record of observations) {
+    assert.equal(goalRows(root, slug, [record])[0].phase, 'paused');
+  }
+  const [paused] = goalRows(root, slug, observations);
+  assert.equal(paused.phase, 'paused');
+  assert.deepEqual(paused.tasks, row.tasks);
+});
+
+test('either pause remains a hold on a goal task in the plan', t => {
+  for (const [projectPaused, goalPaused] of [[true, false], [false, true], [true, true]]) {
+    const root = dataRoot(t);
+    const slug = project(root);
+    const goal = addGoal(root, slug, 'A project-specific goal.', now);
+    const item = fileItem(root, slug, task('held task', goal.id), now);
+    if (projectPaused) setProjectPaused(root, slug, true);
+    if (goalPaused) changeGoal(root, slug, goal.id, 'paused', now);
+
+    const plan = planWork(root, { now });
+    const entry = plan.entries.find(each => each.item?.id === item.id);
+    assert.equal(entry?.paused, true);
+    assert.notEqual(plan.next?.item?.id, item.id);
+    assert.equal(readItems(root, slug)[0].state, 'open');
+  }
+});
+
+test('a foreign or removed goal refuses new submissions without writing an item', async t => {
+  const root = dataRoot(t);
+  const owner = project(root, 'owner');
+  const other = project(root, 'other');
+  const goal = addGoal(root, owner, 'A project-specific goal.', now);
+
+  await assert.rejects(fileFromShell(root, other, task('foreign', goal.id)), /has no goal/);
+  assert.deepEqual(readItems(root, other), []);
+
+  changeGoal(root, owner, goal.id, 'removed', now);
+  await assert.rejects(fileFromShell(root, owner, task('removed', goal.id)), /was removed/);
+  assert.deepEqual(readItems(root, owner), []);
 });
 
 test("a goal's words are the user's: needed, kept as written and bounded", t => {
