@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import { atOf, doingNow, exchangeOf, foldOf, looksParts, looksSummary, pauseOf, stepCount, stepsOf, tailOf, type Step } from '../src/features/agent-activity/steps.ts'
+import { atOf, doingNow, exchangeOf, foldOf, looksParts, looksSummary, pauseOf, readNames, stepCount, stepsOf, tailOf, type Step } from '../src/features/agent-activity/steps.ts'
 
 const said = (id: string, text: string): ActivityEntry => ({ id: `message:${id}`, kind: 'assistant', text })
 const tool = (id: string, name: string, args: object, state: ActivityEntry['state'] = 'completed', output = ''): ActivityEntry => ({
@@ -246,6 +246,8 @@ test('reads and searches in a row are one group', () => {
     { kind: 'verb', look: 'list', text: 'list' }, { kind: 'text', text: ' a folder and ' },
     { kind: 'verb', look: 'fetch', text: 'fetch' }, { kind: 'text', text: ' a page' },
   ])
+  // The row names the files it read, once each and short: the opened list keeps every path, and a failed read says so there.
+  assert.deepEqual(readNames(group.looks), ['session.ts', 'redirect.ts'])
   const search = group.looks[2]!
   assert.deepEqual(looksParts([search, search, search]), [
     { kind: 'verb', look: 'search', text: 'Search' }, { kind: 'text', text: ' ' }, { kind: 'count', text: '3' }, { kind: 'text', text: ' times' },

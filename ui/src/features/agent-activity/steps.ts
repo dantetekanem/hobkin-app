@@ -703,6 +703,16 @@ export function looksSummary(looks: readonly Look[]): string {
   return looksParts(looks).map((part) => part.text).join('')
 }
 
+/**
+ * The files a group read, by name alone, once each in the order first read, for its row to say beside the count (the
+ * user, 2026-12-03: "could use the space and say … file1.tsx, other.asp, something.php", "dont need to be the full path
+ * in here, but expand show all"). Only reads that finished: the opened list has every path, a failure included.
+ */
+export function readNames(looks: readonly Look[]): string[] {
+  const paths = new Set(looks.filter((look) => look.kind === 'read' && look.state === 'done').map((look) => look.what))
+  return [...paths].map((path) => path.split(/[/\\]/).at(-1)!)
+}
+
 /** How many steps the agent has taken: each tool call and each thing it said. */
 export function stepCount(entries: readonly ActivityEntry[]): number {
   return entries.filter((entry) => entry.kind === 'tool' || entry.text?.trim()).length

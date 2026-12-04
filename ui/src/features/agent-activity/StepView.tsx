@@ -29,7 +29,7 @@ import { earlierWords, type EarlierRow } from './newest.ts'
 import { wholeOutput } from './older-steps.ts'
 import { previewOf } from './preview.ts'
 import { RowStamp, Stamped } from './Stamp.tsx'
-import { atOf, foldOf, looksParts, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
+import { atOf, foldOf, looksParts, readNames, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
 import { useUnfold, type Unfold } from './unfold.ts'
 import { ExperimentStep } from '@/features/autoresearch/ExperimentStep.tsx'
 import { proofCheckOf } from '@/features/proofs/proof-match.ts'
@@ -360,7 +360,7 @@ function ShownCommand({ command, time }: { command: Command; time?: EntryTime })
  */
 function CommandWords({ command, running, whole = false }: { command: string; running: boolean; whole?: boolean }) {
   const named = nameCommand(command)
-  const line = <code className="font-mono opacity-75">{whole ? command : shortCommand(named?.rest ?? command)}</code>
+  const line = <code className="font-mono opacity-60">{whole ? command : shortCommand(named?.rest ?? command)}</code>
   if (!named) return line
   return (
     <>
@@ -674,6 +674,7 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   const failed = looks.filter((look) => look.state === 'failed').length
   const latest = looks.at(-1)!
   const entries = useContext(StepEntries)
+  const names = useMemo(() => readNames(looks), [looks])
   // Each verb takes the color of the tool that did the first look of its kind.
   const toolOf = (kind: LookKind) => {
     const first = looks.find((look) => look.kind === kind)
@@ -704,6 +705,7 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
           )}
         </span>
         {failed ? <span className="shrink-0 text-[12px] text-bad-fg">{failed === 1 ? '1 failed' : `${failed} failed`}</span> : null}
+        {names.length ? <FittingFiles files={names} quiet className="font-mono text-[12px]" /> : null}
         {latest.state === 'running' ? <RunningLook look={latest} /> : null}
       </FoldRow>
       {open ? (
@@ -823,11 +825,11 @@ const ScriptCall = memo(
 )
 
 /**
- * What a codemode row says after its name, in one line: the script's own end, how many tool calls it made and how
- * they ended, then the tool tally and files read. The detail truncates rather than wrapping the card.
+ * The file names that fit after a row's words on one line, " · a.ts, b.ts +2 more". `quiet` is for a row whose words
+ * already count the files: where not even one name fits it says nothing rather than "+3 more".
  */
-function FittingFiles({ files }: { files: readonly string[] }) {
-  const labels = useMemo(() => fileLabels(files).map(label => ` · ${label}`), [files])
+function FittingFiles({ files, quiet = false, className }: { files: readonly string[]; quiet?: boolean; className?: string }) {
+  const labels = useMemo(() => fileLabels(files).map((label, index) => (quiet && index === 0 ? '' : ` · ${label}`)), [files, quiet])
   const box = useRef<HTMLSpanElement>(null)
   const probe = useRef<HTMLSpanElement>(null)
   const [visible, setVisible] = useState(0)
@@ -842,7 +844,7 @@ function FittingFiles({ files }: { files: readonly string[] }) {
     observer.observe(measure)
     return () => observer.disconnect()
   }, [labels])
-  return <span ref={box} className="relative min-w-max flex-1 overflow-hidden whitespace-pre">
+  return <span ref={box} className={cn('relative min-w-max flex-1 overflow-hidden whitespace-pre', className)}>
     <span aria-hidden="true" className="invisible">{labels[0]}</span>
     <span className="absolute inset-0 truncate">{labels[Math.min(visible, labels.length - 1)]}</span>
     <span ref={probe} aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0 flex w-max flex-col items-start">
@@ -851,6 +853,10 @@ function FittingFiles({ files }: { files: readonly string[] }) {
   </span>
 }
 
+/**
+ * What a codemode row says after its name, in one line: the script's own end, how many tool calls it made and how
+ * they ended, then the tool tally and files read. The detail truncates rather than wrapping the card.
+ */
 function CodemodeLine({ words }: { words: CodemodeWords }) {
   const { script, calls } = words
   if (!script && !calls) return null
