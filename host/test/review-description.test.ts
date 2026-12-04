@@ -29,6 +29,7 @@ function seatWith(change: Partial<DescriptionSeat> = {}, description: string | n
       return 'The enemy picks its best action and always ends its turn.\n\n![The turn](<https://github.com/user-attachments/assets/77>)'
     },
     guidance: async () => 'Say the answer first.',
+    resolve: async () => ['93.184.216.34'],
     ...change,
   }
   return { root, seat, asked, handlers: descriptionHandlers(seat), done: () => rmSync(root, { recursive: true, force: true }) }
@@ -129,6 +130,28 @@ test("an image the description shows comes back as a data address, GitHub's with
     // Asked again, it is not fetched again.
     await handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' })
     assert.equal(calls.length, 3)
+  } finally {
+    done()
+  }
+})
+
+test('image requests require an approved public resolution before transport', async () => {
+  const { fetch, calls } = web({})
+  const { handlers, done } = seatWith({ fetch, resolve: async () => [] })
+  try {
+    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /public network/)
+    assert.equal(calls.length, 0)
+  } finally {
+    done()
+  }
+})
+
+test('a redirect requires its own approved public resolution', async () => {
+  const { fetch, calls } = web({ 'https://example.com/chart.png': { status: 302, location: 'https://images.example/chart.png' } })
+  const { handlers, done } = seatWith({ fetch, resolve: async (host) => host === 'example.com' ? ['93.184.216.34'] : [] })
+  try {
+    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /public network/)
+    assert.equal(calls.length, 1)
   } finally {
     done()
   }
