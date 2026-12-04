@@ -1,6 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
-import { focusInput, requestCanvasFocus } from '@/app/focus.ts'
+import { agentInputOf, focusInput, requestCanvasFocus } from '@/app/focus.ts'
 import { besideAgent } from '@/app/key-map.ts'
+import { endInPair } from '@/app/pair-store.ts'
 import { listedAgents } from '@/features/hobkins/list.ts'
 import { useView } from '@/app/view-store.ts'
 import { pressEnd, type Ending } from '@/features/hobkins/conversation.ts'
@@ -75,13 +76,15 @@ async function endAgent(agentId: string, target: EndTarget): Promise<void> {
     return
   }
   if (useEnding.getState().agent === agentId) useEnding.setState({ agent: null, ending: 'no', problem: null })
+  // One of two agents sharing the screen leaves the other alone there (`090-agents-side-by-side`).
+  if (endInPair(agentId)) return
   const view = useView.getState()
   if (view.screen !== 'agent' || view.openAgent !== agentId) return
   const remaining = listedAgents(hostStore.getState().snapshot).filter(agent => agent.id !== agentId)
   const destination = remaining.find(agent => agent.id === next) ?? remaining[0]
   if (destination) {
     view.openAgentCanvas(destination.id)
-    requestCanvasFocus('[data-agent-input]')
+    requestCanvasFocus(agentInputOf(destination.id))
   } else {
     view.closeAgentCanvas()
     focusInput()

@@ -77,6 +77,9 @@ import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashb
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
 import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
 import { useNewHobkin } from './store.ts'
+import { useShownPair } from '@/app/pair-store.ts'
+import { PairPages } from './PairPages.tsx'
+import { usePane } from './pane.ts'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
 import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
 import { timeOfTurn, useDrawnSteps, useHeldJobs, useNewestFirst, useWholeJobs } from './turn-steps.ts'
@@ -102,8 +105,47 @@ import { DeliveryMark } from '@/features/work/DeliveryMark.tsx'
  *
  * While a durable hobkin's canvas is open the page forms a split with it (`040-canvas-board`): the page takes the chat's
  * place and the canvas the right side. The agents list is covered then, so the page's keys no longer lead to it.
+ *
+ * An open agent that shares the screen with another shows both pages (`090-agents-side-by-side`, `PairPages`). Going
+ * from one page to two, or back, the one fades into the other.
  */
 export function HobkinScreen() {
+  // A screen on its way out keeps showing what it showed: two pages, or one.
+  const present = useIsPresent()
+  const pair = useShownPair()
+  const kept = useRef(pair)
+  if (present) kept.current = pair
+  const shown = kept.current
+  return (
+    <div className="relative h-full">
+      {/* Propagated, so the page or pair leaving with its screen counts as gone. */}
+      <AnimatePresence initial={false} propagate>
+        <Swap key={shown ? 'pair' : 'one'}>{shown ? <PairPages pair={shown} page={paneOf} /> : <OnePage />}</Swap>
+      </AnimatePresence>
+    </div>
+  )
+}
+
+const paneOf = (agent: string) => <AgentPane agent={agent} />
+
+/** One page or the pair, fading in over the other as the screen goes from one to two or back. Leaving, it takes no keyboard. */
+function Swap({ children }: { children: ReactNode }) {
+  const present = useIsPresent()
+  return (
+    <motion.div
+      className="absolute inset-0 flex flex-col"
+      inert={!present}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: tween.enter }}
+      exit={{ opacity: 0, transition: tween.exit }}
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+/** One agent's page alone on the agent screen. */
+function OnePage() {
   // A screen on its way out keeps showing its own agent while the next one arrives, and the split it had.
   const present = useIsPresent()
   const openAgent = useView((view) => view.openAgent)
@@ -776,6 +818,9 @@ interface TalkProps {
 
 function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
   const { hobkin, state, connected, fresh } = useHobkin(id)
+  // Side by side with another agent, the page has about the split's width (`090-agents-side-by-side`).
+  const pane = usePane()
+  const narrow = split || pane?.narrow === true
   // Images pasted or dropped on the box go with the words, as in the main input.
   const agent = hobkinAgentId(id)
   const images = useAgentImageInput(agent, !hobkin?.machine)
@@ -954,7 +999,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
             // In the split the page is the chat's width, where a hobkin's long name would wrap the placeholder out of sight.
             className={cn(
               'field-sizing-content max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent pt-[9px] pb-[3px] text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
-              split && 'placeholder:truncate',
+              narrow && 'placeholder:truncate',
             )}
           />
           <SendButton
@@ -1032,5 +1077,46 @@ export function HobkinBeside({ id }: { id: string }) {
         onTakenBack={(noteIds) => notes.drop(id, noteIds)}
       />
     </div>
+  )
+}
+
+/**
+ * One agent's page as a page of a pair (`090-agents-side-by-side`): a durable hobkin's or a run's header, lines,
+ * conversation and talk box, for an agent the agent screen shows beside another. It counts as on screen while it shows,
+ * and it draws again only for its own agent.
+ */
+export const AgentPane = memo(function AgentPane({ agent }: { agent: string }) {
+  const id = hobkinOfAgent(agent)
+  if (id) return <HobkinPane id={id} />
+  return (
+    <>
+      <StopAsk runId={agent} />
+      <div className="relative min-h-0 flex-1">
+        <RunPart agentId={agent} split={false} />
+      </div>
+      <RunTalk agentId={agent} split={false} />
+    </>
+  )
+})
+
+/** A durable hobkin's page in a pair: the turns it drew last are drawn first, so the page left for the pair shows as it was. */
+function HobkinPane({ id }: { id: string }) {
+  const notes = useSentNotes()
+  return (
+    <>
+      <TurnStopAsk id={id} />
+      <div className="relative min-h-0 flex-1">
+        <Part id={id} split={false} beside prepared sent={notes.sent[id] ?? NO_NOTES} sending={notes.sending[id] ?? null} recall={notes.recall} />
+      </div>
+      <Talk
+        id={id}
+        split={false}
+        sent={notes.sent[id] ?? NO_NOTES}
+        sending={notes.sending[id] ?? null}
+        onSending={(note) => notes.sendingTo(id, note)}
+        onSent={(note) => notes.add(id, note)}
+        onTakenBack={(noteIds) => notes.drop(id, noteIds)}
+      />
+    </>
   )
 }

@@ -446,3 +446,13 @@
 :root[data-away] *::after {
   animation-play-state: paused !important;
 }
+
+/*
+ * While an agent is dragged onto a page (`agent-drag.ts`, 090): one grabbing hand over the whole window, and no text
+ * selected as the pointer crosses it.
+ */
+:root[data-agent-drag] * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}

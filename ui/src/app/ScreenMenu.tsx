@@ -1,6 +1,6 @@
-import { Download, ExternalLink, Presentation, RotateCw, X, type LucideIcon } from 'lucide-react'
+import { Columns2, Download, ExternalLink, Presentation, RotateCw, Rows2, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, type Transition } from 'motion/react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { useWorkUi } from '@/features/work/store.ts'
@@ -15,8 +15,11 @@ import { useSettings } from '@/features/settings/store.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { ease, spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { useAgentDrag, useDragging } from './agent-drag.ts'
 import { focusBoard, focusTalk, keyboardInCanvas, requestCanvasFocus } from './focus.ts'
 import { estimatedRow, putBack, rowPieces, type AroundMenu, type RowGeometry } from './menu-agents.ts'
+import { usePairs } from './pair-store.ts'
+import { menuItems, type Pair } from './pairs.ts'
 import { menuLayout, type SecondRow } from './menu-rows.ts'
 import { useRunningAgents, type RunningAgent } from './running-agents.ts'
 import { inMenu, screens, type ScreenId } from './screens.ts'
@@ -207,7 +210,8 @@ function Surface({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <div ref={rows} className="pointer-events-auto relative flex flex-col items-center gap-1 p-[5px]">
+    // Letting go of a dragged agent over the menu puts it nowhere (`agent-drag.ts`).
+    <div ref={rows} data-menu-surface className="pointer-events-auto relative flex flex-col items-center gap-1 p-[5px]">
       {size ? (
         <motion.div
           aria-hidden="true"
@@ -240,7 +244,8 @@ function Born({ label, children }: { label: string; children: ReactNode }) {
 /** Where the agents row lies on screen now, read from the page. Null until an item that is not open is drawn. */
 function measuredRow(): RowGeometry | null {
   const row = document.querySelector('[data-menu-agent]')?.parentElement
-  const item = row?.querySelector<HTMLElement>('[data-menu-agent]:not([aria-current])')?.offsetWidth
+  // A pair's item holds two faces, so an agent's own item says how wide one is.
+  const item = row?.querySelector<HTMLElement>('[data-menu-agent]:not([aria-current]):not([data-menu-pair])')?.offsetWidth
   if (!row || item === undefined) return null
   const open = row.querySelector<HTMLElement>('[data-menu-agent][aria-current]')?.offsetWidth ?? item
   return {
@@ -288,11 +293,15 @@ function Agents({ drawn }: { drawn: object }) {
   const still = useStill()
   const agents = useRunningAgents()
   const openAgent = useView((view) => view.openAgent)
-  const at = agents.findIndex((agent) => agent.id === openAgent)
-  const openTitle = agents[at]?.title
+  const pairs = usePairs((state) => state.pairs)
+  // Two agents sharing the screen are one item, where the first of them in the row stands (`090-agents-side-by-side`).
+  const items = useMemo(() => menuItems(agents.map((agent) => agent.id), pairs), [agents, pairs])
+  const byId = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
+  const at = items.findIndex((item) => (item.kind === 'one' ? item.id === openAgent : openAgent !== null && item.ids.includes(openAgent)))
+  const openTitle = openAgent === null ? undefined : byId.get(openAgent)?.title
   // The row is centered: an agent coming or going, another one opening, its name, or the menu drawing again can move
   // every item. Only then do the items measure where they are.
-  const moved = useMemo(() => ({}), [drawn, agents.length, openAgent, openTitle])
+  const moved = useMemo(() => ({}), [drawn, items.length, openAgent, openTitle])
   /** The agents the row has drawn. One of them coming on screen does not drop in again. */
   const known = useRef<ReadonlySet<string>>(new Set())
   useEffect(() => {
@@ -325,11 +334,28 @@ function Agents({ drawn }: { drawn: object }) {
   )
   const blurred = useCallback((id: string) => setKeyboard((current) => (current === id ? null : current)), [])
 
-  const row = geometry ?? estimatedRow(agents.length, window.innerWidth)
-  const keyboardAt = agents.findIndex((agent) => agent.id === keyboard)
-  const pieces = rowPieces(agents.length, at, row, keyboardAt < 0 ? null : keyboardAt)
+  const row = geometry ?? estimatedRow(items.length, window.innerWidth)
+  const keyboardAt = items.findIndex((item) => item.kind === 'one' && item.id === keyboard)
+  const pieces = rowPieces(items.length, at, row, keyboardAt < 0 ? null : keyboardAt)
   return pieces.map((piece) => {
-    const agent = agents[piece.index]!
+    const item = items[piece.index]!
+    if (item.kind === 'pair') {
+      const both = [byId.get(item.ids[0])!, byId.get(item.ids[1])!] as const
+      return (
+        <PairItem
+          key={`pair:${[...item.ids].sort().join('+')}`}
+          pair={item.pair}
+          agents={both}
+          index={piece.index}
+          at={at}
+          openAgent={piece.index === at ? openAgent : null}
+          moved={moved}
+          known={known}
+          still={still}
+        />
+      )
+    }
+    const agent = byId.get(item.id)!
     if (piece.kind === 'bare') return <BareItem key={agent.id} agent={agent} index={piece.index} at={at} width={row.item} onFocused={reached} />
     return (
       <AgentItem
@@ -399,6 +425,9 @@ const AgentItem = memo(function AgentItem({ agent, index, at, moved, known, stil
   useLayoutEffect(() => {
     if (keyboard) element.current?.focus({ preventScroll: true })
   }, [keyboard])
+  // Dragged onto an agent's page, it joins it there (`090-agents-side-by-side`). Its place in the row stays faint meanwhile.
+  const drag = useAgentDrag(agent.id, 'menu')
+  const lifted = useDragging(agent.id)
   return (
     <motion.button
       ref={element}
@@ -411,10 +440,11 @@ const AgentItem = memo(function AgentItem({ agent, index, at, moved, known, stil
       aria-label={labelOf(agent)}
       title={agent.title}
       onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={drag.onPointerDown}
       onFocus={(event) => keepWindowStill(event.currentTarget)}
       onBlur={() => onBlurred(agent.id)}
       onClick={() => openFromMenu(agent.id, index > at ? 1 : -1)}
-      className={cn(ITEM, 'px-2', active ? 'pr-3 text-foreground' : 'text-muted-foreground hover:text-foreground')}
+      className={cn(ITEM, 'px-2', active ? 'pr-3 text-foreground' : 'text-muted-foreground hover:text-foreground', lifted && 'opacity-30')}
     >
       {active ? <Marker /> : null}
       <motion.span layout={still ? false : 'position'} layoutDependency={layoutDependency} transition={agentEntry(still)} className="relative">
@@ -441,6 +471,110 @@ const AgentItem = memo(function AgentItem({ agent, index, at, moved, known, stil
     </motion.button>
   )
 })
+
+interface PairItemProps {
+  pair: Pair
+  /** Its two agents, in their order on screen. */
+  agents: readonly [RunningAgent, RunningAgent]
+  index: number
+  at: number
+  /** The open agent while the pair is on screen, which marks the item. Null while it is not. */
+  openAgent: string | null
+  moved: object
+  known: RefObject<ReadonlySet<string>>
+  still: boolean
+}
+
+/**
+ * Two agents sharing the screen (`090-agents-side-by-side`), drawn as one item: both faces in their order on screen,
+ * with how they stand between them. While the pair shows it carries the marker and both names, the open one's brighter.
+ * Each face opens its agent, and drags as any agent of the row does.
+ */
+const PairItem = memo(function PairItem({ pair, agents, index, at, openAgent, moved, known, still }: PairItemProps) {
+  const current = openAgent !== null
+  const layoutDependency = useMemo(() => ({}), [index, current, moved])
+  const Glyph = pair.axis === 'row' ? Columns2 : Rows2
+  return (
+    <motion.div
+      layout={!still}
+      layoutDependency={layoutDependency}
+      transition={agentEntry(still)}
+      role="group"
+      data-menu-agent
+      data-menu-pair
+      aria-current={current ? 'page' : undefined}
+      aria-label={`${agents[0].title} and ${agents[1].title}, ${pair.axis === 'row' ? 'side by side' : 'one over the other'}`}
+      className={cn(ITEM, 'gap-0 px-1')}
+    >
+      {current ? <Marker /> : null}
+      {agents.map((agent, place) => (
+        <Fragment key={agent.id}>
+          {place === 1 ? (
+            <motion.span layout={still ? false : 'position'} layoutDependency={layoutDependency} transition={agentEntry(still)} className="relative mx-0.5 text-muted-foreground/70">
+              <Glyph className="size-3" aria-hidden="true" />
+            </motion.span>
+          ) : null}
+          <PairMember
+            agent={agent}
+            named={current}
+            open={agent.id === openAgent}
+            toward={index > at ? 1 : -1}
+            known={known}
+            still={still}
+            layoutDependency={layoutDependency}
+          />
+        </Fragment>
+      ))}
+    </motion.div>
+  )
+})
+
+interface PairMemberProps {
+  agent: RunningAgent
+  /** The pair is on screen, so the face carries its name. */
+  named: boolean
+  /** It is the open agent. */
+  open: boolean
+  toward: 1 | -1
+  known: RefObject<ReadonlySet<string>>
+  still: boolean
+  layoutDependency: object
+}
+
+/** One face of a pair's item: it opens its agent, and the pair with it, and drags as any agent of the row does. */
+function PairMember({ agent, named, open, toward, known, still, layoutDependency }: PairMemberProps) {
+  const drag = useAgentDrag(agent.id, 'menu')
+  const lifted = useDragging(agent.id)
+  return (
+    <motion.button
+      layout={still ? false : 'position'}
+      layoutDependency={layoutDependency}
+      transition={agentEntry(still)}
+      type="button"
+      data-menu-pair-agent={agent.id}
+      aria-label={labelOf(agent)}
+      title={agent.title}
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={drag.onPointerDown}
+      onFocus={(event) => keepWindowStill(event.currentTarget)}
+      onClick={() => openFromMenu(agent.id, toward)}
+      className={cn(
+        'relative flex h-7 items-center gap-1.5 rounded-full px-1.5 outline-offset-0 transition-[color,opacity] duration-[160ms] ease-[ease]',
+        open ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+        lifted && 'opacity-30',
+      )}
+    >
+      <motion.span
+        className="relative block"
+        initial={known.current.has(agent.id) ? false : holdStill({ opacity: 0, transform: 'translateY(-18px) scale(0.96)' }, still)}
+        animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: agentEntry(still) }}
+      >
+        <AgentHood hue={agent.hue} size={20} mood={agent.mood} asking={Boolean(agent.asks)} working={!agent.waits} />
+      </motion.span>
+      {named ? <span className="relative max-w-[16ch] truncate">{agent.title}</span> : null}
+    </motion.button>
+  )
+}
 
 /** A round button of the second row, named by its label, dropping in after the pieces before it. */
 function IconButton({ label, icon: Icon, index, onClick }: { label: string; icon: LucideIcon; index: number; onClick: () => void }) {

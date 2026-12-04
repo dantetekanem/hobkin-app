@@ -12,6 +12,7 @@ import { endingOf, pressEndOf, takeBackEnd, useEnding } from '@/features/work/en
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { ContextMeter } from './ContextMeter.tsx'
+import { usePane } from './pane.ts'
 
 /**
  * The parts every agent's page shares (`034-durable-hobkins`, `021-agent-rendering`): a run's and a durable hobkin's
@@ -88,7 +89,9 @@ interface PageHeaderProps {
  */
 export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null }: PageHeaderProps) {
   const still = useStill()
-  const top = split ? 56 : AGENT_PAGE_TOP
+  // A page of a pair starts its header where its place on the screen leaves room (`090-agents-side-by-side`).
+  const pane = usePane()
+  const top = pane ? pane.headerTop : split ? 56 : AGENT_PAGE_TOP
   const [naming, setNaming] = useState<string | null>(null)
   const [renamed, setRenamed] = useState<string | null>(null)
   const ending = useEnding((store) => endingOf(store, agentId))
@@ -146,7 +149,20 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
       }}
     >
       <div className="flex items-center gap-3">
-        {face}
+        {pane ? (
+          // In a pair the face is a handle: dragged to another side of the screen, it moves the page there.
+          <span
+            data-pane-handle
+            title="Drag to another side"
+            className="shrink-0 cursor-grab touch-none active:cursor-grabbing"
+            onPointerDown={pane.onHandleDown}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {face}
+          </span>
+        ) : (
+          face
+        )}
         <div className="min-w-0 flex-1">
           {naming !== null && rename ? (
             <input
@@ -208,6 +224,19 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
           </Tooltip>
         )}
         <ContextMeter context={context} />
+        {pane ? (
+          // Separate, beside End: back to the page that was open before the two shared the screen. Control+Z presses it too.
+          <Button
+            data-separate={agentId}
+            variant="ghost"
+            size="sm"
+            className={cn('shrink-0', !end || asking ? '-mr-2.5' : '-mr-1')}
+            title={`Back to ${pane.backTo} alone`}
+            onClick={pane.separate}
+          >
+            Separate <Kbd className="@max-[460px]:hidden">⌃Z</Kbd>
+          </Button>
+        ) : null}
         {end && !asking ? (
           <Button data-end-agent={agentId} variant="ghost" size="sm" className="-mr-2.5" disabled={!end.ready} onClick={pressEnd}>
             End <Kbd>⌃X</Kbd>

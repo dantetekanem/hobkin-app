@@ -25,6 +25,7 @@ import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useCanvasPlace } from '@/features/canvas-panel/use-place.ts'
 import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
 import { NotWiredYet } from './NotWiredYet.tsx'
+import { AgentDragLayer } from './AgentDragLayer.tsx'
 import { dragLeft, useDragEdge } from './drag-edge.ts'
 import { useKeptPlace } from './kept-place.ts'
 import { keepAgentPreview } from './keep-agent.ts'
@@ -278,6 +279,8 @@ export function Canvas() {
             </ScreenBoundary>
           </motion.section>
         </AnimatePresence>
+        {/* An agent dragged onto an agent's page: where letting go lands (090-agents-side-by-side). */}
+        <AgentDragLayer />
       </div>
     </motion.main>
   )

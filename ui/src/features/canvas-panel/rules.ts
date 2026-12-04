@@ -94,14 +94,15 @@ export function mainPill({ screen, split, main, seen }: { screen: string; split:
   return { dot: canvasDot(main.revision, seen) }
 }
 
-type View = { screen: string; openAgent: string | null }
+/** `paired`: the open agent shares the screen with another (`090-agents-side-by-side`). */
+type View = { screen: string; openAgent: string | null; paired?: boolean }
 type CanvasOf = (owner: string) => CanvasState | null | undefined
 
 export const agentCanvasOwner = (agent: string | null) => hobkinOfAgent(agent) ?? sessionCanvasOwner(agent)
 
-/** Show a split only on the page of the conversation that opened it. */
-export function splitOwner({ screen, openAgent }: View, canvasOf: CanvasOf): string | null {
-  const id = screen === 'agent' ? agentCanvasOwner(openAgent) : null
+/** Show a split only on the page of the conversation that opened it, and never while it shares the screen with another. */
+export function splitOwner({ screen, openAgent, paired = false }: View, canvasOf: CanvasOf): string | null {
+  const id = screen === 'agent' && !paired ? agentCanvasOwner(openAgent) : null
   return id && isOpen(canvasOf(id)) ? id : null
 }
 

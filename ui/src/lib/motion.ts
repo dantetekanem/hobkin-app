@@ -49,7 +49,12 @@ export const spring = {
   pill: { type: 'spring', duration: 0.5, bounce: 0.22 },
   /** A piece of a screen rising into place after the screen arrives. */
   rise: { type: 'spring', duration: 0.6, bounce: 0.2 },
+  /** The preview of where a dragged agent lands (090): quick to follow the pointer from side to side, with a little life. */
+  drop: { type: 'spring', duration: 0.36, bounce: 0.16 },
 } as const satisfies Record<string, Transition>
+
+/** A dragged agent's face under the pointer (090): close behind it, with a little weight, so a quick move swings it. */
+export const dragFollow = { stiffness: 900, damping: 58, mass: 0.6 } as const
 
 export const tween = {
   enter: { duration: dur.base, ease: ease.out },

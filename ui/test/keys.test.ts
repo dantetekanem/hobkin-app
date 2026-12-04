@@ -116,6 +116,25 @@ test("control o opens or closes every block of the steps on an agent's screen an
   }
 })
 
+test('Control+Z separates the two agents on an agent\'s screen, and nowhere else', () => {
+  const press = { key: 'z', code: 'KeyZ', ctrl: true }
+  const pair = { screen: 'agent', paired: true } as const
+  // As End, it belongs to the screen, not to the control with the keyboard.
+  for (const zone of ['input', 'canvas', 'agents', 'veil', 'other'] as const) {
+    for (const inOverlay of [false, true]) {
+      assert.deepEqual(resolveKey(press, context({ ...pair, zone, inOverlay, messageEmpty: false })), { do: 'separate-pair' }, zone)
+    }
+  }
+  assert.equal(resolveKey(press, context({ screen: 'agent', zone: 'canvas' })), null, 'an agent alone keeps the key')
+  assert.equal(resolveKey({ ...press, repeat: true }, context({ ...pair, zone: 'canvas' })), null, 'holding the key is not a second press')
+  for (const screen of ['home', 'work', 'mind', 'settings'] as const) {
+    assert.equal(resolveKey(press, context({ screen, paired: true, zone: 'canvas' })), null, screen)
+  }
+  for (const other of [{ ctrl: false }, { meta: true }, { alt: true }, { shift: true }]) {
+    assert.equal(resolveKey({ ...press, ...other }, context(pair)), null, JSON.stringify(other))
+  }
+})
+
 test('Control+X is End on every agent page: once it asks, twice it ends a durable hobkin or force stops a run', () => {
   const press = { key: 'x', code: 'KeyX', ctrl: true }
   const page = { screen: 'agent' } as const

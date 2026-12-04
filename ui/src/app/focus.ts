@@ -94,6 +94,12 @@ export function focusBoard(owner: string): boolean {
   return board !== null
 }
 
+/**
+ * The talk box of `agent`'s page, as a selector: with two agents on screen each has its own (`090-agents-side-by-side`).
+ * Not one on a page on its way out, which takes no keyboard.
+ */
+export const agentInputOf = (agent: string): string => `[data-agent-input="${CSS.escape(agent)}"]:not([inert] *)`
+
 /** Puts the keyboard in the talk box of the durable hobkin's page on screen. False when there is none. */
 export function focusTalk(): boolean {
   const box = activeCanvasScreen()?.querySelector<HTMLElement>('[data-agent-input]')

@@ -10,7 +10,8 @@ import { walkOf, type StepWalk } from '@/features/agent-activity/windowed-rows.t
 
 /** The steps and messages of the exchange, top to bottom, for the keyboard. */
 const walkable = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':scope > [data-step]')]
-const screenOf = (element: Element) => element.closest('[data-canvas-screen]')
+/** The page `element` is on: its screen, or its own page when two agents share the screen (`090-agents-side-by-side`). */
+const screenOf = (element: Element) => element.closest('[data-agent-pane]') ?? element.closest('[data-canvas-screen]')
 const focusTalkInput = (from: Element) => screenOf(from)?.querySelector<HTMLTextAreaElement>('[data-agent-input]')?.focus({ preventScroll: true })
 
 /** Moves the keyboard from the talk box up onto the newest step. False when there is nothing to walk. */
