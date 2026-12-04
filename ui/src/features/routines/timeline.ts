@@ -174,13 +174,14 @@ function annualCalendar(routine: Routine): Occurrence[] {
 }
 
 /** The dates a walk looks at: a once routine's own date, or every day from the day `from` is in. */
-function datesToWalk(routine: Routine, from: number, lastDay: number): CalendarDate[] {
+function* datesToWalk(routine: Routine, from: number, lastDay: number): Generator<CalendarDate> {
   if (routine.cadence === 'once') {
     const date = parseDate(routine.date)
-    return date ? [date] : []
+    if (date) yield date
+    return
   }
   const first = wallTime(routine.timezone, from)
-  return Array.from({ length: lastDay + 1 }, (_, offset) => addDays(first, offset))
+  for (let offset = 0; offset <= lastDay; offset++) yield addDays(first, offset)
 }
 
 /** Every time the routine is due after `from`, in order, through `lastDay` days from that day. Ignores whether it is on. */
@@ -283,8 +284,9 @@ export function entriesBetween(routine: Routine, from: number, to: number): Time
 
   const checksByDate = new Map<string, Occurrence[]>()
   for (const occurrence of occurrences) {
-    const sameDay = checksByDate.get(occurrence.date) ?? []
-    checksByDate.set(occurrence.date, [...sameDay, occurrence])
+    const sameDay = checksByDate.get(occurrence.date)
+    if (sameDay) sameDay.push(occurrence)
+    else checksByDate.set(occurrence.date, [occurrence])
   }
 
   return [...checksByDate.values()].map((checks) => {
