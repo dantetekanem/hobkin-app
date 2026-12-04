@@ -13,12 +13,11 @@ const TEMPLATE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/
 /** The host validates files; this boundary rejects shapes the screen cannot safely draw. */
 function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
   if (!isRecord(row)) return false
-  if (typeof row.id !== 'string' || !row.id || typeof row.title !== 'string' || typeof row.timezone !== 'string') return false
-  if (typeof row.effort !== 'string' || typeof row.cwd !== 'string' || typeof row.path !== 'string' || typeof row.prompt !== 'string') return false
-  if (typeof row.enabled !== 'boolean' || row.harness !== 'pi') return false
+  if (!['id', 'title', 'timezone', 'effort', 'cwd', 'path', 'prompt'].every((key) => typeof row[key] === 'string')) return false
+  if (!row.id || typeof row.enabled !== 'boolean' || row.harness !== 'pi') return false
   if (!(row.model === null || typeof row.model === 'string') || !isStringArray(row.context)) return false
   if (!RECURRENCES.some((cadence) => cadence === row.cadence)) return false
-  const zone = row.timezone
+  const zone = row.timezone as string
   if (!zones.has(zone)) {
     try {
       new Intl.DateTimeFormat('en', { timeZone: zone })
