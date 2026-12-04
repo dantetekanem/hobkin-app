@@ -1,3 +1,4 @@
+/// <reference lib="esnext.temporal" />
 /**
  * When routines run. Every time of a routine is a wall-clock time in the routine's own timezone, so every
  * answer here goes through that timezone's calendar. The rules are hobkin's (`src/cli/runner.mjs`):
@@ -97,6 +98,21 @@ export function instantOf(timezone: string, date: CalendarDate, time: string): n
   const key = `${timezone}\0${target}`
   const cached = instants.get(key)
   if (cached !== undefined) return cached
+  const first = resolveInstant(timezone, wanted, target)
+  if (instants.size >= MAX_INSTANTS) instants.clear()
+  instants.set(key, first)
+  return first
+}
+
+function resolveInstant(timezone: string, wanted: WallTime, target: number): number | null {
+  if (typeof Temporal !== 'undefined' && wanted.year >= 100) {
+    try {
+      const earlier = Temporal.ZonedDateTime.from({ ...wanted, timeZone: timezone }, { disambiguation: 'earlier' })
+      if (asUtc(earlier) === target && earlier.epochMilliseconds % MINUTE === 0) return earlier.epochMilliseconds
+    } catch {
+      // Intl may recognize a timezone spelling Temporal does not.
+    }
+  }
   const tried = new Set<number>()
   let first: number | null = null
 
@@ -110,8 +126,6 @@ export function instantOf(timezone: string, date: CalendarDate, time: string): n
     const showsWanted = clockAt(timezone, candidate) === target
     if (showsWanted && (first === null || candidate < first)) first = candidate
   }
-  if (instants.size >= MAX_INSTANTS) instants.clear()
-  instants.set(key, first)
   return first
 }
 
