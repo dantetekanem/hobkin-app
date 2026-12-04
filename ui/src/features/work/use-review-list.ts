@@ -5,43 +5,58 @@ import { followReviewList, type ReviewListFollow } from './review-list-follow.ts
 import { SAMPLE_REVIEW_LIST } from './sample-reviews.ts'
 
 export interface ReviewListView {
-  /** Null until the host first answers. */
+  /** Null until there is a list from this host. */
   list: ReviewList | null
+  /** Opening or explicitly refreshing the list. Routine polling stays quiet. */
+  reading: boolean
   /** Why the last ask failed. The list from before stays. */
   error: string | null
   /** Reads the list now, as after a review was started again. Nothing to do without a host. */
   refresh: () => void
 }
 
-type Shown = Pick<ReviewListView, 'list' | 'error'>
+type Shown = Omit<ReviewListView, 'refresh'>
+type HostRead = Shown & { home: string | null }
 
-const SAMPLE: Shown = { list: SAMPLE_REVIEW_LIST, error: null }
-const WAITING: Shown = { list: null, error: null }
+// Work can reopen before its next read resolves. Keep only its last successful list, in memory.
+let lastWorkList: { home: string; list: ReviewList } | null = null
+
+const SAMPLE: Shown = { list: SAMPLE_REVIEW_LIST, reading: false, error: null }
 
 /**
  * Every AI review the host knows, followed while the screen is open (`review-list-follow.ts`), and asked anew from
  * another host. Without a host, the sample.
  */
-export function useReviewList(live: boolean): ReviewListView {
+export function useReviewList(live: boolean, { keepLast = false } = {}): ReviewListView {
   const home = useHost((state) => state.home)
-  const [view, setView] = useState<Shown>(WAITING)
+  const [view, setView] = useState<HostRead | null>(null)
+  const retained = keepLast && lastWorkList?.home === home ? lastWorkList.list : null
   const following = useRef<ReviewListFollow | null>(null)
-  const refresh = useCallback(() => following.current?.askNow(), [])
+  const refresh = useCallback(() => {
+    if (!following.current) return
+    setView((shown) => shown && { ...shown, reading: true, error: null })
+    following.current.askNow()
+  }, [])
 
   useEffect(() => {
+    setView(null)
     if (!live) return
-    setView(WAITING)
     const follow = followReviewList({
       run: () => runCommand('review.list'),
-      onList: (list) => setView({ list, error: null }),
-      onError: (error) => setView((shown) => ({ ...shown, error })),
+      onList: (list) => {
+        if (keepLast && home !== null) lastWorkList = { home, list }
+        setView({ home, list, reading: false, error: null })
+      },
+      onError: (error) => setView((shown) => ({ home, list: shown?.list ?? null, reading: false, error })),
     })
     following.current = follow
     return () => {
       follow.stop()
       if (following.current === follow) following.current = null
     }
-  }, [live, home])
+  }, [live, home, keepLast])
 
-  return { ...(live ? view : SAMPLE), refresh }
+  if (!live) return { ...SAMPLE, refresh }
+  const current = view?.home === home ? view : null
+  return { list: current?.list ?? retained, reading: current?.reading ?? true, error: current?.error ?? null, refresh }
 }

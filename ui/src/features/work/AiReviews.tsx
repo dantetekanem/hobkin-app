@@ -1,5 +1,5 @@
 import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
-import { ChevronDown, ChevronRight, GitBranch, GitPullRequest, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react'
+import { ChevronDown, ChevronRight, GitBranch, GitPullRequest, LoaderCircle, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useView } from '@/app/view-store.ts'
@@ -74,15 +74,18 @@ export function AiReviews({ live, reviews, priorityOf }: {
 
   return (
     <div className="flex flex-col gap-8">
-      {rows.length > 0 ? <OrderControl label="Order" value={order} options={REVIEW_ORDERS} onChoose={chooseOrder} /> : null}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
+        <OrderControl label="Order" value={order} options={REVIEW_ORDERS} onChoose={chooseOrder} />
+        <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          {reviews.reading && <>
+            <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            {reviews.list ? 'Updating reviews…' : 'Reading reviews…'}
+          </>}
+        </span>
+      </div>
       {reviews.error ? (
         <p role="alert" className="px-1 text-[14px] leading-snug text-bad-fg">
           The reviews could not be read: {reviews.error}
-        </p>
-      ) : null}
-      {reviews.list === null && !reviews.error ? (
-        <p role="status" className="px-1 text-[14px] text-muted-foreground">
-          Reading the reviews…
         </p>
       ) : null}
       {live && offersStory(waiting) ? <StoryOffer count={waiting.length} onStart={() => startStory(sortStory(waiting, stackOf))} /> : null}

@@ -151,8 +151,8 @@ export function WorkScreen() {
   })
   // The tab says how many reviews run and how many are ready, so the list is followed on either page. The hook gives a
   // new view each time it draws: the list, its error and its refresh say whether anything in it changed.
-  const { list: reviewList, error: reviewError, refresh: refreshReviews } = useReviewList(live)
-  const reviews = useMemo(() => ({ list: reviewList, error: reviewError, refresh: refreshReviews }), [reviewList, reviewError, refreshReviews])
+  const { list: reviewList, error: reviewError, reading, refresh: refreshReviews } = useReviewList(live, { keepLast: true })
+  const reviews = useMemo(() => ({ list: reviewList, error: reviewError, reading, refresh: refreshReviews }), [reviewList, reviewError, reading, refreshReviews])
   // One count of what waits on the user, over the rows the list shows (one for each layer). A merge that did not land has its own mark on its row.
   const finishedChanges = work?.finished
   const mergingNow = work?.merging
