@@ -54,7 +54,7 @@ test('idle badge observations match the model, including stale markers', () => {
 
   for (const state of phases) {
     for (const marked of [false, true]) {
-      const [agent] = agentsFrom({ runs: [run('j1', { state, idle: marked })] }, { includeEnded: true })
+      const [agent] = agentsFrom({ runs: [run('j1', { state, ...(marked ? { idle: true as const } : {}) })] }, { includeEnded: true })
       assert.ok(agent)
       const badge = agent.idle !== undefined
       assert.ok(allowed(state, marked, badge))
