@@ -17,7 +17,7 @@ import { itemsOf, type Item } from './items.ts'
 import { actionsFor, useServers } from './live.ts'
 import { needsLook } from './source.ts'
 import { ServerTile, useStill } from './tiles.tsx'
-import { isArrowKey, walk, type Box } from './walk.ts'
+import { isArrowKey, walk } from './walk.ts'
 
 /** The screen's own pieces land one after another, the largest first, once the screen has arrived. */
 const pieces: Variants = {
@@ -28,11 +28,6 @@ const pieces: Variants = {
 /** The controls the keyboard can reach in a layer (the tiles, or the open detail), as they are now. */
 function stopsIn(layer: HTMLElement): HTMLElement[] {
   return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled') && stop.getClientRects().length > 0)
-}
-
-function boxOf(element: HTMLElement): Box {
-  const { left, top, width, height } = element.getBoundingClientRect()
-  return { left, top, width, height }
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -162,7 +157,8 @@ export function IntegrationsScreen() {
     if (!layer) return
     event.preventDefault()
     const stops = stopsIn(layer)
-    const next = stops[walk(stops.map(boxOf), stops.indexOf(document.activeElement as HTMLElement), event.key)]
+    const boxes = stops.map(stop => stop.getBoundingClientRect())
+    const next = stops[walk(boxes, stops.indexOf(document.activeElement as HTMLElement), event.key)]
     if (!next || next === document.activeElement) return
     next.focus({ preventScroll: true })
     next.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' })
