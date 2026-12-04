@@ -22,11 +22,14 @@ export function isArrowKey(key: string): key is ArrowKey {
 export function rowsOf(boxes: readonly Box[]): number[][] {
   const byTop = boxes.map((_, index) => index).sort((a, b) => boxes[a]!.top - boxes[b]!.top || boxes[a]!.left - boxes[b]!.left)
   const rows: number[][] = []
+  let rowMiddle = -Infinity
   for (const index of byTop) {
-    const row = rows.at(-1)
-    const first = row ? boxes[row[0]!]! : null
-    if (row && first && boxes[index]!.top < first.top + first.height / 2) row.push(index)
-    else rows.push([index])
+    const box = boxes[index]!
+    if (box.top < rowMiddle) rows.at(-1)!.push(index)
+    else {
+      rows.push([index])
+      rowMiddle = box.top + box.height / 2
+    }
   }
   return rows.map((row) => row.sort((a, b) => boxes[a]!.left - boxes[b]!.left))
 }
@@ -35,11 +38,10 @@ export function rowsOf(boxes: readonly Box[]): number[][] {
 export function walk(boxes: readonly Box[], from: number, key: ArrowKey): number {
   const rows = rowsOf(boxes)
   const reading = rows.flat()
-  if (reading.length === 0) return -1
   const at = reading.indexOf(from)
-  if (at === -1) return reading[0]!
-  if (key === 'ArrowLeft') return reading[Math.max(0, at - 1)]!
-  if (key === 'ArrowRight') return reading[Math.min(reading.length - 1, at + 1)]!
+  if (at === -1) return reading[0] ?? -1
+  if (key === 'ArrowLeft') return reading[at - 1] ?? from
+  if (key === 'ArrowRight') return reading[at + 1] ?? from
 
   const row = rows.findIndex((members) => members.includes(from))
   const target = rows[row + (key === 'ArrowDown' ? 1 : -1)]

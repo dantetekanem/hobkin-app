@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { HostMessage } from '#shared/protocol/messages.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import type { TurnEvent } from '#shared/protocol/turn.ts'
-import { buildConversation, type Entry } from '../src/features/chat/conversation.ts'
+import { buildConversation, createConversationBuilder, type Entry } from '../src/features/chat/conversation.ts'
 import { readDigest, reportsByNotice } from '../src/features/chat/digest.ts'
 import type { Report } from '../src/features/reports/report.ts'
 import { applyHostMessage, initialHostState, type HostState } from '../src/lib/host/state.ts'
@@ -325,4 +325,49 @@ test("each run of the main chat's schedules stands among the messages where it e
     ['Yesterday', ['asked', 'sch-1×1']],
     ['Today', ['answer', 'sch-1×2']],
   ])
+})
+
+
+test('streaming deltas reuse the historical projection without changing previous outputs', () => {
+  const build = createConversationBuilder()
+  const messages: ChatMessage[] = [
+    { id: 'older', role: 'assistant', content: 'Previous reply', at: '2026-11-08T12:00:00Z' },
+    { id: 'n1', role: 'notice', content: 'Done', at: '2026-11-09T12:00:00Z' },
+    { id: 'n2', role: 'notice', content: 'Done', at: '2026-11-09T12:01:00Z' },
+    { id: 'new', role: 'assistant', content: 'Stored before the stream ends', at: '2026-11-09T14:00:00Z' },
+  ]
+  const local: ChatMessage[] = [{ id: 'local', role: 'assistant', content: 'Help', at: NOW }]
+  const runs = [{ at: NOW, schedule: { id: 'sch', name: 'Check', does: 'wake' as const }, run: { at: new Date(NOW).toISOString(), outcome: 'pending' as const } }]
+  const input = { messages, local, runs, now: NOW, timeZone: 'UTC' }
+  const live = { known: ['older'], opened: 1, replies: [{ serial: 0, blocks: ['Hi'], done: false }] }
+  const first = build({ ...input, live })
+  const secondLive = { ...live, replies: [{ ...live.replies[0]!, blocks: ['Hi there'] }] }
+  const second = build({ ...input, live: secondLive })
+  assert.deepEqual(first, buildConversation({ ...input, live }))
+  assert.deepEqual(second, buildConversation({ ...input, live: secondLive }))
+  assert.equal(second[0], first[0], 'older day projection is reused')
+  assert.equal(second[1]!.entries[0], first[1]!.entries[0], 'folded notice stays the same row')
+  assert.equal(second[1]!.entries[2], first[1]!.entries[2], 'schedule stays the same row')
+  assert.notEqual(second[1], first[1], 'tail day is copied before appending')
+  assert.equal(first[1]!.entries.at(-1)?.text, 'Hi')
+  assert.equal(second[1]!.entries.at(-1)?.text, 'Hi there')
+
+  const outbox = [{ id: 1, text: 'Just sent', at: NOW, accepted: false }, { id: 2, text: 'Waiting above input', at: NOW, accepted: false, queue: 'steer' as const }]
+  const sent = build({ ...input, live: secondLive, outbox })
+  assert.deepEqual(keys(sent[1]!.entries), ['n1', 'local', `schedule:sch:${runs[0]!.run.at}`, 'live:0', 'outbox:1'])
+  assert.equal(second[1]!.entries.at(-1)?.key, 'live:0', 'sent messages do not mutate the previous tail')
+  for (const changed of [
+    { ...input, messages: [...messages, { id: 'u', role: 'user' as const, content: 'More' }], live },
+    { ...input, local: [], live },
+    { ...input, runs: [], live },
+    { ...input, live: { ...live, known: ['older', 'new'] } },
+  ]) {
+    assert.deepEqual(build(changed), buildConversation(changed), 'a historical input change invalidates the cached projection')
+  }
+  const settled = { ...input, live: null }
+  assert.deepEqual(build(settled), buildConversation(settled), 'stored reply becomes visible after settlement')
+  const tomorrow = { ...input, now: NOW + 86400000, live }
+  assert.deepEqual(build(tomorrow), buildConversation(tomorrow), 'midnight changes labels and the live group')
+  const otherZone = { ...input, timeZone: 'Asia/Tokyo', live }
+  assert.deepEqual(build(otherZone), buildConversation(otherZone), 'timezone changes the grouping')
 })

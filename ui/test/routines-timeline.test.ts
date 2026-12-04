@@ -32,6 +32,25 @@ const at = (iso: string) => Date.parse(iso)
 const iso = (instant: number | null | undefined) => (instant == null ? null : new Date(instant).toISOString())
 const next = (item: Routine, now: string) => iso(nextRun(item, at(now))?.at)
 
+test('an annotated instant is not a routine timezone identifier', () => {
+  assert.throws(() => instantOf('2020-01-01T00:00Z[UTC]', { year: 2020, month: 1, day: 1 }, '00:00'), RangeError)
+})
+
+test('repeated wall times reuse the exact result, including a gap, without crossing timezones', (t) => {
+  const parts = t.mock.method(Intl.DateTimeFormat.prototype, 'formatToParts')
+  for (const [zone, month, day, time, expected] of [
+    ['America/Detroit', 3, 8, '02:30', null],
+    ['America/Detroit', 11, 1, '01:30', '2026-11-01T05:30:00.000Z'],
+    ['America/Phoenix', 11, 1, '01:30', '2026-11-01T08:30:00.000Z'],
+  ] as const) {
+    const date = { year: 2026, month, day }
+    assert.equal(iso(instantOf(zone, date, time)), expected)
+    const probes = parts.mock.callCount()
+    assert.equal(iso(instantOf(zone, date, time)), expected)
+    assert.equal(parts.mock.callCount(), probes)
+  }
+})
+
 test('annual timeline keeps each projected event identity and label even when two reminders coincide', () => {
   const scheduledAt = '2026-11-11T14:00:00Z'
   const calendar = ['One', 'Two'].map(label => ({ id: `gifts:annual:${label}:2026`, localDate: '2026-11-11', scheduledAt, occasion: { label } }))

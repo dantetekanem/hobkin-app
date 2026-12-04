@@ -11,27 +11,31 @@ const isDate = (value: unknown): value is string => typeof value === 'string' &&
 const TEMPLATE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/
 
 /** The host validates files; this boundary rejects shapes the screen cannot safely draw. */
-function isRoutine(row: unknown): row is Routine {
+function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
   if (!isRecord(row)) return false
   if (!['id', 'title', 'timezone', 'effort', 'cwd', 'path', 'prompt'].every((key) => typeof row[key] === 'string')) return false
   if (!row.id || typeof row.enabled !== 'boolean' || row.harness !== 'pi') return false
   if (!(row.model === null || typeof row.model === 'string') || !isStringArray(row.context)) return false
   if (!RECURRENCES.some((cadence) => cadence === row.cadence)) return false
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: row.timezone as string })
-  } catch {
-    return false
+  const zone = row.timezone as string
+  if (!zones.has(zone)) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: zone })
+      zones.set(zone, true)
+    } catch {
+      zones.set(zone, false)
+    }
   }
+  if (!zones.get(zone)) return false
 
   if (row.window !== undefined) {
     if (row.at !== undefined || !isRecord(row.window)) return false
     const window = row.window
     if (!isTime(window.start) || !isTime(window.end) || !Number.isInteger(window.everyMinutes)) return false
     if (!checkWindow({ start: window.start, end: window.end, everyMinutes: String(window.everyMinutes) }).ok) return false
-  } else {
-    const times = Array.isArray(row.at) ? row.at : [row.at]
-    if (!times.every(isTime) || !checkTimes(times.join(',')).ok) return false
-  }
+  } else if (Array.isArray(row.at)) {
+    if (!row.at.every(isTime) || !checkTimes(row.at.join(',')).ok) return false
+  } else if (!isTime(row.at)) return false
   if (row.cadence === 'annual' && (!isTime(row.at) || !Array.isArray(row.events) || !row.events.length ||
     !row.events.every(event => isRecord(event) && typeof event.id === 'string' && typeof event.label === 'string' &&
       typeof event.date === 'string' && Number.isInteger(event.daysBefore) && isDate(event.scheduledSince)))) return false
@@ -90,10 +94,11 @@ export function routinesFromHost(snapshot: WireSnapshot, templates: RoutineTempl
     }
   }
   const seen = new Set<string>()
+  const zones = new Map<string, boolean>()
   for (const [index, row] of (Array.isArray(snapshot.schedules) ? snapshot.schedules : []).entries()) {
     // An integration's workflow is listed apart, in its own group (`Workflows.tsx`).
     if (isWorkflowRow(row)) continue
-    if (isRoutine(row) && !seen.has(row.id)) {
+    if (isRoutine(row, zones) && !seen.has(row.id)) {
       data.routines.push(row)
       seen.add(row.id)
     } else {

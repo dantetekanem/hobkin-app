@@ -1,3 +1,4 @@
+/// <reference lib="esnext.temporal" />
 /**
  * When routines run. Every time of a routine is a wall-clock time in the routine's own timezone, so every
  * answer here goes through that timezone's calendar. The rules are hobkin's (`src/cli/runner.mjs`):
@@ -26,6 +27,12 @@ export interface WallTime extends CalendarDate {
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
+const isoLayout = new WeakSet<Intl.DateTimeFormat>()
+// The day, week and next minute ask about the same civil times. Bound their reuse as the scheduler does.
+type DayClock = (time: string) => number | null
+const dayClocks = new Map<string, DayClock>()
+let instantCount = 0
+const MAX_INSTANTS = 4096
 
 function formatterOf(timezone: string): Intl.DateTimeFormat {
   let formatter = formatters.get(timezone)
@@ -39,6 +46,8 @@ function formatterOf(timezone: string): Intl.DateTimeFormat {
       minute: '2-digit',
       hourCycle: 'h23',
     })
+    const layout = formatter.formatToParts(0).map(part => part.type === 'literal' ? part.value : part.type).join('')
+    if (layout === 'year-month-day, hour:minute') isoLayout.add(formatter)
     formatters.set(timezone, formatter)
   }
   return formatter
@@ -46,14 +55,38 @@ function formatterOf(timezone: string): Intl.DateTimeFormat {
 
 /** The date and time a clock on the wall shows in a timezone at an instant. */
 export function wallTime(timezone: string, instant: number): WallTime {
+  const formatter = formatterOf(timezone)
+  if (typeof Temporal !== 'undefined') {
+    try {
+      const { year, month, day, hour, minute } = Temporal.Instant.fromEpochMilliseconds(Math.trunc(instant)).toZonedDateTimeISO(timezone)
+      return { year: year > 0 ? year : 1 - year, month, day, hour, minute }
+    } catch {
+      // Keep Intl's timezone aliases and errors on platforms with different support.
+    }
+  }
+  // Other ICU patterns keep using named parts.
+  const iso = isoLayout.has(formatter) && /^(\d+)-(\d{2})-(\d{2}), (\d{2}):(\d{2})$/.exec(formatter.format(instant))
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]), hour: Number(iso[4]), minute: Number(iso[5]) }
   const found = { year: 0, month: 0, day: 0, hour: 0, minute: 0 }
-  for (const part of formatterOf(timezone).formatToParts(instant)) {
+  for (const part of formatter.formatToParts(instant)) {
     if (part.type in found) found[part.type as keyof WallTime] = Number(part.value)
   }
   return found
 }
 
 const asUtc = (time: WallTime) => Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute)
+
+// Offset probes for successive dates and clock times often land on the exact same instant.
+const readings = new Map<string, number>()
+function clockAt(timezone: string, instant: number): number {
+  const key = `${timezone}\0${instant}`
+  const cached = readings.get(key)
+  if (cached !== undefined) return cached
+  const reading = asUtc(wallTime(timezone, instant))
+  if (readings.size >= MAX_INSTANTS) readings.clear()
+  readings.set(key, reading)
+  return reading
+}
 
 const two = (value: number) => String(value).padStart(2, '0')
 
@@ -70,19 +103,67 @@ export function addDays(date: CalendarDate, days: number): CalendarDate {
  * (the clocks skipped it). A time the clocks repeat gives its first instant.
  */
 export function instantOf(timezone: string, date: CalendarDate, time: string): number | null {
-  const wanted: WallTime = { ...date, hour: Number(time.slice(0, 2)), minute: Number(time.slice(3)) }
-  const target = asUtc(wanted)
+  return dayClock(timezone, date)(time)
+}
+
+function dayClock(timezone: string, { year, month, day }: CalendarDate): DayClock {
+  if (instantCount >= MAX_INSTANTS || dayClocks.size >= MAX_INSTANTS) {
+    dayClocks.clear()
+    instantCount = 0
+  }
+  const key = `${timezone}\0${year}/${month}/${day}`
+  const existing = dayClocks.get(key)
+  if (existing) return existing
+  const times = new Map<string, number | null>()
+  const clock: DayClock = time => {
+    const cached = times.get(time)
+    if (cached !== undefined) return cached
+    const wanted = { year, month, day, hour: Number(time.slice(0, 2)), minute: Number(time.slice(3)) }
+    const first = resolveInstant(timezone, wanted, asUtc(wanted))
+    times.set(time, first)
+    instantCount++
+    return first
+  }
+  dayClocks.set(key, clock)
+  return clock
+}
+
+// Native transitions bound a period of constant offset. Leave 48 hours after its start to the
+// fold-aware resolver because two legal offsets can differ by nearly two days.
+const periods = new Map<string, { start: number; end: number; offset: number }>()
+function resolveInstant(timezone: string, wanted: WallTime, target: number): number | null {
+  if (typeof Temporal !== 'undefined' && wanted.year >= 100) {
+    const period = periods.get(timezone)
+    if (period && target >= period.start && target < period.end) return target - period.offset
+    formatterOf(timezone) // Temporal also accepts annotated timestamps; routine zones are Intl identifiers.
+    try {
+      const earlier = Temporal.ZonedDateTime.from({ ...wanted, timeZone: timezone }, { disambiguation: 'earlier' })
+      if (asUtc(earlier) === target && earlier.epochMilliseconds % MINUTE === 0) {
+        if (!period || target < period.start - 2 * DAY || target >= period.end) {
+          // Include a change at this precise instant as the beginning of the new period.
+          const previous = earlier.add({ nanoseconds: 1 }).getTimeZoneTransition('previous')?.epochMilliseconds ?? -Infinity
+          const next = earlier.getTimeZoneTransition('next')?.epochMilliseconds ?? Infinity
+          const offset = earlier.offsetNanoseconds / 1e6
+          if (periods.size >= MAX_INSTANTS) periods.clear()
+          periods.set(timezone, { start: previous + 2 * DAY + offset, end: next + offset, offset })
+        }
+        return earlier.epochMilliseconds
+      }
+    } catch {
+      // Intl may recognize a timezone spelling Temporal does not.
+    }
+  }
   const tried = new Set<number>()
   let first: number | null = null
 
   // The offset is read on both sides of any clock change near the date, then each candidate is checked exactly.
   for (let offset = -36; offset <= 36; offset += 6) {
     const probe = target + offset * HOUR
-    const candidate = target - (asUtc(wallTime(timezone, probe)) - probe)
+    const candidate = target - (clockAt(timezone, probe) - probe)
     if (tried.has(candidate)) continue
     tried.add(candidate)
 
-    const showsWanted = asUtc(wallTime(timezone, candidate)) === target
+    const showsWanted = clockAt(timezone, candidate) === target
     if (showsWanted && (first === null || candidate < first)) first = candidate
   }
   return first
@@ -154,13 +235,14 @@ function annualCalendar(routine: Routine): Occurrence[] {
 }
 
 /** The dates a walk looks at: a once routine's own date, or every day from the day `from` is in. */
-function datesToWalk(routine: Routine, from: number, lastDay: number): CalendarDate[] {
+function* datesToWalk(routine: Routine, from: number, lastDay: number): Generator<CalendarDate> {
   if (routine.cadence === 'once') {
     const date = parseDate(routine.date)
-    return date ? [date] : []
+    if (date) yield date
+    return
   }
   const first = wallTime(routine.timezone, from)
-  return Array.from({ length: lastDay + 1 }, (_, offset) => addDays(first, offset))
+  for (let offset = 0; offset <= lastDay; offset++) yield addDays(first, offset)
 }
 
 /** Every time the routine is due after `from`, in order, through `lastDay` days from that day. Ignores whether it is on. */
@@ -169,8 +251,9 @@ function* walk(routine: Routine, from: number, lastDay: number): Generator<Occur
 
   for (const date of datesToWalk(routine, from, lastDay)) {
     if (!runsOn(routine, date)) continue
+    const clock = dayClock(routine.timezone, date)
     for (const [index, time] of times.entries()) {
-      const at = instantOf(routine.timezone, date, time)
+      const at = clock(time)
       if (at !== null && at > from) yield { routineId: routine.id, at, date: dateText(date), time, index }
     }
   }
@@ -181,8 +264,9 @@ export function occurrencesOn(routine: Routine, date: string): Occurrence[] {
   if (routine.cadence === 'annual') return annualCalendar(routine).filter(slot => slot.date === date)
   const day = parseDate(date)
   if (!day) return []
+  const clock = dayClock(routine.timezone, day)
   return timesOfDay(routine).flatMap((time, index) => {
-    const at = instantOf(routine.timezone, day, time)
+    const at = clock(time)
     return at === null ? [] : [{ routineId: routine.id, at, date, time, index }]
   })
 }
@@ -263,8 +347,9 @@ export function entriesBetween(routine: Routine, from: number, to: number): Time
 
   const checksByDate = new Map<string, Occurrence[]>()
   for (const occurrence of occurrences) {
-    const sameDay = checksByDate.get(occurrence.date) ?? []
-    checksByDate.set(occurrence.date, [...sameDay, occurrence])
+    const sameDay = checksByDate.get(occurrence.date)
+    if (sameDay) sameDay.push(occurrence)
+    else checksByDate.set(occurrence.date, [occurrence])
   }
 
   return [...checksByDate.values()].map((checks) => {
@@ -295,7 +380,7 @@ export function clearOf(now: number, hold: Hold | null | undefined): number {
  * The next seven days where the user is: today and the six days after it, each with what runs on it, in time
  * order. A day with nothing is still a day. A held routine starts again after its hold.
  */
-export function nextSevenDays(routines: readonly Routine[], now: number, viewZone: string, holds: Record<string, Hold | null | undefined> = {}): TimelineDay[] {
+export function nextSevenDays(routines: readonly Routine[], now: number, viewZone: string, holds: Record<string, Hold | null | undefined> = {}, entries?: ReadonlyMap<Routine, TimelineEntry[]>): TimelineDay[] {
   const starts = midnights(viewZone, now, 7)
   const end = starts[7]!
   const today = wallTime(viewZone, now)
@@ -307,7 +392,7 @@ export function nextSevenDays(routines: readonly Routine[], now: number, viewZon
   }))
 
   for (const routine of routines) {
-    for (const entry of entriesBetween(routine, clearOf(now, holds[routine.id]), end)) {
+    for (const entry of entries?.get(routine) ?? entriesBetween(routine, clearOf(now, holds[routine.id]), end)) {
       days.findLast((day) => day.start <= entry.at)?.entries.push(entry)
     }
   }

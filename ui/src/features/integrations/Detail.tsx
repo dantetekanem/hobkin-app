@@ -48,8 +48,9 @@ interface DetailProps {
 
 /** Puts the keyboard on the first action of the panel, or on the panel itself when there is none. */
 function landIn(panel: HTMLElement) {
-  const stops = [...panel.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled'))
-  ;(stops.find((stop) => stop.hasAttribute('data-primary')) ?? stops.find((stop) => stop.hasAttribute('data-action')) ?? stops[0] ?? panel).focus({ preventScroll: true })
+  const first = (role: string) => panel.querySelector<HTMLElement>(`[data-key-stop]:not(:disabled)${role}`)
+  const target = first('[data-primary]') ?? first('[data-action]') ?? first('') ?? panel
+  target.focus({ preventScroll: true })
 }
 
 /**

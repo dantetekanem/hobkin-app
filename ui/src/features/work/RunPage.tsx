@@ -1,15 +1,14 @@
-import { ArrowDown } from 'lucide-react'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
-import { AnimatePresence, motion } from 'motion/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
 import { answerAgent, questionOf, useAgent, type RunningAgent } from '@/app/running-agents.ts'
-import { holdStill, useStill } from '@/app/still.ts'
+import { useStill } from '@/app/still.ts'
 import type { Mood } from '@/avatar/moods.tsx'
 import { Pals } from '@/avatar/Pals.tsx'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { AgentLines } from '@/features/agent-activity/AgentLines.tsx'
+import { NewestMessageControl } from '@/features/agent-activity/NewestMessageControl.tsx'
 import { Arrivals, useArrival } from '@/features/agent-activity/arrive.ts'
 import { earlierRow, useNewest } from '@/features/agent-activity/newest.ts'
 import { mayHaveOlder, useOlderSteps } from '@/features/agent-activity/older-steps.ts'
@@ -39,7 +38,6 @@ import { openNavigator } from '@/features/teams/use-activity.ts'
 import { usePulse, WorkingPulse } from '@/features/pulse/Pulse.tsx'
 import { agentsFrom } from '@/lib/host/frame.ts'
 import { runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
-import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { focusNewestStep, walkSteps } from './agent-keys.ts'
 import { useAgentImages } from './agent-images.ts'
@@ -256,22 +254,7 @@ function ExchangeSteps({ agentId, hue, question, waiting, idle }: ExchangeProps)
       </ol>
       {/* Stays just above the talk box while the user reads further up, and takes them back to the newest step. */}
       <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <AnimatePresence>
-          {scroll.pinned ? null : (
-            <motion.button
-              type="button"
-              onClick={scroll.jumpToLatest}
-              initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
-              animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
-              exit={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)', transition: tween.exit }, still)}
-              className="pointer-events-auto absolute bottom-0 flex h-8 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-3 text-[12px] font-medium shadow-panel transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2"
-            >
-              <ArrowDown className="size-3.5" aria-hidden="true" />
-              Newest message
-              <Kbd>End</Kbd>
-            </motion.button>
-          )}
-        </AnimatePresence>
+        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
       </div>
     </div>
   )
@@ -394,22 +377,7 @@ function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangePro
       </ol>
       {/* Stays just above the talk box while the user reads further up, and takes them back to the newest step. */}
       <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <AnimatePresence>
-          {scroll.pinned ? null : (
-            <motion.button
-              type="button"
-              onClick={scroll.jumpToLatest}
-              initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
-              animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
-              exit={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)', transition: tween.exit }, still)}
-              className="pointer-events-auto absolute bottom-0 flex h-8 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-3 text-[12px] font-medium shadow-panel transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2"
-            >
-              <ArrowDown className="size-3.5" aria-hidden="true" />
-              Newest message
-              <Kbd>End</Kbd>
-            </motion.button>
-          )}
-        </AnimatePresence>
+        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
       </div>
     </div>
   )
