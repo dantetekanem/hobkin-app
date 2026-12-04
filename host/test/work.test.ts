@@ -153,6 +153,12 @@ test('a layer that waits for the one under it has no merge among its choices, an
   assert.equal(landsWith('b2b2b2'), false)
   assert.equal(cardOf('b2b2b2').reason, 'Layer 1 of its stack lands first.')
   assert.equal(cardOf('b2b2b2').yes, 'It cannot merge until layer 1 of its stack has landed.')
+
+  const missingBottom = workFrom({ work: status(), waiting: { branches: [rows[1]!] } })!
+  const upper = missingBottom.finished.flatMap(({ changes }) => changes).find(card => card.key === 'shop:b2b2b2')!
+  const observed = upper.choices.some(({ value }) => ['merge', 'mergePr', 'refreshMerge'].includes(value))
+  assert.equal(observed, false)
+  assert.throws(() => assert.equal(observed, true), { name: 'AssertionError' })
 })
 
 test('scores hobkin keeps from Change Review are not shown as a run of hobkin’s own', () => {

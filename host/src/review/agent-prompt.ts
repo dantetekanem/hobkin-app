@@ -61,12 +61,13 @@ export function oneAgentAtATime(exists: (hobkin: string) => Promise<boolean>): (
   return async (id, begin) => {
     const pending = starting.get(id)
     if (pending) return { ...(await pending), run: null, already: true }
-    const there = started.get(id)
-    if (there && (await exists(there))) return { hobkin: there, run: null, already: true }
-    const starts = begin().then((hobkin) => {
+    const starts = (async () => {
+      const there = started.get(id)
+      if (there && (await exists(there))) return { hobkin: there, run: null, already: true }
+      const hobkin = await begin()
       started.set(id, hobkin.id)
       return { hobkin: hobkin.id, run: hobkin.run, already: false }
-    })
+    })()
     starting.set(id, starts)
     try {
       return await starts
