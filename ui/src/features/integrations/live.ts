@@ -42,18 +42,17 @@ const sampleActions: IntegrationActions = {
   refresh: async () => {},
 }
 
-async function refresh(): Promise<void> {
-  await runCommand('integrations.refresh')
-}
-
 /**
  * With a host, each action is a command the host carries out through Pi's own code, and the screen redraws from what
  * the host then reports. Signing in happens in a terminal, with `pi mcp login`, so here it means looking again.
  */
 const hostActions: IntegrationActions = {
-  signIn: refresh,
-  retry: refresh,
-  refresh,
+  signIn: async () => {
+    await runCommand('integrations.refresh')
+  },
+  retry: async () => {
+    await runCommand('integrations.refresh')
+  },
   turnOff: async (name) => {
     await runCommand('integrations.turn-off', { name })
   },
@@ -62,6 +61,9 @@ const hostActions: IntegrationActions = {
   },
   remove: async (name) => {
     await runCommand('integrations.remove', { name })
+  },
+  refresh: async () => {
+    await runCommand('integrations.refresh')
   },
 }
 
