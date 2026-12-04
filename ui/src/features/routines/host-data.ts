@@ -33,10 +33,9 @@ function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
     const window = row.window
     if (!isTime(window.start) || !isTime(window.end) || !Number.isInteger(window.everyMinutes)) return false
     if (!checkWindow({ start: window.start, end: window.end, everyMinutes: String(window.everyMinutes) }).ok) return false
-  } else {
-    const times = Array.isArray(row.at) ? row.at : [row.at]
-    if (!times.every(isTime) || !checkTimes(times.join(',')).ok) return false
-  }
+  } else if (Array.isArray(row.at)) {
+    if (!row.at.every(isTime) || !checkTimes(row.at.join(',')).ok) return false
+  } else if (!isTime(row.at)) return false
   if (row.cadence === 'annual' && (!isTime(row.at) || !Array.isArray(row.events) || !row.events.length ||
     !row.events.every(event => isRecord(event) && typeof event.id === 'string' && typeof event.label === 'string' &&
       typeof event.date === 'string' && Number.isInteger(event.daysBefore) && isDate(event.scheduledSince)))) return false
