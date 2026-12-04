@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.8 — 2026-12-04
+
+- In the code panel, Shift+← and Shift+→ move between the blocks of code it draws, and on into the next file it shows. With one block they do nothing, and they never move the graph. In 0.4.7 they only switched between a step's parts and otherwise followed a wire.
+- A comment moves onto the line it is about, in tidied words, a few seconds after you keep it. A comment you change before then keeps your change, and one hobkin cannot place stays as written for publishing to place.
+
 ## 0.4.7 — 2026-12-04
 
 - Comments published from a review land on lines of the pull request. A comment written on a step, a part or a wire goes on the line it is about, placed and worded by hobkin, and Submit's preview shows each one there before anything is posted. GitHub no longer refuses a whole review because one comment sat outside its diff, and the comments the review's agent kept are posted with yours.
