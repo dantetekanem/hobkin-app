@@ -79,6 +79,18 @@ test('a save or a forget of a memory that changed since it was read is refused i
   assert.deepEqual(calls, [])
 })
 
+test('known version gate forwards only saves matching the current version', async () => {
+  const compare = (opened: string, current: string, forwarded: boolean) => assert.equal(forwarded, opened === current)
+  for (const opened of ['v1', 'v2']) {
+    for (const current of ['v1', 'v2']) {
+      const { calls, handlers } = fakeRuntime({ list: () => ({ memories: [{ ...LISBON, version: current }] }) })
+      await runCommand(handlers, 'memory.save', { name: LISBON.name, description: 'Reads novels', kind: 'user', version: opened })
+      compare(opened, current, calls.length === 1)
+    }
+  }
+  assert.throws(() => compare('v1', 'v2', true))
+})
+
 test("the runtime's refusal comes back in its own words, cut short, and an answer it does not know is a refusal too", async () => {
   const said = fakeRuntime({
     save: () => ({ saved: false, message: 'Another memory says nearly the same: lives-in-lisbon. Change that one, or pass a different name.' }),
