@@ -113,7 +113,13 @@ test('the middle gap follows ReviewDiffGap reveal traces', () => {
   const beforeWhole = view
   view = expandGap(view, gap.id, 'below')
   trace.push(hidden())
+  const allowed = (values: number[]) => values[0] === 53 && values.slice(1).every((next, index) => {
+    const prev = values[index]!
+    return next === prev || next === 0 || next === Math.max(0, prev - 20)
+  })
   assert.deepEqual(trace, [53, 33, 13, 0])
+  assert.ok(allowed(trace))
+  assert.ok(!allowed([53, 33, 34, 0]))
 
   view = showWholeFile(beforeWhole)
   assert.equal(hidden(), 0)
