@@ -324,7 +324,7 @@ export function clearOf(now: number, hold: Hold | null | undefined): number {
  * The next seven days where the user is: today and the six days after it, each with what runs on it, in time
  * order. A day with nothing is still a day. A held routine starts again after its hold.
  */
-export function nextSevenDays(routines: readonly Routine[], now: number, viewZone: string, holds: Record<string, Hold | null | undefined> = {}): TimelineDay[] {
+export function nextSevenDays(routines: readonly Routine[], now: number, viewZone: string, holds: Record<string, Hold | null | undefined> = {}, entries?: ReadonlyMap<Routine, TimelineEntry[]>): TimelineDay[] {
   const starts = midnights(viewZone, now, 7)
   const end = starts[7]!
   const today = wallTime(viewZone, now)
@@ -336,7 +336,7 @@ export function nextSevenDays(routines: readonly Routine[], now: number, viewZon
   }))
 
   for (const routine of routines) {
-    for (const entry of entriesBetween(routine, clearOf(now, holds[routine.id]), end)) {
+    for (const entry of entries?.get(routine) ?? entriesBetween(routine, clearOf(now, holds[routine.id]), end)) {
       days.findLast((day) => day.start <= entry.at)?.entries.push(entry)
     }
   }

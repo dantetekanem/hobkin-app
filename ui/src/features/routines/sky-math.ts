@@ -3,7 +3,7 @@
  * sun stands, and what gets a mark. Everything is a share of the span from 0 to 1, so the drawing can be any
  * width. Nothing here reads the clock or the page.
  */
-import { clearOf, entriesBetween, midnights, occurrencesOn } from './timeline.ts'
+import { clearOf, entriesBetween, midnights, occurrencesOn, type TimelineEntry } from './timeline.ts'
 import type { Hold, Routine, RunLine } from './types.ts'
 
 /** A stretch of whole days where the user is, starting with today. */
@@ -90,21 +90,23 @@ export interface SkyInput {
   holds: Record<string, Hold | null | undefined>
   /** Close up: what already ran in the span, and a mark for each check of a window. Further out, only what is still to come. */
   detail: boolean
+  entries?: ReadonlyMap<Routine, TimelineEntry[]>
 }
 
 /**
  * What the sky marks. Close up it shows what ran, each time still to come and each window with its checks.
  * Further out it shows only what is still to come, and a window as one band a day.
  */
-export function skyMarks({ span, now, routines, logs, holds, detail }: SkyInput): SkyMark[] {
+export function skyMarks({ span, now, routines, logs, holds, detail, entries }: SkyInput): SkyMark[] {
   const marks: SkyMark[] = []
 
   for (const routine of routines) {
     if (detail) marks.push(...ranMarks(routine, logs[routine.id] ?? [], span, now))
 
     const from = clearOf(now, holds[routine.id])
-    if (routine.window) marks.push(...windowMarks(routine, from, span, detail))
-    else marks.push(...dueMarks(routine, from, span))
+    const due = entries?.get(routine) ?? entriesBetween(routine, from, span.end)
+    if (routine.window) marks.push(...windowMarks(routine, from, span, detail, due))
+    else marks.push(...dueMarks(routine, due, span))
   }
 
   return marks.sort((first, second) => first.at - second.at)
@@ -133,8 +135,8 @@ function ranMarks(routine: Routine, runs: readonly RunLine[], span: Span, now: n
 }
 
 /** Each time a routine is still due in the span. */
-function dueMarks(routine: Routine, from: number, span: Span): DueMark[] {
-  return entriesBetween(routine, from, span.end).map((entry) => ({
+function dueMarks(routine: Routine, due: TimelineEntry[], span: Span): DueMark[] {
+  return due.map((entry) => ({
     kind: 'due',
     key: entry.key,
     routineId: routine.id,
@@ -145,9 +147,9 @@ function dueMarks(routine: Routine, from: number, span: Span): DueMark[] {
 }
 
 /** A window is drawn whole on each day it is still running. Close up it also marks each check it has left. */
-function windowMarks(routine: Routine, from: number, span: Span, detail: boolean): SkyMark[] {
+function windowMarks(routine: Routine, from: number, span: Span, detail: boolean, due: TimelineEntry[]): SkyMark[] {
   const marks: SkyMark[] = []
-  for (const entry of entriesBetween(routine, from, span.end)) {
+  for (const entry of due) {
     const checks = occurrencesOn(routine, entry.date)
     const first = Math.max(checks[0]?.at ?? entry.at, span.start)
     const last = Math.min(checks.at(-1)?.at ?? entry.at, span.end)

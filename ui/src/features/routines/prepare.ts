@@ -6,7 +6,7 @@
 import { factsOf, type RoutineFacts } from './rules.ts'
 import { rollingSpan, skyMarks, spanOf, type SkyMark, type Span } from './sky-math.ts'
 import { sceneOf, type Scene } from './sky-scene.ts'
-import { nextSevenDays, type TimelineDay } from './timeline.ts'
+import { clearOf, entriesBetween, nextSevenDays, type TimelineDay } from './timeline.ts'
 import type { Hold, RoutinesData } from './types.ts'
 
 /** The rolling day in the sky: these hours behind now, and these ahead. */
@@ -45,14 +45,15 @@ export function prepareRoutines(data: RoutinesData, now: number, zone: string, w
   const daySpan = rollingSpan(now, zone, HOURS_BEHIND, HOURS_AHEAD)
   const day = { span: daySpan, marks: skyMarks({ span: daySpan, now, routines: data.routines, logs: data.logs, holds, detail: true }) }
   const weekSpan = spanOf(now, zone, 7)
-  const week = { span: weekSpan, marks: skyMarks({ span: weekSpan, now, routines: data.routines, logs: data.logs, holds, detail: false }) }
+  const entries = new Map(data.routines.map(routine => [routine, entriesBetween(routine, clearOf(now, holds[routine.id]), weekSpan.end)]))
+  const week = { span: weekSpan, marks: skyMarks({ span: weekSpan, now, routines: data.routines, logs: data.logs, holds, detail: false, entries }) }
 
   return {
     now,
     facts,
     holds,
     day: { ...day, scene: sceneFor(day, 'hours', width, now, zone) },
-    week: { ...week, scene: sceneFor(week, 'days', width, now, zone), days: nextSevenDays(data.routines, now, zone, holds) },
+    week: { ...week, scene: sceneFor(week, 'days', width, now, zone), days: nextSevenDays(data.routines, now, zone, holds, entries) },
   }
 }
 
