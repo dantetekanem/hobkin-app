@@ -8,7 +8,6 @@ import { create } from 'zustand'
 import { useView } from '@/app/view-store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
-import { toast } from 'sonner'
 
 /** What `review.discuss` answers: the review's hobkin, and whether it was started, reopened, or told the words. */
 export interface DiscussResult {
@@ -83,6 +82,9 @@ export const useReviewAgent = create<AgentState>()((set, get) => {
       try {
         await runCommand('review.discuss-end', { id: canonical })
       } catch (error) {
+        // The toasts load only to say this: they draw into the page as they load, and the view store, which every
+        // screen loads, brings this store with it.
+        const { toast } = await import('sonner')
         toast.error(error instanceof Error ? error.message : String(error))
       }
     },
