@@ -5,7 +5,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { linkAddress } from 'hobkin/src/cli/link-key.mjs'
 import type { FileContent } from '../../shared/protocol/files.ts'
-import { Markdown } from '../src/features/chat/markdown.ts'
+import { Markdown, MessageText } from '../src/features/chat/markdown.ts'
 import { cardName, keptCard, loadCard } from '../src/features/viewer/link-card.ts'
 
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }))
@@ -83,6 +83,19 @@ test('a card file that is not a card shows the words, and a bad picture name is 
   assert.deepEqual(await loadCard(sneaky, read, HOME), { site: 'Shop', title: 'Sneaky', price: null, note: null, picture: null })
   assert.equal(asked.some((path) => path.includes('.ssh')), false)
   assert.equal(await loadCard('https://shop.example/no-host', read, null), null, 'with no host there is no home to read')
+})
+
+test('adjacent gift cards share a row even when the introduction has no blank line after it', async () => {
+  const one = 'https://shop.example/dragon'
+  const two = 'https://shop.example/cabin'
+  const { read } = home({ [one]: { site: 'Shop', title: 'Dragon' }, [two]: { site: 'Shop', title: 'Cabin' } })
+  await Promise.all([loadCard(one, read, HOME), loadCard(two, read, HOME)])
+
+  const text = `Here they are side by side:\n![Dragon](${one})\n![Cabin](${two})\nPrices may change.`
+  const drawn = renderToStaticMarkup(createElement(MessageText, { role: 'assistant', text }))
+  assert.match(drawn, /Here they are side by side:<\/p>\s*<div class="[^"]*flex flex-wrap[^"]*">/)
+  assert.equal(drawn.split('</div>')[0]!.match(/data-link-card=/g)?.length, 2)
+  assert.match(drawn, /<\/div>\s*<p [^>]*>Prices may change\.<\/p>/)
 })
 
 test('pictures of web pages on lines of their own draw side by side; among other words they stay where they are', () => {

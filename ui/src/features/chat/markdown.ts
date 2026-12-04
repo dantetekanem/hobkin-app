@@ -5,7 +5,7 @@ import { reviewOfLink } from '#shared/review/ids.ts'
 import { useView } from '../../app/view-store.ts'
 import { foldRanges } from '../reports/folds.ts'
 import { remarkFolds } from './remark-folds.ts'
-import { CARD_ROW, LinkCard, cardName, onlyWebPictures } from '../viewer/link-card.ts'
+import { CARD_ROW, LinkCard, cardName, onlyWebPictures, rehypeCardLines } from '../viewer/link-card.ts'
 import { localPathOf, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
@@ -111,9 +111,10 @@ const components: Components = {
 }
 
 const plugins = [remarkGfm, remarkFolds, remarkFilePaths]
+const rehypePlugins = [rehypeCardLines]
 
 /** Markdown text as its elements. They depend on the text alone, so a text drawn once is kept (`markdown-kept.ts`). */
-const drawMarkdown = (text: string): ReactElement => ReactMarkdown({ remarkPlugins: plugins, components, urlTransform, children: text })
+const drawMarkdown = (text: string): ReactElement => ReactMarkdown({ remarkPlugins: plugins, rehypePlugins, components, urlTransform, children: text })
 
 /** Renders Markdown text: a message in the conversation, a file in the viewer, a review's words. A text drawn before is not parsed again. */
 export const Markdown = memo(function Markdown({ text }: { text: string }): ReactElement {
@@ -235,7 +236,7 @@ const joined = (blocks: ReactElement[]): ReactElement => createElement(Fragment,
  */
 const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole }: { text: string; prefix: string; whole: boolean }): ReactElement {
   if (whole) return drawnOnce(text, drawMarkdown)
-  return ReactMarkdown({ remarkPlugins: pluginsAfter(prefix), components, urlTransform, children: prefix + text })
+  return ReactMarkdown({ remarkPlugins: pluginsAfter(prefix), rehypePlugins, components, urlTransform, children: prefix + text })
 })
 
 /** Buffered blocks appear whole, with the trailing block released when the reply finishes. */

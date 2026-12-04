@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useMemo, type ComponentProps } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { LinkCard, cardName, onlyWebPictures } from '../viewer/link-card.ts'
+import { LinkCard, cardName, onlyWebPictures, rehypeCardLines } from '../viewer/link-card.ts'
 import { localPathOf, rehypeCodePaths, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
@@ -106,7 +106,7 @@ const components: Components = {
 }
 
 const plugins = [remarkGfm, remarkFilePaths]
-const rehypePlugins = [rehypeCodePaths]
+const rehypePlugins = [rehypeCodePaths, rehypeCardLines]
 
 /** What a fold's label may hold of Markdown: marks within a line. Anything else in it shows as its words. */
 const LABEL_MARKS = ['strong', 'em', 'del', 'code', 'a']

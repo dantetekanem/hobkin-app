@@ -1,4 +1,5 @@
 import { createElement, useEffect, useRef, useState, type ReactElement } from 'react'
+import type { Element, ElementContent, Root } from 'hast'
 import { LINKS_FOLDER, PICTURE_FILE, linkAddress } from 'hobkin/src/cli/link-key.mjs'
 import type { FileContent } from '#shared/protocol/files.ts'
 import { sha256 } from '#shared/review/sha256.ts'
@@ -184,6 +185,57 @@ export function onlyWebPictures(node: unknown): boolean {
     pictures += 1
   }
   return pictures > 0
+}
+
+/** Markdown treats prose and image lines without a blank line between them as one paragraph.
+ * Split only where a line of cards meets prose, so the paragraph renderer gets the whole row. */
+export function rehypeCardLines() {
+  function split(p: Element): Element[] {
+    const lines: ElementContent[][] = [[]]
+    for (const child of p.children) {
+      if (child.type !== 'text' || !child.value.includes('\n')) {
+        lines.at(-1)!.push(child)
+        continue
+      }
+      for (const [index, value] of child.value.split('\n').entries()) {
+        if (index) lines.push([])
+        if (value) lines.at(-1)!.push({ type: 'text', value })
+      }
+    }
+    if (lines.length === 1) return [p]
+
+    const parts: Element[] = []
+    let previous: boolean | undefined
+    for (const line of lines) {
+      // A Markdown hard break emits both a <br> and a newline.
+      const last = line.at(-1)
+      const content = last?.type === 'element' && last.tagName === 'br' ? line.slice(0, -1) : line
+      const cards = onlyWebPictures({ children: content })
+      const prior = parts.at(-1)
+      if (!prior || cards !== previous) {
+        // The paragraph boundary already breaks the line after the introduction.
+        const tail = prior?.children.at(-1)
+        if (tail?.type === 'element' && tail.tagName === 'br') prior!.children.pop()
+        parts.push({ ...p, children: [] })
+      } else if (!cards) prior.children.push({ type: 'text', value: '\n' })
+      for (const child of cards ? content : line) parts.at(-1)!.children.push(child)
+      previous = cards
+    }
+    return parts
+  }
+  function walk(parent: Root | Element) {
+    for (let i = 0; i < parent.children.length; i++) {
+      const node = parent.children[i]!
+      if (node.type !== 'element') continue
+      if (node.tagName !== 'p') walk(node)
+      else if (node.children.some(child => child.type === 'element' && child.tagName === 'img')) {
+        const parts = split(node)
+        parent.children.splice(i, 1, ...parts)
+        i += parts.length - 1
+      }
+    }
+  }
+  return walk
 }
 
 /** A row of cards: they sit side by side and wrap, and never widen the conversation. */
