@@ -11,6 +11,8 @@ The request's `work` field holds the project, the focus of this look, `tokens` (
 
 Do this look within the user's authorization, following standing directions and `AGENTS.md`. The `state-machines` look opens issues on the project's own repository because the user asked for exactly that; no other look does unless `directions` say so. Starting the run grants no additional permission. The workflow below does not itself authorize installs, service starts or other side effects: do those only when the user's instructions allow them. If permission, access or a decision is missing, leave that step untouched, finish independent authorized work and report what is needed.
 
+During a `bugs`, `improvements` or `ideas` look, load the `hegel` skill when a changed behavior must obey one rule across many inputs or action sequences and existing tests miss a plausible error. Design the test for that package and runner. Offer it in the report for approval rather than queuing implementation, installing a dependency or starting a scan. Check `items` and `projectNotes` first, including declined ideas. Record an offered property in the project notes with its package, symbol and rule; don't propose it again unless that behavior changes.
+
 ## When the focus is `study`
 
 Learn the project and write what you learn to `work.projectFile`, in Markdown, with these headings. Keep it under 16 KB.
