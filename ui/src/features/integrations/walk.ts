@@ -20,7 +20,8 @@ export function isArrowKey(key: string): key is ArrowKey {
 
 /** Indexes into `boxes`, as rows from top to bottom, each from left to right. A box joins a row when it starts above the middle of the row's first box. */
 export function rowsOf(boxes: readonly Box[]): number[][] {
-  const byTop = boxes.map((_, index) => index).sort((a, b) => boxes[a]!.top - boxes[b]!.top || boxes[a]!.left - boxes[b]!.left)
+  const byLeft = (a: number, b: number) => boxes[a]!.left - boxes[b]!.left
+  const byTop = [...boxes.keys()].sort((a, b) => boxes[a]!.top - boxes[b]!.top || byLeft(a, b))
   const rows: number[][] = []
   for (const index of byTop) {
     const row = rows.at(-1)
@@ -28,21 +29,21 @@ export function rowsOf(boxes: readonly Box[]): number[][] {
     if (row && first && boxes[index]!.top < first.top + first.height / 2) row.push(index)
     else rows.push([index])
   }
-  return rows.map((row) => row.sort((a, b) => boxes[a]!.left - boxes[b]!.left))
+  for (const row of rows) row.sort(byLeft)
+  return rows
 }
 
 /** Where the keyboard goes from box `from` for an arrow key. With nothing to start from it lands on the first box. With no boxes it is -1. */
 export function walk(boxes: readonly Box[], from: number, key: ArrowKey): number {
   const rows = rowsOf(boxes)
-  const reading = rows.flat()
-  if (reading.length === 0) return -1
-  const at = reading.indexOf(from)
-  if (at === -1) return reading[0]!
-  if (key === 'ArrowLeft') return reading[Math.max(0, at - 1)]!
-  if (key === 'ArrowRight') return reading[Math.min(reading.length - 1, at + 1)]!
-
-  const row = rows.findIndex((members) => members.includes(from))
-  const target = rows[row + (key === 'ArrowDown' ? 1 : -1)]
+  const row = rows.findIndex(members => members.includes(from))
+  if (row < 0) return rows[0]?.[0] ?? -1
+  const step = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1
+  const target = rows[row + step]
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const here = rows[row]!
+    return here[here.indexOf(from) + step] ?? target?.at(step < 0 ? -1 : 0) ?? from
+  }
   if (!target) return from
   const center = (index: number) => boxes[index]!.left + boxes[index]!.width / 2
   const distance = (index: number) => Math.abs(center(index) - center(from))
