@@ -5,17 +5,17 @@ import { atomicJson, loadConfig } from './config.mjs';
 import { postClientNotice } from './client-notices.mjs';
 import { fileVersion } from './file-version.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
-import { tierBinding, tierNames } from './tiers.mjs';
+import { slotBinding, slotRoles, tierNames } from './tiers.mjs';
 
 /**
  * Which of pi-extended-teams' tiers each of hobkin's drives, paired by what the work is for (the user, 2026-11-25:
  * "i also need a way to replicate the agent tiers into pi-extended-team tiers. so they share the same").
  */
 export const teamsTiersOf = {
-  fast: ['read-collect', 'write-patch'],
-  mid: ['read-review', 'write-feature'],
-  high: ['read-analyze', 'write-system'],
-  max: ['read-critical', 'write-critical'],
+  fast: { read: 'read-collect', write: 'write-patch' },
+  mid: { read: 'read-review', write: 'write-feature' },
+  high: { read: 'read-analyze', write: 'write-system' },
+  max: { read: 'read-critical', write: 'write-critical' },
 };
 
 /**
@@ -24,18 +24,54 @@ export const teamsTiersOf = {
  */
 export const teamsSettingsFile = home => join(home, '.pi', 'agent', 'pi-extended-teams', 'settings.json');
 
-/**
- * The model and thinking level of each teams tier: what its hobkin tier runs on now, its own model or the one it follows.
- * A tier that follows a model Pi picks by itself names none, and its teams tiers are left as they are.
- */
+// The prefix is the ownership boundary. Every other profile is the user's, including one whose args match ours.
+const owned = harness => typeof harness === 'string' && harness.startsWith('hobkin-');
+const foreign = harness => harness != null && !owned(harness);
+
+/** Explicit distinguishes choosing a new binding from synchronizing a default: only the former displaces a user's harness. */
 export function teamsTiers(config) {
   const wanted = {};
   for (const name of tierNames) {
-    const { model, effort } = tierBinding(config, name);
-    if (!model) continue;
-    for (const slot of teamsTiersOf[name]) wanted[slot] = { model, thinking: effort };
+    for (const role of slotRoles) {
+      const { engine, model, effort, follows } = slotBinding(config, name, role);
+      wanted[teamsTiersOf[name][role]] = {
+        model, thinking: effort, ...(engine === 'claude' ? { harness: `hobkin-${model}-${effort}` } : {}), ...(follows === 'tier' ? {} : { explicit: follows === null }),
+      };
+    }
   }
   return wanted;
+}
+
+// Flip only after the pin in shared/setup/pi-packages.ts moves and a pane-free child proves that release works.
+const teamsHasProcessTransport = false;
+function slotStatus(binding, problem) {
+  const needs = problem || (binding.engine !== 'pi' && !teamsHasProcessTransport
+    ? 'A pi-extended-teams release with the process transport; 2.8.1 only runs external profiles in Herdr.'
+    : null);
+  return needs ? { ...binding, runs: false, needs } : { ...binding, runs: true };
+}
+
+/** A scripted home has no teamsHome: it must not look in the person's real settings. A profile owns its model; its
+ * name, not the Pi binding the tier would otherwise supply, is what the window can honestly show for it. */
+export function slotReports(config, teamsHome, writeProblem) {
+  const current = teamsHome ? readTeamsSettings(teamsSettingsFile(teamsHome), Object.values(teamsTiersOf).flatMap(Object.values)) : {};
+  const { favoriteModels = {}, externalHarnesses = {} } = current.settings ?? {};
+  return Object.fromEntries(tierNames.map(name => [name, Object.fromEntries(slotRoles.map(role => {
+    let binding = slotBinding(config, name, role);
+    const favorite = favoriteModels?.[teamsTiersOf[name][role]];
+    const issue = writeProblem ?? current.problem;
+    let problem = issue ? `The teams settings file ${issue}.` : null;
+    if (foreign(favorite?.harness)) {
+      const profile = Object.hasOwn(externalHarnesses, favorite.harness) ? externalHarnesses[favorite.harness] : null;
+      const kind = profile?.kind;
+      binding = { engine: 'external', model: typeof favorite.harness === 'string' ? favorite.harness : null, effort: favorite.thinking ?? null, follows: null,
+        ...(['claude', 'opencode', 'amp', 'codex'].includes(kind) ? { kind } : {}) };
+      if (!profile) problem = favorite.harness && typeof favorite.harness === 'string' ? `An externalHarnesses profile named ${favorite.harness}.` : 'The name of an externalHarnesses profile.';
+    } else if (!binding.model && favorite?.model && !owned(favorite.harness)) {
+      binding = { ...binding, model: favorite.model, effort: favorite.thinking ?? null };
+    }
+    return [role, slotStatus(binding, problem)];
+  }))]));
 }
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -62,6 +98,7 @@ function readTeamsSettings(file, slots) {
   }
   if (!isObject(settings)) return { problem: 'does not hold a settings object' };
 
+  if ('externalHarnesses' in settings && !isObject(settings.externalHarnesses)) return { problem: 'has externalHarnesses that is not an object' };
   const favorites = settings.favoriteModels ?? {};
   if (!isObject(favorites)) return { problem: 'has favoriteModels that is not an object' };
   const oddSlot = slots.find(slot => favorites[slot] != null && !isObject(favorites[slot]));
@@ -70,28 +107,41 @@ function readTeamsSettings(file, slots) {
   return { target, settings };
 }
 
-/**
- * Writes `wanted`, the tiers `teamsTiers` gives, into teams' settings at `file`. Only the model and thinking of those
- * tiers change: a tier's harness and other fields, the tiers hobkin has no say in and every other setting stay as they
- * are. Nothing is written when they already match. Answers `{ changed }`, or `{ problem }` for a file left alone.
- */
-export function writeTeamsTiers(file, wanted) {
+/** Reconcile slot-owned fields and profiles in one write. A user's harness owns its entire favorite until explicitly
+ * displaced; the profile itself never changes. A tier following Pi's unnamed default leaves ordinary favorites alone. */
+export function writeTeamsTiers(file, wanted, previous = {}) {
   const current = readTeamsSettings(file, Object.keys(wanted));
   if (current.problem) return current;
 
   const { target, settings } = current;
   const favoriteModels = { ...settings.favoriteModels };
+  const profiles = { ...settings.externalHarnesses };
   let changed = false;
-  for (const [slot, { model, thinking }] of Object.entries(wanted)) {
+  for (const [slot, { model, thinking, harness, explicit }] of Object.entries(wanted)) {
     const tier = favoriteModels[slot] ?? {};
-    if (tier.model === model && tier.thinking === thinking) continue;
-    favoriteModels[slot] = { ...tier, model, thinking };
-    changed = true;
+    if (foreign(tier.harness) && !explicit) continue;
+    // Resetting to an unnamed Pi default must release our last override, without clearing an unrelated Pi favorite.
+    const old = previous[slot];
+    const released = old?.explicit !== undefined && !tier.harness && tier.model === old.model && tier.thinking === old.thinking;
+    if (!model && !owned(tier.harness) && !released) continue;
+    const next = { ...tier };
+    if (model) Object.assign(next, { model, thinking });
+    else { delete next.model; delete next.thinking; }
+    if (harness) {
+      next.harness = harness;
+      const profile = { kind: 'claude', args: ['--model', model, '--effort', thinking] };
+      if (JSON.stringify(profiles[harness]) !== JSON.stringify(profile)) { profiles[harness] = profile; changed = true; }
+    } else if (owned(tier.harness) || explicit) delete next.harness;
+    if (JSON.stringify(next) !== JSON.stringify(tier)) { favoriteModels[slot] = next; changed = true; }
+  }
+  const used = new Set(Object.values(favoriteModels).map(tier => tier?.harness));
+  for (const key of Object.keys(profiles)) {
+    if (owned(key) && !used.has(key)) { delete profiles[key]; changed = true; }
   }
   if (!changed) return { changed };
 
   try {
-    atomicJson(target, { ...settings, favoriteModels });
+    atomicJson(target, { ...settings, favoriteModels, ...(settings.externalHarnesses || Object.keys(profiles).length ? { externalHarnesses: profiles } : {}) });
   } catch (error) {
     return { problem: `cannot be written (${error.code ?? error.message})` };
   }
@@ -100,6 +150,32 @@ export function writeTeamsTiers(file, wanted) {
 
 /** The file as the user knows it, from their home. */
 const pathAsShown = file => (file.startsWith(`${homedir()}${sep}`) ? `~${file.slice(homedir().length)}` : file);
+
+/** The file the writer actually opens may be linked or inaccessible. Neither condition should turn a confirmed
+ * config save into an exception when all that remains is reporting a problem with teams' settings. */
+function projectionVersion(file) {
+  try { return fileVersion(realpathSync(file)); } catch { return null; }
+}
+
+/** Both the confirming window and the tick reconcile the whole projection. A failure is a notice, not a failed
+ * config save. Its key includes the file version so the next tick cannot tell the same problem twice. */
+export function reconcileTeamsTiers(root, file, wanted, previous) {
+  const result = writeTeamsTiers(file, wanted, previous);
+  if (result.problem) {
+    const version = projectionVersion(file);
+    try {
+      postClientNotice(root, {
+        key: `teams-tiers:${version ?? 'none'}`,
+        line: `hobkin cannot keep pi-extended-teams' tiers equal to its own: ${pathAsShown(file)} ${result.problem}, so it was left as it is.`,
+        tone: 'blocked',
+      });
+    } catch {
+      // Even a notice log the client cannot write does not undo the saved configuration. tiers.read reports the problem.
+    }
+    return { ...result, fileVersion: version };
+  }
+  return result;
+}
 
 /**
  * Keeps pi-extended-teams' tiers equal to hobkin's while hobkin runs: on its first tick, and on any tick after
@@ -113,14 +189,14 @@ export class TeamsTiers {
     this.file = teamsSettingsFile(home);
     // Not looked at yet: no version a file can have.
     this.configVersion = undefined;
-    this.keptTiers = null;
+    this.keptTiers = {};
     // The version of the teams file left alone, while one is.
     this.blocked = null;
   }
 
   tick() {
     const configVersion = fileVersion(this.config);
-    const blockedFileUnchanged = !this.blocked || fileVersion(this.file) === this.blocked.fileVersion;
+    const blockedFileUnchanged = !this.blocked || projectionVersion(this.file) === this.blocked.fileVersion;
     if (configVersion === this.configVersion && blockedFileUnchanged) return;
     this.configVersion = configVersion;
 
@@ -131,26 +207,14 @@ export class TeamsTiers {
       // A configuration that cannot be read just now leaves teams' tiers as hobkin last wrote them.
       return;
     }
-    const wantedTiers = JSON.stringify(wanted);
-    if (!this.blocked && wantedTiers === this.keptTiers) return;
+    if (!this.blocked && JSON.stringify(wanted) === JSON.stringify(this.keptTiers)) return;
 
-    const { problem } = writeTeamsTiers(this.file, wanted);
-    if (problem) {
-      this.block(problem);
+    const result = reconcileTeamsTiers(this.root, this.file, wanted, this.keptTiers);
+    if (result.problem) {
+      this.blocked = result;
       return;
     }
     this.blocked = null;
-    this.keptTiers = wantedTiers;
-  }
-
-  /** Leaves the teams file alone until it changes, and tells the user once for each version of it. */
-  block(problem) {
-    const blockedVersion = fileVersion(this.file);
-    this.blocked = { fileVersion: blockedVersion };
-    postClientNotice(this.root, {
-      key: `teams-tiers:${blockedVersion ?? 'none'}`,
-      line: `hobkin cannot keep pi-extended-teams' tiers equal to its own: ${pathAsShown(this.file)} ${problem}, so it was left as it is.`,
-      tone: 'blocked',
-    });
+    this.keptTiers = wanted;
   }
 }

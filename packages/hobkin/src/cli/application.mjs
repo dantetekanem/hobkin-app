@@ -21,7 +21,7 @@ import { Telemetry } from './telemetry.mjs';
 import { RemoteSender, uploadNotice } from './telemetry/sender.mjs';
 import { feedbackQuestion } from './feedback/draft.mjs';
 import { crashToOffer, discardDraft, sendApproved } from './feedback/outbox.mjs';
-import { recordEvent, recordPresence } from './events.mjs';
+import { readEvents, recordEvent, recordPresence } from './events.mjs';
 import { memoryBytes } from './memory.mjs';
 import { callName, readProfile } from './profile.mjs';
 import { MemoryIndex } from './memory-index.mjs';
@@ -420,6 +420,12 @@ export class HobkinApplication {
     app.teamsAgents = new TeamsAgents({
       now: app.now,
       onChange: () => app.requestRefresh(true),
+      // On recovery a displayed run can already have a report. A teams lifecycle names its own dispatch rather than
+      // joining the parent run or taking on any helper custody or cost.
+      onPerformance: facts => {
+        if (readEvents(root).some(event => event.type === 'run_performance' && event.teamsAgent?.runId === facts.teamsAgent.runId)) return;
+        recordEvent(root, 'run_performance', facts);
+      },
       // Teams' persisted report is display evidence only: it never enters Pi or changes the run's pulse.
       onReport: (id, event) => {
         const feed = app.jobActivity.get(id);
@@ -2014,9 +2020,11 @@ export class HobkinApplication {
     const result = extra?.actionItem && ['decide', 'words'].includes(action)
       ? await this.answerActionItem(action, slug, value, actions[action])
       : await actions[action]();
-    if (WALK_EVENTS[action]) recordEvent(root, WALK_EVENTS[action], { project: slug, item: value });
-    for (const { action: walked, slug: project, item } of result?.walked ?? []) {
-      if (WALK_EVENTS[walked]) recordEvent(root, WALK_EVENTS[walked], { project, item });
+    // Adopted branches, older items and work handed to a session have no producing Work run recorded. Its id is
+    // deliberately omitted rather than selecting a recent run of the same item, which may have only looked at it.
+    if (WALK_EVENTS[action]) recordEvent(root, WALK_EVENTS[action], { project: slug, item: value, runId: result?.runId });
+    for (const { action: walked, slug: project, item, runId } of result?.walked ?? []) {
+      if (WALK_EVENTS[walked]) recordEvent(root, WALK_EVENTS[walked], { project, item, runId });
     }
     for (const told of [action === 'stop' ? [] : result?.told ?? []].flat()) {
       recordCardAction(root, told, this.now());
@@ -2415,6 +2423,7 @@ export class HobkinApplication {
     if (beforeUnlock && this.closing) return Promise.reject(Error('The application is already closing; no records were replaced.'));
     if (!this.closing) {
       if (this.openedAt) recordEvent(this.runtime.directory, 'app_closed', { ms: this.now() - this.openedAt });
+      this.runtime.abandonTurns();
       this.closing = (async () => {
         clearTimeout(this.refreshTimer);
         clearTimeout(this.pulseTimer);

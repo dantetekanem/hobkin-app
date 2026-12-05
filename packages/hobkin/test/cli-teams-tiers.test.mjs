@@ -8,7 +8,7 @@ import { HobkinApplication } from '../src/cli/application.mjs';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { clientNoticesToPost } from '../src/cli/client-notices.mjs';
 import { fileVersion } from '../src/cli/file-version.mjs';
-import { TeamsTiers, teamsSettingsFile, teamsTiers, teamsTiersOf, writeTeamsTiers } from '../src/cli/teams-tiers.mjs';
+import { TeamsTiers, slotReports, teamsSettingsFile, teamsTiers, teamsTiersOf, writeTeamsTiers } from '../src/cli/teams-tiers.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
 const place = () => mkdtempSync(join(tmpdir(), 'hobkin-teams-tiers-'));
@@ -21,10 +21,10 @@ const config = {
 
 test('each of hobkin\'s tiers drives the two teams tiers for the same use, with the model and level it runs on now', () => {
   assert.deepEqual(teamsTiersOf, {
-    fast: ['read-collect', 'write-patch'],
-    mid: ['read-review', 'write-feature'],
-    high: ['read-analyze', 'write-system'],
-    max: ['read-critical', 'write-critical'],
+    fast: { read: 'read-collect', write: 'write-patch' },
+    mid: { read: 'read-review', write: 'write-feature' },
+    high: { read: 'read-analyze', write: 'write-system' },
+    max: { read: 'read-critical', write: 'write-critical' },
   });
   assert.deepEqual(teamsTiers(config), {
     // fast follows the checks model and high the chat's, as their jobs do.
@@ -41,8 +41,10 @@ test('each of hobkin\'s tiers drives the two teams tiers for the same use, with 
 
 test('a tier that follows a model Pi picks by itself names none, so its teams tiers are left as they are', () => {
   const wanted = teamsTiers({ ...config, background: { harness: 'pi', model: null, effort: 'low' } });
-  assert.equal('read-collect' in wanted, false);
-  assert.equal('write-patch' in wanted, false);
+  const file = teamsSettingsFile(place());
+  writeTeamsTiers(file, wanted);
+  assert.equal('read-collect' in read(file).favoriteModels, false);
+  assert.equal('write-patch' in read(file).favoriteModels, false);
   assert.deepEqual(wanted['read-review'], { model: 'openai/mid', thinking: 'medium' });
 });
 
@@ -56,7 +58,7 @@ test('a missing settings file is created with the tiers alone', () => {
   assert.deepEqual(read(file), { favoriteModels: teamsTiers(config) });
 });
 
-test('only the model and thinking of hobkin\'s tiers change; every other key and field stays as it was', () => {
+test('a foreign harness owns its slot: writing a Pi model beside it misleads', () => {
   const file = teamsSettingsFile(place());
   mkdirSync(join(file, '..'), { recursive: true });
   const saved = {
@@ -79,7 +81,7 @@ test('only the model and thinking of hobkin\'s tiers change; every other key and
   assert.deepEqual(read(file), {
     watchdog: { bufferSeconds: 45 },
     favoriteModels: {
-      'write-critical': { harness: 'opus', model: 'openai/max', thinking: 'max', note: 'kept' },
+      'write-critical': saved.favoriteModels['write-critical'],
       'reading-fast': { model: 'legacy/model', thinking: 'low' },
       'read-review': { model: 'openai/mid', thinking: 'medium' },
     },
@@ -105,6 +107,7 @@ test('a file hobkin cannot make sense of is left alone and its problem told in p
   const cases = [
     ['{ "favoriteModels": ', 'is not valid JSON'],
     ['[]', 'does not hold a settings object'],
+    ['{ "externalHarnesses": [] }', 'has externalHarnesses that is not an object'],
     ['{ "favoriteModels": [] }', 'has favoriteModels that is not an object'],
     ['{ "favoriteModels": { "read-collect": "fast" } }', 'has a read-collect tier that is not an object'],
   ];
@@ -219,4 +222,48 @@ test('hobkin keeps the tiers of the home it is given from the moment it opens', 
 
   await until(() => fileVersion(file), 'Writing the tiers');
   assert.deepEqual(read(file).favoriteModels['read-critical'], { model: 'openai/max', thinking: 'max' });
+});
+
+test('eight slots, with read inherited by write, use profiles for the exact Claude alias and level until no slot uses them', () => {
+  const home = place();
+  const file = teamsSettingsFile(home);
+  const mine = { kind: 'claude', args: ['--model', 'my-pinned-opus', '--effort', 'max'] };
+  atomicJson(file, { favoriteModels: { 'write-critical': { harness: 'mine', thinking: 'max', note: 'keep' } }, externalHarnesses: { mine } });
+  const low = { engine: 'claude', model: 'haiku', effort: 'low' };
+  const high = { ...low, effort: 'high' };
+  const paired = { ...config, slots: { fast: { read: low }, mid: { write: high } } };
+  writeTeamsTiers(file, teamsTiers(paired));
+  const saved = read(file);
+  assert.equal(Object.keys(saved.favoriteModels).length, 8);
+  for (const slot of ['read-collect', 'write-patch']) assert.deepEqual(saved.favoriteModels[slot], { model: 'haiku', thinking: 'low', harness: 'hobkin-haiku-low' });
+  assert.equal(saved.favoriteModels['write-feature'].harness, 'hobkin-haiku-high');
+  assert.deepEqual(saved.externalHarnesses, { mine, 'hobkin-haiku-low': { kind: 'claude', args: ['--model', 'haiku', '--effort', 'low'] }, 'hobkin-haiku-high': { kind: 'claude', args: ['--model', 'haiku', '--effort', 'high'] } });
+  assert.deepEqual(writeTeamsTiers(file, teamsTiers(paired)), { changed: false });
+  const report = slotReports(paired, home);
+  assert.equal(report.fast.write.follows, 'read');
+  assert.equal(report.max.write.engine, 'external');
+  assert.equal(report.max.write.kind, 'claude');
+  assert.equal(report.max.write.model, 'mine');
+  assert.match(report.max.write.needs, /process transport.*2.8.1.*Herdr/);
+
+  const pi = { engine: 'pi', model: 'private/api-model', effort: 'medium' };
+  writeTeamsTiers(file, teamsTiers({ ...config, slots: { mid: { write: high }, max: { write: pi } } }));
+  const after = read(file);
+  assert.deepEqual(after.favoriteModels['write-critical'], { model: pi.model, thinking: pi.effort, note: 'keep' });
+  assert.deepEqual(after.favoriteModels['write-patch'], { model: config.background.model, thinking: config.background.effort });
+  assert.deepEqual(after.externalHarnesses, { mine, 'hobkin-haiku-high': saved.externalHarnesses['hobkin-haiku-high'] });
+});
+
+test('reset to an unnamed Pi default releases the last projected child, but not a favorite the user has since changed', () => {
+  const { file, keeper, save } = runningHobkin();
+  save({ background: { harness: 'pi', model: null, effort: 'low' }, slots: { fast: { read: { engine: 'pi', model: 'key/api', effort: 'off' } } } });
+  keeper.tick();
+  const saved = read(file);
+  assert.deepEqual(saved.favoriteModels['write-patch'], { model: 'key/api', thinking: 'off' });
+  saved.favoriteModels['read-collect'].model = 'mine/now';
+  atomicJson(file, saved);
+  save({ slots: {} });
+  keeper.tick();
+  assert.deepEqual(read(file).favoriteModels['write-patch'], {});
+  assert.deepEqual(read(file).favoriteModels['read-collect'], { model: 'mine/now', thinking: 'off' });
 });

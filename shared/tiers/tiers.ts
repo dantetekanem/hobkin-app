@@ -1,3 +1,5 @@
+import type { ClaudeTier } from './claude-code.ts'
+
 /**
  * Model tiers for delegated work. hobkin names a tier when it starts an agent, never a model.
  * A tier is a model plus a thinking level. See _specs/017-model-tiers.
@@ -22,7 +24,22 @@ export interface TierSetting {
   effort: Effort
 }
 
+export type SlotRole = 'read' | 'write'
+export type SlotBinding = ({ engine: 'pi' } & TierSetting) | ({ engine: 'claude' } & ClaudeTier)
+export type SlotPairs = Partial<Record<TierId, Partial<Record<SlotRole, SlotBinding>>>>
+export type SlotReport = {
+  engine: 'pi' | 'claude' | 'external'
+  /** For an external binding, the name of the user's profile, not a guess at the model in its arguments. */
+  model: string | null
+  effort: Effort | null
+  kind?: 'claude' | 'opencode' | 'amp' | 'codex'
+  follows: 'tier' | 'read' | null
+} & ({ runs: true } | { runs: false; needs: string })
+export type SlotReports = Record<TierId, Record<SlotRole, SlotReport>>
+
 export interface TiersConfig {
+  /** Bindings of children only. resolveTier and jobs on a tier never consult them. */
+  slots?: SlotPairs
   /** The main chat. It is the lead, not a tier. */
   lead: TierSetting
   /** A tier that is null follows the lead. */
@@ -56,12 +73,15 @@ export interface HostTiers {
   lead: { model: string | null; effort: Effort }
   tiers: Record<TierId, HostTier>
   review: ReviewTiers
+  /** Absent on hosts from before child bindings. */
+  slots?: SlotReports
 }
 
 /** What `tiers.apply` saves: a model and effort for a tier, null to let it follow again, and the tier of a review role. Whatever is left out stays. */
 export interface TiersChange {
   tiers?: Partial<Record<TierId, TierSetting | null>>
   review?: Partial<ReviewTiers>
+  slots?: Partial<Record<TierId, Partial<Record<SlotRole, SlotBinding | null>>>>
 }
 
 export interface ModelChoice {

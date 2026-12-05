@@ -1,4 +1,4 @@
-import { claudeTierName, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
+import { CLAUDE_LEVELS, claudeModelOf, claudeTierName, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import {
   DEFAULT_REVIEW_TIERS,
   REVIEW_ROLES,
@@ -9,6 +9,11 @@ import {
   type ReviewTiers,
   type TierId,
   type TierSetting,
+  type SlotBinding,
+  type SlotReport,
+  type SlotReports,
+  type SlotRole,
+  clampEffort,
   type TiersChange,
   type TiersConfig,
 } from '#shared/tiers/tiers.ts'
@@ -35,6 +40,7 @@ export interface TiersView {
   follows: Record<TierId, Follows>
   /** What the checks run with, once hobkin has said. It says so only through a tier that follows them. */
   checks: Followed | null
+  slots?: SlotReports
 }
 
 /** Without a host every unset tier follows the lead, as the window has always shown. */
@@ -61,7 +67,7 @@ export function fromHost(host: HostTiers, shown: Pick<TiersView, 'config' | 'che
     if (whose === 'background') checks = { model, effort }
   }
   const lead = host.lead.model ? { model: host.lead.model, effort: host.lead.effort } : shown.config.lead
-  return { config: { lead, tiers }, review: { ...host.review }, follows, checks }
+  return { config: { lead, tiers }, review: { ...host.review }, follows, checks, slots: host.slots }
 }
 
 const sameSetting = (a: TierSetting | null, b: TierSetting | null) => a === b || (a !== null && b !== null && a.model === b.model && a.effort === b.effort)
@@ -138,4 +144,47 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 export function migrateSavedTiers(saved: unknown, fallback: TiersConfig): Pick<TiersView, 'config' | 'review'> {
   const config = isObject(saved) && isObject(saved.config) && isObject(saved.config.lead) && isObject(saved.config.tiers) ? (saved.config as unknown as TiersConfig) : fallback
   return { config, review: DEFAULT_REVIEW_TIERS }
+}
+
+export type SlotEdits = NonNullable<TiersChange['slots']>
+export const SLOT_ROLES = ['read', 'write'] as const
+export const SLOT_NEEDS = 'A pi-extended-teams release with the process transport; 2.8.1 only runs external profiles in Herdr.'
+
+/** Child defaults are Pi's tier binding, independently of the run's Claude Code override. Followed rows are
+ * derived anew from the draft: editing a read changes an inherited write, but never an explicit write. */
+export function shownSlot(view: Pick<TiersView, 'config' | 'follows' | 'checks' | 'slots'>, edits: SlotEdits, tier: TierId, role: SlotRole): SlotReport {
+  const saved = view.slots?.[tier][role]
+  const edit = edits[tier]?.[role]
+  if (edit) return edit.engine === 'pi' ? { ...edit, follows: null, runs: true } : { ...edit, follows: null, runs: false, needs: SLOT_NEEDS }
+  if (edit === undefined && saved?.follows === null) return saved
+  if (role === 'write') {
+    const read = shownSlot(view, edits, tier, 'read')
+    // A user's external harness belongs to its own favorite, not to the other role's inherited binding.
+    if (read.follows === null && read.engine !== 'external') {
+      if (saved?.follows === 'read' && saved.model === read.model && saved.effort === read.effort && saved.engine === read.engine) return saved
+      return { ...read, follows: 'read' }
+    }
+  }
+  const { model, effort } = shownTier(view, tier)
+  if (saved?.follows === 'tier' && saved.model === model && saved.effort === effort) return saved
+  const status = saved?.engine === 'pi' && !saved.runs ? { runs: false as const, needs: saved.needs } : { runs: true as const }
+  return { engine: 'pi', model, effort, follows: 'tier', ...status }
+}
+
+export function slotModelId(slot: SlotReport): string | null {
+  return slot.engine === 'external' ? null : slot.engine === 'claude' ? `claude-code/${slot.model}` : slot.model
+}
+
+export function slotName(slot: SlotReport, models: readonly ModelChoice[]): string {
+  if (slot.engine === 'external') return `profile ${slot.model ?? '(unnamed)'}${slot.kind ? ` (${slot.kind})` : ''}`
+  const id = slotModelId(slot)
+  const name = models.find((model) => model.id === id)?.name ?? id ?? "Pi's default"
+  return slot.engine === 'claude' ? `Claude Code · ${name}` : name
+}
+
+export function chooseSlot(model: ModelChoice, effort: Effort): { binding: SlotBinding; moved: Effort | null } {
+  const claude = claudeModelOf(model.id)
+  const level = clampEffort(model, effort)
+  const binding: SlotBinding = claude ? { engine: 'claude', model: claude, effort: CLAUDE_LEVELS.find((candidate) => candidate === level) ?? 'medium' } : { engine: 'pi', model: model.id, effort: level }
+  return { binding, moved: binding.effort === effort ? null : effort }
 }

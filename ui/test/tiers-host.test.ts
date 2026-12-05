@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_REVIEW_TIERS, type HostTiers, type ModelChoice } from '#shared/tiers/tiers.ts'
-import { HOBKIN_FOLLOWS, LEAD_FOLLOWS, followsWords, fromHost, migrateSavedTiers, modelName, ownSetting, shownTier, tiersChange, type TiersView } from '../src/features/tiers/host-tiers.ts'
+import { HOBKIN_FOLLOWS, LEAD_FOLLOWS, shownSlot, slotName, chooseSlot, SLOT_NEEDS, followsWords, fromHost, migrateSavedTiers, modelName, ownSetting, shownTier, tiersChange, type TiersView } from '../src/features/tiers/host-tiers.ts'
 
 const HOST: HostTiers = {
   lead: { model: 'openai/steady', effort: 'medium' },
@@ -107,4 +107,33 @@ test('tiers the window saved before review roles get the default roles, and a va
   assert.deepEqual(migrateSavedTiers({ config }, SHOWN.config), { config, review: DEFAULT_REVIEW_TIERS })
   assert.deepEqual(migrateSavedTiers({ config: 'broken' }, SHOWN.config), { config: SHOWN.config, review: DEFAULT_REVIEW_TIERS })
   assert.deepEqual(migrateSavedTiers(null, SHOWN.config), { config: SHOWN.config, review: DEFAULT_REVIEW_TIERS })
+})
+
+
+test('Reads and Writes follow the tier until bound; only an inherited write follows an edited read', () => {
+  const view = fromHost(HOST, SHOWN)
+  assert.deepEqual(shownSlot(view, {}, 'mid', 'read'), { engine: 'pi', model: 'openai/steady', effort: 'medium', follows: 'tier', runs: true })
+  const read = { engine: 'claude', model: 'haiku', effort: 'low' } as const
+  const write = { engine: 'pi', model: 'openai/quick', effort: 'high' } as const
+  assert.deepEqual(shownSlot(view, { mid: { read } }, 'mid', 'write'), { ...read, follows: 'read', runs: false, needs: SLOT_NEEDS })
+  assert.deepEqual(shownSlot(view, { mid: { read, write } }, 'mid', 'write'), { ...write, follows: null, runs: true })
+  assert.deepEqual(shownSlot(view, { mid: { read, write: null } }, 'mid', 'write'), { ...read, follows: 'read', runs: false, needs: SLOT_NEEDS })
+  assert.equal(shownSlot(view, { mid: { read: null } }, 'mid', 'write').follows, 'tier')
+  assert.equal(tiersChange(view, view), null)
+})
+
+test('a reported profile keeps its name and refusal until that slot is rebound', () => {
+  const view = fromHost(HOST, SHOWN)
+  const profile = { engine: 'external', model: 'write-critical', kind: 'claude', effort: 'high', follows: null, runs: false, needs: 'Transport required' } as const
+  const slots = Object.fromEntries(['fast', 'mid', 'high', 'max'].map((tier) => [tier, { read: shownSlot(view, {}, tier as 'max', 'read'), write: profile }])) as NonNullable<TiersView['slots']>
+  const reported = fromHost({ ...HOST, slots }, view)
+  assert.equal(reported.slots, slots)
+  assert.equal(slotName(profile, []), 'profile write-critical (claude)')
+  const read = { engine: 'pi', model: 'openai/quick', effort: 'low' } as const
+  assert.equal(shownSlot(reported, { max: { read } }, 'max', 'write'), profile)
+  assert.deepEqual(shownSlot(reported, { max: { write: read } }, 'max', 'write'), { ...read, follows: null, runs: true })
+})
+
+test('selecting a Claude slot uses an alias and a supported level, never the Pi model', () => {
+  assert.deepEqual(chooseSlot({ id: 'claude-code/haiku', name: 'haiku', provider: 'Claude Code', efforts: ['low', 'medium'] }, 'high'), { binding: { engine: 'claude', model: 'haiku', effort: 'medium' }, moved: 'high' })
 })

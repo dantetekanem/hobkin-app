@@ -10,7 +10,7 @@ import { resolveDataRoot } from './migration/admission.mjs';
 import { readVersioned } from './file-version.mjs';
 import { enrollment } from './remote/credentials.mjs';
 import { validatePersona } from './persona.mjs';
-import { validateReview, validateTiers } from './tiers.mjs';
+import { validateReview, validateSlots, validateTiers } from './tiers.mjs';
 import { changeSelection, normalizeSelection, validateResourceSelection, resolveResourcePolicy } from './resource-policy.mjs';
 
 export const defaultRoot = () => process.env.HOBKIN_HOME || join(homedir(), '.hobkin');
@@ -171,6 +171,7 @@ export function validateConfig(config, { allowLegacyHarness = false } = {}) {
   if (config.resourceSelection?.version === 2) normalizeSelection(config.resourceSelection);
   else validateResourceSelection(config.resourceSelection);
   validateTiers(config.tiers);
+  validateSlots(config.slots);
   validateReview(config.review);
   // Jobs have no automatic deadline; a timeoutMs left in older configs is ignored.
   if (!Number.isInteger(config.concurrency) || config.concurrency < 1 || config.concurrency > MOST_CONCURRENCY) {

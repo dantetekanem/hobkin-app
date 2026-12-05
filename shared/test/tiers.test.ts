@@ -92,3 +92,14 @@ test('the host takes max for a tier, for hobkin\'s own model and for a durable h
   assert.deepEqual(checkArguments('hobkin.start', { cwd: '~', engine: { kind: 'pi', model, effort: 'max' } }), { ok: true })
   assert.equal(checkArguments('tiers.apply', { tiers: { max: { model, effort: 'turbo' } } }).ok, false, 'a level Pi does not name is refused')
 })
+
+test('child bindings use the engine’s vocabulary, patch one role at a time and never change what resolveTier runs', () => {
+  const binding = { engine: 'claude', model: 'haiku', effort: 'low' } as const
+  const slots = { fast: { read: binding } }
+  assert.deepEqual(resolveTier({ ...CONFIG, slots }, 'fast'), resolveTier(CONFIG, 'fast'))
+  assert.deepEqual(checkArguments('tiers.apply', { slots }), { ok: true })
+  assert.deepEqual(checkArguments('tiers.apply', { slots: { fast: { write: null }, mid: { read: { engine: 'pi', model: 'my-provider/my-model', effort: 'off' } } } }), { ok: true })
+  for (const change of [{ engine: 'x' }, { effort: 'off' }, { model: 'claude-haiku-5-5' }, { unused: true }]) {
+    assert.equal(checkArguments('tiers.apply', { slots: { fast: { read: { ...binding, ...change } } } }).ok, false)
+  }
+})

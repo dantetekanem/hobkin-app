@@ -898,7 +898,7 @@ export class WorkDirector {
     if (isGoal(project)) return this.startGoalDo(project, item, level, cost);
     const branch = item.branch ?? `${BRANCH_PREFIX}${workName(item)}`;
     const resume = Boolean(item.branch);
-    updateItem(this.root, slug, item.id, { state: 'doing', branch }, this.now());
+    updateItem(this.root, slug, item.id, { state: 'doing', branch, producingRunId: null }, this.now());
 
     // A fix on another item's branch is an item of its own, so it gets a tree of its own too.
     const tree = itemTree(this.root, slug, item);
@@ -1052,7 +1052,11 @@ export class WorkDirector {
     const item = readItems(this.root, slug).find(entry => entry.id === id);
     if (!item || ['declined', 'merged', 'dropped'].includes(item.state)) return;
     const checkpoint = run?.result?.workCheckpoint;
-    if (run?.status === 'completed' && !runnableStates.includes(item.state) && !checkpoint) return this.itemFinished(slug, item);
+    if (run?.status === 'completed' && !runnableStates.includes(item.state) && !checkpoint) {
+      // The executing lane, not a later review or the chronology of item events, knows which run produced the finished item.
+      if (['branch', 'pr'].includes(item.state)) updateItem(this.root, slug, id, { producingRunId: run.id }, this.now());
+      return this.itemFinished(slug, item);
+    }
     if (moved) {
       writeState(this.root, slug, { folderNote: 'The folder left the run\'s branch, so the run stopped. Nothing was forced.' });
       this.sayAboutFolder(slug, `${this.folderOf(slug)} left the branch for "${item.title}" while it ran, so that run stopped. Nothing was forced.`);

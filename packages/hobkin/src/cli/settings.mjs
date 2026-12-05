@@ -5,7 +5,8 @@ import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { atomicJson, loadConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
-import { assertTier, reviewTiers, tierBinding, tierNames, validateReview } from './tiers.mjs';
+import { assertTier, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
+import { reconcileTeamsTiers, slotReports, teamsSettingsFile, teamsTiers } from './teams-tiers.mjs';
 
 // A tier is a scope of its own, by its name. `all` is the chat, the checks and the routines, as it always was.
 const scopes = ['main', 'background', 'routines', 'all', ...tierNames];
@@ -178,17 +179,18 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   return { scope, persisted: { status: 'complete', settings: safeSnapshot(root, scope, scheduleId), completed }, activeRuntime, unchangedScopes: scopesFor(state.targets) };
 }
 /** The tiers as a settings window shows them: the chat's own model, every tier as it runs now, and the tier of each review role. */
-export function readTiers(root) {
+export function readTiers(root, teamsHome, writeProblem) {
   const config = loadConfig(resolveDataRoot(root));
-  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config) };
+  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem) };
 }
 
 /**
  * Saves tiers and review tiers in one write, or nothing at all. `tiers` gives a tier a model and an effort of its own,
  * or null to let it follow again; `review` names the tier of a review role. Every model is checked against Pi's
- * catalog and credentials, and every effort against what its model offers, before anything is written.
+ * catalog and credentials for Pi, or Claude Code's aliases and levels, before anything is written. A child patch
+ * changes only its named roles; it never replaces the model a run uses.
  */
-export async function updateTiers(root, { tiers = {}, review = {} } = {}, { modelRuntime } = {}) {
+export async function updateTiers(root, { tiers = {}, review = {}, slots } = {}, { modelRuntime, teamsHome } = {}) {
   root = resolveDataRoot(root);
   const config = loadConfig(root);
   const own = { ...config.tiers };
@@ -205,9 +207,31 @@ export async function updateTiers(root, { tiers = {}, review = {} } = {}, { mode
   }
   validateReview(review);
   const next = { ...config, tiers: own, ...(Object.keys(review).length || config.review ? { review: { ...reviewTiers(config), ...review } } : {}) };
+  if (slots !== undefined) {
+    validateSlots(slots, { patch: true });
+    next.slots = { ...config.slots };
+    for (const [name, changes] of Object.entries(slots)) {
+      const pair = { ...next.slots[name] };
+      for (const [role, binding] of Object.entries(changes)) {
+        if (binding === null) delete pair[role];
+        else {
+          if (binding.engine === 'pi') {
+            const model = resolveModel(binding.model, modelRuntime);
+            const levels = getSupportedThinkingLevels(model);
+            if (!levels.includes(binding.effort)) throw Error(`slots.${name}.${role}.effort on ${binding.model} must be one of ${levels.join(', ')}`);
+          }
+          pair[role] = binding;
+        }
+      }
+      if (Object.keys(pair).length) next.slots[name] = pair;
+      else delete next.slots[name];
+    }
+    if (!Object.keys(next.slots).length) delete next.slots;
+  }
   if (!Object.keys(own).length) delete next.tiers;
   atomicJson(join(root, 'config.json'), next);
-  return readTiers(root);
+  const result = teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config)) : null;
+  return readTiers(root, teamsHome, result?.problem);
 }
 
 function scopesFor(targets) { return ['main', 'background', 'routines'].filter(scope => !targets[scope]); }

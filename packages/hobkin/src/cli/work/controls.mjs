@@ -73,7 +73,7 @@ const toldOfMerge = (project, item, did, line) => ({
 function cardReply(project, item, did, sentence) {
   const named = `"${item.title}" on ${nameOf(project)}`;
   const linked = item.pr ? `${named} (${item.pr})` : named;
-  return reply(sentence(named), { told: toldOf(project, item, did, sentence(linked)) });
+  return reply(sentence(named), { runId: item.producingRunId || undefined, told: toldOf(project, item, did, sentence(linked)) });
 }
 
 // Long enough for a session to do the job, and short enough that a hand-off nothing came of brings its card back.
@@ -108,7 +108,7 @@ export function handOff(root, { project, item, why, now, also = {} }, { asked, d
     asked,
     why,
   };
-  return reply(message, { handOff: job, told: toldOf(project, item, did, message) });
+  return reply(message, { runId: item.producingRunId || undefined, handOff: job, told: toldOf(project, item, did, message) });
 }
 
 // A job queued while work mode waits starts only once that ends, and the reply says so.
@@ -579,7 +579,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   const message = part
     ? `Landed the checked part of "${title}" in ${base} on ${nameOf(project)}. The item stays open for what is left. Nothing was pushed.`
     : `Merged "${title}" into ${base} on ${nameOf(project)}.${alongside} Nothing was pushed.`;
-  return reply(message, { target, route, part, told: toldOfMerge(project, item, part ? 'landed its checked part locally' : 'merged it locally', message) });
+  return reply(message, { runId: item.producingRunId || undefined, target, route, part, told: toldOfMerge(project, item, part ? 'landed its checked part locally' : 'merged it locally', message) });
 }
 
 const MERGE_PR_TIMEOUT_MS = 2 * 60000;
