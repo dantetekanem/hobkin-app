@@ -65,6 +65,7 @@ type Names = readonly (string | RegExp)[]
 
 const OWN_AT_HOME: Names = [
   'skills', // skills-extension.mjs: the skills the user picked, one folder or a link to one each
+  'ui-settings.json', // host/src/ui-settings-file.ts: the window's preferences, which the user can edit as JSON
   'AGENTS.md', // directions.mjs; host/src/directions.ts
   'answers.jsonl', // questions.mjs
   'canvas', // canvas.mjs; host/src/canvases.ts
