@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { hobkinOfAgent, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { agentsFrom } from '../src/lib/host/frame.ts'
-import { agentGroups, durableAgents, listedAgents } from '../src/features/hobkins/list.ts'
+import { agentGroups, durableAgents, listedAgents, listedAgent } from '../src/features/hobkins/list.ts'
 
 const base = { turns: 2, last: null, waiting: null, createdAt: '2026-11-13T10:00:00.000Z' } as const
 
@@ -53,6 +53,9 @@ test('a durable hobkin stays listed and its turns are not agents', () => {
   const nightly = { id: 'hobkin.nightly:2026-11-13', title: 'Nightly', state: 'running', kind: 'background', scheduleId: 'hobkin.nightly' } as const
   assert.deepEqual(agentsFrom({ runs: [nightly, turn] }).map(({ id }) => id), ['hobkin.nightly:2026-11-13'])
 
+  for (const row of listed) assert.deepEqual(listedAgent(snapshot, row.id), row)
+  assert.equal(listedAgent(snapshot, turn.id), undefined)
+  assert.equal(listedAgent(snapshot, 'missing'), undefined)
   const [busy, idle] = listed
   assert.deepEqual(
     { doing: busy!.doing, mood: busy!.mood, update: busy!.update, project: busy!.project, tier: busy!.tier, kind: busy!.kind, durable: busy!.durable },

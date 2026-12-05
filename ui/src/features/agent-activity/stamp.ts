@@ -1,4 +1,4 @@
-import { clockSeconds, dayKey, timeOf } from '../reports/time.ts'
+import { clockSeconds, timeOf } from '../reports/time.ts'
 
 /**
  * When a row of an agent's work happened, as its page writes it beside the row: the time to the second in the
@@ -25,11 +25,14 @@ const whole = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle:
 export function stampOf(value: number | string | null | undefined, now: number): Stamp | null {
   const at = timeOf(value)
   if (at === null) return null
-  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear()
+  const date = new Date(at)
+  const today = new Date(now)
+  const sameYear = date.getFullYear() === today.getFullYear()
+  const sameDay = sameYear && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()
   return {
     time: clockSeconds(at),
-    date: dayKey(at) === dayKey(now) ? null : (sameYear ? day : dayInYear).format(at),
-    iso: new Date(at).toISOString(),
+    date: sameDay ? null : (sameYear ? day : dayInYear).format(at),
+    iso: date.toISOString(),
     full: whole.format(at),
   }
 }

@@ -217,18 +217,20 @@ function duration(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`
 }
 
+function ElapsedTime({ started }: { started: number }) {
+  return duration(useNow(true) - started)
+}
+
 /**
  * How a call stands, in a word and a mark. A running one breathes and counts its time. One that finished with a
  * `warning` (a call inside it that did not pass) carries the warning mark in the tick's place, the warning its title.
  */
 export function StateMark({ state, time, exitCode, warning }: { state: CallState; time?: EntryTime; exitCode?: number; warning?: string }) {
-  const running = state === 'running'
-  const now = useNow(running && time?.started !== undefined, 1000)
-  if (running) {
+  if (state === 'running') {
     return (
       <span className="flex shrink-0 items-center gap-1.5 text-[11px] opacity-70 tabular-nums">
         <span className="aa-running size-1.5 rounded-full bg-current" aria-hidden="true" />
-        {time?.started !== undefined ? duration(now - time.started) : 'running'}
+        {time?.started !== undefined ? <ElapsedTime started={time.started} /> : 'running'}
       </span>
     )
   }
@@ -456,7 +458,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
   const { open: shown, toggle: toggleShown } = useBlock('shell', `command:${command.id}`)
   const { open: all, toggle, box } = useUnfold<HTMLDivElement>()
   const whole = useWhole(command.id)
-  const tail = tailOf(command.output, all ? Number.MAX_SAFE_INTEGER : command.state === 'done' ? DONE_LINES : TAIL_LINES)
+  const tail = shown && whole.text === null ? tailOf(command.output, all ? Number.MAX_SAFE_INTEGER : command.state === 'done' ? DONE_LINES : TAIL_LINES) : null
   const lines = command.command.split('\n')
   return (
     <div
@@ -486,7 +488,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
         <div className="px-3.5 pb-2.5">
           <CodeText unframed text={whole.text} language={null} label={`Output of ${lines[0]}`} />
         </div>
-      ) : shown && (tail.lines.length || command.failure) ? (
+      ) : tail && (tail.lines.length || command.failure) ? (
         <div className="px-3.5 pb-2.5">
           {tail.hidden && !all ? <p className="mb-0.5 text-[11px] opacity-50">{tail.hidden === 1 ? '1 line above' : `${tail.hidden.toLocaleString('en-US')} lines above`}</p> : null}
           {tail.lines.length ? (
