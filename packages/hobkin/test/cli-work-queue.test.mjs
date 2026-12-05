@@ -12,10 +12,11 @@ import {
 } from '../src/cli/work/store.mjs';
 import { prepareTree } from '../src/cli/work/tree.mjs';
 import { unmergedNow } from '../src/cli/work/unmerged.mjs';
-import { director, HOUR, studied } from './helpers/work-director.mjs';
+import { director as makeDirector, HOUR, studied, waitFor } from './helpers/work-director.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
 import { branched, git, pull, repository, withOrigin } from './helpers/work-fixture.mjs';
 
+const director = t => makeDirector(t, { drain: true });
 const brief = 'Evidence, who benefits, the first change, the proof.';
 const item = (key, details = {}) => ({ key, kind: 'fix', title: key, brief, impact: 'high', effort: 'small', ...details });
 const untilAborted = request => new Promise(resolve => {
@@ -23,9 +24,31 @@ const untilAborted = request => new Promise(resolve => {
   request.signal.addEventListener('abort', resolve, { once: true });
 });
 
+test('a missing director event fails with its own diagnostic', async () => {
+  await assert.rejects(waitFor(() => false, 'agent start', { timeoutMs: 20 }), /Timed out waiting for agent start/);
+});
+
+test('director teardown releases a pending agent before removing its home', async () => {
+  let cleanup;
+  const h = director({ after: fn => { cleanup = fn; } });
+  try {
+    studied(h, 'api');
+    fileItem(h.root, 'api', item('fix'), h.clock);
+    const release = h.deferred();
+    h.agent = () => release.promise;
+    await h.startedRun();
+    assert.equal(h.runner.jobs.size, 1);
+  } finally {
+    await cleanup();
+  }
+  assert.equal(h.runtime.active.size, 0);
+  assert.equal(h.runner.jobs.size, 0);
+  assert.equal(existsSync(h.base), false);
+});
+
 test('twenty chosen projects start only the top of the plan, spaced out, and the rest wait their turn', async t => {
   const h = director(t);
-  const release = Promise.withResolvers();
+  const release = h.deferred();
   h.agent = () => release.promise;
   writeMode(h.root, { startGapMs: 300000 });
   const names = Array.from({ length: 20 }, (_, index) => `project-${index}`);
@@ -35,7 +58,7 @@ test('twenty chosen projects start only the top of the plan, spaced out, and the
   }
 
   await h.director.tick();
-  while (!h.calls.length) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.calls.length > 0, 'first agent call');
   await h.director.tick();
   await new Promise(resolve => setTimeout(resolve, 50));
 
@@ -44,7 +67,7 @@ test('twenty chosen projects start only the top of the plan, spaced out, and the
 
   h.clock += 300000;
   await h.director.tick();
-  while (h.calls.length < 2) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.calls.length >= 2, 'second agent call');
 
   h.clock += 300000;
   await h.director.tick();
@@ -170,7 +193,7 @@ test('a dirty folder falls back to a worktree, says so, and nothing in the folde
   writeFileSync(join(checkout, 'notes.txt'), 'mine\n');
   const before = git(checkout, 'status', '--porcelain=v1', '--branch');
   const filed = fileItem(h.root, 'api', item('fix'), h.clock);
-  const release = Promise.withResolvers();
+  const release = h.deferred();
   h.agent = () => release.promise;
 
   await h.startedRun();
@@ -202,7 +225,7 @@ test('the user switching branches mid-run stops the run, and the item stays in t
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  while (!h.director.running()[0]?.folder) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
 
   git(checkout, 'switch', '-qc', 'my-work');
   writeFileSync(join(checkout, 'mine.txt'), 'theirs\n');
@@ -233,7 +256,7 @@ test('a run rebasing in the folder keeps going, because a rebase reads as no bra
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  while (!h.director.running()[0]?.folder) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
   insideARebase(checkout, h.director.running()[0].folder.branch);
   assert.equal(git(checkout, 'branch', '--show-current'), '');
 
@@ -251,7 +274,7 @@ test('a pr-fix item always runs in a worktree, because a rebase must never be le
   git(checkout, 'branch', 'hobkin/old');
   const filed = fileItem(h.root, 'api', item('Rebase hobkin/old', { kind: 'pr-fix' }), h.clock);
   updateItem(h.root, 'api', filed.id, { branch: 'hobkin/old' }, h.clock);
-  const release = Promise.withResolvers();
+  const release = h.deferred();
   h.agent = () => release.promise;
 
   await h.startedRun();
@@ -276,7 +299,7 @@ test('cancelling a run stuck getting ready holds no tick, so checks carry on', a
   const h = director(t);
   const checkout = studied(h, 'api');
   fileItem(h.root, 'api', item('fix'), h.clock);
-  const ready = Promise.withResolvers();
+  const ready = h.deferred();
   h.director.place = () => ready.promise;
   await h.director.tick();
   requestCancel(h.root, h.director.running()[0].id);
@@ -294,7 +317,7 @@ test('stopping a run whose folder moved holds no tick', async t => {
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  while (!h.director.running()[0]?.folder) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
   h.runner.kill = neverBack;
   git(checkout, 'switch', '-qc', 'my-work');
 
@@ -463,7 +486,7 @@ test('the folder stays guarded after work mode is turned off, because the agent 
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  while (!h.director.running()[0]?.folder) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
 
   writeMode(h.root, { enabled: false });
   await h.director.tick();
@@ -575,7 +598,7 @@ test('a second run on one repository waits when small, and takes a worktree when
   fileItem(h.root, 'api', item('first', { urgent: true, effort: 'small' }), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  while (!h.director.running()[0]?.folder) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
   assert.equal(h.calls[0].cwd, checkout);
 
   fileItem(h.root, 'api', item('small second'), h.clock);
@@ -894,12 +917,12 @@ test('one max run at a time and six a day, and its count shows', async t => {
   studied(h, 'api', 'max');
   fileItem(h.root, 'api', item('a'), h.clock);
   fileItem(h.root, 'api', item('b', { effort: 'medium' }), h.clock);
-  const release = Promise.withResolvers();
+  const release = h.deferred();
   h.agent = () => release.promise;
   t.after(() => release.resolve());
 
   await h.director.tick();
-  while (!h.calls.length) await new Promise(resolve => setTimeout(resolve, 10));
+  await waitFor(() => h.calls.length > 0, 'first agent call');
   await h.director.tick();
   await new Promise(resolve => setTimeout(resolve, 30));
 
