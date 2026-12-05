@@ -109,7 +109,7 @@ test('a tick plans once, and its director, Work status and YOLO view read that o
   assert.equal(work.queued, plans[0].entries.filter(entry => !entry.skipped).length);
   assert.ok(work.yolo, 'the YOLO view comes from the same look');
   await app.tickWork();
-  assert.equal(plans.length, 2, 'the next tick plans again: nothing is kept past its tick');
+  assert.equal(plans.length, 1, 'an unchanged idle tick reuses its plan');
   await h.settled();
 });
 
