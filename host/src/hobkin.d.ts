@@ -56,6 +56,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     }>
     continueInProject?(id: string, args: { fromRun: string; cwd: string; revision: string; task: string; expectedWorker?: PoolTarget; testing?: boolean; subagentMachine?: PoolTarget }): Promise<{ id: string; run: string | null }>
     read(id: string): Promise<HobkinConversation>
+    image?(id: string, run: string, row: string, ordinal: number): Promise<unknown>
     /**
      * The main hobkin's message to one, never the user's words. While it waits they start its next turn, recorded as
      * from the main hobkin; while it works they wait for that turn to end (`queued`, and no `run` yet). Absent in a

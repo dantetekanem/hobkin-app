@@ -19,8 +19,9 @@ export interface SentNote {
   at: number
   run: string
   started: boolean
-  /** The images that went with it. The window keeps their previews; hobkin keeps no copy apart from the turn. */
+  /** The images that went with it. The window keeps their previews; the original bytes in the saved turn can be read separately. */
   images?: readonly Attachment[]
+  storedCount?: number
   /** The id it was sent with, which hobkin's receipt names once the turn it reached read it in. */
   noteId?: string
   /** When that turn read it in, by hobkin's receipt. Kept once seen, so a receipt hobkin lets go never takes it back. */
@@ -163,7 +164,7 @@ const NO_STEPS: Readonly<Record<string, TurnActivity>> = {}
  * turn a schedule began opens with its wake (`wake.ts`) in its message's place.
  */
 export type PageRow =
-  | { kind: 'said'; key: string; text: string; delivery: Delivery | null; from: string | null; at: number | null; images?: readonly Attachment[]; run?: string }
+  | { kind: 'said'; key: string; text: string; delivery: Delivery | null; from: string | null; at: number | null; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; run?: string }
   | { kind: 'wake'; key: string; wake: ScheduleWake; at: number | null; run: string }
   | { kind: 'step'; key: string; step: Step; ended: boolean; run: string }
   | { kind: 'answer'; key: string; turn: ShownTurn; at: number | null; run: string }
@@ -227,7 +228,7 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
   const rows: PageRow[] = []
   const saidIn = (turn: ShownTurn, note: PageNote): PageRow => {
     const delivery = note === pending ? 'sending' : addedDelivery(turn, note)
-    return { ...said(note, delivery), run: turn.run }
+    return { ...said(note, delivery), run: turn.run, ...(note.noteId && note.storedCount ? { stored: { run: turn.run, row: note.noteId, count: note.storedCount } } : {}) }
   }
   // A turn's steps, with what the user added where it was sent.
   const exchange = (turn: ShownTurn, notes: readonly PageNote[], steps: TurnActivity, ended: boolean) => {
@@ -252,8 +253,8 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
     const wake = scheduleWakeOf(turn.asked)
     if (wake) {
       rows.push({ kind: 'wake', key: turn.askedKey, wake, at: turn.askedWhen, run: turn.run })
-    } else if (turn.asked || images.images) {
-      rows.push({ kind: 'said', key: turn.askedKey, text: turn.asked, delivery: askedDelivery, from, at: turn.askedWhen, ...images, run: turn.run })
+    } else if (turn.asked || images.images || turn.images) {
+      rows.push({ kind: 'said', key: turn.askedKey, text: turn.asked, delivery: askedDelivery, from, at: turn.askedWhen, ...images, ...(turn.images ? { stored: { run: turn.run, row: 'asked', count: turn.images } } : {}), run: turn.run })
     }
 
     const notes: readonly PageNote[] = turn === into && pending ? [...turn.notes, pending] : turn.notes
@@ -380,7 +381,7 @@ const NONE_TAKEN_BACK: ReadonlySet<string> = new Set()
 /**
  * The notes the user sent, with what hobkin kept of those this window no longer has: sent from a page that a reload, a
  * hot update or another screen has taken away since. Each joins in the order it was sent, under its turn's run, as the
- * page would have it had it sent it now, without its images. A note this window still has stays as it is, so with nothing
+ * page would have it had it sent it now, with references to saved images. A note this window still has stays as it is, so with nothing
  * new the same notes come back. One the user took back into the box, by its id in `takenBack`, never comes back: a
  * conversation read before then still holds it.
  */
@@ -389,12 +390,13 @@ export function withKept(sent: readonly SentNote[], turns: readonly HobkinTurn[]
   const kept = turns.flatMap(({ run, notes = [] }) =>
     notes
       .filter(({ noteId }) => !known.has(noteId) && !takenBack.has(noteId))
-      .map(({ noteId, text, at, queue, receivedAt }): SentNote => ({
+      .map(({ noteId, text, at, queue, receivedAt, images }): SentNote => ({
         text,
         at,
         run,
         started: false,
         noteId,
+        ...(images ? { storedCount: images } : {}),
         ...(receivedAt === undefined ? {} : { receivedAt }),
         // An interrupting note began over at once, so it waits for nothing.
         ...(queue === 'interrupt' ? {} : { queue }),

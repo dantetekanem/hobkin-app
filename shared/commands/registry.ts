@@ -981,6 +981,11 @@ export const COMMANDS = {
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
     hobkin: true,
   },
+  'hobkin.image': {
+    description: 'Read one original user image from a durable chat row, not from another conversation.',
+    runs: 'host',
+    args: Type.Object({ id: hobkinId, run: words(256), row: words(256), ordinal: Type.Integer({ minimum: 0, maximum: 99 }) }, { additionalProperties: false }),
+  },
   'autoresearch.read': {
     description:
       "Read the pi-autoresearch session in a durable hobkin's folder, for its page's dashboard: the folder pi-autoresearch works in, whether its loop is on, paused or off, its playbook and its log. Null when the folder has no session, and for a hobkin on Claude Code.",
@@ -2084,6 +2089,7 @@ export interface CommandResults {
   /** What it works on now, or from when, in words. */
   'hobkin.change': { message: string }
   'hobkin.read': HobkinConversation
+  'hobkin.image': StoredImage | null
   'autoresearch.read': AutoresearchView | null
   'hobkin.list': { hobkins: HobkinReach[] }
   /** `started`: the words began its next turn, which is `run`. `queued`: they wait for the turn in flight to end, so no run yet. */

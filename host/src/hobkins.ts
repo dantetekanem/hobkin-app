@@ -10,6 +10,7 @@ import { claudeChange, claudeEngineWords } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 import { changeFrom } from './model-name.ts'
+import { rasterImage } from './message-images.ts'
 
 /**
  * The durable hobkins' commands (034-durable-hobkins), passed to hobkin's runtime as they are. The window starts,
@@ -221,6 +222,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       return ask((all) => all.pageShown!(id))
     },
     'hobkin.read': ({ id }) => ask((hobkins) => hobkins.read(id)),
+    'hobkin.image': ({ id, run, row, ordinal }) => ask(async (hobkins) => rasterImage(await hobkins.image?.(id, run, row, ordinal))),
     'hobkin.list': () => ask((hobkins) => {
       if (!hobkins.reach) throw new Unavailable(NO_MESSAGES)
       return hobkins.reach()

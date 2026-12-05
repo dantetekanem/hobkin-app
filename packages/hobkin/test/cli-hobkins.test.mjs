@@ -295,6 +295,41 @@ test('a message to a durable hobkin takes the images the user attached, as its n
   assert.equal((await turns.nth(1)).request.images, undefined);
 });
 
+test('two original screenshots on a durable text row are recoverable after reopening the app', async t => {
+  const h = fixture(t);
+  const before = fakeTurns();
+  let app = await h.openApp({ runHarness: before.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } });
+  const pictures = [{ type: 'image', data: 'YQ==', mimeType: 'image/png' }, { type: 'image', data: 'Yg==', mimeType: 'image/jpeg' }];
+  const { run } = await app.hobkins.say(id, { text: 'Wallpaper keeps coming back', images: pictures });
+  const call = await before.nth(0);
+  const noteId = randomUUID();
+  await app.hobkins.say(id, { text: 'Another screenshot', noteId, images: [pictures[0]] });
+  const stamp = Date.now();
+  // A selected Pi branch, as the durable process persists it. Simulates an existing home without image metadata.
+  const transcript = [
+    { type: 'session', version: 3, id: randomUUID() },
+    { type: 'message', id: 'a', parentId: null, message: { role: 'user', timestamp: stamp, content: [{ type: 'text', text: call.request.prompt }, ...call.request.images] } },
+    { type: 'message', id: 'b', parentId: 'a', message: { role: 'user', timestamp: stamp, content: [{ type: 'text', text: call.heard[0] }, ...call.pictures[0]] } },
+  ];
+  writeFileSync(call.request.sessionFile, transcript.map(entry => JSON.stringify(entry)).join('\n') + '\n');
+  answer(call, 'Fixed.');
+  await waitingNow(app, id);
+  await app.close();
+  app = await h.openApp({ runHarness: fakeTurns().runHarness });
+  const restored = (await app.hobkins.read(id)).turns[0];
+  assert.equal(restored.asked, 'Wallpaper keeps coming back');
+  assert.equal(restored.images, 2);
+  assert.equal(restored.notes[0].images, 1);
+  assert.deepEqual(await app.hobkins.image(id, run, 'asked', 0), pictures[0]);
+  assert.deepEqual(await app.hobkins.image(id, run, 'asked', 1), pictures[1]);
+  assert.deepEqual(await app.hobkins.image(id, run, noteId, 0), pictures[0]);
+  assert.equal(await app.hobkins.image(id, run, 'asked', 2), null);
+  const other = await app.hobkins.start({ cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } });
+  assert.equal(await app.hobkins.image(other.id, run, 'asked', 0), null);
+});
+
 test('a hobkin and its turns are still there after a restart, and a cut-off turn reads as cut off', async t => {
   const h = fixture(t);
   const before = fakeTurns();

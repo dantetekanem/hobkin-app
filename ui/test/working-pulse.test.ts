@@ -11,10 +11,10 @@ import { readViews } from './view-draws.ts'
  */
 
 const STARTED = Date.parse('2026-12-03T10:00:00Z')
-const NOW = STARTED + 123_000
+let NOW = STARTED + 123_000
 const pulse = { startedAt: STARTED, lastTokenAt: NOW, phase: 'thinking', direction: 'down', tokens: 4_200 }
 const settings: { workingVerbs: unknown } = { workingVerbs: undefined }
-const host = { snapshot: { pulses: { 'run-1': pulse } } }
+const host: { snapshot: { pulses: Record<string, typeof pulse> } } = { snapshot: { pulses: { 'run-1': pulse } } }
 /** Settings' Movement, as `useStill` reads it, and whether nobody has touched the window lately (`useResting`). */
 const motion = { still: true, resting: false }
 
@@ -27,7 +27,7 @@ readViews({
 })
 const { WorkingPulse } = await import('../src/features/pulse/Pulse.tsx')
 const { DEFAULT_WORKING_VERBS } = await import('../src/features/settings/working-verbs.ts')
-const draw = () => renderToStaticMarkup(createElement(WorkingPulse, { run: 'run-1', fallback: 'Thinking' }))
+const draw = (activeFallback = false) => renderToStaticMarkup(createElement(WorkingPulse, { run: 'run-1', fallback: 'Thinking', activeFallback }))
 
 test('the working line draws whatever shape the verbs setting holds, and keeps its time and tokens', () => {
   for (const shape of [
@@ -44,6 +44,34 @@ test('the working line draws whatever shape the verbs setting holds, and keeps i
     const verb = /tabular-nums">([^<…]+)…/.exec(html)?.[1]
     assert.ok(verb && ['Thinking', 'Pondering', ...DEFAULT_WORKING_VERBS.thinking.split('\n')].includes(verb), `${JSON.stringify(shape)}: ${verb}`)
     assert.match(html, /\(2m 3s · ↓ 4\.2k tokens\)/, JSON.stringify(shape))
+  }
+})
+
+test('a missing main pulse still animates the durable chat line while work remains active', () => {
+  const pulses = { ...host.snapshot.pulses }
+  try {
+    settings.workingVerbs = undefined
+    delete host.snapshot.pulses['run-1']
+    motion.still = false
+    motion.resting = false
+    NOW = STARTED
+    const active = draw(true)
+    assert.match(active, /Thinking…/)
+    assert.match(active, /pulse-shine/, 'the active fallback animates instead of showing plain Thinking')
+    assert.equal(draw(), 'Thinking', 'callers without an active fallback keep their idle fallback')
+    motion.still = true
+    const reduced = draw(true)
+    assert.doesNotMatch(reduced, /pulse-shine/, 'reduced motion keeps the active verb still')
+    motion.still = false
+    motion.resting = true
+    const resting = draw(true)
+    assert.doesNotMatch(resting, /pulse-shine/, 'resting keeps the active verb still')
+  } finally {
+    host.snapshot.pulses = pulses
+    motion.still = true
+    motion.resting = false
+    NOW = STARTED + 123_000
+    settings.workingVerbs = undefined
   }
 })
 

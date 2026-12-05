@@ -76,6 +76,8 @@ export interface HobkinTurn {
   n: number
   run: string
   asked: string
+  /** Number of originals in the turn-opening message, recovered from its own saved conversation. */
+  images?: number
   /** Who asked. The runtime always says; one from before messages between hobkins leaves it out, which means the user. */
   from?: HobkinSender
   askedAt: string

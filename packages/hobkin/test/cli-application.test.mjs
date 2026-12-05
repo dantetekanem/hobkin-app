@@ -2695,6 +2695,66 @@ test('a pasted image reaches the model as an image, and the saved chat keeps onl
   assert.equal(chat.images, 1);
 });
 
+test('a restarted chat recovers both original screenshots from its current transcript after a context edit', async t => {
+  const h = fixture(t);
+  const first = png(10, 10), second = png(20, 20);
+  let bytes = first;
+  const app = await h.openApp({ clipboard: { ...clipboardWith(first), getImage: async () => bytes } });
+  t.after(() => app.close());
+  const one = (await app.pasteImage()).image;
+  bytes = second;
+  const two = (await app.pasteImage()).image;
+  await app.send('Look at these screenshots', null, [one, two]);
+  await app.runtime.mainWork;
+  const sent = (await app.refresh()).messages.find(message => message.role === 'user');
+  assert.equal(sent.images, 2);
+  const { sessionId, sessionFile } = app.runtime.main;
+  await app.close();
+
+  const verify = async restored => {
+    assert.equal(restored.runtime.main.sessionId, sessionId);
+    const view = await restored.refresh();
+    const rows = view.messages.filter(message => message.role === 'user');
+    assert.equal(rows.length, 1, 'a recovery must not duplicate rows or show a sibling branch');
+    const [row] = rows;
+    assert.equal(row.id, sent.id);
+    assert.equal(row.content, 'Look at these screenshots');
+    assert.equal(row.images, 2);
+    for (const [ordinal, picture] of [first, second].entries()) {
+      assert.deepEqual(restored.messageImage({ sessionId, messageId: row.id, ordinal }), { mimeType: 'image/png', data: picture.toString('base64') });
+      assert.equal(JSON.stringify(view).includes(picture.toString('base64')), false);
+    }
+    assert.equal(restored.messageImage({ sessionId, messageId: row.id, ordinal: 2 }), null);
+    assert.equal(restored.messageImage({ sessionId: 'other', messageId: row.id, ordinal: 0 }), null);
+  };
+  const normal = await h.openApp();
+  t.after(() => normal.close());
+  await verify(normal);
+  await normal.close();
+
+  // Pi keeps the original message on its selected branch but may edit or omit its model context.
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const manager = SessionManager.open(sessionFile);
+  const entry = manager.getBranch().find(entry => entry.type === 'message' && entry.message.role === 'user');
+  const leaf = manager.getLeafId();
+  manager.branch(entry.id);
+  manager.appendMessage({ role: 'user', content: [{ type: 'image', mimeType: 'image/png', data: png(30, 30).toString('base64') }], timestamp: Date.now() });
+  manager.branch(leaf);
+  manager.appendContextEdit(entry.id, { content: [{ type: 'text', text: 'Look at these screenshots' }] });
+  const restored = await h.openApp();
+  t.after(() => restored.close());
+  assert.equal(restored.runtime.messages().find(message => message.role === 'user').content.some(part => part.type === 'image'), false);
+  await verify(restored);
+  await restored.close();
+
+  const edited = SessionManager.open(sessionFile);
+  edited.appendContextEdit(entry.id, null);
+  const omitted = await h.openApp();
+  t.after(() => omitted.close());
+  assert.equal(omitted.runtime.messages().some(message => message.role === 'user'), false);
+  await verify(omitted);
+});
+
 test('an image stays on disk when its message fails, so it can go again', async t => {
   const h = fixture(t);
   const app = await h.openApp({ clipboard: clipboardWith(png(10, 10)) });

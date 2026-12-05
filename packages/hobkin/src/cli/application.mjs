@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { HobkinRuntime, MAIN_BUSY, MAX_MESSAGE_BYTES, controlWait, descendantReceipt } from './runtime.mjs';
+import { ChatImages } from './chat-images.mjs';
 import { createOwnedLifecycle } from './owned-agent-lifecycle.mjs';
 import { HobkinRunner } from './runner.mjs';
 import { JobActivity, MOST_OUTPUT, MOST_STEPS } from './job-activity.mjs';
@@ -267,6 +268,12 @@ export class HobkinApplication {
   openedAt = Date.now();
   returnLookedAt = -Infinity;
 
+  chatImages = new ChatImages();
+
+  shownChat() {
+    return visibleChatMessages(this.chatImages.restore(this.runtime.main, this.runtime.messages(), visibleChatMessages));
+  }
+
   /** Lazy bytes for an already-visible image, scoped to the selected main session. */
   messageImage({ sessionId, messageId, ordinal } = {}) {
     const main = this.runtime.main;
@@ -274,7 +281,7 @@ export class HobkinApplication {
       || sessionId !== main.sessionId || !/^[a-f0-9]{64}$/.test(messageId)
       || !Number.isInteger(ordinal) || ordinal < 0
       || !this.snapshot.messages?.some(message => message.id === messageId)) return null;
-    const shown = visibleChatMessages(this.runtime.messages());
+    const shown = this.shownChat();
     if (this.runtime.main !== main || main.sessionId !== sessionId) return null;
     const index = shown.findIndex((message, index) => chatMessage(message, index, shown).id === messageId);
     const part = shown[index]?.content?.filter?.(part => part.type === 'image')[ordinal];
@@ -907,7 +914,7 @@ export class HobkinApplication {
     }
     const unsettled = this.runtime.mainBusy || this.runtime.main?.isStreaming || this.runtime.mainFault;
     const messages = foldFinishedLines([
-      ...inReadOrder(visibleChatMessages(this.runtime.messages()).map((message, index, shown) => chatMessage(message, index, shown, unsettled))),
+      ...inReadOrder(this.shownChat().map((message, index, shown) => chatMessage(message, index, shown, unsettled))),
       ...notices.map(message => ({ message, time: messageTime(message) })),
     ].map((entry, index) => ({ ...entry, index }))
       .sort((left, right) => {

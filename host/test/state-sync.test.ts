@@ -44,6 +44,17 @@ test('the steps between two conversations rebuild the second from the first', ()
   }
 })
 
+test('a reopened conversation hydrates image-only messages as well as text and images', () => {
+  const picture: ChatMessage = { id: 'picture', role: 'user', content: '', images: 2 }
+  const screenshots: ChatMessage = { id: 'screenshots', role: 'user', content: 'Look at these', images: 2 }
+  const facts = { owner: { state: 'opening' } as const, signIn: { status: 'unknown' } as const, models: null, snapshot: { messages: [picture, screenshots, message('blank', ' ')] } }
+  const sync = new StateSync(facts)
+  sync.update(facts)
+  const hydrated = applyHostMessage(initialHostState, sync.full())
+  assert.deepEqual(hydrated.messages, [picture, screenshots])
+  assert.deepEqual(sync.shown(), [picture.id, screenshots.id])
+})
+
 test('appearance travels on changes and resets, and older hosts clear the wire slice', () => {
   const facts = { owner: { state: 'opening' } as const, signIn: { status: 'unknown' } as const, models: null, snapshot: null }
   const sync = new StateSync(facts)

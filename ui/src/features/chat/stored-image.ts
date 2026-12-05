@@ -1,4 +1,10 @@
 import type { StoredImage } from '../../../../shared/commands/registry.ts'
+import type { HostState } from '../../lib/host/state.ts'
+
+/** The retained Chat rows can be shown at hello, before their source has opened. */
+export function canLoadStoredImage(state: Pick<HostState, 'home' | 'link' | 'snapshotReady' | 'owner'>, history?: string): boolean {
+  return !!state.home && state.link === 'open' && state.snapshotReady && (history !== undefined || state.owner?.state === 'live')
+}
 
 /** At most two 5MiB raster images; no bytes survive a source change. */
 export class StoredImageCache {

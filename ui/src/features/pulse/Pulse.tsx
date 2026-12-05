@@ -8,7 +8,7 @@ import { readWorkingVerbs, verbsOf } from '@/features/settings/working-verbs.ts'
 import { useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import './pulse.css'
-import { actionOf, restVerb, sameWaiting, settleAction, waitingOn, workingLineOf, type SaidVerb, type Settled, type Waiting } from './working-line.ts'
+import { actionOf, restVerb, sameWaiting, settleAction, verbAt, waitingOn, workingLineOf, type SaidVerb, type Settled, type Waiting } from './working-line.ts'
 
 const TONE_TEXT: Record<PulseTone, string | undefined> = { plain: undefined, warn: 'text-warn-fg', bad: 'text-bad-fg' }
 
@@ -76,7 +76,7 @@ function useWaiting(run: string | null): Waiting | null {
  * is doing, thinking, running a command or working, from the lists Settings keeps; then the time, the tokens and the quiet
  * notice. What a command is shows on its own row. Without a pulse it shows `fallback`, what the place showed before.
  */
-export function WorkingPulse({ run, fallback, className }: { run: string | null; fallback: ReactNode; className?: string }) {
+export function WorkingPulse({ run, fallback, className, activeFallback = false }: { run: string | null; fallback: ReactNode; className?: string; activeFallback?: boolean }) {
   const pulse = usePulse(run)
   const waiting = useWaiting(run)
   // Read as storage is read, so any shape the store holds (an earlier build's one list, or a stale store's) draws.
@@ -85,15 +85,30 @@ export function WorkingPulse({ run, fallback, className }: { run: string | null;
     const lists = readWorkingVerbs(held)
     return { thinking: verbsOf(lists.thinking), running: verbsOf(lists.running), working: verbsOf(lists.working) }
   }, [held])
-  const now = useNow(pulse !== null)
+  const now = useNow(pulse !== null || activeFallback)
   const resting = useResting()
   const settled = useRef<Settled | null>(null)
   const said = useRef<SaidVerb | null>(null)
+  const fallbackSince = useRef<number | null>(null)
   if (!pulse) {
     settled.current = null
-    said.current = null
-    return <>{fallback}</>
+    if (!activeFallback) {
+      fallbackSince.current = null
+      said.current = null
+      return <>{fallback}</>
+    }
+    // The main turn may have finished while child agents still work. Its pulse ends then, but this line remains active.
+    fallbackSince.current ??= now
+    const seed = [...(run ?? '')].reduce((value, char) => (Math.imul(value, 31) + char.charCodeAt(0)) >>> 0, 0)
+    const verb = `${verbAt(verbs.thinking, 'thinking', fallbackSince.current, now, seed)}…`
+    said.current = restVerb(said.current, { action: 'thinking', verb }, resting)
+    return (
+      <span className={cn('flex tabular-nums', className)}>
+        <Verb verb={said.current.verb} rest={null} resting={resting} />
+      </span>
+    )
   }
+  fallbackSince.current = null
   settled.current = settleAction(settled.current, actionOf(pulse, waiting), now, pulse.startedAt)
   const { shown } = settled.current
   const line = workingLineOf({ pulse, settled: shown, verbs: verbs[shown.action], now })!

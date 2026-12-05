@@ -107,7 +107,7 @@ export function toWire(
       const at = message.at ?? (message as ChatMessage & { timestamp?: string | number }).timestamp
       return shell ? [{ id: message.id, role: 'bashExecution', content: shell.output, ...shell, ...(at === undefined ? {} : { at }) }] : []
     }
-    return String(message.content ?? '').trim() ? [withMemoryNote(message)] : []
+    return String(message.content ?? '').trim() || (message.images ?? 0) > 0 ? [withMemoryNote(message)] : []
   })
   return { values, messages }
 }

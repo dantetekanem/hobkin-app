@@ -32,6 +32,7 @@ import { useWindowedList, WindowedRows } from '@/features/agent-activity/windowe
 import { textHeight, windowedSteps } from '@/features/agent-activity/windowed-place.ts'
 import { olderPlace, useOlderNearView } from '@/features/agent-activity/older-near.ts'
 import { AttachmentTray, SentImages } from '@/features/chat/AttachmentTray.tsx'
+import { StoredImages } from '@/features/chat/StoredImages.tsx'
 import type { Attachment } from '@/features/chat/draft.ts'
 import { MessageText } from '@/features/chat/markdown.ts'
 import { WorkingPulse } from '@/features/pulse/Pulse.tsx'
@@ -573,7 +574,7 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
               row.kind === 'older' ? (
                 saved ? <EarlierSteps key={row.key} row={saved} onMore={readOlder} /> : null
               ) : row.kind === 'said' ? (
-                <Said key={row.key} text={row.text} images={row.images} at={row.at} delivery={row.delivery} from={row.from} />
+                <Said key={row.key} text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} />
               ) : row.kind === 'wake' ? (
                 <ScheduleWakeItem key={row.key} wake={row.wake} at={row.at} />
               ) : row.kind === 'step' ? (
@@ -670,7 +671,7 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
   const draw = useCallback(
     (row: ShownRow) =>
       row.kind === 'said' ? (
-        <Said text={row.text} images={row.images} at={row.at} delivery={row.delivery} from={row.from} />
+        <Said text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} />
       ) : row.kind === 'wake' ? (
         <ScheduleWakeItem wake={row.wake} at={row.at} />
       ) : row.kind === 'step' ? (
@@ -722,7 +723,7 @@ const STEP = 'rounded-[18px] outline-none [contain:layout_style] focus-visible:[
  * outlined, under who sent them. The row spans the page, so its time stands in the column with the others, and the
  * bubble takes the keyboard's ring.
  */
-function Said({ text, images, at, delivery, from = null }: { text: string; images?: readonly Attachment[]; at: number | null; delivery: Delivery | null; from?: string | null }) {
+function Said({ text, images, stored, id, at, delivery, from = null }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null }) {
   const arrival = useArrival()
   return (
     <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none [contain:content]', arrival)}>
@@ -734,7 +735,7 @@ function Said({ text, images, at, delivery, from = null }: { text: string; image
           )}
         >
           {from ? <p className="mb-1 text-[11px] leading-normal text-muted-foreground">From {from}</p> : null}
-          {images ? <SentImages attachments={images} /> : null}
+          {images?.length ? <SentImages attachments={images} /> : stored ? <StoredImages messageId={stored.row} count={stored.count} durable={{ id, run: stored.run, row: stored.row }} /> : null}
           <div>
             <MessageText text={text} role="user" />
           </div>
@@ -794,7 +795,7 @@ function WorkingLine({ run }: { run: string | null }) {
   return (
     <p role="status" className="mb-[6px] flex min-w-0 items-center gap-2 pb-1.5 text-[13px] text-muted-foreground">
       <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-      <WorkingPulse run={run} fallback="Thinking" className="min-w-0 truncate" />
+      <WorkingPulse run={run} fallback="Thinking" activeFallback className="min-w-0 truncate" />
     </p>
   )
 }

@@ -14,6 +14,7 @@ import {
   seenToSend,
   talkOpen,
   withDrawnTurns,
+  withKept,
   type PageRow,
   type SentNote,
 } from '../src/features/hobkins/conversation.ts'
@@ -143,6 +144,18 @@ test('a hobkin started with no message shows no conversation and waits for its f
   const first: SentNote = { text: 'Fix the build', at: 1, run: 'hobkin:0a1b2c3d:1', started: true }
   assert.deepEqual(pageTurns({ hobkin: fresh, turns: [] }, begun, [first]).map(({ n, live, asked }) => [n, live, asked]), [[1, true, 'Fix the build']])
   assert.equal(firstMessageNext({ hobkin: begun, started: true }), false)
+})
+
+test('reopened durable text rows retain references for both original images and a steering note', () => {
+  const first = { ...turn(1, 'completed', 'Fixed.'), images: 2, notes: [{ noteId: 'note', text: 'another screenshot', at: 1794564080000, queue: 'steer' as const, images: 1 }] }
+  const resting = { ...summary, state: 'waiting' as const, run: null }
+  const read = { hobkin: resting, turns: [first] }
+  const rows = pageRows(pageTurns(read, resting, withKept([], read.turns)), { sending: null, activity: null })
+  const said = rows.filter((row) => row.kind === 'said')
+  assert.deepEqual(said.map(row => [row.text, row.stored]), [
+    [first.asked, { run: first.run, row: 'asked', count: 2 }],
+    ['another screenshot', { run: first.run, row: 'note', count: 1 }],
+  ])
 })
 
 test('images sent from the page show with their message, on its way, once sent and once read', () => {

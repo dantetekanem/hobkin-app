@@ -16,6 +16,7 @@ import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkEmp
 import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
+import { durableImages } from './hobkin-images.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
 import { tierBinding, tierNames } from './tiers.mjs';
 import { turnFrom } from './turn-metrics.mjs';
@@ -1058,11 +1059,25 @@ export class Hobkins {
   async read(id) {
     const state = await this.runtime.state();
     const record = live(state, id);
-    const turns = Object.values(state.runs)
+    const runs = Object.values(state.runs)
       .filter(run => run.hobkin?.id === id)
-      .sort((a, b) => a.hobkin.turn - b.hobkin.turn)
-      .map(turnOf);
+      .sort((a, b) => a.hobkin.turn - b.hobkin.turn);
+    const pictures = durableImages(this.root, runs);
+    const turns = runs.map(run => {
+      const turn = turnOf(run);
+      const count = pictures.get(`${run.id}:asked`)?.length;
+      return count ? { ...turn, images: count } : turn;
+    });
     return { hobkin: summaryOf(record), turns };
+  }
+
+  async image(id, runId, row, ordinal) {
+    const state = await this.runtime.state();
+    live(state, id);
+    const run = state.runs[runId];
+    if (run?.hobkin?.id !== id || !Number.isSafeInteger(ordinal) || ordinal < 0) return null;
+    const runs = Object.values(state.runs).filter(each => each.hobkin?.id === id);
+    return durableImages(this.root, runs).get(`${runId}:${row}`)?.[ordinal] ?? null;
   }
 
   /**
