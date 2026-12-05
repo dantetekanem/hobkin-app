@@ -3,7 +3,7 @@ import { costHistory, estimateRun, fitsDay, fitsHour, hourShareOf, outOfStarts, 
 import { lookTime } from './chat.mjs';
 import {
   beginsAChange, canStart, countsAgainst, discoveryEntry, goalLookEntry, ideasEntry, lensEntry, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, newWorkByItself, retryAt, signalsEntry, skipsTheHour,
-  startBudgetWait, startGap, startsNewWork, waitsOnItsProject, watchEntry, workOf,
+  startBudgetWait, startGap, startsNewWork, waitsOnItsProject, watchRule, workOf,
 } from './plan.mjs';
 import { chosenProjects, dailyLimit, grades, isGoal, lookEveryHours, paths, readState, tokenEvents, workHoursAt } from './store.mjs';
 
@@ -54,7 +54,7 @@ function firstDue(rule, from, to) {
 }
 
 /** The looks that come due later in the window, by the plan's own rules. One due now is in the plan already, and the look after it comes from the playing. */
-function laterLooks(root, { mode, budget, entries }, projects, { start, end, running }) {
+function lookRules(root, { mode, budget }, projects, running) {
   const rules = [now => discoveryEntry({ root, mode, now, running })[0]];
   for (const project of projects) {
     const state = readState(root, project.slug);
@@ -63,7 +63,7 @@ function laterLooks(root, { mode, budget, entries }, projects, { start, end, run
       if (existsSync(paths(root, project.slug).project)) rules.push(now => goalLookEntry(project, state, now, false));
       continue;
     }
-    rules.push(now => watchEntry(project, state, { root, now }, false));
+    rules.push(watchRule(project, state, root));
     if (!existsSync(paths(root, project.slug).project)) continue;
 
     rules.push(
@@ -73,6 +73,10 @@ function laterLooks(root, { mode, budget, entries }, projects, { start, end, run
     );
   }
 
+  return rules;
+}
+
+function laterLooks(rules, entries, start, end) {
   const known = new Set(entries.map(({ key }) => key));
   return rules.flatMap(rule => {
     const at = firstDue(rule, start, end - MINUTE_MS);
@@ -259,6 +263,7 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
   });
   const wanted = entry => mode.autoPick && !mode.queueSkipped.includes(entry.key) && !(plan.shipFirst.holding && startsNewWork(entry));
   const lengthOf = runLengths(root);
+  let rules; // Both windows probe the same project state; a stopped forecast needs no rules.
   // What starts from now to `to`: the queue is built for that window, and played through it.
   const playTo = to => {
     const start = firstStart(stop, until, from, to);
@@ -272,7 +277,7 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
     };
     const nothingStarts = start >= to;
     const readyJobs = nothingStarts ? [] : ready.map((row, rank) => ({ ...row, rank, at: Math.max(start, retryAt(row) ?? start) }));
-    const comingJobs = nothingStarts ? [] : laterLooks(root, plan, projects.values(), { start, end: to, running })
+    const comingJobs = nothingStarts ? [] : laterLooks(rules ??= lookRules(root, plan, projects.values(), running), entries, start, to)
       .filter(({ entry }) => wanted(entry))
       .map(({ entry, at }) => job(entry, at));
     const queue = [...readyJobs, ...comingJobs].toSorted(byRank);

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { budgetFor, costHistory, dayEndsAt, dayLine, estimateRun, fitsDay, fitsHour, hourFreesAt, hourLine, outOfStarts, startBudgets } from './budget.mjs';
 import { lookTime } from './chat.mjs';
-import { openLaunches, watchDue } from './launches.mjs';
+import { watchSchedule } from './launches.mjs';
 import { toolsHere } from './machines.mjs';
 import { oneRead } from './one-read.mjs';
 import { belowWanted, canWatch, readSignals, signalsDue } from './signals.mjs';
@@ -272,13 +272,11 @@ export function ideasEntry(project, state, { root, now, budget }) {
  * One look however many changes a project has out, and none under signal 2, because there would be nothing for it to read.
  * It starts nothing with the mode off, and what is due then goes ahead when the mode comes back. A trigger makes it due while anything is open.
  */
-export function watchEntry(project, state, { root, now }, triggered) {
+export function watchRule(project, state, root, triggered = false) {
   const { slug, level } = project;
-  if (!canWatch(readSignals(root, slug))) return null;
-  const launches = readLaunches(root, slug);
-  const { due, suspected } = watchDue(launches, state.lastWatchAt, now);
-  if (!due && !(triggered && openLaunches(launches).length)) return null;
-  return {
+  if (!canWatch(readSignals(root, slug))) return () => null;
+  const { at, suspected } = watchSchedule(readLaunches(root, slug), state.lastWatchAt, triggered);
+  return now => now < at ? null : {
     ...ofProject(project),
     key: `watch:${slug}`,
     kind: 'watch',
@@ -369,7 +367,7 @@ function projectEntries(context, project) {
   const triggered = kind => context.mode.queueNext.includes(`${kind}:${slug}`);
   const look = lookEntry(context, project, state, studied, items);
   const code = !isGoal(project);
-  const watch = code ? watchEntry(project, state, context, triggered('watch')) : null;
+  const watch = code ? watchRule(project, state, context.root, triggered('watch'))(context.now) : null;
   const signals = studied && code ? signalsEntry(project, state, context, triggered('signals')) : null;
   const guide = code && triggered('guide') ? guideEntry(project) : null;
   const entries = [...items, ...[look, watch, signals, guide].filter(Boolean)];
