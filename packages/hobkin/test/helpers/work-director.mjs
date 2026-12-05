@@ -7,6 +7,15 @@ import { chooseProject, paths, writeMode, writeState } from '../../src/cli/work/
 import { repository, writeJson } from './work-fixture.mjs';
 
 export const HOUR = 3600000;
+
+export async function waitFor(predicate, description, { timeoutMs = 5000, step = () => {} } = {}) {
+  const deadline = performance.now() + timeoutMs;
+  while (!predicate()) {
+    if (performance.now() >= deadline) throw Error(`Timed out waiting for ${description}`);
+    await step();
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
 const config = {
   concurrency: 2,
   initializedAt: '2026-01-01T00:00:00Z',
@@ -39,17 +48,36 @@ export class MemoryRuntime {
 }
 
 /** A real director on real temporary repositories, with a stand-in for the agents, the clock and `gh`. */
-export function director(t) {
+export function director(t, { drain = false } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-work-')));
   const root = join(base, 'home');
   mkdirSync(root);
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const deferred = [];
+  t.after(async () => {
+    if (drain) {
+      for (const gate of deferred) gate.resolve();
+      for (const { controller } of h.runtime.active.values()) controller.abort();
+    }
+    try {
+      if (drain) {
+        await waitFor(() => !h.runner.jobs.size && !h.director.running().length, 'director teardown');
+        await h.settled();
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 
   const h = {
     base,
     root,
     clock: Date.parse('2026-06-01T12:00:00Z'),
     calls: [],
+    deferred() {
+      const gate = Promise.withResolvers();
+      deferred.push(gate);
+      return gate;
+    },
     agent: async () => {},
     gh: async () => { throw Error('This repository has no remote.'); },
     fetch: async () => { throw Error('No test reaches the network.'); },
@@ -89,7 +117,7 @@ export function director(t) {
   };
   h.startedRun = async () => {
     await h.director.tick();
-    while (!h.calls.length) await new Promise(resolve => setTimeout(resolve, 10));
+    await waitFor(() => h.calls.length > 0, 'first agent call');
   };
   h.work = call => JSON.parse(call.prompt).work;
   return h;

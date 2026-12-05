@@ -8,7 +8,7 @@ import { main } from '../src/cli/main.mjs';
 import {
   chooseProject, dropProject, fileItem, paths, prFile, proposeProject, readItems, readMode, readProject, readProjects, pendingCancels, recordTokens, updateItem, writeMode, writeOwnerView, writeState,
 } from '../src/cli/work/store.mjs';
-import { director, studied } from './helpers/work-director.mjs';
+import { director, studied, waitFor } from './helpers/work-director.mjs';
 import { branched, git, repository } from './helpers/work-fixture.mjs';
 
 const brief = 'Evidence, who benefits, the first change, the proof.';
@@ -56,7 +56,7 @@ async function success(root, ...args) {
 
 /** A real director, on today's clock because a command in another process reads the real one, with the lock an open owner keeps. */
 function owned(t) {
-  const h = director(t);
+  const h = director(t, { drain: true });
   h.clock = Date.now();
   mkdirSync(join(h.root, 'runtime.lock'));
   return h;
@@ -515,7 +515,7 @@ test('pause stops new work everywhere, while work mode stays on and running agen
   studied(h, 'site', 'casual');
   fileItem(h.root, 'api', item('Fix login'), h.clock);
   fileItem(h.root, 'site', item('Fix site'), h.clock);
-  const release = Promise.withResolvers();
+  const release = h.deferred();
   h.agent = async request => {
     await release.promise;
     finishes(h)(request);
@@ -860,7 +860,7 @@ test('cancel --decline records the no once the run has ended, over what the run 
   const h = owned(t);
   studied(h, 'api');
   const filed = fileItem(h.root, 'api', item('Fix login'), h.clock);
-  const ending = Promise.withResolvers();
+  const ending = h.deferred();
   h.agent = request => untilAborted(request).then(() => ending.promise);
   await h.startedRun();
 
@@ -869,7 +869,7 @@ test('cancel --decline records the no once the run has ended, over what the run 
   assert.match(message, /requested/i);
   assert.match(message, /"Fix login" on api as not approved, so it will not run again/);
   await h.director.tick();
-  while (!h.calls[0].signal.aborted) await wait(10);
+  await waitFor(() => h.calls[0].signal.aborted, 'agent cancellation');
   assert.equal(readItems(h.root, 'api')[0].state, 'doing', 'the no waits for the run to end');
 
   updateItem(h.root, 'api', filed.id, { state: 'branch' });
@@ -926,16 +926,13 @@ test('cancel reaches a run by its id or its item, and leaves the others alone', 
   h.agent = untilAborted;
   await h.startedRun();
   h.clock += 1;
-  while (h.director.running().length < 2) {
-    await h.director.tick();
-    await wait(10);
-  }
+  await waitFor(() => h.director.running().length >= 2, 'second running agent', { step: () => h.director.tick() });
   const [first, second] = h.director.running();
   assert.equal(second.item, other.id);
 
   await success(h.root, 'cancel', first.id);
   await h.director.tick();
-  while (h.director.running().length > 1) await wait(10);
+  await waitFor(() => h.director.running().length <= 1, 'one remaining agent');
   assert.deepEqual(h.director.running().map(({ id }) => id), [second.id]);
 
   await success(h.root, 'cancel', other.id.slice(0, 4));
@@ -951,10 +948,7 @@ test('cancel stops everything on a project, look and item alike', async t => {
   writeMode(h.root, { agents: 2 });
   h.agent = untilAborted;
   await h.startedRun();
-  while (h.director.running().length < 2) {
-    await h.director.tick();
-    await wait(10);
-  }
+  await waitFor(() => h.director.running().length >= 2, 'second running agent', { step: () => h.director.tick() });
 
   const { runs } = await success(h.root, 'cancel', 'api');
   assert.equal(runs.length, 2);
