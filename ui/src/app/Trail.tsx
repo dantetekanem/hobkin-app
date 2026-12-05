@@ -4,6 +4,7 @@ import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { ProofRunSummary } from '#shared/protocol/proofs.ts'
 import { labelFor } from '@/features/canvas-panel/rules.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
+import { pullOfReview, targetOfReviewId } from '#shared/review/ids.ts'
 import { SAMPLE_PROOFS } from '@/features/proofs/sample.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { useWorkUi } from '@/features/work/store.ts'
@@ -70,7 +71,7 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
                 {at > 0 ? <ChevronRight aria-hidden="true" className="mx-0.5 size-3 shrink-0 text-muted-foreground/70" /> : null}
                 {last ? (
                   <span aria-current="page" className="min-w-0 truncate px-1.5 text-foreground">
-                    <PlaceName stop={stop} />
+                    {stop.screen === 'review' ? <ReportName stop={stop} /> : <PlaceName stop={stop} />}
                   </span>
                 ) : (
                   <button
@@ -79,7 +80,7 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
                     onClick={() => goBackTo(at)}
                     className="h-5 min-w-0 truncate rounded-full px-1.5 text-muted-foreground outline-offset-0 transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1 hover:text-foreground"
                   >
-                    <PlaceName stop={stop} />
+                    {screen === 'review' && stop.keep?.tab === 'reviews' ? 'Reviews' : <PlaceName stop={stop} />}
                   </button>
                 )}
               </li>
@@ -149,6 +150,24 @@ function ProjectName({ stop }: { stop: Stop }) {
   const hosted = useHost((state) => state.work?.projects.find(({ slug }) => slug === stop.about)?.name)
   const sample = useWorkUi((state) => state.sample.projects.find(({ slug }) => slug === stop.about)?.name)
   return placeName(stop, live ? hosted : sample)
+}
+
+function ReportName({ stop }: { stop: Stop }) {
+  const id = stop.about ?? ''
+  const target = targetOfReviewId(id)
+  const changePr = (work: WorkState | null | undefined) => target?.kind === 'change'
+    ? work?.finished.flatMap(({ changes }) => changes).find(({ slug, item }) => slug === target.slug && item === target.item)?.pr
+    : undefined
+  const live = useHasHost()
+  const hosted = useHost((state) => changePr(state.work))
+  const sample = useWorkUi((state) => changePr(state.sample))
+  const hostedTitle = useHost((state) => changeTitle(state.work, id))
+  const sampleTitle = useWorkUi((state) => changeTitle(state.sample, id))
+  const pulls = usePullRequests()
+  const title = (live ? hostedTitle : sampleTitle) ?? reviewTitleOf(id, [], pulls)
+  const pull = pullOfReview(id, live ? hosted : sample)
+  const reference = pull?.number ?? (target?.kind === 'change' ? target.item : undefined)
+  return reference ? `#${reference}${title ? ` - ${title}` : ''}` : title ?? 'Review'
 }
 
 const changeTitle = (work: WorkState | null | undefined, id: string) => (work ? reviewTitleOf(id, work.finished.flatMap(({ changes }) => changes), []) : undefined)

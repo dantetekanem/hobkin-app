@@ -120,6 +120,8 @@ export function whereOf(stop: Stop, now: Where): Where {
  * a way back of their own, so the place they were opened over shows before them.
  */
 export function shownTrail(view: TrailView): Stop[] {
+  // Reviews belong to Work, regardless of how they were opened. Keep the actual return history intact.
+  if (view.screen === 'review') return [{ screen: 'work', keep: { tab: 'work' } }, { screen: 'work', keep: { tab: 'reviews' } }, stopOf(view)]
   const under = view.screen === 'mind' ? view.mindReturn : view.screen === 'canvas' ? view.canvasReturn : null
   const below = under ? [stopOf({ ...view, ...under })] : []
   return [...view.trail, ...below, stopOf(view)].slice(-MOST_PLACES)

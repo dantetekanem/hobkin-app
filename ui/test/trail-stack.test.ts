@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test'
 import { resolveEscape, type KeyContext } from '../src/app/key-map.ts'
 import { drawnPlaces, MOST_PLACES, shownTrail } from '../src/app/trail.ts'
 import { useView } from '../src/app/view-store.ts'
+import { useWorkTab } from '../src/features/work/tab.ts'
 import { withFixturePart } from './integration-fixture.ts'
 
 withFixturePart()
@@ -55,7 +56,7 @@ test('a click on an earlier place goes back to it, and the places after it leave
 test('going to a place already on the trail goes back to it instead of adding it again', () => {
   walkToTheProof()
   view().openReviewFor('change:hobkin-api:7')
-  assert.deepEqual(shown(), ['work', 'yolo', 'project:hobkin-api', 'review:change:hobkin-api:7'], 'the same review is the place it was')
+  assert.deepEqual(shown(), ['work', 'work', 'review:change:hobkin-api:7'], 'the review shows its Work context')
   view().openScreen('work')
   assert.deepEqual(shown(), ['work'])
 })
@@ -108,10 +109,31 @@ test('the trail never holds more than six places, and the oldest leave first', (
   view().openAgentCanvas('a1')
   assert.equal(shown().length, MOST_PLACES)
   view().openReviewFor('r2')
-  assert.deepEqual(shown(), ['yolo', 'project:a', 'review:r1', 'proof:p1', 'agent:a1', 'review:r2'], 'Work left first')
+  assert.deepEqual(shown(), ['work', 'work', 'review:r2'], 'the review shows its Work context regardless of stack depth')
   view().openProject('b')
   assert.deepEqual(shown(), ['project:a', 'review:r1', 'proof:p1', 'agent:a1', 'review:r2', 'project:b'])
   assert.equal(MOST_PLACES, 6)
+})
+
+test('a review opened from an agent map shows Work and its report, and Work goes to Work', () => {
+  view().openAgentCanvas('benchmark-agent')
+  view().openReviewFor('change:shop:7')
+  assert.deepEqual(shown(), ['work', 'work', 'review:change:shop:7'])
+  assert.deepEqual(shownTrail(view()).slice(0, 2).map((stop) => stop.keep?.tab), ['work', 'reviews'])
+  view().backTo(0)
+  assert.equal(view().screen, 'work')
+  assert.equal(view().openReview, null)
+  assert.deepEqual(shown(), ['work'])
+  view().openAgentCanvas('benchmark-agent')
+  view().openReviewFor('change:shop:7')
+  view().backTo(1)
+  assert.equal(view().screen, 'work')
+  assert.equal(useWorkTab.getState().tab, 'reviews')
+  assert.deepEqual(shown(), ['work'])
+  view().openAgentCanvas('benchmark-agent')
+  view().openReviewFor('change:shop:7')
+  view().closeReview(false)
+  assert.equal(view().screen, 'agent', 'closing still returns to the original page')
 })
 
 test('a page that replaces itself keeps the trail: one agent for another, one run for the next', () => {

@@ -365,7 +365,7 @@ export const useView = create<ViewState>()(
         const shown = shownTrail(view)
         const to = shown[index]
         if (!to || index >= shown.length - 1) return
-        set(restored(view, to, shown.slice(0, index)))
+        set(restored(view, to, view.screen === 'review' ? [] : shown.slice(0, index)))
       },
       leave: () => {
         const view = get()
