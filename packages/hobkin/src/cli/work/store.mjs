@@ -754,7 +754,7 @@ export function reopenedCompletionHead(root, slug, id) {
 
 /** `issue` is the GitHub issue the item came from, which only hobkin's own issue actions name. */
 export function fileItem(root, slug, item, now = Date.now()) {
-  const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec, goal } = item;
+  const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec, goal, files } = item;
   assertItem(item);
 
   const known = readItems(root, slug).find(existing => existing.key === key);
@@ -762,7 +762,7 @@ export function fileItem(root, slug, item, now = Date.now()) {
 
   const id = known?.id ?? createHash('sha256').update(key).digest('hex').slice(0, 6);
   const filed = { id, key, kind, title, brief, urgent, state: 'open', attempts: 0, at: new Date(now).toISOString() };
-  const sized = { ...filed, ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}), ...(goal ? { goal } : {}) };
+  const sized = { ...filed, ...(Array.isArray(files) ? { files } : {}), ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}), ...(goal ? { goal } : {}) };
   appendEvent(paths(root, slug).items, reopen ? { ...sized, reopen } : sized);
   return readItems(root, slug).find(existing => existing.id === id);
 }

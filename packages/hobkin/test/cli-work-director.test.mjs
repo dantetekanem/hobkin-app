@@ -16,6 +16,7 @@ import { firstGuess } from '../src/cli/work/budget.mjs';
 import { askAgent, requestReview } from '../src/cli/work/controls.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
 import { planWork } from '../src/cli/work/plan.mjs';
+import { itemsView } from '../src/cli/work/reads.mjs';
 import { recordSignals } from '../src/cli/work/signals.mjs';
 import {
   answerAllowance, chooseProject, fileItem, itemTree, noteDiscovery, paths, pickNext, prFile, proposeProject, requestCancel, pendingCancels, readDiscovery, readItems, readMode, readState, recordDiscovery,
@@ -2409,13 +2410,24 @@ test('two items of one project run at once, each kept and settled on its own', {
   };
   writeMode(h.root, { enabled: true, lastDiscoveryAt: new Date(h.clock).toISOString() });
   chooseProject(h.root, checkout);
-  fileItem(h.root, 'api', item);
-  fileItem(h.root, 'api', { ...item, key: 'update:other', title: 'Update other' });
+  fileItem(h.root, 'api', { ...item, files: ['app.txt', 'src/', 'other/file.ts'] });
+  fileItem(h.root, 'api', { ...item, key: 'update:other', title: 'Update other', files: ['app.txt', 'src/nested.ts', 'other/', 'src2/file.ts'] });
   const project = readProject(h.root, 'api');
   const [first, second] = readItems(h.root, 'api');
 
   h.director.startDo(project, first);
+  assert.equal(h.director.claimNotice('api', { id: 'disjoint', files: ['src2/file.ts'] }), null);
+  assert.equal(h.director.claimNotice('another-project', second), null);
   h.director.startDo(project, second);
+  const notice = readItems(h.root, 'api').find(entry => entry.id === second.id).claimNotice;
+  assert.match(notice ?? '', /Update rack/);
+  assert.match(notice, /app\.txt/);
+  assert.match(notice, /src\/nested\.ts/);
+  assert.match(notice, /other\//);
+  assert.doesNotMatch(notice, /src2/);
+  assert.ok(h.director.running().find(run => run.item === second.id).title.includes(notice));
+  assert.equal(itemsView(h.root, 'api').find(row => row.id === second.id).claimNotice, notice);
+  assert.equal(readItems(h.root, 'api').find(entry => entry.id === first.id).claimNotice ?? null, null);
 
   assert.equal(h.director.running().filter(run => run.slug === 'api' && run.lane === 'do').length, 2, 'neither run replaced the other');
   assert.deepEqual(h.director.running().map(run => run.item).sort(), [first.id, second.id].sort());

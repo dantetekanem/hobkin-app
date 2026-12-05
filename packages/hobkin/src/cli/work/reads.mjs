@@ -160,6 +160,7 @@ const itemRow = (root, project, item) => {
     left,
     attempts,
     lastError,
+    claimNotice: item.claimNotice ?? null,
     reason,
     ...(existsSync(description) ? { prFile: description } : {}),
   };

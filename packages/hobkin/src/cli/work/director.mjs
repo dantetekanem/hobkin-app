@@ -898,7 +898,8 @@ export class WorkDirector {
     if (isGoal(project)) return this.startGoalDo(project, item, level, cost);
     const branch = item.branch ?? `${BRANCH_PREFIX}${workName(item)}`;
     const resume = Boolean(item.branch);
-    updateItem(this.root, slug, item.id, { state: 'doing', branch }, this.now());
+    const claimNotice = this.claimNotice(slug, item);
+    updateItem(this.root, slug, item.id, { state: 'doing', branch, claimNotice }, this.now());
 
     // A fix on another item's branch is an item of its own, so it gets a tree of its own too.
     const tree = itemTree(this.root, slug, item);
@@ -911,7 +912,7 @@ export class WorkDirector {
       item: item.id,
       branch,
       ships: item.ships ?? item.id,
-      title: `${project.name}: ${item.title}`,
+      title: `${project.name}: ${item.title}${claimNotice ? ` — ${claimNotice}` : ''}`,
       purpose: 'work-do',
       cwd: tree,
       level,
@@ -929,6 +930,19 @@ export class WorkDirector {
       }),
       settle: (run, entry) => this.settleItem(slug, item.id, run, entry),
     });
+  }
+
+  /** Advisory only: separate branches may still name the same paths. */
+  claimNotice(slug, item) {
+    const mine = claimedPaths(item.files);
+    const active = new Set(this.running().filter(run => run.slug === slug && run.lane === 'do' && run.item !== item.id).map(run => run.item));
+    const conflicts = readItems(this.root, slug).filter(other => active.has(other.id)).flatMap(other => {
+      const theirs = claimedPaths(other.files);
+      const paths = [...new Set(mine.filter(path => theirs.some(claim => path === claim ||
+        (claim.endsWith('/') && path.startsWith(claim)) || (path.endsWith('/') && claim.startsWith(path)))))];
+      return paths.length ? [`${other.title} (${paths.join(', ')})`] : [];
+    });
+    return conflicts.length ? `Overlapping file claims with ${conflicts.join('; ')}` : null;
   }
 
   /** A step on a goal ends `done` in the project's own folder, so it has no branch, no tree and no description of a pull request. */
