@@ -198,7 +198,7 @@ test('in the Done walk, what the user did with a branch is recorded, and what fa
   const file = title => {
     const { id } = fileItem(h.root, slug, { key: title, kind: 'fix', title, brief: 'Evidence and first change.' });
     branched(checkout, `hobkin/${title}`);
-    updateItem(h.root, slug, id, { state: 'branch', branch: `hobkin/${title}` });
+    updateItem(h.root, slug, id, { state: 'branch', branch: `hobkin/${title}`, producingRunId: `work:${title}` });
     return id;
   };
   const app = await h.openApp();
@@ -209,12 +209,14 @@ test('in the Done walk, what the user did with a branch is recorded, and what fa
   await app.workAction('merge', slug, merged);
   await app.workAction('decline', slug, declined);
   await app.workAction('ask', slug, sentBack, 'a private note');
+  await app.workAction('decline', slug, sentBack);
   await assert.rejects(app.workAction('merge', slug, 'missing'));
   await app.close();
 
   assert.deepEqual(h.ofType('done_merged').map(event => [event.project, event.item]), [[slug, merged]]);
-  assert.deepEqual(h.ofType('done_declined').map(event => event.item), [declined]);
+  assert.deepEqual(h.ofType('done_declined').map(event => [event.item, event.runId]), [[declined, 'work:two'], [sentBack, undefined]]);
   assert.deepEqual(h.ofType('done_sent_back').map(event => event.item), [sentBack]);
+  assert.deepEqual(['done_merged', 'done_declined', 'done_sent_back'].map(type => h.ofType(type)[0].runId), ['work:one', 'work:two', 'work:three']);
   assert.doesNotMatch(h.written(), /private note/);
 });
 
@@ -387,4 +389,39 @@ test('the host tick takes the pick of a reversible card once its deadline passes
 
   assert.deepEqual(openDecisions(h.root), []);
   assert.deepEqual(h.ofType('decision_defaulted').map(event => event.id), [id]);
+});
+
+test('user stops record one abandoned turn on either engine and normal finishes record none', async t => {
+  const h = fixture(t);
+  const app = await h.openApp();
+  t.after(() => app.close());
+  for (const engine of ['pi', 'claude']) {
+    const performance = { engine, model: `${engine}/fixture` };
+    const running = Promise.withResolvers();
+    const abandoned = app.runtime.dispatch({ id: `abandoned:${engine}`, kind: 'background' }, async signal => {
+      running.resolve();
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      return { status: 'interrupted', performance };
+    });
+    await running.promise;
+    await app.runtime.cancel(`abandoned:${engine}`, { source: 'user' });
+    await abandoned;
+    await app.runtime.dispatch({ id: `normal:${engine}`, kind: 'background' }, async () => ({ status: 'completed', performance }));
+  }
+  const running = Promise.withResolvers();
+  const withoutReceipt = app.runtime.dispatch({ id: 'abandoned:unknown', model: 'configured/not-actual', kind: 'background' }, async signal => {
+    running.resolve();
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    return { status: 'interrupted' };
+  });
+  await running.promise;
+  await app.runtime.cancel('abandoned:unknown', { source: 'user' });
+  await withoutReceipt;
+  await app.close();
+  const facts = h.ofType('turn_abandoned');
+  assert.deepEqual(facts.map(({ id, model, engine }) => ({ id, model, engine })), [
+    ...['pi', 'claude'].map(engine => ({ id: `abandoned:${engine}`, model: `${engine}/fixture`, engine })),
+    { id: 'abandoned:unknown', model: undefined, engine: undefined },
+  ]);
+  assert.ok(facts.every(fact => fact.ms >= 0));
 });

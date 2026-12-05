@@ -81,8 +81,8 @@ export class TeamsAgents {
   publishedText = '{}';
   dirty = false;
 
-  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, schedule = defaultSchedule, mostSteps = 16 } = {}) {
-    Object.assign(this, { teamsDir, now, onChange, onReport, schedule, mostSteps });
+  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, onPerformance = () => {}, schedule = defaultSchedule, mostSteps = 16 } = {}) {
+    Object.assign(this, { teamsDir, now, onChange, onReport, onPerformance, schedule, mostSteps });
   }
 
   /** One event of a run's own Pi, as hobkin received it. It is only read: nothing in it is changed or kept whole. */
@@ -393,7 +393,13 @@ export class TeamsAgents {
     // Read-bound reports enter only the owning parent's display feed, not Pi's message queue.
     for (const [id, run] of this.runs) {
       for (const row of run.rows) {
-        const event = this.factsOf(row)?.returnEvent;
+        const facts = this.factsOf(row);
+        const performance = facts?.performance;
+        if (performance && !row.performanceRecorded) {
+          row.performanceRecorded = true;
+          try { this.onPerformance({ ...performance, teamsAgent: { ...performance.teamsAgent, parentRunId: id } }); } catch { /* Display evidence cannot fail execution. */ }
+        }
+        const event = facts?.returnEvent;
         if (!event || row.returnedReport === event.message.details.reportId) continue;
         row.returnedReport = event.message.details.reportId;
         try { this.onReport(id, event); } catch { /* Display data must not fail execution. */ }
@@ -447,7 +453,27 @@ export class TeamsAgents {
       const ownRuntime = runtime && (!runId || runtime.lifecycleRunId === runId);
       const fence = member && runId && await this.json(join(dir, 'lifecycle', 'quarantine', `${row.name}.json`));
       const quarantined = fence?.team === team && fence.agent === row.name && fence.runId === runId;
+      const session = runId ? await this.session(join(dir, 'agent-sessions', row.name, runId)) : NO_SESSION;
+      const harness = member?.externalHarness;
+      // Claude Code takes --model and --effort; another harness kind spells its model its own way, so its arguments are
+      // not read and its engine is not called claude. The profile name is then the honest label.
+      const harnessArgs = harness?.kind === 'claude' && Array.isArray(harness.args) ? harness.args : [];
+      // This is evidence of a child that actually ran, not a spawn request; only a matched report and its member's
+      // binding name the outcome and model. Teams' lifecycle is independent of hobkin's helper custody.
+      const performance = runId && row.lifecycle === runId && member && report?.result?.runId === runId && cut(member.agentId, MODEL_CHARS)
+        && report.teamName === team && ['completed', 'failed'].includes(report.status)
+        && (session.tokens !== undefined || Number.isFinite(report.tokensUsed)) && fields({
+          runId: `teams:${runId}`, sessionId: report.result.sessionId ?? member.sessionId ?? session.sessionId ?? null,
+          ...fields({ engine: harness ? (harness.kind === 'claude' ? 'claude' : undefined) : 'pi' }),
+          model: cut(flagValue(harnessArgs, '--model'), MODEL_CHARS)
+            ?? cut(member.model, MODEL_CHARS) ?? cut(report.model, MODEL_CHARS)
+            ?? (harness?.name ? cut(`profile:${harness.name}`, MODEL_CHARS) : undefined),
+          effort: cut(flagValue(harnessArgs, '--effort'), LEVEL_CHARS) ?? ranOn(member).thinking,
+          tokens: Number.isFinite(report.tokensUsed) ? report.tokensUsed : session.tokens,
+          teamsAgent: fields({ id: member.agentId, name: row.name, runId, status: report.status, harnessKind: harness?.kind }),
+        });
       facts.set(row, {
+        performance,
         report: report && { status: report.status, createdAt: report.createdAt, summary: cut(report.summary, 400) },
         returnEvent: persistedReturn(row, report),
         member: member && { active: member.isActive !== false && !quarantined, joinedAt: timeOf(member.joinedAt) },
@@ -459,7 +485,7 @@ export class TeamsAgents {
           latestProgress: cut(runtime.latestProgress, PROGRESS_CHARS),
           lastHeartbeatAt: runtime.lastHeartbeatAt,
         }) : undefined,
-        ...(runId ? await this.session(join(dir, 'agent-sessions', row.name, runId)) : NO_SESSION),
+        ...session,
         messages: messagesOf(row.name, runId, first.at, await inbox(row.name), await inbox('team-lead')),
       });
     }

@@ -647,6 +647,7 @@ export class HobkinRuntime {
 
   stopTurn(turn) {
     if (turn.stopWork) return turn.stopWork;
+    this.abandonTurn(turn.id);
     turn.stopping = true;
     const work = this.mainWork;
     this.active.get(turn.id)?.controller.abort();
@@ -845,6 +846,18 @@ export class HobkinRuntime {
     return this.editReport(report, { root: this.directory, signal });
   }
 
+  /** Capture the user's decision before aborting. A run may still be committing its report after the actual turn ended;
+   * that is not time spent talking, and a second Stop or shutdown must not count it twice. */
+  abandonTurn(id) {
+    const active = this.active.get(id);
+    if (!active?.turnStartedAt || active.turnEnded || active.abandonedAt) return;
+    active.abandonedAt = Date.now();
+  }
+
+  abandonTurns() {
+    for (const id of this.active.keys()) this.abandonTurn(id);
+  }
+
   /** `resume` starts again a run that waited, under its own id, and its start is not counted twice (053-run-waits). */
   dispatch(request, effect, onAdmitted, { resume = false } = {}) {
     if (this.active.has(request.id)) return this.active.get(request.id).completion;
@@ -860,6 +873,7 @@ export class HobkinRuntime {
       let result;
       try {
         this.check();
+        active.turnStartedAt = Date.now();
         result = await effect(controller.signal);
       } catch (error) {
         result = {
@@ -867,6 +881,17 @@ export class HobkinRuntime {
           cost: null,
           error: String(error.message ?? error),
         };
+      }
+      active.turnEnded = true;
+      if (active.abandonedAt) {
+        // The actual harness, including a host-routed Claude run, names its binding on the result. The moment is
+        // captured at Stop, not after the process returns and its report is written.
+        const performance = result?.performance;
+        recordEvent(this.directory, 'turn_abandoned', {
+          id: request.id, model: performance?.model,
+          engine: performance?.engine,
+          ms: active.abandonedAt >= active.turnStartedAt ? active.abandonedAt - active.turnStartedAt : undefined,
+        }, active.abandonedAt);
       }
       const ended = await this.finish(request.id, await this.edited(request, result, controller.signal));
       return ended ?? (await this.state()).runs[request.id];
@@ -951,6 +976,7 @@ export class HobkinRuntime {
     if (!active.userStop || stop.reason === 'Not approved.') {
       active.userStop = { source: 'user', reason: stop.reason };
     }
+    this.abandonTurn(runId);
     active.forceRequested = true;
 
     let closure = active.closed.promise;
@@ -982,6 +1008,7 @@ export class HobkinRuntime {
       throw Error('Stale execution target.');
     }
 
+    this.abandonTurn(turn.id);
     const supported = typeof turn.session.force === 'function';
     let closure;
     try {
@@ -1341,6 +1368,7 @@ export class HobkinRuntime {
       throw error;
     });
     if (!run) return false;
+    if (stop.source === 'user') this.abandonTurn(id);
     active.controller.abort();
     if (run.kind === 'main') await this.main?.abort();
     // The run as its finish committed it, which no later commit changes once it has ended.
@@ -1398,6 +1426,7 @@ export class HobkinRuntime {
     if (beforeUnlock && this.closePromise) return Promise.reject(Error('The runtime is already closing; no records were replaced.'));
     if (!this.closePromise) {
       this.closing = true;
+      this.abandonTurns();
       this.closePromise = (async () => {
         // Before the turn is stopped, while Pi still holds what it had not read.
         await this.keepUnreadQueue();

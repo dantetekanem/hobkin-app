@@ -553,3 +553,40 @@ test("observing a run's events changes none of them", t => {
   assert.deepEqual(events, copies);
   assert.equal(teams.snapshot().r1[0].state, 'done');
 });
+
+test('a completed external child publishes its own performance only once', async t => {
+  const time = clock();
+  const dir = folder(t);
+  const performance = [];
+  const teams = new TeamsAgents({ teamsDir: dir, now: time.read, schedule: () => () => {}, onPerformance: facts => performance.push(facts) });
+  teams.observe('parent', started('spawn', 'spawn_agent', { name: 'scout' }));
+  teams.observe('parent', ended('spawn', 'spawn_agent', { name: 'scout', session: 'session-abc', lifecycleRunId: 'run-1' }));
+  time.tick(5000);
+  session(dir, 'abc', {
+    members: [member('scout', 10_100, 'run-1', { sessionId: 'child-session', externalHarness: { kind: 'claude', name: 'profile', args: ['--model', 'haiku', '--effort=high'] } })],
+    reports: [{ ...stored('scout', 10_100, time.now, 'run-1'), tokensUsed: 31 }],
+  });
+  await teams.read();
+  await teams.read();
+  assert.deepEqual(performance, [{ runId: 'teams:run-1', sessionId: 'child-session', engine: 'claude', model: 'haiku', effort: 'high', tokens: 31,
+    teamsAgent: { id: 'scout@team', name: 'scout', runId: 'run-1', status: 'completed', harnessKind: 'claude', parentRunId: 'parent' } }]);
+});
+
+test('a child on another harness kind is named by its profile and not called claude', async t => {
+  const time = clock();
+  const dir = folder(t);
+  const performance = [];
+  const teams = new TeamsAgents({ teamsDir: dir, now: time.read, schedule: () => () => {}, onPerformance: facts => performance.push(facts) });
+  teams.observe('parent', started('spawn', 'spawn_agent', { name: 'scout' }));
+  teams.observe('parent', ended('spawn', 'spawn_agent', { name: 'scout', session: 'session-abc', lifecycleRunId: 'run-1' }));
+  time.tick(5000);
+  session(dir, 'abc', {
+    members: [member('scout', 10_100, 'run-1', { sessionId: 'child-session', externalHarness: { kind: 'opencode', name: 'my-opencode', args: ['--model', 'some-model'] } })],
+    reports: [{ ...stored('scout', 10_100, time.now, 'run-1'), tokensUsed: 31 }],
+  });
+  await teams.read();
+  // The arguments of a harness kind whose model flag hobkin does not know are not read: the profile is the honest label,
+  // and an engine is left out rather than calling this child claude.
+  assert.deepEqual(performance, [{ runId: 'teams:run-1', sessionId: 'child-session', model: 'profile:my-opencode', tokens: 31,
+    teamsAgent: { id: 'scout@team', name: 'scout', runId: 'run-1', status: 'completed', harnessKind: 'opencode', parentRunId: 'parent' } }]);
+});

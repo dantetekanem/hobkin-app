@@ -169,6 +169,13 @@ const oneOf = <const Word extends string>(choices: readonly Word[]) => Type.Unsa
 /** One of hobkin's four tiers for delegated work, and the model and thinking level a tier holds (`017-model-tiers`). */
 const tierName = oneOf(TIER_IDS)
 const tierSetting = Type.Object({ model: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}/\\S{1,256}$' }), effort: oneOf(MAIN_EFFORTS) }, { additionalProperties: false })
+/** A child binding is independent of the tier its parent runs on. Null in a patch lets just that role follow again. */
+const slotChange = Type.Optional(Type.Union([
+  Type.Null(),
+  Type.Object({ engine: Type.Literal('pi'), model: Type.String({ pattern: '^[^/\\s]+/\\S+$', maxLength: 200 }), effort: oneOf(EFFORTS) }, { additionalProperties: false }),
+  Type.Object({ engine: Type.Literal('claude'), model: oneOf(CLAUDE_MODELS), effort: oneOf(CLAUDE_LEVELS) }, { additionalProperties: false }),
+]))
+const slotPair = Type.Object({ read: slotChange, write: slotChange }, { additionalProperties: false, minProperties: 1 })
 /** A durable hobkin by its id (`034-durable-hobkins`). */
 const hobkinId = Type.String({ pattern: '^[0-9a-f]{8}$' })
 const canvasOwner = Type.String({ pattern: AGENT_CANVAS_OWNER.source })
@@ -474,23 +481,24 @@ export const COMMANDS = {
   },
   'tiers.read': {
     description:
-      "Read hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), and the tier each of a change review's two roles uses, Reviewer and Quick.",
+      "Read hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'tiers.apply': {
     description:
-      "Save hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
+      "Save hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
     runs: 'host',
     args: Type.Object(
       {
         tiers: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(Type.Union([Type.Null(), tierSetting]))])), { additionalProperties: false })),
+        slots: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(slotPair)])), { additionalProperties: false })),
         review: Type.Optional(Type.Object({ reviewer: Type.Optional(tierName), quick: Type.Optional(tierName) }, { additionalProperties: false })),
       },
       { additionalProperties: false },
     ),
-    rule: ({ tiers, review }) => (Object.keys(tiers ?? {}).length + Object.keys(review ?? {}).length > 0 ? null : 'need a tier or a review tier to save'),
+    rule: ({ tiers, review, slots }) => (Object.keys(slots ?? {}).length + Object.keys(tiers ?? {}).length + Object.keys(review ?? {}).length > 0 ? null : 'need a tier or a review tier to save, or a child slot'),
     outside: true,
   },
   'tiers.first': {
