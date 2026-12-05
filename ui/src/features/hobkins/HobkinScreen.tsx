@@ -73,7 +73,7 @@ import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/c
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
-import { renderTaskFilesReply, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
+import { renderTaskFilesReply, ReplyActions, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
 import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
@@ -763,10 +763,10 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
   // Older replies can contain a routing marker. Hide the marker in history; never act on it.
   const suggestion = useMemo(() => turn.status === 'completed' && turn.from?.kind === 'user' && turn.reply ? projectSuggestion(turn.reply) : null, [turn])
   const reply = suggestion && turn.reply ? turn.reply.slice(0, turn.reply.lastIndexOf('```hobkin-project')).trimEnd() : summary?.text ?? turn.reply
-  const request = async (action: 'pr' | 'push') => {
+  const request = async (words: string, shipping: boolean) => {
     if (!canSend(hostStore.getState())) throw new Error('This task is no longer the latest reply.')
-    const verb = action === 'pr' ? 'Open a Pull Request' : 'Commit and push'
-    await runCommand('hobkin.say', { id, text: `${verb} for only the task edits in the Files changed summary of turn ${turn.n}. Verify the project, branch, remote, and exact edits still match that task. Exclude unrelated staged and unstaged changes and outgoing commits. If you cannot isolate them, stop. Do not force-push, merge, or deploy.`, noteId: crypto.randomUUID() })
+    const text = shipping ? `${words} for only the task edits in the Files changed summary of turn ${turn.n}. Verify the project, branch, remote, and exact edits still match that task. Exclude unrelated staged and unstaged changes and outgoing commits. If you cannot isolate them, stop. Do not force-push, merge, or deploy.${words === 'Update Pull Request' ? ' Update only the existing pull request; do not open another.' : ''}` : words
+    await runCommand('hobkin.say', { id, text, noteId: crypto.randomUUID() })
   }
   const why = whyOf(turn)
   const wentWrong = turn.status === 'failed' || turn.status === 'interrupted'
@@ -778,7 +778,8 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
             <MessageText text={reply} role="assistant" />
           </div>
         ) : null}
-        {summary?.files.length ? <TaskFiles summary={summary} current={current} request={request} /> : null}
+        {summary?.files.length ? <TaskFiles summary={summary} /> : null}
+        {current && turn.status === 'completed' && reply && <ReplyActions reply={reply} action={summary?.files.length ? summary.action : undefined} request={request} />}
         {why ? <p className={cn('text-[13px] leading-snug', wentWrong ? 'text-bad-fg' : 'text-muted-foreground', turn.reply && 'mt-1.5')}>{why}</p> : null}
       </Stamped>
     </li>

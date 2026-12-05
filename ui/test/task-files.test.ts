@@ -6,22 +6,33 @@ import { readViews } from './view-draws.ts'
 
 readViews({})
 const { StepItem } = await import('../src/features/agent-activity/StepView.tsx')
-const { taskFilesOf, taskFilesForTurn, TaskFiles, renderTaskFilesReply } = await import('../src/features/hobkins/TaskFiles.tsx')
+const { taskFilesOf, taskFilesForTurn, TaskFiles, ReplyActions, renderTaskFilesReply } = await import('../src/features/hobkins/TaskFiles.tsx')
 const files = Array.from({ length: 11 }, (_, n) => `src/file-${n}.ts`)
 const reply = (action: string) => 'Updated the importer.\n\n```hobkin-files\n' + JSON.stringify({ project: 'shop', branch: 'import', action, files: [...files, files[0]] }) + '\n```'
 
 test('a completed task shows its eleven distinct files and only its project action', () => {
-  for (const [route, button] of [['pr', 'Open a Pull Request'], ['push', 'Commit and push'], ['local', null]] as const) {
+  for (const [route, button] of [['pr', 'Open a Pull Request'], ['push', 'Commit and push'], ['update-pr', 'Update Pull Request'], ['local', null]] as const) {
     const summary = taskFilesOf(reply(route))!
     assert.equal(summary.text, 'Updated the importer.')
-    const show = (current: boolean) => renderToStaticMarkup(createElement(TaskFiles, { summary, current, request: async () => {} }))
-    const html = show(true)
+    const html = renderToStaticMarkup(createElement(TaskFiles, { summary })) + choices(summary.text, summary.action)
     assert.match(html, /11 files changed/)
     for (const path of files) assert.ok(html.includes(path))
-    assert.equal((html.match(/Open a Pull Request|Commit and push/g) ?? []).length, button ? 1 : 0)
+    assert.equal((html.match(/Open a Pull Request|Commit and push|Update Pull Request/g) ?? []).length, button ? 1 : 0)
     if (button) assert.ok(html.includes(button))
-    assert.doesNotMatch(show(false), /Open a Pull Request|Commit and push/)
   }
+})
+
+function choices(reply: string, action?: 'pr' | 'push' | 'local' | 'update-pr') {
+  return renderToStaticMarkup(createElement(ReplyActions, { reply, action, request: async () => {} }))
+}
+
+test('a closing confirmation takes precedence over the file action, with or without a manifest', () => {
+  for (const html of [choices('The fixes haven’t been pushed. **Commit and push them to PR #26?**', 'pr'), choices('Should I apply the fix?')]) {
+    assert.match(html, /Yes, go ahead/)
+    assert.match(html, /No, let’s rethink/)
+    assert.doesNotMatch(html, /Open a Pull Request/)
+  }
+  for (const text of ['Which branch should I use?', 'Should I push or wait?', 'Should I push? Not yet.', '```\nShould I push?\n```']) assert.equal(choices(text), '')
 })
 
 test('a durable activity reply shows the file summary before or after the turn ends, without a shipping action', () => {
@@ -37,7 +48,7 @@ test('a durable activity reply shows the file summary before or after the turn e
 function card(stats: Record<string, unknown>) {
   const manifest = { project: 'shop', branch: 'import', action: 'local', files: [...Object.keys(stats), Object.keys(stats)[0]], stats }
   const summary = taskFilesOf('```hobkin-files\n' + JSON.stringify(manifest) + '\n```')!
-  return renderToStaticMarkup(createElement(TaskFiles, { summary, current: true, request: async () => {} }))
+  return renderToStaticMarkup(createElement(TaskFiles, { summary }))
 }
 
 test('the collapsed card totals the task diff; expanded rows distinguish added, modified, deleted and renamed files', () => {

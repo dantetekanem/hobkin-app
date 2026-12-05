@@ -27,7 +27,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 - After a compaction the share is unknown until the next reply, and it reads `?/272k`, as Pi's does.
 - While the agent compacts it reads `Compacting…`.
 - Without a window yet (Claude Code gives its window when a turn ends), it reads the tokens alone: `123k`. A durable hobkin's turn shows its last turn's window until then, when both are the same engine's.
-- A Claude Code session on a model that reported a window in an earlier session shows that window until it reports its own, and its hover card says "Context window from the last session on this model". Only with none remembered does it read the tokens alone.
+- A Claude Code session on a model that reported a window in an earlier session shows that window until it reports its own. The hover card shows the reading and bar without a separate message about the earlier session. Only with none remembered does it read the tokens alone.
 - Its tone is Pi's: plain up to 70%, a warning above 70% and trouble above 90%.
 - The bar fills as tokens are used and falls when compaction frees space. A trailing edge shows the change; reduced motion shows the reading immediately. The header keeps its gauge and text; its hover or focus card shows the usage bar instead of the explanation.
 

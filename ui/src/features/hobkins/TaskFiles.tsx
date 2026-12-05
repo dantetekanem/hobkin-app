@@ -8,7 +8,8 @@ import type { TurnActivity } from './conversation.ts'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HobkinTurn } from '#shared/protocol/hobkins.ts'
 
-const labels = { pr: 'Open a Pull Request', push: 'Commit and push' } as const
+const labels = { pr: 'Open a Pull Request', 'update-pr': 'Update Pull Request', push: 'Commit and push' } as const
+const answers = ['Yes, go ahead', 'No, let’s rethink'] as const
 type Action = keyof typeof labels
 const statusLabels = { added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed' } as const
 interface Counts { added: number; removed: number }
@@ -48,7 +49,7 @@ export function taskFilesOf(reply: string): Summary | null {
   try {
     const { project, branch, action, files, stats } = JSON.parse(block.slice(0, -4))
     if (typeof project !== 'string' || !project.trim() || typeof branch !== 'string' || !branch.trim()) return null
-    if (action !== 'pr' && action !== 'push' && action !== 'local') return null
+    if (action !== 'pr' && action !== 'update-pr' && action !== 'push' && action !== 'local') return null
     // Local manifests are display-only and may include edits outside the project root.
     // Shipping actions still reject traversal so the project boundary remains intact.
     const safePath = (path: unknown): path is string => typeof path === 'string' && !!path.trim() && !path.startsWith('/') && !path.includes('\\') && !/^[a-zA-Z]:/.test(path) && (action === 'local' || !path.split('/').includes('..'))
@@ -67,7 +68,7 @@ export function taskFilesForTurn(turn: FileTurn, finished: Readonly<Record<strin
   const summary = taskFilesOf(turn.reply ?? '')
   if (!summary) return null
   // Earlier agents attached the same manifest to shipping receipts. Keep the reply text but not a second card.
-  const shippingOnly = /^(?:commit(?: and push)?|push|open a pull request)(?:[.!]?$| for only the task edits in the Files changed summary of turn \d+\.)/i
+  const shippingOnly = /^(?:commit(?: and push)?|push|open a pull request|update pull request)(?:[.!]?$| for only the task edits in the Files changed summary of turn \d+\.)/i
   if (shippingOnly.test(turn.asked.trim())) return { ...summary, files: [] }
 
   const activity = finished[turn.run]
@@ -103,26 +104,37 @@ export function renderTaskFilesReply(text: string) {
   </>
 }
 
-export function TaskFiles({ summary, current, request }: { summary: Summary; current?: boolean; request?: (action: Action) => Promise<void> }) {
-  const [open, setOpen] = useState(false)
+export function ReplyActions({ reply, action, request }: { reply: string; action?: Summary['action']; request: (text: string, shipping: boolean) => Promise<void> }) {
   const [sent, setSent] = useState(false)
   const [error, setError] = useState('')
-  const { project, branch, action, files } = summary
-  const measured = files.flatMap(({ lines }) => lines && lines !== 'binary' ? [lines] : [])
-  const incomplete = files.some(file => file.lines === null)
-  const totals = measured.reduce((sum, lines) => ({ added: sum.added + lines.added, removed: sum.removed + lines.removed }), { added: 0, removed: 0 })
+  // Look only at the closing sentence. Earlier questions, quotations and code examples are not offers.
+  const question = reply.trimEnd().split(/\n|(?<=[.!?])\s+/).at(-1)?.replace(/[*_]/g, '').trim() ?? ''
+  const confirm = /^(?:shall I|should (?:I|we)|would you like me to|(?:do you )?want me to|may I|can I|ready to|go ahead|proceed|continue|commit|push|open|update|apply|merge|deploy|ship)\b[^?]*\?$/i.test(question) && !/\bor\b/i.test(question)
+  const options = confirm ? answers : action && action !== 'local' ? [labels[action]] : []
+  if (!options.length) return null
 
-  async function send(action: Action) {
-    if (!request) return
+  async function send(text: string) {
     setSent(true)
     setError('')
     try {
-      await request(action)
+      await request(text, !confirm)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       setSent(false)
     }
   }
+  return <div className="mt-2 flex flex-wrap gap-2">
+    {options.map(text => <button type="button" key={text} disabled={sent} onClick={() => void send(text)} className="rounded-md border border-border px-2 py-1 hover:bg-secondary disabled:opacity-50">{text}</button>)}
+    {error ? <p role="alert" className="text-bad-fg">{error}</p> : null}
+  </div>
+}
+
+export function TaskFiles({ summary }: { summary: Summary }) {
+  const [open, setOpen] = useState(false)
+  const { project, branch, files } = summary
+  const measured = files.flatMap(({ lines }) => lines && lines !== 'binary' ? [lines] : [])
+  const incomplete = files.some(file => file.lines === null)
+  const totals = measured.reduce((sum, lines) => ({ added: sum.added + lines.added, removed: sum.removed + lines.removed }), { added: 0, removed: 0 })
   return (
     <section aria-label="Task changes" className="mt-6 mb-2">
       <div className={`${ACTIVITY_FRAME} flex flex-col gap-1.5`}>
@@ -144,12 +156,6 @@ export function TaskFiles({ summary, current, request }: { summary: Summary; cur
           </ul>
         </div>
       </div>
-      {current && request && action !== 'local' ? (
-        <button type="button" disabled={sent} onClick={() => void send(action)} className="mt-2 rounded-md border border-border px-2 py-1 hover:bg-secondary disabled:opacity-50">
-          {labels[action]}
-        </button>
-      ) : null}
-      {error ? <p role="alert" className="text-bad-fg">{error}</p> : null}
     </section>
   )
 }
