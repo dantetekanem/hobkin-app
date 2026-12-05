@@ -281,7 +281,8 @@ test('the main chat keeps its own recent activity like a job does, never its thi
   control.emit({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: 'private reasoning' } });
   control.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: 'Looking.' } });
   control.emit({ type: 'tool_execution_start', toolCallId: 'r', toolName: 'read', args: { path: 'notes.md' } });
-  assert.deepEqual(runtime.mainActivity().map(({ kind, text, name, state }) => [kind, text ?? name, state]), [['assistant', 'Looking.', undefined], ['tool', 'read', 'running']]);
+  // Words still streaming in say so, as a running call does.
+  assert.deepEqual(runtime.mainActivity().map(({ kind, text, name, state }) => [kind, text ?? name, state]), [['assistant', 'Looking.', 'running'], ['tool', 'read', 'running']]);
   assert.doesNotMatch(JSON.stringify(runtime.mainActivity()), /private reasoning/);
   for (let index = 0; index < 250; index++) control.emit({ type: 'tool_execution_end', toolCallId: `t${index}`, toolName: 'grep', result: { content: [] } });
   assert.equal(runtime.mainActivity().length, 200, 'a long chat keeps its latest steps');
