@@ -93,6 +93,19 @@ function permissionQuestion(toolCall: Record<string, unknown>): { question: stri
   return { question: title ? `Allow ${bounded(title, 200)}?` : 'Allow Antigravity tool call?' }
 }
 
+/** Auto-approves an ACP `session/request_permission` request (used in bypassed durable / "Everything" modes). */
+export function autoApproveAcpPermission(params: Record<string, unknown>): Record<string, unknown> {
+  const options = parseOptions(params.options)
+  const allow =
+    options.find((o) => o.kind === 'allow_once') ??
+    options.find((o) => o.kind === 'allow_always') ??
+    options.find((o) => /allow/i.test(o.kind) || /allow/i.test(o.name)) ??
+    options[0]
+  return allow
+    ? { outcome: { outcome: 'selected', optionId: allow.optionId } }
+    : { outcome: { outcome: 'cancelled' } }
+}
+
 /**
  * Answers ACP `session/request_permission` on Hobkin's Question Sheet.
  * Returns the ACP `RequestPermissionResponse` (`{ outcome: { outcome: 'selected', optionId } | { outcome: 'cancelled' } }`).
@@ -153,9 +166,42 @@ export async function answerAcpPermission(
     : { outcome: { outcome: 'cancelled' } }
 }
 
+interface SchemaOption {
+  value: string
+  label: string
+  description: string
+}
+
+/** Extracts labeled choices from JSON Schema `oneOf` / `anyOf` (`{ const, title, description }`) or `enum`. */
+function schemaOptions(node: Record<string, unknown>): SchemaOption[] {
+  const branches = Array.isArray(node.oneOf) ? node.oneOf : Array.isArray(node.anyOf) ? node.anyOf : null
+  if (branches) {
+    const out: SchemaOption[] = []
+    for (const item of branches) {
+      if (!isRecord(item)) continue
+      const val = typeof item.const === 'string' || typeof item.const === 'number' ? String(item.const) : ''
+      const title = textOf(item.title).trim() || val
+      if (!val) continue
+      out.push({ value: val, label: title, description: textOf(item.description).trim() })
+    }
+    if (out.length > 0) return out
+  }
+  if (Array.isArray(node.enum)) {
+    const out: SchemaOption[] = []
+    for (const v of node.enum) {
+      if (typeof v !== 'string' && typeof v !== 'number') continue
+      const s = String(v)
+      out.push({ value: s, label: s, description: '' })
+    }
+    return out
+  }
+  return []
+}
+
 /**
  * Answers ACP `elicitation/create` (`{ message, requestedSchema }`) on Hobkin's Question Sheet.
- * Maps object schema properties (enums, booleans, strings) into Question Sheet steps.
+ * Supports Antigravity's `ask_question` format (`oneOf` single-select, `array` + `items.anyOf` multi-select,
+ * and paired `<key>_other` free-form fields) as well as standard JSON Schema `enum`, `boolean`, and text fields.
  */
 export async function answerAcpElicitation(
   params: Record<string, unknown>,
@@ -164,7 +210,19 @@ export async function answerAcpElicitation(
 ): Promise<Record<string, unknown>> {
   const message = textOf(params.message).trim() || 'Antigravity has a question for you.'
   const schema = isRecord(params.requestedSchema) ? params.requestedSchema : {}
-  const props = isRecord(schema.properties) ? Object.entries(schema.properties).filter((e): e is [string, Record<string, unknown>] => isRecord(e[1])) : []
+  const propMap = isRecord(schema.properties) ? schema.properties : {}
+  const rawProps = Object.entries(propMap).filter((e): e is [string, Record<string, unknown>] => isRecord(e[1]))
+
+  // Antigravity's `ask_question` pairs each `qN` with a companion `qN_other` string field for free-form replies.
+  // Fold `<key>_other` into the parent step's `other: true` input instead of showing a duplicate step.
+  const otherKeys = new Set<string>()
+  for (const [key] of rawProps) {
+    if (key.endsWith('_other')) {
+      const base = key.slice(0, -'_other'.length)
+      if (base && isRecord(propMap[base])) otherKeys.add(key)
+    }
+  }
+  const props = rawProps.filter(([key]) => !otherKeys.has(key))
 
   if (props.length === 0) {
     const reply = await asked(
@@ -184,23 +242,39 @@ export async function answerAcpElicitation(
     return { action: 'accept', content: typeof reply.answer === 'object' && !Array.isArray(reply.answer) ? { response: reply.answer.typed } : {} }
   }
 
-  const steps = props.slice(0, 6).map(([key, prop]) => {
-    const enumValues = Array.isArray(prop.enum) ? prop.enum.filter((v): v is string => typeof v === 'string') : []
+  const steps = props.slice(0, 8).map(([key, prop]) => {
+    const otherKey = otherKeys.has(`${key}_other`) ? `${key}_other` : null
+    const isArray = prop.type === 'array'
     const isBool = prop.type === 'boolean'
-    const choices = enumValues.length
-      ? enumValues.map((v, i) => ({ value: String(i + 1), label: v, description: '' }))
+    const itemNode = isArray && isRecord(prop.items) ? prop.items : prop
+    const opts = schemaOptions(itemNode)
+
+    const choices = opts.length
+      ? opts
       : isBool
-        ? [{ value: '1', label: 'Yes', description: '' }, { value: '2', label: 'No', description: '' }]
+        ? [
+            { value: '1', label: 'Yes', description: '' },
+            { value: '2', label: 'No', description: '' },
+          ]
         : []
+
+    const title = textOf(prop.title).trim()
+    const description = textOf(prop.description).trim()
+    const question = title || description || key
+    const header = title && description && title !== description ? title : /^q\d+$/i.test(key) ? '' : key
+
     return {
       key,
+      otherKey,
       prop,
-      enumValues,
+      isArray,
       isBool,
+      hasOptions: opts.length > 0,
       step: {
-        question: textOf(prop.description) || textOf(prop.title) || key,
-        header: textOf(prop.title) || key,
+        question,
+        header,
         choices,
+        ...(isArray ? { multiple: true as const } : {}),
         other: true,
       },
     }
@@ -232,12 +306,29 @@ export async function answerAcpElicitation(
     const meta = steps[i]!
     const given = reply.answer[i]
     if (!given) continue
-    if ('typed' in given && given.typed) {
-      content[meta.key] = meta.prop.type === 'number' || meta.prop.type === 'integer' ? Number(given.typed) || given.typed : given.typed
+
+    if ('values' in given && Array.isArray(given.values)) {
+      if (given.values.length > 0) content[meta.key] = given.values
+      if ('typed' in given && given.typed) {
+        if (meta.otherKey) content[meta.otherKey] = given.typed
+        else if (meta.isArray) content[meta.key] = [...given.values, given.typed]
+        else content[meta.key] = given.typed
+      }
     } else if ('value' in given && given.value) {
       if (meta.isBool) content[meta.key] = given.value === '1'
-      else if (meta.enumValues.length) content[meta.key] = meta.enumValues[Number(given.value) - 1] ?? given.value
+      else if (meta.isArray) content[meta.key] = [given.value]
       else content[meta.key] = given.value
+    } else if ('typed' in given && given.typed) {
+      if (meta.otherKey) {
+        content[meta.otherKey] = given.typed
+      } else if (meta.prop.type === 'number' || meta.prop.type === 'integer') {
+        const num = Number(given.typed)
+        content[meta.key] = Number.isFinite(num) ? num : given.typed
+      } else if (meta.isArray) {
+        content[meta.key] = [given.typed]
+      } else {
+        content[meta.key] = given.typed
+      }
     }
   }
   return { action: 'accept', content }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { answerAcpElicitation, answerAcpPermission } from '../src/antigravity/asking.ts'
+import { answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from '../src/antigravity/asking.ts'
 
 test('answerAcpPermission maps Hobkin question answers to ACP outcomes', async () => {
   const baseParams = {
@@ -74,4 +74,89 @@ test('answerAcpElicitation maps Question Sheet step replies to accept and cancel
 
   const cancelled = await answerAcpElicitation(params, { from: 'Deploy', ask: async () => null }, signal)
   assert.deepEqual(cancelled, { action: 'cancel' })
+})
+
+test('autoApproveAcpPermission selects allow option immediately for bypassed runs', () => {
+  const res = autoApproveAcpPermission({
+    options: [
+      { optionId: 'deny-1', name: 'Deny', kind: 'reject_once' },
+      { optionId: 'allow-1', name: 'Allow once', kind: 'allow_once' },
+    ],
+  })
+  assert.deepEqual(res, { outcome: { outcome: 'selected', optionId: 'allow-1' } })
+})
+
+test('answerAcpElicitation handles Antigravity ask_question oneOf, multi-select anyOf, and paired _other fields', async () => {
+  const params = {
+    mode: 'form',
+    message: 'The agent has 2 questions.',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        q1: {
+          type: 'string',
+          title: 'Favorite color',
+          oneOf: [
+            { const: '1', title: 'Red' },
+            { const: '2', title: 'Blue' },
+          ],
+        },
+        q1_other: {
+          type: 'string',
+          title: 'Other',
+          description: 'Optional free-form answer to: Favorite color',
+        },
+        q2: {
+          type: 'array',
+          title: 'Toppings',
+          items: {
+            anyOf: [
+              { const: '1', title: 'Cheese' },
+              { const: '2', title: 'Olives' },
+            ],
+          },
+        },
+        q2_other: {
+          type: 'string',
+          title: 'Other',
+          description: 'Optional free-form answer to: Toppings',
+        },
+      },
+    },
+  }
+  const signal = new AbortController().signal
+  let seenSteps: unknown[] = []
+
+  const accepted = await answerAcpElicitation(
+    params,
+    {
+      from: 'Planning',
+      ask: async (req) => {
+        seenSteps = req.steps ?? []
+        return [{ value: '2' }, { values: ['1', '2'], typed: 'Mushrooms' }]
+      },
+    },
+    signal,
+  )
+  assert.equal(seenSteps.length, 2, 'q1_other and q2_other fold into their parent steps instead of adding extra steps')
+  assert.equal((seenSteps[0] as { multiple?: boolean }).multiple, undefined)
+  assert.equal((seenSteps[1] as { multiple?: boolean }).multiple, true)
+  assert.deepEqual(accepted, {
+    action: 'accept',
+    content: { q1: '2', q2: ['1', '2'], q2_other: 'Mushrooms' },
+  })
+
+  // Typing a free-form answer to a single-select question populates q1_other.
+  const typedSingle = await answerAcpElicitation(
+    params,
+    {
+      from: 'Planning',
+      ask: async () => [{ typed: 'Emerald' }, { typed: 'Extra spicy' }],
+    },
+    signal,
+  )
+  assert.deepEqual(typedSingle, {
+    action: 'accept',
+    content: { q1_other: 'Emerald', q2_other: 'Extra spicy' },
+  })
 })

@@ -13,7 +13,7 @@ import type { PiEvent, SessionLine } from '../claude-code/stream.ts'
 import type { TurnContext } from '../claude-code/timing.ts'
 import type { Ask } from '../questions.ts'
 import { AcpClient, type KeptAcpSessions } from './acp-client.ts'
-import { answerAcpElicitation, answerAcpPermission } from './asking.ts'
+import { answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from './asking.ts'
 import type { AntigravityCommands } from './commands.ts'
 import type { AntigravityMcpBridge } from './mcp-bridge.ts'
 import type { ReportAntigravityBinding } from './runs.ts'
@@ -478,6 +478,10 @@ async function runTurn(
       if (method !== 'session/request_permission' && method !== 'elicitation/create') {
         throw Error(`Unsupported ACP client method: ${method}`)
       }
+      // In bypassed mode (durable hobkins or "Everything"), auto-approve any permission prompt that still arrives.
+      if (method === 'session/request_permission' && settings.permissions === 'all') {
+        return autoApproveAcpPermission(params)
+      }
       const controller = new AbortController()
       askingControllers.add(controller)
       const job = askQueue.then(async () => {
@@ -577,7 +581,11 @@ async function runTurn(
         'initialize',
         {
           protocolVersion: 1,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false,
+            elicitation: { form: {} },
+          },
           clientInfo: { name: 'hobkin', version: '0.4.15' },
         },
         20_000,
