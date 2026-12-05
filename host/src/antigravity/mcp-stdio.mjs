@@ -44,7 +44,7 @@ async function handle(msg) {
         result: {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'hobkin', version: '0.4.15' },
+          serverInfo: { name: 'hobkin', version: '0.5.0' },
         },
       })
       return

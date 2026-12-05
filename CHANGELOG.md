@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 — 2026-12-05
+
+- First-class Antigravity CLI (`agy`) support across Hobkin. Start durable Antigravity hobkins from Command+N, or route Work, delegated jobs, routines, and individual tiers to Antigravity in Settings → Subscriptions and Models. Settings shows your Google AI plan and rolling quota, lists clean base models with each model's supported thinking levels, and excludes the legacy `pi-antigravity` extension.
+- Durable Antigravity hobkins keep warm ACP session continuity between turns and resume without changing the system prompt, keeping prompt caches warm. Mid-turn steering, follow-ups, take-back, and interrupts confirm delivery, `/model` and `/effort` switch live, and context usage and automatic or manual compactions drive the context meter.
+- Antigravity's native tools render in Hobkin's UI: `invoke_subagent` and `swarm` appear live in the shared subagents panel under the input (alongside Claude Code's subagents and `pi-extended-teams`), `update_steps` projects into the pinned task bar, `ask_question` opens Hobkin's Question Sheet, and Antigravity sessions get their own Gemini sparkle pal.
+- Antigravity agents inherit Hobkin's memories, directions, Hobkin and enabled Pi skills, `hobkin` CLI commands (`memory`, `tell`, `schedule`, `canvas`, `widgets`, `link`, `review`, `reports`, `work`), and Hobkin's drop-in MCP integrations.
+- Claude Code's subagents also appear live under the agent's input in the shared subagents panel.
+- Reviews now appear under Work with pull request references, Work startup failures explain what went wrong more clearly, Action Items show project, change and creation time, and confirmation questions offer quick replies.
+- Internet outages show with bounded retries, local file cards render in Chat, chat screenshots restore after restart, active thinking verbs stay animated, Ctrl+W works alongside Ctrl+X to end an agent, and cache miss notices drop their surrounding box.
+
 ## 0.4.15 — 2026-12-04
 
 - Up to six agents can share the screen, never more than three across or two down: two by two, three in a row, three by two, or a shape in between. Drop an agent on the edge of a page to put it beside that page, or on its middle to take its place. Drag a page by its face onto another page to move it there or swap the two, and drag any line between pages to resize them.
