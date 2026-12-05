@@ -15,6 +15,7 @@ import {
   antigravityWithTiers,
   changeAntigravitySettings,
   changeAntigravityTiers,
+  normalizeAntigravityModel,
   shownAntigravity,
   type AntigravityWithTiers,
 } from '../tiers/antigravity.ts'
@@ -74,6 +75,10 @@ test('Antigravity choices, labels, and /model parsing', () => {
   assert.equal(antigravityModelOf('claude-code/opus'), null)
   assert.equal(antigravityModelLabel('default', MODELS), 'Account default')
   assert.equal(antigravityModelLabel('gemini-4-neon', MODELS), 'Gemini 4 Neon')
+  assert.equal(antigravityModelLabel('gemini-4-neon-xhigh', MODELS), 'Gemini 4 Neon')
+  assert.equal(normalizeAntigravityModel('gemini-4-neon-xhigh', MODELS), 'gemini-4-neon')
+  assert.equal(normalizeAntigravityModel('gemini-4-neon-high', []), 'gemini-4-neon')
+  assert.equal(normalizeAntigravityModel('default', MODELS), 'default')
   assert.equal(antigravityModelLabel('unknown-slug', MODELS), 'unknown-slug')
 
   assert.deepEqual(antigravityChange({ model: 'neon', effort: 'high' }, MODELS), { change: { model: 'gemini-4-neon', effort: 'high' } })

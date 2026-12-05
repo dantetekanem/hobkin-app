@@ -120,11 +120,27 @@ export function antigravityModelOf(id: string | null | undefined): string | null
   return isModel(model) ? model : null
 }
 
+const EFFORT_SUFFIX = /-(?:low|medium|high|xhigh|max)$/
+
+/**
+ * Normalizes a saved Antigravity model slug against the live base model list.
+ * Strips legacy effort suffixes (e.g. `gemini-4-neon-xhigh` -> `gemini-4-neon`) when the base model exists
+ * (or when no live list is loaded yet).
+ */
+export function normalizeAntigravityModel(slug: string, models: readonly AntigravityModelOption[] = []): string {
+  if (!slug || slug === 'default') return slug
+  if (models.some((m) => m.id === slug)) return slug
+  const base = slug.replace(EFFORT_SUFFIX, '')
+  if (base && base !== slug && (models.length === 0 || models.some((m) => m.id === base))) return base
+  return slug
+}
+
 /** Friendly display name for an Antigravity model slug. */
 export function antigravityModelLabel(slug: string, models: readonly AntigravityModelOption[] = []): string {
   if (!slug || slug === 'default') return 'Account default'
-  const found = models.find((m) => m.id === slug)
-  return found?.name ?? slug
+  const normalized = normalizeAntigravityModel(slug, models)
+  const found = models.find((m) => m.id === normalized)
+  return found?.name ?? normalized
 }
 
 const NOT_AN_ANTIGRAVITY_LEVEL = `Antigravity thinks at ${ANTIGRAVITY_LEVELS.slice(0, -1).join(', ')} or ${ANTIGRAVITY_LEVELS.at(-1)}.`

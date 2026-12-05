@@ -1,13 +1,14 @@
 import type { ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { ANTIGRAVITY_ACP_MODE, type AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
-import { ANTIGRAVITY_PREFIX } from '#shared/tiers/antigravity.ts'
+import { ANTIGRAVITY_PREFIX, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import type { SendHow, Sent } from '../claude-code/harness.ts'
 import type { PiEvent, SessionLine } from '../claude-code/stream.ts'
 import type { TurnContext } from '../claude-code/timing.ts'
@@ -113,6 +114,23 @@ export interface AntigravityHarnessResult {
 }
 
 const MAX_ERROR = 2000
+const REPO_BIN_DIR = fileURLToPath(new URL('../../../node_modules/.bin', import.meta.url))
+
+/**
+ * Ensures the `hobkin` CLI binary and Bun runtime are resolvable from Antigravity's shell (`run_command`)
+ * even when `hobkin` is not installed globally on the user's `PATH`. Appended at the end so any user-installed
+ * `hobkin` takes precedence.
+ */
+function withHobkinOnPath(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
+  const base = env ?? process.env
+  const parts = (base.PATH ?? '').split(delimiter).filter(Boolean)
+  const extra: string[] = []
+  if (existsSync(join(REPO_BIN_DIR, 'hobkin')) && !parts.includes(REPO_BIN_DIR)) extra.push(REPO_BIN_DIR)
+  const runtimeDir = dirname(process.execPath)
+  if (runtimeDir && existsSync(join(runtimeDir, 'bun')) && !parts.includes(runtimeDir)) extra.push(runtimeDir)
+  if (extra.length === 0) return env
+  return { ...base, PATH: [...parts, ...extra].join(delimiter) }
+}
 const EFFORTS = new Map([
   ['off', 'low'],
   ['minimal', 'low'],
@@ -203,7 +221,7 @@ function readConfigValues(payload: Record<string, unknown>): { model: string | n
     if (opt.id === 'model' && typeof opt.currentValue === 'string' && opt.currentValue) model = opt.currentValue
     if (opt.id === 'thought_level' && typeof opt.currentValue === 'string' && opt.currentValue) effort = opt.currentValue
   }
-  return { model, effort }
+  return { model: model ? normalizeAntigravityModel(model) : null, effort }
 }
 
 /**
@@ -318,13 +336,14 @@ async function runTurn(
   const runId = setup.runId ?? request.id
   const desiredEffort = levelOf(settings.effort, request)
 
+  const requestedModel = normalizeAntigravityModel(settings.model)
   const result: AntigravityHarnessResult = {
     id: request.id,
     harness: 'antigravity',
     status: 'failed',
     text: '',
     cost: null,
-    model: `${ANTIGRAVITY_PREFIX}${settings.model}`,
+    model: `${ANTIGRAVITY_PREFIX}${requestedModel}`,
     effort: desiredEffort ?? request.effort,
     sessionId: request.resume ?? null,
     freshSession: true,
@@ -375,7 +394,7 @@ async function runTurn(
   let client: AcpClient
   let reused = false
   let sessionId: string | null = null
-  let currentModel: string | null = kept?.model ?? (settings.model === 'default' ? null : settings.model)
+  let currentModel: string | null = kept?.model ?? (requestedModel === 'default' ? null : requestedModel)
   let currentEffort: string | null = kept?.effort ?? desiredEffort ?? null
   let knownWindow: number | null = kept?.window ?? null
 
@@ -392,7 +411,7 @@ async function runTurn(
         agy: setup.agy,
         args: acpArguments(settings),
         cwd: request.cwd,
-        env: setup.env,
+        env: withHobkinOnPath(setup.env),
         spawnProcess: setup.spawnProcess,
         signalGroup: setup.signalGroup,
       })
@@ -523,7 +542,8 @@ async function runTurn(
   const changeBinding: AntigravityChild['changeBinding'] = async ({ model, effort }) => {
     if (!sessionId || !client.alive) throw Error('Its turn has ended.')
     if (model !== undefined && model !== 'default') {
-      const slug = model.startsWith(ANTIGRAVITY_PREFIX) ? model.slice(ANTIGRAVITY_PREFIX.length) : model
+      const rawSlug = model.startsWith(ANTIGRAVITY_PREFIX) ? model.slice(ANTIGRAVITY_PREFIX.length) : model
+      const slug = normalizeAntigravityModel(rawSlug)
       const answer = await client.send('session/set_config_option', { sessionId, configId: 'model', value: slug }, 15_000)
       const cfg = readConfigValues(answer)
       currentModel = cfg.model ?? slug
@@ -541,7 +561,7 @@ async function runTurn(
     }
     reportBinding()
     return {
-      model: `${ANTIGRAVITY_PREFIX}${currentModel ?? settings.model}`,
+      model: `${ANTIGRAVITY_PREFIX}${currentModel ?? requestedModel}`,
       effort: currentEffort,
     }
   }
@@ -644,10 +664,10 @@ async function runTurn(
     }
 
     // Apply requested model & thinking level if they differ from what the session currently holds.
-    if (settings.model !== 'default' && currentModel !== settings.model) {
-      const answer = await client.send('session/set_config_option', { sessionId: sessionId!, configId: 'model', value: settings.model }, 15_000)
+    if (requestedModel !== 'default' && currentModel !== requestedModel) {
+      const answer = await client.send('session/set_config_option', { sessionId: sessionId!, configId: 'model', value: requestedModel }, 15_000)
       const cfg = readConfigValues(answer)
-      currentModel = cfg.model ?? settings.model
+      currentModel = cfg.model ?? requestedModel
       if (cfg.effort) currentEffort = cfg.effort
     }
     if (desiredEffort && currentEffort !== desiredEffort) {

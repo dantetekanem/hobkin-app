@@ -12,7 +12,7 @@ import {
   type HobkinClaudeEffort,
   type HobkinEngine,
 } from '#shared/protocol/hobkins.ts'
-import type { AntigravityTier, AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import { normalizeAntigravityModel, type AntigravityTier, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import { TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { ClaudeTier, ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { effectiveTier, type TiersView } from '../tiers/host-tiers.ts'
@@ -111,8 +111,9 @@ export function antigravityModelChoices(models: readonly AntigravityModelOption[
     seen.add(model.id)
     list.push({ value: model.id, label: model.name || model.id })
   }
-  if (current && !seen.has(current) && ANTIGRAVITY_MODEL_PATTERN.test(current)) {
-    list.push({ value: current, label: current })
+  const normalized = current ? normalizeAntigravityModel(current, models) : undefined
+  if (normalized && !seen.has(normalized) && ANTIGRAVITY_MODEL_PATTERN.test(normalized)) {
+    list.push({ value: normalized, label: normalized })
   }
   return list
 }
@@ -139,11 +140,19 @@ export function claudeStart(last: KeptClaude | null | undefined, tile: KeptClaud
 }
 
 /** Where Antigravity's model and effort start: last Antigravity hobkin, else the Antigravity tile's own settings. */
-export function antigravityStart(last: KeptAntigravity | null | undefined, tile: KeptAntigravity | null | undefined): AntigravityChoice {
-  return {
-    model: validAntigravityModel(last?.model) ?? validAntigravityModel(tile?.model) ?? 'default',
-    effort: oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, last?.effort) ?? oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, tile?.effort) ?? 'default',
+export function antigravityStart(
+  last: KeptAntigravity | null | undefined,
+  tile: KeptAntigravity | null | undefined,
+  models: readonly AntigravityModelOption[] = [],
+): AntigravityChoice {
+  const rawModel = validAntigravityModel(last?.model) ?? validAntigravityModel(tile?.model) ?? 'default'
+  const model = normalizeAntigravityModel(rawModel, models)
+  let effort = oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, last?.effort) ?? oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, tile?.effort) ?? 'default'
+  const selected = models.find((m) => m.id === model)
+  if (selected && effort !== 'default' && (selected.efforts.length === 0 || !selected.efforts.includes(effort))) {
+    effort = 'default'
   }
+  return { model, effort }
 }
 
 const CLAUDE_DEFAULTS: ClaudeChoice = { model: 'default', effort: 'default' }
@@ -202,7 +211,10 @@ export function engineOf(choice: EngineChoice | null, models: readonly ModelChoi
     return { kind: 'tier', tier: choice.tier }
   }
   if (choice.kind === 'claude') return { kind: 'claude', ...claudeStart(choice, CLAUDE_DEFAULTS) }
-  if (choice.kind === 'antigravity') return { kind: 'antigravity', ...antigravityStart(choice, ANTIGRAVITY_DEFAULTS) }
+  if (choice.kind === 'antigravity') {
+    const agyOffer = offers.find((row): row is AntigravityOffer => row.kind === 'antigravity')
+    return { kind: 'antigravity', ...antigravityStart(choice, ANTIGRAVITY_DEFAULTS, agyOffer?.models ?? []) }
+  }
 
   const model = models.find(({ id }) => id === choice.model)
   if (!model) return null
@@ -227,7 +239,10 @@ export function shownChoice(
 ): EngineChoice {
   if (!wanted || !offers.some((offer) => offer.kind === wanted.kind)) return MID
   if (wanted.kind === 'claude') return { kind: 'claude', ...claudeStart(wanted, claude) }
-  if (wanted.kind === 'antigravity') return { kind: 'antigravity', ...antigravityStart(wanted, antigravity) }
+  if (wanted.kind === 'antigravity') {
+    const agyOffer = offers.find((row): row is AntigravityOffer => row.kind === 'antigravity')
+    return { kind: 'antigravity', ...antigravityStart(wanted, antigravity, agyOffer?.models ?? []) }
+  }
   return wanted
 }
 

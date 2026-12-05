@@ -52,6 +52,8 @@ function makeRouter({
       settings: () => antigravity,
       findAgy: () => agyPath,
       directions: (purpose) => `agy:${purpose ?? 'routine'}`,
+      sharedPi: () => 'User Pi rule.',
+      skills: () => '## Hobkin & Pi Skills\n\n- copywriting (/tmp/copywriting/SKILL.md): Clear copy',
     },
   })
   return { run, calls }
@@ -126,6 +128,7 @@ test('durable Antigravity hobkin always bypasses permissions and fails clearly w
     purpose: 'durable',
     cwd: '/tmp/repo',
     prompt: 'Review this.',
+    directions: 'Durable hobkin directions.',
     sessionFile: '/tmp/h1.jsonl',
     antigravity: { model: 'gemini-4-neon', effort: 'max' },
   }
@@ -138,6 +141,10 @@ test('durable Antigravity hobkin always bypasses permissions and fails clearly w
   assert.equal(ok.calls[0]!.antigravity?.settings.model, 'gemini-4-neon')
   assert.equal(ok.calls[0]!.antigravity?.settings.effort, 'max')
   assert.equal(ok.calls[0]!.antigravity?.runId, 'hobkin.h1.1')
+  assert.match(ok.calls[0]!.antigravity?.directions ?? '', /# Running on Antigravity CLI/)
+  assert.match(ok.calls[0]!.antigravity?.directions ?? '', /Durable hobkin directions\./)
+  assert.match(ok.calls[0]!.antigravity?.directions ?? '', /User Pi rule\./)
+  assert.match(ok.calls[0]!.antigravity?.directions ?? '', /## Hobkin & Pi Skills/)
 
   // Missing agy fails with a readable message and NEVER falls back to Pi.
   const missing = makeRouter({ runs, agyPath: null })

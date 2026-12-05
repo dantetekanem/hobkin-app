@@ -123,7 +123,25 @@ export function parseUsageJson(raw: string | null): { signedIn: boolean | null; 
   return { signedIn: status === 'SUCCESS' ? true : null, groups }
 }
 
-/** Extracts `AntigravityModelOption[]` from ACP `session/new` response (`models` + `configOptions`). */
+const EFFORT_ID_SUFFIX = /-(low|medium|high|xhigh|max)$/
+const EFFORT_NAME_SUFFIX = /\s+\((?:low|medium|high|xhigh|extra\s+high|max)\)$/i
+
+function splitModelEffortSuffix(id: string): { baseId: string; level: AntigravityLevel | null } {
+  const match = EFFORT_ID_SUFFIX.exec(id)
+  if (!match) return { baseId: id, level: null }
+  const level = match[1] as AntigravityLevel
+  const baseId = id.slice(0, match.index)
+  return baseId ? { baseId, level } : { baseId: id, level: null }
+}
+
+/**
+ * Extracts base `AntigravityModelOption[]` from ACP `session/new` response (`configOptions` + `models`).
+ *
+ * `agy acp` reports clean base models in `configOptions[id='model'].options` and the full `model × thought_level`
+ * cartesian product in `models.availableModels` (e.g. `gemini-4-neon-xhigh`). We prefer the clean base models so the
+ * Model dropdown never duplicates Effort, and intersect with `availableModels` to infer each model's exact supported
+ * thinking levels (with orchestrators / bare models marked `efforts: []`).
+ */
 export function parseAcpModels(result: Record<string, unknown>): AntigravityModelOption[] {
   const configOptions = Array.isArray(result.configOptions) ? result.configOptions.filter(isRecord) : []
   const thoughtOption = configOptions.find((opt) => opt.id === 'thought_level')
@@ -137,24 +155,67 @@ export function parseAcpModels(result: Record<string, unknown>): AntigravityMode
 
   const modelsObj = isRecord(result.models) ? result.models : null
   const available = Array.isArray(modelsObj?.availableModels) ? modelsObj.availableModels.filter(isRecord) : []
-  const modelConfig = configOptions.find((opt) => opt.id === 'model')
-  const fallbackOptions = Array.isArray(modelConfig?.options) ? modelConfig.options.filter(isRecord) : []
-
-  const seen = new Set<string>()
-  const out: AntigravityModelOption[] = []
-  const push = (id: string | null, name: string | null) => {
-    if (!id || seen.has(id)) return
-    seen.add(id)
-    const isOrchestrator = /orchestrator/i.test(id) || /orchestrator/i.test(name ?? '')
-    out.push({
-      id,
-      name: name ?? id,
-      efforts: isOrchestrator ? [] : standardEfforts,
-    })
+  const availableIds = new Set<string>()
+  for (const item of available) {
+    const id = text(item.modelId)
+    if (id) availableIds.add(id)
   }
-  for (const item of available) push(text(item.modelId), text(item.name))
-  if (out.length === 0) {
-    for (const item of fallbackOptions) push(text(item.value), text(item.name))
+  const availableHasVariants = [...availableIds].some((id) => splitModelEffortSuffix(id).level !== null)
+
+  const modelConfig = configOptions.find((opt) => opt.id === 'model')
+  const baseOptions = Array.isArray(modelConfig?.options) ? modelConfig.options.filter(isRecord) : []
+
+  if (baseOptions.length > 0) {
+    const seen = new Set<string>()
+    const out: AntigravityModelOption[] = []
+    for (const item of baseOptions) {
+      const id = text(item.value)
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const name = text(item.name) ?? id
+      const isOrchestrator = /orchestrator/i.test(id) || /orchestrator/i.test(name)
+      let efforts: readonly AntigravityLevel[]
+      if (availableHasVariants) {
+        const matched = ANTIGRAVITY_LEVELS.filter((level) => availableIds.has(`${id}-${level}`))
+        if (matched.length > 0) {
+          efforts = matched
+        } else if (availableIds.has(id)) {
+          efforts = []
+        } else {
+          efforts = isOrchestrator ? [] : standardEfforts
+        }
+      } else {
+        efforts = isOrchestrator ? [] : standardEfforts
+      }
+      out.push({ id, name, efforts })
+    }
+    return out
+  }
+
+  // Fallback when `configOptions[id='model']` is absent: deduplicate base models from `models.availableModels`.
+  const grouped = new Map<string, { id: string; name: string; levels: Set<AntigravityLevel> }>()
+  for (const item of available) {
+    const rawId = text(item.modelId)
+    if (!rawId) continue
+    const { baseId, level } = splitModelEffortSuffix(rawId)
+    const rawName = text(item.name) ?? baseId
+    const cleanName = level ? rawName.replace(EFFORT_NAME_SUFFIX, '').trim() || baseId : rawName
+    let entry = grouped.get(baseId)
+    if (!entry) {
+      entry = { id: baseId, name: cleanName, levels: new Set<AntigravityLevel>() }
+      grouped.set(baseId, entry)
+    } else if (!level && rawName) {
+      entry.name = rawName
+    }
+    if (level) entry.levels.add(level)
+  }
+
+  const out: AntigravityModelOption[] = []
+  for (const entry of grouped.values()) {
+    const isOrchestrator = /orchestrator/i.test(entry.id) || /orchestrator/i.test(entry.name)
+    const observed = ANTIGRAVITY_LEVELS.filter((level) => entry.levels.has(level))
+    const efforts = observed.length > 0 ? observed : availableHasVariants || isOrchestrator ? [] : standardEfforts
+    out.push({ id: entry.id, name: entry.name, efforts })
   }
   return out
 }

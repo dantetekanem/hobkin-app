@@ -4,6 +4,7 @@ import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, type HobkinAntigravi
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
+import { withAntigravityDirections } from '../antigravity/directions.ts'
 import { scheduleDirections, withSharedPi } from './directions.ts'
 
 /** hobkin's harness: a run request and the callbacks hobkin passes with it, answered by the run's result. */
@@ -71,6 +72,7 @@ export interface HarnessRoute {
     findAgy: () => string | null
     directions: (purpose: string | undefined) => string
     sharedPi?: () => string
+    skills?: () => string
   }
   /**
    * The environment a run on Claude Code keeps its schedules with through `hobkin schedule` (056-agent-schedules), or null
@@ -267,7 +269,11 @@ export function routeHarness(route: HarnessRoute): Harness {
         durable: true,
         ...withScheduling(
           {
-            directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.antigravity.sharedPi?.() ?? ''),
+            directions: withAntigravityDirections(
+              typeof request.directions === 'string' ? request.directions : '',
+              route.antigravity.sharedPi?.() ?? '',
+              route.antigravity.skills?.() ?? '',
+            ),
             ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
           },
           scheduling,

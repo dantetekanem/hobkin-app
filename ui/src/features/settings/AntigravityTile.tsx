@@ -5,6 +5,7 @@ import {
   type AntigravityModelOption,
   type AntigravityPermission,
 } from '#shared/protocol/antigravity.ts'
+import { normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import { Switch } from '@/components/ui/switch.tsx'
 import { useHasHost } from '@/lib/host/index.ts'
 import { saveAntigravity, useAntigravity, useReadAntigravity } from './antigravity-store.ts'
@@ -77,8 +78,9 @@ export function AntigravityTile() {
   }
 
   const liveModels = agy.status.models ?? []
-  const models = modelOptions(liveModels, settings.model)
-  const efforts = effortOptions(liveModels, settings.model)
+  const modelValue = normalizeAntigravityModel(settings.model, liveModels)
+  const models = modelOptions(liveModels, modelValue)
+  const efforts = effortOptions(liveModels, modelValue)
   const effortValue = efforts.options.some((item) => item.value === settings.effort) ? settings.effort : 'tier'
 
   return (
@@ -110,7 +112,17 @@ export function AntigravityTile() {
             ))}
           </div>
           <Setting label="Model">
-            <Choice label="Model" value={settings.model} options={models} onChoose={(model) => void apply({ model })} />
+            <Choice
+              label="Model"
+              value={modelValue}
+              options={models}
+              onChoose={(model) => {
+                const nextEfforts = effortOptions(liveModels, model)
+                const keepEffort =
+                  settings.effort === 'tier' || (!nextEfforts.managed && nextEfforts.options.some((item) => item.value === settings.effort))
+                void apply({ model, ...(keepEffort ? {} : { effort: 'tier' }) })
+              }}
+            />
           </Setting>
           <Setting label="Effort">
             {efforts.managed ? (

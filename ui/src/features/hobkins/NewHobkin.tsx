@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
-import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
+import { antigravityTiersOf, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
 import { focusInput, requestCanvasFocus } from '@/app/focus.ts'
@@ -255,7 +255,12 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const cwd = chosenFolder(folders, wantedFolder)
   const [wanted, setChosen] = useState<EngineChoice | null>(last.engine)
   const [busy, setBusy] = useState(false)
-  const choice = shownChoice(wanted, offers, claudeStart(last.claude, claude?.settings), antigravityStart(last.antigravity, antigravity?.settings))
+  const choice = shownChoice(
+    wanted,
+    offers,
+    claudeStart(last.claude, claude?.settings),
+    antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []),
+  )
   const engine = engineOf(choice, models, offers)
   const autoresearch = choice.kind === 'autoresearch'
   const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
@@ -602,8 +607,9 @@ function AntigravityOptions({
   onChoose: (choice: EngineChoice) => void
 }) {
   const still = useStill()
-  const modelChoices = useMemo(() => antigravityModelChoices(models, choice.model), [models, choice.model])
-  const selectedModel = models.find((m) => m.id === choice.model)
+  const modelValue = normalizeAntigravityModel(choice.model ?? 'default', models)
+  const modelChoices = useMemo(() => antigravityModelChoices(models, modelValue), [models, modelValue])
+  const selectedModel = models.find((m) => m.id === modelValue)
   const managedEffort = selectedModel !== undefined && selectedModel.efforts.length === 0
   const effortChoices = useMemo(() => {
     if (!selectedModel || selectedModel.efforts.length === 0) return ANTIGRAVITY_EFFORT_CHOICES
@@ -621,8 +627,18 @@ function AntigravityOptions({
     >
       <Select
         items={modelChoices}
-        value={choice.model ?? 'default'}
-        onValueChange={(next) => next && onChoose({ ...choice, model: String(next) })}
+        value={modelValue}
+        onValueChange={(next) => {
+          if (!next) return
+          const nextModel = String(next)
+          const found = models.find((m) => m.id === nextModel)
+          const keepEffort =
+            !choice.effort ||
+            choice.effort === 'default' ||
+            !found ||
+            (found.efforts.length > 0 && found.efforts.includes(choice.effort))
+          onChoose({ ...choice, model: nextModel, effort: keepEffort ? (choice.effort ?? 'default') : 'default' })
+        }}
       >
         <SelectTrigger aria-label="Model" className={cn('min-w-48 flex-1', FIELD_SELECT)}>
           <span className="shrink-0 text-muted-foreground">Model</span>

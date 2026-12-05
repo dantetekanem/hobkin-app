@@ -63,10 +63,31 @@ export function sharedPiDirectionsForAntigravity({
 }
 
 /**
+ * Combines Antigravity's adapter note, Hobkin's own directions, optional shared Pi AGENTS.md, and
+ * optional Hobkin & Pi skills into one prompt-cache-stable directions string.
+ */
+export function withAntigravityDirections(own: string, shared = '', skills = ''): string {
+  const trimmedOwn = own.trim()
+  const base = trimmedOwn.startsWith('# Running on Antigravity CLI')
+    ? trimmedOwn
+    : trimmedOwn
+      ? `${NOTE}\n\n${trimmedOwn}`
+      : NOTE
+  const withPi = withSharedPi(base, shared)
+  const trimmedSkills = skills.trim()
+  return trimmedSkills ? `${withPi}\n\n${trimmedSkills}` : withPi
+}
+
+/**
  * What a run on Antigravity CLI is told: how running there differs, then the directions hobkin gives a Pi run
- * of the same purpose, plus Pi's shared AGENTS.md when not already loaded.
+ * of the same purpose, plus Pi's shared AGENTS.md and Hobkin & Pi skills when available.
  */
 export const antigravityDirections =
-  (workDirections: (purpose: string) => string, background: string, shared: () => string = () => '') =>
+  (
+    workDirections: (purpose: string) => string,
+    background: string,
+    shared: () => string = () => '',
+    skills: () => string = () => '',
+  ) =>
   (purpose: string | undefined): string =>
-    withSharedPi(`${NOTE}\n\n${purpose ? workDirections(purpose) : background}`, shared())
+    withAntigravityDirections(purpose ? workDirections(purpose) : background, shared(), skills())

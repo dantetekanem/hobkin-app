@@ -542,3 +542,8 @@ declare module 'hobkin/src/cli/settings.mjs' {
     options?: { modelRuntime?: unknown },
   ): Promise<TierSettings>
 }
+
+declare module 'hobkin/src/cli/skills-extension.mjs' {
+  export const SHIPPED_SKILLS: readonly string[]
+  export function hobkinSkills(root?: string | null): readonly string[]
+}

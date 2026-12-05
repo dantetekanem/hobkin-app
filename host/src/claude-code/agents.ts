@@ -27,6 +27,7 @@ export interface AntigravityHooks {
   commands?: AntigravityCommands
   mcp?: AntigravityMcpBridge
   sharedPi?: () => string
+  skills?: () => string
 }
 
 /** What the host lends the agents' harness: Claude Code & Antigravity settings, binaries, and the question sheet. */
@@ -86,8 +87,9 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
             },
             settings: hooks.antigravity.settings,
             findAgy: hooks.antigravity.findAgy,
-            directions: antigravityDirections(harnesses.workDirections, background, hooks.antigravity.sharedPi),
+            directions: antigravityDirections(harnesses.workDirections, background, hooks.antigravity.sharedPi, hooks.antigravity.skills),
             ...(hooks.antigravity.sharedPi ? { sharedPi: hooks.antigravity.sharedPi } : {}),
+            ...(hooks.antigravity.skills ? { skills: hooks.antigravity.skills } : {}),
           },
         }
       : {}),

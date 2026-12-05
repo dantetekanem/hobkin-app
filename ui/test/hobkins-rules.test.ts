@@ -194,10 +194,13 @@ test('Antigravity offers live models, tiers, and Cmd+N start args', () => {
   assert.deepEqual(tierArgs, { cwd: '~', selectedTier: 'high', engine: { kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' } })
   assert.deepEqual(checkArguments('hobkin.start', tierArgs), { ok: true })
 
-  // Direct Antigravity choice respects last/tile defaults and validates with hobkin.start.
+  // Direct Antigravity choice respects last/tile defaults, normalizes legacy suffixed slugs, and clamps unsupported efforts.
   assert.deepEqual(antigravityModelChoices(agyModels).map((c) => c.value), ['default', 'gemini-4-neon', 'antigravity-orchestrator'])
+  assert.deepEqual(antigravityModelChoices(agyModels, 'gemini-4-neon-xhigh').map((c) => c.value), ['default', 'gemini-4-neon', 'antigravity-orchestrator'])
   assert.ok(ANTIGRAVITY_EFFORT_CHOICES.some((c) => c.value === 'max'))
   assert.deepEqual(antigravityStart(null, { model: 'gemini-4-neon', effort: 'tier' }), { model: 'gemini-4-neon', effort: 'default' })
+  assert.deepEqual(antigravityStart({ model: 'gemini-4-neon-xhigh', effort: 'xhigh' }, null, agyModels), { model: 'gemini-4-neon', effort: 'default' })
+  assert.deepEqual(antigravityStart({ model: 'antigravity-orchestrator', effort: 'high' }, null, agyModels), { model: 'antigravity-orchestrator', effort: 'default' })
   assert.deepEqual(
     shownChoice({ kind: 'antigravity' }, offers, undefined, { model: 'gemini-4-neon', effort: 'high' }),
     { kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
