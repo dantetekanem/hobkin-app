@@ -10,7 +10,7 @@ export default function cacheNotices(pi) {
     if (message.role !== 'assistant' || !message.usage) return;
     if (enabled === undefined) {
       const { SettingsManager, getPackageDir } = await import('@earendil-works/pi-coding-agent');
-      enabled = SettingsManager.create(ctx.cwd, undefined, { projectTrusted: ctx.isProjectTrusted() }).getShowCacheMissNotices();
+      enabled = SettingsManager.create(ctx.cwd, undefined, { projectTrusted: ctx.isProjectTrusted() }).getNotices().cacheMisses;
       // The pinned SDK ships its terminal's detector but does not export it from the package root.
       if (enabled) stats = await import(pathToFileURL(join(getPackageDir(), 'dist/core/cache-stats.js')).href);
     }
