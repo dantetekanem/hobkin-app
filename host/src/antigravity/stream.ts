@@ -308,13 +308,19 @@ export class AntigravityStream {
   }
 
   /** Records the user prompt into the `parentId`-chained session JSONL and begins the turn. */
-  beginPrompt(prompt: string, images: readonly ImageContent[] = [], isCompactCommand = false): { events: PiEvent[]; lines: SessionLine[] } {
+  beginPrompt(
+    prompt: string,
+    images: readonly ImageContent[] = [],
+    isCompactCommand = false,
+    emitUserReceipt = false,
+  ): { events: PiEvent[]; lines: SessionLine[] } {
     const events: PiEvent[] = []
     const lines: SessionLine[] = []
     if (!this.working) {
       this.working = true
       events.push({ type: 'agent_start' })
     }
+    this.closeOpenText(events)
     events.push({ type: 'turn_start' })
     this.turnText = ''
     this.finishedTextSegments.length = 0
@@ -322,13 +328,51 @@ export class AntigravityStream {
       this.compacting = true
     }
 
-    const content: Record<string, unknown>[] = [{ type: 'text', text: prompt }]
-    for (const img of images) {
-      content.push({ type: 'image', data: img.data, mimeType: img.mimeType })
-    }
+    const imageBlocks = images.map((img) => ({ type: 'image', data: img.data, mimeType: img.mimeType }))
+    const content: Record<string, unknown>[] = [{ type: 'text', text: prompt }, ...imageBlocks]
     this.appendMessage(lines, { role: 'user', content, timestamp: this.now().getTime() })
+    if (emitUserReceipt) {
+      events.push(messageEnd('user', prompt, imageBlocks))
+    }
     this.tell(events)
     return { events, lines }
+  }
+
+  /**
+   * Records a mid-turn steered user message into the session JSONL and emits `message_end` (`role: 'user'`)
+   * so Hobkin's runner confirms delivery (`✓✓`) immediately without disrupting an active assistant stream.
+   */
+  recordUserMessage(
+    prompt: string,
+    images: readonly ImageContent[] = [],
+    isCompactCommand = false,
+  ): { events: PiEvent[]; lines: SessionLine[] } {
+    const events: PiEvent[] = []
+    const lines: SessionLine[] = []
+    this.closeOpenText(events)
+    this.flushAssistantAndResults(lines)
+    this.turnText = ''
+    this.finishedTextSegments.length = 0
+    if (isCompactCommand) {
+      this.compacting = true
+    }
+
+    const imageBlocks = images.map((img) => ({ type: 'image', data: img.data, mimeType: img.mimeType }))
+    const content: Record<string, unknown>[] = [{ type: 'text', text: prompt }, ...imageBlocks]
+    this.appendMessage(lines, { role: 'user', content, timestamp: this.now().getTime() })
+    events.push(messageEnd('user', prompt, imageBlocks))
+    this.tell(events)
+    return { events, lines }
+  }
+
+  /** Accumulates token usage from a superseded or cancelled `session/prompt` response before the turn ends. */
+  recordUsage(result: Record<string, unknown>): void {
+    const usageRaw = isRecord(result.usage) ? result.usage : null
+    if (!usageRaw) return
+    const input = countOf(usageRaw.inputTokens)
+    const output = countOf(usageRaw.outputTokens) + countOf(usageRaw.thoughtTokens)
+    const cacheWrite = countOf(usageRaw.cachedWriteTokens)
+    this.tokens += input + cacheWrite + output
   }
 
   /** Marks compaction in progress (called from `/compact` or an active `CHECKPOINT` in `transcript.jsonl`). */
@@ -512,6 +556,7 @@ export class AntigravityStream {
   finishPrompt(
     result: Record<string, unknown>,
     wasCompact = false,
+    keepWorking = false,
   ): { events: PiEvent[]; lines: SessionLine[]; text: string } {
     const events: PiEvent[] = []
     const lines: SessionLine[] = []
@@ -535,13 +580,13 @@ export class AntigravityStream {
     this.flushAssistantAndResults(lines, usage)
 
     events.push({ type: 'turn_end', message: { role: 'assistant', usage: { output } } })
-    if (this.working) {
+    if (this.working && !keepWorking) {
       this.working = false
       events.push({ type: 'agent_end' })
     }
     this.tell(events)
 
-    const text = this.turnText.trim() || this.finishedTextSegments.join('\n\n').trim()
+    const text = this.finishedTextSegments.join('\n\n').trim() || this.turnText.trim()
     if (text) this.lastText = text
     return { events, lines, text }
   }

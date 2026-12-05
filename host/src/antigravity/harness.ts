@@ -9,7 +9,7 @@ import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { ANTIGRAVITY_ACP_MODE, type AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
 import { ANTIGRAVITY_PREFIX, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
-import type { SendHow, Sent } from '../claude-code/harness.ts'
+import type { SendHow } from '../claude-code/harness.ts'
 import type { PiEvent, SessionLine } from '../claude-code/stream.ts'
 import type { TurnContext } from '../claude-code/timing.ts'
 import type { Ask } from '../questions.ts'
@@ -56,9 +56,11 @@ export interface AntigravityChild {
   changeBinding(change: { model?: string; effort?: string }): Promise<{ model: string; effort: string | null }>
 }
 
+export type AntigravitySent = { disposition: 'queued'; unsent?: string[] } | { steering: string[]; followUp: string[] }
+
 export interface AntigravityHarnessOptions {
   onEvent?: (event: Record<string, unknown>) => void
-  onReady?: (send: (message: string | undefined, images?: ImageContent[], how?: SendHow) => Promise<Sent>) => void
+  onReady?: (send: (message: string | undefined, images?: ImageContent[], how?: SendHow) => Promise<AntigravitySent>) => void
   onControl?: (child: AntigravityChild) => void
   metricsRoot?: string
   turn?: TurnContext
@@ -696,9 +698,21 @@ async function runTurn(
       () => emit(stream.endCompacting()),
     )
 
-    // Register mid-turn message steering / cancellation with Hobkin's runner.
-    const followUpQueue: { text: string; images?: ImageContent[] }[] = []
-    let interruptedWith: { text: string; images?: ImageContent[] } | null = null
+    // Register mid-turn message steering, follow-ups, interrupts, and take-back with Hobkin's runner.
+    interface QueuedPrompt {
+      text: string
+      images?: ImageContent[]
+      emitReceipt?: boolean
+    }
+    interface ActivePrompt {
+      seq: number
+      promise: Promise<Record<string, unknown>>
+      isCompact: boolean
+    }
+    const followUpQueue: QueuedPrompt[] = []
+    let interruptedWith: QueuedPrompt | null = null
+    let promptSeq = 0
+    let activePrompt: ActivePrompt | null = null
 
     try {
       onReady(async (message, images, how = 'steer') => {
@@ -711,20 +725,32 @@ async function runTurn(
         }
         const text = message ?? ''
         if (how === 'follow-up') {
-          followUpQueue.push({ text, images })
+          followUpQueue.push({ text, images, emitReceipt: true })
           return { disposition: 'queued' as const }
         }
         if (how === 'interrupt') {
-          interruptedWith = { text, images }
+          const unsent = followUpQueue.splice(0).map((m) => m.text)
+          interruptedWith = { text, images, emitReceipt: true }
           client.notify('session/cancel', { sessionId })
-          return { disposition: 'queued' as const }
+          return { disposition: 'queued' as const, ...(unsent.length ? { unsent } : {}) }
         }
-        // Default (`steer`): ACP steers the active turn directly via `session/prompt`!
-        void client.send(
+        // Default (`steer`): sending a concurrent `session/prompt` over ACP causes `agy acp` to resolve the
+        // superseded `session/prompt` immediately and transfer turn ownership to this new `session/prompt`.
+        // Record the user message + emit its delivery receipt (`message_end` role=user) and advance `activePrompt`
+        // so the turn loop keeps awaiting the steered prompt to completion.
+        const isSteerCompact = COMPACT_PROMPT.test(text.trimStart())
+        const steered = stream.recordUserMessage(text, images, isSteerCompact)
+        writeSession(steered.lines)
+        emit(steered.events)
+
+        const steerPromise = client.send(
           'session/prompt',
           { sessionId, prompt: buildPromptBlocks(text, images) },
           0,
-        ).catch(() => {})
+        )
+        // Prevent unhandled rejection if a later steer supersedes this prompt before the loop awaits it.
+        steerPromise.catch(() => {})
+        activePrompt = { seq: ++promptSeq, promise: steerPromise, isCompact: isSteerCompact }
         return { disposition: 'queued' as const }
       })
     } catch {
@@ -732,9 +758,10 @@ async function runTurn(
     }
 
     // 2. Run prompt loop (initial prompt, plus any interrupt replacement or queued follow-ups).
-    let nextPrompt: { text: string; images?: ImageContent[] } | null = {
+    let nextPrompt: QueuedPrompt | null = {
       text: request.prompt,
       images: request.images,
+      emitReceipt: false,
     }
 
     while (nextPrompt && !stopping && !forced) {
@@ -742,15 +769,17 @@ async function runTurn(
       nextPrompt = null
       const isCompact = COMPACT_PROMPT.test(current.text.trimStart())
 
-      const started = stream.beginPrompt(current.text, current.images, isCompact)
+      const started = stream.beginPrompt(current.text, current.images, isCompact, current.emitReceipt === true)
       writeSession(started.lines)
       emit(started.events)
 
       promptActive = true
       timing.prompted()
       let response: Record<string, unknown>
+      let finalCompact = isCompact
       try {
-        response = await client.send(
+        let mySeq = ++promptSeq
+        let myPromise = client.send(
           'session/prompt',
           {
             sessionId: sessionId!,
@@ -758,11 +787,43 @@ async function runTurn(
           },
           0,
         )
+        myPromise.catch(() => {})
+        activePrompt = { seq: mySeq, promise: myPromise, isCompact }
+
+        // Keep awaiting until the latest steered `session/prompt` completes.
+        while (true) {
+          try {
+            response = await myPromise
+          } catch (error) {
+            if (activePrompt && activePrompt.seq !== mySeq && !stopping && !forced) {
+              mySeq = activePrompt.seq
+              myPromise = activePrompt.promise
+              finalCompact = activePrompt.isCompact
+              continue
+            }
+            throw error
+          }
+          if (activePrompt && activePrompt.seq !== mySeq && !stopping && !forced) {
+            // Preserve any partial token usage reported on the superseded prompt before following the steer.
+            stream.recordUsage(response)
+            const partialUsage = isRecord(response.usage) ? response.usage : null
+            if (partialUsage) timing.observeUsage(partialUsage, false)
+            mySeq = activePrompt.seq
+            myPromise = activePrompt.promise
+            finalCompact = activePrompt.isCompact
+            continue
+          }
+          break
+        }
       } finally {
         promptActive = false
+        activePrompt = null
       }
 
       if (interruptedWith && !stopping && !forced) {
+        stream.recordUsage(response)
+        const cancelledUsage = isRecord(response.usage) ? response.usage : null
+        if (cancelledUsage) timing.observeUsage(cancelledUsage, false)
         const replacement = interruptedWith
         interruptedWith = null
         nextPrompt = replacement
@@ -771,11 +832,12 @@ async function runTurn(
 
       const usage = isRecord(response.usage) ? response.usage : null
       timing.observeUsage(usage, true)
-      const finished = stream.finishPrompt(response, isCompact)
+      const hasFollowUp = followUpQueue.length > 0 && !stopping && !forced
+      const finished = stream.finishPrompt(response, finalCompact, hasFollowUp)
       writeSession(finished.lines)
       emit(finished.events)
 
-      if (followUpQueue.length > 0 && !stopping && !forced) {
+      if (hasFollowUp) {
         nextPrompt = followUpQueue.shift() ?? null
       }
     }

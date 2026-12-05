@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { ANTIGRAVITY_DEFAULTS } from '#shared/protocol/antigravity.ts'
 import { KeptAcpSessions } from '../src/antigravity/acp-client.ts'
 import { AntigravityCommands } from '../src/antigravity/commands.ts'
-import { runAntigravityHarness, type AntigravityChild } from '../src/antigravity/harness.ts'
+import { runAntigravityHarness, type AntigravityChild, type AntigravityHarnessOptions } from '../src/antigravity/harness.ts'
 
 /** Writes an executable fake `agy` script speaking ACP v1 JSON-RPC 2.0 over stdio. */
 function makeFakeAgy(dir: string, logFile: string): string {
@@ -22,6 +22,7 @@ let sessionId = 'agy-sess-1';
 let currentModel = 'gemini-4-neon';
 let currentEffort = 'medium';
 let pendingCancel = null;
+let activeSteerable = null;
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
@@ -102,6 +103,12 @@ rl.on('line', (line) => {
   }
 
   if (msg.method === 'session/cancel') {
+    if (activeSteerable) {
+      const prev = activeSteerable;
+      activeSteerable = null;
+      send({ jsonrpc: '2.0', id: prev.id, result: { stopReason: 'cancelled', usage: { inputTokens: 300, outputTokens: 10 } } });
+      return;
+    }
     if (pendingCancel) {
       const done = pendingCancel;
       pendingCancel = null;
@@ -117,6 +124,65 @@ rl.on('line', (line) => {
 
   if (msg.method === 'session/prompt') {
     const text = (msg.params.prompt || []).map((b) => b.text || '').join(' ');
+
+    // Simulate real agy acp concurrent session/prompt steering:
+    // resolve the superseded prompt IMMEDIATELY and transfer execution to the new prompt.
+    if (activeSteerable) {
+      const prev = activeSteerable;
+      activeSteerable = null;
+      send({
+        jsonrpc: '2.0',
+        id: prev.id,
+        result: { stopReason: 'end_turn', usage: { inputTokens: 500, outputTokens: 20 } },
+      });
+      if (text.includes('STEER_HOLD')) {
+        activeSteerable = { id: msg.id };
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Re-steering...' } } },
+        });
+        return;
+      }
+      setTimeout(() => {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-steer', status: 'completed', rawOutput: 'ok' } },
+        });
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Steered reply: ' + text } } },
+        });
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { stopReason: 'end_turn', usage: { inputTokens: 600, outputTokens: 40 } },
+        });
+      }, 30);
+      return;
+    }
+
+    if (text.includes('WAIT_FOR_STEER')) {
+      activeSteerable = { id: msg.id };
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tc-steer',
+            name: 'run_command',
+            args: { CommandLine: 'sleep 1' },
+            status: 'in_progress',
+          },
+        },
+      });
+      return;
+    }
+
     if (text.includes('WAIT_FOR_CANCEL')) {
       send({
         jsonrpc: '2.0',
@@ -124,7 +190,7 @@ rl.on('line', (line) => {
         params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Working...' } } },
       });
       pendingCancel = () => {
-        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled', usage: { inputTokens: 200, outputTokens: 5 } } });
       };
       return;
     }
@@ -353,6 +419,128 @@ test('runAntigravityHarness runs bypassed durable turns, reuses warm ACP session
     )
     const r4 = await turn4
     assert.equal(r4.status, 'interrupted')
+  } finally {
+    kept.closeAll()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runAntigravityHarness follows concurrent steer prompts, emits delivery receipts, and supports follow-up/interrupt', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hobkin-agy-steer-'))
+  const logFile = join(dir, 'rpc.jsonl')
+  const fakeAgy = makeFakeAgy(dir, logFile)
+  const kept = new KeptAcpSessions()
+
+  try {
+    const sessionFile = join(dir, 'steer.jsonl')
+    const events: Record<string, unknown>[] = []
+    const note1 = '[hobkin-note:11111111-1111-4111-8111-111111111111]\nSTEER_HOLD first correction'
+    const note2 = '[hobkin-note:22222222-2222-4222-8222-222222222222]\nReview .hobkin and pi skills instead.'
+    const followUp = '[hobkin-note:33333333-3333-4333-8333-333333333333]\nThen summarize.'
+
+    type SendFn = Parameters<NonNullable<AntigravityHarnessOptions['onReady']>>[0]
+    let sendFn: SendFn | null = null
+    let steeredOnce = false
+    let steeredTwice = false
+
+    const res = await runAntigravityHarness(
+      {
+        id: 'steer-1',
+        cwd: dir,
+        prompt: 'WAIT_FOR_STEER initial work',
+        sessionFile,
+      },
+      {
+        onReady: (send) => {
+          sendFn = send
+        },
+        onEvent: (ev) => {
+          events.push(ev)
+          // Trigger steer #1 as soon as the initial tool starts.
+          if (!steeredOnce && ev.type === 'tool_execution_start' && sendFn) {
+            steeredOnce = true
+            void sendFn(note1, undefined, 'steer')
+          }
+          // Trigger steer #2 + a queued follow-up when steer #1 starts thinking.
+          if (!steeredTwice && ev.type === 'message_update' && sendFn) {
+            steeredTwice = true
+            void sendFn(note2, undefined, 'steer').then(() => sendFn?.(followUp, undefined, 'follow-up'))
+          }
+        },
+      },
+      {
+        agy: fakeAgy,
+        settings: { ...ANTIGRAVITY_DEFAULTS, model: 'gemini-4-neon', effort: 'high', permissions: 'all' },
+        title: 'Steer Test',
+        directions: '',
+        ask: async () => null,
+        durable: true,
+        kept,
+      },
+    )
+
+    assert.equal(res.status, 'completed')
+    assert.notEqual(res.text, 'Done.', 'turn must NOT end prematurely when superseded prompt resolves')
+    assert.match(res.text, /Then summarize\./, 'queued follow-up ran after double-steered prompt completed')
+    // Tokens accumulated across superseded prompts + final prompt + follow-up.
+    assert.ok((res.tokens ?? 0) > 1000)
+
+    // Every note must have an exact `message_end` (`role: 'user'`) delivery receipt for `runner.receiveNote`.
+    const userReceipts = events
+      .filter((e) => e.type === 'message_end' && (e.message as { role?: string } | undefined)?.role === 'user')
+      .map((e) => ((e.message as { content?: { text?: string }[] }).content?.[0]?.text ?? ''))
+    assert.deepEqual(userReceipts, [note1, note2, followUp])
+
+    // Interrupt (Control+Enter): returns unread follow-ups as `unsent`, cancels active prompt, runs replacement + emits receipt.
+    const interruptNote = '[hobkin-note:44444444-4444-4444-8444-444444444444]\nStop and do this now.'
+    const droppedFollowUp = '[hobkin-note:55555555-5555-4555-8555-555555555555]\nNever run this.'
+    const intEvents: Record<string, unknown>[] = []
+    let intSend: SendFn | null = null
+    let interrupted = false
+    let interruptReturn: unknown = null
+
+    const res2 = await runAntigravityHarness(
+      {
+        id: 'steer-2',
+        cwd: dir,
+        prompt: 'WAIT_FOR_STEER long work',
+        resume: res.sessionId ?? undefined,
+        sessionFile,
+      },
+      {
+        onReady: (send) => {
+          intSend = send
+        },
+        onEvent: (ev) => {
+          intEvents.push(ev)
+          if (!interrupted && ev.type === 'tool_execution_start' && intSend) {
+            interrupted = true
+            void intSend(droppedFollowUp, undefined, 'follow-up')
+              .then(() => intSend?.(interruptNote, undefined, 'interrupt'))
+              .then((ret) => {
+                interruptReturn = ret
+              })
+          }
+        },
+      },
+      {
+        agy: fakeAgy,
+        settings: { ...ANTIGRAVITY_DEFAULTS, model: 'gemini-4-neon', effort: 'high', permissions: 'all' },
+        title: 'Interrupt Test',
+        directions: '',
+        ask: async () => null,
+        durable: true,
+        kept,
+      },
+    )
+
+    assert.equal(res2.status, 'completed')
+    assert.match(res2.text, /Stop and do this now\./)
+    assert.deepEqual(interruptReturn, { disposition: 'queued', unsent: [droppedFollowUp] })
+    const intReceipts = intEvents
+      .filter((e) => e.type === 'message_end' && (e.message as { role?: string } | undefined)?.role === 'user')
+      .map((e) => ((e.message as { content?: { text?: string }[] }).content?.[0]?.text ?? ''))
+    assert.deepEqual(intReceipts, [interruptNote])
   } finally {
     kept.closeAll()
     rmSync(dir, { recursive: true, force: true })
