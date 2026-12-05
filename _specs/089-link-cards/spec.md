@@ -50,7 +50,7 @@ When an agent shows the user web pages to look at or choose from, such as produc
 
 - A1. `packages/hobkin/test/cli-link.test.mjs` › "an address is kept one way, and only a web address is kept" and `ui/test/link-card.test.ts` › "the window finds a card under the very name hobkin link keeps it under: the SHA-256 of its address"
 - A2. `packages/hobkin/test/cli-link.test.mjs` › "a page gives its card from its tags, or from the product it describes"
-- A3. `packages/hobkin/test/cli-link.test.mjs` › "a card is kept with its picture, and what the agent says wins over the page"
+- A3. `packages/hobkin/test/cli-link.test.mjs` › "a card is kept with its picture, and what the agent says wins over the page". Live, 2026-12-04: `hobkin link` kept cards for two Mercado Livre listings (captcha page, so the agent's words and photo addresses) and a PetSmart page (price and photo from its JSON-LD); the three pictures are the right products.
 - A4. `packages/hobkin/test/cli-link.test.mjs` › "a page that turns the reader away still gives a card of the agent's own words"
 - A5. `packages/hobkin/test/cli-link.test.mjs` › "nothing on this Mac or its network is read, however the page points at it"
 - A6. `packages/hobkin/test/cli-link.test.mjs` › "a picture is kept only when its bytes are a picture, within its size"
@@ -59,11 +59,10 @@ When an agent shows the user web pages to look at or choose from, such as produc
 - A9. `ui/test/link-card.test.ts` › "a picture of a web page with no card is its words, linked, and only its card file was looked for", and 027 A17's tests still pass.
 - A10. `ui/test/link-card.test.ts` › "a card file that is not a card shows the words, and a bad picture name is never read"
 - A11. `ui/test/link-card.test.ts` › "pictures of web pages on lines of their own draw side by side; among other words they stay where they are"
-- Live, 2026-12-04: `hobkin link` kept cards for two Mercado Livre listings (captcha page, so the agent's words and photo addresses) and a PetSmart page (price and photo from its JSON-LD); the three pictures are the right products. The running dev server compiles the card modules. How the cards look in the window is for the user to see.
 
 ## Steps
 
-- [x] S1 (A1–A7). `hobkin link`: the address, the page, the picture, the card.
-- [x] S2 (A8–A11). The card in the chat and the report reader.
-- [x] S3. The agents are told: main, durable, session jobs and the canvas guide.
-- [ ] S4. The user sees the cards in the window and approves how they look.
+- [x] S1 (A1, A2, A3, A4, A5, A6, A7). `hobkin link`: the address, the page, the picture, the card.
+- [x] S2 (A8, A9, A10, A11). The card in the chat and the report reader.
+- [x] S3 (A3, A8, A11). The agents are told: main, durable, session jobs and the canvas guide.
+- [ ] S4 (A8, A9, A11). The user sees the cards in the window and approves how they look. The running dev server compiled the card modules on 2026-12-04, but visual approval remains pending.
