@@ -2,7 +2,8 @@ import type { ActivityEntry } from './activity.ts'
 
 /**
  * The agents a run's own Pi started with pi-extended-teams, as hobkin's runtime shows them (`src/cli/teams-agents.mjs`,
- * `_specs/046-teams-layer`). The owning Pi handles live controls; these agents are never hobkin’s
+ * `_specs/046-teams-layer`), and the subagents a Claude Code run started with its Agent tool, in the same shape
+ * (`src/cli/claude-agents.mjs`). The owning Pi or Claude Code handles live controls; these agents are never hobkin’s
  * helpers. They are not `RunChild` rows and never travel in `jobChildren`.
  */
 
@@ -48,8 +49,11 @@ export interface TeamsAgent {
   summary?: string
   /** The completion group of the swarm it came in. */
   group?: string
-  /** `run`: only the run's own events said this. `teams`: teams' own files for the run's session filled it in. */
-  from: 'run' | 'teams'
+  /**
+   * `run`: only the run's own events said this. `teams`: teams' own files for the run's session filled it in. `claude`:
+   * one of a Claude Code run's own subagents, as Claude Code's stream said it.
+   */
+  from: 'run' | 'teams' | 'claude'
   /** Its last steps, from its own Pi session when teams kept one, kept as any agent's are. */
   steps?: readonly ActivityEntry[]
   messages?: readonly TeamsMessage[]

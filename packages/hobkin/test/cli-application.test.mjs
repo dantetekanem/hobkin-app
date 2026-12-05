@@ -2857,6 +2857,30 @@ test("a run's teams agents travel in teamsAgents, never in jobChildren", async t
   assert.equal(app.snapshot.jobActivity.job[0].name, 'spawn_agent', "the run's own feed still has the call as a step");
 });
 
+test("a Claude Code run's subagents travel in teamsAgents beside a Pi run's teams agents, never in jobChildren", async t => {
+  const root = mkdtempSync(join(tmpdir(), 'claude-agents-publication-'));
+  homes.add(root);
+  const config = initialize(root, { cwd: root });
+  const runtime = new HobkinRuntime(root, config, { ownedLifecycle: { snapshot: () => [] } });
+  const { TeamsAgents } = await import('../src/cli/teams-agents.mjs');
+  const app = new HobkinApplication();
+  app.runtime = runtime; app.snapshot = {}; app.now = () => 1000;
+  app.teamsAgents = new TeamsAgents({ teamsDir: join(root, 'teams'), now: app.now, schedule: () => () => {} });
+  app.observeActivity('pi-run', { type: 'tool_execution_start', toolCallId: 'c', toolName: 'spawn_agent', args: { name: 'scout', prompt: 'Find it' } });
+  app.observeActivity('pi-run', { type: 'tool_execution_end', toolCallId: 'c', toolName: 'spawn_agent', isError: false, result: { content: [{ type: 'text', text: 'Started.' }], details: { name: 'scout', session: 'session-abc', queued: false } } });
+  app.observeActivity('claude-run', { type: 'tool_execution_start', toolCallId: 'toolu_a', toolName: 'Agent', args: { description: 'Read the date', prompt: 'Run date.' } });
+  app.observeActivity('claude-run', { type: 'subagent_start', toolCallId: 'toolu_a', name: 'Read the date', task: 'Run date.', agentType: 'general-purpose' });
+  app.publishActivity();
+  const rows = id => app.snapshot.teamsAgents[id]?.map(({ name, state, from }) => [name, state, from]);
+  assert.deepEqual(rows('pi-run'), [['scout', 'running', 'run']]);
+  assert.deepEqual(rows('claude-run'), [['Read the date', 'running', 'claude']]);
+  assert.deepEqual(app.snapshot.jobChildren, {});
+  assert.equal(app.snapshot.jobActivity['claude-run'][0].name, 'Agent', "the run's own feed still has the call as a step");
+  const published = app.snapshot.teamsAgents;
+  app.publishActivity();
+  assert.equal(app.snapshot.teamsAgents, published, 'nothing changed, so the same rows go out and are not sent again');
+});
+
 test("the main chat's teams agents travel in teamsAgents under #main, and stay running while hobkin runs", async t => {
   const h = fixture(t);
   let emit = null;

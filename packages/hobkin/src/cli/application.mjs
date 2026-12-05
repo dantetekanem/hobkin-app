@@ -10,6 +10,7 @@ import { JobActivity, MOST_OUTPUT, MOST_STEPS } from './job-activity.mjs';
 import { createPulses, createPulseWire, feedPiEvent } from './pulse.mjs';
 import { CONTEXT_EVENT, contextField, createContexts, lastContext } from './context-meter.mjs';
 import { TeamsAgents } from './teams-agents.mjs';
+import { ClaudeAgents } from './claude-agents.mjs';
 import { CompatibilityDelivery } from './compatibility.mjs';
 import { namingExtensions, runHarness as defaultRunHarness } from './harnesses.mjs';
 import { agentKindOf, integrationOffer, MAIN_AGENT } from './integrations.mjs';
@@ -256,6 +257,8 @@ export class HobkinApplication {
   pulseWire = createPulseWire();
   // How full each working run's context is, as its engine last read it (083-context-meter).
   contexts = createContexts();
+  // The subagents a Claude Code run starts, shown under its input as teams agents are (046-teams-layer). It only reads.
+  claudeAgents = new ClaudeAgents({ now: () => (this.now ?? Date.now)() });
   // Which tick read each Work status, in order, so a rebuild never shows Work older than one already published (`keepNewerWork`).
   workReads = new WeakMap();
   workReadCount = 0;
@@ -307,12 +310,29 @@ export class HobkinApplication {
         this.jobActivity.set(id, new JobActivity({ now: this.now, most: MOST_STEPS, mostOutput: MOST_OUTPUT }));
       }
       this.jobActivity.get(id).accept(event);
-      // Read only, after the run's own feed has it. It catches its own errors.
+      // Read only, after the run's own feed has it. Each catches its own errors.
       this.teamsAgents?.observe(id, event);
+      this.claudeAgents?.observe(id, event);
       this.requestRefresh(true);
     } catch {
       /* Preview observers cannot fail a job. */
     }
+  }
+
+  /**
+   * The agents each run started that the window shows under its input (046-teams-layer): a Pi run's pi-extended-teams
+   * agents and a Claude Code run's own subagents, by run id. The same object while neither changed, so it is not sent again.
+   */
+  agentRows(teams = {}, claude = {}) {
+    const kept = this.shownAgents;
+    if (kept?.teams === teams && kept.claude === claude) return kept.rows;
+    let rows = teams;
+    if (Object.keys(claude).length) {
+      rows = { ...teams };
+      for (const [id, agents] of Object.entries(claude)) rows[id] = rows[id] ? [...rows[id], ...agents] : agents;
+    }
+    this.shownAgents = { teams, claude, rows };
+    return rows;
   }
 
   /** A run's pulse follows its events, which the request for a refresh after them publishes. It cannot fail the run. */
@@ -695,7 +715,7 @@ export class HobkinApplication {
       pulses: this.publishedPulses(),
       contexts: this.contexts.published(),
       ...this.runtime.helpers(),
-      teamsAgents: this.teamsAgents?.snapshot() ?? {},
+      teamsAgents: this.agentRows(this.teamsAgents?.snapshot(), this.claudeAgents?.snapshot()),
       mainActivity: this.runtime.mainActivity(),
       busy: this.runtime.mainBusy,
       mainStopped: this.runtime.stoppedTurn,
@@ -1043,7 +1063,7 @@ export class HobkinApplication {
       contexts: this.contexts.published(),
       ...helpers,
       // The main chat runs as long as hobkin does, so its teams agents are never taken for those of a run that ended.
-      teamsAgents: this.teamsAgents?.snapshot(new Set([...active, MAIN_AGENT])) ?? {},
+      teamsAgents: this.agentRows(this.teamsAgents?.snapshot(new Set([...active, MAIN_AGENT])), this.claudeAgents?.snapshot(active)),
       stopControls: this.stopControls(),
       steeringReceipts: this.runner.steeringReceipts(),
       completedJobReports,

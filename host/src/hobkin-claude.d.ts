@@ -31,6 +31,16 @@ declare module 'hobkin/src/cli/job-activity.mjs' {
   }
 }
 
+declare module 'hobkin/src/cli/claude-agents.mjs' {
+  import type { TeamsAgents } from '#shared/protocol/teams.ts'
+  /** The subagents a Claude Code run starts, as rows in the teams agents' own shape (046-teams-layer). Display only. */
+  export class ClaudeAgents {
+    constructor(options?: { now?: () => number; mostSteps?: number })
+    observe(runId: string, event: unknown): void
+    snapshot(active?: ReadonlySet<string>): TeamsAgents
+  }
+}
+
 declare module 'hobkin/src/cli/work/store.mjs' {
   /** What a session file records a run spent, and the session it belongs to. */
   export function sessionUsage(file: string): { tokens: number; cached: number; usd: number; sessionId: string | null }

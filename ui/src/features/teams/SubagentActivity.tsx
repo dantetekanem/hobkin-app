@@ -318,8 +318,8 @@ function HelperBody({ child, hue }: { child: RunChild; hue: number }) {
 
 /** Where hobkin read a teams agent from, and that it only shows it. */
 function sourceNote(agent: ShownTeamsAgent): string {
-  const source = agent.from === 'teams' ? 'Read from pi-extended-teams’ own files.' : 'From the run’s own calls to pi-extended-teams.'
-  return source
+  if (agent.from === 'claude') return 'From Claude Code’s own stream of the run.'
+  return agent.from === 'teams' ? 'Read from pi-extended-teams’ own files.' : 'From the run’s own calls to pi-extended-teams.'
 }
 
 const NAVIGATOR_KEYS: readonly { key: string; does: string }[] = [

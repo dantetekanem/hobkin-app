@@ -5,14 +5,14 @@
   "kind": "work",
   "status": "doing",
   "depends": ["010-routines", "021-agent-rendering", "034-durable-hobkins", "038-resources"],
-  "updated": "2026-11-27"
+  "updated": "2026-12-05"
 }
 ---
 # Seeing a run's pi-extended-teams agents
 
 ## Outcome
 
-A durable hobkin's turn or a routine run runs in its own Pi process, and the agent in it can start agents of its own with pi-extended-teams. The user sees those agents on the agent's page as pi-extended-teams shows them under Pi's editor: under the input, one row each with its name, the model and level it runs on, its tier, how long it has been out, what its context holds and what it is doing, running ones first. Down from the empty input opens a navigator floating over the page that shows, read only, what each was asked, its last steps and the messages between it and the run. hobkin only shows them. It never starts, stops, messages or owns them, and they never count as hobkin's helpers.
+A durable hobkin's turn or a routine run runs in its own Pi process, and the agent in it can start agents of its own with pi-extended-teams. The user sees those agents on the agent's page as pi-extended-teams shows them under Pi's editor: under the input, one row each with its name, the model and level it runs on, its tier, how long it has been out, what its context holds and what it is doing, running ones first. Down from the empty input opens a navigator floating over the page that shows, read only, what each was asked, its last steps and the messages between it and the run. hobkin only shows them. It never starts, stops, messages or owns them, and they never count as hobkin's helpers. A Claude Code run's own subagents, the ones its Agent tool starts, show there the same way (2026-12-05).
 
 ## Decisions
 
@@ -20,7 +20,7 @@ A durable hobkin's turn or a routine run runs in its own Pi process, and the age
 
 - The user, 2026-11-15: "i also need to see the agents running from a durable/routine agent screen", and then "i want it to support pi-extended-teams, as a visual layer". Asked how far it goes: "hobkin (app) doesnt but the agent can do everything, as pi does".
 - Display only in the app. The agent's own use of pi-extended-teams is unchanged and unrestricted: inside a run it keeps every tool and behavior it has in the user's own Pi (`spawn_agent`, `spawn_swarm_agents`, `send_message`, `read_inbox`, `get_agent_status`, stopping or waiting for its agents, and the rest). Nothing here filters, wraps, blocks or limits them. The layer only reads what the run's process already sends hobkin and what teams already writes to disk.
-- It shows agents only for a run that loads pi-extended-teams. `038-resources` decides what loads. The main chat loads nothing of Pi's, and a Claude Code run has no Pi, so neither shows anything.
+- It shows agents only for a run that loads pi-extended-teams. `038-resources` decides what loads. The main chat loads nothing of Pi's. A Claude Code run has no Pi: its own subagents show instead (see "Claude Code's own subagents").
 - Any run on an agent's screen gets the rows, so a delegated job or a Work run that starts teams agents shows them too.
 
 ### Kept apart from hobkin's helpers
@@ -87,11 +87,23 @@ A durable hobkin's turn or a routine run runs in its own Pi process, and the age
 - `teamsAgents` in hobkin's snapshot: for each run that has any, its rows, by run id. It travels whole, as `jobChildren` does, and the host passes it on as it passes any key it does not hold back (`toWire`, `host/src/state-sync.ts`).
 - The reader never fails a run, a refresh or the snapshot. Every read and every event it takes is caught, and on an error the rows stay as they were.
 
+### Claude Code's own subagents
+
+- The user, 2026-12-05, after hearing that a Claude Code run's subagents showed only as one step each in its feed: "can we support the display showing activities as it does for pi-extended-teams? should be a wrapper with visual display".
+- A wrapper, `ClaudeAgents` (`src/cli/claude-agents.mjs`), turns what the host's Claude stream says of each subagent into rows of the teams agents' own shape, so the rows under the input and the navigator draw them unchanged. They travel in `teamsAgents` under the run's id, with `from: 'claude'`. Like teams agents, they never enter `jobChildren`, stop controls or budgets, and hobkin never starts, stops or messages them.
+- What the stream gives (`host/src/claude-code/stream.ts`): each Agent call as `subagent_start`, with its description as the row's name, its prompt as what it was asked, its subagent type in the tier's place, and the model and effort the call named; the subagent's own records, which Claude Code prints whole under the call's id (`parent_tool_use_id`), as Pi-shaped events of its own (`subagent_event`): its words and each tool call with its result, never its thinking; its model and what its context holds from each of its replies, and what Claude Code says it is doing (`task_progress`, such as "Running Print current date") with its last tool (`subagent_progress`). Its report (`subagent_report`) or the call's own result ends it.
+- Read from Claude Code 2.1.332 in print mode on 2026-12-05, in a probe run on haiku with two subagents: every Agent call was launched in the background, even one that did not ask, and each subagent's records came out while it worked.
+- The run's own feed is unchanged: the call is one step, and a background subagent's report its own row (`033-claude-code-agents`).
+- A row still out when its run ends reads unknown: a subagent lives only as long as its run's process.
+- What its context holds shows as tokens. Its share of the window shows only when the model list knows the model, which a Claude model's own id usually is not.
+- Live only, as teams rows are: a run read back from its saved session has none.
+
 ## Out of scope
 
 - Starting, stopping, messaging, steering or waiting for a teams agent from the app or the host.
 - Any change to what a run's agent may do with pi-extended-teams, or to how its harness waits for agents (`src/cli/harnesses.mjs`).
-- Teams agents of the main chat and of Claude Code runs.
+- Teams agents of the main chat.
+- Messages to a Claude Code subagent (`SendMessage`), and a subagent's own subagents.
 - An agent's own children (teams' nested read agents) as rows of their own. They report to the agent that started them.
 - Completion group journals, checkpoints and claims.
 - Counting teams agents' tokens or cost in hobkin's usage. The tokens a row shows are what its context holds, for the user to read; nothing adds them up.
@@ -111,6 +123,7 @@ A durable hobkin's turn or a routine run runs in its own Pi process, and the age
 - A9. Down or a row click opens details above the same grid without moving its rows. The list remains selectable and up to date. The navigation and scrolling keys still work, and Escape returns focus to the opener when it remains present.
 - A11. When one of an agent's teams agents finishes, alone or in a group, the agent's conversation shows one row for it where its result arrived, with the agent's name, reported or failed, and the report's summary; a click opens the whole report as Markdown. Any other message shown to the user stays the agent's words. The window reads a group member's report only from teams' report folder for that session.
 - A10. A running teams agent says what it is doing in its own words from teams' runtime file, only while it runs and up to 200 characters, and what its context holds from its own session's last response that measured anything, as Pi counts it. A response cut short or failed counts nothing. Without those files a row has neither.
+- A12. A Claude Code run's subagents show under its input as teams agents do: one row each, named by its call's description, with its type, its model, how long it has been out, what its context holds and what Claude Code says it is doing. The navigator shows what it was asked, its last steps and its report. It leaves the list once it reports or its call returns, and reads unknown when its run ended first. The run's own feed is unchanged. (2026-12-05)
 
 ## Proof
 
@@ -127,6 +140,7 @@ Partial A3 formal checkpoint: [`TeamsReportIdentity.tla`](../tla/teams/TeamsRepo
 - A9. `ui/test/teams-agents-read.test.ts` and `ui/test/agent-activity-rows.test.ts` cover live updates and navigation. Window check: compare the bounding rectangles of the same rows and chips before, during and after opening details at wide and narrow widths.
 - A11. `hobkin/test/cli-job-activity.test.mjs` › "a report one of the run's agents sent back is a step of its own: who sent it, its summary, and the report to open" and "agents that came back as one group each get a report step from the group's index, once, with where their report is kept"; `host/test/teams-report.test.ts` › "a teams agent's report is read from its group's folder, and only from there"; `ui/test/agent-report-step.test.ts` › "an agent that came back in a group has no report of its own in the step, only where teams keeps it"; `ui/test/agent-report-step.test.ts` › "a report one of the agent's agents sent back is a step of its own: who sent it, its summary and the report to open" and "the agent's line says whose report came in last, not that a tool was used"; check: still render of the rows, dark.
 - A10. `hobkin/test/cli-teams-agents.test.mjs` › "a running agent says its latest progress and how many tokens its context holds, from teams' own files" and "an agent's steps and messages come from its own session and the inboxes, cut to size".
+- A12. `host/test/claude-code-stream.test.ts` › "a subagent's own work reaches the rows under the input as a teams agent's does, and the run's own feed keeps one row for its call"; `hobkin/test/cli-claude-agents.test.mjs`, its four tests; `hobkin/test/cli-application.test.mjs` › "a Claude Code run's subagents travel in teamsAgents beside a Pi run's teams agents, never in jobChildren". The records in the stream test have the shapes the real Claude Code 2.1.332 printed in the probe run of 2026-12-05. Not seen yet: the rows in the live window, which needs the host restarted onto this code (S16).
 
 ## Steps
 
@@ -148,6 +162,8 @@ Note, 2026-11-15. S1 to S4 are built and their proofs pass: the reader's 8 tests
 - [x] S11 (A8). Each chip kind in its own column, each chip as wide as its words at its column's right; empty columns take no room. Still renders: rows with no context yet, rows with everything, and a narrow page.
 - [x] S10 (A9). The navigator renders into the right side (`data-canvas-surface` in `Canvas.tsx`) at a 2.5% inset, above its menu; with no right side, over the window. Still render over a mock right side, light and dark.
 - [ ] S8 (A8, A9, A10). Live: once the host has restarted onto S6, a durable hobkin's teams agent shows its tokens and its own words under the input, and Down opens the navigator on it.
+- [x] S15 (A12). The stream gives each subagent's start, steps and progress (`host/src/claude-code/stream.ts`); `ClaudeAgents` makes them rows (`hobkin/src/cli/claude-agents.mjs`) that the application publishes in `teamsAgents` beside the teams agents; `from: 'claude'` in `shared/protocol/teams.ts`, and the navigator's two source lines say Claude Code for it. Red first: the stream test and the publication test failed with no rows, the reader's tests on a missing module.
+- [ ] S16 (A12). Live: once the host has restarted onto S15, a Claude Code hobkin asked to start a subagent shows it under its input while it works, and Down opens the navigator on its steps.
 
 ## Open questions
 

@@ -686,10 +686,14 @@ function sessionOf(text, most) {
       feed.accept({ type: 'tool_execution_end', toolCallId: message.toolCallId, toolName: message.toolName, isError: message.isError === true, result: { content: message.content } });
     }
   }
-  const steps = feed.snapshot().slice(-most).map(({ codemode, ...step }) => fields({
+  return fields({ steps: keptSteps(feed, most), tokens });
+}
+
+/** An agent's last steps as a row keeps them: the newest `most`, each cut short, without a codemode script's details. */
+export function keptSteps(feed, most) {
+  return feed.snapshot().slice(-most).map(({ codemode, ...step }) => fields({
     ...step, text: step.text?.slice(0, 600), input: step.input?.slice(0, 400), output: step.output?.slice(0, 400),
   }));
-  return fields({ steps, tokens });
 }
 
 /** The messages between the run and this run of the agent: those to it in its inbox, and those from it in the run's. */

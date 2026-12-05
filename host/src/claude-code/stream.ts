@@ -124,6 +124,19 @@ const partUpdate = (type: string, index: unknown, delta?: string): PiEvent => ({
 })
 /** A reply ended, with its whole output as Claude counts it. Its words were their own messages, so the count comes on its own. */
 const replyEnd = (output: number): PiEvent => ({ type: 'turn_end', message: { role: 'assistant', usage: { output } } })
+/**
+ * A subagent one of the run's calls starts, for its row under the input (046-teams-layer, hobkin's `claude-agents.mjs`):
+ * its description as its name, what it was asked, its type, and the model and effort the call named, if any.
+ */
+const subagentStart = (id: string, input: Record<string, unknown>): PiEvent => ({
+  type: 'subagent_start',
+  toolCallId: id,
+  name: oneLine(textOf(input.description)),
+  task: textOf(input.prompt),
+  agentType: textOf(input.subagent_type),
+  model: textOf(input.model),
+  thinking: textOf(input.effort),
+})
 
 /** The images in a user message, as Pi names them, without their bytes: hobkin's runner counts them to match a note. */
 const imagesIn = (content: unknown) =>
@@ -180,15 +193,10 @@ export class ClaudeStream {
   accept(record: ClaudeRecord): { events: PiEvent[]; lines: SessionLine[] } {
     const events: PiEvent[] = []
     const lines: SessionLine[] = []
-    // Claude's own subagents report under their Agent call. Their work is not drawn, but its tool results show it is alive,
-    // and each result's line names its tool.
+    // Claude's own subagents report under their Agent call. Their work goes to the subagent's own row under the input,
+    // never to the run's own feed, and each tool result's line names its tool.
     if (typeof record.parent_tool_use_id === 'string' && record.parent_tool_use_id) {
-      if (record.type === 'assistant' && isRecord(record.message)) {
-        for (const block of recordsIn(record.message.content)) {
-          if (block.type === 'tool_use' && textOf(block.id)) this.tools.set(textOf(block.id), textOf(block.name))
-        }
-      }
-      if (record.type === 'user') this.toolResults(record, lines)
+      this.subagentRecord(record.parent_tool_use_id, record, events, lines)
       return { events, lines }
     }
     if (record.type === 'stream_event' || record.type === 'assistant' || record.isReplay === true) this.start(events)
@@ -203,6 +211,7 @@ export class ClaudeStream {
       this.compacting = false
       this.holds = null
     } else if (record.type === 'system' && record.subtype === 'task_notification') this.reported(record, events)
+    else if (record.type === 'system' && record.subtype === 'task_progress') this.progressed(record, events)
     else if (record.type === 'result') {
       this.close(events)
       this.rest(events)
@@ -329,8 +338,58 @@ export class ClaudeStream {
           toolName: name,
           args: input,
         })
+        if (AGENT_TOOLS.has(name)) events.push(subagentStart(id, input))
       }
     }
+  }
+
+  /**
+   * A record of one of the run's subagents, under the Agent call that started it. Its words and tool calls become events
+   * as a Pi run gives them, under that call (`subagent_event`), and its model and what its context holds a
+   * `subagent_progress`, for its row under the input (046-teams-layer). Its thinking never shows. A subagent none of the
+   * run's own calls started, such as one a subagent started, gives none.
+   */
+  private subagentRecord(call: string, record: ClaudeRecord, events: PiEvent[], lines: SessionLine[]): void {
+    const known = this.subagents.has(call)
+    const step = (event: PiEvent) => {
+      if (known) events.push({ type: 'subagent_event', toolCallId: call, event })
+    }
+    const message = isRecord(record.message) ? record.message : {}
+    if (record.type === 'assistant') {
+      for (const block of recordsIn(message.content)) {
+        const id = textOf(block.id)
+        if (block.type === 'tool_use' && id) {
+          this.tools.set(id, textOf(block.name))
+          step({ type: 'tool_execution_start', toolCallId: id, toolName: textOf(block.name), args: isRecord(block.input) ? block.input : {} })
+        } else if (block.type === 'text' && textOf(block.text).trim()) {
+          step(messageEnd('assistant', textOf(block.text)))
+        }
+      }
+      const usage = none()
+      merge(usage, message.usage)
+      const model = message.model === '<synthetic>' ? '' : textOf(message.model)
+      if (known && (model || !isEmpty(usage))) {
+        events.push({ type: 'subagent_progress', toolCallId: call, ...(model ? { model } : {}), ...(isEmpty(usage) ? {} : { tokens: held(usage) }) })
+      }
+    }
+    if (record.type !== 'user') return
+    for (const block of recordsIn(message.content)) {
+      if (block.type !== 'tool_result') continue
+      const id = textOf(block.tool_use_id)
+      const name = this.tools.get(id) || 'tool'
+      const isError = block.is_error === true
+      step({ type: 'tool_execution_end', toolCallId: id, toolName: name, isError, result: { content: [{ type: 'text', text: piOutput(name, textIn(block.content, '\n'), isError) }] } })
+    }
+    this.toolResults(record, lines)
+  }
+
+  /** What Claude Code says one of the run's subagents is doing now (`task_progress`), for its row under the input. */
+  private progressed(record: ClaudeRecord, events: PiEvent[]): void {
+    const id = textOf(record.tool_use_id) || this.launches.get(textOf(record.task_id)) || ''
+    if (!this.subagents.has(id)) return
+    const doing = oneLine(textOf(record.description))
+    const tool = textOf(record.last_tool_name)
+    if (doing || tool) events.push({ type: 'subagent_progress', toolCallId: id, ...(doing ? { doing } : {}), ...(tool ? { tool } : {}) })
   }
 
   private user(record: ClaudeRecord, events: PiEvent[], lines: SessionLine[]): void {
@@ -355,6 +414,9 @@ export class ClaudeStream {
       const isError = block.is_error === true
       const output = piOutput(name, textIn(block.content, '\n'), isError)
       const result = { content: [{ type: 'text', text: output }] }
+      // A subagent launched in the background says which model it runs on before it says anything else.
+      const resolved = this.subagents.has(id) && isRecord(given) ? textOf(given.resolvedModel) : ''
+      if (resolved) events.push({ type: 'subagent_progress', toolCallId: id, model: resolved })
       // A subagent launched in the background works on after its call returns, so the call runs until it reports back.
       if (!isError && this.launchedInBackground(id, given)) {
         events.push({ type: 'tool_execution_update', toolCallId: id, toolName: name, partialResult: result })

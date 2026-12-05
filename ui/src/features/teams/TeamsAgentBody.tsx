@@ -131,7 +131,11 @@ export function TeamsAgentBody({ agent, hue, runName, now }: { agent: ShownTeams
       ) : null}
 
       {!kept.steps && !kept.messages ? (
-        <p className="text-[13px] text-muted-foreground">hobkin has nothing more of its work to show: pi-extended-teams kept no session or messages of it that hobkin can read.</p>
+        <p className="text-[13px] text-muted-foreground">
+          {agent.from === 'claude'
+            ? 'hobkin has nothing more of its work to show yet: Claude Code has sent none of its steps.'
+            : 'hobkin has nothing more of its work to show: pi-extended-teams kept no session or messages of it that hobkin can read.'}
+        </p>
       ) : null}
     </div>
   )

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ClaudeAgents } from 'hobkin/src/cli/claude-agents.mjs'
 import { JobActivity } from 'hobkin/src/cli/job-activity.mjs'
 import { AGENT_REPORT, type ActivityEntry } from '#shared/protocol/activity.ts'
 import { stepsOf } from '../../ui/src/features/agent-activity/steps.ts'
+import { activityLine } from '../../ui/src/features/teams/activity.ts'
+import { stillShown, teamsAgentsOf } from '../../ui/src/features/teams/rules.ts'
 import { ClaudeStream } from '../src/claude-code/stream.ts'
 
 // Records as `claude -p --output-format stream-json --verbose --include-partial-messages --replay-user-messages` prints them.
@@ -397,4 +400,71 @@ test("Claude's background subagents run on after their calls return, and each re
   )
   assert.deepEqual(calls().slice(2), [['Agent', 'completed'], ['Bash', 'completed']])
   assert.equal(reports().length, 2)
+})
+
+test("a subagent's own work reaches the rows under the input as a teams agent's does, and the run's own feed keeps one row for its call", () => {
+  const stream = new ClaudeStream({ cwd: '/work' })
+  const activity = new JobActivity()
+  let now = 50_000
+  const agents = new ClaudeAgents({ now: () => now })
+  const feed = (...records: Record<string, unknown>[]) => {
+    for (const record of records) {
+      for (const event of stream.accept(record).events) {
+        activity.accept(event)
+        agents.observe('run', event)
+      }
+    }
+  }
+  const CALL = 'toolu_date'
+  const HAIKU = 'claude-haiku-5-5'
+  const system = (subtype: string, fields: Record<string, unknown>) => ({ type: 'system', subtype, ...fields, session_id: SESSION })
+  // A subagent's own records as Claude Code 2.1.332 printed them (2026-12-05): whole, under its call, with its agent's id.
+  const own = (message: Record<string, unknown>) => ({
+    type: 'assistant',
+    message: { type: 'message', role: 'assistant', model: HAIKU, stop_reason: null, ...message },
+    parent_tool_use_id: CALL,
+    agent_id: 'a79b',
+    subagent_type: 'general-purpose',
+    task_description: 'Read the date',
+    session_id: SESSION,
+  })
+  const rows = () => teamsAgentsOf(agents.snapshot(new Set(['run'])), ['run'])
+  const line = () => {
+    const [row] = stillShown(rows())
+    return row && activityLine({ kind: 'teams', id: row.id, teams: row }, now, [])
+  }
+
+  feed(
+    init,
+    replay('Read the date in the background.'),
+    assistant('msg_1', { type: 'tool_use', id: CALL, name: 'Agent', input: { description: 'Read the date', prompt: 'Run `date` with Bash and reply with it.', subagent_type: 'general-purpose', model: 'haiku' } }),
+    system('task_started', { task_id: 'a79b', tool_use_id: CALL, description: 'Read the date', subagent_type: 'general-purpose', is_backgrounded: true, task_type: 'local_agent' }),
+    { ...toolResult(CALL, [{ type: 'text', text: 'Async agent launched successfully.\nagentId: a79b' }]), tool_use_result: { isAsync: true, status: 'async_launched', agentId: 'a79b', resolvedModel: HAIKU } },
+  )
+  now += 1200
+  feed(
+    own({ id: 'msg_c1', content: [{ type: 'thinking', thinking: 'A private plan.' }, { type: 'tool_use', id: 'toolu_c1', name: 'Bash', input: { command: 'date', description: 'Print current date' } }], usage: usage(2, 20, 21041) }),
+    system('task_progress', { task_id: 'a79b', tool_use_id: CALL, description: 'Running Print current date', usage: { total_tokens: 21047, tool_uses: 1, duration_ms: 1183 }, last_tool_name: 'Bash' }),
+  )
+  assert.deepEqual(line(), {
+    name: 'Read the date', model: HAIKU, level: '', tier: 'general-purpose', elapsed: '1s', context: { tokens: '21k' },
+    doing: 'Running Print current date', ownWords: true, tone: 'live',
+  }, 'a row with its description, its model, its type, how long it has been out, what its context holds and what it is doing')
+
+  feed(
+    toolResult('toolu_c1', 'Sat  5 Dec 2026 12:48:56 EST', false, CALL),
+    own({ id: 'msg_c2', content: [{ type: 'text', text: 'Sat 5 Dec 2026 12:48:56 EST' }], usage: usage(2, 14, 0, 23548) }),
+  )
+  assert.deepEqual(rows()[0]?.steps?.map(({ kind, name, text, state, output }) => [kind, name ?? text, state, output]), [
+    ['tool', 'Bash', 'completed', 'Sat  5 Dec 2026 12:48:56 EST'],
+    ['assistant', 'Sat 5 Dec 2026 12:48:56 EST', 'completed', undefined],
+  ], 'the navigator gets its own steps, and never its thinking')
+
+  feed(system('task_notification', { task_id: 'a79b', tool_use_id: CALL, status: 'completed', output_file: '/tmp/tasks/a79b.output', summary: 'Sat 5 Dec 2026 12:48:56 EST', summary_is_report: true, usage: { total_tokens: 24284, tool_uses: 1, duration_ms: 11597 } }))
+  assert.deepEqual(rows().map(({ state, summary }) => [state, summary]), [['done', 'Sat 5 Dec 2026 12:48:56 EST']])
+  assert.deepEqual(stillShown(rows()), [], 'it leaves the live list once it reported')
+
+  // The run's own feed is as before: a row for the call and one for its report, none of the subagent's own steps.
+  const calls = (activity.snapshot() as ActivityEntry[]).filter((entry) => entry.kind === 'tool').map(({ name, state }) => [name, state])
+  assert.deepEqual(calls, [['Agent', 'completed'], [AGENT_REPORT, 'completed']])
 })
