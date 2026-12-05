@@ -105,6 +105,8 @@ export interface RunSummary {
   work?: { slug?: string; item?: string; lane?: string }
   /** The host sent this run to Claude Code (033-claude-code-agents), so the window draws a crab pal beside its face. A host from before sends none. */
   onClaudeCode?: true
+  /** The host sent this run to Antigravity CLI (092-antigravity-cli), so the window draws a Gemini pal beside its face. A host from before sends none. */
+  onAntigravity?: true
   stalled?: boolean
   /**
    * A run whose state is `waiting` (spec 053) ended its turn to carry on at a time, with no process: when, as an ISO
@@ -124,7 +126,7 @@ export interface RunSummary {
 }
 
 /** An agent as hobkin's `agent.list` gives it: its run's id, what it is, and what it runs on. */
-export interface ListedAgent extends Pick<RunSummary, 'title' | 'state' | 'model' | 'effort' | 'tier' | 'work' | 'onClaudeCode'> {
+export interface ListedAgent extends Pick<RunSummary, 'title' | 'state' | 'model' | 'effort' | 'tier' | 'work' | 'onClaudeCode' | 'onAntigravity'> {
   run: string
 }
 

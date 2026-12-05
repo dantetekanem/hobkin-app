@@ -10,6 +10,7 @@ import { checkArguments } from '#shared/commands/registry.ts'
 import type { OwnerState } from '#shared/protocol/messages.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
+import { sharedPiDirectionsForAntigravity } from './antigravity/directions.ts'
 import { agentHarness, type ClaudeCodeHooks } from './claude-code/agents.ts'
 import { sharedPiDirections } from './claude-code/directions.ts'
 import type { RunFacts } from './claude-code/route.ts'
@@ -494,8 +495,22 @@ export class HomeOwner {
           return ''
         }
       }
+      const sharedPiAgy = () => {
+        try {
+          return sharedPiDirectionsForAntigravity({ agentDir: piAgentDir })
+        } catch {
+          return ''
+        }
+      }
+      const hooks: ClaudeCodeHooks = {
+        ...this.options.claudeCode,
+        sharedPi,
+        ...(this.options.claudeCode.antigravity
+          ? { antigravity: { ...this.options.claudeCode.antigravity, sharedPi: sharedPiAgy } }
+          : {}),
+      }
       // A durable hobkin on Pi goes to hobkin's own harness untouched, so this one starts its process ahead as that one does.
-      return { harnessWarms: true, runHarness: await agentHarness({ ...this.options.claudeCode, sharedPi }, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
+      return { harnessWarms: true, runHarness: await agentHarness(hooks, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
     } catch {
       return {}
     }

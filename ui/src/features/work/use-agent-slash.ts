@@ -128,11 +128,12 @@ interface PageSlashOptions extends Omit<AgentSlashOptions, 'onRun' | 'setText'> 
   onShown: (answer: CommandAnswer) => void
 }
 
-/** What Claude Code said to an info command, for the page to show until the user closes it. */
+/** What Claude Code or Antigravity said to an info command, for the page to show until the user closes it. */
 export interface CommandAnswer {
   /** The command as it was run, such as `/usage`. */
   command: string
   text: string
+  source?: 'claude' | 'antigravity'
 }
 
 /**
@@ -149,12 +150,20 @@ export function usePageSlash({ agentId, agent, text, setText, open, setProblem, 
     if (!agent) return
     const words = args ? `${name} ${args}` : name
     setText('')
-    // Claude Code answers in a process of its own, which takes a moment, so the line under the box says it is asked.
-    if (slash.sourceOf(name) === 'claude') setSaid(`Asking Claude Code for ${name}…`)
+    const source = slash.sourceOf(name)
+    // Claude Code and Antigravity answer in a process of their own, which takes a moment, so the line under the box says it is asked.
+    if (source === 'claude') setSaid(`Asking Claude Code for ${name}…`)
+    else if (source === 'antigravity') setSaid(`Asking Antigravity for ${name}…`)
     try {
       const done = await runCommand('slash.run', { name, ...(args ? { args } : {}), ...agent })
       if (done.sent) onSent(words, done.sent)
-      if (done.shown) onShown({ command: words, text: done.shown })
+      if (done.shown) {
+        onShown({
+          command: words,
+          text: done.shown,
+          ...(source === 'claude' || source === 'antigravity' ? { source } : {}),
+        })
+      }
       setSaid(done.said ?? null)
       slash.counted()
     } catch (error) {

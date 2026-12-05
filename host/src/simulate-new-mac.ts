@@ -1,6 +1,7 @@
 import { basename, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { resolveDataRoot } from 'hobkin/src/cli/migration/admission.mjs'
+import type { AntigravityStatus } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
 import type { ProofTools } from '#shared/protocol/proofs.ts'
 import type { ProgramInstalled, ProgramSignIn, ProgramSignInEnd, SetupProgram, SignInProgram } from '#shared/protocol/setup.ts'
@@ -172,7 +173,7 @@ export interface SimulatedMacOptions {
 }
 
 /** What the scripted host takes to answer as the new Mac (`main.ts`, for --simulate-new-mac). */
-export type SimulatedMac = Required<Pick<HostOptions, 'access' | 'claudeStatus' | 'simulation'>>
+export type SimulatedMac = Required<Pick<HostOptions, 'access' | 'claudeStatus' | 'antigravityStatus' | 'simulation'>>
 
 export function simulatedNewMac({ root, real = false, delay = aMoment }: SimulatedMacOptions): SimulatedMac {
   if (real) throw Error(`${root} is the real hobkin home. A simulated new Mac runs only on a new folder named with --home.`)
@@ -229,6 +230,14 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
       plan: signedIn ? 'pro' : null,
     }
   }
+  const antigravityStatus = async (): Promise<AntigravityStatus> => ({
+    installed: false,
+    version: null,
+    signedIn: null,
+    plan: null,
+    models: [],
+    quota: [],
+  })
   const proofTools = (): ProofTools => {
     if (!mac.proofTools) return { java: null, tlc: null, tlaps: null }
     return {
@@ -332,5 +341,5 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
     'tiers.first': ({ provider }) => firstModels(provider),
   }
 
-  return { access, claudeStatus, simulation }
+  return { access, claudeStatus, antigravityStatus, simulation }
 }

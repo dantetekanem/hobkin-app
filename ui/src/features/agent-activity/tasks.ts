@@ -14,9 +14,9 @@ export type TaskState = 'queued' | 'now' | 'done'
 
 /**
  * The tools that make or change the list, or show it. Their calls are drawn as the list, not as steps. `task_output`
- * is not one: it shows what a background command printed.
+ * is not one: it shows what a background command printed. `update_steps` is Antigravity CLI's native checklist tool.
  */
-const TASK_TOOLS = new Set(['task_create', 'task_append', 'task_prepend', 'tasks_create_in_batch', 'task_list', 'task_get', 'task_update', 'task_done', 'tasks_done', 'task_wait', 'task_stop'])
+const TASK_TOOLS = new Set(['task_create', 'task_append', 'task_prepend', 'tasks_create_in_batch', 'task_list', 'task_get', 'task_update', 'task_done', 'tasks_done', 'task_wait', 'task_stop', 'update_steps'])
 
 export const isTaskTool = (name: string | undefined): boolean => TASK_TOOLS.has(name ?? '')
 
@@ -38,6 +38,7 @@ export interface AgentTask {
 
 type Status = 'pending' | 'in_progress' | 'completed'
 const STATE: Record<Status, TaskState> = { pending: 'queued', in_progress: 'now', completed: 'done' }
+const STEP_STATE: Record<string, TaskState> = { pending: 'queued', in_progress: 'now', done: 'done', skipped: 'done', failed: 'queued' }
 
 interface Held {
   id: string
@@ -102,9 +103,12 @@ class Board {
   queue: string[] = []
   /** The finished ones, in the order they finished. */
   readonly finished: string[] = []
+  /** Exact checklist order when replaced wholesale by `update_steps`. Null for incremental task tools. */
+  ordered: string[] | null = null
 
   /** The task with this number, made known with what is new about it. It is placed by whoever asked. */
   know(id: string, fields: { title?: string; description?: string; doing?: string; parent?: string } = {}): Held {
+    this.ordered = null
     let held = this.tasks.get(id)
     if (!held) {
       held = { id, title: '', state: 'queued' }
@@ -173,8 +177,24 @@ class Board {
     this.queue = [...open]
   }
 
+  /** Replaces the entire board with Antigravity's ordered `update_steps` checklist. */
+  replaceSteps(steps: readonly { id: string; title: string; state: TaskState }[]): void {
+    this.tasks.clear()
+    this.groups.clear()
+    this.queue = []
+    this.finished.length = 0
+    const ids: string[] = []
+    for (const step of steps) {
+      this.tasks.set(step.id, { id: step.id, title: step.title, state: step.state })
+      if (step.state === 'done') this.finished.push(step.id)
+      else this.queue.push(step.id)
+      ids.push(step.id)
+    }
+    this.ordered = ids
+  }
+
   list(): AgentTask[] {
-    const placed = [...this.finished, ...this.queue]
+    const placed = this.ordered ? [...this.ordered] : [...this.finished, ...this.queue]
     // Defensive: a task known but never placed waits at the end.
     for (const id of this.tasks.keys()) {
       if (!placed.includes(id)) placed.push(id)
@@ -405,6 +425,21 @@ function read(board: Board, entry: ActivityEntry): void {
     case 'task_wait': {
       const match = WAITING.exec(output)
       if (match) board.state(match[1]!, 'now')
+      return
+    }
+    case 'update_steps': {
+      const raw = Array.isArray(args.steps) ? (args.steps as unknown[]) : null
+      if (!raw || raw.length === 0) return
+      const steps: { id: string; title: string; state: TaskState }[] = []
+      for (const item of raw) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const rec = item as Args
+        const title = text(rec.title)
+        if (!title) continue
+        const status = typeof rec.status === 'string' ? rec.status : 'pending'
+        steps.push({ id: String(steps.length + 1), title, state: STEP_STATE[status] ?? 'queued' })
+      }
+      if (steps.length > 0) board.replaceSteps(steps)
       return
     }
   }

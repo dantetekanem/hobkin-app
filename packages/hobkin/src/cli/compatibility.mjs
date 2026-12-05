@@ -21,7 +21,7 @@ const emptyMemory = () => ({
   assessments: [],
   reviews: [],
 });
-const providerOf = (harness, model) => harness === 'claude' ? 'anthropic' : model?.split('/')[0];
+const providerOf = (harness, model) => harness === 'claude' ? 'anthropic' : harness === 'antigravity' ? 'google' : model?.split('/')[0];
 
 function shellPrompt({ task, text, shellResult }) {
   if (!shellResult) return text;

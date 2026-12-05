@@ -241,7 +241,7 @@ export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pic
       if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
 
       const hobkin = await summaryOf(hobkins, id)
-      if (hobkin.machine || hobkin.engine.kind === 'claude') return null
+      if (hobkin.machine || hobkin.engine.kind === 'claude' || hobkin.engine.kind === 'antigravity') return null
       if (hobkin.mode === 'autoresearch' && canonical(hobkin.cwd) === canonical(home ?? homedir())) {
         return { workDir: '~', phase: 'off', homeDiscussion: true, playbook: false, log: null, problem: null }
       }

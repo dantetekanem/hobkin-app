@@ -57,7 +57,7 @@ function hasLegacyNotRunReport(result) {
 }
 
 function setBaseline(data, harness, sessionId, usd) {
-  if (!['pi', 'claude'].includes(harness) || typeof sessionId !== 'string' || !sessionId) throw Error('Invalid accounting identity.');
+  if (!['pi', 'claude', 'antigravity'].includes(harness) || typeof sessionId !== 'string' || !sessionId) throw Error('Invalid accounting identity.');
   const key = keyFor(harness, sessionId);
   const baseline = validCost(usd) ? usd : null;
   if (data.segments[key]) {
@@ -85,7 +85,7 @@ function addReceipt(data, receipt, executionCompleted = false) {
   let reason = null;
   let delta = 0;
   const segmentKey = keyFor(harness, sessionId);
-  if (!['pi', 'claude'].includes(harness)
+  if (!['pi', 'claude', 'antigravity'].includes(harness)
     || typeof sessionId !== 'string'
     || !sessionId
     || !validCost(cost?.usd)

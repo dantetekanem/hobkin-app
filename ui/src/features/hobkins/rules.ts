@@ -1,6 +1,18 @@
 import type { CommandArgs } from '#shared/commands/registry.ts'
+import {
+  ANTIGRAVITY_MODEL_PATTERN,
+  type AntigravityModelOption,
+  type AntigravitySettings,
+} from '#shared/protocol/antigravity.ts'
 import { CLAUDE_MODELS, type ClaudeCodeSettings, type ClaudeModel } from '#shared/protocol/claude-code.ts'
-import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort, type HobkinEngine } from '#shared/protocol/hobkins.ts'
+import {
+  HOBKIN_ANTIGRAVITY_EFFORTS,
+  HOBKIN_CLAUDE_EFFORTS,
+  type HobkinAntigravityEffort,
+  type HobkinClaudeEffort,
+  type HobkinEngine,
+} from '#shared/protocol/hobkins.ts'
+import type { AntigravityTier, AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import { TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { ClaudeTier, ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { effectiveTier, type TiersView } from '../tiers/host-tiers.ts'
@@ -15,6 +27,7 @@ export interface TierOffer {
   kind: 'tier'
   tier: TierId
   claude: ClaudeTier | null
+  antigravity?: AntigravityTier | null
   label: string
   model: string
   effort: Effort | null
@@ -26,6 +39,13 @@ export interface ClaudeOffer {
   label: string
 }
 
+/** The installed Antigravity CLI, with nothing asked, on a model and effort of its own. */
+export interface AntigravityOffer {
+  kind: 'antigravity'
+  label: string
+  models: readonly AntigravityModelOption[]
+}
+
 /** Any model Pi can reach now, with one of its own thinking levels. */
 export interface CustomOffer {
   kind: 'pi'
@@ -35,7 +55,7 @@ export interface CustomOffer {
 
 /**
  * pi-autoresearch's loop (_specs/080-autoresearch), on one of the four tiers. pi-autoresearch is a Pi extension, so each
- * tier is offered with its own Pi model, even one the user sends to Claude Code.
+ * tier is offered with its own Pi model, even one the user sends to Claude Code or Antigravity.
  */
 export interface AutoresearchOffer {
   kind: 'autoresearch'
@@ -43,7 +63,7 @@ export interface AutoresearchOffer {
   tiers: readonly { tier: TierId; label: string; model: string; effort: Effort | null }[]
 }
 
-export type EngineOffer = TierOffer | ClaudeOffer | CustomOffer | AutoresearchOffer
+export type EngineOffer = TierOffer | ClaudeOffer | AntigravityOffer | CustomOffer | AutoresearchOffer
 
 /** Claude Code's model and effort. `default` passes none, so Claude Code uses its own. */
 export interface ClaudeChoice {
@@ -51,13 +71,20 @@ export interface ClaudeChoice {
   effort: HobkinClaudeEffort
 }
 
+/** Antigravity's model and effort. `default` lets Antigravity use the account default. */
+export interface AntigravityChoice {
+  model: string
+  effort: HobkinAntigravityEffort
+}
+
 /**
- * What runs it, as the form holds the choice: Custom may not have its model yet, and Claude Code just chosen has its
- * model and effort from `claudeStart` until the user changes them.
+ * What runs it, as the form holds the choice: Custom may not have its model yet, and Claude Code / Antigravity just
+ * chosen have their model and effort from their respective defaults until the user changes them.
  */
 export type EngineChoice =
   | { kind: 'tier'; tier: TierId }
   | ({ kind: 'claude' } & Partial<ClaudeChoice>)
+  | ({ kind: 'antigravity' } & Partial<AntigravityChoice>)
   | { kind: 'pi'; model: string | null; effort: Effort | null }
   | { kind: 'autoresearch'; tier: TierId }
 
@@ -72,11 +99,33 @@ const EFFORT_NAMES: Record<HobkinClaudeEffort, string> = { default: 'Default', l
 /** Every effort Claude Code runs at, its own default first. */
 export const CLAUDE_EFFORT_CHOICES: readonly { value: HobkinClaudeEffort; label: string }[] = HOBKIN_CLAUDE_EFFORTS.map((value) => ({ value, label: EFFORT_NAMES[value] }))
 
+/** Every effort Antigravity runs at, its own default first. */
+export const ANTIGRAVITY_EFFORT_CHOICES: readonly { value: HobkinAntigravityEffort; label: string }[] = HOBKIN_ANTIGRAVITY_EFFORTS.map((value) => ({ value, label: EFFORT_NAMES[value] }))
+
+/** Dynamic Antigravity model options, always starting with Account default. */
+export function antigravityModelChoices(models: readonly AntigravityModelOption[], current?: string): { value: string; label: string }[] {
+  const list = [{ value: 'default', label: 'Account default' }]
+  const seen = new Set<string>(['default'])
+  for (const model of models) {
+    if (!model.id || seen.has(model.id)) continue
+    seen.add(model.id)
+    list.push({ value: model.id, label: model.name || model.id })
+  }
+  if (current && !seen.has(current) && ANTIGRAVITY_MODEL_PATTERN.test(current)) {
+    list.push({ value: current, label: current })
+  }
+  return list
+}
+
 /** A model and effort as kept or read: a Claude choice, or the Claude Code tile's settings. Each is checked before use. */
 type KeptClaude = Partial<ClaudeChoice> | Partial<Pick<ClaudeCodeSettings, 'model' | 'effort'>>
+type KeptAntigravity = Partial<AntigravityChoice> | Partial<Pick<AntigravitySettings, 'model' | 'effort'>>
 
 const oneOf = <Value extends string>(choices: readonly Value[], value: unknown): Value | undefined =>
   choices.includes(value as Value) ? (value as Value) : undefined
+
+const validAntigravityModel = (value: unknown): string | undefined =>
+  typeof value === 'string' && ANTIGRAVITY_MODEL_PATTERN.test(value) ? value : undefined
 
 /**
  * Where Claude Code's model and effort start: what the last Claude hobkin used, else the Claude Code tile's own settings,
@@ -89,26 +138,46 @@ export function claudeStart(last: KeptClaude | null | undefined, tile: KeptClaud
   }
 }
 
+/** Where Antigravity's model and effort start: last Antigravity hobkin, else the Antigravity tile's own settings. */
+export function antigravityStart(last: KeptAntigravity | null | undefined, tile: KeptAntigravity | null | undefined): AntigravityChoice {
+  return {
+    model: validAntigravityModel(last?.model) ?? validAntigravityModel(tile?.model) ?? 'default',
+    effort: oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, last?.effort) ?? oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, tile?.effort) ?? 'default',
+  }
+}
+
 const CLAUDE_DEFAULTS: ClaudeChoice = { model: 'default', effort: 'default' }
+const ANTIGRAVITY_DEFAULTS: AntigravityChoice = { model: 'default', effort: 'default' }
 
 interface OfferSources {
   tiers: Pick<TiersView, 'config' | 'follows' | 'checks'>
   models: readonly ModelChoice[]
   claudeInstalled: boolean
   claudeTiers?: ClaudeTiers
+  antigravityInstalled?: boolean
+  antigravityTiers?: AntigravityTiers
+  antigravityModels?: readonly AntigravityModelOption[]
 }
 
 /**
- * What the form offers to run on: the four tiers, each with what it runs on now, Claude Code while it is installed, a
- * model of the user's choosing while Pi can reach any, and Autoresearch on a tier. Whether Pi loads pi-autoresearch in
- * the folder is the host's to say when Start is pressed (`hobkin.start`).
+ * What the form offers to run on: the four tiers, each with what it runs on now, Claude Code and Antigravity while
+ * installed, a model of the user's choosing while Pi can reach any, and Autoresearch on a tier.
  */
-export function engineOffers({ tiers, models, claudeInstalled, claudeTiers = {} }: OfferSources): EngineOffer[] {
+export function engineOffers({
+  tiers,
+  models,
+  claudeInstalled,
+  claudeTiers = {},
+  antigravityInstalled = false,
+  antigravityTiers = {},
+  antigravityModels = [],
+}: OfferSources): EngineOffer[] {
   const offers: EngineOffer[] = TIER_IDS.map((tier) => ({
     kind: 'tier', tier, label: TIER_INFO[tier].label,
-    ...effectiveTier(tiers, tier, claudeTiers, models),
+    ...effectiveTier(tiers, tier, claudeTiers, models, antigravityTiers, antigravityModels),
   }))
   if (claudeInstalled) offers.push({ kind: 'claude', label: 'Claude Code' })
+  if (antigravityInstalled) offers.push({ kind: 'antigravity', label: 'Antigravity', models: antigravityModels })
   if (models.length) offers.push({ kind: 'pi', label: 'Custom', models })
   offers.push({
     kind: 'autoresearch',
@@ -129,9 +198,11 @@ export function engineOf(choice: EngineChoice | null, models: readonly ModelChoi
   if (choice.kind === 'tier') {
     const offer = offers.find((row): row is TierOffer => row.kind === 'tier' && row.tier === choice.tier)
     if (offer?.claude) return { kind: 'claude', ...offer.claude }
+    if (offer?.antigravity) return { kind: 'antigravity', ...offer.antigravity }
     return { kind: 'tier', tier: choice.tier }
   }
   if (choice.kind === 'claude') return { kind: 'claude', ...claudeStart(choice, CLAUDE_DEFAULTS) }
+  if (choice.kind === 'antigravity') return { kind: 'antigravity', ...antigravityStart(choice, ANTIGRAVITY_DEFAULTS) }
 
   const model = models.find(({ id }) => id === choice.model)
   if (!model) return null
@@ -144,14 +215,20 @@ export function engineOf(choice: EngineChoice | null, models: readonly ModelChoi
 const MID: EngineChoice = { kind: 'tier', tier: 'mid' }
 
 /**
- * The choice the form shows: what the user wanted, while the form offers it, and Mid otherwise. Whether Claude Code is
- * installed and which models Pi has are learned after the sheet opens, so the form keeps what was wanted and shows it
- * as soon as it can run, instead of settling on Mid. Claude Code shows the model and effort wanted, and `claude` where
- * none is.
+ * The choice the form shows: what the user wanted, while the form offers it, and Mid otherwise. Whether Claude Code or
+ * Antigravity is installed and which models Pi has are learned after the sheet opens, so the form keeps what was wanted
+ * and shows it as soon as it can run, instead of settling on Mid.
  */
-export function shownChoice(wanted: EngineChoice | null, offers: readonly EngineOffer[], claude: ClaudeChoice = CLAUDE_DEFAULTS): EngineChoice {
+export function shownChoice(
+  wanted: EngineChoice | null,
+  offers: readonly EngineOffer[],
+  claude: ClaudeChoice = CLAUDE_DEFAULTS,
+  antigravity: AntigravityChoice = ANTIGRAVITY_DEFAULTS,
+): EngineChoice {
   if (!wanted || !offers.some((offer) => offer.kind === wanted.kind)) return MID
-  return wanted.kind === 'claude' ? { kind: 'claude', ...claudeStart(wanted, claude) } : wanted
+  if (wanted.kind === 'claude') return { kind: 'claude', ...claudeStart(wanted, claude) }
+  if (wanted.kind === 'antigravity') return { kind: 'antigravity', ...antigravityStart(wanted, antigravity) }
+  return wanted
 }
 
 /** The user's home folder, as the host takes it. */
@@ -205,7 +282,7 @@ export function startArgs({ cwd, engine, choice, text }: StartForm): CommandArgs
   const words = text?.trim()
   // Only a chat in Home discusses its goal before a project is chosen; in a project the experiment's folder is known.
   if (choice?.kind === 'autoresearch') return { cwd, engine, mode: 'autoresearch', ...(cwd === HOME_FOLDER ? { discussGoal: true } : {}), ...(words ? { text: words } : {}) }
-  const selection = choice?.kind === 'tier' && engine.kind === 'claude' ? { selectedTier: choice.tier }
+  const selection = choice?.kind === 'tier' && (engine.kind === 'claude' || engine.kind === 'antigravity') ? { selectedTier: choice.tier }
     : choice?.kind === 'pi' ? { selectedTier: null } : {}
   return { cwd, engine, ...selection, ...(words ? { text: words } : {}) }
 }
@@ -218,6 +295,14 @@ export function engineLabel(engine: HobkinEngine, models: readonly ModelChoice[]
     const model = CLAUDE_MODEL_CHOICES.find(({ value }) => value !== 'default' && value === engine.model)?.label
     const effort = engine.effort && engine.effort !== 'default' ? EFFORT_NAMES[engine.effort].toLowerCase() : null
     return [engine.tier && TIER_INFO[engine.tier].label, 'Claude Code', model, effort].filter(Boolean).join(' · ')
+  }
+  if (engine.kind === 'antigravity') {
+    const listed =
+      engine.model && engine.model !== 'default'
+        ? (models.find(({ id }) => id === `antigravity/${engine.model}` || id === engine.model)?.name ?? engine.model)
+        : null
+    const effort = engine.effort && engine.effort !== 'default' ? EFFORT_NAMES[engine.effort].toLowerCase() : null
+    return [engine.tier && TIER_INFO[engine.tier].label, 'Antigravity', listed, effort].filter(Boolean).join(' · ')
   }
 
   // A model Pi no longer lists goes by its id, without the provider.

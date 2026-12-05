@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type ReactNode } from 'react'
+import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
@@ -27,6 +28,8 @@ import { MemoryTile } from './MemoryTile.tsx'
 import { PetTile } from './PetTile.tsx'
 import { ReviewTile } from './ReviewTile.tsx'
 import { ShortReportsTile } from './ShortReportsTile.tsx'
+import { AntigravityTile } from './AntigravityTile.tsx'
+import { useReadAntigravity } from './antigravity-store.ts'
 import { ClaudeCodeTile } from './ClaudeCodeTile.tsx'
 import { useReadClaudeCode } from './claude-code-store.ts'
 import { SubscriptionsTile } from './SubscriptionsTile.tsx'
@@ -79,6 +82,7 @@ export function SettingsScreen() {
         <CatchUpTile />
         <SubscriptionsTile />
         <ClaudeCodeTile />
+        <AntigravityTile />
         <TypeTile />
         <OpacityTile />
         <DailyBudget />
@@ -460,11 +464,14 @@ function Models() {
   const checks = useTiers((state) => state.checks)
   const models = useModelChoices()
   const openTiers = useTiers((state) => state.openTiers)
-  // The tiers that run on Claude Code, once the host has said (033-claude-code-agents).
+  // The tiers that run on Claude Code or Antigravity, once the host has said.
   const claude = claudeTiersOf(useReadClaudeCode()?.settings) ?? {}
+  const agy = useReadAntigravity()
+  const antigravity = antigravityTiersOf(agy?.settings) ?? {}
+  const antigravityModels = agy?.status.models ?? []
   const rows = [
     { label: 'hobkin', model: models.find(({ id }) => id === config.lead.model)?.name ?? config.lead.model, effort: config.lead.effort, follows: null },
-    ...TIER_IDS.map((tier) => ({ label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models) })),
+    ...TIER_IDS.map((tier) => ({ label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models, antigravity, antigravityModels) })),
   ]
 
   return (

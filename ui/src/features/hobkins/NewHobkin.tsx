@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
+import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
 import { focusInput, requestCanvasFocus } from '@/app/focus.ts'
@@ -12,6 +13,7 @@ import { AgentHood } from '@/components/Mark.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.tsx'
+import { readAntigravity, useAntigravity } from '@/features/settings/antigravity-store.ts'
 import { readClaudeCode, useClaudeCode } from '@/features/settings/claude-code-store.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
@@ -25,9 +27,12 @@ import { chatComputeArgs, destinationName, soleAvailableWorker, useComputeChoice
 import { rememberCompute } from './last-compute.ts'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
+  ANTIGRAVITY_EFFORT_CHOICES,
   CLAUDE_EFFORT_CHOICES,
   CLAUDE_MODEL_CHOICES,
   HOME_FOLDER,
+  antigravityModelChoices,
+  antigravityStart,
   chosenFolder,
   claudeStart,
   engineOf,
@@ -35,6 +40,7 @@ import {
   folderOffers,
   shownChoice,
   startArgs,
+  type AntigravityOffer,
   type AutoresearchOffer,
   type EngineChoice,
   type EngineOffer,
@@ -205,6 +211,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const checks = useTiers((state) => state.checks)
   const models = useModelChoices()
   const claude = useClaudeCode((state) => state.state)
+  const antigravity = useAntigravity((state) => state.state)
   const projects = useHost((state) => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
   const connected = useHost((state) => hasHost(state) && state.link === 'open')
   const source = useHost((state) => `${state.home}:${state.epoch}`)
@@ -215,7 +222,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     setLoaded(null)
     if (!connected) return
     const before = useTiers.getState().config
-    Promise.all([readTiers(), readClaudeCode()]).then(([tiers]) => {
+    Promise.all([readTiers(), readClaudeCode(), readAntigravity()]).then(([tiers]) => {
       if (!current) return
       const error = useClaudeCode.getState().readProblem
       if (error) return setProblem(error)
@@ -237,18 +244,22 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         models,
         claudeInstalled: claude?.status.installed === true,
         claudeTiers: claudeTiersOf(claude?.settings) ?? {},
+        antigravityInstalled: antigravity?.status.installed === true,
+        antigravityTiers: antigravityTiersOf(antigravity?.settings) ?? {},
+        antigravityModels: antigravity?.status.models ?? [],
       }),
-    [config, follows, checks, models, claude],
+    [config, follows, checks, models, claude, antigravity],
   )
   const folders = useMemo(() => folderOffers(projects), [projects])
   const [wantedFolder, setCwd] = useState(last.cwd)
   const cwd = chosenFolder(folders, wantedFolder)
   const [wanted, setChosen] = useState<EngineChoice | null>(last.engine)
   const [busy, setBusy] = useState(false)
-  const choice = shownChoice(wanted, offers, claudeStart(last.claude, claude?.settings))
+  const choice = shownChoice(wanted, offers, claudeStart(last.claude, claude?.settings), antigravityStart(last.antigravity, antigravity?.settings))
   const engine = engineOf(choice, models, offers)
   const autoresearch = choice.kind === 'autoresearch'
   const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
+  const antigravityMissing = engine?.kind === 'antigravity' && !antigravity?.status.installed
   const chooseAgain = wanted !== null && wanted.kind !== choice.kind
   const home = useHost((state) => state.home)
   const open = useNewHobkin((state) => state.open)
@@ -260,7 +271,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const workspace = workerWorkspace(scope.project, draft.workspace?.testing === true)
   const folderLabel = folders.find(folder => folder.cwd === cwd)?.label ?? cwd
   const reading = usePoolVisibility(scope.project ?? undefined, open && external)
-  const allowed = !!engine && engine.kind !== 'claude' && !autoresearch
+  const allowed = !!engine && engine.kind !== 'claude' && engine.kind !== 'antigravity' && !autoresearch
   useEffect(() => {
     if (!external || draft.machine || draft.subagents) return
     const machine = soleAvailableWorker(reading, allowed)
@@ -271,8 +282,9 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const destination = destinationName(compute.machine)
   const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
   const needsWorker = external && !compute.machine && !compute.subagents
-  const canStart = connected && loaded === source && !busy && !claudeMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
+  const canStart = connected && loaded === source && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
+  const antigravityOffer = offers.find((offer): offer is AntigravityOffer => offer.kind === 'antigravity')
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
   const folder = useRef<HTMLButtonElement | null>(null)
@@ -302,6 +314,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     !connected ? 'hobkin is not connected, so nothing can start.' :
     loaded !== source ? 'Reading model settings…' :
     claudeMissing ? 'Claude Code is not installed.' :
+    antigravityMissing ? 'Antigravity CLI is not installed.' :
     chooseAgain ? 'The last engine is unavailable. Choose another model or mode.' :
     external && !allowed ? 'This mode runs on This Mac only. Uncheck Use external compute to start it here.' :
     needsWorker ? 'Choose a worker or uncheck Use external compute to stay on This Mac.' :
@@ -332,8 +345,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             return
           }
         }
-        // Only the destination-labeled button can grant external compute. Keep ordinary local shortcuts.
-        if (external || engine?.kind === 'claude') return
+        // Only the destination-labeled button can grant external compute or bypassed CLI sessions. Keep ordinary local shortcuts.
+        if (external || engine?.kind === 'claude' || engine?.kind === 'antigravity') return
         if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
         if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), input[type="checkbox"], select, [role="combobox"], [role="listbox"], [role="option"]')) return
         event.preventDefault()
@@ -396,12 +409,18 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} onChoose={setChosen} /> : null}
             {choice.kind === 'claude' ? <ClaudeOptions key="claude" choice={choice} onChoose={setChosen} /> : null}
+            {choice.kind === 'antigravity' ? (
+              <AntigravityOptions key="antigravity" models={antigravityOffer?.models ?? []} choice={choice} onChoose={setChosen} />
+            ) : null}
             {choice.kind === 'autoresearch' && autoresearchOffer ? (
               <AutoresearchOptions key="autoresearch" offer={autoresearchOffer} choice={choice} onChoose={setChosen} />
             ) : null}
           </AnimatePresence>
           {engine?.kind === 'claude' && (
             <p className="mt-1 text-[13px] text-muted-foreground">Claude Code uses your subscription and can read files, edit them, and run commands without asking.</p>
+          )}
+          {engine?.kind === 'antigravity' && (
+            <p className="mt-1 text-[13px] text-muted-foreground">Antigravity uses your Google AI account and can read files, edit them, and run commands without asking.</p>
           )}
           {autoresearch && (
             <p className="mt-1 text-[13px] text-muted-foreground">Tell the agent what to optimize and in which project. It can start the experiment for you.</p>
@@ -426,7 +445,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           disabled={!canStart}
           onClick={() => void start()}
         >
-          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
+          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : engine?.kind === 'antigravity' ? 'Start Antigravity' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
         </Button>
       </footer>
     </form>
@@ -478,11 +497,13 @@ function moveIn(event: KeyboardEvent<HTMLElement>, count: number, at: number, ch
 }
 
 const CLAUDE_LINE = 'Spends the Claude subscription, and never asks before it acts.'
+const ANTIGRAVITY_LINE = 'Uses your Google AI account, keeps session continuity, and never asks before it acts.'
 
-/** The line under an offer's name: a tier's model and thinking, what Claude Code costs, what Custom reaches, or what Autoresearch does. */
+/** The line under an offer's name: a tier's model and thinking, what Claude Code / Antigravity cost, what Custom reaches, or what Autoresearch does. */
 function offerDetail(offer: EngineOffer): string {
   if (offer.kind === 'tier') return offer.effort ? `${offer.model} · ${offer.effort}` : offer.model
   if (offer.kind === 'claude') return CLAUDE_LINE
+  if (offer.kind === 'antigravity') return ANTIGRAVITY_LINE
   if (offer.kind === 'autoresearch') return 'pi-autoresearch on a tier: try an idea, measure it, keep what helps, revert what does not'
   return 'Any model Pi can reach, with its own thinking'
 }
@@ -499,6 +520,8 @@ function EngineGroup({ offers, choice, onChoose }: { offers: readonly EngineOffe
     if (offer.kind === 'tier') onChoose({ kind: 'tier', tier: offer.tier })
     // Claude Code keeps the model and effort already chosen, or starts on what the last Claude hobkin used.
     else if (offer.kind === 'claude') onChoose(choice.kind === 'claude' ? choice : { kind: 'claude' })
+    // Antigravity keeps the model and effort already chosen, or starts on what the last Antigravity hobkin used.
+    else if (offer.kind === 'antigravity') onChoose(choice.kind === 'antigravity' ? choice : { kind: 'antigravity' })
     // Autoresearch keeps its tier, or starts on the tier already chosen, else Mid.
     else if (offer.kind === 'autoresearch') onChoose(choice.kind === 'autoresearch' ? choice : { kind: 'autoresearch', tier: choice.kind === 'tier' ? choice.tier : 'mid' })
     // Custom keeps the model and thinking already chosen, or starts on Pi's first model.
@@ -564,6 +587,76 @@ function ClaudeOptions({ choice, onChoose }: { choice: Extract<EngineChoice, { k
           </SelectContent>
         </Select>
       ))}
+    </motion.div>
+  )
+}
+
+/** Antigravity: any live model from `agy acp`, and its supported thinking levels. */
+function AntigravityOptions({
+  models,
+  choice,
+  onChoose,
+}: {
+  models: AntigravityOffer['models']
+  choice: Extract<EngineChoice, { kind: 'antigravity' }>
+  onChoose: (choice: EngineChoice) => void
+}) {
+  const still = useStill()
+  const modelChoices = useMemo(() => antigravityModelChoices(models, choice.model), [models, choice.model])
+  const selectedModel = models.find((m) => m.id === choice.model)
+  const managedEffort = selectedModel !== undefined && selectedModel.efforts.length === 0
+  const effortChoices = useMemo(() => {
+    if (!selectedModel || selectedModel.efforts.length === 0) return ANTIGRAVITY_EFFORT_CHOICES
+    const allowed = new Set<string>(selectedModel.efforts)
+    return ANTIGRAVITY_EFFORT_CHOICES.filter((item) => item.value === 'default' || allowed.has(item.value))
+  }, [selectedModel])
+  const effortValue = effortChoices.some((item) => item.value === choice.effort) ? (choice.effort ?? 'default') : 'default'
+
+  return (
+    <motion.div
+      className="mt-2 flex flex-wrap items-center gap-3"
+      initial={holdStill({ opacity: 0, transform: 'translateY(-6px)' }, still)}
+      animate={holdStill({ opacity: 1, transform: 'translateY(0px)', transition: tween.enter }, still)}
+      exit={holdStill({ opacity: 0, transform: 'translateY(-4px)', transition: tween.exit }, still)}
+    >
+      <Select
+        items={modelChoices}
+        value={choice.model ?? 'default'}
+        onValueChange={(next) => next && onChoose({ ...choice, model: String(next) })}
+      >
+        <SelectTrigger aria-label="Model" className={cn('min-w-48 flex-1', FIELD_SELECT)}>
+          <span className="shrink-0 text-muted-foreground">Model</span>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {modelChoices.map((option) => (
+            <SelectItem key={option.value} value={option.value} label={option.label}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {managedEffort ? (
+        <span className="text-[12px] text-muted-foreground">Thinking effort is managed by this model.</span>
+      ) : (
+        <Select
+          items={effortChoices}
+          value={effortValue}
+          onValueChange={(next) => next && onChoose({ ...choice, effort: next as typeof choice.effort })}
+        >
+          <SelectTrigger aria-label="Effort" className={cn('min-w-44 flex-1', FIELD_SELECT)}>
+            <span className="shrink-0 text-muted-foreground">Effort</span>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {effortChoices.map((option) => (
+              <SelectItem key={option.value} value={option.value} label={option.label}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </motion.div>
   )
 }

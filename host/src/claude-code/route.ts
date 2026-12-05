@@ -1,5 +1,7 @@
 import { CLAUDE_MODELS, type ClaudeAgentKind, type ClaudeCodeSettings, type ClaudeModel } from '#shared/protocol/claude-code.ts'
-import { HOBKIN_CLAUDE_EFFORTS, type HobkinClaudeEffort } from '#shared/protocol/hobkins.ts'
+import { ANTIGRAVITY_MODEL_PATTERN, type AntigravitySettings } from '#shared/protocol/antigravity.ts'
+import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, type HobkinAntigravityEffort, type HobkinClaudeEffort } from '#shared/protocol/hobkins.ts'
+import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
 import { scheduleDirections, withSharedPi } from './directions.ts'
@@ -9,12 +11,24 @@ export type Harness = (request: Record<string, unknown>, options?: unknown) => P
 
 /** What hobkin's record of a run says about it. */
 export interface RunFacts {
+  id?: string
   scheduleId?: string | null
   title?: string
   /** The tier the run was given, when its record names one, as a delegated job's does. */
   tier?: unknown
   /** What a Work run works on: its project, lane and item. */
   work?: unknown
+}
+
+/** What a run on Antigravity CLI needs from the host besides the request. */
+export interface AntigravityLaunch {
+  runId?: string
+  agy: string
+  settings: AntigravitySettings
+  title: string
+  directions: string
+  durable?: boolean
+  env?: NodeJS.ProcessEnv
 }
 
 /** What a run on Claude Code needs from the host besides the request. */
@@ -50,6 +64,14 @@ export interface HarnessRoute {
   directions: (purpose: string | undefined) => string
   /** Pi's AGENTS.md for a durable hobkin that would otherwise lack it, read for each turn (`sharedPiDirections`). */
   sharedPi?: () => string
+  /** Antigravity CLI routing hooks (`092-antigravity-cli`). Optional so existing Claude-only callers stay unchanged. */
+  antigravity?: {
+    run: (request: Record<string, unknown>, options: unknown, launch: AntigravityLaunch) => Promise<unknown>
+    settings: () => AntigravitySettings & { tiers?: AntigravityTiers }
+    findAgy: () => string | null
+    directions: (purpose: string | undefined) => string
+    sharedPi?: () => string
+  }
   /**
    * The environment a run on Claude Code keeps its schedules with through `hobkin schedule` (056-agent-schedules), or null
    * for one that keeps none. `commands` says whether hobkin may run a command for it. Absent on a runtime without them.
@@ -71,6 +93,7 @@ function kindOf(purpose: unknown, run: RunFacts | undefined): ClaudeAgentKind | 
 }
 
 const NOT_INSTALLED = 'Claude Code is not installed on this Mac, so this agent did not start. Install it, or turn off agents on Claude Code in Settings.'
+const ANTIGRAVITY_NOT_INSTALLED = 'Antigravity CLI is not installed on this Mac, so this agent did not start. Install it, or turn off agents on Antigravity in Settings.'
 
 /** A run that cannot start because there is no `claude`, ended failed with the reason. */
 const notInstalled = (request: Record<string, unknown>, settings: ClaudeCodeSettings) => ({
@@ -84,6 +107,20 @@ const notInstalled = (request: Record<string, unknown>, settings: ClaudeCodeSett
   sessionId: null,
   freshSession: true,
   error: NOT_INSTALLED,
+})
+
+/** A run that cannot start because there is no `agy`, ended failed with the reason. */
+const antigravityNotInstalled = (request: Record<string, unknown>, settings: AntigravitySettings) => ({
+  id: request.id,
+  harness: 'antigravity',
+  status: 'failed',
+  text: '',
+  cost: null,
+  model: `antigravity/${settings.model}`,
+  effort: request.effort,
+  sessionId: null,
+  freshSession: true,
+  error: ANTIGRAVITY_NOT_INSTALLED,
 })
 
 const oneOf = <Word extends string>(words: readonly Word[], value: unknown): Word | null => (words.includes(value as Word) ? (value as Word) : null)
@@ -164,9 +201,22 @@ function durableChoice(chosen: unknown): { settings: Partial<Pick<ClaudeCodeSett
   }
 }
 
+function durableAntigravityChoice(chosen: unknown): { settings: Partial<Pick<AntigravitySettings, 'model' | 'effort'>>; ownLevel: boolean } {
+  const { model, effort } = (chosen ?? {}) as { model?: unknown; effort?: unknown }
+  const named = typeof model === 'string' && ANTIGRAVITY_MODEL_PATTERN.test(model) ? model : null
+  const level: HobkinAntigravityEffort | null = oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, effort)
+  return {
+    settings: {
+      ...(named ? { model: named } : {}),
+      ...(level ? { effort: level === 'default' ? ('tier' as const) : level } : {}),
+    },
+    ownLevel: level === 'default',
+  }
+}
+
 /**
- * The `runHarness` the host gives hobkin: a run whose kind or tier the settings send to Claude Code runs there, and
- * every other run goes to Pi untouched. With Claude Code off and no tier on it, nothing is even looked up.
+ * The `runHarness` the host gives hobkin: a run whose kind or tier the settings send to Claude Code or Antigravity CLI
+ * runs there, and every other run goes to Pi untouched. With both off and no tier on either, nothing is even looked up.
  */
 export function routeHarness(route: HarnessRoute): Harness {
   return async (request, options) => {
@@ -199,10 +249,45 @@ export function routeHarness(route: HarnessRoute): Harness {
       })
     }
 
-    const settings = route.settings()
-    const tiers = settings.tiers ?? {}
-    const someTierOnClaude = Object.keys(tiers).length > 0
-    if (!settings.enabled && !someTierOnClaude) return route.pi(request, options)
+    // A durable hobkin on Antigravity CLI (092-antigravity-cli) runs bypassed (`--dangerously-skip-permissions`)
+    // with warm session continuity and its own directions.
+    if (request.harness === 'antigravity' && request.purpose === 'durable' && route.antigravity) {
+      const agy = route.antigravity.findAgy()
+      const chosen = durableAntigravityChoice(request.antigravity)
+      const durable = { ...route.antigravity.settings(), ...chosen.settings, permissions: 'all' as const }
+      if (!agy) return antigravityNotInstalled(request, durable)
+      const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
+      const commands = durable.permissions === 'all'
+      const scheduling = await schedulingFor(route, String(request.id), commands)
+      return route.antigravity.run(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
+        ...(run?.id ? { runId: run.id } : {}),
+        agy,
+        settings: durable,
+        title: run?.title?.trim() || 'A hobkin',
+        durable: true,
+        ...withScheduling(
+          {
+            directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.antigravity.sharedPi?.() ?? ''),
+            ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
+          },
+          scheduling,
+          { durable: true, commands },
+        ),
+      })
+    }
+
+    const claudeSettings = route.settings()
+    const claudeTiers = claudeSettings.tiers ?? {}
+    const someTierOnClaude = Object.keys(claudeTiers).length > 0
+
+    const agyConfig = route.antigravity
+    const agySettings = agyConfig?.settings()
+    const agyTiers = agySettings?.tiers ?? {}
+    const someTierOnAgy = Object.keys(agyTiers).length > 0
+
+    if (!claudeSettings.enabled && !someTierOnClaude && !agySettings?.enabled && !someTierOnAgy) {
+      return route.pi(request, options)
+    }
 
     const purpose = request.purpose as string | undefined
     if (isUpkeep(purpose)) return route.pi(request, options)
@@ -210,13 +295,47 @@ export function routeHarness(route: HarnessRoute): Harness {
     const kind = kindOf(purpose, run)
     if (!kind) return route.pi(request, options)
 
-    // A run at a tier on Claude Code runs there with the tier's model and level, whatever the tile's switches say. A kind
-    // the tile switches on runs there at every tier, with the tile's model unless its tier names its own.
-    const tier = someTierOnClaude && run ? tierOf(request, run, rootOf(options), route.workTier) : null
-    const tierOnClaude = tier ? tiers[tier] : undefined
-    const kindSwitchedOn = settings.enabled && settings.kinds[kind]
-    if (!tierOnClaude && !kindSwitchedOn) return route.pi(request, options)
-    const chosen = tierOnClaude ? { ...settings, model: tierOnClaude.model, effort: tierOnClaude.effort } : settings
+    // Tier overrides take precedence over kind switches. Claude and Antigravity tiers are mutually exclusive.
+    const tier = (someTierOnClaude || someTierOnAgy) && run ? tierOf(request, run, rootOf(options), route.workTier) : null
+    const tierOnClaude = tier ? claudeTiers[tier] : undefined
+    const tierOnAgy = tier ? agyTiers[tier] : undefined
+    const claudeKindOn = claudeSettings.enabled && claudeSettings.kinds[kind]
+    const agyKindOn = Boolean(agySettings?.enabled && agySettings.kinds[kind])
+
+    const target: 'claude' | 'antigravity' | null =
+      tierOnAgy ? 'antigravity'
+      : tierOnClaude ? 'claude'
+      : agyKindOn ? 'antigravity'
+      : claudeKindOn ? 'claude'
+      : null
+
+    if (!target) return route.pi(request, options)
+
+    // Respect `workPrompt` for Goal Work runs (`work-goal-look`/`work-goal-do`) when building directions.
+    const directionsPurpose = typeof request.workPrompt === 'string' ? request.workPrompt : purpose
+
+    if (target === 'antigravity' && agyConfig && agySettings) {
+      const chosen = tierOnAgy ? { ...agySettings, model: tierOnAgy.model, effort: tierOnAgy.effort } : agySettings
+      const agy = agyConfig.findAgy()
+      if (!agy) return antigravityNotInstalled(request, chosen)
+      const commands = chosen.permissions === 'all'
+      const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
+      const directions = agyConfig.directions(directionsPurpose)
+      const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
+      return agyConfig.run(request, options, {
+        ...(run?.id ? { runId: run.id } : {}),
+        agy,
+        settings: chosen,
+        title: run?.title?.trim() || 'An agent',
+        ...withScheduling(
+          { directions: writing ? `${directions}\n\n${writing}` : directions, ...runEnvironment(request) },
+          scheduling,
+          { durable: false, commands },
+        ),
+      })
+    }
+
+    const chosen = tierOnClaude ? { ...claudeSettings, model: tierOnClaude.model, effort: tierOnClaude.effort } : claudeSettings
 
     const claude = route.findClaude()
     // The user chose Claude Code for these agents, so a missing one is a failure to fix, not a reason to spend Pi instead.
@@ -224,7 +343,7 @@ export function routeHarness(route: HarnessRoute): Harness {
     // Of these, only a run started with `hobkin session` keeps schedules; Work runs and routines do not (056).
     const commands = chosen.permissions === 'all'
     const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
-    const directions = route.directions(purpose)
+    const directions = route.directions(directionsPurpose)
     const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
     return route.claude(request, options, {
       claude,

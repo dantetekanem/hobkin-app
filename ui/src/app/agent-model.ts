@@ -1,3 +1,5 @@
+import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
+import { ANTIGRAVITY_LEVELS, antigravityChoices } from '#shared/tiers/antigravity.ts'
 import { CLAUDE_LEVELS, claudeChoices } from '#shared/tiers/claude-code.ts'
 import { EFFORTS, TIER_IDS, TIER_INFO, clampEffort, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
@@ -29,7 +31,7 @@ function effortOf(level: string | undefined): Effort | null {
  * running agent keeps the model it started on, so its tier says nothing of it.
  */
 export function agentModelOf(
-  agent: Pick<RunningAgent, 'tier' | 'durable' | 'onClaudeCode'>,
+  agent: Pick<RunningAgent, 'tier' | 'durable' | 'onClaudeCode' | 'onAntigravity'>,
   run: Pick<RunSummary, 'model' | 'effort'> | undefined,
   tierModel: (tier: TierId) => AgentModel,
 ): AgentModel {
@@ -39,8 +41,13 @@ export function agentModelOf(
     if (!run.model?.startsWith('claude-code/')) return NONE
     return { model: run.model, effort: effortOf(run.effort) }
   }
+  if (run && onAntigravity(agent)) {
+    if (!run.model?.startsWith('antigravity/')) return NONE
+    return { model: run.model, effort: effortOf(run.effort) }
+  }
   if (engine?.kind === 'pi') return { model: engine.model, effort: engine.effort }
   if (engine?.kind === 'claude') return { model: `claude-code/${engine.model ?? 'default'}`, effort: effortOf(engine.effort) }
+  if (engine?.kind === 'antigravity') return { model: `antigravity/${engine.model ?? 'default'}`, effort: effortOf(engine.effort) }
   if (run) return run.model ? { model: run.model, effort: effortOf(run.effort) } : NONE
   return tierModel(engine?.kind === 'tier' ? engine.tier : agent.tier)
 }
@@ -68,7 +75,7 @@ const runsWith = (tier: AgentModel, current: AgentModel) =>
  * stands: its model is never a tier's, and hobkin cannot change it.
  */
 export function agentTierOf(
-  agent: Pick<RunningAgent, 'tier' | 'durable' | 'onClaudeCode'>,
+  agent: Pick<RunningAgent, 'tier' | 'durable' | 'onClaudeCode' | 'onAntigravity'>,
   run: Pick<RunSummary, 'tier'> | undefined,
   current: AgentModel,
   tierModel: (tier: TierId) => AgentModel,
@@ -77,7 +84,7 @@ export function agentTierOf(
   // ⌘N records the selected row separately from its binding. Null means the user explicitly chose Custom.
   if (engine?.tier !== undefined) return engine.tier
   const recorded = recordedTier(agent, run)
-  if (agent.onClaudeCode && !agent.durable) return recorded
+  if ((agent.onClaudeCode || agent.onAntigravity) && !agent.durable) return recorded
   if (!recorded && agent.durable?.engine.kind !== 'pi') return null
   if (current.model === null) return recorded
   if (recorded && (tierModel(recorded).model === null || runsWith(tierModel(recorded), current))) return recorded
@@ -103,8 +110,9 @@ export function changeForTier(current: AgentModel, tier: AgentModel): { model?: 
 /** The model in the pill's few words: the name the window's model lists give it, or its id without the provider. */
 export function modelWords(model: string | null, choices: readonly ModelChoice[]): string | null {
   if (!model) return null
-  // Claude Code's own default is the account's model, which the window cannot name.
+  // Claude Code's and Antigravity's defaults are the account's model, which the window cannot name.
   if (model === 'claude-code/default') return 'claude'
+  if (model === 'antigravity/default') return 'antigravity'
   const named = choices.find((choice) => choice.id === model)?.name
   if (named) return named
   const slash = model.indexOf('/')
@@ -115,19 +123,28 @@ export function modelWords(model: string | null, choices: readonly ModelChoice[]
 export const onClaudeCode = (agent: Pick<RunningAgent, 'durable' | 'onClaudeCode'>): boolean =>
   agent.durable ? agent.durable.engine.kind === 'claude' : agent.onClaudeCode === true
 
+/** Whether an agent runs on Antigravity CLI: a durable hobkin by its engine, or a run the host sent there. */
+export const onAntigravity = (agent: Pick<RunningAgent, 'durable' | 'onAntigravity'>): boolean =>
+  agent.durable ? agent.durable.engine.kind === 'antigravity' : agent.onAntigravity === true
+
 const CLAUDE_CHOICES = claudeChoices()
 
-/** The models an agent can move to: Claude Code's own for one on Claude Code (079-claude-code-commands), else Pi's. */
-export function choicesFor(agent: Pick<RunningAgent, 'durable' | 'onClaudeCode'>, models: readonly ModelChoice[]): readonly ModelChoice[] {
-  return onClaudeCode(agent) ? CLAUDE_CHOICES : models
+/** The models an agent can move to: Claude Code's or Antigravity's own, else Pi's. */
+export function choicesFor(
+  agent: Pick<RunningAgent, 'durable' | 'onClaudeCode' | 'onAntigravity'>,
+  models: readonly ModelChoice[],
+  antigravityModels: readonly AntigravityModelOption[] = [],
+): readonly ModelChoice[] {
+  if (onClaudeCode(agent)) return CLAUDE_CHOICES
+  if (onAntigravity(agent)) return antigravityChoices(antigravityModels)
+  return models
 }
 
 /**
  * Where a change for this agent goes, or why it has none: a working run by its run (`agent.change`), a durable hobkin
- * by its id (`hobkin.change`). One on Claude Code moves among Claude Code's own models. A run that waits for its time is
- * not working.
+ * by its id (`hobkin.change`). One on Claude Code or Antigravity moves among that CLI's own models.
  */
-export function changeTarget(agent: Pick<RunningAgent, 'id' | 'durable' | 'onClaudeCode' | 'waits'>): { target: ChangeTarget } | { why: string } {
+export function changeTarget(agent: Pick<RunningAgent, 'id' | 'durable' | 'onClaudeCode' | 'onAntigravity' | 'waits'>): { target: ChangeTarget } | { why: string } {
   if (agent.durable) return { target: { hobkin: agent.durable.id } }
   if (agent.waits !== undefined) return { why: 'It waits for its time. Its model changes while it works.' }
   return { target: { agent: agent.id } }
@@ -142,5 +159,9 @@ export function changeFor(current: AgentModel, choice: ModelChoice): { model: st
 
 /** The thinking levels of the model the agent works on, or none when the window does not know it. */
 export function effortsOf(model: string | null, choices: readonly ModelChoice[]): readonly Effort[] {
-  return choices.find((choice) => choice.id === model)?.efforts ?? (model?.startsWith('claude-code/') ? [...CLAUDE_LEVELS] : [])
+  const known = choices.find((choice) => choice.id === model)
+  if (known) return known.efforts
+  if (model?.startsWith('claude-code/')) return [...CLAUDE_LEVELS]
+  if (model?.startsWith('antigravity/')) return [...ANTIGRAVITY_LEVELS]
+  return []
 }

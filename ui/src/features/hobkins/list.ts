@@ -58,6 +58,7 @@ function durableAgent(hobkin: HobkinSummary, activity: Activity): ListedAgent {
     kind: 'session',
     ...(run && hobkin.mode === 'autoresearch' ? { activeResearch: true as const } : {}),
     ...(hobkin.engine.kind === 'claude' ? { onClaudeCode: true as const } : {}),
+    ...(hobkin.engine.kind === 'antigravity' ? { onAntigravity: true as const } : {}),
     durable: {
       id: hobkin.id,
       state: run ? 'working' : 'waiting',

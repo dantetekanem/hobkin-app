@@ -18,6 +18,17 @@ import {
   type TiersConfig,
 } from '#shared/tiers/tiers.ts'
 import {
+  ANTIGRAVITY,
+  antigravityChoices,
+  antigravityGroup,
+  antigravityTiersChange,
+  antigravityTiersOf,
+  changeAntigravityTiers,
+  shownAntigravity,
+  type AntigravityTiers,
+  type AntigravityTiersChange,
+} from '#shared/tiers/antigravity.ts'
+import {
   CLAUDE_CODE,
   changeClaudeTiers,
   chooseLevel,
@@ -35,6 +46,7 @@ import { Rise } from '@/app/Reveal.tsx'
 import { useRunningAgents } from '@/app/running-agents.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { applyAntigravityTiers, useReadAntigravity } from '@/features/settings/antigravity-store.ts'
 import { applyClaudeTiers, useReadClaudeCode } from '@/features/settings/claude-code-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, stagger } from '@/lib/motion.ts'
@@ -131,23 +143,34 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
   const checks = useTiers((state) => state.checks)
   // The models Pi can use now, once the host has answered.
   const models = useModelChoices()
-  // Every model a card can name: Pi's, and Claude Code's for a tier on it (033-claude-code-agents).
-  const choices = useMemo(() => [...models, ...claudeChoices()], [models])
-  // Which tiers run on Claude Code, as the host keeps them. A host from before reports none and is offered none.
+  // Which tiers run on Claude Code and Antigravity, as the host keeps them.
   const claudeCode = useReadClaudeCode()
+  const agyState = useReadAntigravity()
+  const agyModels = useMemo(() => antigravityChoices(agyState?.status.models ?? []), [agyState?.status.models])
+  // Every model a card can name: Pi's, Claude Code's, and Antigravity's.
+  const choices = useMemo(() => [...models, ...claudeChoices(), ...agyModels], [models, agyModels])
   const savedClaude = useMemo(() => claudeTiersOf(claudeCode?.settings) ?? {}, [claudeCode])
+  const savedAntigravity = useMemo(() => antigravityTiersOf(agyState?.settings) ?? {}, [agyState])
   const focus = useTiers((state) => state.focus)
   const applyTiers = useTiers((state) => state.applyTiers)
   const [draft, setDraft] = useState<TiersConfig>(saved)
   const [review, setReview] = useState<ReviewTiers>(savedReview)
   // The user's changes over what the host keeps, so an answer that comes after a change never takes back a tier the user left alone.
   const [claudeEdits, setClaudeEdits] = useState<ClaudeTiersChange>({})
+  const [agyEdits, setAgyEdits] = useState<AntigravityTiersChange>({})
   const claude = useMemo(() => changeClaudeTiers(savedClaude, claudeEdits), [savedClaude, claudeEdits])
+  const antigravity = useMemo(() => changeAntigravityTiers(savedAntigravity, agyEdits), [savedAntigravity, agyEdits])
   const setClaude = (next: ClaudeTiers) => setClaudeEdits((edits) => ({ ...edits, ...claudeTiersChange(claude, next) }))
+  const setAntigravity = (next: AntigravityTiers) => setAgyEdits((edits) => ({ ...edits, ...antigravityTiersChange(antigravity, next) }))
   const [touched, setTouched] = useState(false)
   const [moved, setMoved] = useState<Partial<Record<TierTarget, Effort>>>({})
   const claudeChange = claudeTiersChange(savedClaude, claude)
-  const changed = JSON.stringify(draft) !== JSON.stringify(saved) || REVIEW_ROLES.some((role) => review[role] !== savedReview[role]) || claudeChange !== null
+  const agyChange = antigravityTiersChange(savedAntigravity, antigravity)
+  const changed =
+    JSON.stringify(draft) !== JSON.stringify(saved) ||
+    REVIEW_ROLES.some((role) => review[role] !== savedReview[role]) ||
+    claudeChange !== null ||
+    agyChange !== null
   const hasHost = useHasHost()
   const [applying, setApplying] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -180,6 +203,7 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
       }
       if (change) store.receiveHostTiers(await applyHostTiers(change))
       if (claudeChange) await applyClaudeTiers(claudeChange)
+      if (agyChange) await applyAntigravityTiers(agyChange)
       store.closeTiers()
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
@@ -205,10 +229,25 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
 
   const view = { config: draft, follows, checks }
   const settingOf = (target: TierTarget): ShownTier =>
-    target === 'lead' ? { ...draft.lead, follows: null } : (shownClaude(claude, target) ?? shownTier(view, target))
+    target === 'lead'
+      ? { ...draft.lead, follows: null }
+      : (shownClaude(claude, target) ?? shownAntigravity(antigravity, target) ?? shownTier(view, target))
   const modelOf = (target: TierTarget) => choices.find((model) => model.id === settingOf(target).model)
-  // The list's Claude Code group for the card it is open on: its models, a line that says why there are none, or nothing.
-  const group = picking ? claudeGroup(picking, claudeCode) : null
+  // The list's Claude Code and Antigravity groups for the card it is open on.
+  const claudeGrp = picking ? claudeGroup(picking, claudeCode) : null
+  const agyGrp = picking ? antigravityGroup(picking, agyState) : null
+  const pickerModels = useMemo(() => {
+    const list: ModelChoice[] = [...models]
+    if (claudeGrp?.offered) list.push(...claudeChoices())
+    if (agyGrp?.offered) list.push(...agyModels)
+    return list
+  }, [models, claudeGrp?.offered, agyGrp?.offered, agyModels])
+  const pickerNotes = useMemo(() => {
+    const notes: { group: string; choices: ModelChoice[]; note: string }[] = []
+    if (claudeGrp && !claudeGrp.offered) notes.push({ group: CLAUDE_CODE, choices: claudeChoices(), note: claudeGrp.note })
+    if (agyGrp && !agyGrp.offered) notes.push({ group: ANTIGRAVITY, choices: agyModels, note: agyGrp.note })
+    return notes
+  }, [claudeGrp, agyGrp, agyModels])
 
   const edit = (next: TiersConfig, target: TierTarget, movedFrom: Effort | null = null) => {
     setDraft(next)
@@ -217,26 +256,28 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
   }
 
   const chooseModel = (target: TierTarget, model: ModelChoice) => {
-    // A tier starts from what it runs with now, so its thinking level carries over to the new model. A Claude model
-    // keeps the tier's Pi model, and a Pi model takes the tier off Claude Code.
-    const result = chooseInDraft({ config: draft, claude }, target, model, settingOf(target))
+    // Choosing Claude Code or Antigravity keeps the tier's Pi fallback and clears the other CLI; choosing Pi clears both.
+    const result = chooseInDraft({ config: draft, claude, antigravity }, target, model, settingOf(target))
     setClaude(result.draft.claude)
+    setAntigravity(result.draft.antigravity ?? {})
     edit(result.draft.config, target, result.effortMovedFrom)
     setPicking(null)
   }
 
   const chooseEffort = (target: TierTarget, effort: Effort) => {
-    const next = chooseLevel({ config: draft, claude }, target, effort, settingOf(target))
-    if (next.config === draft && next.claude === claude) return
+    const next = chooseLevel({ config: draft, claude, antigravity }, target, effort, settingOf(target))
+    if (next.config === draft && next.claude === claude && (next.antigravity ?? antigravity) === antigravity) return
     setClaude(next.claude)
+    setAntigravity(next.antigravity ?? {})
     edit(next.config, target)
   }
 
   const follow = (target: TierTarget, again: boolean) => {
     if (target === 'lead') return
     if (!again) return edit({ ...draft, tiers: { ...draft.tiers, [target]: ownSetting(settingOf(target), draft.lead) } }, target)
-    const next = followAgain({ config: draft, claude }, target)
+    const next = followAgain({ config: draft, claude, antigravity }, target)
     setClaude(next.claude)
+    setAntigravity(next.antigravity ?? {})
     edit(next.config, target)
   }
 
@@ -298,8 +339,8 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
             <ModelList
               key={picking}
               target={picking}
-              models={group?.offered ? choices : models}
-              note={group && !group.offered ? group.note : null}
+              models={pickerModels}
+              notes={pickerNotes}
               current={settingOf(picking).model}
               onChoose={(model) => chooseModel(picking, model)}
               onBack={() => setPicking(null)}
@@ -508,10 +549,10 @@ function DepthBars({ filled }: { filled: number }) {
 
 interface ModelListProps {
   target: TierTarget
-  /** Pi's models, then Claude Code's when the card can run on it. */
+  /** Pi's models, plus Claude Code's and Antigravity's when the card can run on them. */
   models: ModelChoice[]
-  /** Why the Claude Code group offers nothing, in its place after Pi's providers. */
-  note: string | null
+  /** Groups that offer nothing, with the reason in their place after Pi's providers. */
+  notes: readonly { group: string; choices: ModelChoice[]; note: string }[]
   /** The model chosen now, when it is one Pi names. */
   current: string | null
   onChoose: (model: ModelChoice) => void
@@ -519,7 +560,7 @@ interface ModelListProps {
 }
 
 /** The model list for one card. It slides up over the cards, inside the lightbox. */
-function ModelList({ target, models, note, current, onChoose, onBack }: ModelListProps) {
+function ModelList({ target, models, notes, current, onChoose, onBack }: ModelListProps) {
   const [search, setSearch] = useState('')
   const found = useMemo(() => filterModels(models, search), [models, search])
   const [active, setActive] = useState(() => Math.max(0, models.findIndex((model) => model.id === current)))
@@ -610,13 +651,15 @@ function ModelList({ target, models, note, current, onChoose, onBack }: ModelLis
               })}
           </div>
         ))}
-        {/* Last, like the group it stands for, so nothing above it moves when the host's answer brings it. */}
-        {note && filterModels(claudeChoices(), search).length > 0 ? (
-          <div>
-            <div className="eyebrow px-3 pt-3 pb-1">{CLAUDE_CODE}</div>
-            <p className="px-3 py-2.5 text-[12px] text-muted-foreground">{note}</p>
-          </div>
-        ) : null}
+        {/* Last, like the groups they stand for, so nothing above moves when the host's answer brings them. */}
+        {notes.map((entry) =>
+          filterModels(entry.choices, search).length > 0 ? (
+            <div key={entry.group}>
+              <div className="eyebrow px-3 pt-3 pb-1">{entry.group}</div>
+              <p className="px-3 py-2.5 text-[12px] text-muted-foreground">{entry.note}</p>
+            </div>
+          ) : null,
+        )}
       </div>
     </motion.div>
   )

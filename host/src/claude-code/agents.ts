@@ -1,6 +1,15 @@
 import { readFileSync } from 'node:fs'
+import type { AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
+import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
+import type { KeptAcpSessions } from '../antigravity/acp-client.ts'
+import type { AntigravityCommands } from '../antigravity/commands.ts'
+import { antigravityDirections } from '../antigravity/directions.ts'
+import { runAntigravityHarness, type AntigravityHarnessOptions, type AntigravityHarnessRequest } from '../antigravity/harness.ts'
+import type { AntigravityMcpBridge } from '../antigravity/mcp-bridge.ts'
+import type { AntigravityRuns } from '../antigravity/runs.ts'
+import type { AntigravitySubagents } from '../antigravity/subagents.ts'
 import type { Ask } from '../questions.ts'
 import type { ContextWindows } from './context-windows.ts'
 import { claudeDirections } from './directions.ts'
@@ -9,7 +18,18 @@ import { routeHarness, type Harness, type HarnessRoute } from './route.ts'
 import type { ClaudeRuns } from './runs.ts'
 import { workTier } from './tier.ts'
 
-/** What the host lends the agents' harness: the settings with the tiers on Claude Code, the `claude` program and the question sheet. */
+export interface AntigravityHooks {
+  settings: () => AntigravitySettings & { tiers?: AntigravityTiers }
+  findAgy: () => string | null
+  runs?: AntigravityRuns
+  kept?: KeptAcpSessions
+  subagents?: AntigravitySubagents
+  commands?: AntigravityCommands
+  mcp?: AntigravityMcpBridge
+  sharedPi?: () => string
+}
+
+/** What the host lends the agents' harness: Claude Code & Antigravity settings, binaries, and the question sheet. */
 export interface ClaudeCodeHooks {
   settings: () => ClaudeCodeSettings & { tiers?: ClaudeTiers }
   findClaude: () => string | null
@@ -21,6 +41,8 @@ export interface ClaudeCodeHooks {
   sharedPi?: () => string
   /** The window each model last reported, for a run's context meter until the run reports its own (083-context-meter). */
   windows?: ContextWindows
+  /** Antigravity CLI routing hooks (`092-antigravity-cli`). */
+  antigravity?: AntigravityHooks
 }
 
 /**
@@ -37,12 +59,38 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
   return routeHarness({
     pi: (request, options) => {
       hooks.runs?.onPi(String(request.id))
+      hooks.antigravity?.runs?.onOther(String(request.id))
       return (request.launcher ? harnesses.runHarness : piHarness)(request, options)
     },
-    claude: (request, options, launch) =>
-      runClaudeHarness(request as unknown as ClaudeHarnessRequest, (options ?? {}) as ClaudeHarnessOptions, {
+    claude: (request, options, launch) => {
+      hooks.antigravity?.runs?.onOther(String(request.id))
+      return runClaudeHarness(request as unknown as ClaudeHarnessRequest, (options ?? {}) as ClaudeHarnessOptions, {
         ...launch, ask: hooks.ask, onBinding: hooks.runs?.routed(String(request.id)), windows: hooks.windows,
-      }),
+      })
+    },
+    ...(hooks.antigravity
+      ? {
+          antigravity: {
+            run: (request, options, launch) => {
+              hooks.runs?.onPi(String(request.id))
+              const agy = hooks.antigravity!
+              return runAntigravityHarness(request as unknown as AntigravityHarnessRequest, (options ?? {}) as AntigravityHarnessOptions, {
+                ...launch,
+                ask: hooks.ask,
+                onBinding: agy.runs?.routed(String(request.id)),
+                kept: agy.kept,
+                subagents: agy.subagents,
+                commands: agy.commands,
+                mcp: agy.mcp,
+              })
+            },
+            settings: hooks.antigravity.settings,
+            findAgy: hooks.antigravity.findAgy,
+            directions: antigravityDirections(harnesses.workDirections, background, hooks.antigravity.sharedPi),
+            ...(hooks.antigravity.sharedPi ? { sharedPi: hooks.antigravity.sharedPi } : {}),
+          },
+        }
+      : {}),
     settings: hooks.settings,
     workTier: (run, root) => (root ? workTier(store, root, run) : null),
     findClaude: hooks.findClaude,

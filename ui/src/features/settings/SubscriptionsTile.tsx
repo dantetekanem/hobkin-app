@@ -2,15 +2,17 @@ import { CLAUDE_CODE_INSTALL_URL } from '#shared/protocol/claude-code.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { runCommand } from '@/lib/host/client.ts'
 import { useModels } from '@/lib/host/hooks.ts'
+import { useReadAntigravity } from './antigravity-store.ts'
 import { useReadClaudeCode } from './claude-code-store.ts'
 import { Tile } from './SettingsScreen.tsx'
 import { subscriptionRows, subscriptionsValue } from './subscriptions.ts'
 
-/** Every way Pi reaches a model provider, and Claude Code, with how each is connected (033-claude-code-agents). */
+/** Every way Pi reaches a model provider, Claude Code, and Antigravity, with how each is connected. */
 export function SubscriptionsTile() {
   const { providers, sample } = useModels()
   const claude = useReadClaudeCode()
-  const rows = subscriptionRows(providers, claude)
+  const antigravity = useReadAntigravity()
+  const rows = subscriptionRows(providers, claude, antigravity)
 
   return (
     <Tile name="Subscriptions" value={sample ? 'Sample values' : subscriptionsValue(rows)} className="col-span-6 @max-[820px]:col-span-2">
@@ -24,8 +26,8 @@ export function SubscriptionsTile() {
                 {row.note ? `. ${row.note}` : ''}
               </span>
               {row.install ? (
-                <Button variant="outline" size="sm" data-stop="" onClick={openInstallPage}>
-                  Get Claude Code
+                <Button variant="outline" size="sm" data-stop="" onClick={() => openInstallPage(row.installUrl ?? CLAUDE_CODE_INSTALL_URL)}>
+                  {row.installLabel ?? 'Get Claude Code'}
                 </Button>
               ) : null}
             </span>
@@ -36,7 +38,7 @@ export function SubscriptionsTile() {
   )
 }
 
-/** Claude Code's install page, in the browser. */
-function openInstallPage() {
-  void runCommand('system.open', { url: CLAUDE_CODE_INSTALL_URL }).catch(() => {})
+/** Opens the CLI's install page in the browser. */
+function openInstallPage(url: string) {
+  void runCommand('system.open', { url }).catch(() => {})
 }

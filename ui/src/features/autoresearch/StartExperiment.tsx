@@ -14,7 +14,7 @@ function registered(value: unknown): value is RegisteredProject {
 
 export function StartExperiment({ hobkin, turns, projects }: { hobkin: HobkinSummary; turns: readonly HobkinTurn[]; projects: readonly unknown[] | undefined }) {
   const turn = turns.at(-1)
-  if (hobkin.projectSessionTurn || hobkin.machine || hobkin.engine.kind === 'claude' || hobkin.mode !== 'autoresearch' || hobkin.state !== 'waiting' || hobkin.run || !turn || turn.n !== hobkin.turns || turn.status !== 'completed' || (turn.from && turn.from.kind !== 'user')) return null
+  if (hobkin.projectSessionTurn || hobkin.machine || hobkin.engine.kind === 'claude' || hobkin.engine.kind === 'antigravity' || hobkin.mode !== 'autoresearch' || hobkin.state !== 'waiting' || hobkin.run || !turn || turn.n !== hobkin.turns || turn.status !== 'completed' || (turn.from && turn.from.kind !== 'user')) return null
   const available = (projects ?? []).filter(registered)
   const unique = available.filter(project => available.filter(other => other.slug === project.slug).length === 1)
   const suggestion = turn.reply ? projectSuggestion(turn.reply) : null

@@ -1,3 +1,5 @@
+import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
+import { antigravityTierName, type AntigravityTier, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import { claudeTierName, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import {
   DEFAULT_REVIEW_TIERS,
@@ -115,11 +117,20 @@ export function modelName(shown: ShownTier, models: readonly ModelChoice[]): str
 }
 
 /** Settings and the launch sheet must describe the same harness, not just its Pi fallback. */
-export function effectiveTier(view: Pick<TiersView, 'config' | 'follows' | 'checks'>, tier: TierId, overrides: ClaudeTiers, models: readonly ModelChoice[]) {
+export function effectiveTier(
+  view: Pick<TiersView, 'config' | 'follows' | 'checks'>,
+  tier: TierId,
+  overrides: ClaudeTiers,
+  models: readonly ModelChoice[],
+  antigravityOverrides: AntigravityTiers = {},
+  antigravityModels: readonly AntigravityModelOption[] = [],
+) {
   const claude = overrides[tier] ?? null
-  if (claude) return { model: claudeTierName(claude), effort: claude.effort, follows: null, claude }
+  if (claude) return { model: claudeTierName(claude), effort: claude.effort, follows: null, claude, antigravity: null as AntigravityTier | null }
+  const antigravity = antigravityOverrides[tier] ?? null
+  if (antigravity) return { model: antigravityTierName(antigravity, antigravityModels), effort: antigravity.effort, follows: null, claude: null, antigravity }
   const shown = shownTier(view, tier)
-  return { model: modelName(shown, models), effort: shown.effort, follows: shown.follows, claude }
+  return { model: modelName(shown, models), effort: shown.effort, follows: shown.follows, claude: null, antigravity: null as AntigravityTier | null }
 }
 
 const FOLLOWED: Record<Follows, string> = { main: 'hobkin', background: 'checks' }

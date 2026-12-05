@@ -1,15 +1,17 @@
 import { Check, Search } from 'lucide-react'
 import { memo, useMemo, useRef, useState, type RefObject } from 'react'
+import { antigravityChoices } from '#shared/tiers/antigravity.ts'
 import { claudeChoices } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, TIER_INFO, filterModels, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx'
 import { sendChange, type ChangeTarget } from '@/features/chat/send-change.ts'
+import { useAntigravity } from '@/features/settings/antigravity-store.ts'
 import { shownTier } from '@/features/tiers/host-tiers.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import { runCommand, useHasHost, useListHost, type HostState } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, choicesFor, effortsOf, modelWords, onClaudeCode, tierWords, type AgentModel } from './agent-model.ts'
+import { agentModelOf, agentTierOf, changeFor, changeForTier, changeTarget, choicesFor, effortsOf, modelWords, onAntigravity, onClaudeCode, tierWords, type AgentModel } from './agent-model.ts'
 import { useAgent, type RunningAgent } from './running-agents.ts'
 
 /** The pill's one width, whatever tier or model it names, so nothing in the row moves when either changes. */
@@ -57,7 +59,8 @@ function useAgentRuns(agent: RunningAgent): AgentRuns {
 export const AgentModelPill = memo(function AgentModelPill({ agent }: { agent: RunningAgent }) {
   const runs = useAgentRuns(agent)
   const models = useModelChoices()
-  const named = useMemo(() => [...models, ...claudeChoices()], [models])
+  const agyModels = useAntigravity((store) => store.state?.status.models)
+  const named = useMemo(() => [...models, ...claudeChoices(), ...antigravityChoices(agyModels ?? [])], [models, agyModels])
   const engine = agent.durable?.engine
   const custom = engine?.kind === 'pi' && engine.tier === null
   const words = runs.tier ? tierWords(runs.tier) : custom ? 'Custom' : (modelWords(runs.current.model, named) ?? 'model')
@@ -79,7 +82,8 @@ export const AgentModelPill = memo(function AgentModelPill({ agent }: { agent: R
 export function AgentModelLine({ agent }: { agent: RunningAgent }) {
   const { tier, current } = useAgentRuns(agent)
   const models = useModelChoices()
-  const name = modelWords(current.model, choicesFor(agent, models))
+  const agyModels = useAntigravity((store) => store.state?.status.models)
+  const name = modelWords(current.model, choicesFor(agent, models, agyModels ?? []))
   const binding = name && (current.effort ? `${name}/${current.effort}` : name)
   return [tier ? tierWords(tier) : 'Custom', binding ?? 'Model not reported'].join(' - ')
 }
@@ -129,7 +133,9 @@ function useModelChange(target: ChangeTarget, { current, tiers }: AgentRuns) {
 
 function ModelChoicePopover({ agent, target, runs, models, words, shown, full }: ModelChoicePopoverProps) {
   const [open, setOpen] = useState(false)
+  const agyModels = useAntigravity((store) => store.state?.status.models)
   const { clear, ...choice } = useModelChange(target, runs)
+  const ownCli = onClaudeCode(agent) || onAntigravity(agent)
   // Where the keyboard was before the choice opened: it goes back there, not to the pill, which is out of Tab's way.
   const back = useRef<HTMLElement | null>(null)
 
@@ -167,7 +173,15 @@ function ModelChoicePopover({ agent, target, runs, models, words, shown, full }:
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <ModelChoiceBody title={agent.title} current={runs.current} tier={runs.tier} tiers={onClaudeCode(agent) ? null : runs.tiers} models={choicesFor(agent, models)} {...choice} />
+        <ModelChoiceBody
+          title={agent.title}
+          current={runs.current}
+          tier={runs.tier}
+          tiers={ownCli ? null : runs.tiers}
+          harnessNote={onAntigravity(agent) ? "Antigravity's own models and levels" : undefined}
+          models={choicesFor(agent, models, agyModels ?? [])}
+          {...choice}
+        />
       </PopoverContent>
     </Popover>
   )
@@ -198,6 +212,8 @@ type ChoiceOverProps = Omit<AgentModelChoiceOverProps, 'agentId'> & { agent: Run
 function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceOverProps) {
   const runs = useAgentRuns(agent)
   const models = useModelChoices()
+  const agyModels = useAntigravity((store) => store.state?.status.models)
+  const ownCli = onClaudeCode(agent) || onAntigravity(agent)
   const { clear, ...choice } = useModelChange(target, runs)
 
   return (
@@ -219,7 +235,15 @@ function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceO
         // Drawn outside the page but inside it for React: its keys are its own, so they never walk the page's steps.
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <ModelChoiceBody title={agent.title} current={runs.current} tier={runs.tier} tiers={onClaudeCode(agent) ? null : runs.tiers} models={choicesFor(agent, models)} {...choice} />
+        <ModelChoiceBody
+          title={agent.title}
+          current={runs.current}
+          tier={runs.tier}
+          tiers={ownCli ? null : runs.tiers}
+          harnessNote={onAntigravity(agent) ? "Antigravity's own models and levels" : undefined}
+          models={choicesFor(agent, models, agyModels ?? [])}
+          {...choice}
+        />
       </PopoverContent>
     </Popover>
   )
@@ -236,8 +260,9 @@ interface ModelChoiceBodyProps {
   current: AgentModel
   /** The tier it runs on now, or null on a model of its own. */
   tier: TierId | null
-  /** What each tier runs with now, or null for an agent on Claude Code, which moves among Claude Code's models only. */
+  /** What each tier runs with now, or null for an agent on Claude Code or Antigravity, which moves among its own models only. */
   tiers: Record<TierId, AgentModel> | null
+  harnessNote?: string
   models: readonly ModelChoice[]
   busy: boolean
   answer: Answer | null
@@ -251,7 +276,7 @@ interface ModelChoiceBodyProps {
  * one checked, the current model's levels, and one line for hobkin's answer. Every part keeps its height, so the popup
  * never grows or shrinks under the pointer.
  */
-export function ModelChoiceBody({ title, current, tier, tiers, models, busy, answer, onTier, onModel, onEffort }: ModelChoiceBodyProps) {
+export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, models, busy, answer, onTier, onModel, onEffort }: ModelChoiceBodyProps) {
   const [search, setSearch] = useState('')
   const found = useMemo(() => filterModels(models, search), [models, search])
   const providers = [...new Set(found.map((model) => model.provider))]
@@ -290,8 +315,8 @@ export function ModelChoiceBody({ title, current, tier, tiers, models, busy, ans
           })}
         </div>
       ) : (
-        // hobkin's tiers run on Pi, so an agent on Claude Code has none: the row keeps its height for the line instead.
-        <p className="flex h-6 items-center px-1 text-[11px] text-muted-foreground">Claude Code's own models and levels</p>
+        // hobkin's tiers run on Pi, so an agent on Claude Code or Antigravity has none: the row keeps its height for the line instead.
+        <p className="flex h-6 items-center px-1 text-[11px] text-muted-foreground">{harnessNote ?? "Claude Code's own models and levels"}</p>
       )}
       <label className="flex h-8 items-center gap-2 rounded-full border border-input bg-surface px-3 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring">
         <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

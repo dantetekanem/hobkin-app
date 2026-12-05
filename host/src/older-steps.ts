@@ -52,7 +52,7 @@ async function ownFile(seat: OlderStepsSeat, folderName: string, name: string, w
 async function turnOf(seat: OlderStepsSeat, run: SavedRun): Promise<Saved> {
   const name = hobkinSessionName(run.hobkin?.id ?? '', run.hobkin?.projectSessionTurn)
   const since = Date.parse(run.startedAt ?? '')
-  if (run.kind !== 'background' || run.harness !== 'pi' || !name || !Number.isFinite(since)) {
+  if (run.kind !== 'background' || (run.harness !== 'pi' && run.harness !== 'antigravity') || !name || !Number.isFinite(since)) {
     throw new Unavailable('This turn has no saved Pi conversation to read its steps from.')
   }
   const why = "The hobkin's saved conversation is missing or unavailable: only a regular file in its own hobkins folder is read."
@@ -71,7 +71,7 @@ async function sessionOf(seat: OlderStepsSeat, job: string): Promise<Saved> {
   const run = Object.hasOwn(runs, job) ? runs[job] : undefined
   if (!run) throw new Unavailable('That run is not one hobkin knows.')
   if (run.hobkin) return turnOf(seat, run)
-  if (run.kind !== 'background' || run.harness !== 'pi' || run.legacy || !UUID.test(run.harnessId ?? '')) {
+  if (run.kind !== 'background' || (run.harness !== 'pi' && run.harness !== 'antigravity') || run.legacy || !UUID.test(run.harnessId ?? '')) {
     throw new Unavailable('This run has no saved Pi session to read its earlier steps from.')
   }
   const why = "The run's saved session is missing or unavailable: only a regular file in its own jobs folder is read."

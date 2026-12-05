@@ -8,10 +8,11 @@ import type { CommandAnswer } from './use-agent-slash.ts'
  * writes some answers as Markdown tables and others as plain lines, which keep their breaks.
  */
 export function CommandAnswerCard({ answer, onClose }: { answer: CommandAnswer; onClose: () => void }) {
+  const who = answer.source === 'antigravity' ? 'Antigravity' : 'Claude Code'
   return (
-    <section aria-label={`Claude Code's answer to ${answer.command}`} className="mb-2 max-h-[45vh] overflow-y-auto rounded-2xl border border-border bg-surface px-4 pt-2 pb-3 shadow-panel">
+    <section aria-label={`${who}'s answer to ${answer.command}`} className="mb-2 max-h-[45vh] overflow-y-auto rounded-2xl border border-border bg-surface px-4 pt-2 pb-3 shadow-panel">
       <div className="mb-1 flex items-center gap-2">
-        <span className="eyebrow min-w-0 flex-1 truncate">{answer.command} · Claude Code</span>
+        <span className="eyebrow min-w-0 flex-1 truncate">{answer.command} · {who}</span>
         <button
           type="button"
           onClick={onClose}
