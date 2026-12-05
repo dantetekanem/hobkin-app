@@ -171,7 +171,7 @@ export function answeredByUser(root, since = 0) {
   return readAll(root).filter(({ id, answer }) => answer !== undefined && answeredIds.has(id));
 }
 
-function fileRecord(root, { key = null, from, question, tldr, choices, answerTo = null, recommended = null, why = null, changed = null, links = [], reports = [], shown = false, ...card }, now) {
+function fileRecord(root, { key = null, from, question, tldr, choices, answerTo = null, recommended = null, why = null, changed = null, links = [], reports = [], shown = false, workContext, ...card }, now) {
   assertDecision({ question, choices, recommended, ...card }, now);
   if (card.learn && !ruleCouldAnswer({ ...card, answerTo, from })) {
     throw Error('`learn` needs a question a rule could answer again: from a routine or another session, one that can be undone, and not about sending, spending, deleting, the user\'s time, health, money or law.');
@@ -193,6 +193,7 @@ function fileRecord(root, { key = null, from, question, tldr, choices, answerTo 
     ...cardFields(card),
     ...(links.length || known?.links ? { links: links.map(shortLink) } : {}),
     ...(reports.length || known?.reports ? { reports: [...new Set([...(known?.reports ?? []), ...reports])] } : {}),
+    ...(workContext ? { workContext } : {}),
     at: known?.at ?? new Date(now).toISOString(),
     shown: known?.shown ?? shown,
   });
@@ -432,7 +433,7 @@ function earlierAnswer({ answer, typed, answeredAt, choices }) {
 export async function runDecideCommand(root, args, input, now = Date.now(), from = null) {
   let text = '';
   for await (const chunk of input) text += chunk;
-  const { key, changed, ...asked } = JSON.parse(text);
+  const { key, changed, workContext: _untrustedWorkContext, ...asked } = JSON.parse(text);
   const asker = whereTo(args, from);
   assertDecision(asked, now);
   const outside = asker.answerTo.kind === 'outside';

@@ -1,3 +1,4 @@
+import type { WorkContext } from './context.ts'
 import { cardFacts } from '../../../../shared/protocol/question.ts'
 import { pickFirst, type Answer, type Choice, type Question, type QuestionQueue } from '../questions/queue.ts'
 
@@ -30,6 +31,8 @@ export interface ActionItem {
   /** What changed since it was last asked. */
   changed: string | null
   links?: { label: string; url: string }[]
+  /** Explicit work context, absent for older or non-work decisions. */
+  workContext?: WorkContext
   /** When it was filed, as an ISO date. */
   at: string
   answer?: string

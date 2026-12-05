@@ -4,7 +4,8 @@ import { Fragment } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { CardFactsLine, PickMark } from '@/features/questions/CardParts.tsx'
 import { rowLayout } from '@/features/reports/list-motion.ts'
-import { timeOf, waited } from '@/features/reports/time.ts'
+import { itemContext } from './context.ts'
+import { Created, ItemContext } from './ItemContext.tsx'
 import { cn } from '@/lib/utils.ts'
 import type { WaitingRow } from './items.ts'
 import { ItemMenu } from './ItemMenu.tsx'
@@ -40,7 +41,7 @@ const OPENS_IN = { reports: 'Opens in Reports', work: 'Opens in Work' } as const
  */
 export function ItemCard({ row, now, variants, order, reads = false, onAsk, onReview, onOpenElsewhere, onDiscuss, onDismiss }: ItemCardProps) {
   const { label, icon: Icon } = KIND[row.kind]
-  const at = timeOf(row.at)
+  const context = itemContext(row.item?.workContext, row.item?.answerTo?.slug, row.links)
   const choices = row.question.choices
   // "Routine inbox-sweep" already says it is a routine.
   const source = row.from.toLowerCase().startsWith(label.toLowerCase()) ? row.from : `${label} · ${row.from}`
@@ -62,7 +63,7 @@ export function ItemCard({ row, now, variants, order, reads = false, onAsk, onRe
         type="button"
         data-stop=""
         data-item-row={row.id}
-        aria-label={`${action}: ${label}, from ${row.from}: ${row.summary}`}
+        aria-label={`${action}: ${label}, from ${row.from}${context?.project ? `, project ${context.project}` : ''}${context?.change ? `, ${context.change.label}` : ''}: ${row.summary}`}
         onClick={() => onAsk(row)}
         className="absolute inset-0 cursor-default rounded-3xl bg-background transition-colors duration-[160ms] ease-[ease] hover:bg-tone-2"
       />
@@ -73,9 +74,10 @@ export function ItemCard({ row, now, variants, order, reads = false, onAsk, onRe
         <div className="min-w-0 flex-1">
           <p className="flex items-baseline gap-2">
             <span className="eyebrow min-w-0 flex-1 truncate">{source}</span>
-            <span className="shrink-0 text-[12px] text-muted-foreground">{row.putOff ? 'Put off' : at === null ? '' : `${waited(at, now)} ago`}</span>
           </p>
+          <ItemContext row={row} list />
           <h3 className="mt-1 line-clamp-2 font-heading text-[16px] leading-snug font-semibold tracking-[-0.01em] text-balance">{row.summary}</h3>
+          <Created row={row} now={now} />
           {row.opens ? (
             <p className="mt-1.5 flex items-center gap-1 text-[13px] leading-snug text-muted-foreground">
               {row.question.tldr ? <span className="min-w-0 truncate">{row.question.tldr}</span> : null}
@@ -126,7 +128,7 @@ export function ItemCard({ row, now, variants, order, reads = false, onAsk, onRe
             </p>
           ) : null}
           <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
-            {row.links.map((link) => (
+            {row.links.filter((link) => link.url !== context?.change?.url).map((link) => (
               <a
                 key={link.url}
                 href={link.url}

@@ -110,6 +110,8 @@ test('a change still risky after its rounds is the user\'s: one Action Item for 
   assert.equal(first.action, filed.id);
   assert.equal(again.action, filed.id, 'asked again, it is the one still open');
   assert.equal(filed.tldr, 'Still risky to deploy: Fix hobkin/still');
+  assert.deepEqual(filed.workContext, { project: 'api', branch: 'hobkin/still' });
+  assert.equal(filed.at, new Date(NOW).toISOString());
   assert.match(filed.question, /still finds "Fix hobkin\/still" on api risky to deploy at [0-9a-f]{7}, after 2 rounds of fixes\./);
   assert.match(filed.question, /What remains: 1 part can break\./);
   assert.deepEqual(filed.answerTo, { kind: 'action', risk: { slug: 'api', item: id, head } });

@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { CardFactsLine, ChoiceText, PickMark } from '@/features/questions/CardParts.tsx'
 import type { Answer } from '@/features/questions/queue.ts'
-import { timeOf, waited } from '@/features/reports/time.ts'
+import { itemContext } from './context.ts'
+import { Created, ItemContext } from './ItemContext.tsx'
 import { cn } from '@/lib/utils.ts'
 import { canDismiss, dismissesKey } from './dismiss.ts'
 import { discussesKey } from './discuss.ts'
@@ -87,6 +88,7 @@ export function OpenItem({ rows, row, sample, now, slides, aside, step, onSwitch
         {rows.map((each) => {
           const open = each.id === row.id
           const Icon = KIND[each.kind].icon
+          const context = itemContext(each.item?.workContext, each.item?.answerTo?.slug, each.links)
           return (
             <li key={each.id}>
               <button
@@ -108,7 +110,8 @@ export function OpenItem({ rows, row, sample, now, slides, aside, step, onSwitch
                 <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-heading text-[14px] leading-snug font-medium tracking-[-0.01em]">{each.summary}</span>
-                  <span className="block truncate text-[12px] text-muted-foreground">{each.from}</span>
+                  <span className="block truncate text-[12px] text-muted-foreground">{context?.project ?? each.from}</span>
+                  {context?.change ? <span className="block truncate text-[12px] text-muted-foreground" title={context.change.label}>{context.change.label}</span> : null}
                 </span>
               </button>
             </li>
@@ -133,7 +136,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
   const [words, setWords] = useState('')
   const { choices, words: takesWords } = answersOf(row, sample)
   const { label, icon: Icon } = KIND[row.kind]
-  const at = timeOf(row.at)
+  const context = itemContext(row.item?.workContext, row.item?.answerTo?.slug, row.links)
   const whole = (row.item?.question ?? row.question.question).trim()
   // An item's own summary is made of its question, what changed and why, which the card shows apart.
   const summary = row.item ? '' : (row.question.tldr?.trim() ?? '')
@@ -169,8 +172,9 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
               <Icon className="size-3 shrink-0" aria-hidden="true" />
               {row.from.toLowerCase().startsWith(label.toLowerCase()) ? row.from : `${label} · ${row.from}`}
             </p>
+            <ItemContext row={row} />
             <h2 id={titleId} className="mt-2 font-heading text-[24px] leading-[1.2] font-semibold tracking-[-0.022em] text-balance">{row.summary}</h2>
-            <p className="mt-1.5 text-[13px] text-muted-foreground">{row.putOff ? 'Put off from the question sheet' : at === null ? '' : `Waiting ${waited(at, now)}`}</p>
+            <Created row={row} now={now} />
           </header>
           {flat(whole) !== flat(row.summary) ? <p className="text-[15px] leading-relaxed whitespace-pre-line">{whole}</p> : null}
           {summary && flat(summary) !== flat(whole) ? <p className="text-[14px] leading-relaxed whitespace-pre-line text-muted-foreground">{summary}</p> : null}
@@ -251,7 +255,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
                 <ArrowUpRight aria-hidden="true" />
               </Button>
             ) : null}
-            {row.links.map((link) => (
+            {row.links.filter((link) => link.url !== context?.change?.url).map((link) => (
               <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" data-stop="" className="inline-flex items-center gap-1 rounded-sm text-[13px] underline decoration-border-strong underline-offset-[3px] hover:decoration-foreground">
                 {link.label}
                 <ExternalLink className="size-3" aria-hidden="true" />

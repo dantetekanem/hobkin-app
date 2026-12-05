@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { codeBranchClass, noteOutcome } from '../autonomy.mjs';
 import { fileActionItem, latestAnswer, openDecisions, retireDecision } from '../decisions.mjs';
 import { followsUp } from './after-merge.mjs';
+import { workActionContext } from './action-context.mjs';
 import { shortPath } from './chat.mjs';
 import { surveyAndClose } from './closing.mjs';
 import { deployPathOf } from './deploys.mjs';
@@ -1151,6 +1152,7 @@ export async function riskStays(root, reference, id, { head, rounds, why, findin
     key,
     from: `hobkin's review, ${nameOf(project)}`,
     answerTo: { kind: 'action', risk: { slug: project.slug, item: item.id, head } },
+    workContext: workActionContext(project, item, readUnmerged(root).projects[project.slug]?.open),
   }, now);
   return reply(`${named} is still risky to deploy, so it waits in Action Items.`, { action });
 }

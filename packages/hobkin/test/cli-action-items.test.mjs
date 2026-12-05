@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { buildContext } from '../src/cli/context.mjs';
-import { ACTION_CHOICES, answerDecision, handDecision, openDecisions, runActionCommand, runDecideCommand } from '../src/cli/decisions.mjs';
+import { ACTION_CHOICES, answerDecision, fileActionItem, handDecision, openDecisions, runActionCommand, runDecideCommand } from '../src/cli/decisions.mjs';
 import { pendingCard } from '../src/cli/pending.mjs';
-import { readPending } from '../src/cli/pending-read.mjs';
+import { readActionDecisions, readPending } from '../src/cli/pending-read.mjs';
 import { Telemetry } from '../src/cli/telemetry.mjs';
 import { runLearningCommand } from '../src/cli/learning/commands.mjs';
 import { Learner } from '../src/cli/learning/learner.mjs';
@@ -25,6 +25,21 @@ function home(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+test('legacy work actions get context from the exact saved item without modifying the decision', t => {
+  const root = home(t);
+  proposeProject(root, { name: 'App', path: root, level: 'casual', summary: 'App' });
+  chooseProject(root, 'app');
+  const item = fileItem(root, 'app', { key: 'real', kind: 'fix', title: 'Real', brief: 'Fix with proof' });
+  const other = fileItem(root, 'app', { key: 'other', kind: 'fix', title: 'Other', brief: 'Another fix' });
+  updateItem(root, 'app', item.id, { state: 'branch', branch: 'hobkin/real' }, NOW);
+  updateItem(root, 'app', other.id, { state: 'pr', branch: 'hobkin/other', pr: 'https://github.com/acme/app/pull/9' }, NOW);
+  fileActionItem(root, { title: 'Review this', answerTo: { kind: 'action', risk: { slug: 'app', item: item.id, head: 'abc' } } }, NOW);
+  const original = openDecisions(root)[0];
+  const [shown] = readActionDecisions(root);
+  assert.deepEqual(shown, { ...original, workContext: { project: 'App', branch: 'hobkin/real' } });
+  assert.deepEqual(openDecisions(root), [original]);
+});
 
 test('explicit scope coverage hides only that learning proposal and survives regeneration without erasing lessons', t => {
   const root = home(t);

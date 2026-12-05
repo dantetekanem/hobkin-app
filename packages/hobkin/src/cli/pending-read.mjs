@@ -6,9 +6,11 @@ import { learningState } from './learning/store.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { pendingCard, waitingRows } from './pending.mjs';
 import { nameOf } from './work/names.mjs';
+import { workActionContext } from './work/action-context.mjs';
+import { readUnmerged } from './work/unmerged.mjs';
 import { oneRead } from './work/one-read.mjs';
 import { attentionView, pullRequestRows, readyItems } from './work/reads.mjs';
-import { readItems, readLaunches, readProjects } from './work/store.mjs';
+import { readItems, readLaunches, readProject, readProjects } from './work/store.mjs';
 import { readHeld } from './desk-queue.mjs';
 
 // The watch closes a launch the moment it goes wrong, so what ends the trouble for the user is the fix it filed.
@@ -70,7 +72,19 @@ const visibleDecisions = (root, hidden) => waitingDecisions(root).filter(({ id }
 
 export function readActionDecisions(requestedRoot) {
   const root = resolveDataRoot(requestedRoot);
-  return visibleDecisions(root, new Set(readDismissedActionIds(root)));
+  return visibleDecisions(root, new Set(readDismissedActionIds(root))).map(decision => {
+    if (decision.workContext) return decision;
+    // Old Work cards have explicit identities. Read only that persisted item, not the currently checked-out branch.
+    const to = decision.answerTo;
+    const reference = to?.kind === 'action' ? to.risk ?? (to.yolo ? { slug: to.yolo } : null) : to?.kind === 'work' ? to : null;
+    if (!reference?.slug) return decision;
+    const project = readProject(root, reference.slug);
+    const item = project && reference.item ? readItems(root, project.slug).find(({ id }) => id === reference.item) : undefined;
+    // If a new reviewed revision is recorded for this item, an old review's branch/PR cannot be inferred from it.
+    const current = reference.head && item?.reviewedRisk?.head && item.reviewedRisk.head !== reference.head ? undefined : item;
+    const workContext = workActionContext(project ?? { slug: reference.slug }, current, readUnmerged(root).projects[reference.slug]?.open);
+    return { ...decision, workContext };
+  });
 }
 
 /** The dashboard's generated waiting rows, including Work rows that aren't desktop Action Items. */

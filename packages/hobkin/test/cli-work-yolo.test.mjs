@@ -223,6 +223,7 @@ test('each part a readiness run set up goes in a PR hobkin opens, and each step 
   assert.match(readFileSync(prFile(h.root, 'api', pulls[0].id), 'utf8'), /Sentry takes every exception\.[\s\S]*A new Sentry issue mails the user\./);
   const asked = openDecisions(h.root).filter(({ key }) => key?.startsWith('yolo:api:'));
   assert.deepEqual(asked.map(({ tldr, question }) => [tldr, question]), [[dsn.title, dsn.step], [space.title, space.step]]);
+  assert.deepEqual(asked.map(({ workContext }) => workContext), [{ project: 'api', branch: 'hobkin/ready-monitoring' }, { project: 'api' }]);
 
   const { gh, calls } = fakeGh();
   await openReadinessPulls(h.root, { gh, now: NOW });

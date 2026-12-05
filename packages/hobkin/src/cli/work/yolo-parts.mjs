@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileActionItem, latestAnswer, openDecisions } from '../decisions.mjs';
 import { publishItem } from './controls.mjs';
+import { workActionContext } from './action-context.mjs';
+import { readUnmerged } from './unmerged.mjs';
 import { nameOf } from './names.mjs';
 import { chosenProjects, fileItem, ownerView, prFile, readItems, runnableStates, updateItem } from './store.mjs';
 import { yoloOnProject } from './yolo.mjs';
@@ -117,11 +119,16 @@ function fileBranch(root, project, { branch, names, parts, own, now }) {
 const stepKey = (slug, title) => `yolo:${slug}:${createHash('sha256').update(title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()).digest('hex').slice(0, 16)}`;
 
 /** One action item for each step only the user can take, however many parts wait on it. The same step asked again is the one still open. */
-function fileStep(root, project, { user, names, now }) {
+function fileStep(root, project, { user, names, parts, items, now }) {
   const key = stepKey(project.slug, user.title);
   const why = `For YOLO mode on ${nameOf(project)}: ${wordsOf(names)}. hobkin carries on with the rest.`;
   const from = `YOLO readiness, ${nameOf(project)}`;
-  const { id } = fileActionItem(root, { title: user.title, detail: user.step, why, key, from, answerTo: { kind: 'action', yolo: project.slug } }, now);
+  // A shared step has a linked change only when every part names that same branch.
+  const branches = new Set(names.map(name => parts[name].branch));
+  const [branch] = branches;
+  const item = branches.size === 1 && branch ? readItems(root, project.slug).find(({ id }) => id === items.get(branch)) ?? { branch } : {};
+  const workContext = workActionContext(project, item, readUnmerged(root).projects[project.slug]?.open);
+  const { id } = fileActionItem(root, { title: user.title, detail: user.step, why, key, from, answerTo: { kind: 'action', yolo: project.slug }, workContext }, now);
   return { key, action: id };
 }
 
@@ -130,7 +137,7 @@ export function fileParts(root, project, parts, own, now = Date.now()) {
   const byBranch = Map.groupBy(RECORDED.filter(name => parts[name].branch), name => parts[name].branch);
   const byStep = Map.groupBy(RECORDED.filter(name => parts[name].user), name => parts[name].user.title);
   const items = new Map([...byBranch].map(([branch, names]) => [branch, fileBranch(root, project, { branch, names, parts, own, now })]));
-  const steps = new Map([...byStep].map(([title, names]) => [title, fileStep(root, project, { user: parts[names[0]].user, names, now })]));
+  const steps = new Map([...byStep].map(([title, names]) => [title, fileStep(root, project, { user: parts[names[0]].user, names, parts, items, now })]));
   return Object.fromEntries(RECORDED.map(name => {
     const part = parts[name];
     const item = part.branch ? { item: items.get(part.branch) } : {};
