@@ -10,6 +10,7 @@ import { shownFacts } from '#shared/protocol/timings.ts'
 import type { StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 import type { HobkinApplication } from 'hobkin/src/cli/application.mjs'
 import { APP_ORIGIN, createToken, DEV_UI_ORIGIN } from './access.ts'
+import { internetReachable } from './internet.ts'
 import { systemMetrics } from './system-metrics.ts'
 import { usageFacts, windowMessageFacts } from './usage-facts.ts'
 import { Backups, type Archiver } from './backup.ts'
@@ -846,6 +847,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...setupWorkHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     // Whether this host runs older code than what is on disk, and the way to load it: the host closes as it does on
     // a signal, and the app that started it starts another. Answered first, so the window hears it went.
+    'system.internet': () => live ? internetReachable() : null,
     'system.metrics': () => systemMetrics(root),
     'usage.facts': () => usageFacts(root, options.backupsDir ?? `${root}-backups`),
     'backup.list': () => backups.state(),

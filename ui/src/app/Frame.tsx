@@ -1,7 +1,9 @@
 import { MotionConfig } from 'motion/react'
-import { Suspense, useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { hostStore } from '@/lib/host/client.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { useHost } from '@/lib/host/hooks.ts'
+import { watchInternet, type InternetStatus as NetworkStatus } from './internet-status.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { startAgentCompletion } from './agent-completion.ts'
 import { ChatColumn } from '@/features/chat/ChatColumn.tsx'
@@ -90,9 +92,30 @@ export function Frame() {
       <SetupLayer />
       <QuestionSheet />
       <UpdateNotice />
+      <InternetStatus />
     </div>
     </MotionConfig>
   )
+}
+
+function InternetStatus() {
+  const liveHost = useHost(state => state.link === 'open' && state.model === 'live')
+  const [status, show] = useState<NetworkStatus>(() => navigator.onLine === false ? 'retrying' : 'clear')
+  const monitor = useRef<ReturnType<typeof watchInternet> | null>(null)
+  useEffect(() => {
+    const current = watchInternet(window, () => navigator.onLine !== false,
+      async () => liveHost ? runCommand('system.internet') : null, show)
+    monitor.current = current
+    return () => { current.stop(); monitor.current = null }
+  }, [liveHost])
+  return status !== 'clear' ? (
+    <p role="status" className="pointer-events-none fixed bottom-3 right-3 z-[60] rounded-full border border-[#555] bg-[#202020] px-3 py-1.5 text-xs text-[#ffda66]">
+      {status === 'retrying' ? 'Internet is down, retrying silently…' : <>
+        Internet check paused.{' '}
+        <button type="button" className="pointer-events-auto underline" onClick={() => monitor.current?.retry()}>Retry</button>
+      </>}
+    </p>
+  ) : null
 }
 
 /**

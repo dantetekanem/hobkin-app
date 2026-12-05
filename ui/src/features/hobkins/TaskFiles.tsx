@@ -49,7 +49,10 @@ export function taskFilesOf(reply: string): Summary | null {
     const { project, branch, action, files, stats } = JSON.parse(block.slice(0, -4))
     if (typeof project !== 'string' || !project.trim() || typeof branch !== 'string' || !branch.trim()) return null
     if (action !== 'pr' && action !== 'push' && action !== 'local') return null
-    if (!Array.isArray(files) || !files.length || !files.every(path => typeof path === 'string' && path.trim() && !path.startsWith('/') && !path.split('/').includes('..'))) return null
+    // Local manifests are display-only and may include edits outside the project root.
+    // Shipping actions still reject traversal so the project boundary remains intact.
+    const safePath = (path: unknown): path is string => typeof path === 'string' && !!path.trim() && !path.startsWith('/') && !path.includes('\\') && !/^[a-zA-Z]:/.test(path) && (action === 'local' || !path.split('/').includes('..'))
+    if (!Array.isArray(files) || !files.length || !files.every(safePath)) return null
     const changes = [...new Set<string>(files)].map(path => fileDetails(path, stats && Object.hasOwn(stats, path) ? stats[path] : null))
     return { text: reply.slice(0, footer.index).trimEnd(), project, branch, action, files: changes }
   } catch {

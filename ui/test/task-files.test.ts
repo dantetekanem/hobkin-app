@@ -76,6 +76,20 @@ test('binary files and unmeasured counts do not become zero-line changes', () =>
   assert.doesNotMatch(html, /0 lines added/)
 })
 
+test('local manifests render mixed project and outside-project paths as one durable file card', () => {
+  const paths = ['SKILLS.md', 'skills/ruby-post-processing/SKILL.md', '../../.pi/agent/AGENTS.md', '../../.pi/agent/skills/ruby-post-processing']
+  const stats = Object.fromEntries(paths.map((path, i) => [path, { added: i + 1, removed: i }]))
+  const text = 'Updated the project and agent guidance.\n\n```hobkin-files\n' + JSON.stringify({ project: 'leo-personal-pi', branch: 'main', action: 'local', files: paths, stats }) + '\n```'
+  const summary = taskFilesOf(text)!
+  assert.ok(summary)
+  assert.deepEqual(summary.files.map(file => file.path), paths)
+  const html = renderToStaticMarkup(createElement(TaskFiles, { summary }))
+  assert.match(html, /4 files changed/)
+  for (const path of paths) assert.ok(html.includes(path))
+  assert.match(html, /10 lines added, 6 lines removed/)
+  assert.doesNotMatch(html, /Commit and push|Open a Pull Request|hobkin-files|<pre/)
+})
+
 test('ordinary replies and malformed handoffs stay plain replies', () => {
-  for (const text of ['No files changed.', reply('pr') + '\nMore text', reply('deploy'), reply('push').replace('src/file-0.ts', '../private')]) assert.equal(taskFilesOf(text), null)
+  for (const text of ['No files changed.', reply('pr') + '\nMore text', reply('deploy'), reply('push').replace('src/file-0.ts', '../private'), reply('local').replace('src/file-0.ts', 'C:/private')]) assert.equal(taskFilesOf(text), null)
 })

@@ -295,6 +295,10 @@ export const COMMANDS = {
       { additionalProperties: false },
     ),
   },
+  'system.internet': {
+    description: 'Check whether the Mac can reach the internet. Returns null on a scripted host, which never probes the network.',
+    runs: 'host', args: nothing, hobkin: true,
+  },
   'system.metrics': {
     description: 'Read how busy the machine the host runs on is now: CPU use, memory used and disk space occupied. It only reads.',
     runs: 'host', args: nothing,
@@ -1985,6 +1989,7 @@ export interface CommandResults {
   'host.restart': { ok: true }
   'version.read': VersionStatus
   'version.update': UpdateAgent
+  'system.internet': boolean | null
   'system.metrics': SystemMetrics
   'usage.facts': UsageFacts
   'widgets.refresh': WidgetValue
