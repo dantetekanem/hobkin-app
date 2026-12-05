@@ -3,12 +3,12 @@ import { formatDuration, formatNum, span, statusTone, timingSummary, type Line, 
 
 /**
  * pi-autoresearch's tool rows as its own `renderCall` and `renderResult` draw them in Pi's terminal, as lines of colored
- * text (_specs/080-autoresearch): `init_experiment`, `run_experiment` from 2.0, which runs, decides and logs, and from 1.9,
+ * text (_specs/080-autoresearch): 2.2's `experiment_init` and `experiment_run`, `init_experiment`, `run_experiment` from 2.0, which runs, decides and logs, and from 1.9,
  * which only runs, and 1.9's `log_experiment`. Built from the call's arguments, the facts hobkin keeps about its result
  * (`ExperimentFacts`) and the words it gave back. Pure.
  */
 
-export const EXPERIMENT_TOOLS = ['init_experiment', 'run_experiment', 'log_experiment'] as const
+export const EXPERIMENT_TOOLS = ['experiment_init', 'experiment_run', 'init_experiment', 'run_experiment', 'log_experiment'] as const
 export type ExperimentTool = (typeof EXPERIMENT_TOOLS)[number]
 export const isExperimentTool = (name: string | undefined): name is ExperimentTool => EXPERIMENT_TOOLS.includes(name as ExperimentTool)
 
@@ -44,7 +44,7 @@ const metricUnitOf = (facts: ExperimentFacts) => facts.metricUnit ?? ''
 /** The call's line: the tool's name, then what it was given. */
 export function experimentCall(name: ExperimentTool, args: Record<string, unknown>): Line {
   const title = span('title', `${name} `, true)
-  if (name === 'init_experiment') return [title, span('accent', text(args.name))]
+  if (name === 'init_experiment' || name === 'experiment_init') return [title, span('accent', text(args.name))]
 
   if (name === 'log_experiment') {
     const status = text(args.status)
@@ -172,9 +172,10 @@ function runningResult(facts: ExperimentFacts | undefined, state: RowState): Res
 
 /** The result's lines as pi-autoresearch draws them, or the words the tool gave back when there is nothing to draw them from. */
 function resultOf(name: ExperimentTool, facts: ExperimentFacts | undefined, state: RowState): Result {
-  if (state.running) return name === 'run_experiment' ? runningResult(facts, state) : NOTHING
+  const isRun = name === 'run_experiment' || name === 'experiment_run'
+  if (state.running) return isRun ? runningResult(facts, state) : NOTHING
   if (name === 'log_experiment' && facts?.status) return { lines: logResult(facts), opens: false }
-  if (name === 'run_experiment' && facts) {
+  if (isRun && facts) {
     if (facts.status || facts.incompatible) return runResult(facts, state.opened)
     // 1.9 says nothing of logging, and always says how long the benchmark ran.
     if (facts.logged === undefined && facts.wall !== undefined) return ranOnly(facts, state.opened)
