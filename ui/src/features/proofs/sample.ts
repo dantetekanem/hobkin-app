@@ -125,14 +125,15 @@ const MERGED = step(FIXED, { state: 'merged' })
 const PATH: readonly World[] = [INIT, STARTED, FINISHED, REVIEWED, FIXED, MERGED]
 
 /** The counterexample: a fix pushed after the review, merged on the old grade. Each action names its code. */
-const TRACE: ProofTraceState[] = [
+let trace: ProofTraceState[] | undefined
+const traceOf = (): ProofTraceState[] => (trace ??= [
   { n: 1, action: 'Init', code: 'src/cli/work/store.mjs:546', vars: varsOf(INIT) },
   { n: 2, action: 'Start(i1)', code: 'src/cli/work/runner.mjs:88', vars: varsOf(STARTED) },
   { n: 3, action: 'Finish(i1)', code: 'src/cli/work/items.mjs:142', vars: varsOf(FINISHED) },
   { n: 4, action: 'Review(i1)', code: 'src/cli/work/review.mjs:61', vars: varsOf(REVIEWED) },
   { n: 5, action: 'Fix(i1)', code: 'src/cli/work/runner.mjs:203', vars: varsOf(FIXED) },
   { n: 6, action: 'YoloMerge(i1)', code: 'src/cli/work/yolo-pass.mjs:165', vars: varsOf(MERGED) },
-]
+])
 
 // The spec, as the math view sets it.
 
@@ -346,8 +347,8 @@ const PHASES: Readonly<Record<SamplePhase, Phase>> = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-/** One phase of the sample check, started at `started` (ms). */
-export function sampleRun(phase: SamplePhase, started = SAMPLE_STARTED): ProofRun {
+/** The slice can describe a run without walking its graph or building any other detail. */
+function summaryOf(phase: SamplePhase, started = SAMPLE_STARTED): ProofRunSummary {
   const shape = PHASES[phase]
   const elapsed = SAMPLE_ELAPSED_MS[phase]
   const broken = shape.outcome === 'broken'
@@ -369,10 +370,22 @@ export function sampleRun(phase: SamplePhase, started = SAMPLE_STARTED): ProofRu
     stats: shape.stats,
     rules: rulesOf(shape.rules),
     actions: actionsOf(shape.counts),
-    ...(broken ? { broken: 'MergedAtReviewedHead', traceLength: TRACE.length, trace: TRACE } : {}),
-    // TLC dumps its graph when the check ends, so a check under way has none yet.
-    ...(checking ? {} : { graph: graphOf(shape.fixed, broken ? PATH : [], shape.stats.distinct) }),
+    ...(broken ? { broken: 'MergedAtReviewedHead', traceLength: PATH.length } : {}),
     counts: holds,
+  }
+}
+
+function detailOf(phase: SamplePhase, summary: ProofRunSummary, started: number): ProofRun {
+  const shape = PHASES[phase]
+  const elapsed = SAMPLE_ELAPSED_MS[phase]
+  const broken = shape.outcome === 'broken'
+  const { counts, ...rest } = summary
+  return {
+    ...rest,
+    ...(broken ? { trace: traceOf() } : {}),
+    // TLC dumps its graph when the check ends, so a check under way has none yet.
+    ...(shape.outcome === 'checking' ? {} : { graph: graphOf(shape.fixed, broken ? PATH : [], shape.stats.distinct) }),
+    counts,
     samples: samplesOf(shape.curve, shape.stats.distinct, elapsed),
     definitions: written(shape.fixed, shape.proof),
     ...(shape.proof ? { proof: { strict: true, obligations: obligationsOf(shape.fixed) } } : {}),
@@ -380,8 +393,25 @@ export function sampleRun(phase: SamplePhase, started = SAMPLE_STARTED): ProofRu
   }
 }
 
-/** Every phase, started at 14:05 today. */
-export const SAMPLE_RUNS: Readonly<Record<SamplePhase, ProofRun>> = Object.fromEntries(SAMPLE_PHASES.map((phase) => [phase, sampleRun(phase)])) as Record<SamplePhase, ProofRun>
+/** One phase of the sample check, started at `started` (ms). */
+export function sampleRun(phase: SamplePhase, started = SAMPLE_STARTED): ProofRun {
+  return detailOf(phase, summaryOf(phase, started), started)
+}
+
+/** Every phase's summary, started at 14:05 today. */
+export const SAMPLE_SUMMARIES: Readonly<Record<SamplePhase, ProofRunSummary>> = Object.fromEntries(SAMPLE_PHASES.map((phase) => [phase, summaryOf(phase)])) as Record<SamplePhase, ProofRunSummary>
+
+const details: Partial<Record<SamplePhase, ProofRun>> = {}
+const detailFor = (phase: SamplePhase): ProofRun => (details[phase] ??= detailOf(phase, SAMPLE_SUMMARIES[phase], SAMPLE_STARTED))
+
+/** Whole runs, each built once when it is first shown, not when the summaries are read. */
+export const SAMPLE_RUNS: Readonly<Record<SamplePhase, ProofRun>> = {
+  get checking() { return detailFor('checking') },
+  get broken() { return detailFor('broken') },
+  get holds() { return detailFor('holds') },
+  get proved() { return detailFor('proved') },
+  get proofFails() { return detailFor('proofFails') },
+}
 
 /** What the `proofs` slice carries of a run: everything but its chart, trace, graph, spec, proof and log. */
 export function sampleSummary(run: ProofRun): ProofRunSummary {
@@ -391,6 +421,6 @@ export function sampleSummary(run: ProofRun): ProofRunSummary {
 
 /** The `proofs` slice with no host: every sample run, newest first, and tools found except TLAPS. */
 export const SAMPLE_PROOFS: ProofsState = {
-  runs: [SAMPLE_RUNS.proved, SAMPLE_RUNS.holds, SAMPLE_RUNS.proofFails, SAMPLE_RUNS.broken, SAMPLE_RUNS.checking].map(sampleSummary),
+  runs: [SAMPLE_SUMMARIES.proved, SAMPLE_SUMMARIES.holds, SAMPLE_SUMMARIES.proofFails, SAMPLE_SUMMARIES.broken, SAMPLE_SUMMARIES.checking],
   tools: { java: '21.0.5', tlc: '1.7.4', tlaps: null },
 }

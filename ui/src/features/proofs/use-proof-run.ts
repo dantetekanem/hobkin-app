@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProofRun, ProofRunSummary, ProofsState } from '#shared/protocol/proofs.ts'
 import { runCommand, useHasHost, useProofs } from '@/lib/host/index.ts'
 import { endedRun, rememberEnded } from './ended-runs.ts'
-import { SAMPLE_ELAPSED_MS, SAMPLE_PHASES, SAMPLE_PROOFS, SAMPLE_RUNS, type SamplePhase } from './sample.ts'
+import { SAMPLE_ELAPSED_MS, SAMPLE_PHASES, SAMPLE_PROOFS, SAMPLE_RUNS, SAMPLE_SUMMARIES, type SamplePhase } from './sample.ts'
 
 /**
  * A proof run for its page (050-tla-proofs): the summary the `proofs` slice keeps live, over the whole run `proof.get`
@@ -38,7 +38,7 @@ export interface ShownRun {
 /** A run as the slice alone has it, before or without `proof.get`. */
 const fromSummary = (summary: ProofRunSummary): ProofRun => ({ ...summary, samples: [], definitions: [], log: [] })
 
-const samplePhaseOf = (id: string | null): SamplePhase | null => SAMPLE_PHASES.find((phase) => SAMPLE_RUNS[phase].id === id) ?? null
+const samplePhaseOf = (id: string | null): SamplePhase | null => SAMPLE_PHASES.find((phase) => SAMPLE_SUMMARIES[phase].id === id) ?? null
 
 /** The same object for the same content: the host sends new objects for every run each time any run moves. */
 function useSame<T>(value: T | null): T | null {

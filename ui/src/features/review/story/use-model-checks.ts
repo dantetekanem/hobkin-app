@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { ReviewNode } from '#shared/review/types.ts'
-import { SAMPLE_RUNS } from '../../proofs/sample.ts'
+import { SAMPLE_SUMMARIES } from '../../proofs/sample.ts'
 import { useProofRuns } from '../../proofs/use-proof-run.ts'
 import { SAMPLE_CHANGE } from '../preparing/sample-landing.ts'
 import { useSession } from '../state/context.tsx'
@@ -11,9 +11,9 @@ import { changedModels, modelLines, modelsIn, reviewedChange, reviewModelRows, t
  * beside the review and the evidence above the verdict show with sample data.
  */
 const SAMPLE: ReviewedChange = {
-  project: SAMPLE_RUNS.proofFails.project!,
-  item: SAMPLE_RUNS.proofFails.item!,
-  head: SAMPLE_RUNS.proofFails.head!,
+  project: SAMPLE_SUMMARIES.proofFails.project!,
+  item: SAMPLE_SUMMARIES.proofFails.item!,
+  head: SAMPLE_SUMMARIES.proofFails.head!,
 }
 
 /**
