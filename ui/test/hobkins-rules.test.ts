@@ -6,9 +6,12 @@ import { CLAUDE_MODELS } from '#shared/protocol/claude-code.ts'
 import { HOBKIN_CLAUDE_EFFORTS } from '#shared/protocol/hobkins.ts'
 import { LEAD_FOLLOWS, type TiersView } from '../src/features/tiers/host-tiers.ts'
 import {
+  ANTIGRAVITY_EFFORT_CHOICES,
   CLAUDE_EFFORT_CHOICES,
   CLAUDE_MODEL_CHOICES,
   HOME_FOLDER,
+  antigravityModelChoices,
+  antigravityStart,
   chosenFolder,
   claudeStart,
   engineLabel,
@@ -161,4 +164,47 @@ test('Claude Code offers every model and effort, and starts on what the last Cla
   assert.equal(engineLabel({ kind: 'claude', model: 'opus', effort: 'xhigh' }), 'Claude Code · Opus · extra high')
   assert.equal(engineLabel({ kind: 'claude', model: 'sonnet', effort: 'default' }), 'Claude Code · Sonnet')
   assert.equal(engineLabel({ kind: 'claude', model: 'default', effort: 'low' }), 'Claude Code · low')
+})
+
+test('Antigravity offers live models, tiers, and Cmd+N start args', () => {
+  const agyModels = [
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'max'] as const },
+    { id: 'antigravity-orchestrator', name: 'Antigravity Orchestrator', efforts: [] as const },
+  ]
+  const offers = engineOffers({
+    tiers,
+    models,
+    claudeInstalled: false,
+    antigravityInstalled: true,
+    antigravityTiers: { high: { model: 'gemini-4-neon', effort: 'high' } },
+    antigravityModels: agyModels,
+  })
+  assert.deepEqual(offers.map((o) => o.kind), ['tier', 'tier', 'tier', 'tier', 'antigravity', 'pi', 'autoresearch'])
+
+  const highOffer = offers.find((o) => o.kind === 'tier' && o.tier === 'high')
+  assert.ok(highOffer?.kind === 'tier')
+  assert.equal(highOffer.model, 'Antigravity · Gemini 4 Neon')
+  assert.equal(highOffer.effort, 'high')
+
+  // Selecting an Antigravity-backed tier emits selectedTier + engine.kind === 'antigravity'.
+  const tierChoice = { kind: 'tier', tier: 'high' } as const
+  const tierEngine = engineOf(tierChoice, models, offers)
+  assert.deepEqual(tierEngine, { kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' })
+  const tierArgs = startArgs({ cwd: HOME_FOLDER, choice: tierChoice, engine: tierEngine })
+  assert.deepEqual(tierArgs, { cwd: '~', selectedTier: 'high', engine: { kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' } })
+  assert.deepEqual(checkArguments('hobkin.start', tierArgs), { ok: true })
+
+  // Direct Antigravity choice respects last/tile defaults, normalizes legacy suffixed slugs, and clamps unsupported efforts.
+  assert.deepEqual(antigravityModelChoices(agyModels).map((c) => c.value), ['default', 'gemini-4-neon', 'antigravity-orchestrator'])
+  assert.deepEqual(antigravityModelChoices(agyModels, 'gemini-4-neon-xhigh').map((c) => c.value), ['default', 'gemini-4-neon', 'antigravity-orchestrator'])
+  assert.ok(ANTIGRAVITY_EFFORT_CHOICES.some((c) => c.value === 'max'))
+  assert.deepEqual(antigravityStart(null, { model: 'gemini-4-neon', effort: 'tier' }), { model: 'gemini-4-neon', effort: 'default' })
+  assert.deepEqual(antigravityStart({ model: 'gemini-4-neon-xhigh', effort: 'xhigh' }, null, agyModels), { model: 'gemini-4-neon', effort: 'default' })
+  assert.deepEqual(antigravityStart({ model: 'antigravity-orchestrator', effort: 'high' }, null, agyModels), { model: 'antigravity-orchestrator', effort: 'default' })
+  assert.deepEqual(
+    shownChoice({ kind: 'antigravity' }, offers, undefined, { model: 'gemini-4-neon', effort: 'high' }),
+    { kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+  )
+  assert.equal(engineLabel({ kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' }), 'Antigravity · gemini-4-neon · high')
+  assert.equal(engineLabel({ kind: 'antigravity', model: 'default', effort: 'default' }), 'Antigravity')
 })

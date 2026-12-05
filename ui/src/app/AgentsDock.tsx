@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
-import { PalCrab } from '@/avatar/Pals.tsx'
+import { PalCrab, PalGemini } from '@/avatar/Pals.tsx'
 import { usePetChoice } from '@/avatar/use-pet.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -326,6 +326,8 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = 
   // Overlap the face by 12px after accounting for each layout's gap.
   const pal = agent.onClaudeCode ? (
     <PalCrab className={cn('z-10', faceBeside ? '-ml-3.5' : '-ml-5')} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
+  ) : agent.onAntigravity ? (
+    <PalGemini className={cn('z-10', faceBeside ? '-ml-3.5' : '-ml-5')} size={agent.durable ? 22 : 24} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
   ) : null
   return (
     <motion.div

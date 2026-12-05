@@ -42,6 +42,7 @@ readViews({
   'features/hobkins/intro.ts': { introSeen: () => true, markIntroSeen() {} },
   'features/hobkins/store.ts': { useNewHobkin: selectStore({ open: true, last, closeSheet() {}, remember() {} }) },
   'features/settings/claude-code-store.ts': { readClaudeCode: async () => null, useClaudeCode: selectStore({ state: claudeCode }) },
+  'features/settings/antigravity-store.ts': { readAntigravity: async () => null, useAntigravity: selectStore({ state: null }) },
   'features/tiers/store.ts': { useTiers: selectStore(tiers) },
   'features/tiers/models.ts': { useModelChoices: () => models },
   'lib/host/client.ts': { readTiers: async () => tiers, runCommand: command },

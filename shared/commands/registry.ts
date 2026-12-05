@@ -12,8 +12,9 @@ import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
-import { HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
+import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
 import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, type ClaudeCodeState } from '../protocol/claude-code.ts'
+import { ANTIGRAVITY_AGENT_KINDS, ANTIGRAVITY_EFFORTS, ANTIGRAVITY_LEVELS, ANTIGRAVITY_MODEL_PATTERN, ANTIGRAVITY_PERMISSIONS, type AntigravityState } from '../protocol/antigravity.ts'
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '../protocol/directions.ts'
 import { MEMORY_KINDS, MEMORY_NAME, type MemoryForgot, type MemoryList, type MemoryNowChanged, type MemorySaved, type MemoryUndone } from '../protocol/memory.ts'
@@ -172,10 +173,12 @@ const tierSetting = Type.Object({ model: Type.String({ pattern: '^[a-z0-9][a-z0-
 /** A durable hobkin by its id (`034-durable-hobkins`). */
 const hobkinId = Type.String({ pattern: '^[0-9a-f]{8}$' })
 const canvasOwner = Type.String({ pattern: AGENT_CANVAS_OWNER.source })
-/** What a durable hobkin runs on: a tier, Claude Code with nothing asked, or a model Pi can reach with a thinking level. */
+const antigravityModel = Type.String({ pattern: ANTIGRAVITY_MODEL_PATTERN.source })
+/** What a durable hobkin runs on: a tier, Claude Code, Antigravity CLI, or a model Pi can reach with a thinking level. */
 const hobkinEngine = Type.Union([
   Type.Object({ kind: Type.Literal('tier'), tier: tierName }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('claude'), model: Type.Optional(oneOf(CLAUDE_MODELS)), effort: Type.Optional(oneOf(HOBKIN_CLAUDE_EFFORTS)) }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('antigravity'), model: Type.Optional(antigravityModel), effort: Type.Optional(oneOf(HOBKIN_ANTIGRAVITY_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('pi'), model: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}/\\S{1,256}$' }), effort: oneOf(MAIN_EFFORTS) }, { additionalProperties: false }),
 ])
 /** One of the schedules an agent keeps for itself, by the runtime's id for it (`056-agent-schedules`). */
@@ -531,6 +534,40 @@ export const COMMANDS = {
     ),
     rule: (change) => (Object.keys(change).length > 0 ? null : 'need a setting to change'),
     // It spends the user's Claude subscription and sets what agents may do, so only the window changes it.
+    outside: true,
+  },
+  'antigravity.read': {
+    description:
+      "Read whether Antigravity CLI (`agy`) is installed on this Mac and signed in, its plan tier, live account models and quota windows, and how hobkin's other agents use it: whether Work runs, delegated jobs and routines run on Antigravity instead of Pi, with which model, thinking level, permissions and sandbox. `tiers` names each tier that runs on Antigravity, with its model and thinking level. The main chat always runs on Pi.",
+    runs: 'host',
+    args: nothing,
+    hobkin: true,
+  },
+  'antigravity.apply': {
+    description:
+      "Change how hobkin's other agents use Antigravity CLI. `enabled` runs them on Antigravity instead of Pi. `kinds` picks which of them: work, sessions and routines. `model` is an Antigravity model slug, or default for the account's own. `effort` follows each agent's tier or fixes a level. `permissions` says what they may do without asking: auto, ask, edits or all (`--dangerously-skip-permissions`). `sandbox` passes `--sandbox`. `tiers` puts a tier on Antigravity with a model and thinking level, or takes it off with null; assigning a tier or kind clears any conflicting Claude Code override. Agents already running keep what they started with.",
+    runs: 'host',
+    args: Type.Object(
+      {
+        enabled: Type.Optional(Type.Boolean()),
+        kinds: Type.Optional(Type.Object(Object.fromEntries(ANTIGRAVITY_AGENT_KINDS.map((kind) => [kind, Type.Optional(Type.Boolean())])), { additionalProperties: false })),
+        model: Type.Optional(antigravityModel),
+        effort: Type.Optional(oneOf(ANTIGRAVITY_EFFORTS)),
+        permissions: Type.Optional(oneOf(ANTIGRAVITY_PERMISSIONS)),
+        sandbox: Type.Optional(Type.Boolean()),
+        tiers: Type.Optional(
+          Type.Object(
+            Object.fromEntries(
+              TIER_IDS.map((tier) => [tier, Type.Optional(Type.Union([Type.Null(), Type.Object({ model: antigravityModel, effort: oneOf(ANTIGRAVITY_LEVELS) }, { additionalProperties: false })]))]),
+            ),
+            { additionalProperties: false },
+          ),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    rule: (change) => (Object.keys(change).length > 0 ? null : 'need a setting to change'),
+    // It spends the user's Antigravity subscription and sets what agents may do, so only the window changes it.
     outside: true,
   },
   'signin.start': {
@@ -896,11 +933,13 @@ export const COMMANDS = {
       if (workspace && !machine) return 'a worker workspace requires an external chat destination'
       if ((workspace as PoolWorkspace | undefined)?.source === 'empty' && cwd !== '~') return 'an empty worker workspace takes no Mac folder'
       if ((workspace as PoolWorkspace | undefined)?.source === 'project' && !(cwd as string).startsWith('/')) return 'a seeded worker workspace requires a full checkout path'
-      if ((machine || subagentMachine) && (kind === 'claude' || mode)) return 'external compute requires an ordinary Pi chat'
+      if ((machine || subagentMachine) && (kind === 'claude' || kind === 'antigravity' || mode)) return 'external compute requires an ordinary Pi chat'
       if (machine && subagentMachine) return 'external subagents require a parent chat on This Mac'
-      if (mode !== undefined && kind === 'claude') return 'autoresearch runs on Pi, so its engine is a tier or a Pi model'
+      if (mode !== undefined && (kind === 'claude' || kind === 'antigravity')) return 'autoresearch runs on Pi, so its engine is a tier or a Pi model'
       if (selectedTier === undefined) return null
-      return (selectedTier === null ? kind === 'pi' : kind === 'claude') ? null : 'selectedTier must name a Claude-backed tier or be null for a custom Pi model'
+      return (selectedTier === null ? kind === 'pi' : kind === 'claude' || kind === 'antigravity')
+        ? null
+        : 'selectedTier must name a Claude- or Antigravity-backed tier or be null for a custom Pi model'
     },
   },
   'hobkin.startExperiment': {
@@ -2030,6 +2069,9 @@ export interface CommandResults {
   'claude-code.read': ClaudeCodeState
   /** The settings as saved, with what the host found of Claude Code. */
   'claude-code.apply': ClaudeCodeState
+  'antigravity.read': AntigravityState
+  /** The settings as saved, with what the host found of Antigravity CLI. */
+  'antigravity.apply': AntigravityState
   'signin.start': { ok: true }
   'signin.answer': { ok: true }
   'signin.cancel': { ok: true }
@@ -2298,7 +2340,7 @@ export interface SavedJobSession {
 
 /** A saved conversation, as History lists it. */
 export interface HistoryEntry {
-  source: 'main' | 'agent' | 'claude'
+  source: 'main' | 'agent' | 'claude' | 'antigravity'
   /** A main session filename or a namespaced agent id. */
   id: string
   /** Its name in Pi, or the first line the user wrote. */

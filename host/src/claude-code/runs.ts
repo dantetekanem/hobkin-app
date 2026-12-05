@@ -1,8 +1,12 @@
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
 /**
  * The runs the host sent to Claude Code (033-claude-code-agents), so the window can tell them apart. hobkin's own record
  * of a run says Pi, because the host routes inside the harness hobkin is given (`route.ts`), so the host marks each such
- * run of the snapshot `onClaudeCode` on its way to the window, by the harness id the route was given. A host that
- * restarts has forgotten the runs it routed before, and their rows go without the mark.
+ * run of the snapshot `onClaudeCode` on its way to the window, by the harness id the route was given. When given a
+ * `file` path, the bounded map persists across host restarts.
  */
 
 interface Row {
@@ -16,13 +20,55 @@ export class ClaudeRuns {
   private readonly bindings = new Map<string, { model?: string; effort?: string }>()
   private readonly most: number
   private readonly onChange?: () => void
+  private readonly file?: string
   /** Reuse the projected rows until their source or a launch's binding changes. */
   private version = 0
   private made: { from: unknown; version: number; runs: unknown[] } | null = null
 
-  constructor({ most = 200, onChange }: { most?: number; onChange?: () => void } = {}) {
+  constructor({ most = 200, onChange, file }: { most?: number; onChange?: () => void; file?: string } = {}) {
     this.most = most
     this.onChange = onChange
+    this.file = file
+    this.load()
+  }
+
+  private load(): void {
+    if (!this.file) return
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'))
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      for (const [id, entry] of Object.entries(parsed as Record<string, unknown>).slice(-this.most)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const row = entry as Record<string, unknown>
+        const binding: { model?: string; effort?: string } = {}
+        if (typeof row.model === 'string' && row.model) binding.model = row.model
+        if (typeof row.effort === 'string' && row.effort) binding.effort = row.effort
+        this.bindings.set(id, binding)
+      }
+    } catch {
+      // Missing or unreadable file starts empty.
+    }
+  }
+
+  private save(): void {
+    if (!this.file) return
+    try {
+      const folder = dirname(this.file)
+      mkdirSync(folder, { recursive: true, mode: 0o700 })
+      const temp = join(folder, `.claude-runs.${randomUUID()}.tmp`)
+      try {
+        writeFileSync(temp, `${JSON.stringify(Object.fromEntries(this.bindings))}\n`, { mode: 0o600 })
+        renameSync(temp, this.file)
+      } catch {
+        try {
+          unlinkSync(temp)
+        } catch {
+          // Never written.
+        }
+      }
+    } catch {
+      // Persistence never fails routing.
+    }
   }
 
   /** The route sent the run with this harness id to Claude Code. */
@@ -52,6 +98,7 @@ export class ClaudeRuns {
 
   private changed(): void {
     this.version++
+    this.save()
     this.onChange?.()
   }
 

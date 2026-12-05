@@ -50,8 +50,11 @@ declare module 'hobkin/src/cli/application.mjs' {
     pageShown?(id: string): Promise<{ ok: true }>
     /** Absent in a runtime from before a hobkin's model could change from its message box. */
     changeEngine?(id: string, change: { model?: string; effort?: string }): Promise<{
-      /** A hobkin on Claude Code stays on it, with one of its models and levels (079-claude-code-commands). */
-      engine: { kind: 'pi'; model: string; effort: string } | { kind: 'claude'; model?: string; effort?: string }
+      /** A hobkin on Claude Code or Antigravity stays on it, with one of its models and levels. */
+      engine:
+        | { kind: 'pi'; model: string; effort: string }
+        | { kind: 'claude'; model?: string; effort?: string }
+        | { kind: 'antigravity'; model?: string; effort?: string }
       turn: null | { run: string; took: true; model: string | null; effort: string | null } | { run: string; took: false; reason: string }
     }>
     continueInProject?(id: string, args: { fromRun: string; cwd: string; revision: string; task: string; expectedWorker?: PoolTarget; testing?: boolean; subagentMachine?: PoolTarget }): Promise<{ id: string; run: string | null }>
@@ -538,4 +541,9 @@ declare module 'hobkin/src/cli/settings.mjs' {
     change: { tiers?: Partial<Record<TierName, { model: string; effort: TierEffort } | null>>; review?: Partial<TierSettings['review']> },
     options?: { modelRuntime?: unknown },
   ): Promise<TierSettings>
+}
+
+declare module 'hobkin/src/cli/skills-extension.mjs' {
+  export const SHIPPED_SKILLS: readonly string[]
+  export function hobkinSkills(root?: string | null): readonly string[]
 }

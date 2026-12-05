@@ -33,7 +33,7 @@ export function agentHistory(state: AgentHistoryState, selected?: { id: string; 
   for (const agent of Object.values(state.hobkins ?? {})) {
     const id = hobkinAgentId(agent.id)
     if (!selected || id === selected.id) entries.set(agent.id, {
-      id, source: agent.engine.kind === 'claude' ? 'claude' : 'agent', title: agent.title,
+      id, source: agent.engine.kind === 'claude' ? 'claude' : agent.engine.kind === 'antigravity' ? 'antigravity' : 'agent', title: agent.title,
       at: Date.parse(agent.createdAt), current: false, cut: false, messages: 0,
     })
   }

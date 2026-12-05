@@ -2,7 +2,10 @@ import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { delimiter, dirname } from 'node:path'
 import { askWith, ghState, gitState, type Ask, type Asked } from 'hobkin/src/cli/setup.mjs'
+import { ANTIGRAVITY_INSTALL_URL, type AntigravitySettings, type AntigravityStatus } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeSettings, ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
+import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import type { ProofTools } from '#shared/protocol/proofs.ts'
 import { PI_MIN_MAJOR, type PiSetup, type SetupFix, type SetupNeed, type SetupNeeds, type SetupProgram, type SignInProgram } from '#shared/protocol/setup.ts'
@@ -28,10 +31,16 @@ const PROGRAM_MS = 10_000
 const READER_MS = 20_000
 const VERSION = /\d+\.\d+\.\d+\S*/
 
-/** Claude Code as it is, and whether hobkin's agents run on it. */
+/** Claude Code as it is, and whether hobkin's agents or any tier run on it. */
 export interface ClaudeCodeFound {
-  settings: Pick<ClaudeCodeSettings, 'enabled'>
+  settings: Pick<ClaudeCodeSettings, 'enabled'> & { tiers?: ClaudeTiers }
   status: ClaudeCodeStatus
+}
+
+/** Antigravity CLI as it is, and whether hobkin's agents or any tier run on it. */
+export interface AntigravityFound {
+  settings: Pick<AntigravitySettings, 'enabled'> & { tiers?: AntigravityTiers }
+  status: AntigravityStatus
 }
 
 export interface SetupNeedsOptions {
@@ -42,6 +51,7 @@ export interface SetupNeedsOptions {
   /** The TLA+ tools in hobkin's home, found without running any. */
   proofTools: () => ProofTools | Promise<ProofTools>
   claude: () => Promise<ClaudeCodeFound>
+  antigravity?: () => Promise<AntigravityFound>
   /** Finds a program by name as the code that runs it does, or null. */
   find?: (name: string) => string | null
   /** Runs a program and answers with what it printed, throwing as execFile does. */
@@ -123,6 +133,7 @@ const GH: Need = { id: 'gh', group: 'code', name: 'GitHub CLI', neededBy: 'Pull 
 const TLA: Need = { id: 'tla', group: 'features', name: 'TLA+ tools', neededBy: 'Checks of state machine models' }
 const SEARCH: Need = { id: 'agentic-search', group: 'features', name: 'agentic-search', neededBy: "Change Review's search facts" }
 const CLAUDE: Need = { id: 'claude', group: 'features', name: 'Claude Code', neededBy: 'Agents set to run on it' }
+const ANTIGRAVITY: Need = { id: 'antigravity', group: 'features', name: 'Antigravity CLI', neededBy: 'Agents set to run on it' }
 const QMD: Need = { id: 'qmd', group: 'optional', name: 'qmd', neededBy: 'Memory search for agents' }
 
 /** What each press installs, and from where, in the words its row shows. */
@@ -309,15 +320,27 @@ function programNeed(need: Need, said: Asked, fix: SetupFix): SetupNeed {
   return found(need, versionOf(said))
 }
 
-/** Claude Code has a row only while hobkin's agents run on it. */
+/** Claude Code has a row whenever agents or any tier run on it. */
 function claudeNeeds(claude: ClaudeCodeFound | null, presses: Presses): SetupNeed[] {
-  if (!claude?.settings.enabled) return []
+  const active = Boolean(claude?.settings.enabled || Object.keys(claude?.settings.tiers ?? {}).length > 0)
+  if (!claude || !active) return []
 
   const { installed, signedIn, version } = claude.status
   if (!installed) return [missing(CLAUDE, 'Not installed', installOr(presses, 'claude', SAYS.claude, 'curl -fsSL https://claude.ai/install.sh | bash'))]
   // Null is a sign-in it could not tell, which is not a missing one.
   if (signedIn === false) return [missing(CLAUDE, 'Not signed in', signInOr(presses, 'claude', SAYS.claudeSignIn, 'claude auth login'), version)]
   return [found(CLAUDE, version)]
+}
+
+/** Antigravity CLI has a row whenever agents or any tier run on it. */
+function antigravityNeeds(antigravity: AntigravityFound | null): SetupNeed[] {
+  const active = Boolean(antigravity?.settings.enabled || Object.keys(antigravity?.settings.tiers ?? {}).length > 0)
+  if (!antigravity || !active) return []
+
+  const { installed, signedIn, version } = antigravity.status
+  if (!installed) return [missing(ANTIGRAVITY, 'Not installed', command(ANTIGRAVITY_INSTALL_URL))]
+  if (signedIn === false) return [missing(ANTIGRAVITY, 'Not signed in', command('agy acp --login'), version)]
+  return [found(ANTIGRAVITY, version)]
 }
 
 /** Everything hobkin needs, read at once, in the order the review shows it. */
@@ -333,11 +356,12 @@ export async function readSetupNeeds({
 }: SetupNeedsOptions): Promise<SetupNeeds> {
   const ask = askFor(find, exec)
   const lines = linesOn(find, ownNode, userHome)
-  const [pi, models, tools, claude, git, gh, search, qmd] = await Promise.all([
+  const [pi, models, tools, claude, antigravity, git, gh, search, qmd] = await Promise.all([
     settled(read.pi, timeoutMs),
     settled(read.models, timeoutMs),
     settled(read.proofTools, timeoutMs),
     settled(read.claude, timeoutMs),
+    read.antigravity ? settled(read.antigravity, timeoutMs) : Promise.resolve(null),
     gitNeed(ask, find, platform, presses),
     ghNeed(ask, lines, presses),
     ask(SEARCH.id, ['--version']),
@@ -355,6 +379,7 @@ export async function readSetupNeeds({
     // Pi keeps the program in its own folder with its package, where Change Review looks for it.
     programNeed(SEARCH, search, packageFix(pi, 'pi-agentic-search')),
     ...claudeNeeds(claude, presses),
+    ...antigravityNeeds(antigravity),
     programNeed(QMD, qmd, qmdInstall(pi, lines, presses)),
   ]
   return { needs }

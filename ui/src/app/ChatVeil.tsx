@@ -24,6 +24,7 @@ const badgeColors = {
   main: 'bg-ok/15 text-ok-fg',
   agent: 'bg-code/15 text-code-fg',
   claude: 'bg-warn/15 text-warn-fg',
+  antigravity: 'bg-[var(--hb-gemini)]/15 text-[var(--hb-gemini)]',
 } satisfies Record<HistoryEntry['source'], string>
 
 // One transition drives the blur, the tint and the list, so the veil thickens exactly as the list slides in.

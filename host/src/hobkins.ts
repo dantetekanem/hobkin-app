@@ -5,7 +5,9 @@ import { projectOf, resolveRevision } from 'hobkin/src/cli/pool/source.mjs'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
 import type { CommandName } from '#shared/commands/registry.ts'
+import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
+import { antigravityChange, antigravityEngineWords } from '#shared/tiers/antigravity.ts'
 import { claudeChange, claudeEngineWords } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
@@ -28,6 +30,12 @@ export interface HobkinsSeat {
   app: () => { hobkins?: DurableHobkins }
   /** Why Claude Code cannot run now, in plain words, or null when it can. */
   claudeMissing: () => Promise<string | null>
+  /** Why Antigravity CLI cannot run now, in plain words, or null when it can. */
+  antigravityMissing?: () => Promise<string | null>
+  /** Live models reported by Antigravity CLI, for `/model` matching and display labels. */
+  antigravityModels?: () => Promise<readonly AntigravityModelOption[]>
+  /** Called when a durable hobkin ends so warm external sessions (e.g. `KeptAcpSessions`) close cleanly. */
+  onEnd?: (sessionFile: string) => void
   /** Why Pi cannot run this model at this thinking level now, or null when it can. */
   modelProblem: (model: string, effort: string) => Promise<string | null> | string | null
   /** Why Pi would not run pi-autoresearch in this folder, in plain words, or null when it would (080-autoresearch). */
@@ -45,7 +53,7 @@ type Names = Extract<CommandName, `hobkin.${string}`>
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
 
-export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
+export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -126,13 +134,17 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
-      if (workspace !== undefined && (!workspace || !externalCompute || !machine || subagentMachine || mode || engine.kind === 'claude'
+      if (workspace !== undefined && (!workspace || !externalCompute || !machine || subagentMachine || mode || engine.kind === 'claude' || engine.kind === 'antigravity'
         || (workspace.source === 'empty' && cwd !== '~') || !hobkins.startWorkspaceOnCompute)) {
         throw new Unavailable('This host cannot start the selected worker workspace. Nothing started.')
       }
       const path = workspace?.source === 'empty' ? home : folder(cwd)
       if (engine.kind === 'claude') {
         const missing = await claudeMissing()
+        if (missing) throw new Unavailable(missing)
+      }
+      if (engine.kind === 'antigravity') {
+        const missing = antigravityMissing ? await antigravityMissing() : null
         if (missing) throw new Unavailable(missing)
       }
       if (!machine && engine.kind === 'pi') {
@@ -159,7 +171,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       try {
         await hobkins.change!((records) => {
           const saved = records[started.id]?.engine
-          if (saved?.kind === 'claude' && selectedTier !== null) saved.tier = selectedTier
+          if ((saved?.kind === 'claude' || saved?.kind === 'antigravity') && selectedTier !== null) saved.tier = selectedTier
           else if (saved?.kind === 'pi' && selectedTier === null) saved.tier = null
           else throw new Error('The created hobkin no longer has the selected engine.')
         })
@@ -194,7 +206,11 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (!hobkins.reopen) throw new Unavailable('Restart the app to continue conversations from History.')
       return hobkins.reopen(id)
     }),
-    'hobkin.end': ({ id }) => ask((hobkins) => hobkins.end(id)),
+    'hobkin.end': ({ id }) => ask(async (hobkins) => {
+      const result = await hobkins.end(id)
+      if (onEnd && data) onEnd(join(data(), 'hobkins', `${id}.jsonl`))
+      return result
+    }),
     'hobkin.dequeue': ({ id }) => ask((hobkins) => {
       if (!hobkins.takeBack) throw new Unavailable('This hobkin cannot take messages back from a hobkin yet. Restart the app to load it.')
       return hobkins.takeBack(id)
@@ -207,10 +223,21 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       // One on Claude Code moves among Claude Code's own (079-claude-code-commands). A level alone is checked against
       // the model the hobkin runs on now, when it has one of its own.
       const engine = (await ask((all) => all.read(id))).hobkin.engine
-      const asked = engine.kind === 'claude' ? claudeChange({ model, effort }) : changeFrom((await models?.()) ?? null, { model, effort }, engine.kind === 'pi' ? engine.model : null)
+      const liveAgyModels = engine.kind === 'antigravity' ? (await antigravityModels?.().catch(() => [])) ?? [] : []
+      const asked =
+        engine.kind === 'claude'
+          ? claudeChange({ model, effort })
+          : engine.kind === 'antigravity'
+            ? antigravityChange({ model, effort }, liveAgyModels)
+            : changeFrom((await models?.()) ?? null, { model, effort }, engine.kind === 'pi' ? engine.model : null)
       if ('problem' in asked) throw new Unavailable(asked.problem)
       const { engine: saved, turn } = await ask((all) => all.changeEngine!(id, asked.change))
-      const now = saved.kind === 'claude' ? claudeEngineWords(saved) : `${saved.model} at ${saved.effort}`
+      const now =
+        saved.kind === 'claude'
+          ? claudeEngineWords(saved)
+          : saved.kind === 'antigravity'
+            ? antigravityEngineWords(saved, liveAgyModels)
+            : `${saved.model} at ${saved.effort}`
       if (!turn) return { message: `It will work on ${now} from its next turn.` }
       if (turn.took) return { message: `It works on ${now} from its next step, and its later turns keep it.` }
       return { message: `Its turn ended before it took the change. It will work on ${now} from its next turn.` }

@@ -5,7 +5,7 @@ import { MAX_SESSION_BYTES } from './migration/ownership.mjs';
 // The run owns the file name, not a command argument or a path from the transcript.
 function sessionName(run) {
   const { id, projectSessionTurn } = run.hobkin;
-  if (run.harness !== 'pi' || !/^[0-9a-f]{8}$/.test(id)) return null;
+  if (!['pi', 'antigravity'].includes(run.harness) || !/^[0-9a-f]{8}$/.test(id)) return null;
   if (projectSessionTurn === undefined) return `${id}.jsonl`;
   return Number.isSafeInteger(projectSessionTurn) && projectSessionTurn > 0 ? `${id}-${projectSessionTurn}.jsonl` : null;
 }

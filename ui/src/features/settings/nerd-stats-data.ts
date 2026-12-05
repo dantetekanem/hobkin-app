@@ -94,14 +94,14 @@ export function tokenTotals(telemetry: Pick<RunTelemetry, 'runs'> | null | undef
 /** Attribute parent-only usage to the run's recorded binding, not individual responses or helper usage. */
 export function tokenTotalsByModel(
   telemetry: Pick<RunTelemetry, 'runs'> | null | undefined,
-  metadata: readonly Pick<RunSummary, 'id' | 'model' | 'harness' | 'onClaudeCode'>[],
+  metadata: readonly Pick<RunSummary, 'id' | 'model' | 'harness' | 'onClaudeCode' | 'onAntigravity'>[],
 ) {
   const byId = new Map(metadata.map((run) => [run.id, run]))
   const groups = new Map<string, { model: string | null; harness: string | null; runs: RunTelemetry['runs'] }>()
   for (const run of telemetry?.runs ?? []) {
     const recorded = byId.get(run.runId)
     const model = recorded?.model?.trim() || null
-    const harness = recorded?.onClaudeCode ? 'claude' : recorded?.harness?.trim() || null
+    const harness = recorded?.onAntigravity ? 'antigravity' : recorded?.onClaudeCode ? 'claude' : recorded?.harness?.trim() || null
     const key = JSON.stringify([model, harness])
     const group = groups.get(key) ?? { model, harness, runs: [] }
     group.runs.push(run)

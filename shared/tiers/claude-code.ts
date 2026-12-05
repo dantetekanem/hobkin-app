@@ -8,6 +8,7 @@ import {
   type ClaudeModel,
 } from '../protocol/claude-code.ts'
 import { TIER_IDS, clampEffort, setTierModel, type Effort, type ModelChoice, type TierId, type TierSetting, type TiersConfig } from './tiers.ts'
+import { ANTIGRAVITY_LEVELS, antigravityModelOf, type AntigravityLevel, type AntigravityTiers } from './antigravity.ts'
 
 /**
  * Tiers on Claude Code (033-claude-code-agents, 2026-11-21). A tier may run on Claude Code with a Claude model and level
@@ -160,10 +161,11 @@ export function claudeGroup(target: TierId | 'lead', state: { status: ClaudeCode
   return state.status.installed ? { offered: true } : { offered: false, note: NOT_FOUND }
 }
 
-/** The lightbox's draft: hobkin's own tiers, and the tiers on Claude Code. */
+/** The lightbox's draft: hobkin's own tiers, the tiers on Claude Code, and optionally the tiers on Antigravity CLI. */
 export interface TiersDraft {
   config: TiersConfig
   claude: ClaudeTiers
+  antigravity?: AntigravityTiers
 }
 
 /** What a card shows a tier running with now. The model is null when the window cannot name it. */
@@ -172,15 +174,20 @@ export interface TierNow {
   effort: Effort | null
 }
 
-const without = (tiers: ClaudeTiers, tier: TierId): ClaudeTiers => Object.fromEntries(Object.entries(tiers).filter(([name]) => name !== tier))
+const without = <T extends Record<string, unknown>>(tiers: T, tier: TierId): T =>
+  Object.fromEntries(Object.entries(tiers).filter(([name]) => name !== tier)) as T
+
+const withAntigravity = (draft: TiersDraft, antigravity: AntigravityTiers | undefined): Partial<Pick<TiersDraft, 'antigravity'>> =>
+  draft.antigravity === undefined && antigravity === undefined ? {} : { antigravity: antigravity ?? draft.antigravity }
 
 /** The setting a tier takes when it stops following: what it runs with now, or the lead's when the window cannot name that. */
 const ownOf = (now: TierNow, lead: TierSetting): TierSetting => (now.model && now.effort ? { model: now.model, effort: now.effort } : lead)
 
 /**
- * A model chosen for the lead or a tier. A Claude model puts the tier on Claude Code and leaves its Pi model as it is.
- * A Pi model takes Claude Code off and becomes the tier's own, from the level it showed. A level the model lacks moves
- * to the nearest one it has, and `effortMovedFrom` names the old one. The lead runs on Pi only.
+ * A model chosen for the lead or a tier. A Claude or Antigravity model puts the tier on that CLI, clears any
+ * override on the other CLI, and leaves its Pi model as it is. A Pi model takes both CLIs off and becomes the
+ * tier's own, from the level it showed. A level the model lacks moves to the nearest one it has, and
+ * `effortMovedFrom` names the old one. The lead runs on Pi only.
  */
 export function chooseModel(draft: TiersDraft, target: TierId | 'lead', choice: ModelChoice, now: TierNow): { draft: TiersDraft; effortMovedFrom: Effort | null } {
   const claude = claudeModelOf(choice.id)
@@ -190,7 +197,27 @@ export function chooseModel(draft: TiersDraft, target: TierId | 'lead', choice: 
     const from = now.effort ?? draft.config.lead.effort
     const effort = clampEffort(choice, from) as ClaudeLevel
     return {
-      draft: { ...draft, claude: { ...draft.claude, [target]: { model: claude, effort } } },
+      draft: {
+        ...draft,
+        claude: { ...draft.claude, [target]: { model: claude, effort } },
+        ...(draft.antigravity === undefined ? {} : { antigravity: without(draft.antigravity, target) }),
+      },
+      effortMovedFrom: effort === from ? null : from,
+    }
+  }
+
+  const antigravity = antigravityModelOf(choice.id)
+  if (antigravity) {
+    if (target === 'lead') return { draft, effortMovedFrom: null }
+
+    const from = now.effort ?? draft.config.lead.effort
+    const effort = clampEffort(choice, from) as AntigravityLevel
+    return {
+      draft: {
+        ...draft,
+        claude: without(draft.claude, target),
+        antigravity: { ...(draft.antigravity ?? {}), [target]: { model: antigravity, effort } },
+      },
       effortMovedFrom: effort === from ? null : from,
     }
   }
@@ -203,17 +230,27 @@ export function chooseModel(draft: TiersDraft, target: TierId | 'lead', choice: 
   const from = { ...draft.config, tiers: { ...draft.config.tiers, [target]: ownOf(now, draft.config.lead) } }
   const result = setTierModel(from, target, choice)
   return {
-    draft: { config: result.config, claude: without(draft.claude, target) },
+    draft: {
+      config: result.config,
+      claude: without(draft.claude, target),
+      ...withAntigravity(draft, draft.antigravity ? without(draft.antigravity, target) : undefined),
+    },
     effortMovedFrom: result.effortMovedFrom,
   }
 }
 
-/** A level chosen on a card: the tier's Claude level while it runs on Claude Code, and its Pi level otherwise. */
+/** A level chosen on a card: the tier's Claude or Antigravity level while it runs there, and its Pi level otherwise. */
 export function chooseLevel(draft: TiersDraft, target: TierId | 'lead', effort: Effort, now: TierNow): TiersDraft {
   const onClaude = target === 'lead' ? undefined : draft.claude[target]
   if (onClaude) {
     if (!isOneOf(CLAUDE_LEVELS, effort)) return draft
     return { ...draft, claude: { ...draft.claude, [target]: { ...onClaude, effort } } }
+  }
+
+  const onAntigravity = target === 'lead' ? undefined : draft.antigravity?.[target]
+  if (onAntigravity) {
+    if (!isOneOf(ANTIGRAVITY_LEVELS, effort)) return draft
+    return { ...draft, antigravity: { ...draft.antigravity, [target]: { ...onAntigravity, effort } } }
   }
 
   // Levels are offered only for a model the window can name.
@@ -224,11 +261,12 @@ export function chooseLevel(draft: TiersDraft, target: TierId | 'lead', effort: 
   return { ...draft, config: { ...draft.config, tiers: { ...draft.config.tiers, [target]: setting } } }
 }
 
-/** A tier that follows again follows on Pi, so it comes off Claude Code too. */
+/** A tier that follows again follows on Pi, so it comes off Claude Code and Antigravity too. */
 export function followAgain(draft: TiersDraft, tier: TierId): TiersDraft {
   return {
     config: { ...draft.config, tiers: { ...draft.config.tiers, [tier]: null } },
     claude: without(draft.claude, tier),
+    ...withAntigravity(draft, draft.antigravity ? without(draft.antigravity, tier) : undefined),
   }
 }
 

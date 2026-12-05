@@ -96,6 +96,8 @@ export interface HostedAgent extends SampleAgent {
   idle?: { since: string }
   /** It runs on Claude Code, so its face has the crab pal beside it (avatar/Pals.tsx). */
   onClaudeCode?: true
+  /** It runs on Antigravity CLI, so its face has the Gemini pal beside it (avatar/Pals.tsx). */
+  onAntigravity?: true
 }
 
 /** A waiting run's note in one plain line, as the list says an agent's words. */
@@ -202,6 +204,7 @@ function buildAgents(snapshot: WireSnapshot, includeEnded: boolean): HostedAgent
         ...(waits ? { waits: { until: run.waitUntil ?? '', ...(update ? { note: update } : {}) } } : {}),
         ...(isIdle(run) ? { idle: { since: run.idleSince ?? '' } } : {}),
         ...(run.onClaudeCode ? { onClaudeCode: true as const } : {}),
+        ...(run.onAntigravity ? { onAntigravity: true as const } : {}),
       }
     })
 }

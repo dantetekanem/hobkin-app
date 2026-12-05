@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { ClaudeChoice, EngineChoice } from './rules.ts'
+import type { AntigravityChoice, ClaudeChoice, EngineChoice } from './rules.ts'
 
 /** A hobkin this window started. It starts with no message, so its first turn begins on its page. */
 interface StartedHobkin {
@@ -23,9 +23,9 @@ interface NewHobkinState {
   /** The prompt this opening of the sheet carries, or null for Command+N. Kept while the sheet leaves, so it keeps its size. */
   prompt: SheetPrompt | null
   /** The last folder and ordinary engine. Autoresearch is only selected for one launch. */
-  last: { cwd: string | null; engine: EngineChoice | null; claude?: ClaudeChoice }
+  last: { cwd: string | null; engine: EngineChoice | null; claude?: ClaudeChoice; antigravity?: AntigravityChoice }
   /** The hobkin this window started last. Its page waits for it rather than saying it ended. */
-  started: (StartedHobkin & { onClaude: boolean }) | null
+  started: (StartedHobkin & { onClaude: boolean; onAntigravity?: true }) | null
 
   /** Opens the sheet, carrying a prompt from the editor, or none. */
   openSheet: (prompt?: SheetPrompt) => void
@@ -50,11 +50,19 @@ export const useNewHobkin = create<NewHobkinState>()(
       remember: (started, cwd, engine) => {
         get().prompt?.onStarted()
         set(({ last }) => ({
-          started: { ...started, onClaude: engine.kind === 'claude' },
+          started: {
+            ...started,
+            onClaude: engine.kind === 'claude',
+            ...(engine.kind === 'antigravity' ? { onAntigravity: true as const } : {}),
+          },
           last: {
             cwd,
             engine: engine.kind === 'autoresearch' ? last.engine : engine,
             claude: engine.kind === 'claude' && engine.model && engine.effort ? { model: engine.model, effort: engine.effort } : last.claude,
+            antigravity:
+              engine.kind === 'antigravity' && engine.model && engine.effort
+                ? { model: engine.model, effort: engine.effort }
+                : last.antigravity,
           },
         }))
       },

@@ -9,8 +9,8 @@ import { SELECTION_KINDS } from './resource-policy.mjs';
  * with Pi's own resolution, so nothing is installed or run to build it. Nothing running uses it yet.
  */
 
-// hobkin has its own face, so this is offered to no kind. It stays installed in Pi.
-export const NEVER_OFFERED = Object.freeze(['pi-emote']);
+// hobkin has its own face and supports Antigravity natively via `agy acp`, so these are offered to no kind.
+export const NEVER_OFFERED = Object.freeze(['pi-emote', 'pi-antigravity']);
 const BUILT_INS = {
   mcp: { name: 'MCP', line: 'The MCP servers Integrations has on' },
   'llama.cpp': { name: 'llama.cpp', line: 'Local models through llama.cpp' },

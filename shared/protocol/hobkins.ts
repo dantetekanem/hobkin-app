@@ -19,6 +19,13 @@ export type HobkinEngine =
    * `tier` records a Cmd+N tier choice, not a runtime binding.
    */
   | { kind: 'claude'; model?: ClaudeModel; effort?: HobkinClaudeEffort; tier?: TierId }
+  /**
+   * The installed Antigravity CLI (`agy acp`), with nothing asked (`--dangerously-skip-permissions`).
+   * `model` is a model slug (`gemini-4-neon`, etc.), and `default` or none is the account's own.
+   * `effort` is one of its thinking levels, and `default` or none uses the model's default.
+   * `tier` records a Cmd+N tier choice, not a runtime binding.
+   */
+  | { kind: 'antigravity'; model?: string; effort?: HobkinAntigravityEffort; tier?: TierId }
   /** Any model Pi can reach, as `provider/id`, with one of its thinking levels; `tier: null` records an explicit Custom launch. */
   | { kind: 'pi'; model: string; effort: Effort; tier?: null }
 
@@ -32,6 +39,10 @@ export type HobkinMode = (typeof HOBKIN_MODES)[number]
 /** The thinking a durable hobkin on Claude Code runs at: Claude Code's own, or one of its `--effort` levels. */
 export const HOBKIN_CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type HobkinClaudeEffort = (typeof HOBKIN_CLAUDE_EFFORTS)[number]
+
+/** The thinking a durable hobkin on Antigravity CLI runs at: the model's default, or one of its `thought_level` values. */
+export const HOBKIN_ANTIGRAVITY_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type HobkinAntigravityEffort = (typeof HOBKIN_ANTIGRAVITY_EFFORTS)[number]
 
 /** How a finished turn ended: hobkin's own words for a run's end. */
 export type HobkinTurnEnd = 'completed' | 'failed' | 'interrupted'
