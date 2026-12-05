@@ -27,6 +27,7 @@ export const KEY_LIST: readonly KeyEntry[] = [
   { keys: '⌃⌥T', does: "Agent's task list", where: "an agent's screen, once the agent keeps tasks" },
   { keys: '⌃⌥W', does: 'Schedules agents keep', where: "the main chat, an agent's page or hobkin's mind, once one exists" },
   { keys: '⌃X', does: 'End an agent (press twice)', where: 'anywhere while an agent is open' },
+  { keys: '⌃W', does: 'End an agent (press twice)', where: 'anywhere while an agent is open' },
   { keys: '⌃⇥  ⌃⇧⇥', does: 'Next or previous agent', where: "an agent's page" },
   { keys: '⇧⇥', does: 'Previous agent', where: "an agent's message box" },
   { keys: '↓', does: 'Open its agents', where: "an agent's empty message box, while it has agents" },

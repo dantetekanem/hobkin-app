@@ -153,7 +153,7 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
     return context.inOverlay && context.zone !== 'canvas' ? null : { do: 'toggle-blocks' }
   }
   // End belongs to the open agent, not to the control with keyboard focus.
-  if (press.ctrl && !press.meta && !press.alt && !press.shift && press.code === 'KeyX') {
+  if (press.ctrl && !press.meta && !press.alt && !press.shift && (press.code === 'KeyX' || press.code === 'KeyW')) {
     if (context.screen !== 'agent' || press.repeat) return null
     return { do: 'end-agent' }
   }

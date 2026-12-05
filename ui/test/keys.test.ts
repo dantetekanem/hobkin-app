@@ -135,6 +135,14 @@ test('Control+Z takes the open agent off a shared agent screen, and does nothing
   }
 })
 
+test('Control+W is an alias for Control+X on an agent page', () => {
+  const press = { key: 'w', code: 'KeyW', ctrl: true }
+  const page = context({ screen: 'agent', zone: 'input', messageEmpty: false })
+  assert.deepEqual(resolveKey(press, page), { do: 'end-agent' })
+  assert.equal(resolveKey({ ...press, repeat: true }, page), null)
+  assert.equal(resolveKey(press, context({ screen: 'home' })), null)
+})
+
 test('Control+X is End on every agent page: once it asks, twice it ends a durable hobkin or force stops a run', () => {
   const press = { key: 'x', code: 'KeyX', ctrl: true }
   const page = { screen: 'agent' } as const

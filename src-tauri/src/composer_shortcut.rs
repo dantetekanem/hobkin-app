@@ -9,9 +9,10 @@ const MODIFIERS: usize = 0xff_0000 & !(1 << 16);
 const CONTROL: usize = 1 << 18;
 const RETURN: u16 = 36;
 const X: u16 = 7;
+const W: u16 = 13;
 
 fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
-    code == X && flags & MODIFIERS == CONTROL && same_window
+    matches!(code, X | W) && flags & MODIFIERS == CONTROL && same_window
 }
 
 #[cfg(test)]
@@ -19,11 +20,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn end_requires_control_x_in_the_agent_window() {
-        assert!(is_agent_key(X, CONTROL, true));
-        assert!(is_agent_key(X, CONTROL | (1 << 16), true)); // Caps Lock
-        assert!(!is_agent_key(X, CONTROL, false));
-        assert!(!is_agent_key(X, CONTROL | (1 << 17), true)); // Shift
+    fn end_requires_control_x_or_w_in_the_agent_window() {
+        for code in [7, 13] { // Physical X and W
+            assert!(is_agent_key(code, CONTROL, true));
+            assert!(is_agent_key(code, CONTROL | (1 << 16), true)); // Caps Lock
+            assert!(!is_agent_key(code, CONTROL, false));
+            assert!(!is_agent_key(code, CONTROL | (1 << 17), true)); // Shift
+        }
         assert!(!is_agent_key(RETURN, CONTROL, true));
     }
 }
@@ -47,7 +50,7 @@ pub unsafe fn install(view: &AnyObject) {
             };
             let code: u16 = msg_send![key, keyCode];
             let flags: usize = msg_send![key, modifierFlags];
-            if !matches!(code, RETURN | X) || flags & MODIFIERS != CONTROL {
+            if !matches!(code, RETURN | X | W) || flags & MODIFIERS != CONTROL {
                 return event;
             }
             let Some(view) = view.load() else {
@@ -57,7 +60,7 @@ pub unsafe fn install(view: &AnyObject) {
             let Some(window) = window.as_ref() else {
                 return event;
             };
-            if code == X {
+            if code != RETURN {
                 let main_window: *const AnyObject = msg_send![&*view, window];
                 if is_agent_key(code, flags, ptr::eq(main_window, window)) {
                     let receiver = crate::AGENT_END_KEY.lock().unwrap().clone();

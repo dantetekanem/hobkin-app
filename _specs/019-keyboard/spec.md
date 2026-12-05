@@ -40,7 +40,7 @@ The whole app can be used without touching the mouse. The message input is home.
   | Agents list | Enter | Open the agent with the keyboard in its input |
   | Agent's input | Enter, Escape | Send to the agent, go back onto it in the list |
   | An agent's screen, Hobkin's mind | Control+O | Open every block of the steps, and close them all again |
-  | Anywhere in the window while an agent's page is open | Control+X | End the agent: the first press asks, as End does, and a second ends a durable hobkin or force stops a run (`034-durable-hobkins`) |
+  | Anywhere in the window while an agent's page is open | Control+X or Control+W | End the agent: the first press asks, as End does, and a second ends a durable hobkin or force stops a run (`034-durable-hobkins`) |
   | Agents list | `i`, `x` | Interrupt the agent's running tool command, stop the agent |
   | Agents list | Escape, or Up from the first | Back to the input. The canvas returns to what it showed |
   | Veil open | Down, Up, Left, Right | Move through the list, switch between the two lists, wherever the keyboard is |
