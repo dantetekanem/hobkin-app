@@ -348,12 +348,18 @@ export function userTrouble(root, slug, item, { why = 'The user said so.', sever
 }
 
 /** The next watch look on a project: an hour after a push, 12 hours after the last look, and at once when the pulse suspects trouble. */
-export function watchDue(launches, lastWatchAt, now) {
+export function watchSchedule(launches, lastWatchAt, triggered) {
   const last = lastWatchAt ? Date.parse(lastWatchAt) : 0;
-  const pushed = openLaunches(launches).filter(({ pushedAt }) => pushedAt);
-  const dueAt = ({ pushedAt }) => (last > Date.parse(pushedAt) ? last + LOOK_EVERY_MS : Date.parse(pushedAt) + FIRST_LOOK_AFTER_MS);
-  const suspected = pushed.some(({ suspectedAt }) => suspectedAt && Date.parse(suspectedAt) > last);
-  return { suspected, due: suspected || pushed.some(launch => dueAt(launch) <= now) };
+  let at = Infinity;
+  for (const launch of openLaunches(launches)) {
+    if (triggered) at = -Infinity;
+    if (!launch.pushedAt) continue;
+    if (launch.suspectedAt && Date.parse(launch.suspectedAt) > last) return { at: -Infinity, suspected: true };
+    const pushed = Date.parse(launch.pushedAt);
+    const due = last > pushed ? last + LOOK_EVERY_MS : pushed + FIRST_LOOK_AFTER_MS;
+    if (due < at) at = due;
+  }
+  return { at, suspected: false };
 }
 
 /** What has been seen of a launch so far, in words. */

@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { main } from '../src/cli/main.mjs';
 import { forecastEachMinute, forecastWork } from '../src/cli/work/forecast.mjs';
-import { planWork } from '../src/cli/work/plan.mjs';
+import { recordSignals } from '../src/cli/work/signals.mjs';
+import { planWork, watchRule } from '../src/cli/work/plan.mjs';
 import { SHIP_FIRST_AT } from '../src/cli/work/ship.mjs';
-import { chooseProject, fileItem, paths, pickNext, recordTokens, setProjectPriority, tokenEvents, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, paths, pickNext, recordLaunch, recordTokens, setProjectPriority, tokenEvents, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
 import { director, studied } from './helpers/work-director.mjs';
 import { writeJson } from './helpers/work-fixture.mjs';
 
@@ -37,6 +38,23 @@ function project(root, slug, level = 'important', time = now) {
 }
 
 const forecast = root => forecastWork(root, planWork(root, { now }), { now });
+
+test('a forecast uses one watch schedule for its simulated times and reads changes on the next forecast', t => {
+  const root = dataRoot(t);
+  project(root, 'api');
+  const projectInfo = { slug: 'api', level: 'important' };
+  const seen = { command: 'status', saw: 'ok' };
+  recordSignals(root, 'api', { type: 'service', deploy: seen, logs: seen }, now);
+  recordLaunch(root, 'api', { item: 'one', stage: 'pushed', pushedAt: at(now + 1) }, now);
+  const rule = watchRule(projectInfo, {}, root);
+  assert.equal(rule(now + HOUR), null);
+  assert.equal(rule(now + HOUR + 1).grade, 'P1');
+  assert.equal(forecast(root).grades.P1, 1);
+
+  recordLaunch(root, 'api', { item: 'one', stage: 'closed' }, now);
+  assert.equal(rule(now + HOUR + 1).grade, 'P1');
+  assert.equal(forecast(root).grades.P1, 0);
+});
 
 /** Three items that each took this long, a day ago, so the forecast times the next ones by them. */
 function itemsTook(root, length) {
