@@ -636,8 +636,20 @@ export type NeedKind = (typeof NEED_KINDS)[number]
 export const NEED_CRITERIA = ['coverage', 'proof', 'safety', 'visibility', 'rollback'] as const
 export type NeedCriterion = (typeof NEED_CRITERIA)[number]
 
+/** One step on a score's path to 10: a change at a place in the review, and the whole points it adds (spec 088). */
+export interface ScorePathItem {
+  at: string
+  do: string
+  why: string
+  gain: number
+  effort: 'small' | 'medium' | 'large'
+  by: 'reviewer' | 'lane' | 'rule'
+}
+
 /** One answer to one question: a whole number from 1 to 10, and one line of evidence that names what it rests on. */
 export interface NeedScore {
+  /** Under 10, what would raise it: at most five items, the largest gain first, their gains within what it lost. */
+  items?: ScorePathItem[]
   score: number
   evidence: string
   /** What it rests on, as the Reviewer names it: node ids, test files, runs. */

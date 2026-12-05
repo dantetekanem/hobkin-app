@@ -968,13 +968,31 @@ const oneLine = (value: unknown, max: number): string | undefined => {
 }
 
 /** One answer to one of the user's questions, or null when it does not hold: a whole number from 1 to 10 and one line of evidence. */
-function needScoreOf(raw: unknown, at: string, problems: Problems): NeedScore | null {
+function needScoreOf(raw: unknown, at: string, problems: Problems, locations?: ReadonlySet<string>): NeedScore | null {
   if (!isRecord(raw)) return problems.drop(at, 'not an object')
   if (!Number.isInteger(raw.score) || (raw.score as number) < 1 || (raw.score as number) > 10) return problems.drop(at, 'not a whole number from 1 to 10')
   const evidence = oneLine(raw.evidence, LIMITS.needEvidence)
   if (!evidence) return problems.drop(at, `its evidence is not one line of at most ${LIMITS.needEvidence} characters`)
   const facts = Array.isArray(raw.facts) ? raw.facts.slice(0, MAX_NEED_FACTS).map((fact) => oneLine(fact, LIMITS.needFact)).filter((fact): fact is string => Boolean(fact)) : []
-  return { score: raw.score as number, evidence, ...(facts.length ? { facts } : {}) }
+  let remaining = 10 - (raw.score as number)
+  const candidates = Array.isArray(raw.items) ? raw.items.slice(0, 100).flatMap((value, index): NonNullable<NeedScore['items']> => {
+    const where = `${at}.items[${index}]`
+    if (!isRecord(value)) { problems.drop(where, 'not an object'); return [] }
+    const place = oneLine(value.at, 500)
+    if (!place || (locations && place !== 'project' && !locations.has(place))) { problems.drop(where, 'location is not in the review'); return [] }
+    const action = oneLine(value.do, 200)
+    const why = oneLine(value.why, 200)
+    if (!action || !why) { problems.drop(where, 'invalid action or reason'); return [] }
+    if (!oneOf(['small', 'medium', 'large'] as const, value.effort)) { problems.drop(where, 'invalid effort'); return [] }
+    if (!Number.isInteger(value.gain) || (value.gain as number) < 1 || (value.gain as number) > remaining) { problems.drop(where, 'invalid gain'); return [] }
+    return [{ at: place, do: action, why, gain: value.gain as number, effort: value.effort, by: 'reviewer' }]
+  }) : []
+  const items = candidates.sort((a, b) => b.gain - a.gain).filter(item => {
+    if (item.gain > remaining) return false
+    remaining -= item.gain
+    return true
+  }).slice(0, 5)
+  return { score: raw.score as number, evidence, ...(facts.length ? { facts } : {}), ...(items.length ? { items } : {}) }
 }
 
 /**
@@ -982,7 +1000,7 @@ function needScoreOf(raw: unknown, at: string, problems: Problems): NeedScore | 
  * score a whole number from 1 to 10 with one line of evidence. A score that does not hold is dropped; with none left,
  * or no known kind, nothing is rated. Never a guessed number.
  */
-function needsOf(value: unknown, problems: Problems): Answered | undefined {
+function needsOf(value: unknown, problems: Problems, locations: ReadonlySet<string>): Answered | undefined {
   if (value === undefined) return undefined
   if (!isRecord(value)) {
     problems.drop('needs', 'not an object')
@@ -996,7 +1014,7 @@ function needsOf(value: unknown, problems: Problems): Answered | undefined {
   const scores: Answered['scores'] = {}
   for (const criterion of NEED_CRITERIA) {
     if (raw[criterion] === undefined) continue
-    const kept = needScoreOf(raw[criterion], `needs.scores.${criterion}`, problems)
+    const kept = needScoreOf(raw[criterion], `needs.scores.${criterion}`, problems, locations)
     if (kept) scores[criterion] = kept
   }
   if (!Object.keys(scores).length) {
@@ -1037,7 +1055,7 @@ function claimsOf(value: unknown, known: readonly Claim[], problems: Problems): 
  * `{ scores }`. Only the criteria asked for are read, each as the first answer's are; `why` says in a line what a
  * criterion asked for lacked, so a later try and the review can say it.
  */
-export function readRatings(text: string, asked: readonly NeedCriterion[], wantKind: boolean): { kind?: NeedKind; scores: Answered['scores']; why: string[] } {
+export function readRatings(text: string, asked: readonly NeedCriterion[], wantKind: boolean, locations: ReadonlySet<string> = new Set()): { kind?: NeedKind; scores: Answered['scores']; why: string[] } {
   const found = jsonObjectIn(text, ['needs', 'scores'])
   const body = found && isRecord(found.needs) ? found.needs : found
   if (!body) return { scores: {}, why: ['the answer was no JSON object with ratings'] }
@@ -1047,7 +1065,7 @@ export function readRatings(text: string, asked: readonly NeedCriterion[], wantK
   for (const criterion of asked) {
     if (raw[criterion] === undefined) problems.list.push(`${criterion}: not in the answer`)
     else {
-      const kept = needScoreOf(raw[criterion], criterion, problems)
+      const kept = needScoreOf(raw[criterion], criterion, problems, locations)
       if (kept) scores[criterion] = kept
     }
   }
@@ -1066,7 +1084,7 @@ const withNeeds = (needs: Answered | undefined) => (needs ? { needs } : {})
  */
 export function readReviewAnswer(
   text: string,
-  known: { nodes: readonly { id: string }[]; units: readonly { id: string }[]; claims: readonly Claim[] },
+  known: { nodes: readonly { id: string; path?: string; changed_lines?: readonly number[] }[]; units: readonly { id: string }[]; claims: readonly Claim[] },
 ): ReviewAnswer {
   const found = jsonObjectIn(text, ['events', 'words', 'claims', 'map', 'needs'])
   if (!found) {
@@ -1081,7 +1099,7 @@ export function readReviewAnswer(
     map,
     words: wordsOf(found.words, new Set([...known.units.map((unit) => unit.id), ...madeUnits]), problems),
     claims: claimsOf(found.claims, known.claims, problems),
-    ...withNeeds(needsOf(found.needs, problems)),
+    ...withNeeds(needsOf(found.needs, problems, new Set(known.nodes.flatMap(node => [node.id, ...(node.changed_lines ?? []).map(line => `${node.path}:${line}`)])))),
     problems: problems.list,
   }
 }
