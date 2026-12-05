@@ -213,7 +213,7 @@ const HOBKIN_WAKE_RETRY_MS = 5 * 60000;
 // How many living jobs' replies one wake carries, so it stays well under what a message can hold. The rest go with the next.
 const JOBS_TOLD_MOST = 5;
 // The keys of the Done walk, which only the user presses.
-const WALK_EVENTS = { merge: 'done_merged', decline: 'done_declined', ask: 'done_sent_back' };
+const WALK_EVENTS = { merge: 'done_merged', mergePr: 'done_merged', decline: 'done_declined', ask: 'done_sent_back' };
 // A tick comes every second, and what is waiting rarely changes that fast.
 const PENDING_LOOK_MS = 30000;
 // A question nobody was there to see waits this long for them to come back, then joins Decisions without opening.

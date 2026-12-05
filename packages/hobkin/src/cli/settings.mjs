@@ -6,7 +6,7 @@ import { atomicJson, loadConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { assertTier, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
-import { reconcileTeamsTiers, slotReports, teamsSettingsFile, teamsTiers } from './teams-tiers.mjs';
+import { reconcileTeamsTiers, slotReports, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
 
 // A tier is a scope of its own, by its name. `all` is the chat, the checks and the routines, as it always was.
 const scopes = ['main', 'background', 'routines', 'all', ...tierNames];
@@ -207,6 +207,7 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
   }
   validateReview(review);
   const next = { ...config, tiers: own, ...(Object.keys(review).length || config.review ? { review: { ...reviewTiers(config), ...review } } : {}) };
+  const rebound = new Set();
   if (slots !== undefined) {
     validateSlots(slots, { patch: true });
     next.slots = { ...config.slots };
@@ -220,6 +221,7 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
             const levels = getSupportedThinkingLevels(model);
             if (!levels.includes(binding.effort)) throw Error(`slots.${name}.${role}.effort on ${binding.model} must be one of ${levels.join(', ')}`);
           }
+          rebound.add(teamsTiersOf[name][role]);
           pair[role] = binding;
         }
       }
@@ -230,7 +232,7 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
   }
   if (!Object.keys(own).length) delete next.tiers;
   atomicJson(join(root, 'config.json'), next);
-  const result = teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config)) : null;
+  const result = teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config), rebound) : null;
   return readTiers(root, teamsHome, result?.problem);
 }
 

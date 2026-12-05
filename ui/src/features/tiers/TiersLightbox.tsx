@@ -218,7 +218,7 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   // The list's Claude Code group for the card it is open on: its models, a line that says why there are none, or nothing.
   const slotTarget = picking?.includes('/') ? picking.split('/') as [TierId, SlotRole] : null
   const group = picking && !slotTarget ? claudeGroup(picking as TierTarget, claudeCode) : null
-  const slotOf = (tier: TierId, role: SlotRole) => shownSlot(view, slotEdits, tier, role)
+  const slotOf = (tier: TierId, role: SlotRole) => shownSlot(view, slotEdits, tier, role, saved)
   const editSlot = (tier: TierId, role: SlotRole, binding: SlotBinding | null) => {
     setSlotEdits((edits) => ({ ...edits, [tier]: { ...edits[tier], [role]: binding } }))
   }

@@ -152,13 +152,13 @@ export const SLOT_NEEDS = 'A pi-extended-teams release with the process transpor
 
 /** Child defaults are Pi's tier binding, independently of the run's Claude Code override. Followed rows are
  * derived anew from the draft: editing a read changes an inherited write, but never an explicit write. */
-export function shownSlot(view: Pick<TiersView, 'config' | 'follows' | 'checks' | 'slots'>, edits: SlotEdits, tier: TierId, role: SlotRole): SlotReport {
+export function shownSlot(view: Pick<TiersView, 'config' | 'follows' | 'checks' | 'slots'>, edits: SlotEdits, tier: TierId, role: SlotRole, savedConfig = view.config): SlotReport {
   const saved = view.slots?.[tier][role]
   const edit = edits[tier]?.[role]
   if (edit) return edit.engine === 'pi' ? { ...edit, follows: null, runs: true } : { ...edit, follows: null, runs: false, needs: SLOT_NEEDS }
   if (edit === undefined && saved?.follows === null) return saved
   if (role === 'write') {
-    const read = shownSlot(view, edits, tier, 'read')
+    const read = shownSlot(view, edits, tier, 'read', savedConfig)
     // A user's external harness belongs to its own favorite, not to the other role's inherited binding.
     if (read.follows === null && read.engine !== 'external') {
       if (saved?.follows === 'read' && saved.model === read.model && saved.effort === read.effort && saved.engine === read.engine) return saved
@@ -166,7 +166,9 @@ export function shownSlot(view: Pick<TiersView, 'config' | 'follows' | 'checks' 
     }
   }
   const { model, effort } = shownTier(view, tier)
-  if (saved?.follows === 'tier' && saved.model === model && saved.effort === effort) return saved
+  // Until the effective tier changes, the host knows the child model; the window may only have a cached lead.
+  const before = shownTier({ ...view, config: savedConfig }, tier)
+  if (saved?.follows === 'tier' && before.model === model && before.effort === effort) return saved
   const status = saved?.engine === 'pi' && !saved.runs ? { runs: false as const, needs: saved.needs } : { runs: true as const }
   return { engine: 'pi', model, effort, follows: 'tier', ...status }
 }

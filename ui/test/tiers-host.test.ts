@@ -122,6 +122,16 @@ test('Reads and Writes follow the tier until bound; only an inherited write foll
   assert.equal(tiersChange(view, view), null)
 })
 
+test('untouched inherited slots show the host default, not the cached lead', () => {
+  const inherited = { engine: 'pi', model: null, effort: 'medium', follows: 'tier', runs: true } as const
+  const slots = Object.fromEntries(Object.keys(HOST.tiers).map(tier => [tier, { read: inherited, write: inherited }])) as NonNullable<TiersView['slots']>
+  const view = fromHost({ ...HOST, slots, lead: { model: null, effort: 'medium' } }, SHOWN)
+  assert.deepEqual(shownSlot(view, {}, 'mid', 'read'), inherited)
+  assert.deepEqual(shownSlot(view, {}, 'mid', 'write'), inherited)
+  const draft = { ...view, config: { ...view.config, lead: { model: 'pi/new', effort: 'high' as const } } }
+  assert.deepEqual(shownSlot(draft, {}, 'mid', 'write', view.config), { ...inherited, ...draft.config.lead })
+})
+
 test('a reported profile keeps its name and refusal until that slot is rebound', () => {
   const view = fromHost(HOST, SHOWN)
   const profile = { engine: 'external', model: 'write-critical', kind: 'claude', effort: 'high', follows: null, runs: false, needs: 'Transport required' } as const

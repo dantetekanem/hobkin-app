@@ -77,6 +77,22 @@ test('the window saves role patches without changing runs; the very next child s
   assert.deepEqual(await applyHostTiers(root, { slots: { fast: { read: null } } }, catalog, user), before)
 })
 
+test('only rebinding that exact slot replaces a personal favorite', async (t) => {
+  const root = await home(t)
+  const user = temporaryDirectory(t)
+  const file = join(user, '.pi', 'agent', 'pi-extended-teams', 'settings.json')
+  const pi = { engine: 'pi', model: 'fake/strong', effort: 'high' } as const
+  const apply = (slots: NonNullable<Parameters<typeof applyHostTiers>[1]['slots']>) => applyHostTiers(root, { slots }, catalog, user)
+  await apply({ fast: { read: pi } })
+  const settings = JSON.parse(readFileSync(file, 'utf8'))
+  settings.favoriteModels['read-collect'].harness = 'personal'
+  settings.externalHarnesses = { personal: { kind: 'claude' } }
+  writeFileSync(file, JSON.stringify(settings))
+  assert.equal((await apply({ mid: { write: pi } })).slots?.fast.read.engine, 'external')
+  assert.equal((await apply({ fast: { read: pi } })).slots?.fast.read.engine, 'pi')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).externalHarnesses, settings.externalHarnesses)
+})
+
 test('a broken teams projection reports the problem once without refusing the config save', async (t) => {
   const root = await home(t)
   const user = temporaryDirectory(t)

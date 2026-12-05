@@ -42,7 +42,7 @@ export const useTiers = create<TiersState>()(
       openTiers: (focus) => set({ open: true, focus: focus ?? null }),
       closeTiers: () => set({ open: false }),
       applyTiers: (config, review, edits) => set((state) => ({ config, ...(review ? { review } : {}), ...(edits ? {
-        slots: Object.fromEntries(TIER_IDS.map((tier) => [tier, Object.fromEntries(SLOT_ROLES.map((role) => [role, shownSlot({ ...state, config }, edits, tier, role)]))])) as SlotReports,
+        slots: Object.fromEntries(TIER_IDS.map((tier) => [tier, Object.fromEntries(SLOT_ROLES.map((role) => [role, shownSlot({ ...state, config }, edits, tier, role, state.config)]))])) as SlotReports,
       } : {}), open: false })),
       receiveHostTiers: (host) => set((state) => fromHost(host, state)),
       receiveTiers: (view) => set(view),

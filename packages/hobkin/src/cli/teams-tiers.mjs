@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { homedir } from 'node:os';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -24,11 +25,15 @@ export const teamsTiersOf = {
  */
 export const teamsSettingsFile = home => join(home, '.pi', 'agent', 'pi-extended-teams', 'settings.json');
 
-// The prefix is the ownership boundary. Every other profile is the user's, including one whose args match ours.
-const owned = harness => typeof harness === 'string' && harness.startsWith('hobkin-');
-const foreign = harness => harness != null && !owned(harness);
+// Teams 2.8.1 also reads these legacy names when no canonical favorite overrides them.
+const legacySlot = { 'read-collect': 'reading-fast', 'read-review': 'reading-default', 'read-critical': 'reading-hard', 'write-patch': 'writing-basic', 'write-system': 'writing-hard' };
+const favoriteAt = (favorites, slot) => favorites[slot] ?? (legacySlot[slot] ? favorites[legacySlot[slot]] : undefined);
 
-/** Explicit distinguishes choosing a new binding from synchronizing a default: only the former displaces a user's harness. */
+// Keep provenance beside (not inside) profiles: teams rejects extra fields inside one.
+// A profile edited since we created it belongs to the user again.
+const owned = (name, profiles, managed) => typeof name === 'string' && Object.hasOwn(managed, name) && Object.hasOwn(profiles, name) && isDeepStrictEqual(managed[name], profiles[name]);
+
+/** `explicit` describes the saved binding, not whether the current settings change edited it. */
 export function teamsTiers(config) {
   const wanted = {};
   for (const name of tierNames) {
@@ -55,19 +60,19 @@ function slotStatus(binding, problem) {
  * name, not the Pi binding the tier would otherwise supply, is what the window can honestly show for it. */
 export function slotReports(config, teamsHome, writeProblem) {
   const current = teamsHome ? readTeamsSettings(teamsSettingsFile(teamsHome), Object.values(teamsTiersOf).flatMap(Object.values)) : {};
-  const { favoriteModels = {}, externalHarnesses = {} } = current.settings ?? {};
+  const { favoriteModels = {}, externalHarnesses = {}, hobkinManagedProfiles = {} } = current.settings ?? {};
   return Object.fromEntries(tierNames.map(name => [name, Object.fromEntries(slotRoles.map(role => {
     let binding = slotBinding(config, name, role);
-    const favorite = favoriteModels?.[teamsTiersOf[name][role]];
+    const favorite = favoriteAt(favoriteModels ?? {}, teamsTiersOf[name][role]);
     const issue = writeProblem ?? current.problem;
     let problem = issue ? `The teams settings file ${issue}.` : null;
-    if (foreign(favorite?.harness)) {
+    if (favorite?.harness != null && !owned(favorite.harness, externalHarnesses, hobkinManagedProfiles)) {
       const profile = Object.hasOwn(externalHarnesses, favorite.harness) ? externalHarnesses[favorite.harness] : null;
       const kind = profile?.kind;
       binding = { engine: 'external', model: typeof favorite.harness === 'string' ? favorite.harness : null, effort: favorite.thinking ?? null, follows: null,
         ...(['claude', 'opencode', 'amp', 'codex'].includes(kind) ? { kind } : {}) };
       if (!profile) problem = favorite.harness && typeof favorite.harness === 'string' ? `An externalHarnesses profile named ${favorite.harness}.` : 'The name of an externalHarnesses profile.';
-    } else if (!binding.model && favorite?.model && !owned(favorite.harness)) {
+    } else if (!binding.model && favorite?.model && !favorite.harness) {
       binding = { ...binding, model: favorite.model, effort: favorite.thinking ?? null };
     }
     return [role, slotStatus(binding, problem)];
@@ -99,6 +104,7 @@ function readTeamsSettings(file, slots) {
   if (!isObject(settings)) return { problem: 'does not hold a settings object' };
 
   if ('externalHarnesses' in settings && !isObject(settings.externalHarnesses)) return { problem: 'has externalHarnesses that is not an object' };
+  if ('hobkinManagedProfiles' in settings && !isObject(settings.hobkinManagedProfiles)) return { problem: 'has hobkinManagedProfiles that is not an object' };
   const favorites = settings.favoriteModels ?? {};
   if (!isObject(favorites)) return { problem: 'has favoriteModels that is not an object' };
   const oddSlot = slots.find(slot => favorites[slot] != null && !isObject(favorites[slot]));
@@ -109,39 +115,52 @@ function readTeamsSettings(file, slots) {
 
 /** Reconcile slot-owned fields and profiles in one write. A user's harness owns its entire favorite until explicitly
  * displaced; the profile itself never changes. A tier following Pi's unnamed default leaves ordinary favorites alone. */
-export function writeTeamsTiers(file, wanted, previous = {}) {
+export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()) {
   const current = readTeamsSettings(file, Object.keys(wanted));
   if (current.problem) return current;
 
   const { target, settings } = current;
   const favoriteModels = { ...settings.favoriteModels };
   const profiles = { ...settings.externalHarnesses };
+  const managed = { ...settings.hobkinManagedProfiles };
+  const claimed = name => owned(name, profiles, managed);
   let changed = false;
-  for (const [slot, { model, thinking, harness, explicit }] of Object.entries(wanted)) {
-    const tier = favoriteModels[slot] ?? {};
-    if (foreign(tier.harness) && !explicit) continue;
+  for (const [slot, { model, thinking, harness }] of Object.entries(wanted)) {
+    const tier = favoriteAt(favoriteModels, slot) ?? {};
+    if (tier.harness != null && !claimed(tier.harness) && !rebound.has(slot)) continue;
     // Resetting to an unnamed Pi default must release our last override, without clearing an unrelated Pi favorite.
     const old = previous[slot];
     const released = old?.explicit !== undefined && !tier.harness && tier.model === old.model && tier.thinking === old.thinking;
-    if (!model && !owned(tier.harness) && !released) continue;
+    if (!model && !claimed(tier.harness) && !released) continue;
     const next = { ...tier };
     if (model) Object.assign(next, { model, thinking });
     else { delete next.model; delete next.thinking; }
     if (harness) {
-      next.harness = harness;
-      const profile = { kind: 'claude', args: ['--model', model, '--effort', thinking] };
-      if (JSON.stringify(profiles[harness]) !== JSON.stringify(profile)) { profiles[harness] = profile; changed = true; }
-    } else if (owned(tier.harness) || explicit) delete next.harness;
+      let name = harness;
+      for (let suffix = 2; Object.hasOwn(profiles, name) && !claimed(name); suffix++) name = `${harness}-${suffix}`;
+      next.harness = name;
+      if (!claimed(name)) {
+        managed[name] = profiles[name] = { kind: 'claude', args: ['--model', model, '--effort', thinking] };
+        changed = true;
+      }
+    } else delete next.harness;
     if (JSON.stringify(next) !== JSON.stringify(tier)) { favoriteModels[slot] = next; changed = true; }
   }
   const used = new Set(Object.values(favoriteModels).map(tier => tier?.harness));
-  for (const key of Object.keys(profiles)) {
-    if (owned(key) && !used.has(key)) { delete profiles[key]; changed = true; }
+  for (const name of Object.keys(managed)) {
+    if (claimed(name) && used.has(name)) continue;
+    if (claimed(name)) delete profiles[name];
+    delete managed[name];
+    changed = true;
   }
   if (!changed) return { changed };
 
   try {
-    atomicJson(target, { ...settings, favoriteModels, ...(settings.externalHarnesses || Object.keys(profiles).length ? { externalHarnesses: profiles } : {}) });
+    atomicJson(target, {
+      ...settings, favoriteModels,
+      ...(settings.externalHarnesses || Object.keys(profiles).length ? { externalHarnesses: profiles } : {}),
+      ...(settings.hobkinManagedProfiles || Object.keys(managed).length ? { hobkinManagedProfiles: managed } : {}),
+    });
   } catch (error) {
     return { problem: `cannot be written (${error.code ?? error.message})` };
   }
@@ -159,8 +178,8 @@ function projectionVersion(file) {
 
 /** Both the confirming window and the tick reconcile the whole projection. A failure is a notice, not a failed
  * config save. Its key includes the file version so the next tick cannot tell the same problem twice. */
-export function reconcileTeamsTiers(root, file, wanted, previous) {
-  const result = writeTeamsTiers(file, wanted, previous);
+export function reconcileTeamsTiers(root, file, wanted, previous, rebound) {
+  const result = writeTeamsTiers(file, wanted, previous, rebound);
   if (result.problem) {
     const version = projectionVersion(file);
     try {

@@ -247,11 +247,34 @@ test('eight slots, with read inherited by write, use profiles for the exact Clau
   assert.match(report.max.write.needs, /process transport.*2.8.1.*Herdr/);
 
   const pi = { engine: 'pi', model: 'private/api-model', effort: 'medium' };
-  writeTeamsTiers(file, teamsTiers({ ...config, slots: { mid: { write: high }, max: { write: pi } } }));
+  writeTeamsTiers(file, teamsTiers({ ...config, slots: { mid: { write: high }, max: { write: pi } } }), teamsTiers(paired), new Set(['write-critical']));
   const after = read(file);
   assert.deepEqual(after.favoriteModels['write-critical'], { model: pi.model, thinking: pi.effort, note: 'keep' });
   assert.deepEqual(after.favoriteModels['write-patch'], { model: config.background.model, thinking: config.background.effort });
   assert.deepEqual(after.externalHarnesses, { mine, 'hobkin-haiku-high': saved.externalHarnesses['hobkin-haiku-high'] });
+});
+
+test('reconciliation preserves personal profiles even when their names collide with generated names', () => {
+  const file = teamsSettingsFile(place());
+  const mine = { kind: 'claude', args: ['--model', 'personal'] };
+  const profiles = { 'hobkin-my-custom': mine, 'hobkin-haiku-low': mine };
+  atomicJson(file, { externalHarnesses: profiles });
+  const paired = { ...config, slots: { fast: { read: { engine: 'claude', model: 'haiku', effort: 'low' } } } };
+  writeTeamsTiers(file, teamsTiers(paired));
+  const generated = read(file).favoriteModels['read-collect'].harness;
+  assert.notEqual(generated, 'hobkin-haiku-low');
+  assert.deepEqual(read(file).externalHarnesses[generated].args, ['--model', 'haiku', '--effort', 'low']);
+  writeTeamsTiers(file, teamsTiers(config));
+  assert.deepEqual(read(file).externalHarnesses, profiles);
+});
+
+test('sync preserves a personal harness under a supported legacy slot name', () => {
+  const home = place();
+  const file = teamsSettingsFile(home);
+  atomicJson(file, { favoriteModels: { 'reading-fast': { harness: 'mine' } }, externalHarnesses: { mine: { kind: 'claude' } } });
+  writeTeamsTiers(file, teamsTiers(config));
+  assert.equal(slotReports(config, home).fast.read.model, 'mine');
+  assert.equal(read(file).favoriteModels['read-collect'], undefined);
 });
 
 test('reset to an unnamed Pi default releases the last projected child, but not a favorite the user has since changed', () => {

@@ -95,7 +95,7 @@ export function whyWorkModeWaits(mode, now) {
  */
 export function handOff(root, { project, item, why, now, also = {} }, { asked, doing, did, to }) {
   const withMainAgent = { until: new Date(now + WITH_MAIN_AGENT_MS).toISOString(), doing };
-  updateItem(root, project.slug, item.id, { ...also, withMainAgent }, now);
+  updateItem(root, project.slug, item.id, { ...also, withMainAgent, producingRunId: null }, now);
 
   const named = `"${item.title}" on ${nameOf(project)}`;
   const message = `${why.charAt(0).toUpperCase()}${why.slice(1)}, so the main agent starts a session to ${to(named)}.`;
@@ -646,7 +646,7 @@ export async function mergePullRequest(root, reference, id, { head = null, url =
   closeMergedPull(root, project.slug, merged, pull, now);
 
   const named = `the PR for "${item.title}" on ${nameOf(project)}`;
-  return reply(`Merged ${named}.`, { told: toldOfMerge(project, merged, 'merged the PR', `Merged ${named}: ${address}.`) });
+  return reply(`Merged ${named}.`, { runId: item.producingRunId || undefined, told: toldOfMerge(project, merged, 'merged the PR', `Merged ${named}: ${address}.`) });
 }
 
 function recordExplicitHead(root, project, item, head, now, verified = false) {
