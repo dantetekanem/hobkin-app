@@ -35,9 +35,18 @@ function failureLine(error) {
   return line.split(/(?<=\.)\s/)[0].replace(/\.$/, '').slice(0, 200) || 'it gave no reason';
 }
 
-export function startupFailureLine(error) {
-  const [, stderr] = /^Command failed:[^\n]*\n([^\n]+)/.exec(error) ?? [];
-  return `The project look could not start: ${failureLine(stderr || error)}.`;
+export function startupFailureLine(error, run = {}) {
+  const task = run.title || 'The Work task';
+  const raw = String(error ?? '');
+  const conflict = /(?:already checked out at|already used by worktree at)/i.test(raw);
+  const license = /You have not agreed to the Xcode license agreements/i.test(raw);
+  const reason = conflict ? 'The branch is already open in another checkout.'
+    : license ? 'The Mac requires acceptance of the Xcode license before Git can run.'
+      : 'The setup failed for an unknown reason.';
+  const next = conflict ? 'resolve the checkout conflict without disturbing existing work'
+    : license ? 'arrange acceptance of the Xcode license'
+      : 'inspect the error details and resolve the setup problem';
+  return `${task} could not start. ${reason} This attempt produced no findings for the task. Next step for the Work owner: ${next} before trying again.`;
 }
 
 export function lookStartupFailed({ status, work, result, startedAt, finishedAt }) {
@@ -60,7 +69,7 @@ export function lookStartupIncidents(runs) {
       continue;
     }
     const error = String(run.result.error ?? '').trim();
-    incidents.set(run.id, { line: startupFailureLine(error), repeated: previous.get(run.scheduleId) === error });
+    incidents.set(run.id, { line: startupFailureLine(error, run), repeated: previous.get(run.scheduleId) === error });
     previous.set(run.scheduleId, error);
   }
   return incidents;
@@ -72,14 +81,14 @@ export function lookStartupIncidents(runs) {
  * restarted after Pi crashed in its code tool (`code-tool-crash.mjs`) says so: first when it failed again, last when it
  * finished, so its own first line still leads.
  */
-export function runReport(result) {
+export function runReport(result, run) {
   if (result.status === 'failed') {
     const line = failureLine(result.error);
     let opening = `The run failed: ${line}.`;
-    if (result.failurePhase === 'startup') opening = startupFailureLine(result.error);
+    if (result.failurePhase === 'startup') opening = startupFailureLine(result.error, run);
     else if (result.restarted) opening = `${RESTARTED} The restarted run failed: ${line}.`;
     const raw = [result.restarted?.error, result.error].filter(Boolean).join('\n\n').trim();
-    return [opening, result.text?.trim(), raw && raw !== line && raw !== `${line}.` && errorDetails(raw)].filter(Boolean).join('\n\n');
+    return [opening, result.text?.trim(), raw && (result.failurePhase === 'startup' || (raw !== line && raw !== `${line}.`)) && errorDetails(raw)].filter(Boolean).join('\n\n');
   }
   const report = result.status === 'incomplete' && result.workCheckpoint?.quiet === false
     ? checkpointText(result.text || result.error || 'No result text.')

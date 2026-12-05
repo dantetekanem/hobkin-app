@@ -136,13 +136,16 @@ const coveredEntry = report => ({
   outcome: report.outcome,
   triage: triageLine(report),
   // A short version may have misinterpreted a failed worker's partial reply. Use its saved failure opening instead.
-  ...(report.startupFailure && { startup: true }),
+  ...((report.startupFailure || isStartupOpening(reportText(report.body).split('\n', 1)[0])) && { startup: true }),
   text: report.outcome === 'failed' ? report.startupFailure?.line ?? failureOpening(report.body) : report.short ?? excerpt(report.body),
 });
+
+const isStartupOpening = line => line.includes(' could not start. ') && line.includes('Next step for the Work owner:');
 
 function failureOpening(body) {
   const opening = reportText(body).split('\n', 1)[0];
   return /^(?:The run failed:|Pi crashed in its code tool, and hobkin restarted it\. The restarted run failed:)/.test(opening)
+    || isStartupOpening(opening)
     ? opening : 'The worker did not complete.';
 }
 
@@ -206,7 +209,7 @@ function failedRunsText(failures, summary) {
   const startups = failures.filter(report => report.startup).length;
   const workers = failures.length - startups;
   const outcomes = [];
-  if (startups) outcomes.push(`${plural(startups, 'project look')} could not start`);
+  if (startups) outcomes.push(`${plural(startups, 'Work task')} could not start`);
   if (workers) outcomes.push(`${plural(workers, 'worker run')} failed to finish`);
   const headline = `Blocked: ${outcomes.join('; ')}.`;
   const lines = failures.map(({ title, id, text, at }) => {

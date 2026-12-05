@@ -784,7 +784,7 @@ export class HobkinRuntime {
       if (result.status === 'interrupted' && this.active.get(id)?.userStop) run.userStop = this.active.get(id).userStop;
       // A durable hobkin's turn answers on its own page and keeps no report.
       if (run.kind !== 'main' && !run.hobkin && !isQuietRun({ status: result.status, result })) {
-        saveReport(this.directory, id, runReport(result));
+        saveReport(this.directory, id, runReport(result, run));
       }
       Object.assign(run, {
         status: result.status,

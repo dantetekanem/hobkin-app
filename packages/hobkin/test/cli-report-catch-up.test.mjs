@@ -135,6 +135,27 @@ test('catch-up alerts once per continuous identical look startup failure and ret
   assert.equal(Object.values((await app.runtime.state()).runs).filter(r => r.work?.lane === 'look').length, 9);
 });
 
+test('a Work startup failure keeps its plain summary in the saved report and catch-up input', async t => {
+  const root = home(t);
+  const { app } = await openHobkin(t, root);
+  const title = 'Finances: Recover exact Wealthsimple upload membership';
+  const error = "Command failed: git switch receipts\nfatal: 'receipts' is already checked out at '/work/financeapp-pr128-db-receipts'";
+  await app.runtime.admit({ id: 'startup-conflict', kind: 'background', title, scheduleId: 'work.finances.do', work: { lane: 'do', slug: 'finances' } });
+  await app.runtime.finish('startup-conflict', { status: 'failed', failurePhase: 'startup', error });
+  await app.refresh();
+  const body = Object.values(app.snapshot.reports).find(report => report.id === 'startup-conflict').body;
+  const opening = body.split('\n')[0];
+  assert.ok(opening.startsWith(`${title} could not start.`));
+  assert.ok(body.includes(error));
+  startCatchUp(root, app);
+  await catchUpIdle(root);
+  await app.refresh();
+  const digest = Object.values(app.snapshot.reports).find(report => report.scheduleId === 'catch-up').body;
+  assert.ok(digest.includes(opening));
+  assert.match(digest, /Work task could not start/);
+  assert.ok(!digest.includes('/work/financeapp-pr128-db-receipts'));
+});
+
 test('a caught-up report is still unopened in report-attention.json', t => {
   const root = home(t);
   const telemetry = Telemetry.open(root, STARTED);

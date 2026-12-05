@@ -145,6 +145,22 @@ test("a failed run's report opens with one plain line, and the raw error with it
   assert.equal(runReport({ status: 'failed' }), 'The run failed: it gave no reason.');
 });
 
+test('Work startup reports explain a checkout conflict without exposing paths in the opening', () => {
+  const error = "Command failed: git switch receipts\nfatal: 'receipts' is already checked out at '/work/financeapp-pr128-db-receipts'";
+  const run = { title: 'Finances: Recover exact Wealthsimple upload membership', work: { lane: 'do' } };
+  const result = { status: 'failed', failurePhase: 'startup', error };
+  const report = runReport(result, run);
+  assert.match(report, /^Finances: Recover exact Wealthsimple upload membership could not start\. The branch is already open in another checkout\./);
+  assert.match(report, /This attempt produced no findings/);
+  assert.match(report, /Work owner: resolve the checkout conflict/);
+  assert.ok(report.includes(details(error)));
+  assert.ok(!report.split('<details>')[0].includes('/work/'));
+  const unknown = runReport({ ...result, error: 'Unexpected /private/path' }, run);
+  assert.match(unknown, /The setup failed for an unknown reason/);
+  assert.ok(unknown.endsWith(details('Unexpected /private/path')));
+  assert.match(runReport({ ...result, failurePhase: 'run', error: 'Tests failed' }, run), /^The run failed: Tests failed\./);
+});
+
 test("a failed run's partial report follows its line, and an error that is only that line is not repeated", () => {
   assert.equal(runReport({ status: 'failed', text: '# Partial evidence\n\nCollected before failure.', error: 'Tool failed' }),
     'The run failed: Tool failed.\n\n# Partial evidence\n\nCollected before failure.');
