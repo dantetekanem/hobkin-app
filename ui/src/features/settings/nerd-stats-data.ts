@@ -70,6 +70,22 @@ export interface TokenTotals {
   responses: number
 }
 
+/** Exact parent run only; never substitute another turn or include helper usage. */
+export function usageForRun(telemetry: Pick<RunTelemetry, 'runs'> | null | undefined, runId: string | null) {
+  return telemetry?.runs.find((run) => run.runId === runId)?.performance ?? null
+}
+
+/** A durable hobkin's usage run: the turn in flight, or else its last turn, only once the conversation read has caught up to it. */
+export function hobkinUsageRun(hobkin: { run: string | null; turns: number } | undefined, lastTurn: { n: number; run: string } | undefined): string | null {
+  if (!hobkin) return null
+  return hobkin.run ?? (lastTurn && lastTurn.n === hobkin.turns ? lastTurn.run : null)
+}
+
+/** The usage shown may be old: the host's link is down, or its telemetry says it is stale or offline. */
+export function usageStale(link: string, telemetry: Pick<RunTelemetry, 'stale' | 'connection'> | null | undefined): boolean {
+  return link !== 'open' || telemetry?.stale === true || telemetry?.connection === 'offline'
+}
+
 const plus = (sum: number, scalar: { value: number | null }) => sum + (scalar.value ?? 0)
 
 /** Totals across the runs the host still holds (at most 100), never one run on its own. Null without telemetry. */

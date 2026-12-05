@@ -1,5 +1,8 @@
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { usageForRun, usageStale } from '@/features/settings/nerd-stats-data.ts'
+import { AgentUsage } from './AgentUsage.tsx'
+import { useHost } from '@/lib/host/index.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
 import { AgentModelLine } from '@/app/AgentModelChoice.tsx'
 import type { RunningAgent } from '@/app/running-agents.ts'
@@ -78,6 +81,7 @@ interface PageHeaderProps {
   status?: string | null
   /** How full its context is, shown left of End (`083-context-meter`). Nothing shows without one. */
   context?: AgentContext | null
+  usageRunId: string | null
 }
 
 /**
@@ -87,7 +91,9 @@ interface PageHeaderProps {
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.
  */
-export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null }: PageHeaderProps) {
+export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null, usageRunId }: PageHeaderProps) {
+  const usage = useHost((state) => usageForRun(state.snapshot.telemetry, usageRunId))
+  const stale = useHost((state) => usageStale(state.link, state.snapshot.telemetry))
   const still = useStill()
   // A page sharing the screen starts its header where its place on it leaves room (`091-agents-in-a-grid`).
   const pane = usePane()
@@ -243,6 +249,7 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
           </Button>
         ) : null}
       </div>
+      <AgentUsage usage={usage} stale={stale} />
       <AnimatePresence initial={false}>
         {end && asking ? (
           <motion.div
