@@ -1486,7 +1486,8 @@ for (const status of ['completed', 'failed', 'interrupted']) {
       // Each entry says when hobkin first saw it (`cli-job-activity.test.mjs`).
       assert.ok(terminal.jobActivity.ending.every(entry => Number.isFinite(entry.at)));
       assert.deepEqual(terminal.jobActivity.ending.map(({ at, ...entry }) => entry), [
-        { id: 'message:1:0', kind: 'assistant', text: 'Final assistant text\n' },
+        // The words ended, so their block says so, as one streamed in parts does once it is whole.
+        { id: 'message:1:0', kind: 'assistant', text: 'Final assistant text\n', state: 'completed' },
         { id: 'tool:read', kind: 'tool', name: 'read', state: status === 'failed' ? 'failed' : 'completed', input: '{\n  "path": "fixture.txt"\n}', output: 'Final tool output\n' },
       ]);
       assert.equal(terminal.runs.find(run => run.id === 'ending').state, status);
