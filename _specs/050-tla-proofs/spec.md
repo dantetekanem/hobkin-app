@@ -188,6 +188,8 @@ Partial formal coverage: [`ProofVerdict.tla`](../tla/review/ProofVerdict.tla) an
 
 A10 partial display coverage: [`ProofFold.tla`](../tla/review/ProofFold.tla) and [`ProofFold.cfg`](../tla/review/ProofFold.cfg) model `Fold` and its initial, fold and stutter safety theorems. The bounded tree has two shallow proved branches with one deep child each. The folded view retains shallow rows and exposes unfinished children. `ui/test/proof-fold-conformance.test.ts` compares all 25 child-status combinations through `proofRows` and `foldRows`, rejecting a projection that hides all deep rows. This local projection assumes well-formed depth order and does not model shared work transitions; rendering, larger trees and math modes remain separate evidence.
 
+Proof-page error ownership: [`ProofReadProblemOwner.tla`](../tla/review/ProofReadProblemOwner.tla) and [`ProofReadProblemOwner.cfg`](../tla/review/ProofReadProblemOwner.cfg) check that a whole-run read failure is only shown for its own run and connection owner. The model covers one mounted live page and omits polling timing, cache behavior and native rendering.
+
 Remaining: A1–A10 and A12–A24, including the joint run-record/review/landing invariants with [011](../011-work/spec.md), [032](../032-change-review/spec.md) and [049](../049-yolo-mode/spec.md), require separate models and coverage. Process termination, event rate, install integrity and live/visual behavior (A7–A10, A12, A16, A22) require empirical checks; this model cannot establish them.
 
 - A1. `hobkin/test/cli-proof.test.mjs`, against SANY and TLC output recorded in `hobkin/test/fixtures/tlc/`, so the tests need no Java.
