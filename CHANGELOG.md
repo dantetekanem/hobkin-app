@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3 — 2026-12-05
+
+- The New hobkin dialog remembers your model choice across refreshes. Press Enter to start while settings load; if the tier now uses a different provider, the dialog asks you to try again rather than starting it there.
+- Command rows now center the terminal icon, label, command, exit status and chevron on the same line.
+
 ## 0.5.2 — 2026-12-05
 
 - Subagents can run on models from different providers, so a tier can read on one subscription's quota and write on another's, and every finished run records the model that ran it.

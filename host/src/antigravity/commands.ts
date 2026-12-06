@@ -291,7 +291,7 @@ export class AntigravityCommands {
       initId = send('initialize', {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: 'hobkin', version: '0.5.2' },
+        clientInfo: { name: 'hobkin', version: '0.5.3' },
       })
     })
   }
