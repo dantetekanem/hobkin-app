@@ -10,14 +10,18 @@ import { mountView, passing, readViews, stillMotion } from './view-draws.ts'
 const target = { name: 'studio', workerId: '281062ff-8c17-4cb1-86b6-a0c778b403b1', pairedAt: '2026-12-03T00:00:00.000Z', pairingId: 'a'.repeat(64) }
 const machine = { ...target, eligible: true, revoked: false, free: 1, slots: 1, occupied: 0, reachable: true, capabilities: ['durable-chat-v1', 'workspace-chat-v1', 'test-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1'] }
 const cwd = '/project', home = '/test-home'
-const state = { home, epoch: 1, link: 'open', snapshot: { work: { projects: [{ name: 'Project', slug: 'project', path: cwd }] } } }
+const state = { home, epoch: 1, link: 'open', models: null as { models: unknown[] } | null, snapshot: { work: { projects: [{ name: 'Project', slug: 'project', path: cwd }] } } }
 const launches: unknown[][] = []
 const openedChats: string[] = []
 const inventory: (string | undefined)[] = []
 let chooseFolder: ((value: string) => void) | undefined
 const last: { cwd: string; engine: import('../src/features/hobkins/rules.ts').EngineChoice } = { cwd, engine: { kind: 'tier', tier: 'mid' } }
 const claudeCode = { status: { installed: true }, settings: { tiers: { max: { model: 'opus', effort: 'max' } } } }
+const claudeStore = { state: claudeCode as typeof claudeCode | null }
+const sheet = { open: true, last, routes: null as { home: string; claude: { installed: boolean; tiers: typeof claudeCode.settings.tiers } } | null,
+  closeSheet() {}, remember() {}, selectEngine() {}, cacheRoutes() {} }
 const models = [{ id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['medium'] }]
+let settingsRead = Promise.resolve()
 const command = async (...args: unknown[]) => {
   if (args[0] === 'work.ludicrous.folder') return { clean: true, reason: null }
   launches.push(args)
@@ -40,12 +44,12 @@ readViews({
   'app/view-store.ts': { useView: selectStore({ openAgentCanvas(id: string) { openedChats.push(id) } }) },
   'app/still.ts': { useStill: () => true, holdStill: (value: unknown) => value },
   'features/hobkins/intro.ts': { introSeen: () => true, markIntroSeen() {} },
-  'features/hobkins/store.ts': { useNewHobkin: selectStore({ open: true, last, closeSheet() {}, remember() {} }) },
-  'features/settings/claude-code-store.ts': { readClaudeCode: async () => null, useClaudeCode: selectStore({ state: claudeCode }) },
+  'features/hobkins/store.ts': { useNewHobkin: selectStore(sheet) },
+  'features/settings/claude-code-store.ts': { readClaudeCode: () => settingsRead, useClaudeCode: selectStore(claudeStore) },
   'features/settings/antigravity-store.ts': { readAntigravity: async () => null, useAntigravity: selectStore({ state: null }) },
   'features/tiers/store.ts': { useTiers: selectStore(tiers) },
   'features/tiers/models.ts': { useModelChoices: () => models },
-  'lib/host/client.ts': { readTiers: async () => tiers, runCommand: command },
+  'lib/host/client.ts': { hostStore: { getState: () => state }, readTiers: async () => tiers, runCommand: command },
   'lib/host/hooks.ts': { useHost: selectStore(state), useLudicrous: () => null },
   'app/stops.ts': { useStops() {} },
   'features/work/NewProjectSheet.tsx': { NewProjectSheet: () => null },
@@ -72,6 +76,84 @@ function checkbox(node: Node, name: string): Node {
   if (!input) throw Error(`Missing checkbox: ${name}`)
   return input
 }
+
+test('Enter starts the remembered tier exactly once while model settings are still being read', async () => {
+  let finish!: () => void
+  settingsRead = new Promise(resolve => { finish = resolve })
+  last.engine = { kind: 'tier', tier: 'high' }
+  launches.length = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  const view = await mountView(() => createElement(NewHobkin))
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Element')
+  Object.defineProperty(globalThis, 'Element', { configurable: true, value: class {} })
+  try {
+    await view.change(() => rows(view.container, 'FORM')[0]!.press('Enter'))
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'high' } }]])
+    await view.change(finish)
+    expect(launches).toHaveLength(1)
+  } finally {
+    finish()
+    settingsRead = Promise.resolve()
+    last.engine = { kind: 'tier', tier: 'mid' }
+    await view.unmount()
+    if (original) Object.defineProperty(globalThis, 'Element', original)
+    else Reflect.deleteProperty(globalThis, 'Element')
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('a saved tier still starts on Claude after reload, and a fresh removal disables that launch', async () => {
+  last.engine = { kind: 'tier', tier: 'max' }
+  sheet.routes = { home, claude: { installed: true, tiers: claudeCode.settings.tiers } }
+  claudeStore.state = null
+  launches.length = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  const open = () => mountView(() => createElement(NewHobkin))
+  try {
+    let view = await open()
+    const button = () => rows(view.container, 'BUTTON').find(row => row.textContent === 'Start Claude Code on This Mac')!
+    try {
+      await view.change(() => button().click())
+      expect(launches).toEqual([['hobkin.start', { cwd, selectedTier: 'max', engine: { kind: 'claude', model: 'opus', effort: 'max' } }]])
+    } finally { await view.unmount() }
+    claudeStore.state = { ...claudeCode, status: { installed: false } }
+    view = await open()
+    try {
+      expect(button().attributes.disabled).toBeDefined()
+      expect(view.container.textContent).toContain('Claude Code is not installed.')
+    } finally { await view.unmount() }
+  } finally {
+    last.engine = { kind: 'tier', tier: 'mid' }
+    sheet.routes = null
+    claudeStore.state = claudeCode
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('a remembered custom model can start before the list arrives, but not after the host removes it', async () => {
+  const kept = { kind: 'pi', model: 'openai/gpt', effort: 'medium' } as const
+  last.engine = kept
+  const known = models.splice(0)
+  launches.length = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  try {
+    for (const listed of [false, true]) {
+      state.models = listed ? { models: [] } : null
+      const view = await mountView(() => createElement(NewHobkin))
+      try {
+        const start = rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac')!
+        expect(start.attributes.disabled !== undefined).toBe(listed)
+        await view.change(() => start.click())
+        expect(launches).toEqual([['hobkin.start', { cwd, engine: kept, selectedTier: null }]])
+      } finally { await view.unmount() }
+    }
+  } finally {
+    last.engine = { kind: 'tier', tier: 'mid' }
+    models.push(...known)
+    state.models = null
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
 
 test('Use external compute adds one worker choice beside it, no rows below, and the chosen Folder is what the worker gets', async () => {
   launches.length = 0

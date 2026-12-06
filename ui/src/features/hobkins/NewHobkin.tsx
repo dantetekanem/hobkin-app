@@ -17,7 +17,7 @@ import { readAntigravity, useAntigravity } from '@/features/settings/antigravity
 import { readClaudeCode, useClaudeCode } from '@/features/settings/claude-code-store.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
-import { readTiers } from '@/lib/host/client.ts'
+import { hostStore, readTiers } from '@/lib/host/client.ts'
 import { hasHost } from '@/lib/host/frame.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
@@ -209,64 +209,89 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const config = useTiers((state) => state.config)
   const follows = useTiers((state) => state.follows)
   const checks = useTiers((state) => state.checks)
-  const models = useModelChoices()
+  const modelChoices = useModelChoices()
+  const hasModelList = useHost((state) => state.models != null)
+  const home = useHost((state) => state.home)
+  const last = useNewHobkin((state) => state.last)
+  const routes = useNewHobkin((state) => state.routes?.home === home ? state.routes : null)
+  const cacheRoutes = useNewHobkin((state) => state.cacheRoutes)
+  const selectEngine = useNewHobkin((state) => state.selectEngine)
+  const [picked, setPicked] = useState<EngineChoice>()
+  const wanted = picked ?? last.engine
+  const models = useMemo(() => {
+    if (hasModelList || modelChoices.length || wanted?.kind !== 'pi' || !wanted.model) return modelChoices
+    // The model list hasn't arrived after reload. Offer only the remembered model and effort; the host verifies both.
+    return [{ id: wanted.model, name: wanted.model, provider: wanted.model.split('/')[0]!, efforts: [wanted.effort ?? 'medium'] }]
+  }, [hasModelList, modelChoices, wanted])
   const claude = useClaudeCode((state) => state.state)
   const antigravity = useAntigravity((state) => state.state)
   const projects = useHost((state) => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
   const connected = useHost((state) => hasHost(state) && state.link === 'open')
-  const source = useHost((state) => `${state.home}:${state.epoch}`)
-  const [loaded, setLoaded] = useState<string | null>(null)
+  const epoch = useHost((state) => state.epoch)
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
+    if (!connected || !home) return
     let current = true
-    setLoaded(null)
-    if (!connected) return
     const before = useTiers.getState().config
-    Promise.all([readTiers(), readClaudeCode(), readAntigravity()]).then(([tiers]) => {
-      if (!current) return
-      const error = useClaudeCode.getState().readProblem
-      if (error) return setProblem(error)
+    void readTiers().then((tiers) => {
       const store = useTiers.getState()
-      if (before === store.config) store.receiveHostTiers(tiers)
-      setProblem(null)
-      setLoaded(source)
-    }, (error) => { if (current) setProblem(message(error)) })
+      if (current && before === store.config) store.receiveHostTiers(tiers)
+    }, () => { /* Keep the displayed tiers if the background refresh fails. */ })
+    // A quick Enter can close the form before either probe finishes. Keep its result for the next opening,
+    // but never save a response for a host that has since disconnected or changed.
+    const sameHost = () => {
+      const host = hostStore.getState()
+      return host.link === 'open' && host.home === home && host.epoch === epoch
+    }
+    void readClaudeCode().then(() => {
+      const { state, readProblem } = useClaudeCode.getState()
+      if (state && !readProblem && sameHost()) cacheRoutes(home, { claude: { installed: state.status.installed, tiers: claudeTiersOf(state.settings) ?? {} } })
+    })
+    void readAntigravity().then(() => {
+      const { state, readProblem } = useAntigravity.getState()
+      if (state && !readProblem && sameHost()) cacheRoutes(home, { antigravity: { installed: state.status.installed, tiers: antigravityTiersOf(state.settings) ?? {} } })
+    })
     return () => { current = false }
-  }, [connected, source])
-  const last = useNewHobkin((state) => state.last)
+  }, [connected, home, epoch, cacheRoutes])
   const remember = useNewHobkin((state) => state.remember)
   const prompt = useNewHobkin((state) => state.prompt)
 
+  const claudeInstalled = claude?.status.installed ?? routes?.claude?.installed ?? (wanted?.kind === 'claude')
+  const antigravityInstalled = antigravity?.status.installed ?? routes?.antigravity?.installed ?? (wanted?.kind === 'antigravity')
   const offers = useMemo(
     () =>
       engineOffers({
         tiers: { config, follows, checks },
         models,
-        claudeInstalled: claude?.status.installed === true,
-        claudeTiers: claudeTiersOf(claude?.settings) ?? {},
-        antigravityInstalled: antigravity?.status.installed === true,
-        antigravityTiers: antigravityTiersOf(antigravity?.settings) ?? {},
+        claudeInstalled,
+        claudeTiers: claude ? claudeTiersOf(claude.settings) ?? {} : routes?.claude?.tiers,
+        antigravityInstalled,
+        antigravityTiers: antigravity ? antigravityTiersOf(antigravity.settings) ?? {} : routes?.antigravity?.tiers,
         antigravityModels: antigravity?.status.models ?? [],
       }),
-    [config, follows, checks, models, claude, antigravity],
+    [config, follows, checks, models, claude, antigravity, routes, claudeInstalled, antigravityInstalled],
   )
   const folders = useMemo(() => folderOffers(projects), [projects])
-  const [wantedFolder, setCwd] = useState(last.cwd)
+  const [pickedFolder, setCwd] = useState<string>()
+  const wantedFolder = pickedFolder ?? last.cwd
   const cwd = chosenFolder(folders, wantedFolder)
-  const [wanted, setChosen] = useState<EngineChoice | null>(last.engine)
+  const awaitingFolder = useHost((state) => !state.snapshotReady) && !projects && !!wantedFolder && wantedFolder !== HOME_FOLDER
   const [busy, setBusy] = useState(false)
-  const choice = shownChoice(
-    wanted,
-    offers,
-    claudeStart(last.claude, claude?.settings),
-    antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []),
-  )
+  const resolveChoice = (next: EngineChoice | null) => shownChoice(next, offers, claudeStart(last.claude, claude?.settings),
+    antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []))
+  const choice = resolveChoice(wanted)
+  const setChosen = (next: EngineChoice) => {
+    const resolved = resolveChoice(next)
+    const engine = engineOf(resolved, models, offers)
+    const pick = engine?.kind === 'pi' ? engine : resolved
+    setPicked(pick)
+    selectEngine(pick)
+  }
   const engine = engineOf(choice, models, offers)
   const autoresearch = choice.kind === 'autoresearch'
-  const claudeMissing = engine?.kind === 'claude' && !claude?.status.installed
-  const antigravityMissing = engine?.kind === 'antigravity' && !antigravity?.status.installed
+  const claudeMissing = engine?.kind === 'claude' && !claudeInstalled
+  const antigravityMissing = engine?.kind === 'antigravity' && !antigravityInstalled
   const chooseAgain = wanted !== null && wanted.kind !== choice.kind
-  const home = useHost((state) => state.home)
   const open = useNewHobkin((state) => state.open)
   const scope = { home, project: cwd === HOME_FOLDER ? null : cwd, form: 'chat' as const }
   const [external, setExternal] = useState(false)
@@ -287,14 +312,13 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const destination = destinationName(compute.machine)
   const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
   const needsWorker = external && !compute.machine && !compute.subagents
-  const canStart = connected && loaded === source && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
+  const canStart = connected && !awaitingFolder && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const antigravityOffer = offers.find((offer): offer is AntigravityOffer => offer.kind === 'antigravity')
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
   const folder = useRef<HTMLButtonElement | null>(null)
-  // Start is disabled until the model settings and selected destination are ready, so the sheet opened with the keyboard on itself
-  // (`sheet-keyboard.ts`): once Start can be pressed it takes it, unless the user moved it to a field.
+  // A missing destination can still disable Start. Once ready it takes focus unless the user moved to a field.
   useEffect(() => {
     if (canStart && startTakesKeyboard(document.activeElement, form.current)) first.current?.focus()
   }, [canStart, first])
@@ -306,7 +330,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     try {
       const started = await runCommand('hobkin.start', { ...args, ...computeArgs })
       if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
-      remember(started, cwd, choice)
+      remember(started, cwd, engine?.kind === 'pi' ? engine : choice)
       onStarted(started.id)
     } catch (error) {
       // The host's own sentence, in place: a folder that is not there, an engine that cannot run, the most it keeps.
@@ -317,10 +341,10 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 
   const status = problem ?? (
     !connected ? 'hobkin is not connected, so nothing can start.' :
-    loaded !== source ? 'Reading model settings…' :
+    awaitingFolder ? 'Reading the saved folder…' :
     claudeMissing ? 'Claude Code is not installed.' :
     antigravityMissing ? 'Antigravity CLI is not installed.' :
-    chooseAgain ? 'The last engine is unavailable. Choose another model or mode.' :
+    chooseAgain || !engine ? 'The last engine is unavailable. Choose another model or mode.' :
     external && !allowed ? 'This mode runs on This Mac only. Uncheck Use external compute to start it here.' :
     needsWorker ? 'Choose a worker or uncheck Use external compute to stay on This Mac.' :
     computeArgs === null ? 'Choose an available worker that supports this setup.' :

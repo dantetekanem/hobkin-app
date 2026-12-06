@@ -1069,6 +1069,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       data: () => hobkin().runtime.directory,
       externalCompute: live && real,
       images: imagesForAgents,
+      tierOverrides: () => ({ claude: claudeCode.read().tiers, antigravity: antigravity.read().tiers }),
       models: async () => (await signIn.refresh(), signIn.models ?? null),
       claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
       antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),

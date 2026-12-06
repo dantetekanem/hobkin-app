@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import type { AntigravityChoice, ClaudeChoice, EngineChoice } from './rules.ts'
 
 /** A hobkin this window started. It starts with no message, so its first turn begins on its page. */
@@ -17,13 +19,33 @@ export interface SheetPrompt {
   onStarted: () => void
 }
 
+interface LaunchRoutes {
+  claude?: { installed: boolean; tiers: ClaudeTiers }
+  antigravity?: { installed: boolean; tiers: AntigravityTiers }
+}
+
+type LastChoice = { cwd: string | null; engine: EngineChoice | null; claude?: ClaudeChoice; antigravity?: AntigravityChoice }
+
+function withEngine(last: LastChoice, engine: EngineChoice): LastChoice {
+  if (engine.kind === 'autoresearch') return last
+  return {
+    ...last, engine,
+    ...(engine.kind === 'claude' && engine.model && engine.effort && { claude: { model: engine.model, effort: engine.effort } }),
+    ...(engine.kind === 'antigravity' && engine.model && engine.effort && { antigravity: { model: engine.model, effort: engine.effort } }),
+  }
+}
+
 interface NewHobkinState {
   /** The New hobkin sheet is open. */
   open: boolean
   /** The prompt this opening of the sheet carries, or null for Command+N. Kept while the sheet leaves, so it keeps its size. */
   prompt: SheetPrompt | null
   /** The last folder and ordinary engine. Autoresearch is only selected for one launch. */
-  last: { cwd: string | null; engine: EngineChoice | null; claude?: ClaudeChoice; antigravity?: AntigravityChoice }
+  last: LastChoice
+  /** Last known tier routing for this host, not account or execution permissions. */
+  routes: (LaunchRoutes & { home: string }) | null
+  cacheRoutes: (home: string, routes: LaunchRoutes) => void
+  selectEngine: (engine: EngineChoice) => void
   /** The hobkin this window started last. Its page waits for it rather than saying it ended. */
   started: (StartedHobkin & { onClaude: boolean; onAntigravity?: true }) | null
 
@@ -45,6 +67,9 @@ export const useNewHobkin = create<NewHobkinState>()(
       prompt: null,
       last: { cwd: null, engine: null },
       started: null,
+      routes: null,
+      cacheRoutes: (home, update) => set(({ routes }) => ({ routes: { ...(routes?.home === home && routes), home, ...update } })),
+      selectEngine: (engine) => { if (engine.kind !== 'autoresearch') set(({ last }) => ({ last: withEngine(last, engine) })) },
       openSheet: (prompt) => set({ open: true, prompt: prompt ?? null }),
       closeSheet: () => set({ open: false }),
       remember: (started, cwd, engine) => {
@@ -55,22 +80,14 @@ export const useNewHobkin = create<NewHobkinState>()(
             onClaude: engine.kind === 'claude',
             ...(engine.kind === 'antigravity' ? { onAntigravity: true as const } : {}),
           },
-          last: {
-            cwd,
-            engine: engine.kind === 'autoresearch' ? last.engine : engine,
-            claude: engine.kind === 'claude' && engine.model && engine.effort ? { model: engine.model, effort: engine.effort } : last.claude,
-            antigravity:
-              engine.kind === 'antigravity' && engine.model && engine.effort
-                ? { model: engine.model, effort: engine.effort }
-                : last.antigravity,
-          },
+          last: { ...withEngine(last, engine), cwd },
         }))
       },
     }),
     {
       name: 'hobkin-client-new-hobkin',
       version: 2,
-      partialize: ({ last }) => ({ last }),
+      partialize: ({ last, routes }) => ({ last, routes }),
       migrate: (saved) => {
         const last = (saved as Pick<NewHobkinState, 'last'> | null)?.last ?? { cwd: null, engine: null }
         return { last: last.engine?.kind === 'autoresearch' ? { ...last, engine: null } : last }

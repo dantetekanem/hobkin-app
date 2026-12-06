@@ -71,6 +71,19 @@ test('an Autoresearch launch never becomes the default, including after upgradin
   await sheet.persist.rehydrate()
   assert.deepEqual(sheet.getState().last.engine, claude)
   assert.equal(sheet.getState().last.cwd, '/second')
+
+  // A refresh between selecting a model and starting must not restore the previous launch.
+  const high = { kind: 'tier', tier: 'high' } as const
+  sheet.getState().selectEngine(high)
+  sheet.getState().selectEngine(research)
+  sheet.getState().cacheRoutes('/home', { claude: { installed: true, tiers: claudeTiers } })
+  assert.deepEqual(JSON.parse(saved.get(key)!).state.last.engine, high)
+  await sheet.persist.rehydrate()
+  assert.deepEqual(sheet.getState().last.engine, high)
+  assert.deepEqual(sheet.getState().routes, { home: '/home', claude: { installed: true, tiers: claudeTiers } })
+  sheet.getState().cacheRoutes('/other', { antigravity: { installed: false, tiers: {} } })
+  assert.equal(sheet.getState().routes?.claude, undefined)
+  assert.deepEqual(sheet.getState().started, { id: 'experiment', onClaude: false })
 })
 
 test('Autoresearch starts normal Home chat without automatically starting an experiment', () => {

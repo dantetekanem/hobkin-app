@@ -22,7 +22,7 @@ test('the sheet opens with the keyboard on Start when Start can be pressed', () 
   assert.equal(openingFocus(start, sheet), start)
 })
 
-test('while Start waits for the model settings, the sheet itself takes the keyboard, never the page behind', () => {
+test('when Start is disabled the sheet itself takes the keyboard, never the page behind', () => {
   const waitingStart = fakeElement('Start', { disabled: true })
 
   assert.equal(openingFocus(waitingStart, sheet), sheet)

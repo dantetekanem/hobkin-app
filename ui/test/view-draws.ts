@@ -89,11 +89,12 @@ class Node {
   checked = false
   private listeners: Record<string, (event: object) => void> = {}
   addEventListener(type: string, listener: (event: object) => void, capture = false) {
-    if (!capture && (type === 'click' || type === 'change')) this.listeners[type] = listener
+    if (!capture && (type === 'click' || type === 'change' || type === 'keydown')) this.listeners[type] = listener
   }
   removeEventListener() {}
-  private bubble(type: 'click' | 'change') {
-    const event = { type, button: 0, target: this }
+  press(key: string) { this.bubble('keydown', key) }
+  private bubble(type: 'click' | 'change' | 'keydown', key?: string) {
+    const event = { type, key, button: 0, target: this, preventDefault() {} }
     for (let node: Node | null = this; node; node = node.parentNode) node.listeners[type]?.(event)
   }
   click() {

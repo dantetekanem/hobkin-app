@@ -7,8 +7,8 @@ import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
 import type { CommandName } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
-import { antigravityChange, antigravityEngineWords } from '#shared/tiers/antigravity.ts'
-import { claudeChange, claudeEngineWords } from '#shared/tiers/claude-code.ts'
+import { antigravityChange, antigravityEngineWords, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import { claudeChange, claudeEngineWords, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 import { changeFrom } from './model-name.ts'
@@ -40,6 +40,8 @@ export interface HobkinsSeat {
   modelProblem: (model: string, effort: string) => Promise<string | null> | string | null
   /** Why Pi would not run pi-autoresearch in this folder, in plain words, or null when it would (080-autoresearch). */
   autoresearchMissing?: (cwd: string) => Promise<string | null>
+  /** The current, file-backed CLI routing overrides for tier launches. */
+  tierOverrides?: () => { claude: ClaudeTiers; antigravity: AntigravityTiers }
   /** The models Pi can use now, read again, or null while it has not listed them. */
   models?: () => Promise<ModelsState | null>
   /** The user's home folder, for a folder that starts with ~. */
@@ -52,8 +54,9 @@ type Names = Extract<CommandName, `hobkin.${string}`>
 
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
+const TIER_ROUTE_CHANGED = "This tier's harness, model, or effort changed while the launch sheet was open. Refresh the tier choices and try again. Nothing started."
 
-export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
+export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -134,6 +137,33 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
+      if (mode !== 'autoresearch' && tierOverrides) {
+        const tier = engine.kind === 'tier'
+          ? engine.tier
+          : selectedTier !== undefined && selectedTier !== null && (engine.kind === 'claude' || engine.kind === 'antigravity')
+            ? selectedTier
+            : null
+        if (tier) {
+          const { claude, antigravity } = tierOverrides()
+          const claudeChoice = claude[tier]
+          const antigravityChoice = antigravity[tier]
+          const current = claudeChoice
+            ? { kind: 'claude' as const, model: claudeChoice.model, effort: claudeChoice.effort }
+            : antigravityChoice
+              ? { kind: 'antigravity' as const, model: antigravityChoice.model, effort: antigravityChoice.effort }
+              : null
+          if (engine.kind === 'tier') {
+            if (current) throw new Unavailable(TIER_ROUTE_CHANGED)
+          } else {
+            const matching = current?.kind === 'claude' && engine.kind === 'claude'
+              ? current.model === (engine.model ?? 'default') && current.effort === (engine.effort ?? 'default')
+              : current?.kind === 'antigravity' && engine.kind === 'antigravity'
+                ? current.model === (engine.model ?? 'default') && current.effort === (engine.effort ?? 'default')
+                : false
+            if (!matching) throw new Unavailable(TIER_ROUTE_CHANGED)
+          }
+        }
+      }
       if (workspace !== undefined && (!workspace || !externalCompute || !machine || subagentMachine || mode || engine.kind === 'claude' || engine.kind === 'antigravity'
         || (workspace.source === 'empty' && cwd !== '~') || !hobkins.startWorkspaceOnCompute)) {
         throw new Unavailable('This host cannot start the selected worker workspace. Nothing started.')

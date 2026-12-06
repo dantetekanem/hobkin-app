@@ -472,16 +472,16 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
         data-step-toggle
         aria-expanded={shown}
         onClick={toggleShown}
-        className={cn(ROW, 'w-full items-start transition-colors hover:bg-tone-1')}
+        className={cn(ROW, 'w-full transition-colors hover:bg-tone-1')}
       >
-        <SquareTerminal className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className={cn('min-w-0 flex-1 text-[13px]', shown ? 'break-words whitespace-pre-wrap' : 'truncate')}>
+        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className={cn('min-w-0 flex-1 text-[13px]', shown ? 'break-words whitespace-pre-wrap' : 'flex items-center gap-1 [&>code]:truncate [&>span]:shrink-0')}>
           <CommandWords command={command.command} running={command.state === 'running'} whole={shown} />
         </span>
-        <span className="shrink-0">
+        <span className="flex shrink-0 items-center">
           {command.lookup ? <span className="text-[11px] text-muted-foreground">{command.lookup} · exit {command.exitCode}</span> : <StateMark state={command.state} time={time} exitCode={command.exitCode} />}
         </span>
-        <ChevronRight aria-hidden="true" className={cn('mt-[3px] size-3.5 shrink-0 text-muted-foreground', shown && 'rotate-90')} />
+        <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground', shown && 'rotate-90')} />
       </button>
       {shown && whole.text !== null ? (
         // The whole output, read from the run's saved session, opens two hundred lines a press as a big read does.

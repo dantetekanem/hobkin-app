@@ -258,6 +258,51 @@ test('launch provenance requires a compatible engine and a runtime that can save
   assert.deepEqual(calls, [])
 })
 
+test('a displayed tier launch must still match the current CLI override before it starts', async (t) => {
+  const current: ReturnType<NonNullable<HobkinsSeat['tierOverrides']>> = { claude: {}, antigravity: {} }
+  const starts: unknown[] = []
+  const runtime = {
+    start: async (args: unknown) => (starts.push(args), { id: 'a1b2c3d4', run: null }),
+    change: async () => {},
+  }
+  const { handlers, home } = fixture(t, { tierOverrides: () => current }, runtime)
+  const startCliTier = (engine: unknown, selectedTier: string) => runCommand(handlers, 'hobkin.start', { cwd: home, engine, selectedTier })
+  const refused = await startCliTier({ kind: 'claude', model: 'opus', effort: 'high' }, 'mid')
+  assert.equal(refused.ok, false, 'a cached Claude choice with no current override must not fall through to a CLI launch')
+  assert.match(!refused.ok ? refused.error.message : '', /refresh.*tier.*try again/i)
+  assert.deepEqual(starts, [])
+
+  current.claude.mid = { model: 'opus', effort: 'high' }
+  const matchingClaude = await startCliTier({ kind: 'claude', model: 'opus', effort: 'high' }, 'mid')
+  assert.equal(matchingClaude.ok, true)
+
+  const changedModel = await startCliTier({ kind: 'claude', model: 'sonnet', effort: 'high' }, 'mid')
+  assert.equal(changedModel.ok, false, 'the displayed model must still match')
+  const changedEffort = await startCliTier({ kind: 'claude', model: 'opus', effort: 'medium' }, 'mid')
+  assert.equal(changedEffort.ok, false, 'the displayed effort must still match')
+
+  current.antigravity.mid = { model: 'gemini-4-neon-high', effort: 'high' }
+  const lowerPriority = await startCliTier({ kind: 'antigravity', model: 'gemini-4-neon-high', effort: 'high' }, 'mid')
+  assert.equal(lowerPriority.ok, false, 'Claude routing takes precedence over Antigravity')
+  const implicitTier = await runCommand(handlers, 'hobkin.start', { cwd: home, engine: { kind: 'tier', tier: 'mid' } })
+  assert.equal(implicitTier.ok, false, 'a generic Pi tier must not be silently rerouted to Claude')
+
+  delete current.claude.mid
+  const changedAntigravity = await startCliTier({ kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' }, 'mid')
+  assert.equal(changedAntigravity.ok, false, 'the displayed Antigravity slug must still match the saved override')
+  const matchingAntigravity = await startCliTier({ kind: 'antigravity', model: 'gemini-4-neon-high', effort: 'high' }, 'mid')
+  assert.equal(matchingAntigravity.ok, true)
+  const autoresearch = await runCommand(handlers, 'hobkin.start', {
+    cwd: join(home, 'work'), engine: { kind: 'tier', tier: 'mid' }, mode: 'autoresearch',
+  })
+  assert.equal(autoresearch.ok, true, 'Autoresearch always runs on Pi despite CLI tier overrides')
+  const custom = await runCommand(handlers, 'hobkin.start', {
+    cwd: home, engine: { kind: 'pi', model: 'openai/gpt-test', effort: 'high' }, selectedTier: null,
+  })
+  assert.equal(custom.ok, true, 'custom choices are not checked as tier launches')
+  assert.equal(starts.length, 4, 'only matching tier choices and explicitly exempt launches may start')
+})
+
 test('a failed provenance write reports the created hobkin instead of requesting another launch', async (t) => {
   const calls: string[] = []
   const receipt = { id: summary.id, run: null }
@@ -337,6 +382,9 @@ test('launch provenance is native record data, read in snapshots and after reope
   const root = join(temporaryDirectory(t), 'home')
   // This scripted host starts no models; the fake executable only satisfies the installed Claude check.
   const { bin } = fakeCommands(t, ['claude'])
+  const claudeSettings = join(root, 'client', 'claude-code.json')
+  mkdirSync(join(root, 'client'), { recursive: true })
+  writeFileSync(claudeSettings, JSON.stringify({ tiers: { mid: { model: 'sonnet', effort: 'high' } } }))
   const path = process.env.PATH
   process.env.PATH = `${bin}:${path ?? ''}`
   afterTest(t, () => { if (path === undefined) delete process.env.PATH; else process.env.PATH = path })
@@ -356,6 +404,7 @@ test('launch provenance is native record data, read in snapshots and after reope
   ]
   const kept: { id: string; engine: unknown }[] = []
   for (const choice of choices) {
+    if (choice.engine.kind === 'tier') writeFileSync(claudeSettings, JSON.stringify({ tiers: {} }))
     const started = await client.run<{ id: string; run: null; warning?: string }>('hobkin.start', { cwd, ...choice })
     assert.equal(started.run, null)
     assert.equal(started.warning, undefined)
