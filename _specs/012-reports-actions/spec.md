@@ -96,6 +96,9 @@ Formal checkpoint for A2 and the read-state boundary with `_specs/069-report-cat
 - A3. `host/test/reports.test.ts` › "a reply carries its report"
 - A4. `host/test/actions.test.ts` › "lists waiting items and counts them"
 - A5. `host/test/actions.test.ts` › "an answer resolves the item", the failed selection fixtures, and the successful Chat control; runtime `test/cli-action-dismissal.test.mjs` › failed Chat delivery, generated cards, double selection and interrupted receipt/reopen. Check: click a disposable failing card in the desktop and reload.
+
+Formal checkpoint for A5 selection lifecycle: `_specs/tla/sessions/ActionSelectionLifecycle.tla` and `_specs/tla/sessions/ActionSelectionLifecycle.cfg`. `DispatchNeedsChoice` and `NoSilentLoss` check that dispatch follows a saved choice and an unconfirmed settlement leaves a notice rather than a visible card. Assumes one card, atomic selection admission, and a successful initial receipt write; concurrent admission, actual filesystem behavior and desktop rendering are outside the model.
+
 - A6. `host/test/actions.test.ts` › "a timed-out question is listed"
 Formal checkpoint for the local A7 undo boundary: `_specs/tla/reports/ReportUndo.tla` and `_specs/tla/reports/ReportUndo.cfg`. `Remove`, `Undo`, `Expire`, `StepPartition` and `StepPermanent` preserve the exclusive listed/pending/settled partition and prevent restoring a settled report. Assumes a fixed inventory, no host refresh, and an abstract expiry event; an empty settled inbox is terminal. `ui/test/report-undo-conformance.test.ts` walks bounded real inbox traces. Host deletion and durable persistence are not established by this model.
 
