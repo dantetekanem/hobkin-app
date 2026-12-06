@@ -22,7 +22,7 @@ import { useSettings, type MessageReveal } from '@/features/settings/store.ts'
 import { bufferedBlocksOf, BufferedMarkdown, GrowingMarkdown, MessageText } from './markdown.ts'
 import { shownTurn, stopLineId } from './stop-turn.ts'
 import { ContinueButton } from './TalkControls.tsx'
-import { nextReveal } from './stream-buffer.ts'
+import { nextReveal, revealedNow } from './stream-buffer.ts'
 import { usePaced } from './use-paced.ts'
 import type { PinnedScroll } from './use-pinned-scroll.ts'
 import { useFirstWordShown } from './use-first-word.ts'
@@ -253,7 +253,7 @@ function Message({ entry, mine, mode }: { entry: MessageEntry; mine: boolean; mo
  * (`stream-buffer.ts`). The first step shows at once. A finished reply shows whole at once.
  */
 function useRevealed(text: string, writing: boolean): string {
-  return usePaced(text, writing, (all, shown) => nextReveal(all, shown, false))
+  return usePaced(text, writing, (all, shown) => nextReveal(all, shown, false), revealedNow)
 }
 
 const TONE_DOT: Record<NoticeEntry['tone'], string> = {

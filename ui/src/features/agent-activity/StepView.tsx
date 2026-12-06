@@ -7,7 +7,7 @@ import { useSettings } from '@/features/settings/store.ts'
 import { ToolName } from '@/features/settings/ToolName.tsx'
 import { COUNT_COLOR, RANGE_COLOR } from '@/features/settings/tool-colors.ts'
 import { useNow } from '@/features/chat/use-now.ts'
-import { nextReveal } from '@/features/chat/stream-buffer.ts'
+import { nextReveal, revealedNow } from '@/features/chat/stream-buffer.ts'
 import { usePaced } from '@/features/chat/use-paced.ts'
 import { languageOf } from '@/features/review/code/languages.ts'
 import { cn } from '@/lib/utils.ts'
@@ -203,7 +203,7 @@ const revealNext = (all: string, shown: string) => nextReveal(all, shown, false)
  * a few whole words at a time, code as it comes, and no Markdown mark before it closes. A completed message parses whole.
  */
 function Says({ text, writing }: { text: string; writing: boolean }) {
-  const shown = usePaced(text, writing, revealNext)
+  const shown = usePaced(text, writing, revealNext, revealedNow)
   return (
     <div className={TRANSCRIPT_PROSE}>
       <GrowingMarkdown text={shown} whole={!writing} />

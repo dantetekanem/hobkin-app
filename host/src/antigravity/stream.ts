@@ -407,6 +407,9 @@ export class AntigravityStream {
     }
 
     if (kind === 'usage_update') {
+      // `usage_update` is emitted once a model response completes; close any open assistant text block so replies
+      // finished while waiting on background subagents transition out of `writing` immediately instead of hanging open.
+      this.closeOpenText(events)
       const size = positiveInt(update.size)
       if (size !== null) this.window = size
       if (typeof update.used === 'number' && Number.isFinite(update.used) && update.used >= 0) {

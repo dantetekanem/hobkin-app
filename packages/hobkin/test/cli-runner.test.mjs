@@ -1355,3 +1355,24 @@ test("the user's notes stay on their run's record with their receipts, and what 
   assert.deepEqual(await runner.notesOf('run'), kept());
   assert.deepEqual(await runner.notesOf('gone'), []);
 });
+
+test('messageCheck keeps the default 4096 limit and honors a higher maxLength for framed internal messages', async t => {
+  const runtime = new MemoryRuntime();
+  const runner = new HobkinRunner({ runtime, root: '/unused', config, now: () => new Date(123) });
+  const received = [];
+  runner.inboxes.set('run', { reject() {}, promise: Promise.resolve(async text => { received.push(text); return { disposition: 'queued' }; }) });
+  const finish = Promise.withResolvers();
+  const { work } = runner.startTracked({ id: 'run', scheduleId: 'hobkin.a1b2c3d4', hobkin: { id: 'a1b2c3d4', turn: 1 } }, () => finish.promise);
+  t.after(async () => { finish.resolve({ status: 'completed' }); await work; });
+
+  const framed = `<hobkin-message>\n${JSON.stringify({ from: 'main', title: 'the main hobkin', text: '"'.repeat(4096) })}\n</hobkin-message>`;
+  await assert.rejects(
+    runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true }),
+    /at most 4096 characters/,
+  );
+  assert.deepEqual(
+    await runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true, maxLength: 32768 }),
+    { scheduleId: 'hobkin.a1b2c3d4', status: 'queued' },
+  );
+  assert.deepEqual(received, [framed]);
+});

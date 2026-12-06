@@ -284,6 +284,12 @@ export function blockScan(text: string): BlockScan {
   return { starts, definitions }
 }
 
+/** Everything of an in-progress reply that is already safe to show at once, with no half-word or unclosed Markdown. */
+export function revealedNow(text: string): string {
+  const end = revealPoints(text).at(-1)
+  return end === undefined ? '' : text.slice(0, end)
+}
+
 /**
  * What to show next of a reply, given what is shown now. `done`: the reply ended, or failed, and all of it shows.
  * Otherwise the next piece shows, or a few when many wait. Text the model rewrote goes back to the last place

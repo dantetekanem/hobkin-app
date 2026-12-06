@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { nextReveal } from '../src/features/chat/stream-buffer.ts'
+import { nextReveal, revealedNow } from '../src/features/chat/stream-buffer.ts'
 
 /** Everything shown of `text` while it is still being written, one look after another, until nothing more shows. */
 const settle = (text: string, shown = '') => {
@@ -164,4 +164,11 @@ test('no character is lost and the order holds, however the text arrives', () =>
     shown = next
   }
   assert.equal(nextReveal(reply, shown, true), reply)
+})
+
+test('revealedNow jumps straight to every safe line already received without exposing half-written tokens', () => {
+  const lines = Array.from({ length: 12 }, (_, index) => `Line ${index + 1}.\n`).join('')
+  assert.equal(revealedNow(`${lines}Last word `), `${lines}Last word`)
+  assert.equal(revealedNow(`${lines}Hold **open`), `${lines}Hold`)
+  assert.equal(revealedNow('Partial'), '')
 })

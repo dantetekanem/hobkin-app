@@ -1047,7 +1047,7 @@ export const COMMANDS = {
   },
   'hobkin.tell': {
     description:
-      'Message a durable hobkin as the main hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they wait and start the turn after the one in flight. A message needs no answer, and its answer, if it sends one, comes to you as a message. Each thing the user says allows at most three messages between hobkins in all.',
+      'Message a durable hobkin as the main hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they reach the turn in flight when its runner supports mid-turn messages, or wait and start the turn after it. A message needs no answer, and its answer, if it sends one, comes to you as a message. Each thing the user says allows at most three messages between hobkins in all.',
     runs: 'host',
     args: Type.Object({ id: hobkinId, text: words(HOBKIN_TELL_MAX) }, { additionalProperties: false }),
     hobkin: true,
@@ -2142,7 +2142,7 @@ export interface CommandResults {
   'hobkin.image': StoredImage | null
   'autoresearch.read': AutoresearchView | null
   'hobkin.list': { hobkins: HobkinReach[] }
-  /** `started`: the words began its next turn, which is `run`. `queued`: they wait for the turn in flight to end, so no run yet. */
+  /** `started`: the words began its next turn, which is `run`. `queued`: they reached the turn in flight (`run` names it) or wait for it to end (`run` is null). */
   'hobkin.tell': { started: boolean; queued: boolean; run: string | null }
   'view.open': { ok: true }
   'view.spotlight': { ok: true }

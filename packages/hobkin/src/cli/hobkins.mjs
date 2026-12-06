@@ -328,6 +328,12 @@ export class Hobkins {
   hobkinTokens = new Map();
   // The main agent's turn and the counts it may spend from: `from` each sender's it was woken for, `own` a fresh one.
   mainChain = null;
+  // Active turns whose runner registered a mid-turn injection channel (`onReady`), keyed by run id.
+  readyRuns = new Map();
+  // Per-hobkin delivery chains, so concurrent send/tick/onReady/finish calls never deliver the same message twice.
+  delivering = new Map();
+  // Active `send()` calls awaiting delivery outcomes for their persisted mail ids.
+  mailOutcomes = new Map();
 
   /**
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
@@ -791,7 +797,12 @@ export class Hobkins {
         ...(Object.keys(claude).length ? { claude } : {}),
         ...(Object.keys(antigravity).length ? { antigravity } : {}),
         signal,
-      }, { onEvent: event => this.runner.onActivity(runId, event), onReady: send => inbox.resolve(send),
+      }, { onEvent: event => this.runner.onActivity(runId, event), onReady: send => {
+        inbox.resolve(send);
+        if (this.runner.inboxes?.get(runId) !== inbox) return;
+        this.readyRuns.set(runId, inbox);
+        void this.deliver(record.id).catch(() => {});
+      },
         // When the turn began and what it has passed, for whichever engine times its stages.
         turn: { ...began, kind: 'durable', marks: { ...began.marks, admitted } } });
       if (from || !inHome || record.mode !== 'autoresearch' || result.status !== 'completed' || signal.aborted) return result;
@@ -808,6 +819,7 @@ export class Hobkins {
       }
     });
     const ended = work.then(async run => {
+      if (this.readyRuns.get(runId) === inbox) this.readyRuns.delete(runId);
       await this.finishTurn(record.id, runId, run);
       if (!experiment || run?.status !== 'completed') return;
       const { proposal, cwd, revision } = experiment;
@@ -826,6 +838,7 @@ export class Hobkins {
     }).catch(() => {});
     this.ending.set(record.id, ended);
     void ended.then(() => {
+      if (this.readyRuns.get(runId) === inbox) this.readyRuns.delete(runId);
       if (this.ending.get(record.id) === ended) this.ending.delete(record.id);
       // The hobkin's next turn may already name its own run with the same token.
       if (this.tokens.get(token)?.run === runId) this.tokens.delete(token);
@@ -907,7 +920,10 @@ export class Hobkins {
     });
     if (!ended) throw Error('That hobkin has ended.');
     if (ended.pending) throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
-    if (ended.run) await this.runner.kill(ended.run, { source: 'user', reason: 'The user ended this hobkin.' });
+    if (ended.run) {
+      this.readyRuns.delete(ended.run);
+      await this.runner.kill(ended.run, { source: 'user', reason: 'The user ended this hobkin.' });
+    }
     await this.ending.get(id);
     this.hobkinTokens.delete(sessionFile);
     this.memoryPrompts.delete(id);
@@ -1123,7 +1139,8 @@ export class Hobkins {
 
   /**
    * The main agent's message to a durable hobkin, through its `client` tool. While it waits the words start its next
-   * turn; while it works they wait for the turn in flight to end. `queued` says they wait.
+   * turn; while it works they are delivered mid-turn when its runner supports it (`run` names that turn) or wait for
+   * the turn in flight to end (`run` is null). `queued` says no new turn was started.
    */
   async tell(id, { text } = {}) {
     const sent = await this.send({ kind: 'main' }, this.mainCounts(id), id, text);
@@ -1176,65 +1193,140 @@ export class Hobkins {
 
   /**
    * Keeps a message in the durable store, then delivers what it can now: a waiting durable hobkin starts its turn at
-   * once, and the main agent's wake goes on the application's next tick. The message spends one from whichever of
-   * `counts` has most left, and the turn it starts holds that count.
+   * once, a working one with a ready mid-turn channel receives it in flight, and the main agent's wake goes on the
+   * application's next tick. The message spends one from whichever of `counts` has most left, and a turn it starts
+   * holds that count.
    */
   async send(from, counts, to, text) {
     const words = note(text);
     if (to === senderId(from)) throw Error('Nothing was sent: that is you.');
     const at = this.at();
-    const kept = await this.change((hobkins, state) => {
-      if (to !== 'main') {
-        if (typeof to !== 'string' || !Object.hasOwn(hobkins, to)) return { refused: NO_SUCH };
-        if (hobkins[to].compute) return { refused: 'Only the user window can send turns with this external compute grant.' };
-        if (hobkins[to].state === 'ended') return { refused: 'Nothing was sent: that hobkin has ended.' };
-      }
-      state.hobkinMail ??= {};
-      const title = to === 'main' ? MAIN_TITLE : hobkins[to].title;
-      const waiting = Object.values(state.hobkinMail).filter(mail => mail.to === to && senderId(mail.from) === senderId(from));
-      if (waiting.length >= MOST_WAITING) return { refused: `Nothing was sent: three messages from you already wait for ${title}. Wait for it to take them.` };
-      state.hobkinCounts ??= {};
-      const spent = state.hobkinCounts;
-      for (const [id, count] of Object.entries(spent)) if (Date.parse(at) - Date.parse(count.at) > COUNT_KEPT_MS) delete spent[id];
-      // A count not in the store yet is full.
-      const [count] = counts.map(id => ({ id, left: spent[id]?.left ?? MOST_MESSAGES })).sort((a, b) => b.left - a.left);
-      if (!count || count.left <= 0) return { refused: TOO_MANY };
-      spent[count.id] = { left: count.left - 1, at };
-      state.hobkinMailNext = (state.hobkinMailNext ?? 0) + 1;
-      const id = randomUUID();
-      state.hobkinMail[id] = { id, n: state.hobkinMailNext, from, to, text: words, at, count: count.id };
-      return { id, title };
+    const mailId = randomUUID();
+    const outcome = { result: null };
+    if (to !== 'main') this.mailOutcomes.set(mailId, outcome);
+    try {
+      const kept = await this.change((hobkins, state) => {
+        if (to !== 'main') {
+          if (typeof to !== 'string' || !Object.hasOwn(hobkins, to)) return { refused: NO_SUCH };
+          if (hobkins[to].compute) return { refused: 'Only the user window can send turns with this external compute grant.' };
+          if (hobkins[to].state === 'ended') return { refused: 'Nothing was sent: that hobkin has ended.' };
+        }
+        state.hobkinMail ??= {};
+        const title = to === 'main' ? MAIN_TITLE : hobkins[to].title;
+        const waiting = Object.values(state.hobkinMail).filter(mail => mail.to === to && senderId(mail.from) === senderId(from));
+        if (waiting.length >= MOST_WAITING) return { refused: `Nothing was sent: three messages from you already wait for ${title}. Wait for it to take them.` };
+        state.hobkinCounts ??= {};
+        const spent = state.hobkinCounts;
+        for (const [id, count] of Object.entries(spent)) if (Date.parse(at) - Date.parse(count.at) > COUNT_KEPT_MS) delete spent[id];
+        // A count not in the store yet is full.
+        const [count] = counts.map(id => ({ id, left: spent[id]?.left ?? MOST_MESSAGES })).sort((a, b) => b.left - a.left);
+        if (!count || count.left <= 0) return { refused: TOO_MANY };
+        spent[count.id] = { left: count.left - 1, at };
+        state.hobkinMailNext = (state.hobkinMailNext ?? 0) + 1;
+        state.hobkinMail[mailId] = { id: mailId, n: state.hobkinMailNext, from, to, text: words, at, count: count.id };
+        return { id: mailId, title };
+      });
+      if (kept.refused) throw Error(kept.refused);
+      if (to !== 'main') await this.deliver(to);
+      const delivery = outcome.result;
+      return { to, title: kept.title, started: Boolean(delivery?.started), steered: Boolean(delivery?.steered), run: delivery?.run ?? null };
+    } finally {
+      this.mailOutcomes.delete(mailId);
+    }
+  }
+
+  /** True when a working durable hobkin has a ready mid-turn injection channel on its active run. */
+  canSteer(record) {
+    if (record?.state !== 'working' || !record.run || record.compute) return false;
+    if (typeof this.runner?.messageCheck !== 'function') return false;
+    const inbox = this.readyRuns.get(record.run);
+    return Boolean(inbox && this.runner.inboxes?.get(record.run) === inbox);
+  }
+
+  #recordOutcome(mailId, delivery) {
+    const waiter = this.mailOutcomes.get(mailId);
+    if (waiter) waiter.result = delivery;
+  }
+
+  #serializeDelivery(to, work) {
+    const previous = this.delivering.get(to) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(work);
+    const settled = current.finally(() => {
+      if (this.delivering.get(to) === settled) this.delivering.delete(to);
     });
-    if (kept.refused) throw Error(kept.refused);
-    const turn = to === 'main' ? null : (await this.deliver(to)).find(({ mail }) => mail.id === kept.id);
-    return { to, title: kept.title, started: Boolean(turn), run: turn?.record.run ?? null };
+    this.delivering.set(to, settled);
+    return current;
+  }
+
+  async #deliverTarget(to) {
+    const delivered = [];
+    while (!this.runner?.stopped) {
+      const record = this.records[to];
+      if (!record || record.state === 'ended' || record.compute || this.closing.has(to)) break;
+
+      if (record.state === 'waiting') {
+        const next = await this.change((hobkins, state) => {
+          const current = hobkins[to];
+          const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
+          if (current?.state !== 'waiting' || current.compute || !mail || this.runner?.stopped) return null;
+          delete state.hobkinMail[mail.id];
+          // The turn holds the message's count, so what it sends follows from the same word of the user.
+          Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(to, current.turns + 1), waiting: null, count: mail.count });
+          if (current.titleBy === 'none') Object.assign(current, { title: madeTitle(mail.text) || current.title, titleBy: 'message' });
+          return { record: current, mail };
+        });
+        if (!next) break;
+        const item = { ...next, started: true, steered: false, run: next.record.run };
+        this.#recordOutcome(next.mail.id, item);
+        this.startTurn(next.record, next.mail.text, next.mail.from);
+        delivered.push(item);
+        // Any remaining messages wait until the new turn registers `onReady` or finishes.
+        break;
+      }
+
+      if (!this.canSteer(record)) break;
+      const [mail] = Object.values(this.mail).filter(item => item.to === to).sort((a, b) => a.n - b.n);
+      if (!mail) break;
+      const runId = record.run;
+      const inbox = this.readyRuns.get(runId);
+      try {
+        await this.runner.messageCheck(
+          { scheduleId: turnSchedule(to), runId, message: messageBlock(mail.from, mail.text) },
+          { durable: true, maxLength: MAX_MESSAGE_BYTES },
+        );
+      } catch (error) {
+        if (this.readyRuns.get(runId) === inbox) this.readyRuns.delete(runId);
+        // If the turn finished right as injection raced with it, re-check once so queued mail starts the next turn.
+        if (/not running|has finished/.test(String(error?.message ?? '')) && this.records[to]?.state === 'waiting') continue;
+        break;
+      }
+      // Remove from durable mail only once the active run accepted it, while holding the per-hobkin lock so post-turn
+      // delivery never replays the same message.
+      await this.change((_, state) => {
+        delete state.hobkinMail?.[mail.id];
+      });
+      const item = { record, mail, started: false, steered: true, run: runId };
+      this.#recordOutcome(mail.id, item);
+      delivered.push(item);
+    }
+    return delivered;
   }
 
   /**
-   * Each waiting durable hobkin with a message for it starts a turn with the oldest one, as the user's message would.
-   * One that works keeps its messages until its turn ends. Answers with each turn it started and the message it took.
+   * Delivers waiting messages to durable hobkins, oldest first: a waiting hobkin starts its next turn with the oldest
+   * one, while a working hobkin whose runner exposes a ready mid-turn channel receives each message in flight framed
+   * as `<hobkin-message>`. Runners without mid-turn injection keep messages queued until the turn ends.
    */
   async deliver(only) {
-    if (this.runner.stopped) return [];
+    if (this.runner?.stopped) return [];
     const targets = [...new Set(Object.values(this.mail).map(mail => mail.to))]
-      .filter(to => to !== 'main' && (only === undefined || to === only) && this.records[to]?.state === 'waiting');
-    const started = [];
+      .filter(to => to !== 'main' && (only === undefined || to === only)
+        && (this.records[to]?.state === 'waiting' || this.canSteer(this.records[to]) || this.delivering.has(to)));
+    const delivered = [];
     for (const to of targets) {
-      const next = await this.change((hobkins, state) => {
-        const record = hobkins[to];
-        const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
-        if (record?.state !== 'waiting' || record.compute || !mail || this.runner.stopped) return null;
-        delete state.hobkinMail[mail.id];
-        // The turn holds the message's count, so what it sends follows from the same word of the user.
-        Object.assign(record, { state: 'working', turns: record.turns + 1, run: turnRunId(to, record.turns + 1), waiting: null, count: mail.count });
-        if (record.titleBy === 'none') Object.assign(record, { title: madeTitle(mail.text) || record.title, titleBy: 'message' });
-        return { record, mail };
-      });
-      if (!next) continue;
-      this.startTurn(next.record, next.mail.text, next.mail.from);
-      started.push(next);
+      delivered.push(...await this.#serializeDelivery(to, () => this.#deliverTarget(to)));
     }
-    return started;
+    return delivered;
   }
 
   /**
@@ -1301,11 +1393,14 @@ export class Hobkins {
     // A record from before counts were kept has none, so its turn counts on its own.
     const count = record.count ?? `turn:${turn.run}`;
     const sent = await this.send({ kind: 'hobkin', id: turn.id, title: record.title }, [count], request.to, request.text);
-    const busy = sent.to === 'main' ? !this.runtime.mainFree : !sent.started;
     const arrives = sent.to === 'main'
-      ? (busy ? 'The main hobkin is busy, so it hears it as soon as its turn ends.' : 'The main hobkin hears it now, in a turn of its own.')
-      : (busy ? 'It is working, so this starts its next turn as soon as the one in flight ends.' : 'It started a turn there now.');
-    return { sent: true, to: sent.to, title: sent.title, note: `${arrives} Nothing waits for an answer: one, if it comes, starts a turn of yours.` };
+      ? (this.runtime.mainFree ? 'The main hobkin hears it now, in a turn of its own.' : 'The main hobkin is busy, so it hears it as soon as its turn ends.')
+      : sent.started
+        ? 'It started a turn there now.'
+        : sent.steered
+          ? 'It is working, so this reached the turn in flight.'
+          : 'It is working, so this starts its next turn as soon as the one in flight ends.';
+    return { sent: true, to: sent.to, title: sent.title, note: `${arrives} Nothing waits for an answer: one, if it comes, reaches your turn or starts the next.` };
   }
 
   /**

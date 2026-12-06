@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { after, mock, test } from 'node:test'
-import { createElement, memo, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { Activity, createElement, memo, useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { HostMessage } from '../../shared/protocol/messages.ts'
 import type { ChatMessage } from '../../shared/protocol/snapshot.ts'
 import type { TurnEvent } from '../../shared/protocol/turn.ts'
@@ -154,5 +154,66 @@ test("the agent page's streaming step shows its words at most ten times a second
     mock.timers.tick(100)
   })
   assert.equal(shown.at(-1), words.value)
+  await mounted.unmount()
+})
+
+test('entering a view with an already-written live message renders it whole at once without replaying ticks', async () => {
+  let now = 2000
+  mock.method(performance, 'now', () => now)
+  const { usePaced } = await import('../src/features/chat/use-paced.ts')
+  const { nextReveal, revealedNow } = await import('../src/features/chat/stream-buffer.ts')
+  const revealNext = (all: string, shown: string) => nextReveal(all, shown, false)
+  const existing = Array.from({ length: 12 }, (_, index) => `Paragraph ${index + 1} with words.\n\n`).join('')
+  const words = changing(`${existing}Tail `)
+  const shown: string[] = []
+  function Step() {
+    shown.push(usePaced(words.use(), true, revealNext, revealedNow))
+    return null
+  }
+  const mounted = await mountCounting(() => createElement(Step))
+  assert.equal(shown[0], `${existing}Tail`, 'first render already shows every complete line')
+  // Advancing timers produces zero catch-up replay frames.
+  await mounted.change(() => {
+    now += 1000
+    mock.timers.tick(1000)
+  })
+  assert.equal(shown.length, 1, 'no incremental replay renders on already-received text')
+  await mounted.unmount()
+})
+
+test('returning to a kept hidden view (<Activity>) snaps to text received while away instead of replaying it', async () => {
+  let now = 3000
+  mock.method(performance, 'now', () => now)
+  const { usePaced } = await import('../src/features/chat/use-paced.ts')
+  const { nextReveal, revealedNow } = await import('../src/features/chat/stream-buffer.ts')
+  const revealNext = (all: string, shown: string) => nextReveal(all, shown, false)
+  const words = changing('First line.\n')
+  const mode = changing('visible')
+  const shown: string[] = []
+  function Step() {
+    shown.push(usePaced(words.use(), true, revealNext, revealedNow))
+    return null
+  }
+  function Page() {
+    return createElement(Activity, { mode: mode.use() as 'visible' | 'hidden', children: createElement(Step) })
+  }
+  const mounted = await mountCounting(() => createElement(Page))
+  assert.equal(shown.at(-1), 'First line.\n')
+
+  // Hide the page (<KeptPage>), accumulate 12 new paragraphs while hidden, then return.
+  await mounted.change(() => mode.set('hidden'))
+  const added = Array.from({ length: 12 }, (_, index) => `\nLater paragraph ${index + 1}.\n`).join('')
+  await mounted.change(() => words.set(`First line.\n${added}`))
+  const beforeShow = shown.length
+  await mounted.change(() => mode.set('visible'))
+  assert.equal(shown.at(-1), `First line.\n${added}`, 're-showing snaps straight to everything received while hidden')
+
+  // Advancing timers afterward schedules no catch-up replay.
+  const afterShow = shown.length
+  await mounted.change(() => {
+    now += 1000
+    mock.timers.tick(1000)
+  })
+  assert.equal(shown.length, afterShow, `expected no replay after re-show (had ${afterShow - beforeShow} initial sync renders)`)
   await mounted.unmount()
 })

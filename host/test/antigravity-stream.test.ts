@@ -131,3 +131,29 @@ test('AntigravityStream tracks usage, compaction, hidden thinking, diffs, and bu
   }
   assert.ok(messages.some((m) => m.message.role === 'toolResult'))
 })
+
+test('usage_update closes open assistant text immediately so replies waiting on subagents finish cleanly', () => {
+  let idSeq = 0
+  const stream = new AntigravityStream({
+    cwd: '/repo',
+    newId: () => `id-${++idSeq}`,
+    now: () => new Date('2026-12-05T12:00:00.000Z'),
+  })
+  stream.startSession('sess-2', 'gemini-4-neon', 1_000_000)
+  stream.beginPrompt('Launch a helper')
+  stream.acceptUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Started helper; will verify when it finishes.' } })
+
+  // Model response completes and reports usage while the turn stays open waiting for a background subagent.
+  const usageOut = stream.acceptUpdate({ sessionUpdate: 'usage_update', used: 104_000, size: 1_000_000 })
+  const endedOnUsage = usageOut.events.filter((e) => e.type === 'message_end')
+  assert.equal(endedOnUsage.length, 1)
+  assert.deepEqual(endedOnUsage[0], {
+    type: 'message_end',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'Started helper; will verify when it finishes.' }] },
+  })
+
+  // Later finishPrompt must not emit a duplicate message_end and still preserves the text.
+  const finished = stream.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 100_000, outputTokens: 200 } })
+  assert.equal(finished.events.filter((e) => e.type === 'message_end').length, 0)
+  assert.equal(finished.text, 'Started helper; will verify when it finishes.')
+})

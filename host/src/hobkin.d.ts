@@ -62,8 +62,9 @@ declare module 'hobkin/src/cli/application.mjs' {
     image?(id: string, run: string, row: string, ordinal: number): Promise<unknown>
     /**
      * The main hobkin's message to one, never the user's words. While it waits they start its next turn, recorded as
-     * from the main hobkin; while it works they wait for that turn to end (`queued`, and no `run` yet). Absent in a
-     * runtime from before messages between hobkins.
+     * from the main hobkin; while it works they reach the turn in flight when its runner supports mid-turn messages
+     * (`run` names that turn), or wait for that turn to end (`run` is null). Absent in a runtime from before messages
+     * between hobkins.
      */
     tell?(id: string, args: { text: string }): Promise<{ started: boolean; queued: boolean; run: string | null }>
     /** Every durable hobkin the main hobkin can message, newest first. */

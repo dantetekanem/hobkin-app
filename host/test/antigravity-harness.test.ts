@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
+import { HobkinApplication } from 'hobkin/src/cli/application.mjs'
+import { atomicJson, initialize } from 'hobkin/src/cli/config.mjs'
 import { ANTIGRAVITY_DEFAULTS } from '#shared/protocol/antigravity.ts'
 import { KeptAcpSessions } from '../src/antigravity/acp-client.ts'
 import { AntigravityCommands } from '../src/antigravity/commands.ts'
-import { runAntigravityHarness, type AntigravityChild, type AntigravityHarnessOptions } from '../src/antigravity/harness.ts'
+import { runAntigravityHarness, type AntigravityChild, type AntigravityHarnessOptions, type AntigravityHarnessRequest } from '../src/antigravity/harness.ts'
 
 /** Writes an executable fake `agy` script speaking ACP v1 JSON-RPC 2.0 over stdio. */
 function makeFakeAgy(dir: string, logFile: string): string {
@@ -544,5 +547,124 @@ test('runAntigravityHarness follows concurrent steer prompts, emits delivery rec
   } finally {
     kept.closeAll()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Hobkins.tell injects multiple <hobkin-message> updates mid-turn into an active Antigravity turn without post-turn replay', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-agy-tell-')))
+  const folder = join(root, 'project')
+  mkdirSync(folder)
+  const logFile = join(root, 'rpc.jsonl')
+  const fakeAgy = makeFakeAgy(root, logFile)
+  const kept = new KeptAcpSessions()
+  const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' })
+  config.main.model = 'fixture/local'
+  if (config.background) config.background.model = 'fixture/check'
+  atomicJson(join(root, 'config.json'), config)
+
+  let resolveToolStarted!: () => void
+  const toolStarted = new Promise<void>((resolve) => { resolveToolStarted = resolve })
+  let harnessCalls = 0
+  const fakeMain = {
+    sessionId: 'main-session',
+    sessionFile: join(root, 'main.jsonl'),
+    model: { provider: 'fixture', id: 'local' },
+    thinkingLevel: 'medium',
+    isStreaming: false,
+    messages: [] as unknown[],
+    getSessionStats: () => ({ sessionId: 'main-session', cost: 0 }),
+    subscribe: () => () => {},
+    prompt: async () => {},
+    abort: async () => {},
+    dispose: () => {},
+  }
+  const app = await HobkinApplication.open(root, {
+    createMain: async () => fakeMain,
+    intervalMs: 60_000,
+    runHarness: (request, options) => {
+      harnessCalls++
+      const opts = (options ?? {}) as AntigravityHarnessOptions
+      return runAntigravityHarness(
+        request as unknown as AntigravityHarnessRequest,
+        {
+          ...opts,
+          onEvent: (event) => {
+            if (event.type === 'tool_execution_start') resolveToolStarted()
+            opts.onEvent?.(event)
+          },
+        },
+        {
+          agy: fakeAgy,
+          settings: { ...ANTIGRAVITY_DEFAULTS, model: 'gemini-4-neon', effort: 'high', permissions: 'all' },
+          title: 'Antigravity Tell Test',
+          directions: '',
+          ask: async () => null,
+          durable: true,
+          kept,
+        },
+      )
+    },
+  })
+
+  try {
+    const hobkins = app.hobkins!
+    const { id, run } = await hobkins.start({
+      text: 'WAIT_FOR_STEER long running task',
+      cwd: folder,
+      engine: { kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+      title: 'Agy Worker',
+    })
+    await toolStarted
+
+    // Send 3 `hobkin tell` messages while Turn 1 is actively executing on Antigravity CLI.
+    const r1 = await hobkins.tell!(id, { text: 'STEER_HOLD First note from main.' })
+    const r2 = await hobkins.tell!(id, { text: 'STEER_HOLD Second note from main.' })
+    const r3 = await hobkins.tell!(id, { text: 'Third note from main.' })
+    assert.deepEqual([r1, r2, r3], [
+      { started: false, queued: true, run },
+      { started: false, queued: true, run },
+      { started: false, queued: true, run },
+    ])
+
+    // Wait for Turn 1 to settle naturally after the 3rd steered prompt completes.
+    const deadline = Date.now() + 5000
+    while ((await hobkins.read(id)).hobkin.state !== 'waiting') {
+      if (Date.now() > deadline) throw Error('Timed out waiting for Antigravity turn to finish.')
+      await wait(15)
+    }
+    await wait(50)
+
+    assert.equal(harnessCalls, 1, 'no extra post-turn runs spawned after mid-turn delivery')
+    const state = (await app.runtime.state()) as { hobkinMail?: Record<string, unknown>; runs: Record<string, { notes?: unknown }> }
+    assert.deepEqual(state.hobkinMail ?? {}, {}, 'no leftover queued mail after mid-turn delivery')
+    assert.equal(state.runs[run!]?.notes, undefined, 'inter-hobkin messages are not stored as user notes')
+
+    const { turns } = await hobkins.read(id)
+    assert.equal(turns.length, 1)
+    assert.equal(turns[0]!.status, 'completed')
+    assert.match(turns[0]!.reply ?? '', /Third note from main\./)
+
+    // Verify all 3 mid-turn ACP session/prompt payloads arrived framed as `<hobkin-message>`.
+    const rpcLog = readFileSync(logFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { method?: string; params?: { prompt?: { text?: string }[] } })
+    const prompts = rpcLog
+      .filter((entry) => entry.method === 'session/prompt')
+      .map((entry) => (entry.params?.prompt ?? []).map((b) => b.text ?? '').join(''))
+    assert.equal(prompts.length, 4, '1 initial prompt + 3 mid-turn steered <hobkin-message> prompts')
+    const parsedSteers = prompts.slice(1).map((raw) => {
+      assert.match(raw, /^<hobkin-message>\n[^\n]+\n<\/hobkin-message>$/)
+      return JSON.parse(raw.split('\n')[1]!) as { from: string; title: string; text: string }
+    })
+    assert.deepEqual(parsedSteers, [
+      { from: 'main', title: 'the main hobkin', text: 'STEER_HOLD First note from main.' },
+      { from: 'main', title: 'the main hobkin', text: 'STEER_HOLD Second note from main.' },
+      { from: 'main', title: 'the main hobkin', text: 'Third note from main.' },
+    ])
+  } finally {
+    await app.close()
+    kept.closeAll()
+    rmSync(root, { recursive: true, force: true })
   }
 })

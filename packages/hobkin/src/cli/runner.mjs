@@ -736,14 +736,14 @@ export class HobkinRunner {
    * A check shows as running before Pi is ready for it, so a message sent that early waits. With no schedule named, lists what is running.
    * `images` are the pictures the user attached to the words, as Pi's image content, and go with them.
    */
-  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false } = {}) {
+  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = 4096 } = {}) {
     const takenAt = new Date(this.now()).getTime();
     const reachable = await this.reachableRuns(durable);
     if (!scheduleId) return { running: reachable.map(run => ({ scheduleId: run.scheduleId, title: run.title })) };
 
     const run = reachable.find(item => item.scheduleId === scheduleId && (runId === undefined || item.id === runId));
     if (!run) throw notQueued('That check is not running.');
-    if (typeof message !== 'string' || !message.trim() || message.length > 4096) throw notQueued('Say what to tell the check in at most 4096 characters.');
+    if (typeof message !== 'string' || !message.trim() || message.length > maxLength) throw notQueued(`Say what to tell the check in at most ${maxLength} characters.`);
     if (queue !== undefined && !MESSAGE_QUEUES.includes(queue)) throw notQueued('A message waits for the turn as steer, follow-up or interrupt.');
     if (noteId !== undefined && (!runId || typeof noteId !== 'string' || !noteUuid.test(noteId))) throw notQueued('Invalid steering note identity.');
     const unsendable = imagesProblem(images);
