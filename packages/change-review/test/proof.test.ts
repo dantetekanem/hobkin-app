@@ -481,7 +481,8 @@ function runningIn(dir: string): string[] {
     .filter((line) => line.includes(dir))
 }
 
-test('a test that fails on revert proves the definition, one that still passes does not', async (t) => {
+// It runs a real git and test round trip, which can take longer than the default five seconds.
+test('a test that fails on revert proves the definition, one that still passes does not', { timeout: 60000 }, async (t) => {
   const { dir, git, base, head } = shopRepo(t)
   const runbook = detectRunbook(dir)
   assert.ok(runbook)
