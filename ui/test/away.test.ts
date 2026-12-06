@@ -3,6 +3,7 @@ import { after, mock, test } from 'node:test'
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
 const { AWAY_AFTER_MS, LATE_LOOP_MS, REST_AFTER_MS, holdLoops, startAway, watchAway } = await import('../src/app/away.ts')
+const { useSettings } = await import('../src/features/settings/store.ts')
 const { canvasGrowth, covered, CONVERSATION_WIDTH } = await import('../src/app/view-store.ts')
 after(() => mock.timers.reset())
 
@@ -212,17 +213,17 @@ test('a loop held by both the away page and the covered chat plays again only wh
   assert.equal(spinner.playbackRate, 1, 'at the speed it had')
 })
 
-test('a window in front that nobody touches rests its loops after ten seconds, and any input brings them back at once', () => {
-  assert.equal(REST_AFTER_MS, 10_000)
+test('a window in front that nobody touches rests its loops after thirty seconds, and any input brings them back at once', () => {
+  assert.equal(REST_AFTER_MS, 30_000)
   const fake = fakePage()
   const spinner = fake.start(loop())
   const stop = watchAway(fake.page)
 
-  mock.timers.tick(9_999)
-  assert.equal(moving(spinner), true, 'touched under ten seconds ago, it moves')
+  mock.timers.tick(29_999)
+  assert.equal(moving(spinner), true, 'touched under thirty seconds ago, it moves')
   assert.equal(fake.resting, false)
   mock.timers.tick(1)
-  assert.equal(moving(spinner), false, 'ten untouched seconds in front, its loops rest')
+  assert.equal(moving(spinner), false, 'thirty untouched seconds in front, its loops rest')
   assert.equal(fake.resting, true)
   assert.equal(fake.away, false, 'resting is not away, which would pause what runs once too')
 
@@ -233,15 +234,15 @@ test('a window in front that nobody touches rests its loops after ten seconds, a
     fake.use(type)
     assert.equal(moving(spinner), true, `a ${type} brings its loops back at once`)
     assert.equal(fake.resting, false)
-    mock.timers.tick(10_000)
-    assert.equal(moving(spinner), false, 'and ten quiet seconds rest them again')
+    mock.timers.tick(30_000)
+    assert.equal(moving(spinner), false, 'and thirty quiet seconds rest them again')
   }
 
   fake.use('pointermove')
   mock.timers.tick(6_000)
   fake.use('keydown')
-  mock.timers.tick(9_999)
-  assert.equal(moving(spinner), true, 'the ten seconds count from the last input')
+  mock.timers.tick(29_999)
+  assert.equal(moving(spinner), true, 'the thirty seconds count from the last input')
   mock.timers.tick(1)
   assert.equal(moving(spinner), false)
 
@@ -255,7 +256,7 @@ test('a pointer move that goes nowhere, as WebKit sends after the content scroll
   const spinner = fake.start(loop())
   const stop = watchAway(fake.page)
   fake.use('pointermove')
-  mock.timers.tick(10_000)
+  mock.timers.tick(30_000)
   assert.equal(moving(spinner), false)
 
   fake.nudge()
@@ -266,7 +267,7 @@ test('a pointer move that goes nowhere, as WebKit sends after the content scroll
 
   mock.timers.tick(6_000)
   fake.nudge()
-  mock.timers.tick(4_000)
+  mock.timers.tick(24_000)
   assert.equal(moving(spinner), false, 'and a move that goes nowhere does not keep it awake either')
   stop()
 })
@@ -275,7 +276,7 @@ test('a loop that starts while the window rests plays for two seconds first, and
   assert.equal(LATE_LOOP_MS, 2_000)
   const fake = fakePage()
   const stop = watchAway(fake.page)
-  mock.timers.tick(10_000)
+  mock.timers.tick(30_000)
 
   const working = fake.start(loop())
   assert.equal(moving(working), true, 'an agent that starts working while nobody touches the window still shows it')
@@ -305,4 +306,39 @@ test('a loop that starts while the window rests plays for two seconds first, and
   fake.focus()
   assert.deepEqual([working, asking, brief, unseen].map(moving), [true, true, true, true])
   stop()
+})
+
+
+test('editing the idle preference updates the live deadline without resetting quiet time or overriding away', () => {
+  const fake = fakePage()
+  const spinner = fake.start(loop())
+  const stop = watchAway(fake.page)
+  try {
+    mock.timers.tick(15_000)
+    useSettings.getState().setAnimationIdleSeconds(10)
+    assert.equal(fake.resting, true, 'shortening past the elapsed quiet time rests immediately')
+    assert.equal(moving(spinner), false)
+    useSettings.getState().setAnimationIdleSeconds(40)
+    assert.equal(fake.resting, false, 'extending past the elapsed quiet time resumes immediately')
+    mock.timers.tick(24_999)
+    assert.equal(fake.resting, false)
+    mock.timers.tick(1)
+    assert.equal(fake.resting, true, 'the new deadline still counts from the last input')
+
+    useSettings.getState().setAnimationIdleSeconds(120)
+    fake.blur()
+    mock.timers.tick(59_999)
+    assert.equal(fake.away, false)
+    assert.equal(fake.resting, false)
+    mock.timers.tick(1)
+    assert.equal(fake.away, true, 'away takes precedence even when idle is longer than the background minute')
+    useSettings.getState().setAnimationIdleSeconds(1)
+    assert.equal(fake.away, true)
+    fake.focus()
+    fake.hide()
+    assert.equal(fake.away, true, 'hiding still takes effect immediately')
+  } finally {
+    stop()
+    useSettings.getState().setAnimationIdleSeconds(30)
+  }
 })

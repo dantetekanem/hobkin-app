@@ -1,1 +1,1 @@
-The following skills give instructions for specific tasks. When a task matches a skill's description, load it with load_skill and its name. Its answer names the skill's folder: read the files it names from there, with absolute paths.
+Use load_skill to read a relevant skill by name or file path. This list is for discovery. If a trusted guide is missing here or load_skill is unavailable, read its file directly and continue the task. Resolve supporting files relative to the skill’s folder. Leave user-invoked skills for the user.

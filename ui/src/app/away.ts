@@ -1,19 +1,23 @@
 /**
  * Away and resting (spec 052, S9 and S20). The page is away while it is hidden, or once the window has been in the
- * background for a minute with no pointer, wheel or key over it. It rests once nobody has touched the window for ten
- * seconds, in front or not: someone may be reading it, but nothing they do needs a loop to move. It moves again at once
- * when it shows, takes focus, or the user moves, clicks, scrolls or types over it. While away or resting, the page's
- * endless loops hold still where they are (holdLoops); everything that runs once (an entrance, a fade, a tooltip
+ * background for a minute with no pointer, wheel or key over it. It rests once nobody has touched the window for thirty
+ * seconds by default (configurable in Settings), in front or not: someone may be reading it, but nothing they do needs
+ * a loop to move. It moves again at once when it shows, takes focus, or the user moves, clicks, scrolls or types over it.
+ * While away or resting, the page's endless loops hold still where they are (holdLoops); everything that runs once
+ * (an entrance, a fade, a tooltip
  * opening) runs as usual, so a window someone can still see never looks broken. A loop that starts while the page rests
  * plays two seconds before it rests too, so a change (an agent starts, a question comes) still shows; one that starts
  * away holds at once. `<html data-away>` and `<html data-resting>` mark the two; resting rests the seconds' roll of
  * Home's clocks (home.css).
  */
 
+import { ANIMATION_IDLE } from '#shared/protocol/ui-settings.ts'
+import { useSettings } from '../features/settings/store.ts'
+
 /** How long the window stays in the background, with nothing moving over it, before the page is away. */
 export const AWAY_AFTER_MS = 60_000
-/** How long the window stays untouched, in front or not, before its loops rest. */
-export const REST_AFTER_MS = 10_000
+/** Default quiet time before the window’s loops rest. */
+export const REST_AFTER_MS = ANIMATION_IDLE.initial * 1000
 /** How long a loop that starts while the page rests plays before it rests too. */
 export const LATE_LOOP_MS = 2_000
 
@@ -31,20 +35,21 @@ export function isAway({ hidden, focused, quietSince }: PageState, now: number):
   return now - quietSince >= AWAY_AFTER_MS
 }
 
-/** How the page moves at `now`: away, resting after ten untouched seconds, or moving. */
+/** How the page moves at `now`: away, resting after the configured quiet time, or moving. */
 type Motion = 'moving' | 'resting' | 'away'
 
-function motionOf(state: PageState, now: number): Motion {
+function motionOf(state: PageState, now: number, restAfter: number): Motion {
   if (isAway(state, now)) return 'away'
-  return now - state.quietSince >= REST_AFTER_MS ? 'resting' : 'moving'
+  return now - state.quietSince >= restAfter ? 'resting' : 'moving'
 }
 
-/** When the page, left untouched, next changes how it moves: it rests, then goes away out of focus. Null for never. */
-function nextChangeAt({ hidden, focused, quietSince }: PageState, now: number): number | null {
-  if (hidden) return null
-  if (now - quietSince < REST_AFTER_MS) return quietSince + REST_AFTER_MS
-  if (!focused && now - quietSince < AWAY_AFTER_MS) return quietSince + AWAY_AFTER_MS
-  return null
+/** The next quiet deadline: rest or away (even if away comes first). Null for never. */
+function nextChangeAt(state: PageState, now: number, restAfter: number): number | null {
+  if (isAway(state, now)) return null
+  const restAt = state.quietSince + restAfter
+  const awayAt = state.focused ? Infinity : state.quietSince + AWAY_AFTER_MS
+  const at = Math.min(restAt > now ? restAt : Infinity, awayAt)
+  return Number.isFinite(at) ? at : null
 }
 
 /** What holdLoops reads and changes of an animation: `Animation` in the page, a stand-in in a test. */
@@ -183,7 +188,8 @@ export function watchAway({ document, window }: Page): () => void {
 
   const apply = () => {
     const now = Date.now()
-    const next = motionOf(state, now)
+    const restAfter = useSettings.getState().animationIdleSeconds * 1000
+    const next = motionOf(state, now, restAfter)
     if (next !== motion) {
       release?.()
       release = next === 'moving' ? null : holdLoops(document, () => document.getAnimations(), next === 'resting' ? LATE_LOOP_MS : 0)
@@ -195,7 +201,7 @@ export function watchAway({ document, window }: Page): () => void {
 
     // Look again when, left untouched, it would rest or go away.
     clearTimeout(timer)
-    const at = nextChangeAt(state, now)
+    const at = nextChangeAt(state, now, restAfter)
     timer = at === null ? undefined : setTimeout(apply, at - now)
   }
 
@@ -241,6 +247,9 @@ export function watchAway({ document, window }: Page): () => void {
   window.addEventListener('blur', onBlur)
   window.addEventListener('focus', onFocus)
   document.addEventListener('visibilitychange', onVisibility)
+  const stopSettings = useSettings.subscribe((current, before) => {
+    if (current.animationIdleSeconds !== before.animationIdleSeconds) apply()
+  })
   apply()
   return () => {
     for (const type of PRESENCE) window.removeEventListener(type, onPresence, QUIET_LISTENER)
@@ -248,6 +257,7 @@ export function watchAway({ document, window }: Page): () => void {
     window.removeEventListener('blur', onBlur)
     window.removeEventListener('focus', onFocus)
     document.removeEventListener('visibilitychange', onVisibility)
+    stopSettings()
     clearTimeout(timer)
     release?.()
     root.toggleAttribute('data-away', false)

@@ -35,7 +35,11 @@ const SKILL_FILE = /([^/]+)\/SKILL\.md$/
 
 function nameOf(entry: ActivityEntry): string | null {
   if (entry.kind !== 'tool' || entry.state === 'failed') return null
-  if (entry.name === 'load_skill') return trimmed(argsOf(entry).name) ?? null
+  if (entry.name === 'load_skill') {
+    const name = trimmed(argsOf(entry).name)
+    if (!name?.endsWith('.md')) return name ?? null
+    return trimmed(/^Skill: ([^\r\n]+)/.exec(entry.output ?? '')?.[1]) ?? SKILL_FILE.exec(name)?.[1] ?? name.split('/').pop() ?? null
+  }
   if (entry.name === 'Skill') return trimmed(argsOf(entry).skill) ?? null
   if (!READ.test(entry.name ?? '')) return null
 

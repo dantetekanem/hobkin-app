@@ -1,4 +1,4 @@
-import { MAIN_SETTINGS_KEYS } from '#shared/protocol/ui-settings.ts'
+import { ANIMATION_IDLE, MAIN_SETTINGS_KEYS, validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
 import { readFlow } from '#shared/review/layout.ts'
 import { petLibrary } from '../../avatar/custom-pet.ts'
 import { petOr } from '../../avatar/pets.ts'
@@ -21,6 +21,7 @@ export function readFilePreferences(value: Record<string, unknown>) {
   for (const key of Object.keys(openByDefault) as (keyof typeof openByDefault)[]) openByDefault[key] = blocks[key] === true
   return {
     movement: oneOf(value.movement, 'system', 'lively', 'still'),
+    animationIdleSeconds: validAnimationIdleSeconds(value.animationIdleSeconds) ? value.animationIdleSeconds : ANIMATION_IDLE.initial,
     sound: bool(value.sound, false), soundStyle: oneOf(value.soundStyle, 'basic', 'lively'),
     messageReveal: oneOf(value.messageReveal, 'natural', 'blocks'),
     typeFace: oneOf(value.typeFace, 'space-grotesk', 'inter', 'geist', 'dm-sans', 'figtree'),

@@ -18,3 +18,22 @@ test('editable preferences contain choices, never appearance receipts, host stat
   for (const key of ['setSound','token','appearanceId','appearanceHome','themeSending','themeStyle','palette']) assert.equal(Object.hasOwn(clean,key),false,key)
   assert.deepEqual(pickFilePreferences(useSettings.getState()), readFilePreferences({}))
 })
+
+
+test('animation idle delay defaults to 30 seconds, persists, and only accepts whole seconds from 1 to 300', () => {
+  assert.equal(readFilePreferences({}).animationIdleSeconds, 30)
+  for (const seconds of [1, 15, 30, 120, 300]) {
+    assert.equal(readFilePreferences({ animationIdleSeconds: seconds }).animationIdleSeconds, seconds)
+  }
+  for (const invalid of [null, 0, -1, 301, 1.5, NaN, Infinity, '30', true, {}]) {
+    assert.equal(readFilePreferences({ animationIdleSeconds: invalid }).animationIdleSeconds, 30)
+  }
+  try {
+    useSettings.getState().setAnimationIdleSeconds(120)
+    assert.equal(pickFilePreferences(useSettings.getState()).animationIdleSeconds, 120)
+    useSettings.getState().setAnimationIdleSeconds(301)
+    assert.equal(useSettings.getState().animationIdleSeconds, 120, 'an invalid UI update does not overwrite a saved choice')
+  } finally {
+    useSettings.getState().setAnimationIdleSeconds(30)
+  }
+})

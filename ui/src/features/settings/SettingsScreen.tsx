@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type ReactNode } from 'react'
 import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
+import { ANIMATION_IDLE } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
 import { Rise } from '@/app/Reveal.tsx'
@@ -670,6 +671,8 @@ const MOVEMENT_SAYS: Record<Movement, string> = {
 function MovementTile() {
   const movement = useSettings((state) => state.movement)
   const setMovement = useSettings((state) => state.setMovement)
+  const idleSeconds = useSettings((state) => state.animationIdleSeconds)
+  const setIdleSeconds = useSettings((state) => state.setAnimationIdleSeconds)
 
   return (
     <Tile name="Movement" value={MOVEMENTS.find((option) => option.value === movement)!.label} className="col-span-3 @max-[820px]:col-span-2">
@@ -678,6 +681,21 @@ function MovementTile() {
         <Hob mood={movement === 'lively' ? 'happy' : 'idle'} size={72} still={movement === 'still'} />
       </div>
       <Choice label="Movement" value={movement} options={MOVEMENTS} onChoose={(value) => setMovement(value)} />
+      <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+        <span>Rest animations after {idleSeconds} seconds without input</span>
+        <input
+          data-stop=""
+          type="range"
+          aria-label="Animation idle delay"
+          aria-valuetext={`${idleSeconds} seconds`}
+          min={ANIMATION_IDLE.min}
+          max={ANIMATION_IDLE.max}
+          step={1}
+          value={idleSeconds}
+          onChange={event => setIdleSeconds(event.currentTarget.valueAsNumber)}
+          className="w-full accent-current"
+        />
+      </label>
     </Tile>
   )
 }
