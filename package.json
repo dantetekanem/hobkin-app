@@ -1,6 +1,6 @@
 {
   "name": "hobkin-client",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -24,6 +24,7 @@
     "preview": "bun --bun vite preview",
     "typecheck": "bun --bun tsc -p tsconfig.json --noEmit",
     "test": "bun test --timeout 30000 --parallel=4 ./shared/test ./host/test ./ui/test ./integrations/*/test",
+    "test:ci": "bun test --timeout 120000 --parallel=2 ./shared/test ./host/test ./ui/test ./integrations/*/test",
     "test:backup:stress": "bun test ./host/test/backup.stress.ts",
     "check:contrast": "bun scripts/contrast.ts",
     "tauri": "bun --bun ./node_modules/@tauri-apps/cli/tauri.js",
@@ -32,8 +33,8 @@
     "host:live": "bun host/src/main.ts --dev --live"
   },
   "dependencies": {
-    "@babel/parser": "7.29.15",
-    "@babel/types": "7.29.15",
+    "@babel/parser": "8.1.5",
+    "@babel/types": "8.1.5",
     "@base-ui/react": "^1.9.0",
     "@dagrejs/dagre": "^3.1.4",
     "@fontsource-variable/dm-sans": "^5.3.0",
@@ -49,13 +50,13 @@
     "cn": "^0.5.2",
     "diff": "^9.0.0",
     "hobkin": "link:packages/hobkin",
-    "lucide-react": "^1.84.0",
+    "lucide-react": "^1.88.0",
     "motion": "^14.14.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "shadcn": "^4.23.1",
+    "shadcn": "^4.24.1",
     "shiki": "^4.6.0",
     "sonner": "^2.0.8",
     "tw-animate-css": "^1.4.0",
@@ -64,6 +65,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@hegeldev/hegel": "0.6.3",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.4",
     "@types/bun": "1.4.5",
@@ -71,9 +73,12 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10"
   }
 }

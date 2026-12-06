@@ -20,7 +20,7 @@ for (const enabled of [true, false]) test(`Pi cache miss in live and saved activ
   const dir = mkdtempSync(join(tmpdir(), 'cache-notice-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   isolatePiHome(t, dir);
-  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ showCacheMissNotices: enabled }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ notices: { cacheMisses: enabled } }));
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
   const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,

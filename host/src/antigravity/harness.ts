@@ -608,7 +608,7 @@ async function runTurn(
             terminal: false,
             elicitation: { form: {} },
           },
-          clientInfo: { name: 'hobkin', version: '0.5.0' },
+          clientInfo: { name: 'hobkin', version: '0.5.1' },
         },
         20_000,
       )

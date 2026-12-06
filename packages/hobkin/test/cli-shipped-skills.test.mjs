@@ -21,6 +21,7 @@ test('Pi discovers each packaged skill by default without diagnostics', t => {
 
   assert.deepEqual(skills.map(({ name, filePath }) => ({ name, filePath })), [
     { name: 'tla-plus', filePath: TLA_SKILL },
+    { name: 'hegel', filePath: skillFile('hegel') },
     { name: 'copywriting', filePath: skillFile('copywriting') },
     { name: 'stop-slop', filePath: skillFile('stop-slop') },
     { name: 'eli5', filePath: skillFile('eli5') },
@@ -41,7 +42,7 @@ test('main and durable Pi load only shipped skills and individually linked Hobki
   const config = initialize(root, { cwd: root });
   const selection = join(root, 'skills');
   mkdirSync(selection, { recursive: true });
-  const shipped = ['copywriting', 'eli5', 'pre-deploy-check', 'stop-slop', 'tla-plus'];
+  const shipped = ['copywriting', 'eli5', 'hegel', 'pre-deploy-check', 'stop-slop', 'tla-plus'];
   for (const pick of [false, true]) {
     if (pick) {
       symlinkSync(join(agentDir, 'skills/picked'), join(selection, 'picked'));

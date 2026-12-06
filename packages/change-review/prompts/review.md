@@ -120,6 +120,8 @@ For a model `high` event, give `introduced` or `worsened` origin, `comparison`, 
 | `additive-schema` | The schema change adds without constraining, rewriting or locking, and old code does not read it |
 | `dominance-proven` | Every caller was found and each is behind the condition |
 
+When an established coverage gap spans many inputs or action sequences, use the existing `suggest` to name the property, inputs, boundary case and independent expected result. Prefer the package’s current test library. Suggest Hegel for TypeScript on Bun or Rust only when the runner is known. A suggestion is not permission to install anything, evidence for a level change, a substitute for a lifecycle test, or a formal proof.
+
 An argument is not evidence. Never lower a rule 1 node. Never lower a node to `safe` when its floor rule is 5 or 6, or rule 4 while its proof is `none`, `mocked`, `isolated`, `unknown` or `ci-passed`: only a test that runs does that. Say in `suggest` which test would.
 
 **Mark critical**, only with level `high`: a definite break, an effect nothing undoes, or a named wrong result on a money, auth or tenant path.

@@ -23,6 +23,9 @@ tauri-plugin-notification = "2"
 # Updates for a release build, from hobkin.dev (src/updates.rs). A development build never registers it.
 tauri-plugin-updater = "2"
 
+[dev-dependencies]
+hegeltest = "=0.54.3"
+
 # The shell's own code keeps a debug build's checks, with line numbers only. Its dependencies (Tauri, wry, tao, objc2)
 # are built optimized and without their debug assertions, so the daily `tauri dev` window does not check every
 # Objective-C message they send. `"*"` names dependencies only (052, S19).

@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["090-agents-side-by-side"],
-  "updated": "2026-12-04"
+  "updated": "2026-12-05"
 }
 ---
 # Up to six agents on one screen, three across and two down
@@ -29,6 +29,7 @@ The agent screen holds up to six agents at once, never more than three across or
 - A page of the grid dragged by its face onto a side of another page moves there. A page alone in its column or row keeps its size when it lands as a column or row of its own, so two pages trading sides each keep theirs. Dropped on the middle of another page, the two swap places and sizes. Over its own page it lands nowhere.
 - An agent dragged out of another grid leaves it, which keeps its other pages, or comes apart when one is left.
 - The agent dropped becomes the open agent, with the keyboard in its talk box.
+- From the keyboard, answering 090's open question: in the agents list, walked from an agent's page, Shift+Enter puts the selected agent beside the page open before the walk, on its right or else below it, or beside another page of its grid when that page has no room. It never takes a page's place, and does nothing when the agent is already on that screen, the grid holds six, or the walk began on another screen.
 
 ### Leaving
 
@@ -51,7 +52,6 @@ The agent screen holds up to six agents at once, never more than three across or
 
 - More than six agents on one screen, or more than three across or two down.
 - A page across the whole width under a row of columns, or the whole height beside a column of rows: the lines of one kind never cross the other.
-- Forming a grid from the keyboard (090's open question).
 
 ## Acceptance
 
@@ -64,6 +64,7 @@ The agent screen holds up to six agents at once, never more than three across or
 - A7. Every line between two pages resizes them within 300 pixels across and 220 down for each, and a double-click evens all the pages it stands between.
 - A8. The menu draws a grid as one item with all its faces and a drawing of where each page stands, and the agents list marks each agent of a grid and lights all of them while it is on screen.
 - A9. Grids survive a reload, and a pair 090 saved comes back as a grid of two. Ending an agent of a grid leaves the others on the screen.
+- A10. Shift+Enter on an agent in the agents list, walked from an agent's page, puts it beside that page, or beside another page of its grid with room, and opens it; it never replaces a page, and does nothing past six pages, for an agent already there, or when the walk began elsewhere.
 
 ## Proof
 
@@ -76,6 +77,7 @@ The agent screen holds up to six agents at once, never more than three across or
 - A7. `ui/test/agent-grids.test.ts` › "a divider shares the room between the pages beside it, each keeping its smallest size"; `ui/test/agent-grids.test.ts` › "the dividers stand in the gaps between the pages"
 - A8. `ui/test/agent-grids.test.ts` › "the menu draws a grid as one item where its first agent stands"; `ui/test/menu-agents.test.ts` › "an item wider than an agent's own, as a grid's is, moves the items after it by its width"; check: the menu's row and the agents list in the live window with a grid of four.
 - A9. `ui/test/agent-grids.test.ts` › "only well-formed grids are read back from disk, and pairs saved before come back as grids"; `ui/test/agent-grids.test.ts` › "an agent that ends leaves the others on the screen"
+- A10. `ui/test/agent-grids.test.ts` › "keyboard add uses the committed page, fills available grid space and never replaces a page"; `ui/test/agent-return.test.ts` › "adding a dock preview commits the original screen and rejects invalid additions"
 
 ## Steps
 

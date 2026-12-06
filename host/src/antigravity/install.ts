@@ -332,7 +332,7 @@ export function probeAcpCapabilities(file: string, timeoutMs = 8000): Promise<Ac
     initId = send('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: 'hobkin', version: '0.5.0' },
+      clientInfo: { name: 'hobkin', version: '0.5.1' },
     })
   })
 }

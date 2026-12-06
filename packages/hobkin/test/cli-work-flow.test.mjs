@@ -61,6 +61,21 @@ function repository(folder, name) {
 }
 
 /**
+ * Work's day is the user's local day, and a test that also runs `hobkin` as another process needs both to read the same
+ * day. This puts the test and every process it starts in a zone where it is midday now, so neither the hour it runs at
+ * nor the test runner's own zone can move the day under it.
+ */
+function middayZone(t) {
+  const previous = process.env.TZ;
+  const ahead = 12 - new Date().getUTCHours();
+  process.env.TZ = ahead === 0 ? 'Etc/GMT' : `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+}
+
+/**
  * Hobkin's application as the app opens it, with the views it publishes and the questions it asks. A question waits for the test to answer it,
  * one at a time, as the window asks them. `agent` plays every background agent and `chat` the main agent.
  */
@@ -375,6 +390,7 @@ test('a run that stops early is carried on, and giving up reaches Chat with its 
 });
 
 test('a pause is answered in Chat too, and work carries on', async t => {
+  middayZone(t);
   const h = fixture(t);
   const path = repository(h.folder, 'billing');
   writeMode(h.root, { enabled: true, folder: h.folder, dailyTokens: 12000000, lastDiscoveryAt: new Date().toISOString() });

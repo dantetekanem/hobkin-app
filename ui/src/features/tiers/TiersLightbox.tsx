@@ -15,6 +15,9 @@ import {
   type ReviewRole,
   type ReviewTiers,
   type TierId,
+  type SlotRole,
+  type SlotReport,
+  type SlotBinding,
   type TiersConfig,
 } from '#shared/tiers/tiers.ts'
 import {
@@ -53,10 +56,12 @@ import { spring, stagger } from '@/lib/motion.ts'
 import { applyTiers as applyHostTiers, readTiers } from '@/lib/host/client.ts'
 import { isLive, selectMainModel, useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { followsWords, modelName, ownSetting, shownTier, tiersChange, type Follows, type ShownTier } from './host-tiers.ts'
+import { SLOT_ROLES, chooseSlot, shownSlot, slotModelId, slotName, type SlotEdits, followsWords, modelName, ownSetting, shownTier, tiersChange, type Follows, type ShownTier } from './host-tiers.ts'
 import { scrollToShow } from './list-scroll.ts'
 import { useModelChoices } from './models.ts'
 import { useTiers, type TierTarget } from './store.ts'
+
+type PickerTarget = TierTarget | `${TierId}/${SlotRole}`
 
 const TARGETS: TierTarget[] = ['lead', ...TIER_IDS]
 
@@ -67,7 +72,7 @@ const TARGETS: TierTarget[] = ['lead', ...TIER_IDS]
 export function TiersLightbox() {
   const open = useTiers((state) => state.open)
   const closeTiers = useTiers((state) => state.closeTiers)
-  const [picking, setPicking] = useState<TierTarget | null>(null)
+  const [picking, setPicking] = useState<PickerTarget | null>(null)
   const wasOpen = useRef(false)
 
   useEffect(() => {
@@ -95,8 +100,9 @@ export function TiersLightbox() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(1080px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-clip rounded-[28px] bg-background shadow-float outline-none',
+            'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(1080px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-clip rounded-[28px] bg-background shadow-float outline-none [--hb-see:100%]',
             // Clipped, never scrolled: overflow hidden still scrolls from script and on focus, which moved the whole lightbox.
+            // Solid regardless of the window's background opacity, so the lightbox and its sliding model list never let what is underneath show through.
             // It rises into place with weight, and leaves quicker than it came.
             'transition-[translate,scale,opacity] duration-[440ms] ease-[var(--ease-drawer)]',
             'data-[starting-style]:-translate-y-[42%] data-[starting-style]:scale-[0.9] data-[starting-style]:opacity-0',
@@ -136,8 +142,10 @@ function useHostTiers() {
   }, [hasHost, link, live, source])
 }
 
-function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPicking: (target: TierTarget | null) => void }) {
+function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void }) {
   const saved = useTiers((state) => state.config)
+  const slots = useTiers((state) => state.slots)
+  const [slotEdits, setSlotEdits] = useState<SlotEdits>({})
   const savedReview = useTiers((state) => state.review)
   const follows = useTiers((state) => state.follows)
   const checks = useTiers((state) => state.checks)
@@ -167,6 +175,7 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
   const claudeChange = claudeTiersChange(savedClaude, claude)
   const agyChange = antigravityTiersChange(savedAntigravity, antigravity)
   const changed =
+    Object.keys(slotEdits).length > 0 ||
     JSON.stringify(draft) !== JSON.stringify(saved) ||
     REVIEW_ROLES.some((role) => review[role] !== savedReview[role]) ||
     claudeChange !== null ||
@@ -190,16 +199,17 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
   const apply = async () => {
     if (applying) return
     setProblem(null)
-    if (!hasHost) return applyTiers(draft, review)
+    if (!hasHost) return applyTiers(draft, review, slotEdits)
     const leadChanged = draft.lead.model !== saved.lead.model || draft.lead.effort !== saved.lead.effort
-    const change = tiersChange({ config: saved, review: savedReview }, { config: draft, review })
+    const tierChange = tiersChange({ config: saved, review: savedReview }, { config: draft, review })
+    const change = Object.keys(slotEdits).length ? { ...tierChange, slots: slotEdits } : tierChange
     const store = useTiers.getState()
     setApplying(true)
     try {
       if (leadChanged) {
         await selectMainModel(draft.lead.model, draft.lead.effort)
         // The lead is hobkin's now, even if the tiers are refused next, so a second Apply does not send it again.
-        store.receiveTiers({ config: { ...saved, lead: draft.lead }, review: savedReview, follows, checks })
+        store.receiveTiers({ config: { ...saved, lead: draft.lead }, review: savedReview, follows, checks, slots })
       }
       if (change) store.receiveHostTiers(await applyHostTiers(change))
       if (claudeChange) await applyClaudeTiers(claudeChange)
@@ -227,15 +237,18 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
     return () => removeEventListener('keydown', onKey)
   }, [changed, picking])
 
-  const view = { config: draft, follows, checks }
+  const view = { config: draft, follows, checks, slots }
   const settingOf = (target: TierTarget): ShownTier =>
     target === 'lead'
       ? { ...draft.lead, follows: null }
       : (shownClaude(claude, target) ?? shownAntigravity(antigravity, target) ?? shownTier(view, target))
   const modelOf = (target: TierTarget) => choices.find((model) => model.id === settingOf(target).model)
-  // The list's Claude Code and Antigravity groups for the card it is open on.
-  const claudeGrp = picking ? claudeGroup(picking, claudeCode) : null
-  const agyGrp = picking ? antigravityGroup(picking, agyState) : null
+  // The card the list is open on: a tier, or one of a tier's subagent slots, written `tier/role`.
+  const slotTarget = picking?.includes('/') ? picking.split('/') as [TierId, SlotRole] : null
+  const tierTarget = picking && !slotTarget ? picking as TierTarget : null
+  // The list's Claude Code and Antigravity groups for a tier's card.
+  const claudeGrp = tierTarget ? claudeGroup(tierTarget, claudeCode) : null
+  const agyGrp = tierTarget ? antigravityGroup(tierTarget, agyState) : null
   const pickerModels = useMemo(() => {
     const list: ModelChoice[] = [...models]
     if (claudeGrp?.offered) list.push(...claudeChoices())
@@ -248,6 +261,17 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
     if (agyGrp && !agyGrp.offered) notes.push({ group: ANTIGRAVITY, choices: agyModels, note: agyGrp.note })
     return notes
   }, [claudeGrp, agyGrp, agyModels])
+  // A subagent slot runs on Pi or on Claude Code (`chooseSlot`), so its list offers those two and not Antigravity.
+  const slotChoices = useMemo(() => [...models, ...claudeChoices()], [models])
+  const slotOf = (tier: TierId, role: SlotRole) => shownSlot(view, slotEdits, tier, role, saved)
+  const editSlot = (tier: TierId, role: SlotRole, binding: SlotBinding | null) => {
+    setSlotEdits((edits) => ({ ...edits, [tier]: { ...edits[tier], [role]: binding } }))
+  }
+  const pickSlot = (tier: TierId, role: SlotRole, model: ModelChoice) => {
+    const result = chooseSlot(model, slotOf(tier, role).effort ?? draft.lead.effort)
+    editSlot(tier, role, result.binding)
+    setPicking(null)
+  }
 
   const edit = (next: TiersConfig, target: TierTarget, movedFrom: Effort | null = null) => {
     setDraft(next)
@@ -320,6 +344,13 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
                 onPickModel={() => setPicking(target)}
                 onEffort={(effort) => chooseEffort(target, effort)}
                 onFollow={(again) => follow(target, again)}
+                children={target !== 'lead' ? <div className="space-y-2 border-t border-border pt-2">
+                  {SLOT_ROLES.every((role) => slotOf(target, role).follows === 'tier') && <p className="text-[11px] text-muted-foreground">Both follow this tier.</p>}
+                  {SLOT_ROLES.map((role) => <SlotRow key={role} tier={target} role={role} slot={slotOf(target, role)} models={choices}
+                    onPick={() => setPicking(`${target}/${role}`)} onFollow={() => editSlot(target, role, null)}
+                    onEffort={(model, effort) => editSlot(target, role, chooseSlot(model, effort).binding)} />)}
+                  {SLOT_ROLES.some((role) => slotOf(target, role).engine === 'external') && <p className="text-[11px] text-muted-foreground">Choosing a model moves that slot off its profile; the profile is kept.</p>}
+                </div> : null}
               />
             </Rise>
           ))}
@@ -338,11 +369,12 @@ function TiersForm({ picking, setPicking }: { picking: TierTarget | null; setPic
           {picking ? (
             <ModelList
               key={picking}
-              target={picking}
-              models={pickerModels}
-              notes={pickerNotes}
-              current={settingOf(picking).model}
-              onChoose={(model) => chooseModel(picking, model)}
+              target={slotTarget ? slotTarget[0] : picking as TierTarget}
+              role={slotTarget?.[1]}
+              models={slotTarget ? slotChoices : pickerModels}
+              notes={slotTarget ? [] : pickerNotes}
+              current={slotTarget ? slotModelId(slotOf(...slotTarget)) : settingOf(picking as TierTarget).model}
+              onChoose={(model) => slotTarget ? pickSlot(...slotTarget, model) : chooseModel(picking as TierTarget, model)}
               onBack={() => setPicking(null)}
             />
           ) : null}
@@ -392,9 +424,10 @@ interface TierCardProps {
   onPickModel: () => void
   onEffort: (effort: Effort) => void
   onFollow: (again: boolean) => void
+  children?: React.ReactNode
 }
 
-function TierCard({ target, depth, setting, whom, model, name, movedFrom, autoFocus, onPickModel, onEffort, onFollow }: TierCardProps) {
+function TierCard({ target, depth, setting, whom, model, name, movedFrom, autoFocus, onPickModel, onEffort, onFollow, children }: TierCardProps) {
   const lead = target === 'lead'
   const info = lead ? { label: 'hobkin', meantFor: 'The lead. It talks with you and delegates the rest.' } : TIER_INFO[target]
   const following = setting.follows !== null
@@ -451,6 +484,7 @@ function TierCard({ target, depth, setting, whom, model, name, movedFrom, autoFo
         </p>
       ) : null}
 
+      {children}
       <div className="mt-auto flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
         <span className="whitespace-nowrap">{lead ? 'Unset tiers follow it' : inUse === 0 ? 'Not in use' : `${inUse} running`}</span>
         {words ? (
@@ -465,6 +499,23 @@ function TierCard({ target, depth, setting, whom, model, name, movedFrom, autoFo
       </div>
     </section>
   )
+}
+
+function SlotRow({ tier, role, slot, models, onPick, onFollow, onEffort }: { tier: TierId; role: SlotRole; slot: SlotReport; models: ModelChoice[]; onPick: () => void; onFollow: () => void; onEffort: (model: ModelChoice, effort: Effort) => void }) {
+  const label = role === 'read' ? 'Reads' : 'Writes'
+  const model = models.find((choice) => choice.id === slotModelId(slot))
+  return <section aria-label={`${TIER_INFO[tier].label} ${label}`} className="space-y-1">
+    <button type="button" onClick={onPick} className="w-full rounded-xl bg-background p-2 text-left outline-offset-0 hover:bg-surface-2">
+      <span className="eyebrow block">{label}</span>
+      <span className="flex items-center justify-between gap-1 text-[12px] font-medium"><span className="min-w-0 break-words">{slotName(slot, models)}</span><ChevronRight className="size-3 shrink-0" /></span>
+      <span className="block text-[11px] text-muted-foreground">{slot.effort ?? 'Thinking not reported'}{slot.follows ? ` · Follows ${slot.follows === 'read' ? 'Reads' : 'tier'}` : ''}</span>
+    </button>
+    {model && <div role="radiogroup" aria-label={`Thinking for ${TIER_INFO[tier].label} ${label}`} className="flex flex-wrap gap-1">
+      {model.efforts.map((effort) => <button key={effort} type="button" role="radio" aria-checked={slot.effort === effort} className={pillClass(slot.effort === effort, slot.follows !== null)} onClick={() => onEffort(model, effort)}>{effort}</button>)}
+    </div>}
+    {slot.follows === null && slot.engine !== 'external' && <button type="button" onClick={onFollow} className="text-[11px] text-muted-foreground hover:text-foreground">Follow {role === 'read' ? 'tier' : 'Reads or tier'}</button>}
+    {!slot.runs && <p className="text-[11px] leading-snug text-muted-foreground">{slot.needs}</p>}
+  </section>
 }
 
 interface ReviewRowProps {
@@ -549,6 +600,7 @@ function DepthBars({ filled }: { filled: number }) {
 
 interface ModelListProps {
   target: TierTarget
+  role?: SlotRole
   /** Pi's models, plus Claude Code's and Antigravity's when the card can run on them. */
   models: ModelChoice[]
   /** Groups that offer nothing, with the reason in their place after Pi's providers. */
@@ -560,12 +612,12 @@ interface ModelListProps {
 }
 
 /** The model list for one card. It slides up over the cards, inside the lightbox. */
-function ModelList({ target, models, notes, current, onChoose, onBack }: ModelListProps) {
+function ModelList({ target, role, models, notes, current, onChoose, onBack }: ModelListProps) {
   const [search, setSearch] = useState('')
   const found = useMemo(() => filterModels(models, search), [models, search])
   const [active, setActive] = useState(() => Math.max(0, models.findIndex((model) => model.id === current)))
   const at = Math.min(active, Math.max(0, found.length - 1))
-  const label = target === 'lead' ? 'hobkin' : TIER_INFO[target].label
+  const label = target === 'lead' ? 'hobkin' : `${TIER_INFO[target].label}${role ? role === 'read' ? ' Reads' : ' Writes' : ''}`
   const providers = [...new Set(found.map((model) => model.provider))]
   const list = useRef<HTMLDivElement | null>(null)
 

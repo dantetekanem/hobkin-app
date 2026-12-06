@@ -63,11 +63,16 @@ const refuseNetwork: typeof fetch = async () => {
  * `HERDR_*` variables a process inherits. So no home passes them on, the real one included.
  *
  * Every `hobkin` command an agent runs works on the home `HOBKIN_HOME` names, or on `~/.hobkin`. A run that is not
- * the real home, live, is kept to its own home. Both hold for hobkin in this process and for every process it starts.
+ * the real home, live, is kept to its own home. A turn's token and a schedule token this host inherited belong to the
+ * agent that started it, never to this host's own runs, so they go too. All of it holds for hobkin in this process and
+ * for every process it starts.
  */
+/** Tokens that make a process act as a hobkin's turn or schedule for it, given by whoever started it. */
+const INHERITED_TOKENS = ['HOBKIN_TURN', 'HOBKIN_SCHEDULE_TOKEN']
+
 export function keepToSurroundings({ root, live, real }: { root: string; live: boolean; real: boolean }, env: Record<string, string | undefined> = process.env): void {
   for (const name of Object.keys(env)) {
-    if (name.startsWith('HERDR_')) delete env[name]
+    if (name.startsWith('HERDR_') || INHERITED_TOKENS.includes(name)) delete env[name]
   }
   if (!(live && real)) env.HOBKIN_HOME = root
 }
@@ -642,9 +647,14 @@ export class HomeOwner {
     if (this.app?.config.background) Object.assign(this.app.config.background, saved)
   }
 
+  /** As when opening the app: a script or a temporary home never inspects the user's real teams settings. */
+  private get teamsHome(): string | undefined {
+    return this.options.real && this.options.live ? homedir() : undefined
+  }
+
   /** hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
   tiers(): Promise<HostTiers> {
-    return readHostTiers(this.options.root)
+    return readHostTiers(this.options.root, this.teamsHome)
   }
 
   /**
@@ -654,7 +664,7 @@ export class HomeOwner {
   async applyTiers(change: TiersChange): Promise<HostTiers> {
     const session = this.main
     const modelRuntime = this.app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    return applyHostTiers(this.options.root, change, modelRuntime)
+    return applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome)
   }
 
   /**

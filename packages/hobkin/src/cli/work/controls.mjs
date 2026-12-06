@@ -74,7 +74,7 @@ const toldOfMerge = (project, item, did, line) => ({
 function cardReply(project, item, did, sentence) {
   const named = `"${item.title}" on ${nameOf(project)}`;
   const linked = item.pr ? `${named} (${item.pr})` : named;
-  return reply(sentence(named), { told: toldOf(project, item, did, sentence(linked)) });
+  return reply(sentence(named), { runId: item.producingRunId || undefined, told: toldOf(project, item, did, sentence(linked)) });
 }
 
 // Long enough for a session to do the job, and short enough that a hand-off nothing came of brings its card back.
@@ -96,7 +96,7 @@ export function whyWorkModeWaits(mode, now) {
  */
 export function handOff(root, { project, item, why, now, also = {} }, { asked, doing, did, to }) {
   const withMainAgent = { until: new Date(now + WITH_MAIN_AGENT_MS).toISOString(), doing };
-  updateItem(root, project.slug, item.id, { ...also, withMainAgent }, now);
+  updateItem(root, project.slug, item.id, { ...also, withMainAgent, producingRunId: null }, now);
 
   const named = `"${item.title}" on ${nameOf(project)}`;
   const message = `${why.charAt(0).toUpperCase()}${why.slice(1)}, so the main agent starts a session to ${to(named)}.`;
@@ -109,7 +109,7 @@ export function handOff(root, { project, item, why, now, also = {} }, { asked, d
     asked,
     why,
   };
-  return reply(message, { handOff: job, told: toldOf(project, item, did, message) });
+  return reply(message, { runId: item.producingRunId || undefined, handOff: job, told: toldOf(project, item, did, message) });
 }
 
 // A job queued while work mode waits starts only once that ends, and the reply says so.
@@ -580,7 +580,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   const message = part
     ? `Landed the checked part of "${title}" in ${base} on ${nameOf(project)}. The item stays open for what is left. Nothing was pushed.`
     : `Merged "${title}" into ${base} on ${nameOf(project)}.${alongside} Nothing was pushed.`;
-  return reply(message, { target, route, part, told: toldOfMerge(project, item, part ? 'landed its checked part locally' : 'merged it locally', message) });
+  return reply(message, { runId: item.producingRunId || undefined, target, route, part, told: toldOfMerge(project, item, part ? 'landed its checked part locally' : 'merged it locally', message) });
 }
 
 const MERGE_PR_TIMEOUT_MS = 2 * 60000;
@@ -647,7 +647,7 @@ export async function mergePullRequest(root, reference, id, { head = null, url =
   closeMergedPull(root, project.slug, merged, pull, now);
 
   const named = `the PR for "${item.title}" on ${nameOf(project)}`;
-  return reply(`Merged ${named}.`, { told: toldOfMerge(project, merged, 'merged the PR', `Merged ${named}: ${address}.`) });
+  return reply(`Merged ${named}.`, { runId: item.producingRunId || undefined, told: toldOfMerge(project, merged, 'merged the PR', `Merged ${named}: ${address}.`) });
 }
 
 function recordExplicitHead(root, project, item, head, now, verified = false) {

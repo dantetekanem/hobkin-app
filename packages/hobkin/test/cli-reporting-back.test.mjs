@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { HobkinApplication } from '../src/cli/application.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { fileDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { readEvents } from '../src/cli/events.mjs';
 import { createMemoryExtension } from '../src/cli/memory.mjs';
 import { openPiSession } from '../src/cli/pi-session.mjs';
 import { readReport, reportNoticeId, saveReport } from '../src/cli/reports.mjs';
@@ -617,6 +618,7 @@ test('a PR merged from its card leaves Decisions at once, and Chat says which on
 
     await app.workAction('mergePr', 'api', id, { head: host.view.headRefOid, gh: host.gh });
     const view = await app.refresh();
+    assert.deepEqual(readEvents(h.root).filter(e => e.type === 'done_merged').map(e => e.item), [id]);
 
     assert.deepEqual(cards(view), []);
     assert.match(systemLines(view)[0].content, /^Merged the PR for "Row 0" on api: https:\/\/github\.invalid\/the-user\/api\/pull\/1\.$/);
@@ -841,13 +843,14 @@ test('a group answered at once says each row in Chat and one line that sums it u
   hosts[1].mergeError = Object.assign(Error('failed'), { stderr: 'Head branch was modified.' });
   const rows = readItems(h.root, 'api').map(({ id }, index) => {
     const { url, view } = hosts[index];
-    updateItem(h.root, 'api', id, { state: 'pr', pr: url });
+    updateItem(h.root, 'api', id, { state: 'pr', pr: url, producingRunId: `work:${index}` });
     return { slug: 'api', item: id, head: view.headRefOid, how: 'mergePr' };
   });
   const gh = args => (hosts.find(host => args.includes(host.url) || args.includes(host.view.headRefName)) ?? hosts[0]).gh(args);
   const app = await h.openApp();
   try {
     await app.workAction('group', rows, { gh });
+    assert.deepEqual(readEvents(h.root).filter(e => e.type === 'done_merged').map(e => e.runId), ['work:0', 'work:2']);
     const lines = systemLines(await app.refresh()).map(({ content }) => content);
 
     assert.equal(lines.length, 4);

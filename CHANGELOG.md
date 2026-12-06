@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1 — 2026-12-05
+
+- Security: the app's lockfile no longer carries a vulnerable minimatch, and hobkin's runtime moves to patched cross-spawn, minimatch and ws. `bun audit` is clean for both.
+- Nerd stats loads its readings only when you open the panel, so the app starts with less code to read.
+- Markdown links file paths without copying every node list, so long messages with paths render about three times faster.
+- Work reuses its look rules between a forecast's two windows, so planning many projects takes a fraction of the time.
+- Backups now keep the window's settings file, and Claude Code's subagents were checked live in the panel under the input.
+- Work's control and queue tests fail with a message instead of hanging, and the repository's spec and runtime tests pass again on main.
+
 ## 0.5.0 — 2026-12-05
 
 - First-class Antigravity CLI (`agy`) support across Hobkin. Start durable Antigravity hobkins from Command+N, or route Work, delegated jobs, routines, and individual tiers to Antigravity in Settings → Subscriptions and Models. Settings shows your Google AI plan and rolling quota, lists clean base models with each model's supported thinking levels, and excludes the legacy `pi-antigravity` extension.

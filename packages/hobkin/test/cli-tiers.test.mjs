@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reviewTiers, tierBinding, tierNames, validateReview, validateTiers } from '../src/cli/tiers.mjs';
+import { reviewTiers, tierBinding, tierNames, validateReview, validateSlots, validateTiers } from '../src/cli/tiers.mjs';
 
 const config = {
   main: { cwd: '/work', model: 'anthropic/chat', effort: 'high' },
@@ -45,4 +45,23 @@ test('a change review uses two tiers, the Reviewer on high and Quick on fast unt
   assert.throws(() => validateReview({ reviewer: 'huge' }), /tier must be one of/);
   assert.throws(() => validateReview({ checker: 'fast' }), /review names a tier for reviewer and quick/);
   assert.throws(() => validateReview('high'), /review names a tier for reviewer and quick/);
+});
+
+test('slot validation names the exact field and its legal values; child choices never alter a run binding', () => {
+  const binding = { engine: 'claude', model: 'haiku', effort: 'low' };
+  const slots = { fast: { read: binding }, max: { write: { engine: 'pi', model: 'custom/key', effort: 'off' } } };
+  validateSlots(slots);
+  for (const tier of tierNames) assert.deepEqual(tierBinding({ ...config, slots }, tier), tierBinding(config, tier));
+  const cases = [
+    [{ engine: 'external' }, /slots.fast.read.engine must be pi or claude/],
+    [{ model: 'pinned-haiku' }, /slots.fast.read.model must be one of default, opus, sonnet, haiku, fable/],
+    [{ effort: 'off' }, /slots.fast.read.effort must be one of low, medium, high, xhigh, max/],
+    [{ engine: 'pi' }, /slots.fast.read.model needs a model as provider\/model/],
+    [{ engine: 'pi', model: 'p/work', effort: 'extra' }, /slots.fast.read.effort must be one of off, minimal, low, medium, high, xhigh, max/],
+    [{ harness: 'anything' }, /slots.fast.read.harness must be one of engine, model, effort/],
+  ];
+  for (const [change, reason] of cases) assert.throws(() => validateSlots({ fast: { read: { ...binding, ...change } } }), reason);
+  assert.throws(() => validateSlots({ x: {} }), /slots.x.*fast, mid, high, max/);
+  assert.throws(() => validateSlots({ fast: { review: binding } }), /slots.fast.review must be read or write/);
+  assert.throws(() => validateSlots({ fast: { read: null } }), /slots.fast.read.engine/);
 });

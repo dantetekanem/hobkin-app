@@ -55,21 +55,26 @@ export function remarkFilePaths() {
   const link = (path: string, child: Node): Node => ({ type: 'link', url: path, children: [child] })
   const walk = (parent: Node) => {
     if (!parent.children || LEAVE_ALONE.has(parent.type)) return
-    parent.children = parent.children.flatMap((child): Node[] => {
-      if (child.type === 'text' && child.value) {
+    const children = parent.children
+    let changed: Node[] | undefined
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]!
+      if ((child.type === 'text' || child.type === 'inlineCode') && child.value?.includes('/')) {
         const pieces = splitPaths(child.value)
-        if (pieces.length === 1 && 'text' in pieces[0]!) return [child]
-        return pieces.map((piece): Node => ('path' in piece ? link(piece.path, { type: 'text', value: piece.path }) : { type: 'text', value: piece.text }))
-      }
-      if (child.type === 'inlineCode' && child.value && parent.type !== 'link') {
-        const pieces = splitPaths(child.value)
-        const [only] = pieces
-        if (pieces.length === 1 && only && 'path' in only && only.path === child.value) return [link(child.value, child)]
-        return [child]
-      }
-      walk(child)
-      return [child]
-    })
+        const only = pieces.length === 1 ? pieces[0] : undefined
+        if (child.type === 'text' && !(only && 'text' in only)) {
+          changed ??= children.slice(0, i)
+          for (const piece of pieces) changed.push('path' in piece ? link(piece.path, { type: 'text', value: piece.path }) : { type: 'text', value: piece.text })
+          continue
+        }
+        if (child.type === 'inlineCode' && only && 'path' in only && only.path === child.value) {
+          (changed ??= children.slice(0, i)).push(link(child.value, child))
+          continue
+        }
+      } else if (child.children) walk(child)
+      changed?.push(child)
+    }
+    if (changed) parent.children = changed
   }
   return (tree: Node) => walk(tree)
 }

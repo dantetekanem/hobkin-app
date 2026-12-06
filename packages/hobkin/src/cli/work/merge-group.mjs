@@ -79,6 +79,6 @@ export async function mergeGroup(root, rows, { now = Date.now(), gh } = {}) {
   return reply(line, {
     told: [...eachRow, sum],
     handOff: outcomes.map(({ result }) => result?.handOff).filter(Boolean),
-    walked: outcomes.filter(({ result }) => result).map(({ row: { how, slug, item } }) => ({ action: how, slug, item })),
+    walked: outcomes.filter(({ result }) => result).map(({ row: { how, slug, item }, result }) => ({ action: how, slug, item, ...(result.runId ? { runId: result.runId } : {}) })),
   });
 }
