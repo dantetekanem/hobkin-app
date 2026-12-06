@@ -63,6 +63,7 @@ const KINDS = new Map<string, ItemKind>([
   ['merge', 'merge'],
   ['pickup', 'pickup'],
   ['deploy', 'approval'],
+  ['confirm-routine', 'approval'],
 ])
 
 export function kindOf(item: ActionItem): ItemKind {

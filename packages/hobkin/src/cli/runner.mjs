@@ -236,10 +236,10 @@ export class HobkinRunner {
    * 065-integration-drops): they run beside the routines, and are only ever read. `onIdleChange` hears a living job go
    * idle or start a turn again, so the window can say which.
    */
-  constructor({ runtime, root, config, now = () => new Date(), runHarness = defaultRunHarness, compatibilityDue = null, compatibility = null, onActivity = () => {}, onTick = () => {}, onIdleChange = () => {}, workflows = null }) {
+  constructor({ runtime, root, config, now = () => new Date(), runHarness = defaultRunHarness, compatibilityDue = null, compatibility = null, onActivity = () => {}, onTick = () => {}, onIdleChange = () => {}, onConfirmDue = null, workflows = null }) {
     if (!Number.isInteger(config.concurrency) || config.concurrency < 1 || config.concurrency > MOST_CONCURRENCY) throw Error(`concurrency must be 1–${MOST_CONCURRENCY}`);
     if (!Number.isFinite(new Date(config.initializedAt).getTime())) throw Error('Invalid scheduler configuration bounds');
-    Object.assign(this, { runtime, root, config, now, runHarness, compatibilityDue, compatibility, onTick, onIdleChange, workflows });
+    Object.assign(this, { runtime, root, config, now, runHarness, compatibilityDue, compatibility, onTick, onIdleChange, onConfirmDue, workflows });
     this.onActivity = (id, event) => {
       try {
         this.receiveNote(id, event);
@@ -328,6 +328,10 @@ export class HobkinRunner {
       if (own.some(run => run.status === 'running')) continue;
       const state = await wholeState();
       if (checkHold(schedule, Object.values(state.runs), now.getTime())) continue;
+      if (schedule.confirm) {
+        this.onConfirmDue?.(schedule, occurrence);
+        continue;
+      }
       try {
         await this.startNative(schedule, occurrence, state);
       } catch (error) {
@@ -509,6 +513,16 @@ export class HobkinRunner {
       switchWorkflow(this.root, id, enabled, new Date(this.now()));
       this.loaded = this.loadAll();
       return { id, enabled };
+    });
+  }
+
+  /** Starts a confirmation-gated routine occurrence after the user explicitly said yes. */
+  startConfirmed(schedule, occurrence, options = {}) {
+    return this.serialize(async () => {
+      if (this.stopped) throw Error('Runner has stopped');
+      const state = await this.runtime.state();
+      if (state.runs[occurrence.id] || this.jobs.has(occurrence.id)) return null;
+      return this.startNative(schedule, occurrence, state, undefined, undefined, options);
     });
   }
 

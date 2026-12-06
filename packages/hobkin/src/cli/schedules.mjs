@@ -14,7 +14,7 @@ export const efforts = {
   pi: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 const legacyClaudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
-const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events']);
+const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events', 'confirm']);
 // The template a routine came from, by its file name and version, such as `job-openings@1`, so setup can tell which cards were written.
 const TEMPLATE_NAMED = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/;
 const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
@@ -88,6 +88,33 @@ export function scheduleDate(date) {
   return { year, month, day };
 }
 
+const confirmFields = new Set(['question', 'yes', 'no', 'whenPresent', 'readyCommand', 'runCommand']);
+
+function validateConfirm(confirm) {
+  if (!confirm || Array.isArray(confirm) || typeof confirm !== 'object') {
+    throw Error('confirm must be an object');
+  }
+  for (const key of Object.keys(confirm)) {
+    if (!confirmFields.has(key)) throw Error(`unknown confirm setting: ${key}`);
+  }
+  if (!text(confirm.question) || confirm.question.length > 200 || /[\r\n]/.test(confirm.question)) {
+    throw Error('confirm.question must be one nonempty line up to 200 characters');
+  }
+  for (const label of ['yes', 'no']) {
+    if (confirm[label] !== undefined && (!text(confirm[label]) || confirm[label].length > 80 || /[\r\n]/.test(confirm[label]))) {
+      throw Error(`confirm.${label} must be one nonempty line up to 80 characters`);
+    }
+  }
+  if (confirm.whenPresent !== undefined && typeof confirm.whenPresent !== 'boolean') {
+    throw Error('confirm.whenPresent must be true or false');
+  }
+  for (const command of ['readyCommand', 'runCommand']) {
+    if (confirm[command] !== undefined && (!text(confirm[command]) || confirm[command].length > 500 || /[\r\n]/.test(confirm[command]))) {
+      throw Error(`confirm.${command} must be one nonempty command up to 500 characters`);
+    }
+  }
+}
+
 export function parseSchedule(source, cadence, path) {
   try {
     if (Buffer.byteLength(source) > 65536) throw Error('routine is too large');
@@ -132,6 +159,7 @@ export function parseSchedule(source, cadence, path) {
     }
     if (cadence === 'once') scheduleDate(value.date);
     else if (value.date !== undefined) throw Error('date is for once routines only');
+    if (value.confirm !== undefined) validateConfirm(value.confirm);
 
     const prompt = match[2].trim();
     if (!text(prompt)) throw Error('instructions must be nonempty and contain no terminal controls');

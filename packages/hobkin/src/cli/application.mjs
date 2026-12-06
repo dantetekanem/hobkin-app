@@ -81,6 +81,7 @@ import { listActionItems, readActionDecisions, readPending, readWaiting } from '
 import { arrivedCount, arrivedSince, asksForBrief, BRIEF_BAR, briefMaterial, briefNote, briefSince, offerLine, readBriefState, returnedSince, seenMoved, withoutBriefNote, writeBriefState } from './brief.mjs';
 import { readReportIds, reportReadStates } from './telemetry.mjs';
 import { carryOutAnswer } from './answer.mjs';
+import { ConfirmRoutines } from './confirm-routine.mjs';
 import {
   answerAllowance, chooseProject, dropProject, pickNext, putBackInQueue, readMode, retryItem, setProjectIssues, setProjectPrMode, setProjectPriority, skipInQueue, skipProject, startWork, updateItem,
   writeMode,
@@ -527,6 +528,7 @@ export class HobkinApplication {
         onActivity: (id, event) => app.observeActivity(id, event),
         // A living job that goes idle or works again changes its row in `runs` (072-jobs-live-until-done).
         onIdleChange: () => app.requestRefresh(),
+        onConfirmDue: (schedule, occurrence) => app.confirmRoutines?.consider(schedule, occurrence),
         onTick: async () => {
           await app.tickWork();
           await app.tickRefreshed();
@@ -562,6 +564,13 @@ export class HobkinApplication {
         // What a durable hobkin's `hobkin memory` reaches in its turn, as that hobkin (057-shared-memory).
         memoryKeeper: owner => app.memoryKeeper(owner) });
       Object.assign(app, { askQuestion, showDone, showRow, presence });
+      app.confirmRoutines = new ConfirmRoutines({
+        root: app.runtime.directory,
+        runner: app.runner,
+        presence: () => app.presence?.(),
+        now: app.now,
+        onChange: () => app.requestRefresh(),
+      });
       app.landOffers = new LandOffers({
         file: decision => fileDecision(app.runtime.directory, decision, app.now()),
         offers: () => offerDecisions(app.runtime.directory, app.now()),
@@ -2134,7 +2143,8 @@ export class HobkinApplication {
     const { decision, choice } = findDecision(root, id, value);
     const { answerTo } = decision;
     const deliverMain = actionItem ? this.deliverActionChoice.bind(this) : undefined;
-    const result = await carryOutAnswer(root, id, { value, deliverMain }, this.now());
+    const onConfirmRoutine = (card, picked) => this.confirmRoutines?.answer(card, picked);
+    const result = await carryOutAnswer(root, id, { value, deliverMain, onConfirmRoutine }, this.now());
     if (result.ok === false) return result;
     // The desktop path awaited delivery before recording an answer; the older paths keep their original behavior.
     if (!actionItem && answerTo?.kind === 'chat') void this.tellMain(decision, choice.label).catch(() => {});
@@ -2457,7 +2467,7 @@ export class HobkinApplication {
           // The dashboard has just cancelled any open question, and a quit must not reach the agent as an answer.
           const children = this.runtime.ownedLifecycle?.close();
           // A scheduled command running now stops too, and the next start counts its run as cut off.
-          await Promise.all([children, this.runtime.quitMain(), this.runner?.stop(), this.memoryIndex?.stop(), this.agentSchedules?.close(), this.ludicrous?.close()]);
+          await Promise.all([children, this.runtime.quitMain(), this.runner?.stop(), this.confirmRoutines?.close(), this.memoryIndex?.stop(), this.agentSchedules?.close(), this.ludicrous?.close()]);
           // A durable hobkin's turn stopped here reads as cut off, so its record is written before the store closes.
           await this.hobkins?.idle();
           // No turn runs now, so the processes kept for the hobkins' next turns close too.

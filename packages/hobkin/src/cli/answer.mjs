@@ -1,5 +1,6 @@
 import { answerPromotion } from './autonomy.mjs';
 import { noteForCheck } from './checks.mjs';
+import { CONFIRM_KIND } from './confirm-routine.mjs';
 import { answerDecision, decisionRow, findOpenDecision, handDecision, isActionItem, openDecisions } from './decisions.mjs';
 import { ROUTINE_ASKS } from './routine-care.mjs';
 import { recordEvent } from './events.mjs';
@@ -23,12 +24,18 @@ function chosen(decision, value) {
 }
 
 /** What hobkin's own questions do with a choice. Each says what came of it, or nothing. */
-function carryOutChoice(root, decision, value, now) {
+function carryOutChoice(root, decision, value, now, { onConfirmRoutine } = {}) {
   const { answerTo } = decision;
   if (answerTo?.kind === 'reminder' && value === 'tomorrow') return remindTomorrow(root, answerTo.id, now);
   if (answerTo?.kind === 'merge') return answerOffer(root, answerTo, value, now);
   if (answerTo?.kind === 'pair') return answerPair(root, value, answerTo.rows, now);
   if (answerTo?.kind === 'deploy') return answerDeploy(root, value, decision, now);
+  if (answerTo?.kind === CONFIRM_KIND) {
+    if (onConfirmRoutine) return onConfirmRoutine(decision, value);
+    if (value !== 'yes') return { ok: true, message: `Skipped ${decision.from} for today.` };
+    if (answerTo.id) noteForCheck(root, answerTo.id, `The user confirmed "${decision.tldr}".`);
+    return { ok: true, message: `Confirmed ${decision.from}.` };
+  }
   if (answerTo?.kind === 'risk-check') {
     const { slug } = answerTo;
     const project = findProject(root, slug);
@@ -56,7 +63,7 @@ function holdWhileTheyAct(root, { answerTo }, now) {
  * asker hears first, in the words the answer came in, so an answer that cannot reach it stays open for another try. A merge that fails is the
  * same: it throws, and the reason goes back to where they answered. Their own words carry out nothing by themselves: whoever hears them acts.
  */
-export async function carryOutAnswer(root, id, { value = null, typed = null, deliverMain } = {}, now = Date.now()) {
+export async function carryOutAnswer(root, id, { value = null, typed = null, deliverMain, onConfirmRoutine } = {}, now = Date.now()) {
   const words = typed?.trim() || null;
   if (!value && !words) throw Error('Give one of its choices or their own words.');
   const decision = findOpenDecision(root, id);
@@ -65,7 +72,7 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
   const kind = answerTo?.kind;
   if (kind === 'action' && answerTo.risk && !await currentRiskAction(root, decision, now)) throw Error('This risk offer no longer has a verified pending change. Nothing was sent.');
   // The desktop path must not acknowledge a choice that has no route. Typed words can still go to Chat.
-  const hasHandler = ['work', 'routine', 'outside', 'reminder', 'merge', 'pair', 'deploy', 'risk-check', 'pickup', 'subscription', 'chat', 'routines', 'land', 'read'].includes(kind)
+  const hasHandler = ['work', 'routine', 'outside', 'reminder', 'merge', 'pair', 'deploy', CONFIRM_KIND, 'risk-check', 'pickup', 'subscription', 'chat', 'routines', 'land', 'read'].includes(kind)
     || (kind === 'action' && (answerTo.id || ['done', 'drop', 'hobkin'].includes(value)));
   if (deliverMain && !words && !hasHandler) return { ok: false, unavailable: 'handler' };
   if (deliverMain && kind === 'work') {
@@ -90,7 +97,7 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
     return { ok: true, handOff: decision, message: 'The main agent takes it in Chat, and it leaves Action Items.' };
   }
   if (words) await holdWhileTheyAct(root, decision, now);
-  const came = words ? null : await carryOutChoice(root, decision, value, now);
+  const came = words ? null : await carryOutChoice(root, decision, value, now, { onConfirmRoutine });
   if (deliverMain) {
     if (came?.unavailable) return { ok: false, unavailable: 'target' };
     if (came?.ok === false) return came;
