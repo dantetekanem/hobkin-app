@@ -185,6 +185,8 @@ Each project hobkin works on gets three things. Auto-merge: a setting the user t
 
 ## Proof
 
+The single non-documentation launch watch slice of A8 and A18 is modeled by [`LaunchWatch.tla`](../tla/work/LaunchWatch.tla) and [`LaunchWatch.cfg`](../tla/work/LaunchWatch.cfg). It checks that a held watch requires exposure and a clean reading, outcomes close the watch, and only trouble is terminal. Time windows, pre-push observations, documentation-only closes, real monitoring, and downstream fix jobs are outside this model.
+
 Partial model of the current implementation's deployment observation boundary: [`DeployObservation.tla`](../tla/DeployObservation.tla) and [`DeployObservation.cfg`](../tla/DeployObservation.cfg). A18's live observation overlaps this model, but the current code records a deployment receipt after handoff and monitoring, not a periodic confirmed read. A20 also differs from the later [YOLO mode](../049-yolo-mode/spec.md) handoff flow. The model assumes a matching deployment and well-formed monitoring fields; it does not prove that shared boundary, scheduling, merge admission, counts, UI, or the closed read list. Visual, keyboard and live-tool evidence remain separate.
 
 - A1. `ui/test/merges-deploys-rules.test.ts` › "auto-merge turns on only after Continue and then Turn on, and Cancel at either step leaves it off"; check: the lightbox on both confirmation screens with sample data, as a still render (server markup with the app's built CSS, no browser), dark and light.
