@@ -54,6 +54,7 @@ function turnEntries(feed: Feed, read: TurnRead | undefined): readonly ActivityE
   const held = feed ?? NO_ENTRIES
   const joined = read && read.joins === joinsOf(feed) ? read.steps : NO_ENTRIES
   if (!held.length) return joined
+  if (!joined.length) return held
 
   const heldIds = new Set(held.map(({ id }) => id))
   const before = joined.filter(({ id }) => !heldIds.has(id))

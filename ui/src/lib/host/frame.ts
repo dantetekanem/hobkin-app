@@ -105,6 +105,10 @@ export const waitNoteOf = (run: Pick<RunSummary, 'waitNote'>): string | undefine
 
 /** The calendar day of `at` where the user is, as a count of days, so two times compare by day. */
 function dayNumber(at: number, timeZone?: string): number {
+  if (timeZone === undefined) {
+    const date = new Date(at)
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+  }
   const [year, month, day] = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at).split('-').map(Number)
   return Date.UTC(year!, month! - 1, day!) / 86_400_000
 }
@@ -187,26 +191,28 @@ function buildAgents(snapshot: WireSnapshot, includeEnded: boolean): HostedAgent
   const activity = (snapshot.jobActivity ?? {}) as Record<string, ActivityEntry[]>
   return (snapshot.runs ?? [])
     .filter((run): run is RunSummary & { id: string } => isAgentRun(run, includeEnded))
-    .map((run) => {
-      const kind = kindOf(run)
-      const waits = run.state === 'waiting'
-      // A waiting run's words are its note of what it will do, not the last thing it said before it stopped.
-      const update = run.state === 'running' ? updateOf(activity[run.id]) : waits ? waitNoteOf(run) : undefined
-      return {
-        id: run.id,
-        title: run.title,
-        project: run.work?.slug ?? (kind === 'routine' ? 'routine' : folderName(run.cwd)),
-        ...stateOf(run, activity),
-        ...(update ? { update } : {}),
-        tier: TIER_BY_EFFORT[run.effort ?? ''] ?? 'mid',
-        hue: hueOf(run.id),
-        kind,
-        ...(waits ? { waits: { until: run.waitUntil ?? '', ...(update ? { note: update } : {}) } } : {}),
-        ...(isIdle(run) ? { idle: { since: run.idleSince ?? '' } } : {}),
-        ...(run.onClaudeCode ? { onClaudeCode: true as const } : {}),
-        ...(run.onAntigravity ? { onAntigravity: true as const } : {}),
-      }
-    })
+    .map((run) => agentFromRun(run, activity))
+}
+
+export function agentFromRun(run: RunSummary & { id: string }, activity: Record<string, ActivityEntry[]>): HostedAgent {
+  const kind = kindOf(run)
+  const waits = run.state === 'waiting'
+  // A waiting run's words are its note of what it will do, not the last thing it said before it stopped.
+  const update = run.state === 'running' ? updateOf(activity[run.id]) : waits ? waitNoteOf(run) : undefined
+  return {
+    id: run.id,
+    title: run.title,
+    project: run.work?.slug ?? (kind === 'routine' ? 'routine' : folderName(run.cwd)),
+    ...stateOf(run, activity),
+    ...(update ? { update } : {}),
+    tier: TIER_BY_EFFORT[run.effort ?? ''] ?? 'mid',
+    hue: hueOf(run.id),
+    kind,
+    ...(waits ? { waits: { until: run.waitUntil ?? '', ...(update ? { note: update } : {}) } } : {}),
+    ...(isIdle(run) ? { idle: { since: run.idleSince ?? '' } } : {}),
+    ...(run.onClaudeCode ? { onClaudeCode: true as const } : {}),
+    ...(run.onAntigravity ? { onAntigravity: true as const } : {}),
+  }
 }
 
 const NO_CHILDREN: readonly RunChild[] = []
