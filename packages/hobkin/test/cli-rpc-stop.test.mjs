@@ -14,7 +14,7 @@ mock.method(globalThis, 'fetch', refuse);
 syncBuiltinESMExports();
 modules.module('@earendil-works/pi-coding-agent', () => ({
   defineTool: refuse, createAgentSession: refuse, ModelRuntime: { create: refuse }, stripFrontmatter: text => text,
-  DefaultResourceLoader: class { reload() { refuse(); } },
+  DefaultResourceLoader: class { reload() { refuse(); } }, getAgentDir: refuse, parseFrontmatter: refuse,
 }));
 const { HobkinRuntime } = await import('../src/cli/runtime.mjs');
 const { PiRpcSession } = await import('../src/cli/rpc-session.mjs');

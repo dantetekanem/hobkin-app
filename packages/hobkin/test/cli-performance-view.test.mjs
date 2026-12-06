@@ -10,7 +10,7 @@ syncBuiltinESMExports();
 modules.module('@earendil-works/pi-coding-agent', () => ({
   defineTool: tool => tool, stripFrontmatter: text => text,
   createAgentSession: forbidden, DefaultResourceLoader: forbidden, SessionManager: forbidden, ModelRuntime: forbidden,
-  SettingsManager: forbidden, getAgentDir: forbidden, getMarkdownTheme: forbidden, getSelectListTheme: forbidden, initTheme: forbidden,
+  SettingsManager: forbidden, getAgentDir: forbidden, parseFrontmatter: forbidden, getMarkdownTheme: forbidden, getSelectListTheme: forbidden, initTheme: forbidden,
 }));
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
