@@ -55,6 +55,45 @@ export function validateTiers(tiers) {
   return tiers;
 }
 
+// These are Claude Code aliases, not dated model ids. The CLI is shipped without the client's shared/ sources.
+const claudeModels = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
+const claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const slotRoles = ['read', 'write'];
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Null is a reset in a settings patch, never a binding kept in config.json. */
+export function validateSlots(slots, { patch = false } = {}) {
+  if (slots === undefined) return;
+  if (!object(slots)) throw Error(`slots must name tiers: ${tierNames.join(', ')}`);
+  for (const [name, pair] of Object.entries(slots)) {
+    if (!tierNames.includes(name)) throw Error(`slots.${name} must be one of ${tierNames.join(', ')}`);
+    if (!object(pair)) throw Error(`slots.${name} must name read or write`);
+    for (const [role, binding] of Object.entries(pair)) {
+      const path = `slots.${name}.${role}`;
+      if (!slotRoles.includes(role)) throw Error(`${path} must be read or write`);
+      if (patch && binding === null) continue;
+      if (!object(binding) || !['pi', 'claude'].includes(binding.engine)) throw Error(`${path}.engine must be pi or claude`);
+      for (const key of Object.keys(binding)) {
+        if (!['engine', 'model', 'effort'].includes(key)) throw Error(`${path}.${key} must be one of engine, model, effort`);
+      }
+      if (binding.engine === 'pi') {
+        if (typeof binding.model !== 'string' || !/^[^/\s]+\/\S+$/.test(binding.model) || binding.model.length > 200) throw Error(`${path}.model needs a model as provider/model`);
+      } else if (!claudeModels.includes(binding.model)) throw Error(`${path}.model must be one of ${claudeModels.join(', ')}`);
+      const levels = binding.engine === 'pi' ? efforts.pi : claudeLevels;
+      if (!levels.includes(binding.effort)) throw Error(`${path}.effort must be one of ${levels.join(', ')}`);
+    }
+  }
+}
+
+/** The model a child starts on. A run never calls this: slot edits cannot affect its tier, even the next turn. */
+export function slotBinding(config, name, role) {
+  const pair = config.slots?.[name];
+  if (pair?.[role]) return { ...pair[role], follows: null };
+  if (role === 'write' && pair?.read) return { ...pair.read, follows: 'read' };
+  const { model, effort } = tierBinding(config, name);
+  return { engine: 'pi', model, effort, follows: 'tier' };
+}
+
 /**
  * The model and effort a job on `tier` runs with. `follows` says whose they are when the tier itself is not set:
  * `background` or `main`, and null for a tier with a model of its own.

@@ -642,9 +642,14 @@ export class HomeOwner {
     if (this.app?.config.background) Object.assign(this.app.config.background, saved)
   }
 
+  /** As when opening the app: a script or a temporary home never inspects the user's real teams settings. */
+  private get teamsHome(): string | undefined {
+    return this.options.real && this.options.live ? homedir() : undefined
+  }
+
   /** hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
   tiers(): Promise<HostTiers> {
-    return readHostTiers(this.options.root)
+    return readHostTiers(this.options.root, this.teamsHome)
   }
 
   /**
@@ -654,7 +659,7 @@ export class HomeOwner {
   async applyTiers(change: TiersChange): Promise<HostTiers> {
     const session = this.main
     const modelRuntime = this.app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    return applyHostTiers(this.options.root, change, modelRuntime)
+    return applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome)
   }
 
   /**
