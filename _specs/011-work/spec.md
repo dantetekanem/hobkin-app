@@ -83,6 +83,10 @@ The Work screen shows one hobkin delegating to many. hobkin sits on the left of 
 
 ## Proof
 
+### Work item delivery (A28, A34)
+
+Model: `_specs/tla/work/WorkItemDelivery.tla`; TLC configuration: `_specs/tla/work/WorkItemDelivery.cfg`. The model checks one ordinary code-item episode: a recorded pull request has a branch and link, and marking work done does not record it as merged. `Terminal` checks that only the modeled closure or merge states have no next move. The model abstracts away actual Git operations, retries across episodes, and concurrent changes.
+
 ### Host snapshot presence (A20)
 
 Model: `_specs/tla/work/WorkSnapshot.tla`; TLC configuration: `_specs/tla/work/WorkSnapshot.cfg`.
