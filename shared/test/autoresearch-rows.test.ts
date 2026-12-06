@@ -22,6 +22,11 @@ test('each call reads as pi-autoresearch draws it: its name, then what it was gi
   assert.equal(isExperimentTool('experiment_run'), true)
   assert.equal(plain(experimentCall('experiment_init', { name: 'Faster sort' })), 'experiment_init Faster sort')
   assert.deepEqual(experimentRow('experiment_run', {}, kept, done).lines, experimentRow('run_experiment', {}, kept, done).lines)
+  // 2.3 and 2.4 name them experiment_set and experiment.
+  assert.equal(isExperimentTool('experiment_set'), true)
+  assert.equal(isExperimentTool('experiment'), true)
+  assert.equal(plain(experimentCall('experiment_set', { name: 'Faster sort' })), 'experiment_set Faster sort')
+  assert.deepEqual(experimentRow('experiment', {}, kept, done).lines, experimentRow('run_experiment', {}, kept, done).lines)
   const run = experimentCall('run_experiment', { description: 'Use insertion sort', command: './bench.sh', timeout_seconds: 90 })
   assert.equal(plain(run), 'run_experiment Use insertion sort (./bench.sh) [timeout: 90s]')
   assert.deepEqual(run.map(({ tone }) => tone), ['title', 'muted', 'dim', 'dim'])

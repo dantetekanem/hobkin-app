@@ -103,10 +103,10 @@ const codemodeDetails = details => {
 };
 /**
  * pi-autoresearch's facts about one of its runs, for the row the window draws as pi-autoresearch's own renderers do
- * (080-autoresearch): 2.2's `experiment_run`, `run_experiment` (2.0, which runs, decides and logs, and 1.9, which only runs) and 1.9's
+ * (080-autoresearch): 2.3 and 2.4's `experiment`, 2.2's `experiment_run`, `run_experiment` (2.0, which runs, decides and logs, and 1.9, which only runs) and 1.9's
  * `log_experiment`. Only what the row shows, bounded: never the session's state, the run's notes or where its output is.
  */
-const EXPERIMENT_TOOLS = new Set(['experiment_run', 'run_experiment', 'log_experiment']);
+const EXPERIMENT_TOOLS = new Set(['experiment', 'experiment_run', 'run_experiment', 'log_experiment']);
 const EXPERIMENT_STATUSES = new Set(['keep', 'discard', 'crash', 'checks_failed']);
 const MOST_EXPERIMENT_TAIL = 2000;
 const MOST_SECONDARY = 8;

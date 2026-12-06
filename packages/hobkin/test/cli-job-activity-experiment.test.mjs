@@ -51,6 +51,12 @@ test('2.2 experiment_run retains the same bounded facts as 2.0', () => {
   assert.deepEqual(ended('experiment_run', details).experiment, ended('run_experiment', details).experiment);
 });
 
+test("2.3 and 2.4's experiment retains the same bounded facts as 2.0", () => {
+  const kept = run('keep', 33.5, 'baseline');
+  const details = runDetails({ logged: true, experiment: kept, state: state([kept]) });
+  assert.deepEqual(ended('experiment', details).experiment, ended('run_experiment', details).experiment);
+});
+
 test('a crash keeps the end of what it printed, a failed check what the check printed, and a missing METRIC line says so', () => {
   const printed = Array.from({ length: 400 }, (_, line) => `line ${line}`).join('\n');
   const crash = ended('run_experiment', runDetails({
