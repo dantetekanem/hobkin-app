@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [test, typecheck]
+        # test:ci is the test suite with more time per test and fewer files at once, for GitHub's slower runners.
+        check: [test:ci, typecheck]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
