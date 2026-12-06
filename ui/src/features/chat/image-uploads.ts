@@ -57,6 +57,8 @@ export function attachImages(files: readonly File[], tray: ImageTray): void {
           tray.uploaded(attachment.id, handle)
         },
         (error) => {
+          // A discarded or removed image has already had its preview released.
+          if (!tray.holds(attachment.id)) return
           forgetPreviews([attachment])
           tray.lost(attachment.id, reason(error))
         },
