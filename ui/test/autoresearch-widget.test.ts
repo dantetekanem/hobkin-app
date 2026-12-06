@@ -37,7 +37,7 @@ test("the lines of a widget without a table are pi-autoresearch's own words, in 
   const plain = (face: Parameters<typeof widgetLine>[0]) => widgetLine(face).map(({ text }) => text).join('')
   assert.equal(plain({ kind: 'paused' }), '🔬 autoresearch paused — /autoresearch resume to continue')
   assert.equal(plain({ kind: 'awaiting', name: 'Faster sort' }), '🔬 autoresearch: Faster sort — awaiting first successful baseline')
-  assert.equal(plain({ kind: 'awaiting', name: null }), '🔬 autoresearch active — initialize the experiment now with init_experiment')
+  assert.equal(plain({ kind: 'awaiting', name: null }), '🔬 autoresearch active — initialize the experiment now with experiment_init')
   const starting = widgetLine({ kind: 'starting', name: 'Faster sort', command: './bench.sh' })
   assert.equal(starting.map(({ text }) => text).join(''), '🔬 running… │ Faster sort │ ./bench.sh │ waiting for first logged result')
   assert.deepEqual(starting.map(({ tone }) => tone), ['accent', 'warning', 'dim', 'dim', 'dim'])
@@ -46,11 +46,12 @@ test("the lines of a widget without a table are pi-autoresearch's own words, in 
 test('the running experiment is the newest run_experiment still running, with its command and how long it has run', () => {
   const entries: ActivityEntry[] = [
     { id: 'tool:1', kind: 'tool', name: 'run_experiment', state: 'completed', input: '{"description":"baseline"}', at: 10 },
-    { id: 'tool:2', kind: 'tool', name: 'run_experiment', state: 'running', input: '{"description":"insertion sort","command":"./bench.sh"}', experiment: { elapsed: '4s' }, at: 20 },
+    { id: 'tool:2', kind: 'tool', name: 'experiment_run', state: 'running', input: '{"description":"insertion sort","command":"./bench.sh"}', experiment: { elapsed: '4s' }, at: 20 },
   ]
   assert.deepEqual(runningExperiment(entries), { command: './bench.sh', elapsed: '4s', at: 20 })
   assert.deepEqual(runningExperiment([{ ...entries[1]!, input: '{"description":"x"}', experiment: undefined }]), { command: './.auto/measure.sh', elapsed: undefined, at: 20 }, "2.0's default command")
   assert.equal(runningExperiment([entries[0]!]), null)
+  assert.deepEqual(runningExperiment([{ ...entries[1]!, name: 'run_experiment' }]), { command: './bench.sh', elapsed: '4s', at: 20 }, "2.0's run_experiment")
   // Under the table, as the fullscreen view adds it: the next run's number and its time so far.
   assert.equal(runningLine(8, { command: './bench.sh', elapsed: '4s', at: 20 }).map(({ text }) => text).join(''), '8  ⏳ running… 4s')
   assert.equal(runningExperiment(undefined), null)

@@ -33,8 +33,8 @@ export const PI_PACKAGES: readonly PiPackage[] = [
   // The task lists agents keep, which the window shows (`ui/src/features/agent-activity/tasks.ts`).
   { name: 'pi-solid-tasks', source: 'npm:pi-solid-tasks@0.8.18', adds: 'Task tracking for agents, with dependencies, owners, subtasks and progress.' },
   // Command+N's Autoresearch runs its loop, and the window draws its dashboard and tool rows (080-autoresearch).
-  // 2.0.0 was tried on Pi 1.6.0, whose `agent_before_settle` its loop continues through.
-  { name: 'pi-autoresearch', source: 'npm:pi-autoresearch@2.0.0', adds: 'Autoresearch: an agent tries an idea, measures it, keeps what helps and reverts what does not, in a loop.' },
+  // 2.0.0 was tried on Pi 1.6.0, whose `agent_before_settle` its loop continues through; 2.2.0 renames its tools and is not tried there yet.
+  { name: 'pi-autoresearch', source: 'npm:pi-autoresearch@2.2.0', adds: 'Autoresearch: an agent tries an idea, measures it, keeps what helps and reverts what does not, in a loop.' },
   {
     name: 'pi-search-hub',
     optional: true,

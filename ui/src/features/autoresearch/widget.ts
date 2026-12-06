@@ -52,7 +52,7 @@ export function widgetLine(face: { kind: 'paused' } | Extract<WidgetFace, { kind
       span('dim', ' │ waiting for first logged result'),
     ]
   }
-  return [span('text', face.name ? `🔬 autoresearch: ${face.name} — awaiting first successful baseline` : '🔬 autoresearch active — initialize the experiment now with init_experiment')]
+  return [span('text', face.name ? `🔬 autoresearch: ${face.name} — awaiting first successful baseline` : '🔬 autoresearch active — initialize the experiment now with experiment_init')]
 }
 
 /** The row under the table while an experiment runs, as pi-autoresearch's fullscreen view adds it: the next run's number and its time so far. */
@@ -81,7 +81,7 @@ function commandOf(input: string | undefined): string {
 
 /** The newest `run_experiment` still running in a turn's steps, or null. */
 export function runningExperiment(entries: readonly ActivityEntry[] | undefined): RunningExperiment | null {
-  const entry = entries?.findLast((item) => item.kind === 'tool' && item.name === 'run_experiment' && item.state === 'running')
+  const entry = entries?.findLast((item) => item.kind === 'tool' && (item.name === 'run_experiment' || item.name === 'experiment_run') && item.state === 'running')
   if (!entry) return null
   return { command: commandOf(entry.input), elapsed: entry.experiment?.elapsed, at: entry.at }
 }

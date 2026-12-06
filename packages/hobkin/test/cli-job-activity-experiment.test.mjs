@@ -45,6 +45,12 @@ test("a 2.0 run_experiment keeps the run's facts for its row, and none of the se
   assert.doesNotMatch(JSON.stringify(entry), /Unroll the loop|Short runs dominate|out\.log/, 'never the other runs, its notes or where its output is');
 });
 
+test('2.2 experiment_run retains the same bounded facts as 2.0', () => {
+  const kept = run('keep', 33.5, 'baseline');
+  const details = runDetails({ logged: true, experiment: kept, state: state([kept]) });
+  assert.deepEqual(ended('experiment_run', details).experiment, ended('run_experiment', details).experiment);
+});
+
 test('a crash keeps the end of what it printed, a failed check what the check printed, and a missing METRIC line says so', () => {
   const printed = Array.from({ length: 400 }, (_, line) => `line ${line}`).join('\n');
   const crash = ended('run_experiment', runDetails({
