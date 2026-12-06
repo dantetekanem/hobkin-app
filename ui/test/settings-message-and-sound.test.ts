@@ -27,4 +27,14 @@ test('an older window keeps its sound switch and remembers reveal and sound styl
   values.set(key, JSON.stringify({ version: 6, state: { sound: false, soundStyle: 'loud', messageReveal: 'bounce' } }))
   await useSettings.persist.rehydrate()
   assert.deepEqual(choices(), [false, 'basic', 'natural'])
+  assert.deepEqual(useSettings.getState().soundQuietHours, { enabled: false, start: '22:00', end: '08:00' })
+
+  useSettings.getState().setSoundQuietHours({ enabled: true, start: '23:30', end: '07:15' })
+  assert.deepEqual(useSettings.getState().soundQuietHours, { enabled: true, start: '23:30', end: '07:15' })
+  const savedQuiet = values.get(key)!
+  useSettings.getState().setSoundQuietHours({ enabled: false, start: 'bad' })
+  assert.deepEqual(useSettings.getState().soundQuietHours, { enabled: false, start: '22:00', end: '07:15' })
+  values.set(key, savedQuiet)
+  await useSettings.persist.rehydrate()
+  assert.deepEqual(useSettings.getState().soundQuietHours, { enabled: true, start: '23:30', end: '07:15' })
 })

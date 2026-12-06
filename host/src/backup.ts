@@ -73,6 +73,7 @@ const OWN_AT_HOME: Names = [
   'client', // this client: host-file.ts, slash.ts, reminders.ts, review/, pi/node.ts and the rest
   'config.json', // config.mjs, settings.mjs
   'decisions.jsonl', // decisions.mjs
+  'dreams', // dream.mjs, dream/: dream consolidation journals, micro-dream candidates, and recalibration briefs
   'feedback', // feedback/outbox.mjs
   'hobkins', // hobkins.mjs
   'imported', // history.mjs, delivery.mjs, pi-session.mjs: what `hobkin import` brought
@@ -108,6 +109,8 @@ const OWN_IN_RUNTIME: Names = [
   'day.json', // day.mjs: the day the morning brief planned and the evening close
   'deleted-reports.json', // reports.mjs
   'desk.json', // desk-queue.mjs: what the desk holds for a digest and what it has let go
+  'dream.json', // dream.mjs: dreaming runtime state, progress, cursor, and pending morning recalibration
+  'dream-asked.json', // dream.mjs: a dream `hobkin dream now` asked for, until the running hobkin takes it
   'events', // events.mjs
   'handoffs', // session.mjs, session-jobs.mjs, session-log.mjs
   'hobkin.sqlite', // runtime.mjs, and beside it SQLite's own files, which `backupNow` leaves out

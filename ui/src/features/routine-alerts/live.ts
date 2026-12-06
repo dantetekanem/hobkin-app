@@ -1,3 +1,4 @@
+import { inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import type { HostState } from '@/lib/host/state.ts'
 import { shell, windowInFront } from '@/lib/native.ts'
@@ -37,7 +38,10 @@ const desktop = {
   notices: async () => (await shell()).notices,
   front: windowInFront,
   chime: () => play('nudge'),
-  soundOn: () => useSettings.getState().sound,
+  soundOn: () => {
+    const state = useSettings.getState()
+    return state.sound && !inSoundQuietHours(state.soundQuietHours)
+  },
   answer: (args: NonNullable<ReturnType<typeof alertAnswer>>) => runCommand('routine.alertAnswer', args),
 }
 

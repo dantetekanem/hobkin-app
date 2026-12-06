@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, o
 import { join } from 'node:path';
 import { writePrivate } from './reports.mjs';
 import { SECRET_SHAPES } from './feedback/draft.mjs';
-import { recordMemoryUse } from './memory-use.mjs';
+import { readMemoryUse, recordMemoryUse } from './memory-use.mjs';
 
 /**
  * What hobkin remembers for every agent it runs (057-shared-memory): one fact a memory, kept as one file in the home's
@@ -17,8 +17,8 @@ import { recordMemoryUse } from './memory-use.mjs';
 export const MEMORY_KINDS = Object.freeze(['user', 'preference', 'date', 'decision', 'project', 'pointer']);
 /** The environment every run hobkin starts carries, holding its title: what it types is known as that run's, and only suggests. */
 export const RUN_MARKER = 'HOBKIN_RUN';
-export const MEMORY_AUTHORS = Object.freeze(['user', 'main', 'hobkin', 'outside', 'suggested']);
-export const MEMORY_SOURCES = Object.freeze(['chat', 'window', 'remember', 'suggested', 'moved']);
+export const MEMORY_AUTHORS = Object.freeze(['user', 'main', 'hobkin', 'outside', 'suggested', 'dream']);
+export const MEMORY_SOURCES = Object.freeze(['chat', 'window', 'remember', 'suggested', 'moved', 'dream']);
 export const MOST_MEMORIES = 300;
 export const MOST_MEMORY_BYTES = 4096;
 /** The index the main chat and durable hobkins read, and the one every other agent reads. */
@@ -84,6 +84,7 @@ function inFolder(done, change) {
 export const addMemory = (root, fields, actor) => inFolder('saved', () => addingMemory(root, fields, actor));
 export const changeMemory = (root, name, fields, actor) => inFolder('saved', () => changingMemory(root, name, fields, actor));
 export const forgetMemory = (root, name, actor) => inFolder('done', () => forgettingMemory(root, name, actor));
+export const supersedeMemory = (root, name, fields, actor) => inFolder('saved', () => supersedingMemory(root, name, fields, actor));
 export const restoreMemory = (root, name, actor) => inFolder('done', () => restoringMemory(root, name, actor));
 export const undoMemoryChange = (root, id, actor) => inFolder('done', () => undoingMemoryChange(root, id, actor));
 
@@ -155,6 +156,8 @@ function parse(name, source, { isPrivate, now }) {
   if (!description) return null;
   const text = front.body.replace(/\r\n/g, '\n').trimEnd().slice(0, MOST_TEXT);
   const until = typeof front.meta.until === 'string' && realDay(front.meta.until) ? front.meta.until : undefined;
+  const supersededBy = typeof front.meta.supersededBy === 'string' && NAME.test(front.meta.supersededBy) ? front.meta.supersededBy : undefined;
+  const supersededAt = typeof front.meta.supersededAt === 'string' && Number.isFinite(Date.parse(front.meta.supersededAt)) ? front.meta.supersededAt : undefined;
   const added = stampOf(front.meta.added);
   const changed = stampOf(front.meta.changed);
   const from = sourceOf(front.meta.source);
@@ -166,6 +169,8 @@ function parse(name, source, { isPrivate, now }) {
     ...(text ? { text } : {}),
     ...(isPrivate ? { private: true } : {}),
     ...(until ? { until } : {}),
+    ...(supersededBy ? { supersededBy, superseded: true } : {}),
+    ...(supersededAt ? { supersededAt } : {}),
     ...(added ? { added } : {}),
     ...(changed ? { changed } : {}),
     ...(from ? { source: from } : {}),
@@ -551,11 +556,13 @@ function checkedAuthor(by) {
   return author;
 }
 
-function serialize(name, { kind, description, until, added, changed, source, isPrivate, unconfirmed }, text) {
+function serialize(name, { kind, description, until, supersededBy, supersededAt, added, changed, source, isPrivate, unconfirmed }, text) {
   const meta = {
     kind,
     description,
     ...(until ? { until } : {}),
+    ...(supersededBy ? { supersededBy } : {}),
+    ...(supersededAt ? { supersededAt } : {}),
     ...(added ? { added } : {}),
     ...(changed ? { changed } : {}),
     ...(source ? { source } : {}),
@@ -822,6 +829,8 @@ function changingMemory(root, name, fields = {}, actor = {}) {
     kind: has('kind') ? checkedKind(fields.kind) : current.kind,
     description,
     until: has('until') ? checkedUntil(fields.until) : current.until,
+    supersededBy: has('supersededBy') ? (fields.supersededBy ? checkedName(fields.supersededBy) : undefined) : current.supersededBy,
+    supersededAt: has('supersededBy') ? (fields.supersededBy ? iso(now) : undefined) : current.supersededAt,
     added: current.added,
     changed: { at: iso(now), by },
     source: current.source,
@@ -844,6 +853,43 @@ export function keepMemory(root, name, actor = {}) {
   const found = locate(root, checkedName(name), actor.now ?? Date.now());
   if (found?.memory && !found.memory.unconfirmed) refuse(`"${name}" is kept already.`);
   return changeMemory(root, name, {}, { ...actor, keep: true });
+}
+
+/**
+ * Marks a memory as superseded by another memory without deleting it: it leaves the active prompt index (as an expired
+ * `until` memory does), remains recallable by exact name for history, and records a reversible change in `changes.jsonl`.
+ */
+function supersedingMemory(root, name, { supersededBy, reason } = {}, actor = {}) {
+  const now = actor.now ?? Date.now();
+  const by = checkedAuthor(actor.by);
+  const target = checkedName(name);
+  const replacement = checkedName(supersededBy);
+  if (target === replacement) refuse('A memory cannot supersede itself.');
+  const found = locate(root, target, now);
+  if (!found) notFound(target);
+  if (!found.memory) refuse(`"${target}" could not be read as a memory.`);
+  if (actor.version !== undefined && actor.version !== found.memory.version) stale();
+  const current = found.memory;
+  const note = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 240) : '';
+  const suffix = note ? `\n\nSuperseded by [[${replacement}]]: ${note}` : '';
+  const nextText = checkedText(`${current.text ?? ''}${suffix}`.slice(0, MOST_TEXT));
+  refuseSecret(root, { name: target, description: current.description, text: nextText, said: current.source?.said });
+  const body = serialize(target, {
+    kind: current.kind,
+    description: current.description,
+    until: current.until,
+    supersededBy: replacement,
+    supersededAt: iso(now),
+    added: current.added,
+    changed: { at: iso(now), by },
+    source: current.source,
+    isPrivate: found.isPrivate,
+    unconfirmed: current.unconfirmed === true,
+  }, nextText);
+  stillAsRead(found.file, found.source);
+  const memory = written(root, target, body, found.isPrivate, now);
+  const change = logChange(root, { at: iso(now), by, name: target, did: 'changed', before: found.source, after: body });
+  return { memory, change };
 }
 
 function keptPath(root, name, now) {
@@ -996,6 +1042,34 @@ const MORE = (count, recall) => (MORE_WAYS[recall] ? `${count} more: find them w
 const inIndexOrder = (a, b) => INDEX_ORDER.indexOf(a.kind) - INDEX_ORDER.indexOf(b.kind) || newest(b).localeCompare(newest(a)) || a.name.localeCompare(b.name);
 
 /**
+ * ACT-R inspired activation score for ranking memories within the same `kind`: frequently recalled facts surface ahead
+ * of dormant ones so prompt truncation never drops active context. When neither memory has recalls recorded, ordering
+ * stays identical to `inIndexOrder` (newest change first, then name).
+ */
+export function memoryActivation(memory, useByName, now) {
+  const use = useByName.get(memory.name);
+  const recalls = use?.recalls ?? 0;
+  if (recalls <= 0) return 0;
+  const lastMs = Date.parse(use.lastRecall ?? use.last ?? newest(memory));
+  const ageDays = Number.isFinite(lastMs) ? Math.max(0, (now - lastMs) / 86400000) : 30;
+  const decay = 1 / Math.pow(ageDays + 1, 0.5);
+  const trust = ['user', 'main'].includes(memory.added?.by?.kind) ? 1.15 : memory.added?.by?.kind === 'dream' ? 0.95 : 1;
+  return (Math.log1p(recalls) * 2.5 + decay) * trust;
+}
+
+function rankIndexOrder(useByName, now) {
+  if (!useByName.size) return inIndexOrder;
+  return (a, b) => {
+    const byKind = INDEX_ORDER.indexOf(a.kind) - INDEX_ORDER.indexOf(b.kind);
+    if (byKind !== 0) return byKind;
+    const scoreA = memoryActivation(a, useByName, now);
+    const scoreB = memoryActivation(b, useByName, now);
+    if (scoreA !== scoreB) return scoreB - scoreA;
+    return newest(b).localeCompare(newest(a)) || a.name.localeCompare(b.name);
+  };
+}
+
+/**
  * The section an agent's prompt carries, built from the files: one line a memory under its kind's heading, in the
  * order of `INDEX_ORDER` and newest change first, within `maxBytes`, with a last line that says how many more there
  * are. A memory whose day has passed is left out, and private ones unless the reader may have them. `recall` names how
@@ -1044,7 +1118,11 @@ export function memorySnapshot(root, {
 } = {}) {
   let shown;
   try {
-    shown = scan(root, { includePrivate, now }).memories.filter(memory => !memory.past).sort(inIndexOrder);
+    const use = readMemoryUse(root, { days: 30, now });
+    const useByName = new Map(use.filter(entry => entry.recalls > 0).map(entry => [entry.name, entry]));
+    shown = scan(root, { includePrivate, now }).memories
+      .filter(memory => !memory.past && !memory.superseded)
+      .sort(rankIndexOrder(useByName, now));
   } catch {
     return { index: '', entries: [] };
   }

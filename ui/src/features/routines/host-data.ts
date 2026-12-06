@@ -46,6 +46,10 @@ function isRoutine(row: unknown, zones: Map<string, boolean>): row is Routine {
   if (row.cadence === 'monthly' && !(typeof row.day === 'number' && Number.isInteger(row.day) && row.day >= 1 && row.day <= 31)) return false
   if (row.cadence === 'once' && !(isDate(row.date) && /^\d{4}-\d{2}-\d{2}$/.test(row.date))) return false
   if (row.template !== undefined && !(typeof row.template === 'string' && TEMPLATE_KEY.test(row.template))) return false
+  if (row.category !== undefined && typeof row.category !== 'string') return false
+  if (row.lastRun !== undefined) {
+    if (!isRecord(row.lastRun) || typeof row.lastRun.id !== 'string' || !isDate(row.lastRun.at) || typeof row.lastRun.quiet !== 'boolean') return false
+  }
   if (row.nextRun !== undefined) {
     if (!isRecord(row.nextRun) || typeof row.nextRun.state !== 'string') return false
     if (!(row.nextRun.at === null || isDate(row.nextRun.at))) return false

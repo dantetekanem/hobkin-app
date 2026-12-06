@@ -6,8 +6,8 @@ import { Rise } from '@/app/Reveal.tsx'
 import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
 import { tween } from '@/lib/motion.ts'
-import { KINDS, KindChoice, TitleFilter } from './Controls.tsx'
-import { byDay, filterReports, isUnread, neighbor, newestFirst, successor, type KindFilter } from './inbox.ts'
+import { CategoryChoice, KINDS, KindChoice, RoutineFilterBadge, TitleFilter } from './Controls.tsx'
+import { byDay, categoriesOf, filterReports, isUnread, neighbor, newestFirst, successor, type KindFilter } from './inbox.ts'
 import { reportsKey, type Where } from './keys.ts'
 import { rowVariants, useArriving, type Leaving } from './list-motion.ts'
 import { NoticeLine, REPLY_LINE_MS, type Line } from './NoticeLine.tsx'
@@ -50,9 +50,12 @@ export function ReportsScreen() {
   const sample = useReports((state) => state.sample)
   const inbox = useReports((state) => state.inbox)
   const kind = useReports((state) => state.kind)
+  const category = useReports((state) => state.category)
+  const routineId = useReports((state) => state.routineId)
+  const routineTitle = useReports((state) => state.routineTitle)
   const title = useReports((state) => state.title)
   const openId = useReports((state) => state.openId)
-  const { setKind, setTitle, open, close, remove, undo } = useReports.getState()
+  const { setKind, setCategory, setRoutine, setTitle, open, close, remove, undo } = useReports.getState()
   useEffect(() => watchFirstReport({
     read: () => useView.getState().screen,
     subscribe: (changed) => useView.subscribe(changed),
@@ -67,10 +70,14 @@ export function ReportsScreen() {
   )
 
   const ordered = useMemo(() => newestFirst(inbox.reports), [inbox.reports])
-  const list = useMemo(() => filterReports(ordered, { kind, title }), [ordered, kind, title])
+  const list = useMemo(() => filterReports(ordered, { kind, category, routineId, title }), [ordered, kind, category, routineId, title])
   const counts = useMemo(
-    () => Object.fromEntries(KINDS.map(({ value }) => [value, filterReports(ordered, { kind: value, title }).length])) as Record<KindFilter, number>,
-    [ordered, title],
+    () => Object.fromEntries(KINDS.map(({ value }) => [value, filterReports(ordered, { kind: value, category, routineId, title }).length])) as Record<KindFilter, number>,
+    [ordered, category, routineId, title],
+  )
+  const categories = useMemo(
+    () => categoriesOf(filterReports(ordered, { kind, routineId, title })),
+    [ordered, kind, routineId, title],
   )
   const now = Date.now()
   const variants = useMemo(() => rowVariants(still), [still])
@@ -160,6 +167,16 @@ export function ReportsScreen() {
     setLeaving('filtered')
     fromTheTop()
     setKind(next)
+  }
+  const chooseCategory = (next: string | null) => {
+    setLeaving('filtered')
+    fromTheTop()
+    setCategory(next)
+  }
+  const clearRoutine = () => {
+    setLeaving('filtered')
+    fromTheTop()
+    setRoutine(null, null)
   }
   const chooseTitle = (next: string) => {
     setLeaving('filtered')
@@ -342,6 +359,8 @@ export function ReportsScreen() {
         <div className="relative col-start-2 row-start-1 flex min-h-0 flex-col @max-[800px]:col-start-1">
           <Rise className="flex flex-col gap-2 px-1 pt-2 pb-3">
             <KindChoice kind={kind} counts={counts} onChoose={chooseKind} />
+            <CategoryChoice category={category} options={categories} onChoose={chooseCategory} />
+            {routineId ? <RoutineFilterBadge label={routineTitle ?? routineId} onClear={clearRoutine} /> : null}
             <TitleFilter value={title} onChange={chooseTitle} field={titleField} />
           </Rise>
 
@@ -386,7 +405,7 @@ export function ReportsScreen() {
                   exit={{ opacity: 0, transition: tween.exit }}
                   className="px-3 py-8 text-center text-[14px] text-muted-foreground"
                 >
-                  {inbox.reports.length === 0 ? 'No reports yet.' : title ? 'No report titles match. Esc clears the filter.' : 'No reports of this kind.'}
+                  {inbox.reports.length === 0 ? 'No reports yet.' : routineId ? 'No reports from this routine yet.' : title ? 'No report titles match. Esc clears the filter.' : category ? 'No reports in this category.' : 'No reports of this kind.'}
                 </motion.p>
               ) : null}
             </AnimatePresence>

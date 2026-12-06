@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
+import { readSoundQuietHours, validAnimationIdleSeconds, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { pickFilePreferences, readFilePreferences } from './file-preferences.ts'
 import { persist } from 'zustand/middleware'
 import type { AppearanceRequest, Background, BorderColors, BuiltInTheme } from '#shared/protocol/appearance.ts'
@@ -39,6 +39,7 @@ interface SettingsState extends BorderColors {
    */
   sound: boolean
   soundStyle: SoundStyle
+  soundQuietHours: SoundQuietHours
   messageReveal: MessageReveal
   typeFace: TypeFace
   fontSize: FontSize
@@ -109,6 +110,7 @@ interface SettingsState extends BorderColors {
   setAnimationIdleSeconds: (seconds: number) => void
   setSound: (on: boolean) => void
   setSoundStyle: (style: SoundStyle) => void
+  setSoundQuietHours: (patch: Partial<SoundQuietHours>) => void
   setMessageReveal: (mode: MessageReveal) => void
   setTypeFace: (typeFace: TypeFace) => void
   setFontSize: (fontSize: FontSize) => void
@@ -230,6 +232,7 @@ export const useSettings = create<SettingsState>()(
       },
       setSound: (sound) => set({ sound }),
       setSoundStyle: (soundStyle) => set({ soundStyle }),
+      setSoundQuietHours: (patch) => set((state) => ({ soundQuietHours: readSoundQuietHours({ ...state.soundQuietHours, ...patch }) })),
       setMessageReveal: (messageReveal) => set({ messageReveal }),
       setTypeFace: (typeFace) => set({ typeFace }),
       setFontSize: (fontSize) => set({ fontSize }),

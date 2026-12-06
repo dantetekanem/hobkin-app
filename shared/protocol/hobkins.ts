@@ -60,6 +60,8 @@ export interface HobkinSummary {
   subagentMachine?: PoolTarget
   /** Left out for a hobkin the user talks to, and by a runtime from before 2026-11-28. */
   mode?: HobkinMode
+  /** Set to `'dream'` when staged by Morning Recalibration so notifications stay soft. */
+  origin?: 'dream'
   /** `working` while a turn runs, `waiting` between turns. An ended hobkin is not listed. */
   state: 'working' | 'waiting'
   /** How many turns it has had, the one in flight included. None yet for one started without a first message. */

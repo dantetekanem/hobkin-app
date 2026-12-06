@@ -26,12 +26,21 @@ interface ReportsState {
   selectionRevision: number
   inbox: Inbox
   kind: KindFilter
+  /** Active category filter slug, or null for all categories. */
+  category: string | null
+  /** Active routine filter (`scheduleId`), set when jumping from Routines › See reports. */
+  routineId: string | null
+  /** Human-readable routine label shown in the active routine filter badge. */
+  routineTitle: string | null
   /** The title filter's text. */
   title: string
   /** The report open in the reader, if any. */
   openId: string | null
 
   setKind: (kind: KindFilter) => void
+  setCategory: (category: string | null) => void
+  setRoutine: (routineId: string | null, routineTitle?: string | null) => void
+  openForRoutine: (routineId: string, routineTitle?: string) => void
   setTitle: (title: string) => void
   /** Opens a report locally. The mounted reader records sustained reading separately. */
   open: (id: string, completed?: Report) => void
@@ -94,10 +103,26 @@ export const useReports = create<ReportsState>()((set, get) => ({
   selectionRevision: 0,
   inbox: createInbox(withoutNothingNew(sampleReports), sampleRead),
   kind: 'all',
+  category: null,
+  routineId: null,
+  routineTitle: null,
   title: '',
   openId: null,
 
   setKind: (kind) => set({ kind }),
+  setCategory: (category) => set({ category }),
+  setRoutine: (routineId, routineTitle = null) => set({ routineId, routineTitle }),
+  openForRoutine: (routineId, routineTitle) => {
+    const first = get().inbox.reports.find((report) => report.scheduleId === routineId)
+    set({
+      kind: 'all',
+      category: null,
+      routineId,
+      routineTitle: routineTitle ?? first?.title ?? routineId,
+      title: '',
+      openId: first?.id ?? null,
+    })
+  },
   setTitle: (title) => set({ title }),
   open: (id, completed) => {
     completedOpen = completed ?? null
@@ -156,7 +181,8 @@ function isReport(value: unknown): value is Report {
     typeof row.body === 'string' &&
     typeof row.outcome === 'string' &&
     (row.at === undefined || typeof row.at === 'string') &&
-    (row.scheduleId === undefined || typeof row.scheduleId === 'string')
+    (row.scheduleId === undefined || typeof row.scheduleId === 'string') &&
+    (row.category === undefined || typeof row.category === 'string')
   )
 }
 
@@ -198,7 +224,7 @@ function syncReports(state: HostState, previous?: HostState): void {
     ready,
     inbox,
     openId: !changedHome && inbox.reports.some(({ id }) => id === current.openId) ? current.openId : null,
-    ...(changedHome ? { kind: 'all', title: '' } : {}),
+    ...(changedHome ? { kind: 'all', category: null, routineId: null, routineTitle: null, title: '' } : {}),
   })
 }
 

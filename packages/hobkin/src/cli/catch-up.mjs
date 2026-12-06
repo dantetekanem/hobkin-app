@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson, loadConfig } from './config.mjs';
+import { isInQuietWindow } from './dream/recalibration.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
-import { reportText, reportTriage } from './reports.mjs';
+import { reportText, reportTriage, saysNothingNew } from './reports.mjs';
+import { reportCategory } from './routine-categories.mjs';
+import { readDreamCompile } from './routine-memory.mjs';
+import { loadSchedules } from './schedules.mjs';
 import { fastBinding } from './short-reports.mjs';
 import { reportReadStates, trackingSince } from './telemetry.mjs';
 import { readLocalView } from './view.mjs';
@@ -17,6 +21,12 @@ import { readLocalView } from './view.mjs';
 
 /** The source of a catch-up's own reports, which no catch-up covers. */
 export const CATCH_UP = 'catch-up';
+const DREAM = 'dream';
+// Automatic pile-up catch-ups cool down for an hour so a busy burst never loops back-to-back (`×2`).
+const MIN_PILEUP_GAP_MS = 60 * 60000;
+// Keep at most the latest 2 runs per routine in the prompt; older runs of the same routine fold into `earlierRuns` and still mark caught-up.
+const MAX_PER_ROUTINE = 2;
+const MOST_DREAM_HINT = 180;
 
 const DEFAULTS = { daily: '08:00', pileUp: 8 };
 const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -80,11 +90,11 @@ function readState(home) {
 }
 
 const triageOf = report => reportTriage({ status: report.outcome, result: { text: report.body } });
-const saidNothingNew = report => report.outcome === 'no_change' || triageOf(report)?.level === 'nothing';
+const saidNothingNew = report => saysNothingNew(report) || triageOf(report)?.level === 'nothing';
 
 /**
  * The listed reports a catch-up would cover, newest first: unread, from a run that finished since hobkin began to watch
- * reads, and neither one that said nothing new nor a catch-up of its own. Imported history never counts.
+ * reads, and neither one that said nothing new nor a catch-up or dream report of its own. Imported history never counts.
  */
 export function uncoveredReports(home, reports) {
   const since = trackingSince(home);
@@ -93,6 +103,7 @@ export function uncoveredReports(home, reports) {
   const states = reportReadStates(home);
   const isUncovered = report => !states.has(report.id) && !report.startupFailure?.repeated
     && report.scheduleId !== CATCH_UP
+    && report.scheduleId !== DREAM
     && report.outcome !== 'imported'
     && Date.parse(report.at) >= since
     && !saidNothingNew(report);
@@ -127,18 +138,26 @@ function excerpt(body) {
   return `${text.slice(0, EXCERPT_CHARACTERS).trimEnd()}…`;
 }
 
-/** What a catch-up is told about one report it covers. */
-const coveredEntry = report => ({
-  id: report.id,
-  title: report.title,
-  routine: report.scheduleId ?? null,
-  at: report.at,
-  outcome: report.outcome,
-  triage: triageLine(report),
-  // A short version may have misinterpreted a failed worker's partial reply. Use its saved failure opening instead.
-  ...((report.startupFailure || isStartupOpening(reportText(report.body).split('\n', 1)[0])) && { startup: true }),
-  text: report.outcome === 'failed' ? report.startupFailure?.line ?? failureOpening(report.body) : report.short ?? excerpt(report.body),
-});
+/** What a catch-up is told about one report it covers, enriched with category and dreamt experience when available. */
+function coveredEntry(report, { schedulesById, dreamHints } = {}) {
+  const routine = report.scheduleId ?? null;
+  const schedule = routine && schedulesById?.get(routine);
+  const category = schedule ? reportCategory(report, schedulesById) : undefined;
+  const dreamHint = routine ? dreamHints?.get(routine) : undefined;
+  return {
+    id: report.id,
+    title: report.title,
+    routine,
+    at: report.at,
+    outcome: report.outcome,
+    triage: triageLine(report),
+    // A short version may have misinterpreted a failed worker's partial reply. Use its saved failure opening instead.
+    ...((report.startupFailure || isStartupOpening(reportText(report.body).split('\n', 1)[0])) && { startup: true }),
+    ...(category ? { category } : {}),
+    ...(dreamHint ? { dreamHint } : {}),
+    text: report.outcome === 'failed' ? report.startupFailure?.line ?? failureOpening(report.body) : report.short ?? excerpt(report.body),
+  };
+}
 
 const isStartupOpening = line => line.includes(' could not start. ') && line.includes('Next step for the Work owner:');
 
@@ -174,34 +193,89 @@ function routineAttention(home) {
 
 /**
  * What one catch-up covers: the newest eligible reports whose entries fit the bound, with attention only for routines
- * represented in those reports. Historical reports are a separate, manual catch-up, not current news.
+ * represented in those reports. Repeated runs of the same routine beyond the newest 2 fold into `earlierRuns`, and
+ * identical failed worker signatures deduplicate — while every folded/deduplicated report still counts as covered.
+ * Historical reports are a separate, manual catch-up, not current news.
  */
 function catchUpMaterial(home, uncovered, now, trigger) {
   const recent = recentReports(uncovered, now);
   const historical = !recent.length && trigger === 'manual' && uncovered.length > 0;
   const eligible = historical ? uncovered : recent;
   const attention = new Map(routineAttention(home).map(stats => [stats.routine, stats]));
+  let schedulesById = new Map();
+  try {
+    schedulesById = new Map(loadSchedules(home).schedules.map(schedule => [schedule.id, schedule]));
+  } catch {
+    // Missing or unreadable schedules folder leaves entries unenriched.
+  }
+  const dreamHints = new Map();
+  for (const routineId of schedulesById.keys()) {
+    const compile = readDreamCompile(home, routineId);
+    if (compile?.text) {
+      const compact = compile.text.replace(/\s+/g, ' ').trim();
+      if (compact) dreamHints.set(routineId, compact.length > MOST_DREAM_HINT ? `${compact.slice(0, MOST_DREAM_HINT).trimEnd()}…` : compact);
+    }
+  }
+
   const reports = [];
   const routines = [];
+  const coveredIds = [];
+  const routineSeen = new Map();
+  const failureSeen = new Map();
   let bytes = Buffer.byteLength(JSON.stringify({ reports, routines, historical }));
   let failures = 0;
+
   for (const report of eligible) {
-    const entry = coveredEntry(report);
-    const stats = entry.outcome === 'failed' ? undefined : attention.get(entry.routine);
+    const entry = coveredEntry(report, { schedulesById, dreamHints });
+
+    // Deduplicate identical failure receipts (same routine/worker + same opening) so repeated crashes never loop catch-ups.
+    if (entry.outcome === 'failed') {
+      const sig = `${entry.routine ?? entry.title}::${entry.text}`;
+      const existingFailure = failureSeen.get(sig);
+      if (existingFailure) {
+        existingFailure.repeats = (existingFailure.repeats ?? 1) + 1;
+        coveredIds.push(entry.id);
+        continue;
+      }
+      if (failures === MOST_FAILURES) break;
+      const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
+      if (reports.length && bytes + size > MOST_MATERIAL_BYTES) break;
+      failures++;
+      failureSeen.set(sig, entry);
+      reports.push(entry);
+      coveredIds.push(entry.id);
+      bytes += size;
+      continue;
+    }
+
+    // Fold older runs of the same routine beyond MAX_PER_ROUTINE into `earlierRuns` on its newest entry.
+    if (entry.routine) {
+      const seen = routineSeen.get(entry.routine);
+      if (seen && seen.count >= MAX_PER_ROUTINE) {
+        seen.newest.earlierRuns = (seen.newest.earlierRuns ?? 0) + 1;
+        coveredIds.push(entry.id);
+        continue;
+      }
+    }
+
+    const stats = attention.get(entry.routine);
     const size = Buffer.byteLength(JSON.stringify(entry)) + 1 + (stats ? Buffer.byteLength(JSON.stringify(stats)) + 1 : 0);
     if (reports.length && bytes + size > MOST_MATERIAL_BYTES) break;
-    if (entry.outcome === 'failed') {
-      if (failures === MOST_FAILURES) break;
-      failures++;
-    }
+
     reports.push(entry);
+    coveredIds.push(entry.id);
+    if (entry.routine) {
+      const seen = routineSeen.get(entry.routine);
+      if (seen) seen.count += 1;
+      else routineSeen.set(entry.routine, { count: 1, newest: entry });
+    }
     if (stats) {
       routines.push(stats);
       attention.delete(entry.routine);
     }
     bytes += size;
   }
-  return { reports, routines, historical, olderUnread: historical ? 0 : uncovered.length - recent.length };
+  return { reports, routines, coveredIds, historical, olderUnread: historical ? 0 : uncovered.length - recent.length };
 }
 
 /** Execution failures are facts from the run receipt, never an inference about a project's tests. */
@@ -212,9 +286,10 @@ function failedRunsText(failures, summary) {
   if (startups) outcomes.push(`${plural(startups, 'Work task')} could not start`);
   if (workers) outcomes.push(`${plural(workers, 'worker run')} failed to finish`);
   const headline = `Blocked: ${outcomes.join('; ')}.`;
-  const lines = failures.map(({ title, id, text, at }) => {
+  const lines = failures.map(({ title, id, text, at, repeats }) => {
     const label = title.replace(/[\\\[\]]/g, '\\$&');
-    return `- [${label}](hobkin-report:${id}) — ${at.slice(0, 10)}: ${text}`;
+    const times = repeats > 1 ? ` (×${repeats})` : '';
+    return `- [${label}](hobkin-report:${id}) — ${at.slice(0, 10)}: ${text}${times}`;
   });
   const section = `## Worker runs\n\n${lines.join('\n')}\n\nRun failure is not a project test result. Open the linked reports for any independent test evidence.`;
   if (!summary) return `${headline}\n\n${section}`;
@@ -234,9 +309,9 @@ function addBacklogNote(text, { historical, olderUnread }) {
 }
 
 /** The reports a finished catch-up covered count as caught up from now, and the window shows it. */
-function coverReports(home, app, catchUpId, reports) {
+function coverReports(home, app, catchUpId, coveredIds) {
   const at = app.now();
-  app.telemetry.recordCaughtUp(reports.map(report => report.id), catchUpId, at);
+  app.telemetry.recordCaughtUp(coveredIds, catchUpId, at);
   atomicJson(statePath(home), { ...readState(home), version: 1, lastAt: new Date(at).toISOString() });
   app.requestRefresh();
 }
@@ -283,7 +358,7 @@ async function writeCatchUp(home, app, material, binding, trigger) {
 
   const ended = await work;
   const wroteReport = ended?.status === 'completed' && Boolean(ended.result?.text?.trim());
-  if (wroteReport) coverReports(home, app, id, material.reports);
+  if (wroteReport) coverReports(home, app, id, material.coveredIds ?? material.reports.map(report => report.id));
 }
 
 /** The fast tier's model, or null when there is none or config.json cannot be read. */
@@ -368,11 +443,13 @@ function tickSettings(home, seen) {
 const twoDigits = number => String(number).padStart(2, '0');
 const localDay = clock => `${clock.getFullYear()}-${twoDigits(clock.getMonth() + 1)}-${twoDigits(clock.getDate())}`;
 
-/** Once its local time has come each day: a catch-up when anything is uncovered, and none when one is being written already. */
+/** Once its local time has come each day (outside quiet hours): a catch-up when anything is uncovered, and none when one is being written already. */
 function tickDaily(home, app, daily, seen) {
   if (daily === null) return;
+  const now = app.now();
+  if (isInQuietWindow(home, now)) return;
 
-  const clock = new Date(app.now());
+  const clock = new Date(now);
   const [hours, minutes] = daily.split(':').map(Number);
   const minuteNow = clock.getHours() * 60 + clock.getMinutes();
   if (minuteNow < hours * 60 + minutes) return;
@@ -386,8 +463,8 @@ function tickDaily(home, app, daily, seen) {
 }
 
 /**
- * When a report has finished since the last look, a catch-up once the uncovered reports reach the pile size. A catch-up's
- * own report never counts as one finishing, so one that failed is not tried again until another report comes in.
+ * When a report has finished since the last look (outside quiet hours, respecting a 1h cooldown), a catch-up once
+ * uncovered reports reach the pile size. Catch-up and dream reports never count as triggers.
  */
 function tickPileUp(home, app, pileUp, seen) {
   const reports = app.snapshot?.reports;
@@ -398,9 +475,14 @@ function tickPileUp(home, app, pileUp, seen) {
   seen.ids = new Set(reports.map(report => report.id));
   if (!before || pileUp === null || writing.has(home)) return;
 
-  const finished = reports.some(report => !before.has(report.id) && report.scheduleId !== CATCH_UP);
+  const now = app.now();
+  if (isInQuietWindow(home, now)) return;
+  const lastAt = Date.parse(readState(home).lastAt ?? '');
+  if (Number.isFinite(lastAt) && now - lastAt < MIN_PILEUP_GAP_MS) return;
+
+  const finished = reports.some(report => !before.has(report.id) && report.scheduleId !== CATCH_UP && report.scheduleId !== DREAM);
   if (!finished) return;
-  if (recentReports(uncoveredReports(home, reports), app.now()).length >= pileUp) startCatchUp(home, app, { trigger: 'scheduled' });
+  if (recentReports(uncoveredReports(home, reports), now).length >= pileUp) startCatchUp(home, app, { trigger: 'scheduled' });
 }
 
 /**

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type ReactNode } from 'react'
 import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
-import { ANIMATION_IDLE } from '#shared/protocol/ui-settings.ts'
+import { ANIMATION_IDLE, inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
 import { Rise } from '@/app/Reveal.tsx'
@@ -22,6 +22,7 @@ import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import { BackupTile } from './BackupTile.tsx'
 import { CatchUpTile } from './CatchUpTile.tsx'
+import { DreamTile } from './DreamTile.tsx'
 import { DirectionsTile } from './DirectionsTile.tsx'
 import { ExternalComputeTile } from './ExternalComputeTile.tsx'
 import { KeptThemesList } from './KeptThemesList.tsx'
@@ -79,6 +80,7 @@ export function SettingsScreen() {
         <IntegrationsTile />
         <DirectionsTile />
         <MemoryTile />
+        <DreamTile />
         <ShortReportsTile />
         <CatchUpTile />
         <SubscriptionsTile />
@@ -765,6 +767,9 @@ function SoundTile() {
   const setSound = useSettings((state) => state.setSound)
   const style = useSettings((state) => state.soundStyle)
   const setStyle = useSettings((state) => state.setSoundStyle)
+  const quietHours = useSettings((state) => state.soundQuietHours)
+  const setQuietHours = useSettings((state) => state.setSoundQuietHours)
+  const mutedNow = sound && inSoundQuietHours(quietHours)
 
   return (
     <Rise className="col-span-3 @max-[820px]:col-span-2">
@@ -781,8 +786,54 @@ function SoundTile() {
             </>}
             <p className="max-w-[34ch] text-[12px] text-muted-foreground">{!sound ? 'hobkin makes no sound.' : style === 'basic' ? 'Chimes for notifications and questions.' : 'Chimes and hobkin’s reactions. Typing and navigation stay quiet.'}</p>
           </div>
-          <Hob mood={sound ? 'listening' : 'idle'} size={56} />
+          <Hob mood={mutedNow ? 'sleepy' : sound ? 'listening' : 'idle'} size={56} />
         </div>
+        {sound && (
+          <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+            <label className="flex items-center justify-between gap-3 text-[13px] font-medium">
+              Quiet hours
+              <Switch
+                data-stop=""
+                aria-label="Quiet hours for sound"
+                checked={quietHours.enabled}
+                onCheckedChange={(enabled) => setQuietHours({ enabled })}
+              />
+            </label>
+            {quietHours.enabled ? (
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
+                <label className="flex items-center gap-1.5">
+                  <span>From</span>
+                  <input
+                    type="time"
+                    data-stop=""
+                    aria-label="Quiet hours start"
+                    value={quietHours.start}
+                    onChange={(event) => { if (event.target.value) setQuietHours({ start: event.target.value }) }}
+                    className="h-8 rounded-full border border-input bg-surface px-2.5 text-[12.5px] text-foreground tabular-nums outline-none focus-visible:border-ring"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span>to</span>
+                  <input
+                    type="time"
+                    data-stop=""
+                    aria-label="Quiet hours end"
+                    value={quietHours.end}
+                    onChange={(event) => { if (event.target.value) setQuietHours({ end: event.target.value }) }}
+                    className="h-8 rounded-full border border-input bg-surface px-2.5 text-[12.5px] text-foreground tabular-nums outline-none focus-visible:border-ring"
+                  />
+                </label>
+              </div>
+            ) : null}
+            <p className="text-[12px] text-muted-foreground">
+              {!quietHours.enabled
+                ? 'Mute chimes and sounds automatically during a local time window.'
+                : mutedNow
+                  ? `Quiet hours active now — muted until ${quietHours.end}.`
+                  : `All sounds stay silent from ${quietHours.start} to ${quietHours.end}.`}
+            </p>
+          </div>
+        )}
       </section>
     </Rise>
   )

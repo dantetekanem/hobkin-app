@@ -119,6 +119,7 @@ import { workQueueHandlers } from './work-queue.ts'
 import { guideHandlers } from './work-guide.ts'
 import { localTestOf } from './local-test.ts'
 import { catchUpHandlers } from './report-catch-up.ts'
+import { dreamHandlers } from './dream.ts'
 import { newProjectHandlers } from './work-new-project.ts'
 import { metricsHandlers } from './metrics.ts'
 import { workReader } from './work-items.ts'
@@ -1059,6 +1060,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...guideHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     'work.local-test': ({ slug }) => localTestOf(hobkin().runtime.directory, slug),
     ...catchUpHandlers({ app: hobkin }),
+    ...dreamHandlers({ app: hobkin }),
     ...folderPickHandlers({ pick: options.pickFolder ?? (async () => null) }),
     ...scheduleHandlers({ operations: () => scheduleOperationsOf(hobkin()), schedules: () => agentSchedules.read(owner.snapshot), runs: () => scheduleRunsOf(hobkin()) }),
     // What hobkin remembers for every agent, on the window's Memory page, through hobkin's own memory functions (057).

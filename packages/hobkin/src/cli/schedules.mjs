@@ -6,6 +6,7 @@ import { readVersioned } from './file-version.mjs';
 import { scheduleDefinition } from './checks.mjs';
 
 import { validateAnnual, stampEvents } from './annual.mjs';
+import { autoFitCategory, validCategory } from './routine-categories.mjs';
 
 const OLD_FOLDER = 'schedules';
 
@@ -14,13 +15,37 @@ export const efforts = {
   pi: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 const legacyClaudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
-const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events', 'confirm']);
+const MEMORY_FOCUSES = ['delta', 'threads', 'trend', 'ledger'];
+const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events', 'confirm', 'category', 'memoryPolicy']);
 // The template a routine came from, by its file name and version, such as `job-openings@1`, so setup can tell which cards were written.
 const TEMPLATE_NAMED = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/;
 const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
 const text = value => typeof value === 'string' && value.trim().length > 0 && !controls.test(value);
 const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/;
-const changeable = ['enabled', 'at', 'window'];
+const changeable = ['enabled', 'at', 'window', 'category', 'memoryPolicy'];
+
+export function validateMemoryPolicy(policy) {
+  if (policy === undefined) return;
+  if (!policy || Array.isArray(policy) || typeof policy !== 'object') throw Error('memoryPolicy must be an object');
+  for (const key of Object.keys(policy)) {
+    if (!['hot', 'warm', 'focus'].includes(key)) throw Error(`unknown memoryPolicy setting: ${key}`);
+  }
+  if (policy.focus !== undefined && !MEMORY_FOCUSES.includes(policy.focus)) {
+    throw Error(`memoryPolicy.focus must be one of ${MEMORY_FOCUSES.join(', ')}`);
+  }
+  if (policy.hot !== undefined) {
+    if (!policy.hot || Array.isArray(policy.hot) || typeof policy.hot !== 'object') throw Error('memoryPolicy.hot must be an object');
+    for (const key of Object.keys(policy.hot)) if (!['runs', 'hours'].includes(key)) throw Error(`unknown memoryPolicy.hot setting: ${key}`);
+    if (policy.hot.runs !== undefined && (!Number.isInteger(policy.hot.runs) || policy.hot.runs < 1 || policy.hot.runs > 50)) throw Error('memoryPolicy.hot.runs must be an integer 1..50');
+    if (policy.hot.hours !== undefined && (!Number.isInteger(policy.hot.hours) || policy.hot.hours < 1 || policy.hot.hours > 720)) throw Error('memoryPolicy.hot.hours must be an integer 1..720');
+  }
+  if (policy.warm !== undefined) {
+    if (!policy.warm || Array.isArray(policy.warm) || typeof policy.warm !== 'object') throw Error('memoryPolicy.warm must be an object');
+    for (const key of Object.keys(policy.warm)) if (!['days', 'runs'].includes(key)) throw Error(`unknown memoryPolicy.warm setting: ${key}`);
+    if (policy.warm.days !== undefined && (!Number.isInteger(policy.warm.days) || policy.warm.days < 1 || policy.warm.days > 365)) throw Error('memoryPolicy.warm.days must be an integer 1..365');
+    if (policy.warm.runs !== undefined && (!Number.isInteger(policy.warm.runs) || policy.warm.runs < 1 || policy.warm.runs > 200)) throw Error('memoryPolicy.warm.runs must be an integer 1..200');
+  }
+}
 
 export function validateBinding(binding, { allowLegacyHarness = false } = {}) {
   let supportedEfforts;
@@ -157,20 +182,27 @@ export function parseSchedule(source, cadence, path) {
     if (value.template !== undefined && !(typeof value.template === 'string' && TEMPLATE_NAMED.test(value.template))) {
       throw Error('template must name a template and its version, such as job-openings@1');
     }
+    if (value.category !== undefined && !validCategory(value.category)) {
+      throw Error('category must be a lowercase slug (letters, digits, hyphens, up to 32 chars)');
+    }
+    validateMemoryPolicy(value.memoryPolicy);
     if (cadence === 'once') scheduleDate(value.date);
     else if (value.date !== undefined) throw Error('date is for once routines only');
     if (value.confirm !== undefined) validateConfirm(value.confirm);
 
     const prompt = match[2].trim();
     if (!text(prompt)) throw Error('instructions must be nonempty and contain no terminal controls');
-    return { ...value, model: value.model ?? null, cadence, path, prompt };
+    const parsed = { ...value, model: value.model ?? null, cadence, path, prompt };
+    const fit = autoFitCategory(parsed);
+    return { ...parsed, category: fit.category, categorySource: fit.source };
   } catch (error) {
     throw Error(`${path}: ${error.message}`, { cause: error });
   }
 }
 
 export function formatSchedule(schedule) {
-  const { cadence, path, prompt, ...metadata } = schedule;
+  const { cadence, path, prompt, categorySource: _source, ...metadata } = schedule;
+  if (_source && _source !== 'explicit') delete metadata.category;
   return `---\n${JSON.stringify(metadata, null, 2)}\n---\n${prompt}\n`;
 }
 
@@ -184,7 +216,7 @@ export function changeSchedule(root, id, change, now = new Date()) {
   if (deleting && Object.keys(change).length !== 1) throw Error('Only deletion may be requested with a definition.');
   const editingEvents = Object.hasOwn(change, 'events');
   if (editingEvents && Object.keys(change).some(key => !['at', 'events', 'expectedDefinition'].includes(key))) throw Error('Invalid occasion edit.');
-  if (!deleting && !editingEvents && (!Object.keys(change).length || Object.keys(change).some(key => !changeable.includes(key)))) throw Error('Only enabled, at or window change here.');
+  if (!deleting && !editingEvents && (!Object.keys(change).length || Object.keys(change).some(key => !changeable.includes(key)))) throw Error('Only enabled, at, window, category or memoryPolicy change here.');
   const schedule = loadSchedules(root).schedules.find(item => item.id === id && item.cadence !== 'compatibility');
   if (!schedule) throw Error('Unknown exact native routine ID; list candidates first.');
 
@@ -197,12 +229,15 @@ export function changeSchedule(root, id, change, now = new Date()) {
   const metadata = JSON.parse(front);
   if ('at' in change) delete metadata.window;
   if ('window' in change) delete metadata.at;
+  if ('category' in change && change.category === null) delete metadata.category;
+  if ('memoryPolicy' in change && change.memoryPolicy === null) delete metadata.memoryPolicy;
   if (editingEvents) {
     if (schedule.cadence !== 'annual' || change.expectedDefinition !== scheduleDefinition(schedule)) throw Error('Routine changed; reopen the current occasions before saving.');
     metadata.at = change.at ?? schedule.at;
     metadata.events = stampEvents(schedule, change.events, metadata.at, now);
   } else {
-    Object.assign(metadata, change);
+    const applied = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== null));
+    Object.assign(metadata, applied);
     if (schedule.cadence === 'annual' && 'at' in change) metadata.events = stampEvents(schedule, schedule.events, change.at, now);
   }
   if (change.enabled === true && !schedule.enabled) metadata.enabledAt = new Date(now).toISOString();

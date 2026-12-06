@@ -1,6 +1,7 @@
 import { Search, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { RefObject } from 'react'
+import { categoryLabel } from '#shared/reports/categories.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -81,5 +82,77 @@ export function TitleFilter({ value, onChange, field }: { value: string; onChang
         <Kbd className="mr-1 shrink-0">/</Kbd>
       )}
     </label>
+  )
+}
+
+/** Category filter pills across routine & report categories. Only shown when more than one category exists. */
+export function CategoryChoice({
+  category,
+  options,
+  onChoose,
+}: {
+  category: string | null
+  options: readonly { value: string; count: number }[]
+  onChoose: (category: string | null) => void
+}) {
+  if (options.length <= 1 && !category) return null
+  return (
+    <div role="radiogroup" aria-label="Filter reports by category" data-category-filter="" className="scroll-quiet flex max-w-full flex-wrap items-center gap-1">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={category === null}
+        data-stop={category === null ? '' : undefined}
+        onClick={() => onChoose(null)}
+        className={cn(
+          'flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-[160ms] ease-[ease]',
+          category === null ? 'bg-surface-2 text-foreground' : 'bg-tone-1 text-muted-foreground hover:text-foreground',
+        )}
+      >
+        All categories
+      </button>
+      {options.map((option) => {
+        const selected = option.value === category
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            data-category={option.value}
+            data-stop={selected ? '' : undefined}
+            onClick={() => onChoose(selected ? null : option.value)}
+            className={cn(
+              'flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-[160ms] ease-[ease]',
+              selected ? 'bg-surface-2 text-foreground' : 'bg-tone-1 text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <span>{categoryLabel(option.value)}</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{option.count}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Shown when Reports is narrowed to a single routine (e.g. from Routines › See reports). */
+export function RoutineFilterBadge({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-2xl bg-surface-2 px-3 py-1.5 text-[12.5px]">
+      <span className="truncate text-muted-foreground">
+        Routine: <strong className="font-medium text-foreground">{label}</strong>
+      </span>
+      <button
+        type="button"
+        data-stop=""
+        onClick={onClear}
+        aria-label="Show reports from all routines"
+        className="flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-tone-1 hover:text-foreground"
+      >
+        Clear
+        <X className="size-3" aria-hidden="true" />
+      </button>
+    </div>
   )
 }

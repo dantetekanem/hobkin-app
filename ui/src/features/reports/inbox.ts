@@ -1,4 +1,5 @@
-import { kindOf, toneOf, type Report, type ReportKind, type Tone } from './report.ts'
+import { compareCategories } from '#shared/reports/categories.ts'
+import { categoryOf, kindOf, toneOf, type Report, type ReportKind, type Tone } from './report.ts'
 import { dayKey, dayLabel, timeOf } from './time.ts'
 
 /**
@@ -11,6 +12,10 @@ export type KindFilter = 'all' | ReportKind
 
 export interface ReportFilter {
   kind: KindFilter
+  /** Narrows the list to reports in this routine/source category, or null for all categories. */
+  category?: string | null
+  /** Narrows the list to reports from one exact routine (`scheduleId`), or null for all routines. */
+  routineId?: string | null
   /** Narrows the list to titles that hold this text. */
   title: string
 }
@@ -39,10 +44,27 @@ export function newestFirst(reports: readonly Report[]): Report[] {
   return reports.toSorted((left, right) => (right.at ?? '').localeCompare(left.at ?? ''))
 }
 
-/** The reports of one kind whose title holds the text, whatever its case. */
-export function filterReports(reports: readonly Report[], { kind, title }: ReportFilter): Report[] {
+/** The reports matching kind, optional category, optional routineId, and title substring. */
+export function filterReports(reports: readonly Report[], { kind, category = null, routineId = null, title }: ReportFilter): Report[] {
   const text = title.trim().toLowerCase()
-  return reports.filter((report) => (kind === 'all' || kindOf(report) === kind) && report.title.toLowerCase().includes(text))
+  return reports.filter((report) =>
+    (kind === 'all' || kindOf(report) === kind)
+    && (!category || categoryOf(report) === category)
+    && (!routineId || report.scheduleId === routineId)
+    && report.title.toLowerCase().includes(text),
+  )
+}
+
+/** Distinct categories present in `reports` with their counts, ordered by canonical display order. */
+export function categoriesOf(reports: readonly Report[]): { value: string; count: number }[] {
+  const counts = new Map<string, number>()
+  for (const report of reports) {
+    const slug = categoryOf(report)
+    counts.set(slug, (counts.get(slug) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort(([left], [right]) => compareCategories(left, right))
+    .map(([value, count]) => ({ value, count }))
 }
 
 export interface DayGroup {

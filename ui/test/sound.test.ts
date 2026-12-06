@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
+import { inSoundQuietHours, readSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import type { Bubble } from '../src/features/chat/bubble.ts'
 import { bubbleCue, hopCue, reachCue } from '../src/features/sound/cues.ts'
 import { playTones, type SoundContext } from '../src/features/sound/player.ts'
@@ -16,7 +17,7 @@ after(() => {
   for (const key of ['window', 'AudioContext', 'addEventListener', 'removeEventListener']) Reflect.deleteProperty(globalThis, key)
 })
 const { useSettings } = await import('../src/features/settings/store.ts')
-const { play } = await import('../src/features/sound/index.ts')
+const { isSoundAllowed, play } = await import('../src/features/sound/index.ts')
 
 /** The longest each sound may run, in seconds. Small sounds for a small creature, never an alert. */
 const LONGEST: Record<SoundName, number> = { talk: 0.115, hop: 0.13, land: 0.11, pick: 0.1, tap: 0.06, chime: 1, cheer: 0.4, nudge: 0.6 }
@@ -303,4 +304,27 @@ test('a sound asked for in the press that starts audio still plays, when audio b
   await new Promise((done) => setTimeout(done, 5))
   assert.equal(context.oscillators.length, tonesOf('cheer').length)
   useSettings.getState().setSound(false)
+})
+
+test('quiet hours mute both overnight and daytime windows and never mute when disabled or empty', () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 6, h, m, 0)
+  const overnight = readSoundQuietHours({ enabled: true, start: '22:00', end: '08:00' })
+  assert.equal(inSoundQuietHours(overnight, at(21, 59)), false)
+  assert.equal(inSoundQuietHours(overnight, at(22, 0)), true)
+  assert.equal(inSoundQuietHours(overnight, at(2, 30)), true)
+  assert.equal(inSoundQuietHours(overnight, at(7, 59)), true)
+  assert.equal(inSoundQuietHours(overnight, at(8, 0)), false)
+
+  const daytime = readSoundQuietHours({ enabled: true, start: '13:00', end: '15:00' })
+  assert.equal(inSoundQuietHours(daytime, at(12, 59)), false)
+  assert.equal(inSoundQuietHours(daytime, at(13, 0)), true)
+  assert.equal(inSoundQuietHours(daytime, at(14, 59)), true)
+  assert.equal(inSoundQuietHours(daytime, at(15, 0)), false)
+
+  assert.equal(inSoundQuietHours({ enabled: true, start: '22:00', end: '22:00' }, at(22, 0)), false)
+  assert.equal(inSoundQuietHours({ enabled: false, start: '22:00', end: '08:00' }, at(23, 0)), false)
+
+  assert.equal(isSoundAllowed('chime', { sound: true, soundStyle: 'basic', soundQuietHours: overnight }, at(23, 15)), false)
+  assert.equal(isSoundAllowed('chime', { sound: true, soundStyle: 'basic', soundQuietHours: overnight }, at(9, 0)), true)
+  assert.equal(isSoundAllowed('hop', { sound: true, soundStyle: 'lively', soundQuietHours: overnight }, at(1, 0)), false)
 })

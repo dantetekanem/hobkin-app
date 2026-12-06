@@ -1,15 +1,19 @@
-import { ArrowLeft, Play, Reply } from 'lucide-react'
+import { ArrowLeft, FileText, Moon, Play, Reply } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
+import type { RoutineDetailWire } from '#shared/protocol/routines.ts'
+import { categoryLabel } from '#shared/reports/categories.ts'
 import { focusInput } from '@/app/focus.ts'
-import { hostStore } from '@/lib/host/client.ts'
+import { useView } from '@/app/view-store.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { shell } from '@/lib/native.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { NotificationsLine } from '@/features/notifications/NotificationsLine.tsx'
 import { useNoticePermission } from '@/features/notifications/permission.ts'
 import { getRoutineAlertPreferences, setRoutineAlertApproval, setRoutineAlertChime, subscribeRoutineAlertPreferences } from '@/features/routine-alerts/preferences.ts'
 import { replyToRoutine } from '@/features/reports/reply.ts'
+import { useReports } from '@/features/reports/store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
@@ -17,6 +21,7 @@ import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { checkTimes, checkWindow, timesText, type TimesEdit, type WindowEdit } from './edit.ts'
 import { AnnualEvents } from './AnnualEvents.tsx'
+import { parseLogLine } from './holds.ts'
 import { Elapsed } from './Lists.tsx'
 import { OutcomeChip, RoutineHood, StateChip } from './parts.tsx'
 import { Prose } from './Prose.tsx'
@@ -58,9 +63,37 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
   const { routine, hold, running } = facts
   const back = useRef<HTMLButtonElement | null>(null)
   const titleId = useId()
-  const runs = data.logs[routine.id] ?? []
-  const report = data.reports[routine.id]
-  const memory = data.memory[routine.id]?.trim()
+  const [liveDetail, setLiveDetail] = useState<RoutineDetailWire | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const snapshotReportCount = useReports((s) => s.inbox.reports.filter((item) => item.scheduleId === routine.id).length)
+  const lastRunId = routine.lastRun?.id ?? null
+
+  useEffect(() => {
+    if (!schedulesOnly) {
+      setLiveDetail(null)
+      return
+    }
+    let cancelled = false
+    setDetailLoading(true)
+    void runCommand('routine.detail', { id: routine.id })
+      .then((detail) => { if (!cancelled) setLiveDetail(detail) })
+      .catch(() => { if (!cancelled) setLiveDetail(null) })
+      .finally(() => { if (!cancelled) setDetailLoading(false) })
+    return () => { cancelled = true }
+  }, [schedulesOnly, routine.id, lastRunId, snapshotReportCount])
+
+  const runs = useMemo(() => {
+    if (!schedulesOnly) return data.logs[routine.id] ?? []
+    return (liveDetail?.log ?? []).flatMap((line) => parseLogLine(line) ?? [])
+  }, [schedulesOnly, data.logs, routine.id, liveDetail])
+  const report = schedulesOnly ? (liveDetail?.latestReport?.short ?? liveDetail?.latestReport?.body ?? null) : (data.reports[routine.id] ?? null)
+  const memory = schedulesOnly ? (liveDetail?.memory?.trim() || '') : (data.memory[routine.id]?.trim() || '')
+  const reportCount = schedulesOnly ? (liveDetail?.reportCount ?? snapshotReportCount) : (report ? 1 : 0)
+
+  const seeReports = () => {
+    useReports.getState().openForRoutine(routine.id, routine.title)
+    useView.getState().openScreen('reports')
+  }
 
   // Opening hands the keyboard to the detail, so its keys work at once.
   useEffect(() => {
@@ -101,7 +134,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
             </Button>
           </div>
 
-          <Header facts={facts} now={now} titleId={titleId} pending={pending} onRun={onRun} onEnable={onEnable} onReply={reply} />
+          <Header facts={facts} now={now} titleId={titleId} pending={pending} reportCount={reportCount} onRun={onRun} onEnable={onEnable} onReply={reply} onSeeReports={seeReports} />
 
           <AnimatePresence initial={false}>
             {refused ? (
@@ -118,6 +151,13 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
                 <span className="text-[13px] text-muted-foreground">
                   Started {running.trigger === 'manual' ? 'by hand' : 'on time'} at {clockText(running.startedAt, routine.timezone)}. Its run joins the list below when it ends.
                 </span>
+              </Note>
+            ) : routine.lastRun?.quiet ? (
+              <Note key="quiet-last" tone="ok">
+                <span className="font-heading text-[14px] font-semibold text-ok-fg">
+                  Checked {whenText(Date.parse(routine.lastRun.at), routine.timezone, now)} — nothing new
+                </span>
+                {routine.lastRun.summary ? <span className="text-[13px] text-muted-foreground">{routine.lastRun.summary}</span> : null}
               </Note>
             ) : null}
             {hold ? (
@@ -144,22 +184,53 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
             {schedulesOnly ? <RoutineAlerts id={routine.id} /> : null}
 
             <Section title="Latest report" stop>
-              {schedulesOnly ? (
-                <p className="text-[14px] text-muted-foreground">Open Reports to read this routine’s reports.</p>
-              ) : report ? <Prose text={report} /> : <p className="text-[14px] text-muted-foreground">No report yet.</p>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12px] text-muted-foreground">
+                  {reportCount === 0 ? 'No saved reports yet.' : reportCount === 1 ? '1 saved report' : `${reportCount} saved reports`}
+                </span>
+                <Button variant="outline" size="sm" data-stop="" onClick={seeReports}>
+                  <FileText className="size-3.5" aria-hidden="true" />
+                  See reports
+                </Button>
+              </div>
+              {detailLoading && !report ? (
+                <p className="text-[14px] text-muted-foreground">Loading…</p>
+              ) : report ? <Prose text={report} /> : <p className="text-[14px] text-muted-foreground">Quiet runs stay in the run log and never clutter Reports.</p>}
+            </Section>
+
+            <Section title="Dreamt experience" stop className="@min-[900px]:col-span-2">
+              {liveDetail?.policy ? (
+                <p className="text-[12px] text-muted-foreground">
+                  Memory horizon: hot {liveDetail.policy.mode === 'hours' ? `last ${liveDetail.policy.hot.hours ?? 2}h` : `last ${liveDetail.policy.hot.runs ?? 3} runs`} · warm {liveDetail.policy.warm.days ?? 14}d · focus {liveDetail.policy.focus}
+                </p>
+              ) : null}
+              {liveDetail?.dream?.text ? (
+                <Prose text={liveDetail.dream.text} className="text-[13.5px]" />
+              ) : (
+                <p className="flex items-center gap-1.5 text-[13.5px] text-muted-foreground">
+                  <Moon className="size-3.5 shrink-0" aria-hidden="true" />
+                  No dreamt experience compiled yet. Turn on Dreaming in Settings or run “Start dreams now” to build it from past runs.
+                </p>
+              )}
+              {liveDetail?.warm?.text ? (
+                <details className="rounded-xl bg-tone-1/60 px-3 py-2 text-[13px]">
+                  <summary className="cursor-pointer font-medium text-foreground">Rolling warm memory</summary>
+                  <div className="mt-2"><Prose text={liveDetail.warm.text} className="text-[13px]" /></div>
+                </details>
+              ) : null}
             </Section>
 
             <Section title={runsTitle(runs.length)} stop className="@min-[900px]:col-span-2">
-              {schedulesOnly ? (
-                <p className="text-[14px] text-muted-foreground">Run history is not supplied to this screen.</p>
+              {detailLoading && runs.length === 0 ? (
+                <p className="text-[14px] text-muted-foreground">Loading run history…</p>
               ) : <Runs routine={routine} runs={runs} now={now} />}
             </Section>
 
             <Section title="Working memory" stop>
-              {schedulesOnly ? (
-                <p className="text-[14px] text-muted-foreground">Working memory is not supplied to this screen.</p>
+              {detailLoading && !memory ? (
+                <p className="text-[14px] text-muted-foreground">Loading working memory…</p>
               ) : memory ? <Prose text={memory} className="text-[13.5px]" /> : <p className="text-[14px] text-muted-foreground">It has not written anything yet.</p>}
-              <p className="text-[12px] text-muted-foreground">Its own notes, carried from one run to the next. Only the routine changes them.</p>
+              <p className="text-[12px] text-muted-foreground">Its own scratchpad notes, carried from one run to the next alongside its stratified memory.</p>
             </Section>
 
             <Section title="Prompt" stop>
@@ -239,13 +310,15 @@ interface HeaderProps {
   now: number
   titleId: string
   pending: Pending | undefined
+  reportCount: number
   onRun: (id: string) => void
   onEnable: (id: string, enabled: boolean) => void
   onReply: () => void
+  onSeeReports: () => void
 }
 
-/** Its name, its state, how often it runs, and its two controls: on and off, and Run now. */
-function Header({ facts, now, titleId, pending, onRun, onEnable, onReply }: HeaderProps) {
+/** Its name, its state, how often it runs, and its controls: on/off, See reports, Reply, and Run now. */
+function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, onReply, onSeeReports }: HeaderProps) {
   const { routine, state } = facts
   // While hobkin turns it on or off, the switch shows where it is going.
   const enabled = pending?.action === 'enable' ? pending.enabled : routine.enabled
@@ -254,7 +327,7 @@ function Header({ facts, now, titleId, pending, onRun, onEnable, onReply }: Head
     <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
       <RoutineHood id={routine.id} state={state} size={40} />
       <div className="min-w-[15rem] flex-1">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 id={titleId} className="truncate font-heading text-[26px] leading-tight font-semibold tracking-[-0.022em]">
             {routine.title}
           </h2>
@@ -268,12 +341,17 @@ function Header({ facts, now, titleId, pending, onRun, onEnable, onReply }: Head
               <StateChip state={state} />
             </motion.span>
           </AnimatePresence>
+          {routine.category ? (
+            <span className="rounded-full bg-tone-1 px-2.5 py-0.5 text-[12px] font-medium text-muted-foreground">
+              {categoryLabel(routine.category)}
+            </span>
+          ) : null}
         </div>
         <p className="text-[14px] text-muted-foreground">
           {howOften(routine)}, {zoneText(routine.timezone, now)}
         </p>
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         <label className="flex items-center gap-2 text-[13px] font-medium">
           {/* It keeps the keyboard while hobkin works, so it is busy rather than disabled. */}
           <Switch
@@ -293,6 +371,10 @@ function Header({ facts, now, titleId, pending, onRun, onEnable, onReply }: Head
           />
           <span className="w-6">{enabled ? 'On' : 'Off'}</span>
         </label>
+        <Button variant="outline" data-stop="" onClick={onSeeReports}>
+          <FileText className="size-3.5" aria-hidden="true" />
+          See reports{reportCount > 0 ? ` (${reportCount})` : ''}
+        </Button>
         <Button variant="outline" data-stop="" onClick={onReply}>
           <Reply className="size-3.5" aria-hidden="true" />
           Reply
@@ -540,6 +622,7 @@ const mono = 'font-mono text-[12px] break-all'
 function Fields({ routine, now }: { routine: Routine; now: number }) {
   const rows: [name: string, value: ReactNode][] = [
     ['Folder', <span className={mono}>routines/{routine.cadence}</span>],
+    ...(routine.category ? [['Category', `${categoryLabel(routine.category)}${routine.categorySource === 'auto' ? ' (auto-fit)' : ''}`] as [string, ReactNode]] : []),
     ['Timezone', `${routine.timezone}, ${zoneText(routine.timezone, now)}`],
   ]
   if (routine.cadence === 'weekly') rows.push(['Days', dayNames(routine.weekday)])

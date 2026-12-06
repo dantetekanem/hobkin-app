@@ -19,6 +19,7 @@ import { MAX_SESSION_BYTES } from './migration/ownership.mjs';
 import { isQuietRun, runReport, saveReport } from './reports.mjs';
 import { cutOffReport, endSessionJob } from './session-log.mjs';
 import { logRun } from './checks.mjs';
+import { recordRunEpisode } from './routine-memory.mjs';
 import { readDirections } from './directions.mjs';
 import { runIndex } from './memories.mjs';
 import { recordEvent, recordRunFinished, recordRunStarted } from './events.mjs';
@@ -800,6 +801,7 @@ export class HobkinRuntime {
       recordUserStop(this.directory, finished);
       recordMainStop(this.directory, finished);
       logRun(this.directory, finished);
+      recordRunEpisode(this.directory, finished, { quiet: isQuietRun(finished) });
       recordRunFinished(this.directory, finished);
     }
     // The run as committed, a copy of its own, or null when it had already ended.
@@ -832,6 +834,7 @@ export class HobkinRuntime {
     if (finished) {
       recordUserStop(this.directory, finished);
       logRun(this.directory, finished);
+      recordRunEpisode(this.directory, finished, { quiet: isQuietRun(finished) });
       recordRunFinished(this.directory, finished);
     }
     return finished;
@@ -839,8 +842,8 @@ export class HobkinRuntime {
 
   // Every check and work run passes here, whichever agent wrote its report, before anything saves or shows it. A durable hobkin's answer is not a report.
   edited(request, result, signal) {
-    // Catch-up already summarizes reports; its failure section is assembled from execution receipts, not prose to rewrite.
-    if (request.kind !== 'background' || request.hobkin || request.scheduleId === 'catch-up') return result;
+    // Catch-up and dream reports already format their own synthesis; quiet runs produce no report to rewrite.
+    if (request.kind !== 'background' || request.hobkin || request.scheduleId === 'catch-up' || request.scheduleId === 'dream' || isQuietRun({ status: result.status, result })) return result;
     const report = splitRoutineAlert(request, result);
     if (!this.editReport) return report;
     return this.editReport(report, { root: this.directory, signal });

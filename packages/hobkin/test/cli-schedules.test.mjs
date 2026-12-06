@@ -324,10 +324,16 @@ test('a routine turns on or off and takes new times in its own file, and the res
   // A change hobkin would not load is refused in its own words, and the file stays as it was.
   assert.throws(() => changeSchedule(root, 'recap', { window: { ...window, everyMinutes: 1 } }), { message: 'window may contain at most 48 checks per day' });
   assert.throws(() => changeSchedule(root, 'recap', { at: '25:00' }), { message: 'at must be HH:mm or a list of 1–48 unique HH:mm times' });
-  assert.throws(() => changeSchedule(root, 'recap', { title: 'Other' }), { message: 'Only enabled, at or window change here.' });
+  assert.throws(() => changeSchedule(root, 'recap', { title: 'Other' }), { message: 'Only enabled, at, window, category or memoryPolicy change here.' });
   assert.throws(() => changeSchedule(root, 'missing', { enabled: false }), { message: 'Unknown exact native routine ID; list candidates first.' });
   assert.equal(readFileSync(path, 'utf8'), source);
   assert.deepEqual(readdirSync(folder).filter(name => name.endsWith('.tmp')), []);
+
+  const recategorized = changeSchedule(root, 'recap', { category: 'finances' }, later);
+  assert.equal(recategorized.category, 'finances');
+  assert.equal(recategorized.categorySource, 'explicit');
+  const cleared = changeSchedule(root, 'recap', { category: null }, later);
+  assert.equal(cleared.categorySource, 'auto');
 });
 
 test('a routine may name the template it came from, and a template named another way is refused', () => {

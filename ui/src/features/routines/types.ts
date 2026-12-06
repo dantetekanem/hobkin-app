@@ -51,6 +51,18 @@ export interface Routine {
   prompt: string
   /** The template it was made from, as `<id>@<version>`, when it names one (044-goal-first-setup). */
   template?: string
+  /** Resolved category slug (explicit frontmatter, template or smart auto-fit). */
+  category?: string
+  categorySource?: 'explicit' | 'template' | 'auto' | 'default'
+  /** Summary of the routine's most recent finished run (including quiet runs that generated no report). */
+  lastRun?: {
+    id: string
+    at: string
+    trigger: string
+    status: string
+    quiet: boolean
+    summary: string
+  }
 }
 
 export interface AnnualSlot {

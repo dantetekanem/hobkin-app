@@ -40,7 +40,7 @@ const activityOf = (snapshot: HobkinSnapshot | null): JobActivity => {
 export function wireSchedules(schedules: unknown[]): unknown[] {
   return schedules.map((row: unknown) => {
     if (!row || typeof row !== 'object') return row
-    const { nextRun: _next, ...definition } = row as Record<string, unknown>
+    const { nextRun: _next, lastRun: _last, ...definition } = row as Record<string, unknown>
     return { ...row, expectedDefinition: scheduleDefinition(definition) }
   })
 }

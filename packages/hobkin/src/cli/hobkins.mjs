@@ -272,6 +272,7 @@ const summaryOf = record => ({
   engine: copy(record.engine),
   ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}),
   ...(record.mode ? { mode: record.mode } : {}),
+  ...(record.origin ? { origin: record.origin } : {}),
   ...(record.compute?.machine ? { machine: targetOf(record.compute.machine) } : {}),
   ...(record.compute?.subagentMachine ? { subagentMachine: targetOf(record.compute.subagentMachine) } : {}),
   state: record.state,
@@ -424,11 +425,12 @@ export class Hobkins {
     return this.#launch(args, compute);
   }
 
-  async #launch({ text, cwd, engine, title, mode } = {}, compute) {
+  async #launch({ text, cwd, engine, title, mode, origin } = {}, compute) {
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine);
     const checkedMode = modeOf(mode, runsOn);
+    if (origin !== undefined && origin !== 'dream') throw Error('Unsupported hobkin origin.');
     const naming = namingWords(asked, checkedMode);
     const fields = {
       cwd: compute?.workspace?.source === 'empty' ? cwd : folder(cwd),
@@ -436,6 +438,7 @@ export class Hobkins {
       engine: runsOn,
       ...(compute ? { compute } : {}),
       ...(checkedMode ? { mode: checkedMode } : {}),
+      ...(origin ? { origin } : {}),
       title: given || (naming ? madeTitle(naming) : UNNAMED),
       titleBy: given ? 'user' : asked ? 'message' : 'none',
     };

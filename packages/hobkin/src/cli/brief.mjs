@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decisionRow } from './decisions.mjs';
-import { reportTriage, writePrivate } from './reports.mjs';
+import { reportTriage, saysNothingNew, writePrivate } from './reports.mjs';
 
 const MINUTE_MS = 60000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -61,15 +61,17 @@ export function seenMoved({ lastSeenAt }, seenAt) {
 }
 
 const triageOf = ({ outcome, body }) => reportTriage({ status: outcome, result: { text: body } });
-const hasNews = report => triageOf(report)?.level !== 'nothing';
+const isMetaReport = ({ scheduleId }) => scheduleId === 'catch-up' || scheduleId === 'dream';
+const hasNews = report => !isMetaReport(report) && !saysNothingNew(report) && triageOf(report)?.level !== 'nothing';
 const after = (at, since) => Date.parse(at ?? '') > Date.parse(since);
 const isWorkRun = ({ id }) => /^work:[^:]+:do:/.test(String(id));
 // A session's report reached the main agent when it ended, and work mode's runs are counted on their own.
 const isRoutineReport = ({ id }) => !/^(?:work|session):/.test(String(id));
 
 /** What came in since `since` that the user has not seen: open questions, routine reports with news, and what work mode finished. */
-export function arrivedSince({ decisions = [], reports = [], read = new Set(), since }) {
-  const fresh = reports.filter(report => after(report.at, since) && !read.has(report.id) && hasNews(report));
+export function arrivedSince({ decisions = [], reports = [], read = new Set(), readStates = null, since }) {
+  const seen = id => read.has(id) || Boolean(readStates?.has(id));
+  const fresh = reports.filter(report => after(report.at, since) && !seen(report.id) && hasNews(report));
   const routine = fresh.filter(isRoutineReport);
   return {
     decisions: decisions.filter(({ at }) => after(at, since)).length,
@@ -117,6 +119,7 @@ function reportFor(report, read, reportPath) {
   return {
     id: report.id,
     title: flat(report.title ?? report.id, LONGEST_TITLE),
+    ...(report.category ? { category: report.category } : {}),
     at: report.at ?? null,
     level: triage?.level ?? null,
     next: triage?.next ?? null,
@@ -194,6 +197,7 @@ export function briefMaterial({
   rows = {},
   reportPath = () => null,
   guide = WRITING_GUIDE,
+  recalibration = null,
 }) {
   // What came in since, and what is older but still makes a call, as Decisions lists it, where each routine's newest report speaks for it.
   // A session's report already reached the main agent.
@@ -216,6 +220,7 @@ export function briefMaterial({
     decisions: decisions.slice(0, 2 * MOST_EACH).map(decisionFor),
     reports: news.slice(0, MOST_EACH).map(report => reportFor(report, read, reportPath)),
     work: workFor(rows),
+    ...(recalibration ? { recalibration } : {}),
     ...(cut ? { trimmed: true } : {}),
   };
 }

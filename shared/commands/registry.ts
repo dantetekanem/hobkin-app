@@ -6,6 +6,8 @@ import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wi
 import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appearance.ts'
 import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
+import { DREAM_MODES, DREAM_SCHEDULES, DREAM_TIERS, type DreamRunResult, type DreamStatus, type DreamUndoResult } from '../protocol/dream.ts'
+import type { RoutineDetailWire } from '../protocol/routines.ts'
 import { MOST_STEPS } from '../protocol/question.ts'
 import { PROJECT_SLUG, PROJECT_TASK_MAX } from '../protocol/hobkin-project.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
@@ -1914,6 +1916,18 @@ export const COMMANDS = {
     rule: ({ at, window }) => ((at === undefined) !== (window === undefined) ? null : 'need "at" or "window", and only one of them'),
     hobkin: true,
   },
+  'routine.detail': {
+    description: "Read one routine's run log, working memory, dreamt experience compile, warm/hot memory, latest report and report count.",
+    runs: 'host',
+    args: Type.Object({ id: routineId }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  'routine.category': {
+    description: "Set or clear a routine's explicit category slug (null restores smart auto-fit).",
+    runs: 'host',
+    args: Type.Object({ id: routineId, category: Type.Union([Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,31}$' }), Type.Null()]) }, { additionalProperties: false }),
+    hobkin: true,
+  },
   'report.delete': {
     description: "Delete a report with hobkin's own `reports delete`: it leaves every list and its saved text goes. This cannot be undone, so the window asks only once its own undo time has passed.",
     runs: 'host',
@@ -1959,6 +1973,61 @@ export const COMMANDS = {
     runs: 'host',
     args: nothing,
     hobkin: true,
+  },
+  'dream.read': {
+    description: 'Read dreaming settings, live progress, last dream summary, rollback availability, and any staged Morning Recalibration.',
+    runs: 'host',
+    args: nothing,
+    hobkin: true,
+  },
+  // Dreaming runs local model passes and manages personal consolidation, so only the user changes settings or triggers/undoes it.
+  'dream.set': {
+    description: 'Update dreaming settings in config.json (enabled, onReports, schedule, dailyAt, tier, sources, recalibration, recalibrationThreshold).',
+    runs: 'host',
+    args: Type.Object(
+      {
+        enabled: Type.Optional(Type.Boolean()),
+        onReports: Type.Optional(Type.Boolean()),
+        schedule: Type.Optional(oneOf(DREAM_SCHEDULES)),
+        dailyAt: Type.Optional(Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' })),
+        tier: Type.Optional(oneOf(DREAM_TIERS)),
+        sources: Type.Optional(
+          Type.Object(
+            {
+              routines: Type.Optional(Type.Boolean()),
+              telemetry: Type.Optional(Type.Boolean()),
+              projects: Type.Optional(Type.Boolean()),
+              privateMemories: Type.Optional(Type.Boolean()),
+            },
+            { additionalProperties: false },
+          ),
+        ),
+        recalibration: Type.Optional(Type.Boolean()),
+        recalibrationThreshold: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  'dream.run': {
+    description: 'Start a local dream consolidation pass now (incremental or historical backfill over past reports).',
+    runs: 'host',
+    args: Type.Object(
+      {
+        mode: Type.Optional(oneOf(DREAM_MODES)),
+        days: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 3650 }), Type.Null()])),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  'dream.undo': {
+    description: 'Undo a completed dream journal (restoring routine memory compiles and reversing consolidated memory changes).',
+    runs: 'host',
+    args: Type.Object(
+      {
+        dreamId: Type.Optional(Type.String({ pattern: '^dream-[a-z0-9-]{4,80}$' })),
+      },
+      { additionalProperties: false },
+    ),
   },
   // User-only, like a decision answer: agents may read a reminder but cannot claim the user completed it.
   'reminder.resolve': {
@@ -2297,6 +2366,8 @@ export interface CommandResults {
   'routine.enable': { ok: true }
   'routine.events': { ok: true }
   'routine.times': { ok: true }
+  'routine.detail': RoutineDetailWire
+  'routine.category': { ok: true }
   'routine.delete': { id: string; deleted: true }
   /** What hobkin said of the answer, and whether the item went to the main agent in Chat and stays open until done. */
   'report.delete': { id: string; deleted: true }
@@ -2306,6 +2377,10 @@ export interface CommandResults {
   'reports.catchup.read': CatchUpState
   'reports.catchup.set': CatchUpState
   'reports.catchup.run': { message: string }
+  'dream.read': DreamStatus
+  'dream.set': DreamStatus
+  'dream.run': DreamRunResult
+  'dream.undo': DreamUndoResult
   'reminder.resolve': { ok: true }
   'decision.answer': { message: string; handedOff: boolean }
   'action.answer': { message: string }

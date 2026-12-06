@@ -12,6 +12,8 @@ export interface Report {
   title: string
   /** The routine or source the run belongs to. Native sessions use `session.<name>`. */
   scheduleId?: string
+  /** Resolved routine or report category slug (e.g. `communication`, `finances`, `code`, `work`, `dream`). */
+  category?: string
   /** When the run finished, as an ISO date. */
   at?: string
   /** Markdown. Its first line may carry the triage. */
@@ -55,6 +57,16 @@ export interface Triage {
 
 /** How a report is colored in the list. `plain` is a report that said nothing about itself. */
 export type Tone = TriageLevel | 'plain'
+
+/** The report's category slug, falling back cleanly when an older host omits `category`. */
+export function categoryOf(report: Report): string {
+  if (typeof report.category === 'string' && report.category.trim()) return report.category.trim()
+  if (report.scheduleId === CATCH_UP_SOURCE) return 'catch-up'
+  if (report.scheduleId === 'dream' || report.scheduleId === 'daily/dream') return 'dream'
+  const schedule = String(report.scheduleId ?? '')
+  if (schedule.startsWith('work.') || schedule.startsWith('session.')) return 'work'
+  return 'general'
+}
 
 export function kindOf({ scheduleId }: Report): ReportKind {
   if (scheduleId === CATCH_UP_SOURCE) return 'catch-up'

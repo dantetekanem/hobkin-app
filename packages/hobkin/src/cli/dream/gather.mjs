@@ -1,0 +1,413 @@
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { readDismissedActionIds } from '../action-dismissal.mjs';
+import { answeredByUser, openDecisions } from '../decisions.mjs';
+import { readMemories, secretKind } from '../memories.mjs';
+import { readMemoryUse } from '../memory-use.mjs';
+import { readReport, readShortReport, reportText, reportTriage } from '../reports.mjs';
+import { loadSchedules } from '../schedules.mjs';
+import { readRoutineMemoryBundle } from '../routine-memory.mjs';
+import { readStandingRules } from '../standing-rules.mjs';
+import { telemetryView } from '../telemetry/views.mjs';
+import { readLocalView } from '../view.mjs';
+import { dreamPaths } from './config.mjs';
+
+/**
+ * Gathers strictly bounded, privacy-partitioned evidence for Deep Dream passes.
+ *
+ * Every collected item carries an explicit `evidenceId` so `apply.mjs` can verify that every memory mutation,
+ * routine compile, and proposal is grounded in real local observations.
+ *
+ * Privacy partition:
+ * - `pass: 'shared'` NEVER reads `memories/private/`, private goal projects, or private financial/health prose.
+ * - `pass: 'private'` reads local-only `memories/private/`, personal goal projects (e.g. finances/health), and
+ *   private-category routine summaries. Its outputs may ONLY mutate `memories/private/` or local recalibration.
+ */
+
+const DAY_MS = 86400000;
+const MOST_EXCERPT = 500;
+const MOST_SHARED_REPORTS = 48;
+const MOST_HISTORY_CHUNK_BYTES = 48000;
+const MOST_CANDIDATES = 40;
+const PRIVATE_CATEGORIES = new Set(['finances', 'health']);
+const PERSONAL_PROJECT_HINTS = /\b(financ|budget|tax|invest|saving|health|medical|workout|weight|diet|personal|relocat|immigration|visa|pr)\b/i;
+
+function excerpt(text, limit = MOST_EXCERPT) {
+  const clean = reportText(String(text ?? '')).replace(/\s+/g, ' ').trim();
+  if (clean.length <= limit) return clean;
+  return `${clean.slice(0, limit).trimEnd()}…`;
+}
+
+function readJsonFile(path, maxBytes = 256 * 1024) {
+  try {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size > maxBytes) return null;
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function readJsonl(path, maxLines = 120) {
+  try {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size > 512 * 1024) return [];
+    const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean).slice(-maxLines);
+    const items = [];
+    for (const line of lines) {
+      try { items.push(JSON.parse(line)); } catch { /* ignore truncated tail */ }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+/** Reads pending micro-dream candidates captured by Step-3 on-the-go passes. */
+export function readCandidates(root) {
+  const { candidates } = dreamPaths(root);
+  return readJsonl(candidates, MOST_CANDIDATES);
+}
+
+/** Reads routine attention metrics (ignored vs read vs cost) from runtime/report-attention.json. */
+function readAttention(root) {
+  const saved = readJsonFile(join(root, 'runtime', 'report-attention.json'));
+  const rows = Array.isArray(saved?.schedules) ? saved.schedules : [];
+  return rows
+    .filter(row => row?.scheduleId && row.scheduleId !== 'catch-up' && row.scheduleId !== 'dream')
+    .map(row => ({
+      evidenceId: `att:${row.scheduleId}`,
+      routineId: row.scheduleId,
+      title: row.title,
+      reports: row.reports ?? 0,
+      read: row.read ?? 0,
+      nothingNew: row.nothingNew ?? 0,
+      critical: row.critical ?? 0,
+      usd: row.usd ?? 0,
+      ignored: Boolean(row.ignored),
+    }));
+}
+
+/** Loads all visible reports from local view, sorted oldest-first for chronological learning. */
+export function collectReports(root, { listed, sinceMs = 0, untilMs = Infinity } = {}) {
+  const source = Array.isArray(listed) ? listed : readLocalView(root).reports ?? [];
+  return source
+    .filter(report => report && typeof report.id === 'string' && report.scheduleId !== 'dream' && report.scheduleId !== 'catch-up')
+    .filter(report => {
+      const at = Date.parse(report.at ?? '');
+      return Number.isFinite(at) && at >= sinceMs && at <= untilMs;
+    })
+    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+}
+
+function summarizeReport(root, report) {
+  const short = report.short || readShortReport(root, report.id);
+  const full = short ? null : (report.body || readReport(root, report.id) || '');
+  const triage = reportTriage({ status: report.outcome, result: { text: report.body ?? full ?? '' } });
+  const text = short ? excerpt(short, 420) : excerpt(full, MOST_EXCERPT);
+  return {
+    evidenceId: `rep:${report.id}`,
+    id: report.id,
+    routineId: report.scheduleId ?? null,
+    title: report.title ?? report.id,
+    category: report.category ?? 'general',
+    at: report.at,
+    outcome: report.outcome ?? 'completed',
+    triage: triage?.level ?? null,
+    readState: report.readState ?? 'unread',
+    text: secretKind(text) ? '[redacted]' : text,
+  };
+}
+
+/** Reads local project summaries, partitioned into code/shared vs personal/goal projects. */
+function readProjects(root, { personal }) {
+  const projects = readJsonl(join(root, 'work', 'projects.jsonl'), 60);
+  const seen = new Map();
+  for (const row of projects) {
+    if (row?.slug) seen.set(row.slug, { ...seen.get(row.slug), ...row });
+  }
+  const results = [];
+  for (const project of seen.values()) {
+    if (project.removed || project.archived) continue;
+    const isPersonal = project.kind === 'goal' || PERSONAL_PROJECT_HINTS.test(`${project.slug} ${project.name ?? ''}`);
+    if (personal ? !isPersonal : isPersonal) continue;
+    const folder = join(root, 'work', project.slug);
+    let summary = '';
+    const briefPath = join(folder, 'project.md');
+    if (existsSync(briefPath)) {
+      try {
+        const raw = readFileSync(briefPath, 'utf8').slice(0, 800);
+        summary = secretKind(raw) ? '' : excerpt(raw, 360);
+      } catch { /* ignore */ }
+    }
+    const items = readJsonl(join(folder, 'items.jsonl'), 25);
+    const openItems = items.filter(item => item && !['done', 'declined', 'cancelled', 'closed'].includes(item.status)).length;
+    results.push({
+      evidenceId: `proj:${project.slug}`,
+      slug: project.slug,
+      name: project.name ?? project.slug,
+      kind: project.kind ?? 'code',
+      openItems,
+      ...(summary ? { summary } : {}),
+    });
+  }
+  return results;
+}
+
+/** Reads compact telemetry facts across views without ever reading private memory text. */
+function readTelemetrySummary(root, { days, now }) {
+  const views = ['presence', 'questions', 'interruptions', 'memory', 'autonomy', 'outward', 'tasks'];
+  const summary = {};
+  for (const name of views) {
+    try {
+      const data = telemetryView(root, name, { days, now });
+      if (name === 'presence') {
+        summary.presence = {
+          evidenceId: 'tel:presence',
+          daysTracked: Object.keys(data.byDay ?? {}).length,
+          minutesOnByHour: data.minutesOnByHour,
+          onSince: data.onSince,
+        };
+      } else if (name === 'questions') {
+        summary.questions = {
+          evidenceId: 'tel:questions',
+          asked: data.asked,
+          bySource: data.bySource,
+          ended: data.ended,
+          repeats: data.repeats,
+          notAsked: data.notAsked,
+          medianAnswerMs: data.medianAnswerMs,
+        };
+      } else if (name === 'interruptions') {
+        summary.interruptions = {
+          evidenceId: 'tel:interruptions',
+          notices: data.notices,
+          digests: data.digests,
+          outsideDigests: data.outsideDigests,
+          desk: data.desk ? {
+            held: data.desk.held,
+            interruptions: data.desk.interruptions,
+            digests: data.desk.digests,
+            digested: data.desk.digested,
+          } : null,
+        };
+      } else if (name === 'memory') {
+        summary.memory = {
+          evidenceId: 'tel:memory',
+          topUsed: (data.used ?? []).slice(0, 20).map(({ name: memName, recalls, indexed }) => ({ name: memName, recalls, indexed })),
+          unusedCount: (data.unused ?? []).length,
+          unusedSample: (data.unused ?? []).slice(0, 15),
+        };
+      } else if (name === 'autonomy') {
+        summary.autonomy = { evidenceId: 'tel:autonomy', classes: (data.classes ?? data.items ?? []).slice(0, 15) };
+      } else if (name === 'outward') {
+        summary.outward = {
+          evidenceId: 'tel:outward',
+          attempts: data.attempts,
+          byKind: data.byKind,
+          wouldBlock: data.wouldBlock,
+        };
+      } else if (name === 'tasks') {
+        summary.tasks = {
+          evidenceId: 'tel:tasks',
+          updated: data.updated ?? data.total ?? 0,
+          closed: data.closed ?? 0,
+        };
+      }
+    } catch {
+      // Missing telemetry view never blocks dreaming.
+    }
+  }
+  return summary;
+}
+
+/** Splits historical reports into bounded chronological chunks for historical backfill. */
+export function chunkHistoricalReports(root, reports, maxChunkBytes = MOST_HISTORY_CHUNK_BYTES) {
+  const chunks = [];
+  let current = [];
+  let size = 0;
+  for (const report of reports) {
+    const entry = summarizeReport(root, report);
+    const bytes = Buffer.byteLength(JSON.stringify(entry)) + 2;
+    if (current.length && size + bytes > maxChunkBytes) {
+      chunks.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(entry);
+    size += bytes;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Gathers the Shared Pass material (`pass: 'shared'`).
+ * Strictly excludes `memories/private/`, personal finance/health projects, and secret-like strings.
+ */
+export function gatherSharedMaterial(root, {
+  settings,
+  listedReports,
+  reportsOverride = null,
+  sinceMs = 0,
+  days = 14,
+  now = Date.now(),
+} = {}) {
+  const validEvidenceIds = new Set();
+  const addId = id => { if (id) validEvidenceIds.add(id); return id; };
+
+  const loaded = loadSchedules(root);
+  const routines = settings.sources.routines
+    ? loaded.schedules.map(schedule => {
+        const bundle = readRoutineMemoryBundle(root, schedule, now);
+        const evidenceId = addId(`chk:${schedule.id}`);
+        return {
+          evidenceId,
+          id: schedule.id,
+          title: schedule.title,
+          category: schedule.category,
+          cadence: schedule.cadence,
+          enabled: schedule.enabled,
+          memoryPolicy: bundle.policy,
+          dreamCompile: bundle.dream?.text ? excerpt(bundle.dream.text, 900) : '',
+          warmSummary: bundle.warm?.text ? excerpt(bundle.warm.text, 900) : '',
+          hotCount: bundle.hot.length,
+          recentHot: bundle.hot.slice(-5).map(ep => ({
+            at: ep.at,
+            status: ep.status,
+            quiet: Boolean(ep.quiet),
+            summary: excerpt(ep.summary, 200),
+          })),
+        };
+      })
+    : [];
+
+  const reports = settings.sources.routines
+    ? (reportsOverride ?? collectReports(root, { listed: listedReports, sinceMs }).slice(-MOST_SHARED_REPORTS).map(r => summarizeReport(root, r)))
+        .filter(entry => !PRIVATE_CATEGORIES.has(entry.category))
+    : [];
+  for (const rep of reports) addId(rep.evidenceId);
+
+  const attention = settings.sources.routines ? readAttention(root) : [];
+  for (const row of attention) addId(row.evidenceId);
+
+  const telemetry = settings.sources.telemetry ? readTelemetrySummary(root, { days, now }) : {};
+  for (const view of Object.values(telemetry)) addId(view?.evidenceId);
+
+  let decisions = { open: [], recentAnswered: [], dismissedCount: 0, standingRulesCount: 0 };
+  if (settings.sources.telemetry) {
+    try {
+      const open = openDecisions(root).slice(-12).map(d => ({
+        evidenceId: addId(`dec:${d.id}`),
+        id: d.id,
+        from: d.from,
+        tldr: excerpt(d.tldr ?? d.question, 160),
+        kind: d.kind ?? null,
+      }));
+      const answered = answeredByUser(root, now - days * DAY_MS).slice(-15).map(d => ({
+        evidenceId: addId(`dec:${d.id}`),
+        id: d.id,
+        from: d.from,
+        tldr: excerpt(d.tldr ?? d.question, 140),
+        answer: d.answer,
+      }));
+      const dismissed = readDismissedActionIds(root);
+      const rules = readStandingRules(root);
+      decisions = {
+        open,
+        recentAnswered: answered,
+        dismissedCount: dismissed.length,
+        standingRulesCount: rules.length,
+      };
+    } catch { /* ignore */ }
+  }
+
+  const sharedMemories = readMemories(root, { private: false, now }).memories
+    .filter(memory => !memory.superseded)
+    .map(memory => ({
+      evidenceId: addId(`mem:${memory.name}`),
+      name: memory.name,
+      kind: memory.kind,
+      description: memory.description,
+      ...(memory.until ? { until: memory.until } : {}),
+      ...(memory.past ? { past: true } : {}),
+    }));
+
+  const candidates = readCandidates(root).map((candidate, index) => ({
+    evidenceId: addId(candidate.evidenceId ?? `cand:${candidate.id ?? index}`),
+    ...candidate,
+  }));
+
+  const projects = settings.sources.projects ? readProjects(root, { personal: false }) : [];
+  for (const proj of projects) addId(proj.evidenceId);
+
+  const payload = {
+    pass: 'shared',
+    generatedAt: new Date(now).toISOString(),
+    routines,
+    reports,
+    attention,
+    telemetry,
+    decisions,
+    memories: sharedMemories,
+    candidates,
+    projects,
+  };
+
+  return { payload, validEvidenceIds };
+}
+
+/**
+ * Gathers the local-only Private Pass material (`pass: 'private'`).
+ * Only invoked when `settings.sources.privateMemories === true`.
+ */
+export function gatherPrivateMaterial(root, {
+  settings,
+  listedReports,
+  sinceMs = 0,
+  now = Date.now(),
+} = {}) {
+  if (!settings.sources.privateMemories) return null;
+  const validEvidenceIds = new Set();
+  const addId = id => { if (id) validEvidenceIds.add(id); return id; };
+
+  const privateMemories = readMemories(root, { private: true, now }).memories
+    .filter(memory => memory.private === true && !memory.superseded)
+    .map(memory => ({
+      evidenceId: addId(`pmem:${memory.name}`),
+      name: memory.name,
+      kind: memory.kind,
+      description: memory.description,
+      text: excerpt(memory.text ?? '', 400),
+      ...(memory.until ? { until: memory.until } : {}),
+    }));
+
+  const personalProjects = settings.sources.projects ? readProjects(root, { personal: true }) : [];
+  for (const proj of personalProjects) addId(proj.evidenceId);
+
+  const privateReports = settings.sources.routines
+    ? collectReports(root, { listed: listedReports, sinceMs })
+        .map(r => summarizeReport(root, r))
+        .filter(entry => PRIVATE_CATEGORIES.has(entry.category))
+        .slice(-20)
+    : [];
+  for (const rep of privateReports) addId(rep.evidenceId);
+
+  const use = readMemoryUse(root, { days: 30, now });
+  const privateNames = new Set(privateMemories.map(m => m.name));
+  const privateUse = use.filter(entry => privateNames.has(entry.name)).slice(0, 20);
+
+  if (!privateMemories.length && !personalProjects.length && !privateReports.length) return null;
+
+  return {
+    payload: {
+      pass: 'private',
+      generatedAt: new Date(now).toISOString(),
+      privateMemories,
+      privateUse,
+      personalProjects,
+      privateReports,
+    },
+    validEvidenceIds,
+  };
+}

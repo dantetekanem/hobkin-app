@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readDirections } from './directions.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { reportText, reportTriage, runOutcomeText, writePrivate } from './reports.mjs';
+import { readRoutineMemoryBundle } from './routine-memory.mjs';
 
 const MAX_MEMORY_BYTES = 8192;
 const MAX_LOG_BYTES = 65536;
@@ -18,6 +19,9 @@ const memoryPath = (root, id) => join(checkDirectory(root, id), 'memory.md');
 const logPath = (root, id) => join(checkDirectory(root, id), 'log.md');
 
 function runSummary(run) {
+  if (typeof run.result?.quiet?.summary === 'string' && run.result.quiet.summary.trim()) {
+    return run.result.quiet.summary.replace(/\s+/g, ' ').trim().slice(0, MAX_SUMMARY_LENGTH);
+  }
   const [firstLine] = reportText(runOutcomeText(run) || 'No result text.').split('\n', 1);
   return firstLine.trim().slice(0, MAX_SUMMARY_LENGTH);
 }
@@ -76,13 +80,48 @@ export function noteForCheck(root, id, note) {
 }
 
 /** What earlier runs left for this one. Every run is a fresh process, so this is all it inherits. */
-export function openCheck(root, id) {
+export function openCheck(root, id, schedule = null, now = Date.now()) {
   mkdirSync(checkDirectory(root, id), { recursive: true, mode: 0o700 });
+  const bundle = readRoutineMemoryBundle(root, schedule ?? id, now);
   return {
     directions: readDirections(root),
     memory: readCheckMemory(memoryPath(root, id)),
     log: readCheckLog(logPath(root, id)),
     learning: injectedLessons(root, id),
+    routineExperience: bundle.dream?.text ?? null,
+    routineExperienceMeta: bundle.dream?.meta ?? null,
+    memoryContext: {
+      policy: bundle.policy,
+      ...(bundle.cursor ? { cursor: bundle.cursor } : {}),
+      ...(bundle.hot.length ? { hot: bundle.hot } : {}),
+      ...(bundle.warm?.text ? { warm: bundle.warm.text } : {}),
+    },
+  };
+}
+
+/** Bounded read-only detail of one routine's run log, working memory, and stratified dream/warm/hot memory for the UI. */
+export function readCheckDetail(root, schedule, now = Date.now()) {
+  const id = typeof schedule === 'string' ? schedule : schedule?.id;
+  if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(id ?? '')) {
+    throw Error('Unknown routine ID.');
+  }
+  const log = (() => {
+    const stat = lstatSync(logPath(root, id), { throwIfNoEntry: false });
+    if (!stat?.isFile()) return [];
+    return readFileSync(logPath(root, id), 'utf8').trim().split('\n').filter(Boolean).slice(-20);
+  })();
+  const memory = readCheckMemory(memoryPath(root, id));
+  const bundle = readRoutineMemoryBundle(root, schedule, now);
+  return {
+    id,
+    log,
+    memory: memory.text,
+    memoryTruncated: memory.truncated,
+    policy: bundle.policy,
+    dream: bundle.dream ? { text: bundle.dream.text, dreamtAt: bundle.dream.meta?.dreamtAt ?? null, basedOnRuns: bundle.dream.meta?.basedOnRuns ?? null } : null,
+    warm: bundle.warm ? { text: bundle.warm.text, updatedAt: bundle.warm.meta?.updatedAt ?? null } : null,
+    hot: bundle.hot,
+    cursor: bundle.cursor,
   };
 }
 
@@ -100,9 +139,12 @@ export function logRun(root, run) {
 }
 
 // Runs keep this fingerprint and it covers the path, so the path stays under the folder's old name: moving the folder changes no routine.
+// Derived presentation fields (`categorySource`, auto-fitted `category`, `lastRun`, `nextRun`) are stripped so hashing stays identical to the routine file.
 const beforeTheMove = path => path.replace(/([/\\])routines(?=[/\\][^/\\]+[/\\][^/\\]+$)/, '$1schedules');
 export const scheduleDefinition = schedule => {
-  const fingerprinted = typeof schedule.path === 'string' ? { ...schedule, path: beforeTheMove(schedule.path) } : schedule;
+  const { categorySource, lastRun: _lastRun, nextRun: _nextRun, ...rest } = schedule ?? {};
+  if (categorySource && categorySource !== 'explicit') delete rest.category;
+  const fingerprinted = typeof rest.path === 'string' ? { ...rest, path: beforeTheMove(rest.path) } : rest;
   return createHash('sha256').update(JSON.stringify(fingerprinted)).digest('hex');
 };
 

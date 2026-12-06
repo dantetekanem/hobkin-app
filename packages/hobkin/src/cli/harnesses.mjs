@@ -22,6 +22,7 @@ import { codeToolGuardExtension } from './code-tool-crash.mjs';
 import { askedWait, MOST_WAITS, PI_WAIT_TOOLS, piWaitNote, stoppedMidStep, WAITING } from './run-waits.mjs';
 import { waitExtension } from './wait-extension.mjs';
 import { doneExtension } from './done-extension.mjs';
+import { quietExtension } from './quiet-extension.mjs';
 import { scheduleExtension } from './schedule-extension.mjs';
 import { agentScheduleTools, SCHEDULE_TOOLS } from './schedule-tools.mjs';
 import { memoryExtension } from './memory-extension.mjs';
@@ -181,7 +182,7 @@ export function buildInvocation(request, root) {
     throw Error('Invalid harness request identity, cwd or bounded prompt.');
   }
   if (!warm) assertPromptBytes(request.prompt, maxPromptBytes, 'harness prompt');
-  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'catch-up', 'durable', ...workPurposes].includes(request.purpose)) {
+  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'catch-up', 'dream', 'dream-step', 'durable', ...workPurposes].includes(request.purpose)) {
     throw Error('Unsupported harness purpose.');
   }
   if (workPromptOf(request) === null) throw Error('Unsupported work prompt.');
@@ -242,7 +243,7 @@ export const namingExtensions = run => async (request, options) => {
   const offer = options?.integrations?.offer;
   const leaveOut = [...(schedules ? ['pi-scheduler'] : []), ...(memories ? LEFT_OUT_WITH_MEMORIES : [])];
   const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension, cacheNoticeExtension,
-    ...(request.untilDone === true ? [doneExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
+    ...(request.untilDone === true ? [doneExtension] : []), ...(request.quietCheck === true ? [quietExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
     ...(offer ? [integrationExtension] : [])];
   // Naming them comes before the process starts, so the turn's stages show how long it took.
   const turn = { since: asked, origin: 'run', ...options?.turn, marks: { ...options?.turn?.marks, resolved: Date.now() } };
@@ -648,6 +649,23 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     done = clean(report).trim();
     return { ok: true, result: { text: 'hobkin ends this job with your report as soon as this turn ends. End your turn now.' } };
   };
+  const canQuiet = request.quietCheck === true && request.extensions?.includes(quietExtension) === true;
+  let quietReceipt;
+  const answerQuiet = ({ summary, cursor, observed } = {}) => {
+    if (!canQuiet) return { ok: false, error: 'hobkin_quiet is available for routine checks only.' };
+    if (typeof summary !== 'string' || !summary.trim()) return { ok: false, error: 'Give a short one-line summary of what you checked.' };
+    const cleanSummary = clean(summary).replace(/\s+/g, ' ').trim().slice(0, 240);
+    const cleanObserved = Array.isArray(observed)
+      ? observed.filter(item => typeof item === 'string' && item.trim()).slice(0, 12).map(item => clean(item).trim().slice(0, 120))
+      : [];
+    const cleanCursor = cursor && typeof cursor === 'object' && !Array.isArray(cursor) ? cursor : undefined;
+    quietReceipt = {
+      summary: cleanSummary,
+      ...(cleanCursor ? { cursor: cleanCursor } : {}),
+      ...(cleanObserved.length ? { observed: cleanObserved } : {}),
+    };
+    return { ok: true, result: { text: 'Recorded as nothing new. End your turn now without writing a report.' } };
+  };
   // Pi's own waits wake it inside its process, which a living job keeps.
   const calledPiWait = () => assistant?.stopReason === 'toolUse' && [...calledLast].some(name => PI_WAIT_TOOLS.includes(name));
   const livesOn = () => untilDone && done === undefined && (assistant?.stopReason === 'stop' || calledPiWait());
@@ -724,8 +742,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const bridged = record.method === 'input' && record.title === BRIDGE;
       const wait = bridged ? bridgeCall(record.placeholder, 'wait') : null;
       const finished = bridged ? bridgeCall(record.placeholder, 'done') : null;
+      const quiet = bridged ? bridgeCall(record.placeholder, 'quiet') : null;
       if (wait) child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerWait(wait)) });
       else if (finished) child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerDone(finished)) });
+      else if (quiet) child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerQuiet(quiet)) });
       else if (bridged && isScheduleCall(record.placeholder)) {
         void serveBridge(record.placeholder, { tools: scheduleTools }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
       } else if (bridged && isMemoryCall(record.placeholder)) {
@@ -893,7 +913,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // A job its agent said is done reports what it said then, a turn its command answered what the command said, and
     // one whose extension stopped its run what the extension said.
     const said = clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n'));
-    if (done !== undefined) result.text = done;
+    const quietEnd = quietReceipt !== undefined && !extensionErrors.size;
+    if (quietEnd) {
+      result.text = 'Nothing new.';
+      result.quiet = quietReceipt;
+    } else if (done !== undefined) result.text = done;
     else if (commandOnly) result.text = commandReply(notices, request.prompt);
     else if (stoppedItself) result.text = ownStopReply(notices, widget, said);
     else result.text = said;
@@ -906,7 +930,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     const waiting = asked || typeof scheduledUntil === 'number';
     // A run that waits, or whose agent said it is done, chose its end, so its last reply need not be its report. So did
     // a command that started no agent, and an extension that stopped its own run.
-    const chosenEnd = waiting || done !== undefined || commandOnly || stoppedItself;
+    const chosenEnd = waiting || done !== undefined || quietEnd || commandOnly || stoppedItself;
     if (!chosenEnd && assistant?.stopReason === 'toolUse') throw Error(stoppedMidStep([...calledLast]));
     if (!chosenEnd && (assistant?.stopReason !== 'stop' || !result.text.trim())) {
       // Only retain the known quota sentence, never the provider payload or paid fallback advice.
@@ -936,7 +960,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       result.cost = { usd: stats.cost, kind: 'estimate', cumulative: true, sessionId: state.sessionId };
     }
     if (stats?.tokens) result.tokens = (stats.tokens.input ?? 0) + (stats.tokens.cacheWrite ?? 0) + (stats.tokens.output ?? 0);
-    result.status = waiting ? WAITING : 'completed';
+    result.status = waiting ? WAITING : quietEnd ? 'no_change' : 'completed';
     if (asked) result.wait = waitAsked;
     else if (waiting) {
       const until = Number.isFinite(scheduledUntil) ? new Date(scheduledUntil + SCHEDULES_GRACE_MS).toISOString() : null;

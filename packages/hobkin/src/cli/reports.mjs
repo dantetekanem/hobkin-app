@@ -102,8 +102,19 @@ export function runReport(result, run) {
 const nothingNewLine = /^(?:\*\*)?nothing new\.?(?:\*\*)?\.?$/i;
 const talkBackLine = /^(?:\*\*)?(critical|useful|blocked)(?:\*\*)?:(?:\*\*)?\s+(.+)$/i;
 const nextLine = /^(?:\*\*)?next(?:\*\*)?:(?:\*\*)?\s+(.+)$/i;
+const nextLineAnywhere = /^(?:\*\*)?next(?:\*\*)?:(?:\*\*)?\s+\S/im;
+const emptyPlaceholderLine = /^(?:no result text\.?|empty report\.?)$/i;
+const zeroDeltaLead = /^(?:\*\*)?(?:nothing new|no news|no new (?:emails?|messages?|items?|updates?|changes?|alerts?|findings?|events?|tasks?|prs?|pull requests?|issues?|activity|threads?|transactions?|bills?|deadlines?|entries)|no (?:material |notable |actionable )?(?:changes?|updates?|new findings?|action(?:s)? (?:needed|required)|issues?(?: found)?|follow-?ups?)|all clear|nothing (?:to report|material changed|requires? attention|needs? attention|changed|new to report))(?:\b[^.!?\n]{0,80})?[.!]?(?:\*\*)?$/i;
+const gapOrFailureSignal = /\b(?:failed|failure|error|blocked|unverified|could not|couldn't|unable to|timed out|missing coverage|rate limit|denied|auth(?:entication)? (?:expired|failed)|action required)\b/i;
+const MAX_PARAPHRASED_QUIET_WORDS = 120;
 const LONGEST_NEXT = 300;
 const withoutBold = text => text.replace(/\*\*$/, '').trim();
+
+function wordCountUnder(text, limit) {
+  let count = 0;
+  for (const _ of text.matchAll(/\S+/g)) if (++count > limit) return false;
+  return true;
+}
 
 const checkpointText = text => String(text).trim().replace(/^[^\n]+/, line => {
   const match = line.match(talkBackLine);
@@ -160,12 +171,19 @@ const wentWrong = new Set(['failed', 'incomplete', 'interrupted']);
  */
 export const saysNothingNew = ({ outcome, body }) => {
   if (wentWrong.has(outcome)) return false;
-  const firstLine = trimmedLines(String(body ?? '').trim()).next().value;
-  return nothingNewLine.test(firstLine);
+  if (outcome === 'no_change') return true;
+  const trimmed = String(body ?? '').trim();
+  if (!trimmed || emptyPlaceholderLine.test(trimmed)) return true;
+  const firstLine = trimmedLines(trimmed).next().value;
+  if (nothingNewLine.test(firstLine)) return true;
+  if (/^(?:\*\*)?(?:critical|blocked)(?:\*\*)?:/i.test(firstLine) || nextLineAnywhere.test(trimmed)) return false;
+  return zeroDeltaLead.test(firstLine) && wordCountUnder(trimmed, MAX_PARAPHRASED_QUIET_WORDS) && !gapOrFailureSignal.test(trimmed);
 };
 
-/** A run that found nothing new. Its receipt, log line and counts stay, but no report is kept or shown. */
-export const isQuietRun = run => (run.status === 'incomplete' && run.result?.workCheckpoint?.quiet === true)
+/** A run that found nothing new or produced an empty report. Its receipt, log line and counts stay, but no report is kept or shown. */
+export const isQuietRun = run => run.status === 'no_change'
+  || Boolean(run.result?.quiet)
+  || (run.status === 'incomplete' && run.result?.workCheckpoint?.quiet === true)
   || saysNothingNew({ outcome: run.status, body: run.result?.text });
 
 // `Useful:` marks an ordinary report for hobkin and tells a reader nothing, so a report shown on screen starts at its point. The saved text keeps the word.

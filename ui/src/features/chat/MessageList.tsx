@@ -322,11 +322,14 @@ function DigestNotice({ entry, digest }: { entry: NoticeEntry; digest: Digest })
     <button
       type="button"
       onClick={() => useView.getState().openDigest(entry.key)}
-      className="-mx-2 flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-tone-1 focus-visible:outline-2"
+      className="-mx-2 flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] hover:bg-tone-1 focus-visible:outline-2"
     >
       <span className={cn('size-1.5 shrink-0 rounded-full', TONE_DOT[entry.tone])} aria-hidden="true" />
       <span className="sr-only">Open digest in canvas: </span>
-      <span className="min-w-0 flex-1 truncate font-medium text-foreground">{digest.point}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate font-medium text-foreground">{digest.point}</span>
+        {digest.preview && <span className="truncate text-[12px] text-muted-foreground">{digest.preview}</span>}
+      </span>
       {entry.at !== null && <Clock at={entry.at} />}
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </button>

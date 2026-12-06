@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { atomicJson, loadConfig } from './config.mjs';
 import { dayLoad, readDay, TOO_FULL } from './day.mjs';
 import { deliveryFor, digestDue, learnMoments, learnQuietHours } from './desk.mjs';
+import { readConfiguredQuietHours } from './dream/recalibration.mjs';
 import { readEvents, recordEvent } from './events.mjs';
 import { readVersioned } from './file-version.mjs';
 import { isPresent } from './pending.mjs';
@@ -35,6 +36,8 @@ const VERSION = 1;
 const LEARN_EVERY_MS = HOUR_MS;
 const LEARN_DAYS = 14;
 const SEEN_MS = 14 * DAY_MS;
+// Stale P2 ("can wait") notices older than 48h expire so a quiet desk never accumulates a wall of ancient items.
+const STALE_P2_MS = 48 * HOUR_MS;
 const LONGEST_LINE = 300;
 // Lines that answer what the user just did, and the one that says once what usage upload sends. None of them is an incoming item, and
 // neither is a line marked `asked`, such as a run the user started by hand.
@@ -63,8 +66,22 @@ const sourceOf = ({ id }) => String(id ?? '').split(':')[1] ?? '';
 const flat = (text, limit = LONGEST_LINE) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, limit);
 // Ready reviews get a sidebar link immediately, without raising their interruption level.
 const readyReview = notice => notice?.review && notice.id?.startsWith('notice:client:review-ready:');
-const withoutDeskFacts = ({ blocksWork, asked, ...notice }) => notice;
+const withoutDeskFacts = ({ blocksWork, asked, reportId, scheduleId, category, collapseKey, ...notice }) => notice;
 const isItem = notice => ['notice', 'system'].includes(notice.role) && !REPLIES.has(sourceOf(notice)) && !notice.asked;
+
+function configuredQuietHourList(root) {
+  const configured = readConfiguredQuietHours(root);
+  if (!configured) return [];
+  const hours = [];
+  for (let hour = 0; hour < 24; hour += 1) {
+    const startMin = hour * 60;
+    const inWindow = configured.start < configured.end
+      ? startMin >= configured.start && startMin < configured.end
+      : startMin >= configured.start || startMin < configured.end;
+    if (inWindow) hours.push(hour);
+  }
+  return hours;
+}
 
 /** The item the desk levels: its source, its triage, and whether work is stopped until the user acts. */
 function itemOf(notice) {
@@ -169,12 +186,16 @@ export function readHeld(root) {
 }
 
 // A receipt is narrower than an already posted notice: it settles only ordinary informational reports.
-function removeDelivered(queue, inChat, coveredReports) {
+// Reports already read, caught up, or deleted — and stale P2 items older than 48h — leave the desk before a digest posts.
+function removeDelivered(queue, inChat, coveredReports, { readStates = null, deletedIds = null, now = null } = {}) {
   const before = queue.held.length;
-  queue.held = queue.held.filter(({ id, level, source, notice }) => {
+  queue.held = queue.held.filter(({ id, level, source, reportId, heldAt, notice }) => {
     if (inChat?.has(id)) return false;
+    if (reportId && (deletedIds?.has(reportId) || readStates?.has(reportId))) return false;
     const informational = source === 'report' && level === 'P2' && notice.tone === 'useful';
-    return !informational || !coveredReports.has(id);
+    if (informational && coveredReports?.has(id)) return false;
+    if (now !== null && level === 'P2' && Number.isFinite(Date.parse(heldAt)) && now - Date.parse(heldAt) > STALE_P2_MS) return false;
+    return true;
   });
   if (before && !queue.held.length) queue.returned = null;
   return queue.held.length !== before;
@@ -188,10 +209,20 @@ function pendingReturn(queue, returned, now) {
   return returned ? { ...returned, at: iso(now) } : queue.returned;
 }
 
+function previewOf(items, categories) {
+  const topHeadline = flat(items[0]?.notice?.content ?? '', 110);
+  const catEntries = Object.entries(categories).toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (!catEntries.length) return topHeadline || undefined;
+  const label = cat => `${cat[0].toUpperCase()}${cat.slice(1)}`;
+  const groups = catEntries.slice(0, 3).map(([cat, count]) => `${label(cat)} (${count})`).join(', ');
+  const suffix = catEntries.length > 3 ? ` +${catEntries.length - 3}` : '';
+  return flat(`${groups}${suffix}${topHeadline ? ` · ${topHeadline}` : ''}`, 150);
+}
+
 /**
  * One Chat message for what the desk held: the point first, then one line per item, those for today before those that can wait, oldest
  * first within each. `room`, when P1 work landed on a day too full, is the line that says what to move, right after the point. `digest`
- * marks it as one row, with each item's level and what lets the window act on a line, such as a memory's Undo or the review it names.
+ * marks it as one row, with each item's level, category/folding metadata, preview summary, and what lets the window act on a line.
  */
 export function digestMessage(held, { now, room = null }) {
   const items = held.toSorted(byLevelThenAge);
@@ -201,7 +232,13 @@ export function digestMessage(held, { now, room = null }) {
   const content = [`Digest: ${counts}.`, ...(room ? [room] : []), ...items.map(({ notice }) => `- ${flat(notice.content)}`)].join('\n');
   const at = iso(now);
   const levels = {};
-  for (const { level } of items) levels[level] = (levels[level] ?? 0) + 1;
+  const categories = {};
+  for (const { level, category } of items) {
+    levels[level] = (levels[level] ?? 0) + 1;
+    if (typeof category === 'string' && category) categories[category] = (categories[category] ?? 0) + 1;
+  }
+  const hasCategories = Object.keys(categories).length > 0;
+  const preview = hasCategories ? previewOf(items, categories) : undefined;
   return {
     id: `notice:digest:${at}`,
     role: 'notice',
@@ -209,8 +246,19 @@ export function digestMessage(held, { now, room = null }) {
     content,
     digest: {
       levels,
-      items: items.map(({ id, level, notice }) => ({
-        id, level, content: flat(notice.content, 2048), ...(notice.memory ? { memory: notice.memory } : {}), ...(notice.review ? { review: notice.review } : {}), ...(notice.routineOrigin ? { routineOrigin: true } : {}),
+      ...(hasCategories ? { categories } : {}),
+      ...(preview ? { preview } : {}),
+      items: items.map(({ id, level, category, scheduleId, reportId, foldedCount, notice }) => ({
+        id,
+        level,
+        content: flat(notice.content, 2048),
+        ...(category ? { category } : {}),
+        ...(scheduleId ? { scheduleId } : {}),
+        ...(reportId ? { reportId } : {}),
+        ...(foldedCount > 1 ? { foldedCount } : {}),
+        ...(notice.memory ? { memory: notice.memory } : {}),
+        ...(notice.review ? { review: notice.review } : {}),
+        ...(notice.routineOrigin ? { routineOrigin: true } : {}),
       })),
     },
     at,
@@ -261,12 +309,15 @@ export class Desk {
     Object.assign(this, { root, now, waiting, timeZone, posting: [], learned: null });
   }
 
-  /** The digest moments and quiet hours learned from presence, again at most once an hour. */
+  /** The digest moments and quiet hours learned from presence (merged with Settings quiet hours), again at most once an hour. */
   learn(now) {
     if (this.learned && now - this.learned.at >= 0 && now - this.learned.at < LEARN_EVERY_MS) return this.learned;
     const presence = readEvents(this.root, { since: now - LEARN_DAYS * DAY_MS }).filter(({ type }) => type === 'presence');
     const options = { now, days: LEARN_DAYS, ...this.zone() };
-    this.learned = { at: now, moments: learnMoments(presence, options).moments, quiet: learnQuietHours(presence, options).hours };
+    const learnedQuiet = learnQuietHours(presence, options).hours;
+    const configuredQuiet = configuredQuietHourList(this.root);
+    const quiet = [...new Set([...learnedQuiet, ...configuredQuiet])].sort((a, b) => a - b);
+    this.learned = { at: now, moments: learnMoments(presence, options).moments, quiet };
     return this.learned;
   }
 
@@ -318,7 +369,7 @@ export class Desk {
    * and posts at once. With the desk off, or no `presence` to time a digest, everything posts as before, and so does what it held. When
    * anything here goes wrong, `fresh` posts as before and the queue stays as it was.
    */
-  route(fresh, { presence, busy = false, inChat = new Set() } = {}) {
+  route(fresh, { presence, busy = false, inChat = new Set(), readStates = null, deletedIds = null } = {}) {
     const plain = fresh.map(withoutDeskFacts);
     try {
       const now = this.now();
@@ -333,7 +384,8 @@ export class Desk {
         post.push(...plain);
       } else {
         const context = this.context(now, presence, busy);
-        changed = this.release(queue, context, events);
+        const pruned = removeDelivered(queue, inChat, null, { readStates, deletedIds, now });
+        changed = this.release(queue, context, events) || pruned;
         const taken = new Set([...Object.keys(queue.seen), ...queue.held.map(({ id }) => id)]);
         fresh.forEach((notice, index) => {
           const line = plain[index];
@@ -342,6 +394,7 @@ export class Desk {
             return;
           }
           if (taken.has(line.id)) return;
+          if (notice.reportId && (deletedIds?.has(notice.reportId) || readStates?.has(notice.reportId))) return;
           const item = itemOf(notice);
           const policy = deliveryFor(item, context);
           const { level } = policy;
@@ -353,7 +406,33 @@ export class Desk {
           }
           taken.add(line.id);
           queue.seen[line.id] = iso(now);
-          if (delivery !== 'log') queue.held.push({ id: line.id, source: item.source, level, delivery, heldAt: iso(now), notice: line });
+          if (delivery !== 'log') {
+            const meta = {
+              ...(notice.category ? { category: notice.category } : {}),
+              ...(notice.scheduleId ? { scheduleId: notice.scheduleId } : {}),
+              ...(notice.reportId ? { reportId: notice.reportId } : {}),
+              ...(notice.collapseKey ? { collapseKey: notice.collapseKey } : {}),
+            };
+            // Collapse repeated P2 updates for the same routine or work project into one latest entry so digests never bloat.
+            const existingIndex = level === 'P2' && meta.collapseKey
+              ? queue.held.findIndex(entry => entry.level === 'P2' && entry.collapseKey === meta.collapseKey)
+              : -1;
+            if (existingIndex >= 0) {
+              const previous = queue.held[existingIndex];
+              queue.held[existingIndex] = {
+                id: line.id,
+                source: item.source,
+                level,
+                delivery,
+                heldAt: iso(now),
+                ...meta,
+                foldedCount: (previous.foldedCount ?? 1) + 1,
+                notice: line,
+              };
+            } else {
+              queue.held.push({ id: line.id, source: item.source, level, delivery, heldAt: iso(now), ...meta, notice: line });
+            }
+          }
           events.push(['desk_held', { source: item.source, level, delivery }]);
         });
       }
@@ -389,14 +468,14 @@ export class Desk {
    * (`returned` is the presence the look recorded, if any) or at a pause once what is held can wait no longer, and each held item whose
    * pause came. Answers whether Chat has something new.
    */
-  look({ presence, returned = null, busy = false, inChat = new Set(), coveredReports = new Set() } = {}) {
+  look({ presence, returned = null, busy = false, inChat = new Set(), coveredReports = new Set(), readStates = null, deletedIds = null, briefOffered = false } = {}) {
     try {
       if (!presence || !deskEnabled(this.root)) return false;
       const now = this.now();
       const queue = openQueue(this.root, now);
       const context = this.context(now, presence, busy);
       const events = [];
-      const delivered = removeDelivered(queue, inChat, coveredReports);
+      const delivered = removeDelivered(queue, inChat, coveredReports, { readStates, deletedIds, now });
       let changed = this.release(queue, context, events) || delivered;
 
       // A return waits with what is held until a digest takes it, so a look that cannot post one yet does not lose it. What comes in
@@ -416,8 +495,16 @@ export class Desk {
           held: queue.held,
         });
         if (due.due) {
-          this.postDigest(queue, context, due.why, events);
-          changed = true;
+          const hasUrgent = queue.held.some(({ level }) => RANK[level] <= RANK.P1);
+          // Avoid double-firing a P2-only "can wait" digest in the exact same minute as a Return Brief offer.
+          if (briefOffered && !hasUrgent) {
+            queue.lastDigestAt = iso(now);
+            queue.returned = null;
+            changed = true;
+          } else {
+            this.postDigest(queue, context, due.why, events);
+            changed = true;
+          }
         }
       }
       if (changed) this.save(queue, events, now);

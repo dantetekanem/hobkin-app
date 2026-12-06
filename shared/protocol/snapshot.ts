@@ -24,14 +24,20 @@ export interface ChatDigestItem {
   id: string
   level?: NoticeLevel
   content: string
+  category?: string
+  scheduleId?: string
+  reportId?: string
+  foldedCount?: number
   memory?: MemoryNote
   review?: string
   routineOrigin?: true
 }
 
-/** On the one Chat message a digest posts: how many lines of each level it holds, and the lines. */
+/** On the one Chat message a digest posts: how many lines of each level/category it holds, a scannable preview, and the lines. */
 export interface ChatDigest {
   levels?: Partial<Record<NoticeLevel, number>>
+  categories?: Record<string, number>
+  preview?: string
   items: readonly ChatDigestItem[]
 }
 

@@ -1,4 +1,5 @@
-import { useSettings } from '../settings/store.ts'
+import { inSoundQuietHours, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
+import { useSettings, type SoundStyle } from '../settings/store.ts'
 import { playTones } from './player.ts'
 import { mayPlay, tonesOf, type SoundName } from './sounds.ts'
 
@@ -18,9 +19,17 @@ const playedAt = new Map<SoundName, number>()
 
 const alert = (name: SoundName) => name === 'chime' || name === 'nudge'
 
+export function isSoundAllowed(
+  name: SoundName,
+  state: { sound: boolean; soundStyle: SoundStyle; soundQuietHours: SoundQuietHours },
+  now: Date | number = Date.now(),
+): boolean {
+  if (!state.sound || inSoundQuietHours(state.soundQuietHours, now)) return false
+  return alert(name) || (state.soundStyle === 'lively' && (typeof document === 'undefined' || (document.visibilityState === 'visible' && document.hasFocus())))
+}
+
 function allowed(name: SoundName): boolean {
-  const { sound, soundStyle } = useSettings.getState()
-  return sound && (alert(name) || (soundStyle === 'lively' && (typeof document === 'undefined' || (document.visibilityState === 'visible' && document.hasFocus()))))
+  return isSoundAllowed(name, useSettings.getState())
 }
 
 /**

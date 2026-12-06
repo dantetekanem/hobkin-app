@@ -107,7 +107,7 @@ const hobkinNeed = (hobkin: HobkinSummary, since: string): Need => ({
   title: line(hobkin.title || 'A hobkin', LONGEST_TITLE),
   body: hobkin.last ? ENDED[hobkin.last.status] : 'It waits for you.',
   opens: { to: 'hobkin', id: hobkin.id },
-  reach: 'chime',
+  reach: hobkin.origin === 'dream' ? 'soft' : 'chime',
 })
 
 /**

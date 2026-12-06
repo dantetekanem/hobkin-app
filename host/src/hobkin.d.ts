@@ -343,6 +343,17 @@ declare module 'hobkin/src/cli/bridge.mjs' {
 
 declare module 'hobkin/src/cli/checks.mjs' {
   export function scheduleDefinition(schedule: Record<string, unknown>): string
+  export function readCheckDetail(root: string, schedule: string | Record<string, unknown>, now?: number): {
+    id: string
+    log: string[]
+    memory: string
+    memoryTruncated: boolean
+    policy: { mode: 'hours' | 'runs'; hot: { runs?: number; hours?: number }; warm: { days?: number; runs?: number }; focus: 'delta' | 'threads' | 'trend' | 'ledger' }
+    dream: { text: string; dreamtAt: string | null; basedOnRuns: number | null } | null
+    warm: { text: string; updatedAt: string | null } | null
+    hot: { runId: string; at: string; trigger: string; status: string; quiet: boolean; triage?: string; summary: string; observed?: string[]; actionsTaken?: string[] }[]
+    cursor: Record<string, unknown> | null
+  }
 }
 
 declare module 'hobkin/src/cli/view.mjs' {
@@ -540,4 +551,13 @@ declare module 'hobkin/src/cli/settings.mjs' {
 declare module 'hobkin/src/cli/skills-extension.mjs' {
   export const SHIPPED_SKILLS: readonly string[]
   export function hobkinSkills(root?: string | null): readonly string[]
+}
+
+declare module 'hobkin/src/cli/dream.mjs' {
+  import type { DreamMode, DreamPatch, DreamRunResult, DreamStatus, DreamUndoResult } from '#shared/protocol/dream.ts'
+  export const DREAM_SCHEDULE_ID: string
+  export function readDream(root: string): DreamStatus
+  export function setDream(root: string, patch?: DreamPatch): DreamStatus
+  export function startDream(root: string, app: unknown, options?: { trigger?: 'manual' | 'scheduled'; mode?: DreamMode; days?: number | null }): DreamRunResult
+  export function undoDream(root: string, dreamId?: string): DreamUndoResult
 }

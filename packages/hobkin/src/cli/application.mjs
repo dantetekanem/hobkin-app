@@ -32,6 +32,7 @@ import { editReport } from './report-editor.mjs';
 import { currentRoutineAlerts } from './routine-alerts.mjs';
 import { ShortReports } from './short-reports.mjs';
 import { tickCatchUp } from './catch-up.mjs';
+import { DreamStepQueue, readDream, tickDream } from './dream.mjs';
 import { moveRoutinesFolder } from './schedules.mjs';
 import { holdBrief, isHoldBrief, nextHoldTurn } from './holds.mjs';
 import { endSessionJob, markHeard, markPosted, markWoken, sessionNotice, sessionReports, sessionsToPost, sessionsToTell, sessionsToWake } from './session-log.mjs';
@@ -99,6 +100,7 @@ import { withoutSinceNote } from './prompt-parts.mjs';
 import { PastedImages } from './paste-image.mjs';
 import { forgetUnread, readUnread } from './unread.mjs';
 import { checkpointNotice, deletedReportIds, isQuietRun, lookStartupIncidents, readReport, referToReport, reportNoticeId, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
+import { reportCategory } from './routine-categories.mjs';
 export { readLocalView } from './view.mjs';
 
 const textOf = message => (typeof message.content === 'string' ? message.content
@@ -490,6 +492,8 @@ export class HobkinApplication {
       runHarness = app.ownedHarness(restartingAfterCodeToolCrash(runHarness));
       // A report's short version comes in the background once the report is listed, and the list refreshes when it does (051-short-reports).
       app.shortReports = new ShortReports({ root: app.runtime.directory, runHarness, onMade: () => app.requestRefresh() });
+      // Step-3 micro-dreaming refreshes each routine's rolling warm memory and experience compile after new reports when enabled.
+      app.dreamSteps = new DreamStepQueue({ root: app.runtime.directory, runHarness, now: app.now, onUpdated: () => app.requestRefresh() });
       moveRoutinesFolder(app.runtime.directory);
       // Only a draft ever needs these, and a draft does not outlive the process.
       app.pastedImages = new PastedImages(app.runtime.directory, clipboard);
@@ -549,6 +553,8 @@ export class HobkinApplication {
           tickRoutineCare(app.runtime.directory, { loaded: app.runner.loaded, attention: app.snapshot.reportAttention, now: app.now() });
           // The daily catch-up, a pile of unread reports, or an ask from `hobkin reports catch-up` (069-report-catch-up).
           tickCatchUp(app.runtime.directory, app);
+          // Scheduled dreaming, CLI dream triggers, and quiet-hours-safe Morning Recalibration delivery.
+          tickDream(app.runtime.directory, app);
           app.remote.tick();
           app.landOffers.next();
           app.lookForReturn();
@@ -768,7 +774,7 @@ export class HobkinApplication {
     const clientLines = clientNoticesToPost(this.runtime.directory);
     const startupIncidents = lookStartupIncidents(Object.values(state.runs));
     const runReports = runs
-      .filter(run => run.kind !== 'main' && !run.hobkin && run.status !== 'running' && run.status !== WAITING && (run.status !== 'no_change' || run.trigger === 'manual'))
+      .filter(run => run.kind !== 'main' && !run.hobkin && run.status !== 'running' && run.status !== WAITING && run.status !== 'no_change')
       .filter(run => !deleted.has(run.id) && !isQuietRun(run))
       .map(run => {
         const text = runOutcomeText(run) || 'No result text.';
@@ -897,6 +903,9 @@ export class HobkinApplication {
       notices.push(notice);
       noticeIds.add(notice.id);
     }
+    const schedulesById = new Map(loaded.schedules.map(schedule => [schedule.id, schedule]));
+    // `read` once the user opened it, `caught-up` once a catch-up covered it, and nothing while unread (069-report-catch-up).
+    const readStates = reportReadStates(this.runtime.directory);
     const scheduledReports = runs.filter(run => isVisibleScheduledReport(run) && !isQuietRun(run))
       .sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''));
     for (const run of scheduledReports) {
@@ -904,22 +913,37 @@ export class HobkinApplication {
       noticedRunIds.add(run.id);
       const id = reportNoticeId(run.id);
       if (noticeIds.has(id)) continue;
+      // Dream runs already post one quiet notice with Undo; never duplicate as a raw report notice.
+      if (run.scheduleId === 'dream') continue;
       const scheduleName = String(run.title ?? run.scheduleId ?? 'your routine').slice(0, 512);
       const checkpoint = checkpointNotice(run);
       const triage = checkpoint ?? reportTriage(run);
       if (triage?.level === 'nothing') continue;
+      // Automatic scheduled catch-ups stay quietly in Reports unless they flag something Critical; manual catch-ups still answer in Chat.
+      if (run.scheduleId === 'catch-up' && run.trigger !== 'manual' && triage?.level !== 'critical') continue;
       // A run the user started by hand answers them, so the desk posts its line at once.
       const byHand = run.trigger === 'manual' ? { asked: true } : {};
-      const routineOrigin = !run.work && (run.definition || run.legacy || loaded.schedules.some(schedule => schedule.id === run.scheduleId)) ? { routineOrigin: true } : {};
+      const schedule = schedulesById.get(run.scheduleId);
+      const routineOrigin = !run.work && (run.definition || run.legacy || Boolean(schedule)) ? { routineOrigin: true } : {};
+      const category = run.work?.slug ? 'work' : schedule ? reportCategory({ scheduleId: run.scheduleId, title: scheduleName }, schedulesById) : undefined;
+      const collapseKey = run.work?.slug ? `work:${run.work.slug}` : (schedule ? `routine:${run.scheduleId}` : undefined);
       // A busy project would push the conversation out of Chat, so what needs no answer takes a quiet line that folds into the next.
       if (!checkpoint && run.work?.slug && !['critical', 'blocked'].includes(triage?.level)) {
-        if (triage?.level === 'useful') notices.push({ ...finishedLine(id, scheduleName, triage.message, run.finishedAt), ...byHand });
+        if (triage?.level === 'useful') {
+          notices.push({
+            ...finishedLine(id, scheduleName, triage.message, run.finishedAt),
+            reportId: run.id,
+            scheduleId: run.scheduleId,
+            category: 'work',
+            collapseKey: `work:${run.work.slug}`,
+            ...byHand,
+          });
+        }
         continue;
       }
       // A look speaks for itself above, with every proposal in it.
       if (run.work?.lane === 'discover') continue;
 
-      const schedule = loaded.schedules.find(item => item.id === run.scheduleId);
       const held = schedule?.nextRun?.state === 'held';
       const message = triage?.message ?? (held ? schedule.nextRun.reason : null);
       const call = triage?.next ? ` Next: ${triage.next}` : '';
@@ -931,6 +955,10 @@ export class HobkinApplication {
           : `Report available for ${scheduleName}`,
         tone: held ? 'blocked' : triage?.level,
         at: run.finishedAt,
+        reportId: run.id,
+        ...(run.scheduleId ? { scheduleId: run.scheduleId } : {}),
+        ...(category ? { category } : {}),
+        ...(collapseKey ? { collapseKey } : {}),
         // Work stops on a work run's item until the user acts. The desk weighs it and takes it off the line.
         ...(run.work?.slug && (!checkpoint || run.result.workCheckpoint.held) ? { blocksWork: true } : {}),
         ...byHand,
@@ -940,7 +968,13 @@ export class HobkinApplication {
     }
     // Every line new to Chat goes through the desk (075): what can wait is held for a digest, and the rest posts now.
     const incoming = notices.splice(fresh);
-    notices.push(...(this.desk?.route(incoming, { presence: this.presence?.(), busy: this.runtime.mainBusy, inChat: new Set(notices.map(({ id }) => id)) }) ?? incoming));
+    notices.push(...(this.desk?.route(incoming, {
+      presence: this.presence?.(),
+      busy: this.runtime.mainBusy,
+      inChat: new Set(notices.map(({ id }) => id)),
+      readStates,
+      deletedIds: deleted,
+    }) ?? incoming));
     // Cache misses belong directly in this conversation, never in a digest or notification outside Chat.
     for (const step of this.runtime.mainActivity()) {
       if (step.kind !== 'notice') continue;
@@ -958,15 +992,17 @@ export class HobkinApplication {
         return left.time - right.time || left.index - right.index;
       })
       .map(({ message }) => message)).slice(-100);
-    // `read` once the user opened it, `caught-up` once a catch-up covered it, and nothing while unread (069-report-catch-up).
-    const readStates = reportReadStates(this.runtime.directory);
     // A nothing-new report saved before runs stopped keeping them, or imported, is hidden here too. Its file stays.
     const listedReports = [...reports, ...this.snapshot.history.reports.filter(report => {
       if (deleted.has(report.id) || reportIds.has(report.id)) return false;
       reportIds.add(report.id);
       return true;
     })].filter(report => !saysNothingNew(report))
-      .map(report => readStates.has(report.id) ? { ...report, readState: readStates.get(report.id) } : report);
+      .map(report => ({
+        ...report,
+        category: reportCategory(report, schedulesById),
+        ...(readStates.has(report.id) ? { readState: readStates.get(report.id) } : {}),
+      }));
     const currentAndRecentRuns = runs.filter((run, index) => run.status === 'running' || run.status === WAITING || index < 100);
     const visible = {
       version: 1,
@@ -977,7 +1013,11 @@ export class HobkinApplication {
         liveHelpers: this.runtime.ownedLifecycle?.snapshot?.() ?? [], savedTelemetry: this.snapshot.telemetry,
       }),
       // Every report is listed. The tab shows them a page at a time, so nothing needs cutting here. Each carries its short version once it has one.
-      reports: this.shortReports?.carry(listedReports) ?? listedReports,
+      reports: (() => {
+        const carried = this.shortReports?.carry(listedReports) ?? listedReports;
+        this.dreamSteps?.observe(carried);
+        return carried;
+      })(),
       messages,
       context: this.runtime.contextInfo(),
       runs: [
@@ -2281,12 +2321,22 @@ export class HobkinApplication {
       // When the user was last here moves with it at once, so trouble after it can never record the same sighting again.
       const sighted = recordPresence(root, { lastSeenAt: state.lastSeenAt, seenAt: presence.seenAt });
       if (sighted) writeBriefState(root, { lastSeenAt });
+      // Check return brief offer first so a P2-only digest does not double-fire in the exact same minute.
+      const since = returnedSince({ lastSeenAt: state.lastSeenAt, seenAt: presence.seenAt });
+      const offer = since && state.offer?.since !== since ? this.offerAfter(root, since, now) : null;
       // A digest once one is due, and what the desk held for the user's pause (075). It never throws.
       const messages = this.snapshot.messages ?? []; // Published only after the view is saved.
       const inChat = new Set(messages.flatMap(message => [message.id, ...(message.digest?.items ?? []).map(item => item.id)]));
-      if (this.desk?.look({ presence, returned: sighted, busy: this.runtime.mainBusy, inChat, coveredReports: coveredIn(messages) })) this.requestRefresh();
-      const since = returnedSince({ lastSeenAt: state.lastSeenAt, seenAt: presence.seenAt });
-      const offer = since && state.offer?.since !== since ? this.offerAfter(root, since, now) : null;
+      if (this.desk?.look({
+        presence,
+        returned: sighted,
+        busy: this.runtime.mainBusy,
+        inChat,
+        coveredReports: coveredIn(messages),
+        readStates: reportReadStates(root),
+        deletedIds: deletedReportIds(root),
+        briefOffered: Boolean(offer),
+      })) this.requestRefresh();
       const seen = !sighted && seenMoved(state, presence.seenAt) ? { lastSeenAt } : {};
 
       const patch = { ...seen, ...(offer ? { offer } : {}) };
@@ -2303,6 +2353,7 @@ export class HobkinApplication {
       decisions: readActionDecisions(root),
       reports: this.snapshot.reports ?? [],
       read: readReportIds(root),
+      readStates: reportReadStates(root),
       since,
     });
     if (arrivedCount(arrived) < BRIEF_BAR) return null;
@@ -2316,6 +2367,7 @@ export class HobkinApplication {
       const root = this.runtime.directory;
       const now = this.now();
       const reports = this.snapshot.reports ?? [];
+      const dream = readDream(root);
       const material = briefMaterial({
         since: briefSince(readBriefState(root), now),
         now,
@@ -2325,6 +2377,7 @@ export class HobkinApplication {
         waiting: readPending(root, { now }),
         rows: readWaiting(root, { now }),
         reportPath: id => savedReportPath(root, id),
+        recalibration: dream.pendingRecalibration,
       });
       return briefNote(material, { most: room });
     } catch {
@@ -2458,6 +2511,7 @@ export class HobkinApplication {
         clearTimeout(this.refreshTimer);
         clearTimeout(this.pulseTimer);
         this.shortReports?.close();
+        this.dreamSteps?.close();
         this.moods?.stop();
         this.deletionWatcher?.close();
         this.tellWatcher?.close();

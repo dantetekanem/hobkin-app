@@ -58,7 +58,7 @@ test('parseSchedule validates confirm metadata and changeSchedule preserves it',
   assert.equal(updated.at, '07:30');
   assert.deepEqual(updated.confirm, schedule.confirm);
 
-  const { cadence: _c, path: _p, prompt: _pr, ...meta } = schedule;
+  const { cadence: _c, path: _p, prompt: _pr, categorySource: _cs, ...meta } = schedule;
   assert.throws(
     () => parseSchedule(`---\n${JSON.stringify({ ...meta, confirm: { question: '' } })}\n---\nBody\n`, 'daily', schedule.path),
     /confirm\.question/,

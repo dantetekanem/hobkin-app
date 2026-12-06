@@ -8,7 +8,7 @@ import { runHarness as defaultRunHarness } from './harnesses.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { buildContext } from './context.mjs';
 import { answerRoutineAlert, routineAlertDispositions } from './routine-alert-feedback.mjs';
-import { deletedReportIds, isQuietRun } from './reports.mjs';
+import { deletedReportIds, isQuietRun, reportText, reportTriage, runOutcomeText } from './reports.mjs';
 import { readMemory } from './memory.mjs';
 import { keepsMemories, runIndex } from './memories.mjs';
 import { imagesProblem } from './paste-image.mjs';
@@ -536,7 +536,7 @@ export class HobkinRunner {
     const action = hobkinCommand(this.root, `action routine ${schedule.id}`);
     // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
     const memories = keepsMemories(this.root);
-    const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id,
+    const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id, schedule, this.now()), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id,
       routineAlertDispositions: routineAlertDispositions(history),
       ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}), ...(input === undefined ? {} : { input }) });
     const id = randomUUID();
@@ -584,6 +584,7 @@ export class HobkinRunner {
         effort: schedule.effort,
         prompt,
         sessionFile: join(directory, `${id}.jsonl`),
+        quietCheck: true,
         ...(memories ? { memories: 'run' } : {}),
         signal,
       }, {
@@ -660,7 +661,7 @@ export class HobkinRunner {
     const state = given ?? await this.runtime.state();
     const runs = Object.values(state.runs);
     const reports = runs
-      .filter(run => run.kind === 'background' && run.result?.text && !isQuietRun(run) && (run.status !== 'no_change' || run.trigger === 'manual'))
+      .filter(run => run.kind === 'background' && run.result?.text && !isQuietRun(run) && run.status !== 'no_change')
       .map(run => ({
         id: run.id,
         title: run.title,
@@ -731,7 +732,23 @@ export class HobkinRunner {
           return at > now.getTime() && at <= end;
         });
       }
-      return { ...structuredClone(schedule), nextRun };
+      const latestFinished = related
+        .filter(run => run.status !== 'running' && run.finishedAt)
+        .toSorted((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))[0];
+      const lastRun = latestFinished ? {
+        id: latestFinished.id,
+        at: latestFinished.finishedAt,
+        trigger: latestFinished.trigger ?? 'scheduled',
+        status: latestFinished.status,
+        quiet: isQuietRun(latestFinished),
+        summary: String(
+          latestFinished.result?.quiet?.summary
+          || reportTriage(latestFinished)?.message
+          || reportText(runOutcomeText(latestFinished) || '').split('\n', 1)[0]
+          || (isQuietRun(latestFinished) ? 'Nothing new.' : ''),
+        ).trim().slice(0, 200),
+      } : null;
+      return { ...structuredClone(schedule), nextRun, ...(lastRun ? { lastRun } : {}) };
     });
     const counts = { ...this.loaded.counts, once: schedules.filter(schedule => schedule.cadence === 'once').length };
     return { ...structuredClone(this.loaded), counts, schedules, runs, reports, lastTick: this.lastTick ?? state.lastTick, error: this.lastError };

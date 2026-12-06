@@ -1,8 +1,11 @@
 import { useEffect } from 'react'
-import { ChevronRight, Play } from 'lucide-react'
+import { ChevronRight, FileText, Play } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import { categoryLabel } from '#shared/reports/categories.ts'
+import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
+import { useReports } from '@/features/reports/store.ts'
 import { cn } from '@/lib/utils.ts'
 import { useClock } from './hooks.ts'
 import { groupExpanded, groupOf } from './groups.ts'
@@ -138,6 +141,11 @@ function RoutineRow({ facts, now, zone, walkable, pending = {}, refused = {}, on
   const enabled = busy?.action === 'enable' ? busy.enabled : routine.enabled
   const anchor = `routine-${routine.id}`
   const otherZone = routine.timezone !== zone
+  const reportCount = useReports((s) => s.inbox.reports.filter((report) => report.scheduleId === routine.id).length)
+  const seeReports = () => {
+    useReports.getState().openForRoutine(routine.id, routine.title)
+    useView.getState().openScreen('reports')
+  }
 
   return (
     <motion.li layout="position" {...rowMotion} className="relative">
@@ -153,16 +161,39 @@ function RoutineRow({ facts, now, zone, walkable, pending = {}, refused = {}, on
       <div className="pointer-events-none relative flex min-h-[64px] items-center gap-3 py-2.5 pr-3 pl-2">
         <RoutineHood id={routine.id} state={state} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-heading text-[15px] leading-snug font-semibold tracking-[-0.015em]">{routine.title}</p>
+          <div className="flex items-center gap-2">
+            <p className="truncate font-heading text-[15px] leading-snug font-semibold tracking-[-0.015em]">{routine.title}</p>
+            {routine.category ? (
+              <span className="shrink-0 rounded-full bg-tone-1 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {categoryLabel(routine.category)}
+              </span>
+            ) : null}
+          </div>
           <p className="truncate text-[12.5px] text-muted-foreground">
             {howOften(routine)}
             {otherZone ? `, ${zoneText(routine.timezone, now)}` : ''}
+            {routine.lastRun?.quiet && state !== 'running' ? ' · Checked — nothing new' : ''}
           </p>
           {hold ? <p className="truncate text-[12.5px] text-warn-fg">{hold.reason}</p> : null}
           {refusal ? <p className="truncate text-[12.5px] text-bad-fg" title={refusal}>{refusal}</p> : null}
         </div>
         <NextRun facts={facts} now={now} zone={zone} />
-        <div className="pointer-events-auto flex shrink-0 items-center gap-2 pl-1">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 pl-1">
+          {reportCount > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              tabIndex={-1}
+              aria-label={`See ${reportCount} reports from ${routine.title}`}
+              title="See reports"
+              onClick={seeReports}
+              className="h-7 gap-1 rounded-full px-2 text-[12px] text-muted-foreground hover:text-foreground"
+            >
+              <FileText className="size-3.5" aria-hidden="true" />
+              <span className="@max-[700px]:hidden">See reports</span>
+              <span className="tabular-nums">{reportCount}</span>
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="icon-sm"
