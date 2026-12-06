@@ -2,6 +2,13 @@
  * The parts of an agent's activity that the review's diff and Tailwind do not cover.
  */
 
+/* Scroll the transcript when it outgrows its viewport. Neither the list nor its rows (including virtual spacers)
+ * should give up height to fit a new tool card below a wrapping reply. */
+[data-agent-exchange],
+[data-agent-exchange] > li {
+  flex-shrink: 0;
+}
+
 /* A hairline over the diff's own background, so it stands off a canvas of nearly the same color. */
 .aa-diff {
   position: relative;
