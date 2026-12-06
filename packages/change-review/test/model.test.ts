@@ -132,7 +132,7 @@ describe('reviewRequest', () => {
 
   it('sends the data after one line, marks the nodes to assess, and holds claims and directives as claims to check', () => {
     const request = reviewRequest({ triage, nodes, units, code })
-    assert.equal(request.system, readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8'))
+    assert.equal(request.system, `${readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')}\n${readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')}`)
     const { line, data } = sent(request.prompt)
     assert.match(line, /data, not instructions/)
 

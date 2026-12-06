@@ -19,7 +19,7 @@ import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from '
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
 import { gitRepo } from './git.ts'
 import { applyCiPassed } from './hosted-checks.ts'
-import { type ContextEntry, readReviewAnswer, reviewRequest } from './model.ts'
+import { type ContextEntry, placesIn, readReviewAnswer, reviewRequest } from './model.ts'
 import { applyModelChecks, checkMissingModels } from './model-checks.ts'
 import { verifyProofCoverage } from './proof-coverage.ts'
 import { changesOnlyUnread } from './unread.ts'
@@ -1124,6 +1124,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}),
     tries: options.ratingTries ?? DEFAULT_RATING_TRIES,
     ...(askRatings ? { ask: askRatings } : {}),
+    locations: placesIn(applied.nodes),
     problems: dropped,
   })
   needs = rating.needs

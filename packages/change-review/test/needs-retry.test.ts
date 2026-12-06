@@ -4,7 +4,8 @@ import { readReviewAnswer } from '../src/model.ts'
 import { DEFAULT_RATING_TRIES, rateNeeds, type NeedsFacts } from '../src/needs.ts'
 import type { Answered, NeedScore } from '../src/types.ts'
 
-const score = (value: number): NeedScore => ({ score: value, evidence: `rests on test/a.test.js, score ${value}` })
+/** A score as the Reviewer gives it, with its path to 10 when under 10 (spec 088), so no call is made for a path. */
+const score = (value: number): NeedScore => ({ score: value, evidence: `rests on test/a.test.js, score ${value}`, ...(value < 10 ? { items: [{ at: 'project', do: 'Add what is missing.', why: 'It closes the gap.', gain: 10 - value, effort: 'small' as const, by: 'reviewer' as const }] } : {}) })
 const five = { coverage: score(8), proof: score(9), safety: score(9), visibility: score(6), rollback: score(9) }
 const facts = (more: Partial<NeedsFacts> = {}): NeedsFacts => ({ unproven: [], proven: 1, testsChanged: 1, high: [], undoNone: [], dataOrLoad: [], monitoring: true, onlyModels: false, onlyUnread: false, brokenModels: [], uncheckedModels: [], ...more })
 const answered = (scores: Answered['scores'] = five): Answered => ({ kind: 'bug-fix', scores })
@@ -80,7 +81,9 @@ test('with no monitoring known visibility is 3 by rule, says so, is not asked fo
   const none = reviewer()
   const done = await rateNeeds({ ...base, facts: facts({ monitoring: false }), answered: answered(four), tries: 3, ask: none.ask })
   assert.equal(none.prompts.length, 0)
-  assert.deepEqual(done.needs!.scores.visibility, { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true })
+  const { items: path, ...visibility } = done.needs!.scores.visibility!
+  assert.deepEqual(visibility, { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true })
+  assert.deepEqual(path?.map(({ at, gain, by }) => [at, gain, by]), [['project', 7, 'rule']])
   assert.equal(done.needs!.monitoring, 'unknown')
   assert.equal(done.notRated, undefined)
   // A visibility the Reviewer gives anyway is a guess and is replaced by the rule, said in the problems.

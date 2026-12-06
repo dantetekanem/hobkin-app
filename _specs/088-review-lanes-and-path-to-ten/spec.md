@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "draft",
   "depends": ["032-change-review", "058-review-turns-and-ratings", "063-yolo-settings-and-grades", "086-review-rework", "087-review-test-coverage"],
-  "updated": "2026-12-04"
+  "updated": "2026-12-05"
 }
 ---
 # Review: lanes that dig, and a path to 10 for every score
@@ -39,7 +39,7 @@ The user, 2026-12-04:
   - `effort`: small, medium or large;
   - `by`: the Reviewer, a lane, or hobkin's rule.
 - The gains of a score's items add up to at most what it lost. Items that explain less say so: "Explains 2 of 4 points." A score under 10 with no item is asked for again in the narrow rating call, within the tries the user set (spec 063). A score of 10 has none.
-- hobkin's rule writes an item for every gap the review measured, so a measured gap always has one, whatever the model said: each changed definition no test proves (coverage), no test added or changed with the change (proof), each part nothing undoes (rollback), and no monitoring known (visibility, a project item). A rule item names the cap it lifts, and its gain is its even share of the points that cap holds back. Past five, the rest are one item that names them. A Reviewer's or a lane's item on the same part and question takes the rule item's place.
+- hobkin's rule writes an item for every gap the review measured, so a measured gap always has one, whatever the model said: each changed definition no test proves (coverage), no test added or changed with the change (proof), each part nothing undoes (rollback), and no monitoring known (visibility, a project item). A rule item names the cap it lifts, and its gain is its even share of the points that cap holds back: from the Reviewer's own number down to the cap when the cap bit, and from 10 down to the cap when the Reviewer's number was already at or under it. Coverage with an unproven definition is held under 9 even with no cap, so its items lift that. Past five, the rest are one item that names them. A Reviewer's or a lane's item on the same part and question takes the rule item's place.
 - Items are read without trust, as the rest of the answer is: one whose place is not in the review is dropped and said in the review's problems, lengths are capped and hidden characters go. Text in the change stays data.
 - A cap still holds a score down, and a capped score's path says what lifts the cap.
 - The instructions for the path go in a new prompt file that only the new code reads (`prompts/to-ten.md`), as `review-large.md` did, so a host still on older code keeps reading `review.md` as it is.
@@ -118,9 +118,9 @@ The user, 2026-12-04:
 
 ## Proof
 
-- A1. `packages/change-review/test/to-ten.test.ts` (to write).
-- A2. `packages/change-review/test/to-ten.test.ts` › rule items (to write).
-- A3. `packages/change-review/test/model.test.ts` (to extend).
+- A1. `packages/change-review/test/to-ten.test.ts` › rating paths retain only bounded valid items, largest gain first; › items that explain less than the score lost say how many points they explain; › a score under 10 with no item is asked for again in the narrow rating call, within the tries, and keeps its number; › the Reviewer is told how to write a score's path to 10 from prompts/to-ten.md, beside review.md as it is.
+- A2. `packages/change-review/test/to-ten.test.ts` › rule items: each changed definition no test proves gets a coverage item that names the cap it lifts and shares the points it holds back; › rule items: no test changed with the change, a part nothing undoes and no monitoring known each have an item, whatever the Reviewer said; › rule items: past five, the rest are one item that names them, and the gains still add up to what the cap holds back; › rule items: a Reviewer's item on the same part and question takes the rule item's place, at a node or at its changed line; › the facts a review measured name the parts behind each gap, by node id. `packages/change-review/test/pipeline.test.ts` › a whole review of the mentions change comes out rated, at its commit, and the ratings change no unit, story, level or answer.
+- A3. `packages/change-review/test/to-ten.test.ts` › an item is kept at a node or a changed line of the review, and dropped elsewhere, named in the problems; › an item from the narrow call whose place is not in the review is dropped and named in the problems.
 - A4. `ui/test/review-scorecard.test.ts` (to write); `ui/test/review-notes.test.ts` (to extend).
 - A5. `ui/test/review-step-brief.test.ts` (to extend).
 - A6. `host/test/review-follow-through.test.ts` (to write).
@@ -136,7 +136,7 @@ The user, 2026-12-04:
 
 ## Steps
 
-- [ ] S1 (A1, A2, A3). The path to 10 in the engine: items on each score, read without trust, rule items for measured gaps, the narrow call asking for a score with none, and `prompts/to-ten.md`.
+- [x] S1 (A1, A2, A3). The path to 10 in the engine: items on each score, read without trust, rule items for measured gaps, the narrow call asking for a score with none, and `prompts/to-ten.md`.
 - [ ] S2 (A4, A5). The scorecard, Add and Add all in the window, notes that keep their item, and items on the step card.
 - [ ] S3 (A9, A10, A11, A12, A13, A14). Lanes: the settings, `send_lanes`, the runner and its prompts, the reports kept and named in the agent's brief, and the fallbacks. `change-review-instructions.md` goes.
 - [ ] S4 (A7, A8). Security and efficiency: the engine, the shared ratings, hobkin's formula and YOLO's two floors, and the window's words.

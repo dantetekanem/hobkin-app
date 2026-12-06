@@ -644,12 +644,16 @@ export interface ScorePathItem {
   gain: number
   effort: 'small' | 'medium' | 'large'
   by: 'reviewer' | 'lane' | 'rule'
+  /** The cap it lifts, when it closes a gap the review measured: the most the score may be until then, and why. */
+  lifts?: { most: number; why: string }
 }
 
 /** One answer to one question: a whole number from 1 to 10, and one line of evidence that names what it rests on. */
 export interface NeedScore {
   /** Under 10, what would raise it: at most five items, the largest gain first, their gains within what it lost. */
   items?: ScorePathItem[]
+  /** When its items explain less than it lost, how many points they explain of how many: "Explains 2 of 4 points." */
+  explains?: { points: number; of: number }
   score: number
   evidence: string
   /** What it rests on, as the Reviewer names it: node ids, test files, runs. */

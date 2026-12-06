@@ -574,7 +574,8 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
     cut,
   }
   fit(data, input.limit ?? PROMPT_LIMIT, quietParts(input))
-  const system = readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')
+  // How to write each score's path to 10 is its own file, read only by this code, so `review.md` stays as it was (spec 088).
+  const system = `${readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')}\n${readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')}`
   // A large change is read differently, and only a large change is told so: prompts/review-large.md.
   return { system: input.large ? `${system}\n${readFileSync(new URL('../prompts/review-large.md', import.meta.url), 'utf8')}` : system, prompt: promptOf(data), cut }
 }
@@ -1076,6 +1077,10 @@ export function readRatings(text: string, asked: readonly NeedCriterion[], wantK
 
 const withNeeds = (needs: Answered | undefined) => (needs ? { needs } : {})
 
+/** The places an item on a score's path may be at (spec 088): a part by node id, or one of its changed lines at head as `path:line`. */
+export const placesIn = (nodes: readonly { id: string; path?: string; changed_lines?: readonly number[] }[]): ReadonlySet<string> =>
+  new Set(nodes.flatMap((node) => [node.id, ...(node.changed_lines ?? []).map((line) => `${node.path}:${line}`)]))
+
 /**
  * Reads the Reviewer's answer without trust: finds its JSON object, keeps events that follow the risk-event schema
  * for known nodes, words for known units, answers to known claims and map operations of a known shape, removes hidden
@@ -1099,7 +1104,7 @@ export function readReviewAnswer(
     map,
     words: wordsOf(found.words, new Set([...known.units.map((unit) => unit.id), ...madeUnits]), problems),
     claims: claimsOf(found.claims, known.claims, problems),
-    ...withNeeds(needsOf(found.needs, problems, new Set(known.nodes.flatMap(node => [node.id, ...(node.changed_lines ?? []).map(line => `${node.path}:${line}`)])))),
+    ...withNeeds(needsOf(found.needs, problems, placesIn(known.nodes))),
     problems: problems.list,
   }
 }
