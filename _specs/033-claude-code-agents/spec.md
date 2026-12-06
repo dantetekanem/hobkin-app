@@ -69,6 +69,8 @@ hobkin's other agents, the Work runs, the jobs it delegates and its routines, ca
 
 ## Proof
 
+Partial model for A13's setting-save behavior: [`ProviderSettingSave.tla`](../tla/settings/ProviderSettingSave.tla) and [`ProviderSettingSave.cfg`](../tla/settings/ProviderSettingSave.cfg). The model covers one optimistic setting edit, serialized saves and rollback; host persistence, real timer timing, other fields and direct tier changes remain outside it.
+
 Routing abstraction: [`ClaudeRoute.tla`](../tla/ClaudeRoute.tla), [`ClaudeRoute.cfg`](../tla/ClaudeRoute.cfg). `Route` models A1, A3, A11 (missing installation only), and the selection portion of A14. `UpkeepSafe`, `MissingSafe`, and `UnselectedSafe` constrain its outcomes. Inputs assume an admitted run, effective kind switch and resolved tier; durable turns, launch flags, settings persistence, stream behavior and live UI/timing are outside this abstraction. The Work and Settings boundaries still require joint proofs against 011-work and 020-settings; rendering and questions against 021-agent-rendering and 022-questions likewise remain open.
 
 - A1. `host/test/claude-code-route.test.ts` › "with Claude Code off every run goes to Pi"
