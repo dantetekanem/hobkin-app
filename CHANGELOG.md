@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2 — 2026-12-05
+
+- Subagents can run on models from different providers, so a tier can read on one subscription's quota and write on another's, and every finished run records the model that ran it.
+- Every review score under 10 now carries its path to 10 in the engine: what to change, why, and the points it adds, including items hobkin's own rules add for gaps the review measured. The scorecard in the window comes next.
+- Work discovery and change review can propose property-based tests, with Hegel bundled for them.
+- An agent can be put on the screen from the keyboard, and switching between agents does less work.
+- hobkin's runtime moves to Pi 1.8.0, pi-autoresearch 2.3 and 2.4's renamed tools are drawn (setup installs 2.4.0), and Tauri moves to 2.13, Babel to 8.1.5, and Lucide, shadcn and the React Vite plugin to their latest.
+- Every pull request now runs the tests and the type check on GitHub.
+- A host started from an agent's shell no longer passes that agent's turn and schedule tokens to its own runs. The Change models lightbox stays opaque whatever the window's opacity, the animation idle delay is configurable, and local skills load by path.
+
 ## 0.5.1 — 2026-12-05
 
 - Security: the app's lockfile no longer carries a vulnerable minimatch, and hobkin's runtime moves to patched cross-spawn, minimatch and ws. `bun audit` is clean for both.
