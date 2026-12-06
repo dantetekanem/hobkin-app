@@ -2539,7 +2539,7 @@ export class Reviews {
     const at = new Date(this.now()).toISOString()
     try {
       const { waiting, ...done } = await this.give(id, verdict, summary, confirm, head, exact)
-      // A named host merges in its own time: the merge waits, with what the host does, until the host has closed it.
+      // A refresh or a named host's merge has its own execution after this receipt. Neither has landed yet.
       if (waiting != null) {
         this.options.store.saveMergeAsked(target, { at, state: 'waiting', message: waiting, confirm })
         this.notify()
@@ -2670,16 +2670,24 @@ export class Reviews {
       const { url } = await this.options.publish!.open(publication.plan, publication.pull)
       return { message: `Opened ${url}` }
     }
+    const landingAction = card?.pr ? 'mergePr' : plan?.route ?? card?.landing
     const said =
       verdict === 'approve-merge'
-        ? await this.options.work().workAction(card?.pr ? 'mergePr' : plan?.route ?? card!.landing, target.slug, target.item, { head: plan?.head ?? review!.change.head, ...(card?.pr ? { expectedPr: card.pr } : {}) })
+        ? await this.options.work().workAction(landingAction!, target.slug, target.item, { head: plan?.head ?? review!.change.head, ...(card?.pr ? { expectedPr: card.pr } : {}) })
         : await this.options.work().workAction('ask', target.slug, target.item, preview.note ?? '')
     this.markSent(target, verdict)
+    const receipt = said as { message?: unknown; ok?: boolean } | null
     if (verdict === 'approve-merge') {
+      const landed = this.landingOf(target)?.state === 'merged'
+      if (landingAction === 'refreshMerge' && !landed) {
+        if (typeof receipt?.message !== 'string' || !receipt.message.trim()) throw new Unavailable('Work did not confirm the refresh request. Check its status before retrying.')
+        if (receipt.ok === false) throw new Unavailable(receipt.message)
+        return { message: receipt.message, waiting: receipt.message }
+      }
       this.merged(id)
-      if (this.landingOf(target)?.state === 'merged') await this.options.onNoticeMerged?.(id)
+      if (landed) await this.options.onNoticeMerged?.(id)
     }
-    return { message: String((said as { message?: unknown } | null)?.message ?? 'Done.') }
+    return { message: String(receipt?.message ?? 'Done.') }
   }
 
   /**

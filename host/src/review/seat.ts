@@ -20,6 +20,7 @@ import { readNeeds } from '#shared/review/needs.ts'
 import type { ReviewLanding } from '#shared/review/status.ts'
 import type { Vicinity } from '#shared/review/vicinity.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
+import { REFRESH_HANDED_OFF } from 'hobkin/src/cli/work/refresh.mjs'
 import { codeOf, type RefreshFacts } from './refresh-code.ts'
 import type { StackFacts } from './stack.ts'
 import type { PiModelRuntime } from '../pi.ts'
@@ -197,7 +198,10 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   /** Where a finished change stands in hobkin's own records after a yes: merged, or being brought up to date to merge. */
   const landing = (target: Extract<ReviewTarget, { kind: 'change' }>): ReviewLanding | null => {
     const item = readItems(seat.data(), target.slug).find((entry) => entry.id === target.item)
-    if (!item || (item.state !== 'merged' && !item.mergeWhenFresh)) return null
+    if (!item) return null
+    const handOff = item.withMainAgent
+    const handed = handOff?.doing === REFRESH_HANDED_OFF && Date.parse(handOff.until ?? '') > Date.now()
+    if (item.state !== 'merged' && !item.mergeWhenFresh && !handed) return null
     const repo = repoOf(target.slug)
     const branch = repo ? into.get(repo) : undefined
     // Found once, so a status asked for a moment later names it.
@@ -207,8 +211,18 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       const at = item.mergedAt ?? item.landed?.at ?? undefined
       return { state: 'merged', ...(sha ? { sha } : {}), ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message: `Merged${branch ? ` into ${branch}` : ''}${sha ? ` at ${sha.slice(0, 7)}` : ''}.` }
     }
-    const at = item.mergeWhenFresh?.at
-    return { state: 'refreshing', ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message: `An agent is bringing it up to date with ${branch ?? 'its default branch'}, and hobkin merges it once that run ends well.` }
+    const at = handed ? handOff.at : item.mergeWhenFresh?.at
+    let message: string
+    if (handed) message = 'The main agent has been asked to refresh the branch, run its proof and merge it. The merge is not confirmed.'
+    else if (item.state === 'doing') message = `Work is refreshing the branch against ${branch ?? 'its default branch'}. It merges after the proof passes.`
+    else if (FINISHED.includes(item.state)) message = 'The refresh run reported back. Waiting for the merge result.'
+    else {
+      const project = readProject(seat.data(), target.slug)
+      const held = project && whyProjectWaits(seat.data(), project)
+      message = typeof item.lastError === 'string' && item.lastError ? `The last refresh did not finish: ${item.lastError}`
+        : held ? `The refresh is queued but ${held}. No merge has been confirmed.` : 'The refresh is queued. No merge has been confirmed.'
+    }
+    return { state: 'refreshing', ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message }
   }
   /** Whether a pull request is one of hobkin's changes opened, as its items say, whatever state each is in. Null while hobkin cannot be read. */
   const ownPull = (target: PullTarget, mergeHead?: string): boolean | null => {

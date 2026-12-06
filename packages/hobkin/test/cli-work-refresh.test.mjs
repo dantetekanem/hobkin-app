@@ -45,7 +45,8 @@ test('refresh and merge sends an agent to bring the branch up to date, and keeps
   assert.equal(asked.state, 'open');
   assert.match(asked.workNote, /up to date with the default branch/);
   assert.deepEqual(asked.mergeWhenFresh, { at: new Date(NOW + 1000).toISOString(), read: 'page', readMs: 900 });
-  assert.match(said.message, /"Fix the job spec" on api .* merges it once that run ends well/);
+  assert.match(said.message, /Queued "Fix the job spec" on api for refresh/);
+  assert.throws(() => refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1500 }), /No second refresh/);
   assert.deepEqual([said.told.did, said.told.title, said.told.line], ['asked to refresh and merge it', 'Fix the job spec', said.message]);
 });
 
@@ -158,7 +159,9 @@ test('with work mode off or paused, refresh and merge goes to the main agent to 
 
   const off = refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
   writeMode(h.root, { enabled: true, pausedAt: new Date(NOW).toISOString() });
-  const paused = refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
+  assert.throws(() => refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 }), /No second refresh/);
+  const second = finished(h, 'hobkin/def');
+  const paused = refreshThenMerge(h.root, 'api', second.id, { now: NOW + 1000 });
 
   assert.equal(read(h, item).state, 'branch');
   assert.equal(read(h, item).mergeWhenFresh, undefined);
@@ -167,11 +170,11 @@ test('with work mode off or paused, refresh and merge goes to the main agent to 
     item: item.id,
     title: 'Fix the job spec',
     branch: 'hobkin/abc',
-    asked: 'Bring the branch up to date with the default branch, run its proof again, then merge it with hobkin work merge.',
+    asked: 'Bring the branch up to date with the default branch and record fresh proof on that commit. If the proof passes, merge that commit with hobkin work merge; otherwise report the blocker without merging.',
     why: 'work mode is off',
   });
   assert.equal(paused.handOff.why, 'work mode is paused');
-  assert.match(off.message, /^Work mode is off, so the main agent starts a session to bring "Fix the job spec" on api up to date/);
+  assert.match(off.message, /^Work mode is off, so the request is queued for the main agent to bring "Fix the job spec" on api up to date/);
   assert.equal(off.told.did, 'asked to refresh and merge it');
 });
 

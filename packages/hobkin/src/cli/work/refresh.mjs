@@ -1,12 +1,13 @@
-import { assertLandsFirst, handOff, isFinished, mergeItem, mergePullRequest, reply, toldOf, whyWorkModeWaits } from './controls.mjs';
+import { assertLandsFirst, handOff, isFinished, mergeItem, mergePullRequest, reply, toldOf, whyProjectWaits } from './controls.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
-import { ownerView, readItems, readMode, readProject, readProjects, retryItem, updateItem } from './store.mjs';
+import { ownerView, readItems, readProject, readProjects, retryItem, updateItem } from './store.mjs';
 
 const REFRESH_NOTE = 'Bring this branch up to date with the default branch: rebase it onto the latest one so both sides\' intent survives, then run its proof again and record it. Add nothing else.';
 // What a session does when work mode cannot start the refresh.
+export const REFRESH_HANDED_OFF = 'refreshing it, then merging it';
 const REFRESH_JOB = {
-  asked: 'Bring the branch up to date with the default branch, run its proof again, then merge it with hobkin work merge.',
-  doing: 'refreshing it, then merging it',
+  asked: 'Bring the branch up to date with the default branch and record fresh proof on that commit. If the proof passes, merge that commit with hobkin work merge; otherwise report the blocker without merging.',
+  doing: REFRESH_HANDED_OFF,
   did: 'asked to refresh and merge it',
   to: named => `bring ${named} up to date, run its proof again and merge it`,
 };
@@ -18,6 +19,10 @@ const REFRESH_JOB = {
 export function refreshThenMerge(root, reference, id, { read = 'none', readMs = 0, now = Date.now() } = {}) {
   const project = findProject(root, reference);
   const item = findItem(root, project, id);
+  // Two windows can confirm the same card. A hand-off leaves the item finished, so state alone is not a claim.
+  if (item.mergeWhenFresh || Date.parse(item.withMainAgent?.until) > now) {
+    throw Error(`Another request already owns "${item.title}". No second refresh was started.`);
+  }
   // Work an agent once called done while its branch still waits is finished work too. One the user closed stays closed.
   const waits = isFinished(item) || (item.state === 'done' && !item.closedByUser);
   if (!waits || !item.branch) throw Error(`"${item.title}" is ${item.state}, so there is no branch to refresh.`);
@@ -26,13 +31,13 @@ export function refreshThenMerge(root, reference, id, { read = 'none', readMs = 
   }
   assertLandsFirst(root, project, item);
 
-  const held = whyWorkModeWaits(readMode(root), now);
+  const held = whyProjectWaits(root, project, now);
   if (held) return handOff(root, { project, item, why: held, now }, REFRESH_JOB);
 
   const mergeWhenFresh = { at: new Date(now).toISOString(), read, readMs };
   updateItem(root, project.slug, item.id, { workNote: REFRESH_NOTE, mergeWhenFresh }, now);
   retryItem(root, project.slug, item.id, now);
-  const message = `An agent brings "${item.title}" on ${nameOf(project)} up to date and runs its proof again, and hobkin merges it once that run ends well.`;
+  const message = `Queued "${item.title}" on ${nameOf(project)} for refresh. hobkin merges it after the agent updates the branch and its proof passes.`;
   return reply(message, { told: toldOf(project, item, 'asked to refresh and merge it', message) });
 }
 

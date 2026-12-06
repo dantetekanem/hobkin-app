@@ -95,11 +95,11 @@ export function whyWorkModeWaits(mode, now) {
  * that session, saying what it is `doing`, until its time runs out. `asked` is the session's job, and `to` says it in the reply.
  */
 export function handOff(root, { project, item, why, now, also = {} }, { asked, doing, did, to }) {
-  const withMainAgent = { until: new Date(now + WITH_MAIN_AGENT_MS).toISOString(), doing };
+  const withMainAgent = { at: new Date(now).toISOString(), until: new Date(now + WITH_MAIN_AGENT_MS).toISOString(), doing };
   updateItem(root, project.slug, item.id, { ...also, withMainAgent, producingRunId: null }, now);
 
   const named = `"${item.title}" on ${nameOf(project)}`;
-  const message = `${why.charAt(0).toUpperCase()}${why.slice(1)}, so the main agent starts a session to ${to(named)}.`;
+  const message = `${why.charAt(0).toUpperCase()}${why.slice(1)}, so the request is queued for the main agent to ${to(named)} in a session.`;
   const job = {
     project: nameOf(project),
     item: item.id,

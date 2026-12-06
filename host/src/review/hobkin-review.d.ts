@@ -3,6 +3,10 @@
  * They merge with the declarations in `host/src/hobkin-work.d.ts`. hobkin stays the owner of all of it.
  */
 
+declare module 'hobkin/src/cli/work/refresh.mjs' {
+  export const REFRESH_HANDED_OFF: string
+}
+
 declare module 'hobkin/src/cli/work/store.mjs' {
   /** A project as hobkin keeps it. `path` is the folder it was chosen from, when it was chosen from one. */
   export function readProject(root: string, slug: string): { slug: string; name?: string; path?: string; [key: string]: unknown } | null
@@ -15,7 +19,7 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   export function readItems(
     root: string,
     slug: string,
-  ): { id: string; state: string; title?: string; mergedAt?: string | null; landed?: { sha?: string | null; at?: string | null } | null; mergeWhenFresh?: { at?: string } | null; [key: string]: unknown }[]
+  ): { id: string; state: string; title?: string; mergedAt?: string | null; landed?: { sha?: string | null; at?: string | null } | null; mergeWhenFresh?: { at?: string } | null; withMainAgent?: { at?: string; until?: string; doing?: string } | null; [key: string]: unknown }[]
   /** Where hobkin keeps a project's files. `clone` is its own copy of the repository, for a project that has no folder. */
   export const paths: (root: string, slug: string) => { directory: string; clone: string; [key: string]: string }
 }

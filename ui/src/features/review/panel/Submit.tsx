@@ -558,7 +558,7 @@ function Said({ kind, codeHost, live, flow, doing, landing, unseen, unanswered, 
       <p className="flex items-start gap-2.5 text-pretty">
         {/* It breathes while the agent works, and holds still under reduced motion (preparing.css). */}
         <span aria-hidden="true" className="pv-breath relative mt-[7px] size-2 shrink-0 rounded-full bg-primary" />
-        <span>An agent is bringing the branch up to date. hobkin merges it when that run ends.</span>
+        <span>{landing.message ?? 'Refresh requested. Waiting for the merge result.'}</span>
       </p>
     )
   }

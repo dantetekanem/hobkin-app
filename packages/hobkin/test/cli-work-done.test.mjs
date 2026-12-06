@@ -717,7 +717,7 @@ test('with work mode off or paused, a note, a rebase or a review asked on a card
     asked: 'The user\'s note: "Rename the flag." Make the change the user asked for on this branch, run its proof again and record it.',
     why: 'work mode is off',
   });
-  assert.equal(noteReply.message, 'Work mode is off, so the main agent starts a session to make the requested change on "work 0" on api, run its proof again and record it.');
+  assert.equal(noteReply.message, 'Work mode is off, so the request is queued for the main agent to make the requested change on "work 0" on api, run its proof again and record it in a session.');
   assert.equal(rebaseReply.handOff.why, 'work mode is paused');
   assert.equal(rebaseReply.handOff.asked, 'Close whatever stops this branch merging, run its proof again and record it.');
   assert.match(reviewReply.handOff.asked, /^Review this branch/);

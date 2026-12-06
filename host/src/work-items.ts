@@ -3,6 +3,7 @@ import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
 import { shownTitle } from 'hobkin/src/cli/work/groups.mjs'
 import { githubRepoOf } from 'hobkin/src/cli/work/issues.mjs'
 import { readItems } from 'hobkin/src/cli/work/store.mjs'
+import { REFRESH_HANDED_OFF } from 'hobkin/src/cli/work/refresh.mjs'
 import type { FinishedChange, FinishedGroup, MergingRow, QueueRow, WorkIssue, WorkState } from '#shared/protocol/work.ts'
 import { changeOf, stacksTogether, workFrom } from './work.ts'
 
@@ -26,12 +27,6 @@ interface ClosingRow {
   branch?: unknown
   doing?: unknown
 }
-
-/**
- * What hobkin says the main agent's session is doing once a refresh and merge was handed to it, because work mode was
- * off or paused (`REFRESH_JOB` in its `src/cli/work/refresh.mjs`, which does not export it).
- */
-const REFRESH_HANDED_OFF = 'refreshing it, then merging it'
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
 

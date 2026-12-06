@@ -7,6 +7,8 @@ import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
 } from '@earendil-works/pi-coding-agent';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
+import { Hobkins } from '../src/cli/hobkins.mjs';
 import { BRIDGE, callBridge, serveBridge } from '../src/cli/bridge.mjs';
 import { readDecided } from '../src/cli/decided.mjs';
 import { createCheckMessageTool, createScheduleTool, createSettingsTool, createStopWorkloadTool } from '../src/cli/hobkin-tools.mjs';
@@ -44,7 +46,7 @@ const question = {
 
 function scriptedModel(session, calls, requests = []) {
   let index = 0;
-  session.agent.streamFunction = (_model, context) => {
+  session.agent.streamFunction = (model, context) => {
     requests.push(JSON.stringify(context));
     const call = calls[index++];
     const message = {
@@ -62,14 +64,16 @@ function scriptedModel(session, calls, requests = []) {
     };
     const stream = createAssistantMessageEventStream();
     queueMicrotask(() => {
-      stream.push({ type: 'done', reason: message.stopReason, message });
+      if (call instanceof Error) {
+        stream.push({ type: 'error', reason: 'error', error: { ...message, content: [], stopReason: 'error', errorMessage: call.message } });
+      } else stream.push({ type: 'done', reason: message.stopReason, message });
       stream.end();
     });
     return stream;
   };
 }
 
-async function fixture(t, { mode = 'rpc' } = {}) {
+async function fixture(t, { mode = 'rpc', selectedModel = model, retry = { enabled: false }, customTools = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-extension-'));
   initialize(root, { cwd: root });
   const agentDir = join(root, 'agent');
@@ -82,7 +86,7 @@ async function fixture(t, { mode = 'rpc' } = {}) {
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
-  models.getModel = () => model;
+  models.getModel = () => selectedModel;
   models.streamSimple = () => { throw Error('No provider call allowed'); };
   models.hasConfiguredAuth = () => false;
   models.checkAuth = async () => ({ available: true });
@@ -118,14 +122,14 @@ async function fixture(t, { mode = 'rpc' } = {}) {
       return JSON.stringify(await serveBridge(placeholder, host, options?.signal));
     },
   }, { get: (target, name) => (name in target ? target[name] : () => undefined) });
-  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry });
   const resourceLoader = new DefaultResourceLoader({
     cwd: root, agentDir, settingsManager, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: [hobkin],
   });
   await resourceLoader.reload();
   const { session } = await createAgentSession({
-    cwd: root, agentDir, sessionManager: SessionManager.inMemory(root), resourceLoader, settingsManager, modelRuntime: models, model,
+    cwd: root, agentDir, sessionManager: SessionManager.inMemory(root), resourceLoader, settingsManager, modelRuntime: models, model: selectedModel, customTools,
   });
   t.after(() => session.dispose());
   await session.bindExtensions({ uiContext: ui, mode });
@@ -173,6 +177,45 @@ test('a tool the model calls runs in the host through the input dialog and its r
   assert.deepEqual(scheduled, [{ scheduleId: 'daily-check', id: 'call-2' }]);
   assert.ok(dialogs.filter(dialog => dialog.title === BRIDGE).length >= 4);
   assert.equal(readMemory(root)[0], 'Rent is due November 1');
+});
+
+const handshake = 'EPROTO: The TLS handshake failed. Does the server speak TLS on this port?';
+const responsesModel = { ...model, provider: 'openai-codex', api: 'openai-codex-responses' };
+const quickRetry = { enabled: true, maxRetries: 3, baseDelayMs: 1 };
+
+test('main retries the reply once after a handshake failure without resending queued mail', async t => {
+  const state = { hobkins: { recipient: { title: 'Fixture', state: 'working' } } };
+  const recipients = new Hobkins({ runtime: { change: update => update(state) }, runner: {} });
+  const client = { name: 'client', label: 'Fixture client', description: 'Send fixture mail',
+    parameters: Type.Object({ id: Type.String(), text: Type.String() }),
+    execute: async (_id, { id, text }) => ({ content: [{ type: 'text', text: JSON.stringify(await recipients.tell(id, { text })) }], details: {} }) };
+  const { session } = await fixture(t, { selectedModel: responsesModel, retry: quickRetry, customTools: [client] });
+  const requests = [], retries = [];
+  session.subscribe(event => { if (event.type === 'auto_retry_start') retries.push(event.attempt); });
+  scriptedModel(session, [{ name: 'client', arguments: { id: 'recipient', text: 'fixture note' } }, Error(handshake)], requests);
+  await session.prompt('Send the note and confirm.');
+  assert.equal(session.messages.at(-1).content[0]?.text, 'Done.');
+  assert.deepEqual(retries, [1]);
+  assert.equal(requests.length, 3);
+  const resultsIn = request => JSON.parse(request).messages.filter(message => message.role === 'toolResult');
+  const [receipt] = resultsIn(requests[1]);
+  assert.deepEqual(JSON.parse(receipt.content[0].text), { started: false, queued: true, run: null });
+  assert.deepEqual(resultsIn(requests[2]), [receipt]);
+  assert.deepEqual(Object.values(state.hobkinMail).map(mail => mail.text), ['fixture note']);
+});
+
+for (const [reason, error, retry, attempts] of [
+  ['the handshake keeps failing', handshake, quickRetry, 1],
+  ['the certificate is invalid', 'CERT_HAS_EXPIRED: certificate has expired', quickRetry, 0],
+  ['Pi retry is disabled', handshake, { enabled: false }, 0],
+]) test(`main leaves a visible error when ${reason}`, async t => {
+  const { session } = await fixture(t, { selectedModel: responsesModel, retry });
+  const requests = [];
+  scriptedModel(session, [Error(error), Error(error)], requests);
+  await session.prompt('Answer locally.');
+  assert.equal(requests.length, attempts + 1);
+  assert.equal(session.messages.at(-1).stopReason, 'error');
+  assert.ok(session.messages.at(-1).errorMessage.includes(error));
 });
 
 test('main workload Stop uses the same definition through the extension bridge', async t => {

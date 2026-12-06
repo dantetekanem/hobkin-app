@@ -56,7 +56,7 @@ function project(t: TestContext) {
 }
 
 /** Reviews over that project, with hobkin's card and records faked: what its work actions were asked is written down. */
-async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['landing'], pr = null as string | null } = {}) {
+async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['landing'], pr = null as string | null, reply = (action: unknown): unknown => ({ message: `hobkin did ${String(action)}.` }) } = {}) {
   const fixture = project(t)
   let current = fixture.reviewed
   let landed: ReviewLanding | null = null
@@ -72,7 +72,7 @@ async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['la
     work: () => ({
       workAction: async (...args: unknown[]) => {
         actions.push(args)
-        return { message: `hobkin did ${String(args[0])}.` }
+        return reply(args[0])
       },
     }),
     // The card says what hobkin last weighed: refresh and merge for a branch behind main, as it did in the loop.
@@ -110,6 +110,7 @@ test('approve and merge merges a branch that merges cleanly straight away, whate
   assert.equal(asked.lines[0], 'It conflicts with main: an agent brings it up to date, then hobkin merges it.')
   await conflict.reviews.verdict(ID, 'approve-merge', '', asked.confirm)
   assert.deepEqual(conflict.actions, [['refreshMerge', 'shop', 'f07742', { head: conflict.reviewed }]])
+  assert.equal(conflict.reviews.status(ID).mergeAsked?.state, 'waiting', 'the dispatch receipt alone cannot mark the review as landed')
 
   // A change with its pull request open merges as that pull request.
   const pull = await seat(t, { landing: 'refreshMerge', pr: 'https://github.com/acme/shop/pull/9' })
@@ -118,6 +119,17 @@ test('approve and merge merges a branch that merges cleanly straight away, whate
   assert.equal(merged.lines[0], `Merge its pull request on GitHub, https://github.com/acme/shop/pull/9, at ${pull.reviewed.slice(0, 7)}.`)
   await pull.reviews.verdict(ID, 'approve-merge', '', merged.confirm)
   assert.deepEqual(pull.actions, [['mergePr', 'shop', 'f07742', { head: pull.reviewed, expectedPr: 'https://github.com/acme/shop/pull/9' }]])
+})
+
+test('a refresh refusal or missing dispatch receipt leaves the review unmerged and says why', async (t) => {
+  for (const [response, why] of [[{ ok: false, message: 'No worker available.' }, 'No worker available.'], [null, 'Work did not confirm the refresh request. Check its status before retrying.']] as const) {
+    const { reviews, moveMain } = await seat(t, { reply: () => response })
+    moveMain(true)
+    const preview = await reviews.preview(ID, 'approve-merge', '')
+    await assert.rejects(reviews.verdict(ID, 'approve-merge', '', preview.confirm), { message: why })
+    const asked = reviews.status(ID).mergeAsked
+    assert.deepEqual([asked?.state, asked?.why], ['failed', why])
+  }
 })
 
 test('a branch that moved since its review is merged where it is now, and the preview says what moved instead of refusing', async (t) => {
