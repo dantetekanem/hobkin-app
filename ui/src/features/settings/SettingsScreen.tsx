@@ -60,7 +60,7 @@ import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
  * This file is the entry the frame mounts. Spec: 020-settings.
  */
 export function SettingsScreen() {
-  const settingsFile = useSettingsFileStatus()
+  const syncProblem = useSettingsFileStatus((state) => state.problem)
   const closeSettings = useView((view) => view.closeSettings)
   const root = useRef<HTMLDivElement | null>(null)
   useStops(root)
@@ -82,8 +82,13 @@ export function SettingsScreen() {
         <ShortReportsTile />
         <CatchUpTile />
         <SubscriptionsTile />
-        <ClaudeCodeTile />
-        <AntigravityTile />
+        <Tile name="Agent providers" value="Where agents run" className="col-span-full">
+          <p className="text-[13px] text-muted-foreground">Choose where work, delegated jobs and routines run. The chat stays on Pi.</p>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] gap-3">
+            <ClaudeCodeTile />
+            <AntigravityTile />
+          </div>
+        </Tile>
         <TypeTile />
         <OpacityTile />
         <DailyBudget />
@@ -99,9 +104,8 @@ export function SettingsScreen() {
         <SetupAgainTile />
       </div>
       <NotificationsLine className="mx-auto mt-6 max-w-[60ch] text-center text-[13px] text-muted-foreground" />
-      {settingsFile.path && <p className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
-        Window preferences: <code className="select-all break-all">{settingsFile.path}</code>. Edit the JSON, then refocus this window.
-        {settingsFile.problem && <span role="status" className="block">Could not sync preferences: {settingsFile.problem}</span>}
+      {syncProblem && <p role="status" className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
+        Could not sync preferences: {syncProblem}
       </p>}
       <AboutLine />
       <section aria-label="Nerd stats" className="absolute top-5 right-16 z-10">
@@ -126,6 +130,19 @@ export function Tile({ name, value, className, children }: { name: string; value
         {children}
       </section>
     </Rise>
+  )
+}
+
+/** One provider's controls in the shared settings card. Long option lists wrap within their column. */
+export function AgentProviderSection({ name, value, children }: { name: string; value: string; children: ReactNode }) {
+  return (
+    <section aria-label={name} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4 [&_[role=radiogroup]]:max-w-full [&_[role=radiogroup]]:flex-wrap">
+      <header>
+        <h3 className="font-heading text-[16px] font-semibold">{name}</h3>
+        <p className="text-[13px] text-muted-foreground">{value}</p>
+      </header>
+      {children}
+    </section>
   )
 }
 

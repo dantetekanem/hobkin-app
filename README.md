@@ -65,7 +65,7 @@ When a new version of hobkin is out on GitHub, the window says "New version avai
 
 ## Edit window preferences as JSON
 
-Edit `ui-settings.json` in Hobkin’s active data folder (normally `~/.hobkin/ui-settings.json`, beside `config.json`). A development host uses its own home. Settings shows the path. You can edit the file in any text editor, with Hobkin open or closed. Use a JSON object, without comments. For example, to set the three lists of working verbs, **merge this field** into the existing file; `\n` separates the words:
+Edit `ui-settings.json` in Hobkin’s active data folder (normally `~/.hobkin/ui-settings.json`, beside `config.json`). A development host uses its own home. You can edit the file in any text editor, with Hobkin open or closed. Use a JSON object, without comments. For example, to set the three lists of working verbs, **merge this field** into the existing file; `\n` separates the words:
 
 ```json
 {

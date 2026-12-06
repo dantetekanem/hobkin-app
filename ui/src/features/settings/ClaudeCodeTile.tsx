@@ -8,7 +8,7 @@ import {
 import { Switch } from '@/components/ui/switch.tsx'
 import { useHasHost } from '@/lib/host/index.ts'
 import { saveClaudeCode, useClaudeCode, useReadClaudeCode } from './claude-code-store.ts'
-import { Choice, Tile } from './SettingsScreen.tsx'
+import { AgentProviderSection, Choice } from './SettingsScreen.tsx'
 import { claudeCodeValue } from './subscriptions.ts'
 
 const KINDS: Record<ClaudeAgentKind, string> = { work: 'Work', sessions: 'Delegated jobs', routines: 'Routines' }
@@ -50,18 +50,17 @@ export function ClaudeCodeTile() {
 
   const settings = claude?.settings
   const missing = claude !== null && !claude.status.installed
-  const className = 'col-span-6 @max-[820px]:col-span-2'
 
   if (!settings || missing) {
     return (
-      <Tile name="Claude Code" value={settings ? claudeCodeValue(settings) : 'Agents run on Pi'} className={className}>
+      <AgentProviderSection name="Claude Code" value={settings ? claudeCodeValue(settings) : 'Agents run on Pi'}>
         <p className="text-[13px] text-muted-foreground">{whyNoChoices(hasHost, missing, readProblem)}</p>
-      </Tile>
+      </AgentProviderSection>
     )
   }
 
   return (
-    <Tile name="Claude Code" value={claudeCodeValue(settings)} className={className}>
+    <AgentProviderSection name="Claude Code" value={claudeCodeValue(settings)}>
       <label className="flex items-start gap-3">
         <Switch
           checked={settings.enabled}
@@ -69,10 +68,7 @@ export function ClaudeCodeTile() {
           data-stop=""
           className="mt-0.5"
         />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-medium">Run agents on Claude Code</span>
-          <span className="block text-[12px] leading-snug text-muted-foreground">Work, delegated jobs and routines. The chat stays on Pi.</span>
-        </span>
+        <span className="min-w-0 flex-1 text-[14px] font-medium">Run agents on Claude Code</span>
       </label>
       {settings.enabled ? (
         <div className="flex flex-col gap-3">
@@ -106,7 +102,7 @@ export function ClaudeCodeTile() {
           Not saved. {problem}
         </p>
       ) : null}
-    </Tile>
+    </AgentProviderSection>
   )
 }
 

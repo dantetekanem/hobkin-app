@@ -9,7 +9,7 @@ import { normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import { Switch } from '@/components/ui/switch.tsx'
 import { useHasHost } from '@/lib/host/index.ts'
 import { saveAntigravity, useAntigravity, useReadAntigravity } from './antigravity-store.ts'
-import { Choice, Tile } from './SettingsScreen.tsx'
+import { AgentProviderSection, Choice } from './SettingsScreen.tsx'
 import { antigravityValue } from './subscriptions.ts'
 
 const KINDS: Record<AntigravityAgentKind, string> = { work: 'Work', sessions: 'Delegated jobs', routines: 'Routines' }
@@ -67,13 +67,12 @@ export function AntigravityTile() {
 
   const settings = agy?.settings
   const missing = agy !== null && !agy.status.installed
-  const className = 'col-span-6 @max-[820px]:col-span-2'
 
   if (!settings || missing) {
     return (
-      <Tile name="Antigravity" value={settings ? antigravityValue(settings) : 'Agents run on Pi'} className={className}>
+      <AgentProviderSection name="Antigravity" value={settings ? antigravityValue(settings) : 'Agents run on Pi'}>
         <p className="text-[13px] text-muted-foreground">{whyNoChoices(hasHost, missing, readProblem)}</p>
-      </Tile>
+      </AgentProviderSection>
     )
   }
 
@@ -84,7 +83,7 @@ export function AntigravityTile() {
   const effortValue = efforts.options.some((item) => item.value === settings.effort) ? settings.effort : 'tier'
 
   return (
-    <Tile name="Antigravity" value={antigravityValue(settings)} className={className}>
+    <AgentProviderSection name="Antigravity" value={antigravityValue(settings)}>
       <label className="flex items-start gap-3">
         <Switch
           checked={settings.enabled}
@@ -92,10 +91,7 @@ export function AntigravityTile() {
           data-stop=""
           className="mt-0.5"
         />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-medium">Run agents on Antigravity</span>
-          <span className="block text-[12px] leading-snug text-muted-foreground">Work, delegated jobs and routines. The chat stays on Pi.</span>
-        </span>
+        <span className="min-w-0 flex-1 text-[14px] font-medium">Run agents on Antigravity</span>
       </label>
       {settings.enabled ? (
         <div className="flex flex-col gap-3">
@@ -153,7 +149,7 @@ export function AntigravityTile() {
           Not saved. {problem}
         </p>
       ) : null}
-    </Tile>
+    </AgentProviderSection>
   )
 }
 
