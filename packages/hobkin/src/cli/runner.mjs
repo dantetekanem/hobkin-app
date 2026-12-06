@@ -11,6 +11,7 @@ import { answerRoutineAlert, routineAlertDispositions } from './routine-alert-fe
 import { deletedReportIds, isQuietRun, reportText, reportTriage, runOutcomeText } from './reports.mjs';
 import { readMemory } from './memory.mjs';
 import { keepsMemories, runIndex } from './memories.mjs';
+import { formatMemoryTreeSummary } from './memory-tree.mjs';
 import { imagesProblem } from './paste-image.mjs';
 import { checkHold, keepOnceFile, openCheck, scheduleDefinition } from './checks.mjs';
 import { MOST_CONCURRENCY } from './config.mjs';
@@ -536,9 +537,12 @@ export class HobkinRunner {
     const action = hobkinCommand(this.root, `action routine ${schedule.id}`);
     // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
     const memories = keepsMemories(this.root);
+    const memoryTree = formatMemoryTreeSummary(this.root, { private: false, maxBytes: 1200, recall: 'hobkin_recall', now: this.now() });
     const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id, schedule, this.now()), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id,
       routineAlertDispositions: routineAlertDispositions(history),
-      ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}), ...(input === undefined ? {} : { input }) });
+      ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}),
+      ...(memoryTree ? { memoryTree } : {}),
+      ...(input === undefined ? {} : { input }) });
     const id = randomUUID();
     const directory = join(this.root, 'jobs');
     await mkdir(directory, { recursive: true, mode: 0o700 });

@@ -6,6 +6,8 @@
  */
 
 export interface ScheduleWake {
+  /** Whether this quiet wake row came from a schedule or from Dreaming. */
+  kind?: 'schedule' | 'dream'
   /** The names of the schedules that woke the agent, each once, or "Schedule" when none has one to read. */
   title: string
   /** The whole message: its JSON laid out one field a line when it reads as JSON, and as it came when it does not. */
@@ -52,11 +54,33 @@ export function scheduleWakeOf(text: string): ScheduleWake | null {
 
   const [, json = ''] = block
   const body = bodyOf(json)
-  if (body === undefined) return { title: NO_NAME, text, language: null }
+  if (body === undefined) return { kind: 'schedule', title: NO_NAME, text, language: null }
 
   const names = namesOf(body)
   return {
+    kind: 'schedule',
     title: names.length ? names.join(', ') : NO_NAME,
+    text: JSON.stringify(body, null, 2),
+    language: 'json',
+  }
+}
+
+const DREAM_BLOCK = /^\s*<hobkin-dream>\s*([\s\S]*?)\s*<\/hobkin-dream>\s*$/
+
+/** A Dreaming recalibration kickoff block (`<hobkin-dream>`), rendered as one quiet collapsible row instead of a user bubble. */
+export function dreamWakeOf(text: string): ScheduleWake | null {
+  const block = DREAM_BLOCK.exec(text)
+  if (!block) return null
+
+  const [, json = ''] = block
+  const body = bodyOf(json)
+  if (body === undefined || typeof body !== 'object' || body === null) {
+    return { kind: 'dream', title: 'Dream recalibration', text, language: null }
+  }
+  const label = 'label' in body && typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'Dream recalibration'
+  return {
+    kind: 'dream',
+    title: label,
     text: JSON.stringify(body, null, 2),
     language: 'json',
   }

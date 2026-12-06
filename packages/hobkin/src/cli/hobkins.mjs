@@ -23,6 +23,7 @@ import { turnFrom } from './turn-metrics.mjs';
 import { keptPrompt } from './prompt-parts.mjs';
 import { directionsSection, readDirections } from './directions.mjs';
 import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
+import { formatMemoryTreeSummary } from './memory-tree.mjs';
 import { memoryHandler } from './memory-tools.mjs';
 import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
@@ -356,7 +357,13 @@ export class Hobkins {
     let kept = this.memoryPrompts.get(record.id);
     if (!kept) {
       const recall = record.engine?.kind === 'claude' || record.engine?.kind === 'antigravity' ? 'hobkin memory' : 'hobkin_recall';
-      kept = keptPrompt({ memories: () => memorySnapshot(this.root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall, by: 'hobkin' }) });
+      kept = keptPrompt({
+        memories: () => {
+          const snap = memorySnapshot(this.root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall, by: 'hobkin' });
+          const tree = formatMemoryTreeSummary(this.root, { private: true, maxBytes: 1500, recall });
+          return tree ? { ...snap, index: snap.index ? `${snap.index}\n\n${tree}` : tree } : snap;
+        },
+      });
       this.memoryPrompts.set(record.id, kept);
     }
     return kept;
@@ -463,7 +470,7 @@ export class Hobkins {
       if (asked && compute?.machine) admitChatTurn(state, hobkins[id], asked, createdAt);
       return hobkins[id];
     });
-    if (asked && !compute?.machine) this.startTurn(record, asked);
+    if (asked && !compute?.machine) this.startTurn(record, asked, origin === 'dream' ? { kind: 'dream' } : null);
     // The user writes its first message next, so its process starts while they do.
     else this.warm(record);
     return { id: record.id, run: record.run };
@@ -591,7 +598,7 @@ export class Hobkins {
     return this.#say(id, args, expectedWorker);
   }
 
-  async #say(id, { text, noteId, sentAt, images, queue, workspace } = {}, expectedWorker) {
+  async #say(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker) {
     if (workspace !== undefined) throw Error('A workspace is chosen only when the conversation starts.');
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
@@ -637,7 +644,8 @@ export class Hobkins {
           return current;
         });
         if (!next) continue;
-        if (!next.compute?.machine) this.startTurn(next, asked, null, began, pictures);
+        const turnFromSender = from?.kind === 'dream' && next.origin === 'dream' && asked.trimStart().startsWith('<hobkin-dream>') ? { kind: 'dream' } : null;
+        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures);
         return { started: true, queued: false, run: next.run };
       }
       if (asked.length > NOTE_MAX) throw Error(`While it works, a message is at most ${NOTE_MAX} characters. Send the rest when it waits.`);
@@ -783,8 +791,8 @@ export class Hobkins {
       const start = this.processStart(record, { harness, model, effort });
       // What changed in hobkin's memories since its index was written goes ahead of the words, once (057-shared-memory).
       // The user's slash command goes in as typed, so Pi runs it, and the news waits for the next turn.
-      // A schedule's wake is its own block already (`scheduleWakeBlock`). Home goals are conversation, never Pi commands.
-      let words = from && from.kind !== 'schedule' ? messageBlock(from, asked) : asked;
+      // A schedule's or dream's wake is its own block already. Home goals are conversation, never Pi commands.
+      let words = from && from.kind !== 'schedule' && from.kind !== 'dream' ? messageBlock(from, asked) : asked;
       if (record.mode === 'autoresearch' && inHome) words = goalInHome(words);
       else if (record.mode === 'autoresearch' && moving) words = `/autoresearch ${asked}`;
       const news = moving || (!from && words.startsWith('/')) ? null : this.keptMemories(record).news();

@@ -4,7 +4,7 @@ import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { exchangeOf, pauseOf, type ExchangeItem, type Step } from '../agent-activity/steps.ts'
 import type { Attachment } from '../chat/draft.ts'
 import { timeOf } from '../reports/time.ts'
-import { scheduleWakeOf, type ScheduleWake } from '../schedules/wake.ts'
+import { dreamWakeOf, scheduleWakeOf, type ScheduleWake } from '../schedules/wake.ts'
 
 /**
  * The rules of a durable hobkin's page (`034-durable-hobkins`): when it reads the conversation again, the order its turns
@@ -72,7 +72,9 @@ export interface ShownTurn extends Omit<HobkinTurn, 'notes'> {
  */
 export function senderName(from: HobkinSender | undefined): string | null {
   if (!from || from.kind === 'user') return null
-  return from.kind === 'main' ? 'the main hobkin' : from.title
+  if (from.kind === 'main') return 'the main hobkin'
+  if (from.kind === 'dream') return 'dreaming'
+  return from.title
 }
 
 /** The key of a message's row: when the user pressed Enter. The same on its way, once sent, and once read. */
@@ -249,8 +251,8 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
     const from = senderName(turn.from)
     // The message that began a turn was taken in once the turn began.
     const askedDelivery = from ? null : turn.begun ? 'received' : 'waiting'
-    // A schedule's wake is no one's words: it is one row named by its schedules, which opens to the whole message.
-    const wake = scheduleWakeOf(turn.asked)
+    // A schedule's or dream's wake is no one's words: one quiet collapsible row, never a user bubble.
+    const wake = scheduleWakeOf(turn.asked) ?? dreamWakeOf(turn.asked)
     if (wake) {
       rows.push({ kind: 'wake', key: turn.askedKey, wake, at: turn.askedWhen, run: turn.run })
     } else if (turn.asked || images.images || turn.images) {

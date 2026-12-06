@@ -74,11 +74,23 @@ export function isInQuietWindow(root, now = Date.now()) {
   return false;
 }
 
-function formatRecalibrationBrief(day, { dreamId, summary, proposals }) {
+function recalibrationHeading({ mode, trigger, day }) {
+  if (mode === 'foundation') return `Foundation recalibration — ${day}`;
+  if (trigger === 'manual') return `Dream recalibration — ${day}`;
+  return `Morning recalibration — ${day}`;
+}
+
+function formatRecalibrationBrief(day, { dreamId, summary, proposals, mode = 'incremental', trigger = 'scheduled' }) {
+  const heading = recalibrationHeading({ mode, trigger, day });
+  const defaultIntro = mode === 'foundation'
+    ? `Foundation dreaming reviewed your routine history and surfaced ${proposals.length} proposals that benefit from a quick conversation before changing routines or rules.`
+    : trigger === 'manual'
+      ? `Dreaming reviewed your recent history and surfaced ${proposals.length} proposals that benefit from a quick conversation before changing routines or rules.`
+      : `Overnight dreaming surfaced ${proposals.length} proposals that benefit from a quick conversation before changing routines or rules.`;
   const lines = [
-    `# Morning Recalibration — ${day}`,
+    `# ${heading}`,
     '',
-    summary || `Overnight dreaming surfaced ${proposals.length} proposals that benefit from a quick conversation before changing routines or rules.`,
+    summary || defaultIntro,
     '',
     `Dream journal: \`${dreamId}\``,
     '',
@@ -109,9 +121,9 @@ function formatRecalibrationBrief(day, { dreamId, summary, proposals }) {
  * Routes Deep Dream proposals according to friction threshold:
  * - 0 → silent
  * - 1..(threshold-1) → Action Items
- * - >= threshold → staged Morning Recalibration brief
+ * - >= threshold → staged recalibration brief
  */
-export function routeDreamProposals(root, proposals, { settings, dreamId, summary = '', now = Date.now() } = {}) {
+export function routeDreamProposals(root, proposals, { settings, dreamId, summary = '', mode = 'incremental', trigger = 'scheduled', now = Date.now() } = {}) {
   const list = Array.isArray(proposals) ? proposals : [];
   if (!list.length) return { route: 'silent', actionItemIds: [], recalibration: null };
 
@@ -157,7 +169,7 @@ export function routeDreamProposals(root, proposals, { settings, dreamId, summar
   const { dir, recalibrationBrief } = dreamPaths(root);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const briefPath = recalibrationBrief(day);
-  const content = formatRecalibrationBrief(day, { dreamId, summary, proposals: fresh });
+  const content = formatRecalibrationBrief(day, { dreamId, summary, proposals: fresh, mode, trigger });
   writePrivate(briefPath, content);
 
   const recalibration = {
@@ -166,6 +178,8 @@ export function routeDreamProposals(root, proposals, { settings, dreamId, summar
     briefPath,
     count: fresh.length,
     titles: fresh.slice(0, 6).map(item => item.title),
+    mode,
+    trigger,
     createdAt: new Date(now).toISOString(),
   };
   return { route: 'recalibration', actionItemIds: [], recalibration };
@@ -204,18 +218,31 @@ export async function deliverPendingRecalibration(root, app, { now = Date.now(),
   }
 
   const settings = readDreamSettings(root);
-  const briefPrompt = [
-    `Read the Morning Recalibration brief at \`${pending.briefPath}\` (${pending.count} proposals from overnight dreaming).`,
-    'Present a concise bottom-line summary (under 120 words) of the top proposals and ask the user which ones they want to act on or discuss first.',
-    'Do not edit routines, standing rules, or memories until the user confirms.',
-  ].join('\n');
+  const mode = pending.mode ?? 'incremental';
+  const trigger = pending.trigger ?? (immediate ? 'manual' : 'scheduled');
+  const title = recalibrationHeading({ mode, trigger, day: pending.day });
+  const dreamBlockPayload = {
+    kind: 'recalibration',
+    label: `${title} (${pending.count} proposal${pending.count === 1 ? '' : 's'})`,
+    briefPath: pending.briefPath,
+    count: pending.count,
+    mode,
+    trigger,
+    instructions: [
+      `Read the recalibration brief at ${pending.briefPath}.`,
+      'Present a concise bottom-line summary (under 140 words) of the highest-leverage proposals and ask the user which ones they want to act on or discuss first.',
+      trigger === 'scheduled' ? 'You may refer to overnight dreaming.' : 'Do not call it "overnight" or "morning"; this was triggered directly by the user.',
+      'Do not edit routines, standing rules, or memories until the user confirms.',
+    ].join(' '),
+  };
+  const briefPrompt = `<hobkin-dream>\n${JSON.stringify(dreamBlockPayload).replaceAll('</', '<\\/')}\n</hobkin-dream>`;
 
   // Deduplicate: if an earlier recalibration hobkin is still open, reuse it instead of spawning a second one.
   const existingId = state.openRecalibrationHobkinId;
   const existing = existingId ? app.hobkins.records?.[existingId] : null;
   if (existing && existing.state !== 'ended') {
     try {
-      await app.hobkins.say(existing.id, { text: briefPrompt });
+      await app.hobkins.say(existing.id, { text: briefPrompt, from: { kind: 'dream' } });
       writeDreamState(root, { pendingRecalibration: null });
       app.requestRefresh?.();
       return { delivered: true, reused: true, hobkinId: existing.id };
@@ -227,9 +254,9 @@ export async function deliverPendingRecalibration(root, app, { now = Date.now(),
 
   try {
     const started = await app.hobkins.start({
-      title: `Morning recalibration — ${pending.day}`,
+      title,
       cwd: dreamPaths(root).home,
-      engine: { kind: 'tier', tier: settings.tier === 'fast' ? 'fast' : 'mid' },
+      engine: { kind: 'tier', tier: mode === 'foundation' ? 'high' : settings.tier },
       text: briefPrompt,
       origin: 'dream',
     });

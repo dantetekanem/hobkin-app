@@ -7,10 +7,10 @@
 export const DREAM_SCHEDULES = ['quiet', 'daily', 'manual'] as const
 export type DreamSchedule = (typeof DREAM_SCHEDULES)[number]
 
-export const DREAM_TIERS = ['fast', 'mid'] as const
+export const DREAM_TIERS = ['fast', 'mid', 'high'] as const
 export type DreamTier = (typeof DREAM_TIERS)[number]
 
-export const DREAM_MODES = ['incremental', 'history'] as const
+export const DREAM_MODES = ['incremental', 'history', 'foundation'] as const
 export type DreamMode = (typeof DREAM_MODES)[number]
 
 export interface DreamSources {
@@ -55,6 +55,8 @@ export interface PendingRecalibration {
   count: number
   titles: string[]
   createdAt: string
+  mode?: DreamMode
+  trigger?: 'manual' | 'scheduled'
 }
 
 export interface DreamStatus {
@@ -63,6 +65,8 @@ export interface DreamStatus {
   mode: DreamMode | null
   phase: string | null
   progress: DreamProgress | null
+  foundationCompleted: boolean
+  foundationCompletedAt: string | null
   lastDreamAt: string | null
   lastDreamId: string | null
   lastSummary: string | null

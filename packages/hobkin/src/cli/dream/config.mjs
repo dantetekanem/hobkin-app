@@ -14,8 +14,8 @@ import { tierBinding } from '../tiers.mjs';
  */
 
 export const DREAM_SCHEDULES = Object.freeze(['quiet', 'daily', 'manual']);
-export const DREAM_TIERS = Object.freeze(['fast', 'mid']);
-export const DREAM_MODES = Object.freeze(['incremental', 'history']);
+export const DREAM_TIERS = Object.freeze(['fast', 'mid', 'high']);
+export const DREAM_MODES = Object.freeze(['incremental', 'history', 'foundation']);
 
 const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const MAX_STATE_BYTES = 65536;
@@ -132,9 +132,11 @@ export function defaultDreamState() {
   return {
     version: 1,
     running: false,
+    pid: null,
     mode: null,
     phase: null,
     progress: null,
+    foundationCompletedAt: null,
     lastDreamAt: null,
     lastDreamId: null,
     lastSummary: null,
@@ -168,14 +170,18 @@ export function writeDreamState(root, patch) {
 }
 
 /**
- * Resolves a local Pi binding for dreaming on the chosen tier (`fast` or `mid`), falling back to `fast` if `mid` is
- * unavailable. Dreaming always runs locally on Pi with no tools and never dispatches to external compute workers.
+ * Resolves a local Pi binding for dreaming on the chosen tier (`fast`, `mid`, or `high`), falling back cleanly if a
+ * tier has no local Pi model. Dreaming always runs locally on Pi with no tools and never dispatches to external workers.
  */
 export function dreamBinding(root, tier = 'mid') {
   try {
     const config = loadConfig(root);
     const chosen = DREAM_TIERS.includes(tier) ? tier : 'mid';
-    const tryOrder = chosen === 'mid' ? ['mid', 'fast'] : ['fast', 'mid'];
+    const tryOrder = chosen === 'high'
+      ? ['high', 'mid', 'fast']
+      : chosen === 'mid'
+        ? ['mid', 'fast', 'high']
+        : ['fast', 'mid'];
     for (const candidate of tryOrder) {
       const { model, effort, follows } = tierBinding(config, candidate);
       if (!model) continue;

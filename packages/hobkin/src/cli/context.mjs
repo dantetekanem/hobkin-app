@@ -69,7 +69,11 @@ export async function buildContext(schedule, latestOutcome = null, memory = [], 
   // Lessons, then the index of hobkin's memories (057-shared-memory), go in the request, never the system prompt, so a
   // new lesson or memory leaves what every run shares cached. A run with no room for either still runs without it.
   let fuller = envelope;
-  for (const [key, value] of [['learning', check.learning?.length ? check.learning : null], ['memories', check.memories || null]]) {
+  for (const [key, value] of [
+    ['learning', check.learning?.length ? check.learning : null],
+    ['memories', check.memories || null],
+    ['memoryTree', check.memoryTree || null],
+  ]) {
     if (!value) continue;
     const tried = JSON.stringify({ ...fuller, [key]: value });
     if (Buffer.byteLength(tried) > maxPromptBytes) continue;

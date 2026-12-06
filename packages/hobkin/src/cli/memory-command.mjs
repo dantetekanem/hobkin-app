@@ -13,7 +13,7 @@ export { RUN_MARKER };
  */
 
 export const MEMORY_REQUESTS = 'memory-requests';
-export const MEMORY_USAGE = 'Usage: hobkin memory [list [kind] | get <name> | search <words> [--kind kind] [--limit n] | add | change | forget <name> | restore <name> | suggest]. add, change and suggest read the memory as JSON on standard input, with the fields hobkin_remember takes.';
+export const MEMORY_USAGE = 'Usage: hobkin memory [list [kind] | tree [branch] | hot | routine <id> | get <name> | search <words> [--kind kind] [--limit n] | add | change | forget <name> | restore <name> | suggest]. add, change and suggest read the memory as JSON on standard input, with the fields hobkin_remember takes.';
 const LIST_BYTES = 65536;
 const MOST_INPUT = 16384;
 const TOKEN = /^[0-9a-f]{32}$/;
@@ -60,6 +60,9 @@ function searchOf(words) {
 async function requestOf(args, input) {
   const [action = 'list', ...words] = args;
   if (action === 'list' && words.length <= 1 && (!words.length || MEMORY_KINDS.includes(words[0]))) return { action, params: words.length ? { kind: words[0] } : {} };
+  if (action === 'tree' && words.length <= 1) return { action, params: { branch: words[0] ?? '' } };
+  if (action === 'hot' && !words.length) return { action, params: { hot: true } };
+  if (action === 'routine' && words.length === 1) return { action, params: { routine: words[0] } };
   if (['get', 'forget', 'restore'].includes(action) && words.length === 1) return { action, params: { name: words[0] } };
   if (action === 'search') return { action, params: searchOf(words) };
   if (['add', 'change', 'suggest'].includes(action) && !words.length) return { action, params: await jsonInput(input) };
@@ -76,6 +79,9 @@ export function answerMemoryRequest(root, handler, { action, params = {} } = {},
     return { text: text || 'hobkin remembers nothing yet.' };
   }
   if (action === 'list') return handler.recall({ kind: params.kind, limit: 20 });
+  if (action === 'tree') return handler.recall({ branch: params.branch ?? '' });
+  if (action === 'hot') return handler.recall({ hot: true });
+  if (action === 'routine') return handler.recall({ routine: params.routine });
   if (action === 'get') return handler.recall({ name: params.name });
   if (action === 'search') return handler.recall(params);
   if (action === 'suggest') {

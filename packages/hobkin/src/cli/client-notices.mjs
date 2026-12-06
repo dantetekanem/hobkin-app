@@ -34,15 +34,24 @@ function readLog(root) {
 
 /**
  * Saves a line for Chat. `key` names what it is about, so the same news posted again adds nothing. `review`, when
- * given, names the review the line is about, so the app can open it from there. Answers whether it was new.
+ * given, names the review the line is about, so the app can open it from there. `asked`, when true, marks the line as
+ * an answer to an explicit user action so the desk posts it immediately instead of holding it for a digest. Answers
+ * whether it was new.
  */
-export function postClientNotice(root, { key, line, tone = 'useful', review }, now = Date.now()) {
+export function postClientNotice(root, { key, line, tone = 'useful', review, asked = false }, now = Date.now()) {
   if (typeof key !== 'string' || !KEY.test(key)) throw Error('A client notice needs a key of letters, digits and . : @ + / - only.');
   const content = plain(line, LONGEST_LINE);
   if (!content) throw Error('A client notice needs its line.');
   if (readLog(root).some(entry => entry.key === key)) return false;
   const about = plain(review, LONGEST_NAME);
-  append(root, { key, line: content, tone: TONES.has(tone) ? tone : 'useful', ...(about ? { review: about } : {}), at: new Date(now).toISOString() });
+  append(root, {
+    key,
+    line: content,
+    tone: TONES.has(tone) ? tone : 'useful',
+    ...(about ? { review: about } : {}),
+    ...(asked ? { asked: true } : {}),
+    at: new Date(now).toISOString(),
+  });
   return true;
 }
 
@@ -65,7 +74,16 @@ export const mergedClientNotices = root => readLog(root).filter(entry => readyRe
 export const clientNoticesToPost = root => readLog(root).filter(({ posted, line }) => !posted && line);
 
 /** A notice line in hobkin's own place in Chat, with the review it names, if any. */
-export const clientNotice = ({ key, line, tone, review, reviewMerged, at }) => ({ id: `notice:client:${key}`, role: 'notice', content: line, tone, ...(review ? { review } : {}), ...(reviewMerged ? { reviewMerged: true } : {}), at });
+export const clientNotice = ({ key, line, tone, review, reviewMerged, asked, at }) => ({
+  id: `notice:client:${key}`,
+  role: 'notice',
+  content: line,
+  tone,
+  ...(review ? { review } : {}),
+  ...(reviewMerged ? { reviewMerged: true } : {}),
+  ...(asked ? { asked: true } : {}),
+  at,
+});
 
 /** Marked only once the view holding the line is saved, so a crash in between posts it again rather than never. Its id stops a second copy. */
 export const markClientNoticesPosted = (root, notices) => notices.forEach(({ key }) => append(root, { key, posted: true }));

@@ -13,6 +13,8 @@ export const SAMPLE_DREAM: DreamStatus = {
   mode: null,
   phase: null,
   progress: null,
+  foundationCompleted: false,
+  foundationCompletedAt: null,
   lastDreamAt: null,
   lastDreamId: null,
   lastSummary: null,
@@ -25,8 +27,8 @@ export const SAMPLE_DREAM: DreamStatus = {
 
 export function dreamHeading(status: DreamStatus): string {
   if (status.running) {
-    if (status.progress) return `Dreaming (${status.progress.done}/${status.progress.total})`
-    return status.mode === 'history' ? 'Rebuilding from history…' : 'Dreaming now…'
+    if (status.progress) return `${status.mode === 'foundation' ? 'Foundation dream' : 'Dreaming'} (${status.progress.done}/${status.progress.total})`
+    return status.mode === 'foundation' ? 'Foundation dreaming…' : status.mode === 'history' ? 'Rebuilding from history…' : 'Dreaming now…'
   }
   if (!status.settings.enabled) return 'Off'
   if (status.settings.schedule === 'quiet') return 'Quiet hours'
@@ -61,9 +63,17 @@ export const useDream = create<DreamStoreState>()((set, get) => ({
   busy: false,
   load: async () => {
     const before = sequence
+    const previous = get().status
     try {
       const status = await runCommand('dream.read')
-      if (sequence === before) set({ status, problem: null })
+      if (sequence === before) {
+        const finishedOrUpdated = Boolean(
+          (previous?.running && !status.running)
+          || (status.lastDreamId && status.lastDreamId !== previous?.lastDreamId)
+          || status.lastError,
+        )
+        set({ status, problem: null, ...(finishedOrUpdated ? { notice: null } : {}) })
+      }
     } catch (error) {
       if (sequence === before) set({ problem: reason(error) })
     }

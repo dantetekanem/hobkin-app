@@ -1,11 +1,15 @@
-import { History, Moon, RotateCcw, Sparkles } from 'lucide-react'
+import { Bot, FileText, History, Moon, RotateCcw, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { DreamSchedule, DreamStatus, DreamTier } from '#shared/protocol/dream.ts'
+import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
+import { requestCanvasFocus } from '@/app/focus.ts'
+import { useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
-import { useHasHost } from '@/lib/host/index.ts'
+import { useReports } from '@/features/reports/store.ts'
+import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { SAMPLE_DREAM, dreamHeading, parseDreamTime, useDream } from './dream.ts'
 import { Choice, Tile } from './SettingsScreen.tsx'
@@ -19,6 +23,7 @@ const SCHEDULE_OPTIONS: readonly { value: DreamSchedule; label: string }[] = [
 const TIER_OPTIONS: readonly { value: DreamTier; label: string }[] = [
   { value: 'fast', label: 'Fast' },
   { value: 'mid', label: 'Mid' },
+  { value: 'high', label: 'High' },
 ]
 
 const HISTORY_SPANS: readonly { value: string; label: string; days: number | null }[] = [
@@ -77,24 +82,48 @@ export function DreamTile() {
   const busy = useDream((state) => state.busy)
   const [historySpan, setHistorySpan] = useState<'30' | '90' | 'all'>('30')
   const [dailyDraft, setDailyDraft] = useState<string | null>(null)
+  const dreamRunActive = useHost((state) => state.snapshot.runs?.some((run) => run.scheduleId === 'dream' && run.state === 'running') ?? false)
+  const recalibrationId = hasHost ? (status?.openRecalibrationHobkinId ?? null) : null
+  const recalibrationHobkin = useHost((state) =>
+    recalibrationId ? (state.snapshot.hobkins?.find((item) => item.id === recalibrationId) ?? null) : null,
+  )
+  const latestDreamReportId = useReports((state) =>
+    hasHost ? (state.inbox.reports.find((report) => report.scheduleId === 'dream')?.id ?? null) : null,
+  )
 
   useEffect(() => {
     if (hasHost) void useDream.getState().load()
-  }, [hasHost])
+  }, [hasHost, dreamRunActive])
 
   // Poll status while a dream pass or historical backfill is running so progress updates live.
   useEffect(() => {
-    if (!hasHost || !status?.running) return
+    if (!hasHost || (!status?.running && !dreamRunActive)) return
     const timer = window.setInterval(() => {
       void useDream.getState().load()
     }, 1500)
     return () => window.clearInterval(timer)
-  }, [hasHost, status?.running])
+  }, [hasHost, status?.running, dreamRunActive])
 
   const shown = hasHost && status ? status : SAMPLE_DREAM
   const disabled = !hasHost || status === null
   const { settings } = shown
   const { change, run, undo } = useDream.getState()
+
+  const openRecalibration = () => {
+    if (!recalibrationHobkin) return
+    useView.getState().openAgentCanvas(hobkinAgentId(recalibrationHobkin.id))
+    requestCanvasFocus()
+  }
+
+  const openDreamReport = () => {
+    if (!latestDreamReportId) return
+    const reports = useReports.getState()
+    reports.setRoutine(null)
+    reports.setCategory(null)
+    reports.open(latestDreamReportId)
+    useView.getState().openScreen('reports')
+    requestCanvasFocus()
+  }
 
   const saveDaily = () => {
     if (dailyDraft === null) return
@@ -110,7 +139,7 @@ export function DreamTile() {
   const chosenSpan = HISTORY_SPANS.find((item) => item.value === historySpan) ?? HISTORY_SPANS[0]!
   const statusText = !hasHost
     ? 'Sample values. hobkin keeps dreaming state locally on this Mac.'
-    : problem ?? notice ?? (status ? formatLastDream(status) : 'Reading dreaming settings…')
+    : problem ?? (status?.running ? formatLastDream(status) : (notice ?? (status ? formatLastDream(status) : 'Reading dreaming settings…')))
 
   return (
     <Tile name="Dreaming" value={dreamHeading(shown)} className="col-span-6 @max-[820px]:col-span-2">
@@ -123,7 +152,9 @@ export function DreamTile() {
               <span>Rebuild routine experience and memories</span>
             </div>
             <p className="text-[12px] text-muted-foreground">
-              Runs locally on this Mac with no external tools. Reverses cleanly with one-click undo.
+              {shown.foundationCompleted
+                ? 'Runs locally on this Mac with no external tools. Reverses cleanly with one-click undo.'
+                : 'First dream runs deeper on High tier across your full routine history to build solid ground; nightly dreams then run incrementally.'}
             </p>
           </div>
         </div>
@@ -140,11 +171,11 @@ export function DreamTile() {
             size="sm"
             variant="default"
             disabled={disabled || busy || shown.running}
-            onClick={() => void run({ mode: 'incremental' })}
+            onClick={() => void run({ mode: shown.foundationCompleted ? 'incremental' : 'foundation' })}
             data-stop=""
           >
             <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
-            {shown.running ? 'Dreaming…' : 'Start dreams now'}
+            {shown.running ? (shown.mode === 'foundation' ? 'Building foundation…' : 'Dreaming…') : shown.foundationCompleted ? 'Start dreams now' : 'Run foundation dream'}
           </Button>
           {shown.canUndo && !shown.running && (
             <Button
@@ -285,9 +316,29 @@ export function DreamTile() {
         </div>
       )}
 
-      <p role="status" className={cn('min-h-lh text-[12px] leading-snug', hasHost && (problem || shown.lastError) ? 'text-destructive' : 'text-muted-foreground')}>
-        {statusText}
-      </p>
+      {!shown.running && recalibrationHobkin && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-tone-1 px-3 py-2">
+          <span className="text-[12px] text-muted-foreground">
+            {recalibrationHobkin.title} is open and waiting for your review.
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={openRecalibration} data-stop="">
+            <Bot className="mr-1.5 size-3.5" aria-hidden="true" />
+            Open recalibration
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className={cn('min-h-lh flex-1 text-[12px] leading-snug', hasHost && (problem || shown.lastError) ? 'text-destructive' : 'text-muted-foreground')}>
+          {statusText}
+        </p>
+        {!shown.running && latestDreamReportId && (
+          <Button type="button" size="sm" variant="ghost" onClick={openDreamReport} data-stop="">
+            <FileText className="mr-1.5 size-3.5" aria-hidden="true" />
+            See dream report
+          </Button>
+        )}
+      </div>
     </Tile>
   )
 }

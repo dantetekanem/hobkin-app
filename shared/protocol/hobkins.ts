@@ -81,7 +81,7 @@ export interface HobkinSummary {
  * Who asked for a turn: the user, the main hobkin, or another durable hobkin by its id, with its name when it sent
  * (`hobkin tell`). Words from either hobkin are an agent's, acting for the user, and the page must not show them as the user's.
  */
-export type HobkinSender = { kind: 'user' } | { kind: 'main' } | { kind: 'hobkin'; id: string; title: string }
+export type HobkinSender = { kind: 'user' } | { kind: 'main' } | { kind: 'dream' } | { kind: 'hobkin'; id: string; title: string }
 
 /** One turn: what was asked, by whom, and what the hobkin answered. */
 export interface HobkinTurn {

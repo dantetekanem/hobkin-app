@@ -21,6 +21,7 @@ import { skillArguments } from './skills-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { agentScheduleTools } from './schedule-tools.mjs';
 import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
+import { formatMemoryTreeSummary } from './memory-tree.mjs';
 import { mainMemoryTools, memoryHandler } from './memory-tools.mjs';
 import { INTEGRATIONS_ENV, integrationExtension } from './integration-extension.mjs';
 import { integrationEnvironment, integrationOffer, isIntegrationCall, MAIN_AGENT, serveIntegration } from './integrations.mjs';
@@ -424,7 +425,11 @@ export async function openRpcSession(
   const kept = keptPrompt({
     memory: () => readMemory(root),
     decided: () => readDecided(root),
-    memories: () => memorySnapshot(root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall: 'hobkin_recall' }),
+    memories: () => {
+      const snap = memorySnapshot(root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall: 'hobkin_recall' });
+      const tree = formatMemoryTreeSummary(root, { private: true, maxBytes: 1500, recall: 'hobkin_recall' });
+      return tree ? { ...snap, index: snap.index ? `${snap.index}\n\n${tree}` : tree } : snap;
+    },
     directions: () => readDirections(root),
   });
   const prompt = fingerprinted({

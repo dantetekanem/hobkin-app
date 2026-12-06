@@ -20,7 +20,7 @@ function* messages(run: Run): Generator<HistoryMessage> {
   const from = turn.from
   if (turn.asked) yield {
     role: from && from.kind !== 'user' ? 'assistant' : 'user', text: turn.asked, at: Date.parse(run.startedAt ?? '') || null,
-    ...(from && from.kind !== 'user' ? { author: from.kind === 'main' ? 'Main' : from.title } : {}),
+    ...(from && from.kind !== 'user' ? { author: from.kind === 'main' ? 'Main' : from.kind === 'dream' ? 'Dreaming' : from.title } : {}),
   }
   for (const note of run.notes ?? []) if (note.text) yield { role: 'user', text: note.text, at: note.at }
   if (run.result?.text) yield { role: 'assistant', text: run.result.text, at: Date.parse(run.finishedAt ?? '') || null }

@@ -13,7 +13,7 @@ import {
   undoMemoryChange,
 } from '../memories.mjs';
 import { writePrivate } from '../reports.mjs';
-import { dreamCompilePath, warmPath, writeDreamCompile, writeWarmMemory } from '../routine-memory.mjs';
+import { dreamCompilePath, readDreamCompile, readWarmMemory, warmPath, writeDreamCompile, writeWarmMemory } from '../routine-memory.mjs';
 import { dreamPaths } from './config.mjs';
 
 /**
@@ -134,7 +134,7 @@ export function applyDreamPass(root, parsed, {
       if (dreamCompile) {
         if (secretKind(dreamCompile)) {
           rejectedSecrets += 1;
-        } else {
+        } else if (readDreamCompile(root, id)?.text?.trim() !== dreamCompile) {
           try {
             const wrote = writeDreamCompile(root, id, { text: dreamCompile, meta: { source: 'deep-dream' }, now });
             if (wrote.before !== wrote.after) {
@@ -150,7 +150,7 @@ export function applyDreamPass(root, parsed, {
       if (warmSummary) {
         if (secretKind(warmSummary)) {
           rejectedSecrets += 1;
-        } else {
+        } else if (readWarmMemory(root, id)?.text?.trim() !== warmSummary) {
           try {
             const wrote = writeWarmMemory(root, id, { text: warmSummary, meta: { source: 'deep-dream' }, now });
             if (wrote.before !== wrote.after) {

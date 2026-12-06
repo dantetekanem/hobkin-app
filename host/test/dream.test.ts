@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { dreamHandlers } from '../src/dream.ts'
 import { DEFAULT_DREAM_SETTINGS, type DreamStatus } from '#shared/protocol/dream.ts'
 import { needsOf } from '../../ui/src/features/notifications/rules.ts'
+import { dreamWakeOf } from '../../ui/src/features/schedules/wake.ts'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 
 function sampleStatus(overrides: Partial<DreamStatus> = {}): DreamStatus {
@@ -11,6 +12,8 @@ function sampleStatus(overrides: Partial<DreamStatus> = {}): DreamStatus {
     mode: null,
     phase: null,
     progress: null,
+    foundationCompleted: false,
+    foundationCompletedAt: null,
     lastDreamAt: null,
     lastDreamId: null,
     lastSummary: null,
@@ -90,5 +93,15 @@ describe('host dream handlers & recalibration notification reach', () => {
     })
     expect(userNeeds).toHaveLength(1)
     expect(userNeeds[0]?.reach).toBe('chime')
+  })
+
+  test('dreamWakeOf parses <hobkin-dream> kickoff into a quiet collapsible wake row', () => {
+    const raw = `<hobkin-dream>\n${JSON.stringify({ kind: 'recalibration', label: 'Foundation recalibration — 2026-12-06 (4 proposals)', count: 4 })}\n</hobkin-dream>`
+    const parsed = dreamWakeOf(raw)
+    expect(parsed).not.toBeNull()
+    expect(parsed?.kind).toBe('dream')
+    expect(parsed?.title).toBe('Foundation recalibration — 2026-12-06 (4 proposals)')
+    expect(parsed?.language).toBe('json')
+    expect(dreamWakeOf('Regular user message')).toBeNull()
   })
 })

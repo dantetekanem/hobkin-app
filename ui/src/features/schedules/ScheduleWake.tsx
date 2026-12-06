@@ -1,4 +1,4 @@
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock, Moon } from 'lucide-react'
 import { memo } from 'react'
 import { useArrival } from '@/features/agent-activity/arrive.ts'
 import { useBlock } from '@/features/agent-activity/blocks.ts'
@@ -25,7 +25,7 @@ export const ScheduleWakeItem = memo(
       >
         <Stamped at={at} line="row">
           <div className="flex flex-col gap-1">
-            <FoldRow icon={CalendarClock} open={open} onToggle={toggle}>
+            <FoldRow icon={wake.kind === 'dream' ? Moon : CalendarClock} open={open} onToggle={toggle}>
               <span className="truncate font-medium">{wake.title}</span>
             </FoldRow>
             {open ? <CodeText text={wake.text} language={wake.language} label={`What ${wake.title} woke it with`} /> : null}

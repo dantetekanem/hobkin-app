@@ -432,10 +432,22 @@ function Said({ note }: { note: AgentNote }) {
   )
 }
 
-/** The talk box for a run, at the bottom of its page for as long as the page shows it. Nothing for an agent with no record. */
+/** The talk box for a run, at the bottom of its page for as long as the page shows it. Nothing for an agent with no record or a non-interactive dream pass. */
 export function RunTalk({ agentId, split }: { agentId: string; split: boolean }) {
   const { agent, finished } = useRun(agentId)
+  const isDream = useHost((state) => state.snapshot.runs?.find(({ id }) => id === agentId)?.scheduleId === 'dream') || agentId.startsWith('dream:')
   if (!agent) return null
+  if (isDream) {
+    if (finished) return null
+    return (
+      <div className={cn('shrink-0 pb-4', split ? 'px-5' : 'px-[var(--page-gutter,10%)]')}>
+        <ThinkingLine agentId={agentId} waiting={false} idle={false} />
+        <p className="text-[12px] text-muted-foreground">
+          Dreaming runs locally with no tools or chat input. Use End to stop.
+        </p>
+      </div>
+    )
+  }
   return (
     <TalkInput
       agentId={agentId}

@@ -4,6 +4,7 @@ import { defineTool } from '@earendil-works/pi-coding-agent';
 import {
   addMemory, changeMemory, forgetMemory, keepMemory, MEMORY_KINDS, MOST_DESCRIPTION, MOST_TEXT, recallMemories, restoreMemory, memorySecretKind, secretRefusal,
 } from './memories.mjs';
+import { formatHotNow, formatRoutineMemory, formatTreeBranch, searchRoutineMemories } from './memory-tree.mjs';
 import { rememberHeard, suggestMemory, suggestionOf } from './inbox.mjs';
 import { MEMORY_USERS, recordMemoryUse } from './memory-use.mjs';
 
@@ -32,7 +33,10 @@ const KIND_WORDS = { user: 'about the user', preference: 'how they like things',
 const recallParameters = Type.Object({
   name: Type.Optional(Type.String({ description: 'A memory\'s exact name, as the index lists it.' })),
   kind: Type.Optional(oneOf(MEMORY_KINDS)),
-  words: Type.Optional(Type.String({ description: 'Words that must all be in the memory.' })),
+  words: Type.Optional(Type.String({ description: 'Words that must all be in the memory (also matches compiled routine experience when name and kind are omitted).' })),
+  hot: Type.Optional(Type.Boolean({ description: 'When true, returns what is hot/active right now across memories and routines.' })),
+  branch: Type.Optional(Type.String({ description: 'Drill into a memory tree branch by routine category (e.g. code, communication, calendar) or memory kind, or "" for the full tree.' })),
+  routine: Type.Optional(Type.String({ description: 'Exact routine id to read its compiled dreamt experience, warm summary, and hot recent runs.' })),
   limit: Type.Optional(Type.Integer({ description: 'At most this many, 1 to 20. Default 5.' })),
 }, { additionalProperties: false });
 
@@ -192,11 +196,31 @@ export function memoryHandler(root, owner, { now = Date.now, onChange = () => {}
   const keeps = owner?.kind === 'main' || owner?.kind === 'hobkin';
   const handler = {
     recall: params => {
-      if (!params?.name && !params?.kind && !params?.words) throw Error('Say what to recall: a name, a kind or words.');
+      const hasTreeQuery = params?.hot === true || params?.branch !== undefined || Boolean(params?.routine);
+      if (!hasTreeQuery && !params?.name && !params?.kind && !params?.words) {
+        throw Error('Say what to recall: a name, a kind or words (or pass hot: true, branch, or routine).');
+      }
       const at = now();
+      if (params?.routine) {
+        return { text: formatRoutineMemory(root, params.routine, { private: keeps, now: at }), memories: [] };
+      }
+      if (params?.hot === true) {
+        return { text: formatHotNow(root, { private: keeps, now: at }), memories: [] };
+      }
+      if (params?.branch !== undefined) {
+        return { text: formatTreeBranch(root, params.branch, { private: keeps, now: at }), memories: [] };
+      }
       const memories = recallMemories(root, params, { private: keeps, now: at });
       noteRecalled(root, memories, owner, at);
-      const text = memories.length ? memories.map(memoryText).join('\n\n') : 'No memory matches. The index in your prompt lists every memory by name.';
+      const memoryParts = memories.map(memoryText);
+      const routineParts = !params?.name && !params?.kind && params?.words
+        ? searchRoutineMemories(root, params.words, { private: keeps, limit: 3, now: at })
+        : [];
+      const combined = [
+        ...memoryParts,
+        ...(routineParts.length ? [`Routine experience matches:\n${routineParts.join('\n')}`] : []),
+      ];
+      const text = combined.length ? combined.join('\n\n') : 'No memory matches. The index in your prompt lists every memory by name.';
       return { text, memories };
     },
   };

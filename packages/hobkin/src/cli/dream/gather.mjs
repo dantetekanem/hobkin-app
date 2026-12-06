@@ -26,11 +26,51 @@ import { dreamPaths } from './config.mjs';
 
 const DAY_MS = 86400000;
 const MOST_EXCERPT = 500;
-const MOST_SHARED_REPORTS = 48;
+const MOST_INCREMENTAL_ROUTINE_REPORTS = 36;
+const MOST_INCREMENTAL_PER_ROUTINE = 4;
+const MOST_INCREMENTAL_WORK_REPORTS = 12;
+const INCREMENTAL_ROUTINE_LOOKBACK_DAYS = 45;
 const MOST_HISTORY_CHUNK_BYTES = 48000;
+const MOST_HISTORY_WORK_PER_PROJECT = 8;
+const MOST_HISTORY_WORK_TOTAL = 32;
 const MOST_CANDIDATES = 40;
 const PRIVATE_CATEGORIES = new Set(['finances', 'health']);
+export const isPrivateCategory = category => PRIVATE_CATEGORIES.has(String(category ?? '').trim().toLowerCase());
 const PERSONAL_PROJECT_HINTS = /\b(financ|budget|tax|invest|saving|health|medical|workout|weight|diet|personal|relocat|immigration|visa|pr)\b/i;
+
+/** True for Work mode / session run reports so they never drown out recurring routines. */
+export function isWorkReport(report) {
+  if (!report || typeof report !== 'object') return false;
+  if (report.category === 'work') return true;
+  const scheduleId = String(report.scheduleId ?? '');
+  const id = String(report.id ?? '');
+  return scheduleId.startsWith('work.') || scheduleId.startsWith('session.') || id.startsWith('work:');
+}
+
+function workProjectKey(report) {
+  const scheduleId = String(report?.scheduleId ?? '');
+  if (scheduleId.startsWith('work.')) return scheduleId.split('.')[1] || scheduleId;
+  const id = String(report?.id ?? '');
+  if (id.startsWith('work:')) return id.split(':')[1] || 'work';
+  return 'session';
+}
+
+function roundRobinNewest(groups, { maxPerGroup, maxTotal }) {
+  const buckets = [...groups.values()].map(list => list.slice(-maxPerGroup).reverse());
+  const picked = [];
+  for (let depth = 0; picked.length < maxTotal; depth += 1) {
+    let added = false;
+    for (const bucket of buckets) {
+      if (depth < bucket.length) {
+        picked.push(bucket[depth]);
+        added = true;
+        if (picked.length >= maxTotal) break;
+      }
+    }
+    if (!added) break;
+  }
+  return picked;
+}
 
 function excerpt(text, limit = MOST_EXCERPT) {
   const clean = reportText(String(text ?? '')).replace(/\s+/g, ' ').trim();
@@ -97,6 +137,78 @@ export function collectReports(root, { listed, sinceMs = 0, untilMs = Infinity }
       const at = Date.parse(report.at ?? '');
       return Number.isFinite(at) && at >= sinceMs && at <= untilMs;
     })
+    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+}
+
+/**
+ * Collects reports for Foundation and Historical Backfill passes:
+ * - Includes ALL eligible non-work routine reports in the time window so every routine builds complete experience.
+ * - Bounds Work mode reports per project so thousands of automated work logs never bloat or drown out routines.
+ */
+export function collectHistoryReports(root, {
+  listed,
+  sinceMs = 0,
+  untilMs = Infinity,
+  maxWorkPerProject = MOST_HISTORY_WORK_PER_PROJECT,
+  maxWorkTotal = MOST_HISTORY_WORK_TOTAL,
+  includePrivate = false,
+} = {}) {
+  const eligible = collectReports(root, { listed, sinceMs, untilMs })
+    .filter(report => includePrivate || !PRIVATE_CATEGORIES.has(report.category));
+  const routineReports = [];
+  const workByProject = new Map();
+  for (const report of eligible) {
+    if (isWorkReport(report)) {
+      const key = workProjectKey(report);
+      const list = workByProject.get(key) ?? [];
+      list.push(report);
+      workByProject.set(key, list);
+    } else {
+      routineReports.push(report);
+    }
+  }
+  const sampledWork = roundRobinNewest(workByProject, { maxPerGroup: maxWorkPerProject, maxTotal: maxWorkTotal });
+  return [...routineReports, ...sampledWork]
+    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+}
+
+/**
+ * Stratified report selection for incremental dreams:
+ * - Guarantees per-routine slots (looking back up to 45 days so weekly/monthly routines are never starved).
+ * - Rounds out with bounded per-project recent Work reports so Work mode never crowds routines out.
+ */
+export function selectIncrementalReports(root, {
+  listed,
+  sinceMs = 0,
+  now = Date.now(),
+  maxRoutineTotal = MOST_INCREMENTAL_ROUTINE_REPORTS,
+  maxPerRoutine = MOST_INCREMENTAL_PER_ROUTINE,
+  maxWorkTotal = MOST_INCREMENTAL_WORK_REPORTS,
+} = {}) {
+  const routineSince = Math.min(sinceMs, now - INCREMENTAL_ROUTINE_LOOKBACK_DAYS * DAY_MS);
+  const eligible = collectReports(root, { listed, sinceMs: routineSince })
+    .filter(report => !PRIVATE_CATEGORIES.has(report.category));
+
+  const routineBySchedule = new Map();
+  const workByProject = new Map();
+  for (const report of eligible) {
+    if (isWorkReport(report)) {
+      if (Date.parse(report.at ?? '') < sinceMs) continue;
+      const key = workProjectKey(report);
+      const list = workByProject.get(key) ?? [];
+      list.push(report);
+      workByProject.set(key, list);
+    } else {
+      const key = report.scheduleId || report.title || report.id;
+      const list = routineBySchedule.get(key) ?? [];
+      list.push(report);
+      routineBySchedule.set(key, list);
+    }
+  }
+
+  const pickedRoutines = roundRobinNewest(routineBySchedule, { maxPerGroup: maxPerRoutine, maxTotal: maxRoutineTotal });
+  const pickedWork = roundRobinNewest(workByProject, { maxPerGroup: 4, maxTotal: maxWorkTotal });
+  return [...pickedRoutines, ...pickedWork]
     .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
 }
 
@@ -172,23 +284,27 @@ function readTelemetrySummary(root, { days, now }) {
         summary.questions = {
           evidenceId: 'tel:questions',
           asked: data.asked,
+          answered: data.ended?.answered ?? 0,
+          settled: data.ended?.settled ?? 0,
           bySource: data.bySource,
-          ended: data.ended,
           repeats: data.repeats,
           notAsked: data.notAsked,
           medianAnswerMs: data.medianAnswerMs,
         };
       } else if (name === 'interruptions') {
+        const byDayEntries = Object.entries(data.desk?.byDay ?? {}).toSorted((a, b) => a[0].localeCompare(b[0]));
+        const recentDays = byDayEntries.slice(-2);
+        const recent2dInterruptions = recentDays.reduce((sum, [, day]) => sum + (day?.interruptions ?? 0), 0);
+        const recent2dHeld = recentDays.reduce((sum, [, day]) => sum + (day?.held ?? 0), 0);
         summary.interruptions = {
           evidenceId: 'tel:interruptions',
-          notices: data.notices,
-          digests: data.digests,
-          outsideDigests: data.outsideDigests,
           desk: data.desk ? {
             held: data.desk.held,
             interruptions: data.desk.interruptions,
             digests: data.desk.digests,
             digested: data.desk.digested,
+            recent2dInterruptions,
+            recent2dHeld,
           } : null,
         };
       } else if (name === 'memory') {
@@ -252,52 +368,68 @@ export function gatherSharedMaterial(root, {
   sinceMs = 0,
   days = 14,
   now = Date.now(),
+  passMode = 'incremental',
+  batchIndex = 1,
+  batchCount = 1,
+  includeSignals = true,
 } = {}) {
   const validEvidenceIds = new Set();
   const addId = id => { if (id) validEvidenceIds.add(id); return id; };
 
-  const loaded = loadSchedules(root);
-  const routines = settings.sources.routines
-    ? loaded.schedules.map(schedule => {
-        const bundle = readRoutineMemoryBundle(root, schedule, now);
-        const evidenceId = addId(`chk:${schedule.id}`);
-        return {
-          evidenceId,
-          id: schedule.id,
-          title: schedule.title,
-          category: schedule.category,
-          cadence: schedule.cadence,
-          enabled: schedule.enabled,
-          memoryPolicy: bundle.policy,
-          dreamCompile: bundle.dream?.text ? excerpt(bundle.dream.text, 900) : '',
-          warmSummary: bundle.warm?.text ? excerpt(bundle.warm.text, 900) : '',
-          hotCount: bundle.hot.length,
-          recentHot: bundle.hot.slice(-5).map(ep => ({
-            at: ep.at,
-            status: ep.status,
-            quiet: Boolean(ep.quiet),
-            summary: excerpt(ep.summary, 200),
-          })),
-        };
-      })
-    : [];
-
   const reports = settings.sources.routines
-    ? (reportsOverride ?? collectReports(root, { listed: listedReports, sinceMs }).slice(-MOST_SHARED_REPORTS).map(r => summarizeReport(root, r)))
+    ? (reportsOverride ?? selectIncrementalReports(root, { listed: listedReports, sinceMs, now }).map(r => summarizeReport(root, r)))
         .filter(entry => !PRIVATE_CATEGORIES.has(entry.category))
     : [];
   for (const rep of reports) addId(rep.evidenceId);
 
-  const attention = settings.sources.routines ? readAttention(root) : [];
+  const reportRoutineIds = new Set(reports.map(r => r.routineId).filter(Boolean));
+  const loaded = loadSchedules(root);
+  const routines = settings.sources.routines
+    ? loaded.schedules
+        // Exclude private-category routines (finances/health) from shared passes completely, and skip disabled routines with no reports in this batch.
+        .filter(schedule => !PRIVATE_CATEGORIES.has(schedule.category))
+        .filter(schedule => schedule.enabled || reportRoutineIds.has(schedule.id))
+        .map(schedule => {
+          const bundle = readRoutineMemoryBundle(root, schedule, now);
+          const evidenceId = addId(`chk:${schedule.id}`);
+          const rawInstructions = String(schedule.prompt ?? '').trim();
+          const instructions = rawInstructions && !secretKind(rawInstructions) ? excerpt(rawInstructions, 1200) : '';
+          return {
+            evidenceId,
+            id: schedule.id,
+            title: schedule.title,
+            category: schedule.category,
+            cadence: schedule.cadence,
+            enabled: schedule.enabled,
+            hasNewReports: reportRoutineIds.has(schedule.id),
+            memoryPolicy: bundle.policy,
+            ...(instructions ? { instructions } : {}),
+            dreamCompile: bundle.dream?.text ? excerpt(bundle.dream.text, 900) : '',
+            warmSummary: bundle.warm?.text ? excerpt(bundle.warm.text, 900) : '',
+            hotCount: bundle.hot.length,
+            recentHot: bundle.hot.slice(-5).map(ep => ({
+              at: ep.at,
+              status: ep.status,
+              quiet: Boolean(ep.quiet),
+              summary: excerpt(ep.summary, 200),
+            })),
+          };
+        })
+    : [];
+
+  const attention = settings.sources.routines && includeSignals
+    ? readAttention(root).filter(row => !PRIVATE_CATEGORIES.has(loaded.schedules.find(s => s.id === row.routineId)?.category))
+    : [];
   for (const row of attention) addId(row.evidenceId);
 
-  const telemetry = settings.sources.telemetry ? readTelemetrySummary(root, { days, now }) : {};
+  const telemetry = settings.sources.telemetry && includeSignals ? readTelemetrySummary(root, { days, now }) : {};
   for (const view of Object.values(telemetry)) addId(view?.evidenceId);
 
-  let decisions = { open: [], recentAnswered: [], dismissedCount: 0, standingRulesCount: 0 };
-  if (settings.sources.telemetry) {
+  let decisions = { liveOpenCount: 0, open: [], recentAnswered: [], dismissedCount: 0, standingRulesCount: 0 };
+  if (settings.sources.telemetry && includeSignals) {
     try {
-      const open = openDecisions(root).slice(-12).map(d => ({
+      const allOpen = openDecisions(root);
+      const open = allOpen.slice(-15).map(d => ({
         evidenceId: addId(`dec:${d.id}`),
         id: d.id,
         from: d.from,
@@ -314,6 +446,7 @@ export function gatherSharedMaterial(root, {
       const dismissed = readDismissedActionIds(root);
       const rules = readStandingRules(root);
       decisions = {
+        liveOpenCount: allOpen.length,
         open,
         recentAnswered: answered,
         dismissedCount: dismissed.length,
@@ -333,16 +466,21 @@ export function gatherSharedMaterial(root, {
       ...(memory.past ? { past: true } : {}),
     }));
 
-  const candidates = readCandidates(root).map((candidate, index) => ({
-    evidenceId: addId(candidate.evidenceId ?? `cand:${candidate.id ?? index}`),
-    ...candidate,
-  }));
+  const candidates = includeSignals
+    ? readCandidates(root).map((candidate, index) => ({
+        evidenceId: addId(candidate.evidenceId ?? `cand:${candidate.id ?? index}`),
+        ...candidate,
+      }))
+    : [];
 
-  const projects = settings.sources.projects ? readProjects(root, { personal: false }) : [];
+  const projects = settings.sources.projects && includeSignals ? readProjects(root, { personal: false }) : [];
   for (const proj of projects) addId(proj.evidenceId);
 
   const payload = {
     pass: 'shared',
+    passMode,
+    batchIndex,
+    batchCount,
     generatedAt: new Date(now).toISOString(),
     routines,
     reports,

@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
+import { clientNotice, clientNoticesToPost } from '../src/cli/client-notices.mjs';
+import { Desk } from '../src/cli/desk-queue.mjs';
 import { openDecisions } from '../src/cli/decisions.mjs';
 import {
   DREAM_SCHEDULE_ID,
@@ -17,6 +19,7 @@ import {
   undoDream,
 } from '../src/cli/dream.mjs';
 import { readDreamState, writeDreamState } from '../src/cli/dream/config.mjs';
+import { collectHistoryReports, gatherSharedMaterial, selectIncrementalReports } from '../src/cli/dream/gather.mjs';
 import { deliverPendingRecalibration, routeDreamProposals } from '../src/cli/dream/recalibration.mjs';
 import { addMemory, memoryIndex, readMemories, recallMemories, supersedeMemory, undoMemoryChange } from '../src/cli/memories.mjs';
 import { recordMemoryUse } from '../src/cli/memory-use.mjs';
@@ -39,6 +42,7 @@ function makeHome(t) {
     tiers: {
       fast: { model: 'anthropic/claude-haiku-4-5', effort: 'low' },
       mid: { model: 'anthropic/claude-sonnet-4-5', effort: 'medium' },
+      high: { model: 'openai-codex/gpt-6.2-astra', effort: 'xhigh' },
     },
   });
   return root;
@@ -497,4 +501,268 @@ test('CLI `hobkin dream` reads status, toggles enabled, and queues cross-process
   tickDream(root, app);
   await dreamIdle(root);
   assert.equal(ran, true);
+});
+
+test('manual dream runs live inside startTracked, posts immediately past Desk with asked:true, and reflects live PID cross-process', async t => {
+  const root = makeHome(t);
+  setDream(root, { enabled: true });
+
+  let sawRunningInsideModel = false;
+  let sawPidInsideModel = null;
+  let sawTrackedMeta = null;
+
+  const app = fakeApp(root, {
+    runHarness: async () => {
+      const liveState = readDreamState(root);
+      sawRunningInsideModel = liveState.running === true;
+      sawPidInsideModel = liveState.pid;
+      return {
+        status: 'completed',
+        text: JSON.stringify({
+          summary: 'Nothing needed changing.',
+          routineUpdates: [],
+          memoryActions: [],
+          proposals: [],
+        }),
+      };
+    },
+  });
+  const baseStartTracked = app.runner.startTracked;
+  app.runner.startTracked = (meta, fn) => {
+    sawTrackedMeta = meta;
+    return baseStartTracked(meta, fn);
+  };
+
+  // Manual no-change run: tracked live, finishes as no_change (no empty report), and still posts an immediate Chat notice.
+  const started = startDream(root, app, { trigger: 'manual', mode: 'incremental' });
+  assert.equal(started.started, true);
+  await dreamIdle(root);
+
+  assert.equal(sawRunningInsideModel, true);
+  assert.equal(sawPidInsideModel, process.pid);
+  assert.equal(sawTrackedMeta?.scheduleId, DREAM_SCHEDULE_ID);
+  assert.equal(sawTrackedMeta?.kind, 'background');
+  assert.equal(sawTrackedMeta?.trigger, 'manual');
+  assert.equal(app.trackedReports.length, 1);
+  assert.equal(app.trackedReports[0].result.status, 'no_change');
+
+  // Verify Desk posts the manual dream notice immediately instead of holding it for a digest.
+  const manualNotices = clientNoticesToPost(root).map(clientNotice);
+  assert.equal(manualNotices.length, 1);
+  assert.equal(manualNotices[0].asked, true);
+  assert.match(manualNotices[0].content, /everything is already up to date/i);
+
+  const desk = new Desk({ root, now: () => NOW });
+  const presence = { state: 'active', at: new Date(NOW).toISOString(), occupied: true };
+  const routedManual = desk.route(manualNotices, { presence, busy: true });
+  assert.equal(routedManual.length, 1);
+  assert.equal(routedManual[0].id, manualNotices[0].id);
+  assert.equal(routedManual[0].asked, undefined, 'Desk strips internal asked metadata before posting');
+
+  // Scheduled run with a concrete update must NOT set asked:true so Desk holds it quietly for the morning digest.
+  addRoutine(root, 'daily', 'morning-check', { title: 'Morning check' });
+  const later = NOW + 60000;
+  const schedApp = fakeApp(root, {
+    now: later,
+    reports: [{
+      id: 'rep-mc-1',
+      scheduleId: 'morning-check',
+      title: 'Morning check',
+      at: new Date(NOW + 30000).toISOString(),
+      outcome: 'completed',
+      body: 'Checked inbox; one vendor reminder noted.',
+    }],
+    runHarness: async () => ({
+      status: 'completed',
+      text: JSON.stringify({
+        summary: 'Updated morning check experience.',
+        routineUpdates: [{
+          id: 'morning-check',
+          dreamCompile: 'Track vendor reminders concisely.',
+          evidenceIds: ['rep:rep-mc-1'],
+        }],
+        memoryActions: [],
+        proposals: [],
+      }),
+    }),
+  });
+  startDream(root, schedApp, { trigger: 'scheduled', mode: 'incremental' });
+  await dreamIdle(root);
+
+  const allNotices = clientNoticesToPost(root).map(clientNotice);
+  assert.equal(allNotices.length, 2);
+  const scheduledNotice = allNotices.at(-1);
+  assert.ok(scheduledNotice);
+  assert.equal(scheduledNotice.asked, undefined);
+  const routedScheduled = desk.route([scheduledNotice], { presence, busy: true });
+  assert.equal(routedScheduled.length, 0, 'Scheduled quiet dream notice waits in Desk for the morning digest');
+
+  // Cross-process PID liveness: live PID reports running:true, dead PID reports running:false.
+  writeDreamState(root, { running: true, pid: process.pid, mode: 'incremental', phase: 'shared' });
+  assert.equal(readDream(root).running, true);
+  assert.equal(readDream(root).phase, 'shared');
+  writeDreamState(root, { running: true, pid: 99999999, mode: 'incremental', phase: 'shared' });
+  assert.equal(readDream(root).running, false);
+  assert.equal(readDream(root).phase, null);
+});
+
+test('first dream auto-upgrades to foundation mode on high tier, includes routine instructions, stratifies against work noise, and wraps recalibration in <hobkin-dream>', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'worktree-cleanup', {
+    title: 'Worktree cleanup',
+    body: 'Clean merged worktrees. Otherwise return Nothing new and stay quiet on no change.',
+  });
+  addRoutine(root, 'weekly', 'reading-curator', {
+    title: 'Weekly reading curator',
+    body: 'Curate 3 durable engineering articles.',
+  });
+  setDream(root, { enabled: true, tier: 'mid', recalibration: true, recalibrationThreshold: 3 });
+
+  // Flood reports with 60 Work mode runs plus 2 routine reports (one older weekly report from 12 days ago).
+  const reports = [
+    {
+      id: 'rep-reading-old',
+      scheduleId: 'reading-curator',
+      title: 'Weekly reading curator',
+      category: 'code',
+      at: new Date(NOW - 12 * DAY).toISOString(),
+      outcome: 'completed',
+      body: 'Covered database durability papers.',
+    },
+    {
+      id: 'rep-wt-1',
+      scheduleId: 'worktree-cleanup',
+      title: 'Worktree cleanup',
+      category: 'code',
+      at: new Date(NOW - 2 * DAY).toISOString(),
+      outcome: 'completed',
+      body: 'Removed 1 merged worktree.',
+    },
+    ...Array.from({ length: 60 }, (_, idx) => ({
+      id: `work:hobkin-app:do:${idx}`,
+      scheduleId: 'work.hobkin-app.do',
+      title: `Work run ${idx}`,
+      category: 'work',
+      at: new Date(NOW - (60 - idx) * 60000).toISOString(),
+      outcome: 'completed',
+      body: `Completed work task ${idx}`,
+    })),
+  ];
+
+  // Verify both collectors preserve ALL routine reports and bound Work runs so Work never drowns out routines.
+  const histPicked = collectHistoryReports(root, { listed: reports, sinceMs: 0 });
+  assert.equal(histPicked.filter(r => r.category !== 'work').length, 2);
+  assert.ok(histPicked.filter(r => r.category === 'work').length <= 8);
+
+  const incPicked = selectIncrementalReports(root, { listed: reports, sinceMs: NOW - DAY, now: NOW });
+  assert.ok(incPicked.some(r => r.id === 'rep-reading-old'), 'weekly routine report preserved even across 12 days');
+  assert.ok(incPicked.some(r => r.id === 'rep-wt-1'));
+  assert.ok(incPicked.filter(r => r.category === 'work').length <= 12);
+
+  // Verify gatherSharedMaterial includes routine instructions, liveOpenCount, and clean Desk interruptions.
+  const { payload } = gatherSharedMaterial(root, {
+    settings: readDream(root).settings,
+    listedReports: reports,
+    sinceMs: NOW - DAY,
+    now: NOW,
+  });
+  const wtRoutine = payload.routines.find(r => r.id === 'worktree-cleanup');
+  assert.match(wtRoutine?.instructions ?? '', /stay quiet on no change/);
+  assert.equal(payload.decisions.liveOpenCount, 0);
+  assert.equal(payload.telemetry.interruptions?.notices, undefined);
+
+  // First dream automatically upgrades to foundation mode on high tier!
+  let seenReq = null;
+  let seenInput = null;
+  const app = fakeApp(root, {
+    reports,
+    runHarness: async (req) => {
+      seenReq = req;
+      seenInput = JSON.parse(req.prompt);
+      return {
+        status: 'completed',
+        text: JSON.stringify({
+          summary: 'Established foundation across routines.',
+          routineUpdates: [{
+            id: 'reading-curator',
+            dreamCompile: 'Focus on durable database and systems engineering articles.',
+            evidenceIds: ['rep:rep-reading-old'],
+          }],
+          memoryActions: [],
+          proposals: [1, 2, 3].map(n => ({
+            key: `foundation-prop-${n}`,
+            kind: 'insight',
+            title: `Foundation proposal ${n}`,
+            detail: `Concrete foundation improvement ${n}`,
+            why: `Improves clarity ${n}`,
+            recommended: 'yes',
+            reversible: true,
+            confidence: 'high',
+            evidenceIds: ['rep:rep-wt-1'],
+          })),
+        }),
+      };
+    },
+  });
+
+  const started = startDream(root, app, { trigger: 'manual', mode: 'incremental' });
+  assert.equal(started.started, true);
+  assert.equal(started.mode, 'foundation');
+  assert.equal(started.tier, 'high');
+  await dreamIdle(root);
+
+  assert.equal(seenReq?.model, 'openai-codex/gpt-6.2-astra');
+  assert.equal(seenReq?.effort, 'xhigh');
+  assert.equal(seenInput?.passMode, 'foundation');
+  assert.equal(readDream(root).foundationCompleted, true);
+
+  // Recalibration agent uses Foundation framing (not "Morning / overnight") and <hobkin-dream> structured kickoff!
+  assert.equal(app.startedHobkins.length, 1);
+  assert.match(app.startedHobkins[0].title, /^Foundation recalibration — /);
+  assert.equal(app.startedHobkins[0].engine.tier, 'high');
+  assert.match(app.startedHobkins[0].text, /^<hobkin-dream>\n/);
+  assert.doesNotMatch(app.startedHobkins[0].text, /Morning Recalibration/);
+
+  // Undoing the foundation dream resets foundationCompleted so the next run rebuilds foundation cleanly!
+  undoDream(root);
+  assert.equal(readDream(root).foundationCompleted, false);
+
+  // After foundation completes, subsequent incremental runs use the configured settings.tier (`mid`).
+  writeDreamState(root, { foundationCompletedAt: new Date(NOW).toISOString() });
+  let nextModel = null;
+  const activityEvents = [];
+  addRoutine(root, 'monthly', 'financial-freedom', { title: 'Financial freedom', body: 'Private ledger check.' });
+  // Mark financial-freedom category explicitly as finances via schedule file rewrite.
+  writeFileSync(
+    join(root, 'routines', 'monthly', 'financial-freedom.md'),
+    `---\n${JSON.stringify({ id: 'financial-freedom', title: 'Financial freedom', category: 'finances', enabled: true, at: '09:00', day: 1, timezone: 'America/Toronto', harness: 'pi', effort: 'low', cwd: root, context: [] }, null, 2)}\n---\nPrivate ledger check.\n`,
+  );
+  const nextApp = fakeApp(root, {
+    reports,
+    runHarness: async (req) => {
+      nextModel = req.model;
+      const input = JSON.parse(req.prompt);
+      // Private-category routine MUST NOT appear in shared pass inputs!
+      assert.equal(input.routines.some(r => r.id === 'financial-freedom'), false);
+      return {
+        status: 'completed',
+        text: JSON.stringify({
+          summary: 'Incremental pass.',
+          routineUpdates: [{ id: 'financial-freedom', dreamCompile: 'Should be blocked by shared pass', evidenceIds: ['chk:worktree-cleanup'] }],
+          memoryActions: [],
+          proposals: [],
+        }),
+      };
+    },
+  });
+  nextApp.runner.onActivity = (_id, event) => activityEvents.push(event);
+  const nextStart = startDream(root, nextApp, { trigger: 'manual', mode: 'incremental' });
+  assert.equal(nextStart.mode, 'incremental');
+  assert.equal(nextStart.tier, 'mid');
+  await dreamIdle(root);
+  assert.equal(nextModel, 'anthropic/claude-sonnet-4-5');
+  assert.equal(readDreamCompile(root, 'financial-freedom'), null, 'shared pass never writes private-category routine files');
+  assert.ok(activityEvents.some(e => e.type === 'tool_execution_start' && e.toolName === 'dream_batch'));
+  assert.ok(activityEvents.some(e => e.type === 'tool_execution_end' && e.toolName === 'dream_batch' && e.isError === false));
+  assert.ok(activityEvents.some(e => e.type === 'message_end' && e.message?.role === 'assistant'));
 });
