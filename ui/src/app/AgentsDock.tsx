@@ -21,7 +21,7 @@ import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
 import { agentInputOf, requestCanvasFocus } from './focus.ts'
-import { useGrids } from './grid-store.ts'
+import { addPreviewToGrid, useGrids } from './grid-store.ts'
 import { GridGlyph } from './GridGlyph.tsx'
 import { gridOf, inGrid, menuItems, namesOf, partnersIn, type Grid } from './grids.ts'
 import { agentControls, agentCounts, askAgent, atRest, othersCount, useAgentControl, useAgentWords, useRunningAgents, waitingRowWords, type RunningAgent } from './running-agents.ts'
@@ -192,6 +192,8 @@ export function AgentsDock() {
               ref={list}
               role="listbox"
               aria-label="Agents working now"
+              aria-keyshortcuts="Shift+Enter"
+              title="Shift+Enter adds the selected agent to the previous agent screen"
               aria-activedescendant={at === null ? undefined : `${id}-${agents[at]!.id}`}
               // Reached only by Down from an empty message (011 A11). Tab passes by, so it never swaps the canvas.
               tabIndex={-1}
@@ -231,6 +233,8 @@ export function AgentsDock() {
                   const next = stepped(current, event.key, agents.length)
                   if (next === 'input') backToInput()
                   else if (next !== current) select(next, event.key === 'ArrowDown' ? 1 : -1)
+                } else if (event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                  addPreviewToGrid(agents[current]!.id)
                 } else if (event.key === 'Enter') enter(current)
                 else if (event.key === 'Escape') backToInput()
                 else if (event.key === 'x' && !event.metaKey && !event.ctrlKey && !event.altKey) stop(agents[current]!)

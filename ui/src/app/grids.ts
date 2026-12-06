@@ -458,6 +458,21 @@ export function planDrop({ grids, page, dragged, target }: { grids: readonly Gri
   return { grids: next.filter((grid): grid is Grid => grid !== null), grid: made, active: dragged }
 }
 
+/** Keyboard add: try the committed page first, then other panes, without replacing or moving a pane already shown. */
+export function planAddAgent(grids: readonly Grid[], page: string | null, agent: string): DropPlan | null {
+  if (!page || page === agent) return null
+  const shown = gridOf(grids, page)
+  if (shown && inGrid(shown, agent)) return null
+  const pages = [page, ...(shown ? agentsOf(shown).filter((each) => each !== page) : [])]
+  for (const at of pages) {
+    for (const side of ['right', 'bottom'] as const) {
+      const plan = planDrop({ grids, page, dragged: agent, target: { kind: 'side', agent: at, side } })
+      if (plan) return plan
+    }
+  }
+  return null
+}
+
 // Leaving.
 
 /** The last of `joined` to join that is still `alive`, or the last of all. */

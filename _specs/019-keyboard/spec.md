@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["001-foundation"],
-  "updated": "2026-11-25"
+  "updated": "2026-12-05"
 }
 ---
 # Everything from the keyboard
@@ -38,6 +38,7 @@ The whole app can be used without touching the mouse. The message input is home.
   | Anywhere | Escape | One step back toward the message input |
   | Agents list | Down, Up | Move. The canvas follows the selection |
   | Agents list | Enter | Open the agent with the keyboard in its input |
+  | Agents list, walked from an agent's page | Shift+Enter | Put the selected agent on the screen beside the page open before the walk (`091-agents-in-a-grid`) |
   | Agent's input | Enter, Escape | Send to the agent, go back onto it in the list |
   | An agent's screen, Hobkin's mind | Control+O | Open every block of the steps, and close them all again |
   | Anywhere in the window while an agent's page is open | Control+X or Control+W | End the agent: the first press asks, as End does, and a second ends a durable hobkin or force stops a run (`034-durable-hobkins`) |

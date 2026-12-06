@@ -1,12 +1,47 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { canvasGrowth, useView } from '../src/app/view-store.ts'
+import { addPreviewToGrid, useGrids } from '../src/app/grid-store.ts'
+import { agentsOf } from '../src/app/grids.ts'
 import { resolveEscape, type KeyContext } from '../src/app/key-map.ts'
 import { withFixturePart } from './integration-fixture.ts'
 
 withFixturePart()
 
 const view = () => useView.getState()
+
+test('adding a dock preview commits the original screen and rejects invalid additions', () => {
+  const before = view()
+  const grids = useGrids.getState().grids
+  const css = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { escape: (value: string) => value } })
+  try {
+    useGrids.setState({ grids: [] })
+    view().openScreen('routines')
+    view().previewAgent('a1', 1)
+    assert.equal(addPreviewToGrid('a1'), false)
+    view().endAgentPreview()
+    assert.equal(view().screen, 'routines')
+    view().openAgentCanvas('a1')
+    view().previewAgent('a2', 1)
+    assert.equal(addPreviewToGrid('a2'), true)
+    assert.deepEqual(agentsOf(useGrids.getState().grids[0]!), ['a1', 'a2'])
+    assert.equal(view().previewFrom, null)
+    view().endAgentPreview()
+    assert.equal(view().openAgent, 'a2')
+    view().previewAgent('a1', -1)
+    const existing = useGrids.getState().grids
+    assert.equal(addPreviewToGrid('a1'), false)
+    assert.equal(useGrids.getState().grids, existing)
+    view().endAgentPreview()
+    assert.equal(view().openAgent, 'a2')
+  } finally {
+    useGrids.setState({ grids })
+    useView.setState(before, true)
+    if (css) Object.defineProperty(globalThis, 'CSS', css)
+    else Reflect.deleteProperty(globalThis, 'CSS')
+  }
+})
 
 test('a click on an agent in the list shows its canvas to stay as it is, and the chat keeps its room', () => {
   view().openScreen('routines')
