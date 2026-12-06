@@ -23,3 +23,18 @@ test('no home sees a Herdr pane, the real one live included', () => {
     }
   }
 })
+
+test("a host started from an agent's shell drops the turn and schedule tokens it inherited, the real one live included", () => {
+  for (const live of [false, true]) {
+    for (const real of [false, true]) {
+      const env: Record<string, string | undefined> = { HOBKIN_TURN: 'outer-turn', HOBKIN_SCHEDULE_TOKEN: 'outer-schedule', HOBKIN_RUN: 'Outer run', PATH: '/usr/bin' }
+
+      keepToSurroundings({ root: '/tmp/home', live, real }, env)
+
+      const named = `live ${live}, real ${real}`
+      assert.equal(env.HOBKIN_TURN, undefined, named)
+      assert.equal(env.HOBKIN_SCHEDULE_TOKEN, undefined, named)
+      assert.equal(env.PATH, '/usr/bin', named)
+    }
+  }
+})

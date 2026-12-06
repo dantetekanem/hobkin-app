@@ -154,9 +154,17 @@ const TURN_TOKEN = 'HOBKIN_TURN'
  * in its shell never reads a private memory.
  */
 function runEnvironment(request: Record<string, unknown>): { env?: NodeJS.ProcessEnv } {
-  if (!isEnv(request.env)) return {}
-  const { [TURN_TOKEN]: _turn, ...given } = request.env
-  return Object.keys(given).length > 0 ? { env: { ...process.env, ...given } } : {}
+  const { [TURN_TOKEN]: _turn, ...given } = isEnv(request.env) ? request.env : {}
+  const host = hostEnvironment()
+  if (Object.keys(given).length > 0) return { env: { ...host, ...given } }
+  return host === process.env ? {} : { env: host }
+}
+
+/** The host's environment for a run that is not a durable turn: without a turn's token the host itself inherited. */
+function hostEnvironment(): NodeJS.ProcessEnv {
+  if (process.env[TURN_TOKEN] === undefined) return process.env
+  const { [TURN_TOKEN]: _turn, ...host } = process.env
+  return host
 }
 
 /**
@@ -181,7 +189,7 @@ function withScheduling(
   if (!scheduling) return launch
   return {
     directions: `${launch.directions}\n\n${scheduleDirections(run)}`,
-    env: { ...(launch.env ?? process.env), ...scheduling },
+    env: { ...(launch.env ?? hostEnvironment()), ...scheduling },
   }
 }
 
