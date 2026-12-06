@@ -24,6 +24,7 @@
     "preview": "bun --bun vite preview",
     "typecheck": "bun --bun tsc -p tsconfig.json --noEmit",
     "test": "bun test --timeout 30000 --parallel=4 ./shared/test ./host/test ./ui/test ./integrations/*/test",
+    "test:ci": "bun test --timeout 120000 --parallel=2 ./shared/test ./host/test ./ui/test ./integrations/*/test",
     "test:backup:stress": "bun test ./host/test/backup.stress.ts",
     "check:contrast": "bun scripts/contrast.ts",
     "tauri": "bun --bun ./node_modules/@tauri-apps/cli/tauri.js",

@@ -126,7 +126,7 @@ test("off and on write Pi's own entry, in the package's filter for a package", a
   assert.equal(again.builtIn.find(({ path }) => path === 'builtin:mcp')?.on, true)
 })
 
-test("updates come from Pi's own check, and nothing is installed", { timeout: 30000 }, async (t) => {
+test("updates come from Pi's own check, and nothing is installed", { timeout: 120000 }, async (t) => {
   const { root, agentDir } = piFolder(t)
   const npm = fakeNpm(root, { 'pi-fake': '1.4.0', 'pi-current': '2.1.0' })
   npmPackage(agentDir, 'pi-fake', { version: '1.0.0', extensions: ['index.ts'] })

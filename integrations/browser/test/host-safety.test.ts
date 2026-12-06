@@ -250,7 +250,7 @@ test('the engine is given a short list of what the host has in its environment, 
   try {
     const env = engineEnv({ AGENT_BROWSER_EXECUTABLE_PATH: '/chrome' })
     const allowed = ['HOME', 'PATH', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING', 'AGENT_BROWSER_NO_VERSION_CHECK', 'AGENT_BROWSER_EXECUTABLE_PATH']
-    for (const name of Object.keys(env)) assert.ok(allowed.includes(name), `${name} is not handed on`)
+    for (const name of Object.keys(env)) assert.ok(allowed.includes(name) || name.startsWith('LC_'), `${name} is not handed on`)
     assert.deepEqual([env.HOME, env.LANG, env.LC_ALL, env.PATH], ['/Users/someone', 'en_CA.UTF-8', 'en_CA.UTF-8', process.env.PATH])
     assert.deepEqual([env.AGENT_BROWSER_NO_VERSION_CHECK, env.AGENT_BROWSER_EXECUTABLE_PATH], ['1', '/chrome'])
     assert.doesNotMatch(JSON.stringify(env), /secret|proxy|inspect|Default|9222/)

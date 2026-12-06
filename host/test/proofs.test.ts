@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -350,7 +350,8 @@ test('the tools are found where hobkin proof setup puts them', (t) => {
   const found = findTools(home, { PATH: '' })
   assert.equal(found.tlc, join(home, 'tools', 'tla', 'tla2tools.jar'))
   assert.equal(found.tlaps, join(home, 'tools', 'tlaps', 'bin', 'tlapm'))
-  assert.equal(found.java, null)
+  // With none in hobkin's tools, Java is what this machine has where Homebrew keeps it, or none.
+  assert.equal(found.java, ['/opt/homebrew/opt/openjdk/bin/java', '/usr/local/opt/openjdk/bin/java'].find((path) => existsSync(path)) ?? null)
 
   // The Java runtime it installs on a Mac without one.
   const java = join(home, 'tools', 'java', 'Contents', 'Home', 'bin', 'java')
