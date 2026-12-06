@@ -100,8 +100,9 @@ export function TiersLightbox() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(1080px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-clip rounded-[28px] bg-background shadow-float outline-none',
+            'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(1080px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-clip rounded-[28px] bg-background shadow-float outline-none [--hb-see:100%]',
             // Clipped, never scrolled: overflow hidden still scrolls from script and on focus, which moved the whole lightbox.
+            // Solid regardless of the window's background opacity, so the lightbox and its sliding model list never let what is underneath show through.
             // It rises into place with weight, and leaves quicker than it came.
             'transition-[translate,scale,opacity] duration-[440ms] ease-[var(--ease-drawer)]',
             'data-[starting-style]:-translate-y-[42%] data-[starting-style]:scale-[0.9] data-[starting-style]:opacity-0',
