@@ -128,7 +128,7 @@ Formal model (bounded A53, superseding the model-file portion of A35): [`ModelRe
 - A6. `packages/change-review/test/curate.test.ts` › "every node in one unit, worst level, same shape, parts past nine"
 - A7. `packages/change-review/test/story.test.ts` › "opening, setting, units by level, conclusion, and no level changed"
 - A8. `packages/change-review/test/pipeline.test.ts` › "the blind check runs once and changes no level"
-- A9. `packages/change-review/test/pipeline.test.ts` › "progress names the step and measures every one"
+- A9. `packages/change-review/test/pipeline.test.ts` › "progress names the step and measures every one". Bounded formal model: [`ReviewStepProgress.tla`](../tla/review/ReviewStepProgress.tla) and [`ReviewStepProgress.cfg`](../tla/review/ReviewStepProgress.cfg) check unit bounds and terminal timestamp presence for a single step under pipeline callback ordering; elapsed seconds, persistence and UI updates are outside the model.
 - A10. `host/test/change-review-host.test.ts` › "a finished change is reviewed once per commit, in the background"
 - A11. Retired.
 - A12. `ui/test/review-verdict-actions.test.ts` › "approve and approve-and-merge reach the host's verdict"
