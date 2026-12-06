@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
 import { pickFilePreferences, readFilePreferences } from './file-preferences.ts'
 import { persist } from 'zustand/middleware'
 import type { AppearanceRequest, Background, BorderColors, BuiltInTheme } from '#shared/protocol/appearance.ts'
@@ -31,6 +32,7 @@ interface MainChat {
 
 interface SettingsState extends BorderColors {
   movement: Movement
+  animationIdleSeconds: number
   /**
    * hobkin's little sounds as it talks and hops, and its chime for a notification (features/sound). Off until the user
    * turns it on. Settings saved before this was kept load with it off, as the store fills in what a saved state lacks.
@@ -104,6 +106,7 @@ interface SettingsState extends BorderColors {
   receive: (appearance: AppearanceRequest) => void
 
   setMovement: (movement: Movement) => void
+  setAnimationIdleSeconds: (seconds: number) => void
   setSound: (on: boolean) => void
   setSoundStyle: (style: SoundStyle) => void
   setMessageReveal: (mode: MessageReveal) => void
@@ -222,6 +225,9 @@ export const useSettings = create<SettingsState>()(
       },
 
       setMovement: (movement) => set({ movement }),
+      setAnimationIdleSeconds: (animationIdleSeconds) => {
+        if (validAnimationIdleSeconds(animationIdleSeconds)) set({ animationIdleSeconds })
+      },
       setSound: (sound) => set({ sound }),
       setSoundStyle: (soundStyle) => set({ soundStyle }),
       setMessageReveal: (messageReveal) => set({ messageReveal }),

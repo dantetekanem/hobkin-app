@@ -210,6 +210,8 @@ test('owned harness forwards only trusted policy while retaining closed admissio
 test('application close invalidates owned admission before waiting for main idle', { timeout: 1000 }, async () => {
   const order = [], app = new HobkinApplication(); app.openedAt = 0;
   app.runtime = { ownedLifecycle: { close: async () => order.push('owned') }, quitMain: async () => order.push('quit'),
+    // Closing records an abandoned turn for anything still talking; this test is about admission order, not that fact.
+    abandonTurns: () => {},
     idle: async () => { assert.equal(order[0], 'owned'); order.push('idle'); }, close: async () => order.push('close') };
   await app.close();
   assert.deepEqual(order, ['owned', 'quit', 'idle', 'close']);

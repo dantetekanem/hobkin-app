@@ -1,4 +1,4 @@
-import type { ModelChoice, TiersConfig } from '#shared/tiers/tiers.ts'
+import { TIER_IDS, resolveTier, type SlotReports, type ModelChoice, type TiersConfig } from '#shared/tiers/tiers.ts'
 
 /**
  * Sample models and tiers, so the lightbox can be used before the host supplies the real ones.
@@ -23,3 +23,10 @@ export const sampleTiers: TiersConfig = {
     max: { model: 'openai-codex/gpt-6-astra', effort: 'xhigh' },
   },
 }
+
+/** Both roles follow their tier on the scripted home until the user picks a child binding. */
+export const sampleSlots = Object.fromEntries(TIER_IDS.map((tier) => {
+  const { model, effort } = resolveTier(sampleTiers, tier)
+  const inherited = { engine: 'pi', model, effort, follows: 'tier', runs: true } as const
+  return [tier, { read: inherited, write: inherited }]
+})) as SlotReports

@@ -84,6 +84,13 @@ export function recordRunFinished(root, run) {
   const triage = reportTriage(run);
   recordEvent(root, 'run_finished', {
     ...runFacts(run),
+    // Performance names the actual engine and starting model, even when the host routes to Claude.
+    // Pi's admitted binding survives a failure before its receipt; Claude's legacy Pi placeholder does not.
+    ...(!run.result?.noModel && (run.result?.performance?.model || (run.harness === 'pi' && run.model)) ? {
+      model: run.result?.performance?.model ?? run.model,
+      effort: run.result?.performance?.effort ?? (run.harness === 'pi' ? run.effort : undefined),
+      engine: run.result?.performance?.engine ?? (run.harness === 'pi' ? 'pi' : undefined),
+    } : {}),
     status: run.status,
     ms,
     costBasis: 'run',

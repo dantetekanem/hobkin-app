@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.2 — 2026-12-05
+
+- Subagents can run on models from different providers, so a tier can read on one subscription's quota and write on another's, and every finished run records the model that ran it.
+- Every review score under 10 now carries its path to 10 in the engine: what to change, why, and the points it adds, including items hobkin's own rules add for gaps the review measured. The scorecard in the window comes next.
+- Work discovery and change review can propose property-based tests, with Hegel bundled for them.
+- An agent can be put on the screen from the keyboard, and switching between agents does less work.
+- hobkin's runtime moves to Pi 1.8.0, pi-autoresearch 2.3 and 2.4's renamed tools are drawn (setup installs 2.4.0), and Tauri moves to 2.13, Babel to 8.1.5, and Lucide, shadcn and the React Vite plugin to their latest.
+- Every pull request now runs the tests and the type check on GitHub.
+- A host started from an agent's shell no longer passes that agent's turn and schedule tokens to its own runs. The Change models lightbox stays opaque whatever the window's opacity, the animation idle delay is configurable, and local skills load by path.
+
+## 0.5.1 — 2026-12-05
+
+- Security: the app's lockfile no longer carries a vulnerable minimatch, and hobkin's runtime moves to patched cross-spawn, minimatch and ws. `bun audit` is clean for both.
+- Nerd stats loads its readings only when you open the panel, so the app starts with less code to read.
+- Markdown links file paths without copying every node list, so long messages with paths render about three times faster.
+- Work reuses its look rules between a forecast's two windows, so planning many projects takes a fraction of the time.
+- Backups now keep the window's settings file, and Claude Code's subagents were checked live in the panel under the input.
+- Work's control and queue tests fail with a message instead of hanging, and the repository's spec and runtime tests pass again on main.
+
+## 0.5.0 — 2026-12-05
+
+- First-class Antigravity CLI (`agy`) support across Hobkin. Start durable Antigravity hobkins from Command+N, or route Work, delegated jobs, routines, and individual tiers to Antigravity in Settings → Subscriptions and Models. Settings shows your Google AI plan and rolling quota, lists clean base models with each model's supported thinking levels, and excludes the legacy `pi-antigravity` extension.
+- Durable Antigravity hobkins keep warm ACP session continuity between turns and resume without changing the system prompt, keeping prompt caches warm. Mid-turn steering, follow-ups, take-back, and interrupts confirm delivery, `/model` and `/effort` switch live, and context usage and automatic or manual compactions drive the context meter.
+- Antigravity's native tools render in Hobkin's UI: `invoke_subagent` and `swarm` appear live in the shared subagents panel under the input (alongside Claude Code's subagents and `pi-extended-teams`), `update_steps` projects into the pinned task bar, `ask_question` opens Hobkin's Question Sheet, and Antigravity sessions get their own Gemini sparkle pal.
+- Antigravity agents inherit Hobkin's memories, directions, Hobkin and enabled Pi skills, `hobkin` CLI commands (`memory`, `tell`, `schedule`, `canvas`, `widgets`, `link`, `review`, `reports`, `work`), and Hobkin's drop-in MCP integrations.
+- Claude Code's subagents also appear live under the agent's input in the shared subagents panel.
+- Reviews now appear under Work with pull request references, Work startup failures explain what went wrong more clearly, Action Items show project, change and creation time, and confirmation questions offer quick replies.
+- Internet outages show with bounded retries, local file cards render in Chat, chat screenshots restore after restart, active thinking verbs stay animated, Ctrl+W works alongside Ctrl+X to end an agent, and cache miss notices drop their surrounding box.
+
 ## 0.4.15 — 2026-12-04
 
 - Up to six agents can share the screen, never more than three across or two down: two by two, three in a row, three by two, or a shape in between. Drop an agent on the edge of a page to put it beside that page, or on its middle to take its place. Drag a page by its face onto another page to move it there or swap the two, and drag any line between pages to resize them.

@@ -22,7 +22,7 @@ export function contextReading(value) {
   const { engine, auto, compacting, compactAt, keepRecent, windowRemembered } = value;
   const tokens = value.tokens === null ? null : count(value.tokens);
   const window = value.window === null ? null : positive(value.window);
-  if (engine !== 'pi' && engine !== 'claude') return null;
+  if (engine !== 'pi' && engine !== 'claude' && engine !== 'antigravity') return null;
   if (tokens === undefined || window === undefined) return null;
   if (auto !== null && typeof auto !== 'boolean') return null;
   if (compactAt !== undefined && count(compactAt) === undefined) return null;

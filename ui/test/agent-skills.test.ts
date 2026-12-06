@@ -51,6 +51,7 @@ test('the skills an agent loaded, each once, in the order first loaded, from loa
     // The same skill again, by each way, counts once, where it was first loaded.
     piRead('5', `${SKILLS}/humanizer/SKILL.md`),
     loadSkill('6', 'agentic-search'),
+    call('path', 'load_skill', { name: 'elsewhere/reference.md' }, `Skill: humanizer\nFolder: ${SKILLS}/humanizer\n\nUse the guide.`),
     claudeSkill('7', 'anthropic-skills:pdf'),
   ]
 

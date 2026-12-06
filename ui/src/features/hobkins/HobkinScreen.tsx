@@ -85,7 +85,7 @@ import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './
 import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
 import { timeOfTurn, useDrawnSteps, useHeldJobs, useNewestFirst, useWholeJobs } from './turn-steps.ts'
 import { useConversation, useMarkSeen, usePageShown } from './use-conversation.ts'
-import { useOnClaudeCode } from './use-pal.ts'
+import { usePalKind } from './use-pal.ts'
 import { usePageSlash, type CommandAnswer } from '@/features/work/use-agent-slash.ts'
 import { CommandAnswerCard } from '@/features/work/CommandAnswer.tsx'
 import { AgentSlashOver } from '@/features/work/AgentSlashOver.tsx'
@@ -437,7 +437,7 @@ const HOBKIN_END = 'Its turn stops and it leaves the list. Its conversation stay
 /** The hobkin's header: its face, its name, renamed in place, and what it runs on. */
 function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean }) {
   const agent = useAgent(hobkinAgentId(id))
-  const onClaudeCode = useOnClaudeCode(id, hobkin)
+  const pal = usePalKind(id, hobkin)
   const warning = useNewHobkin((store) => store.started?.id === id ? store.started.warning : null)
   const status = useStopResult(hobkin?.run ?? null) ?? warning
   const title = hobkin?.title ?? (state === 'starting' ? 'Starting the new hobkin' : 'This hobkin has ended')
@@ -455,9 +455,9 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       agentId={hobkinAgentId(id)}
       split={split}
       face={
-        // On Claude Code the crab pal stands beside the face, and while it waits long they fall asleep together.
-        onClaudeCode ? (
-          <Pals id={id} hue={hueOf(id)} size={48} mood={mood} working={hobkin?.state === 'working'} restingSince={hobkin?.waiting ? Date.parse(hobkin.waiting.since) : undefined} />
+        // On Claude Code or Antigravity the companion pal stands beside the face, and while it waits long they fall asleep together.
+        pal ? (
+          <Pals pal={pal} id={id} hue={hueOf(id)} size={48} mood={mood} working={hobkin?.state === 'working'} restingSince={hobkin?.waiting ? Date.parse(hobkin.waiting.since) : undefined} />
         ) : (
           <AgentHood hue={hueOf(id)} size={48} mood={mood} working={hobkin?.state === 'working'} />
         )

@@ -316,9 +316,10 @@ function HelperBody({ child, hue }: { child: RunChild; hue: number }) {
   )
 }
 
-/** Where hobkin read a teams agent from, and that it only shows it. */
+/** Where hobkin read a subagent from, and that it only shows it. */
 function sourceNote(agent: ShownTeamsAgent): string {
   if (agent.from === 'claude') return 'From Claude Code’s own stream of the run.'
+  if (agent.from === 'antigravity') return 'Read from Antigravity’s subagent transcript.'
   return agent.from === 'teams' ? 'Read from pi-extended-teams’ own files.' : 'From the run’s own calls to pi-extended-teams.'
 }
 

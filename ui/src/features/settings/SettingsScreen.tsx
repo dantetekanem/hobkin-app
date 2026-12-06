@@ -1,7 +1,9 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type ReactNode } from 'react'
+import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
+import { ANIMATION_IDLE } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
 import { Rise } from '@/app/Reveal.tsx'
@@ -27,6 +29,8 @@ import { MemoryTile } from './MemoryTile.tsx'
 import { PetTile } from './PetTile.tsx'
 import { ReviewTile } from './ReviewTile.tsx'
 import { ShortReportsTile } from './ShortReportsTile.tsx'
+import { AntigravityTile } from './AntigravityTile.tsx'
+import { useReadAntigravity } from './antigravity-store.ts'
 import { ClaudeCodeTile } from './ClaudeCodeTile.tsx'
 import { useReadClaudeCode } from './claude-code-store.ts'
 import { SubscriptionsTile } from './SubscriptionsTile.tsx'
@@ -56,7 +60,7 @@ import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
  * This file is the entry the frame mounts. Spec: 020-settings.
  */
 export function SettingsScreen() {
-  const settingsFile = useSettingsFileStatus()
+  const syncProblem = useSettingsFileStatus((state) => state.problem)
   const closeSettings = useView((view) => view.closeSettings)
   const root = useRef<HTMLDivElement | null>(null)
   useStops(root)
@@ -78,7 +82,13 @@ export function SettingsScreen() {
         <ShortReportsTile />
         <CatchUpTile />
         <SubscriptionsTile />
-        <ClaudeCodeTile />
+        <Tile name="Agent providers" value="Where agents run" className="col-span-full">
+          <p className="text-[13px] text-muted-foreground">Choose where work, delegated jobs and routines run. The chat stays on Pi.</p>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] gap-3">
+            <ClaudeCodeTile />
+            <AntigravityTile />
+          </div>
+        </Tile>
         <TypeTile />
         <OpacityTile />
         <DailyBudget />
@@ -94,9 +104,8 @@ export function SettingsScreen() {
         <SetupAgainTile />
       </div>
       <NotificationsLine className="mx-auto mt-6 max-w-[60ch] text-center text-[13px] text-muted-foreground" />
-      {settingsFile.path && <p className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
-        Window preferences: <code className="select-all break-all">{settingsFile.path}</code>. Edit the JSON, then refocus this window.
-        {settingsFile.problem && <span role="status" className="block">Could not sync preferences: {settingsFile.problem}</span>}
+      {syncProblem && <p role="status" className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
+        Could not sync preferences: {syncProblem}
       </p>}
       <AboutLine />
       <section aria-label="Nerd stats" className="absolute top-5 right-16 z-10">
@@ -121,6 +130,19 @@ export function Tile({ name, value, className, children }: { name: string; value
         {children}
       </section>
     </Rise>
+  )
+}
+
+/** One provider's controls in the shared settings card. Long option lists wrap within their column. */
+export function AgentProviderSection({ name, value, children }: { name: string; value: string; children: ReactNode }) {
+  return (
+    <section aria-label={name} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4 [&_[role=radiogroup]]:max-w-full [&_[role=radiogroup]]:flex-wrap">
+      <header>
+        <h3 className="font-heading text-[16px] font-semibold">{name}</h3>
+        <p className="text-[13px] text-muted-foreground">{value}</p>
+      </header>
+      {children}
+    </section>
   )
 }
 
@@ -460,11 +482,14 @@ function Models() {
   const checks = useTiers((state) => state.checks)
   const models = useModelChoices()
   const openTiers = useTiers((state) => state.openTiers)
-  // The tiers that run on Claude Code, once the host has said (033-claude-code-agents).
+  // The tiers that run on Claude Code or Antigravity, once the host has said.
   const claude = claudeTiersOf(useReadClaudeCode()?.settings) ?? {}
+  const agy = useReadAntigravity()
+  const antigravity = antigravityTiersOf(agy?.settings) ?? {}
+  const antigravityModels = agy?.status.models ?? []
   const rows = [
     { label: 'hobkin', model: models.find(({ id }) => id === config.lead.model)?.name ?? config.lead.model, effort: config.lead.effort, follows: null },
-    ...TIER_IDS.map((tier) => ({ label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models) })),
+    ...TIER_IDS.map((tier) => ({ label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models, antigravity, antigravityModels) })),
   ]
 
   return (
@@ -663,6 +688,8 @@ const MOVEMENT_SAYS: Record<Movement, string> = {
 function MovementTile() {
   const movement = useSettings((state) => state.movement)
   const setMovement = useSettings((state) => state.setMovement)
+  const idleSeconds = useSettings((state) => state.animationIdleSeconds)
+  const setIdleSeconds = useSettings((state) => state.setAnimationIdleSeconds)
 
   return (
     <Tile name="Movement" value={MOVEMENTS.find((option) => option.value === movement)!.label} className="col-span-3 @max-[820px]:col-span-2">
@@ -671,6 +698,21 @@ function MovementTile() {
         <Hob mood={movement === 'lively' ? 'happy' : 'idle'} size={72} still={movement === 'still'} />
       </div>
       <Choice label="Movement" value={movement} options={MOVEMENTS} onChoose={(value) => setMovement(value)} />
+      <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+        <span>Rest animations after {idleSeconds} seconds without input</span>
+        <input
+          data-stop=""
+          type="range"
+          aria-label="Animation idle delay"
+          aria-valuetext={`${idleSeconds} seconds`}
+          min={ANIMATION_IDLE.min}
+          max={ANIMATION_IDLE.max}
+          step={1}
+          value={idleSeconds}
+          onChange={event => setIdleSeconds(event.currentTarget.valueAsNumber)}
+          className="w-full accent-current"
+        />
+      </label>
     </Tile>
   )
 }

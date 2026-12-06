@@ -114,9 +114,9 @@ test('the catalog lists what Pi has on at user level and installs nothing', asyn
   assert.deepEqual(tree(agentDir), before, 'nothing is written into the Pi folder');
 });
 
-test('pi-emote is never offered, and the three the main chat leaves out are offered to the other kinds only', async t => {
+test('pi-emote and pi-antigravity are never offered, and the three the main chat leaves out are offered to the other kinds only', async t => {
   const { base, agentDir } = folders(t);
-  const names = ['pi-emote', 'pi-memory', 'pi-scheduler', 'pi-cache-compact-preserved-messages', 'pi-chrome'];
+  const names = ['pi-emote', 'pi-antigravity', 'pi-memory', 'pi-scheduler', 'pi-cache-compact-preserved-messages', 'pi-chrome'];
   write(join(agentDir, 'settings.json'), JSON.stringify({ packages: names.map(name => `../packages/${name}`) }));
   for (const name of names) {
     pkg(join(base, 'packages', name), { name, pi: { extensions: ['./index.mjs'] } });
@@ -128,6 +128,7 @@ test('pi-emote is never offered, and the three the main chat leaves out are offe
   const offered = name => items.get(`package:../packages/${name}`).offered;
 
   assert.deepEqual(offered('pi-emote'), { main: false, background: false, work: false, durable: false });
+  assert.deepEqual(offered('pi-antigravity'), { main: false, background: false, work: false, durable: false });
   for (const name of ['pi-memory', 'pi-scheduler', 'pi-cache-compact-preserved-messages']) {
     assert.deepEqual(offered(name), { main: false, background: true, work: true, durable: true }, name);
     assert.equal(typeof items.get(`package:../packages/${name}`).notOffered.main, 'string', `${name} says why not the main chat`);

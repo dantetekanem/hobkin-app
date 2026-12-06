@@ -936,7 +936,8 @@ test('where a part runs from, its tests and its zone set no level: the same part
 
 test('a whole review of the mentions change comes out rated, at its commit, and the ratings change no unit, story, level or answer', async (t) => {
   const { repo, base, head, out } = mentionsProject(t)
-  const score = (value: number, evidence: string, fact: string) => ({ score: value, evidence, facts: [fact] })
+  // Each score under 10 comes with its path to 10 (spec 088), so a complete answer needs no second call.
+  const score = (value: number, evidence: string, fact: string) => ({ score: value, evidence, facts: [fact], items: [{ at: 'n1', do: 'Add a request test that counts the lookups.', why: 'Proves the lookups stay bounded.', gain: 10 - value, effort: 'small', by: 'reviewer' }] })
   const needs = {
     kind: 'performance',
     missing: 'A request test that counts the lookups.',
@@ -973,7 +974,16 @@ test('a whole review of the mentions change comes out rated, at its commit, and 
   assert.equal(once.notRated?.tries, 1)
 
   // No monitoring is known for this project, so the visibility the Reviewer gave is a guess: it is 3 by rule, and says so.
-  assert.deepEqual(rated.needs, { ...needs, scores: { ...needs.scores, visibility: { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true } }, head, by: 'change-review', monitoring: 'unknown' })
+  const withoutPaths = (scores: Record<string, object>) => Object.fromEntries(Object.entries(scores).map(([name, { items: _items, ...kept }]: [string, { items?: unknown }]) => [name, kept]))
+  assert.deepEqual({ ...rated.needs, scores: withoutPaths(rated.needs!.scores) }, { ...needs, scores: withoutPaths({ ...needs.scores, visibility: { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true } }), head, by: 'change-review', monitoring: 'unknown' })
+  // The paths to 10: the measured gaps' items by rule (the unproven script, no monitoring known), the Reviewer's elsewhere.
+  assert.deepEqual(Object.entries(rated.needs!.scores).map(([name, kept]) => [name, kept.items?.map(({ at, gain, by }) => `${at} +${gain} ${by}`)]), [
+    ['coverage', ['d1 +2 rule']],
+    ['proof', ['n1 +2 reviewer']],
+    ['safety', ['n1 +1 reviewer']],
+    ['visibility', ['project +7 rule']],
+    ['rollback', ['n1 +1 reviewer']],
+  ])
   assert.equal(rated.notRated, undefined)
   assert.ok(rated.problems.includes('From the Reviewer: needs.scores.visibility: a visibility rating was given with no monitoring known, and was not kept'), rated.problems.join('\n'))
   const saved = JSON.parse(readFileSync(join(out, 'graph.json'), 'utf8')) as { needs?: unknown }

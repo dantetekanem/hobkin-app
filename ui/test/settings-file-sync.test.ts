@@ -70,7 +70,7 @@ test('manual file + legacy mirror: overlays the file, replays offline leaves aft
   const root = mkdtempSync(join(tmpdir(), 'hobkin-window-settings-'))
   try {
     const file = new UiSettingsFile(root), path = join(root, 'ui-settings.json')
-    writeFileSync(path, JSON.stringify({ movement: 'still', workingVerbs: { thinking: 'Beans', running: 'Go' }, unknownNote: 'Keep on disk' }))
+    writeFileSync(path, JSON.stringify({ movement: 'still', animationIdleSeconds: 45, workingVerbs: { thinking: 'Beans', running: 'Go' }, unknownNote: 'Keep on disk' }))
     let ui: Record<string, unknown> = { sound: true, movement: 'system' }, checkpoint: [boolean, string[][]] = [true, []]
     const problems: string[] = []
     const make = () => new SettingsSync({ local: () => ui, apply: values => { ui = values }, read: async () => file.read({}),
@@ -79,14 +79,17 @@ test('manual file + legacy mirror: overlays the file, replays offline leaves aft
     }, ...checkpoint)
     let sync = make()
     await sync.refresh()
-    assert.equal(ui.movement, 'still'); assert.equal(ui.sound, true); assert.equal(ui.unknownNote, undefined)
+    assert.equal(ui.movement, 'still'); assert.equal(ui.animationIdleSeconds, 45); assert.equal(ui.sound, true); assert.equal(ui.unknownNote, undefined)
     const saved = JSON.parse(readFileSync(path, 'utf8')); assert.equal(saved.unknownNote, 'Keep on disk')
-    ui = { ...ui, workingVerbs: { thinking: 'Snacking', running: 'Go' } }; sync.changed()
+    ui = { ...ui, animationIdleSeconds: 90, workingVerbs: { thinking: 'Snacking', running: 'Go' } }; sync.changed()
     writeFileSync(path, '{'); await sync.refresh()
     assert.ok(problems.length); assert.equal(readFileSync(path, 'utf8'), '{')
     writeFileSync(path, JSON.stringify({ ...saved, movement: 'lively', workingVerbs: { ...saved.workingVerbs, running: 'Zooming' } }))
     sync.stop(); sync = make(); await sync.refresh()
     assert.deepEqual(ui.workingVerbs, { thinking: 'Snacking', running: 'Zooming' }); assert.equal(ui.movement, 'lively')
+    assert.equal(ui.animationIdleSeconds, 90); assert.equal(JSON.parse(readFileSync(path, 'utf8')).animationIdleSeconds, 90)
+    writeFileSync(path, JSON.stringify({ ...saved, animationIdleSeconds: 120 })); await sync.refresh()
+    assert.equal(ui.animationIdleSeconds, 120, 'main Hobkin can edit the JSON and refocus refreshes the choice')
     assert.deepEqual(checkpoint, [false, []]); assert.equal(JSON.parse(readFileSync(path,'utf8')).unknownNote,'Keep on disk')
     writeFileSync(path, '{}'); await sync.refresh(); assert.deepEqual(ui, {}, 'after migration, removing a field resets it')
   } finally { rmSync(root, { recursive: true, force: true }) }

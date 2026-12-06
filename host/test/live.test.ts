@@ -153,7 +153,7 @@ test('a live host started inside Herdr touches no pane, and what its agent runs 
 
 test("the model the user chooses is saved in hobkin's config, and the open conversation answers with it at once", async (t) => {
   const server = await fakeModelServer(t, (request) => ({ text: `Reply from ${request.model}.` }))
-  const agent = piFolderFor(t, server.baseUrl, { providers: ['deepseek', 'groq'] })
+  const agent = piFolderFor(t, server.baseUrl, { providers: ['deepseek', 'openrouter'] })
   process.env.PI_CODING_AGENT_DIR = agent
   const root = join(temporaryDirectory(t), 'home')
   const opened: string[] = []
@@ -170,29 +170,29 @@ test("the model the user chooses is saved in hobkin's config, and the open conve
     [{ model: 'anthropic/claude-test' }, /Anthropic is not connected/],
     [{ model: 'nobody/model' }, /Pi has no provider named nobody/],
     [{ model: 'deepseek/no-such-model' }, /Pi knows no DeepSeek model named no-such-model/],
-    [{ model: 'groq/llama-3.3-70b-versatile', effort: 'high' }, /thinking levels: off\b/],
+    [{ model: 'openrouter/amazon/nova-micro-v1', effort: 'high' }, /thinking levels: off\b/],
   ]
   for (const [args, reason] of refusals) {
     const refused = await client.command('models.select', args)
     assert.equal(!refused.ok && refused.error.code, 'unavailable', JSON.stringify(args))
     assert.match(!refused.ok ? refused.error.message : '', reason)
   }
-  const unknownLevel = await client.command('models.select', { model: 'groq/llama-3.3-70b-versatile', effort: 'turbo' })
+  const unknownLevel = await client.command('models.select', { model: 'openrouter/amazon/nova-micro-v1', effort: 'turbo' })
   assert.equal(!unknownLevel.ok && unknownLevel.error.code, 'invalid-arguments')
   assert.deepEqual(saved(), { cwd: root, model: null, effort: 'medium' })
 
   // The choice goes where hobkin keeps it, and the open conversation answers with it at once.
-  const chosen = await client.run('models.select', { model: 'groq/llama-3.3-70b-versatile', effort: 'off' })
-  assert.deepEqual(chosen, { ok: true, model: 'groq/llama-3.3-70b-versatile', effort: 'off', applied: true })
-  assert.deepEqual(saved(), { cwd: root, model: 'groq/llama-3.3-70b-versatile', effort: 'off' })
-  await client.until((view) => view.snapshot.main?.model === 'groq/llama-3.3-70b-versatile', 'the conversation on the chosen model')
+  const chosen = await client.run('models.select', { model: 'openrouter/amazon/nova-micro-v1', effort: 'off' })
+  assert.deepEqual(chosen, { ok: true, model: 'openrouter/amazon/nova-micro-v1', effort: 'off', applied: true })
+  assert.deepEqual(saved(), { cwd: root, model: 'openrouter/amazon/nova-micro-v1', effort: 'off' })
+  await client.until((view) => view.snapshot.main?.model === 'openrouter/amazon/nova-micro-v1', 'the conversation on the chosen model')
   await client.run('conversation.send', { text: 'hello' })
-  await client.until((view) => reply(view, 'Reply from llama-3.3-70b-versatile.'), 'the reply from the chosen model')
-  assert.deepEqual(server.requests.map(({ model }) => model), ['llama-3.3-70b-versatile'])
+  await client.until((view) => reply(view, 'Reply from amazon/nova-micro-v1.'), 'the reply from the chosen model')
+  assert.deepEqual(server.requests.map(({ model }) => model), ['amazon/nova-micro-v1'])
 
   // The next start opens on it.
   await host.close()
   const next = await Client.connect(await hostFor(t, live))
-  assert.equal((await next.live()).snapshot.main?.model, 'groq/llama-3.3-70b-versatile')
+  assert.equal((await next.live()).snapshot.main?.model, 'openrouter/amazon/nova-micro-v1')
   assert.deepEqual(opened, [], 'nothing asked for a browser')
 })

@@ -139,6 +139,34 @@ mod tests {
         }
     }
 
+    #[hegel::test]
+    fn generated_paths_keep_each_usable_folder_in_first_seen_order_with_node_last(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        // A small shared domain makes repeated folders and overlap with the carried Node likely.
+        let usable = ["/bin", "/usr/bin", "/node/bin", "/with space/bin", "/日本語/bin", "relative/bin"];
+        let candidates = [usable.as_slice(), &["", "/bad:name"]].concat();
+        let folders = tc.draw(gs::vecs(gs::sampled_from(candidates.as_slice())).max_size(30));
+        let node = tc.draw(gs::optional(gs::sampled_from(candidates.as_slice())));
+        let input: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
+
+        // Model the result by ranking each usable candidate by its first input position,
+        // or after the entire input if it is the carried Node. Compare the exact PATH string.
+        let mut ranked: Vec<_> = usable
+            .iter()
+            .filter_map(|&folder| {
+                if Some(folder) == node {
+                    Some((folders.len(), folder))
+                } else {
+                    folders.iter().position(|&entry| entry == folder).map(|index| (index, folder))
+                }
+            })
+            .collect();
+        ranked.sort_unstable();
+        let expected = ranked.iter().map(|&(_, folder)| folder).collect::<Vec<_>>().join(":");
+        assert_eq!(combine(&input, node.map(Path::new)), OsString::from(expected));
+    }
+
     #[test]
     fn the_path_keeps_its_order_once_each_with_the_carried_node_last() {
         let folders: Vec<PathBuf> =

@@ -7,8 +7,9 @@ export interface SlashCommand {
   /**
    * `hobkin`: one of hobkin's own. `pi`: an extension command, prompt template or skill Pi offers for the session.
    * `claude`: one of Claude Code's own, for an agent on Claude Code (079-claude-code-commands).
+   * `antigravity`: one of Antigravity CLI's own commands or skills, for an agent on Antigravity (092-antigravity-cli).
    */
-  source: 'hobkin' | 'pi' | 'claude'
+  source: 'hobkin' | 'pi' | 'claude' | 'antigravity'
   /** How often the user has run it. */
   count: number
 }

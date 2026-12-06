@@ -14,6 +14,7 @@ import {
   partnersIn,
   placesOf,
   planDrop,
+  planAddAgent,
   pruneGrids,
   rectIn,
   resized,
@@ -63,6 +64,21 @@ test('the drop lands on the side nearest the pointer, and nowhere off the page o
   assert.equal(dropTarget({ ...alone, point: { x: 900, y: 400 }, dragged: 'a' }), null, 'an agent on its own page')
   assert.equal(dropTarget({ ...alone, point: { x: -10, y: 400 }, dragged: 'b' }), null, 'off the page')
   assert.equal(dropTarget({ ...alone, page: null, point: { x: 900, y: 400 }, dragged: 'b' }), null, 'no agent page open')
+})
+
+test('keyboard add uses the committed page, fills available grid space and never replaces a page', () => {
+  assert.deepEqual(shape(planAddAgent([], 'a', 'b')?.grid), shape(sideBySide('a', 'b')))
+  assert.equal(planAddAgent([], null, 'b'), null)
+  assert.equal(planAddAgent([], 'a', 'a'), null)
+  const existing = sideBySide('a', 'b', 'c')
+  assert.equal(planAddAgent([existing], 'a', 'b'), null)
+  const four = planAddAgent([existing], 'a', 'd')!
+  assert.deepEqual(shape(four.grid), shape(grid('row', [line(['a', 'd']), one('b'), one('c')])))
+  const five = planAddAgent(four.grids, 'd', 'e')!
+  const six = planAddAgent(five.grids, 'e', 'f')!
+  assert.equal(six.grid.joined.length, 6)
+  assert.equal(planAddAgent(six.grids, 'a', 'g'), null)
+  assert.equal(existing.joined.length, 3)
 })
 
 test('the pages of a grid share the room with a gap between them', () => {

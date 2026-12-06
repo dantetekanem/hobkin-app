@@ -22,7 +22,7 @@ const FIRST_OF = { thinking_delta: 'thinking', toolcall_delta: 'tool', text_delt
 // call, hobkin starting the run itself, or, with nothing known, the prompt.
 const ORIGINS = ['window', 'host', 'tool', 'run', 'prompt'];
 const KINDS = ['main', 'durable', 'helper', 'work', 'routine', 'session', 'other'];
-const ENGINES = ['pi', 'claude'];
+const ENGINES = ['pi', 'claude', 'antigravity'];
 const STEP_FIELDS = ['at', 'first', 'text', 'end', 'input', 'cacheRead', 'output'];
 const MOST_STEPS = 24;
 // The window, hobkin and its agents read one machine's clock, so a moment is only a little "ahead" by rounding.

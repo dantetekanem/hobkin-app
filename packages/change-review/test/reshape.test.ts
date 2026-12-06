@@ -136,12 +136,12 @@ test('a zone rename preserves the assessment of a checked model', () => {
       added: new Set(), claims: [], alone: () => false, zones: [{ id: zone, label: 'Original' }],
     })
     const expectedLevel = result === 'holds' ? 'safe' : 'mid'
-    const allowed = (candidate: ReviewNode) => candidate.zone === zone && candidate.level.current === expectedLevel && !candidate.critical
+    const allowed = (candidate: ReviewNode) => candidate.zone === zone && candidate.level?.current === expectedLevel && !candidate.critical
 
     assert.equal(renamed.zones[zone], 'Proofs')
     assert.equal(renamed.layout, null)
     assert.ok(allowed(renamed.nodes[0]!))
-    assert.equal(allowed({ ...renamed.nodes[0]!, level: { ...renamed.nodes[0]!.level, current: 'high' } }), false)
+    assert.equal(allowed({ ...renamed.nodes[0]!, level: { ...renamed.nodes[0]!.level!, current: 'high' } }), false)
   }
 })
 

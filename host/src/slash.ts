@@ -5,6 +5,7 @@ import type { HobkinApplication } from 'hobkin/src/cli/application.mjs'
 import type { SlashAgent, SlashCommand, SlashOutcome } from '#shared/protocol/slash.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 import { claudeModelOf, CLAUDE_LEVELS } from '#shared/tiers/claude-code.ts'
+import type { AntigravityCommand } from './antigravity/commands.ts'
 import type { ClaudeCommand, ShowRequest } from './claude-code/commands.ts'
 import { Unavailable } from './commands.ts'
 
@@ -155,14 +156,22 @@ export interface ClaudeCommandSource {
   show(request: ShowRequest): Promise<string>
 }
 
+/** Antigravity CLI's own commands for a folder, and its direct answer to `/usage` (`antigravity/commands.ts`). */
+export interface AntigravityCommandSource {
+  list(cwd: string): Promise<AntigravityCommand[]>
+  show(name: string): Promise<string>
+}
+
 /** An agent on Claude Code as its commands need it: its folder, its Claude session and what it runs on. */
 type ClaudeAgent = Omit<ShowRequest, 'name' | 'args'>
 
 /**
- * What an agent runs on, as its commands go: Pi, whose session offers them, or Claude Code. `agent` is null when this
- * host offers none of Claude Code's commands, or the agent has no folder to ask them for.
+ * What an agent runs on, as its commands go: Pi, Claude Code, or Antigravity CLI.
  */
-type AgentOn = { engine: 'pi' } | { engine: 'claude'; agent: ClaudeAgent | null }
+type AgentOn =
+  | { engine: 'pi' }
+  | { engine: 'claude'; agent: ClaudeAgent | null }
+  | { engine: 'antigravity'; cwd: string | null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const sessionOf = (value: unknown): string | null => (typeof value === 'string' && UUID.test(value) ? value : null)
@@ -180,6 +189,10 @@ export interface SlashOptions {
   claude?: ClaudeCommandSource
   /** Whether the host sent this run to Claude Code (`ClaudeRuns`). */
   onClaudeCode?: (run: RunSummary) => boolean
+  /** Antigravity CLI's commands, for an agent on Antigravity (`092-antigravity-cli`). */
+  antigravity?: AntigravityCommandSource
+  /** Whether the host sent this run to Antigravity CLI (`AntigravityRuns`). */
+  onAntigravity?: (run: RunSummary) => boolean
 }
 
 export class SlashCommands {
@@ -229,6 +242,7 @@ export class SlashCommands {
       const sessions = app as AgentSessions | null
       const on = await this.agentOn(sessions, agent)
       if (on.engine === 'pi') return this.piRows(await agentCommands(sessions, agent))
+      if (on.engine === 'antigravity') return on.cwd ? this.antigravityRows(await this.antigravityOffers(on.cwd)) : []
       return on.agent ? this.claudeRows(await this.claudeOffers(on.agent.cwd)) : []
     }
 
@@ -244,6 +258,10 @@ export class SlashCommands {
       const sessions = app as unknown as AgentSessions
       const on = await this.agentOn(sessions, agent)
       if (on.engine === 'pi') return this.runForAgent(sessions, agent, name, args)
+      if (on.engine === 'antigravity') {
+        if (!on.cwd) throw Error(`There is no command ${name}.`)
+        return this.runForAntigravity(sessions, agent, on.cwd, name, args)
+      }
       if (!on.agent) throw Error(`There is no command ${name}.`)
       return this.runForClaude(sessions, agent, on.agent, name, args)
     }
@@ -264,7 +282,12 @@ export class SlashCommands {
   /** A run the host sent to Claude Code, with its folder, its session by its harness id, and what it runs on. */
   private runOn(runId: string): AgentOn {
     const run = this.options.runs?.().find(({ id }) => id === runId)
-    if (!run || !this.options.onClaudeCode?.(run)) return { engine: 'pi' }
+    if (!run) return { engine: 'pi' }
+    if (this.options.onAntigravity?.(run)) {
+      if (!this.options.antigravity || typeof run.cwd !== 'string') return { engine: 'antigravity', cwd: null }
+      return { engine: 'antigravity', cwd: run.cwd }
+    }
+    if (!this.options.onClaudeCode?.(run)) return { engine: 'pi' }
     if (!this.options.claude || typeof run.cwd !== 'string') return { engine: 'claude', agent: null }
 
     const { harnessId } = run as RunSummary & { harnessId?: unknown }
@@ -278,8 +301,7 @@ export class SlashCommands {
   }
 
   /**
-   * A durable hobkin on Claude Code, with its folder, the session its turns continue and what it chose. One whose first
-   * turn works has no saved session yet, so that turn's own is read. A state hobkin cannot give leaves it on Pi's way.
+   * A durable hobkin on Claude Code or Antigravity, with its folder, the session its turns continue and what it chose.
    */
   private async hobkinOn(app: AgentSessions | null, id: string): Promise<AgentOn> {
     let state: RuntimeState | undefined
@@ -290,7 +312,12 @@ export class SlashCommands {
     }
 
     const record = state?.hobkins?.[id]
-    if (record?.engine?.kind !== 'claude' || record.state === 'ended') return { engine: 'pi' }
+    if (!record || record.state === 'ended') return { engine: 'pi' }
+    if (record.engine?.kind === 'antigravity') {
+      if (!this.options.antigravity || typeof record.cwd !== 'string') return { engine: 'antigravity', cwd: null }
+      return { engine: 'antigravity', cwd: record.cwd }
+    }
+    if (record.engine?.kind !== 'claude') return { engine: 'pi' }
     if (!this.options.claude || typeof record.cwd !== 'string') return { engine: 'claude', agent: null }
 
     const turn = record.state === 'working' && record.run ? state?.runs?.[record.run] : undefined
@@ -301,6 +328,47 @@ export class SlashCommands {
       effort: record.engine.effort ?? null,
     }
     return { engine: 'claude', agent }
+  }
+
+  private async antigravityOffers(cwd: string): Promise<AntigravityCommand[]> {
+    try {
+      return (await this.options.antigravity?.list(cwd)) ?? []
+    } catch {
+      return []
+    }
+  }
+
+  private antigravityRows(offers: readonly AntigravityCommand[]): SlashCommand[] {
+    return offers
+      .map(({ name, description }): SlashCommand => ({
+        name: `/${name}`,
+        description: firstLine(description, 'an Antigravity command'),
+        source: 'antigravity',
+        count: this.counts[`/${name}`] ?? 0,
+      }))
+      .toSorted((left, right) => left.name.localeCompare(right.name))
+  }
+
+  private async runForAntigravity(app: AgentSessions, agent: SlashAgent, cwd: string, name: string, args: string): Promise<SlashOutcome> {
+    const source = this.options.antigravity
+    const command = (await this.antigravityOffers(cwd)).find((listed) => `/${listed.name}` === name)
+    if (!source || !command) throw Error(`There is no command ${name}.`)
+
+    if (command.way === 'shown') {
+      const shown = await source.show(command.name).catch((error: unknown) => {
+        throw error instanceof Error ? new Unavailable(error.message) : error
+      })
+      this.count(name)
+      return { shown }
+    }
+
+    const text = args ? `${name} ${args}` : name
+    const offer: Offered = { name, description: command.description, extension: false }
+    const sent = 'hobkin' in agent
+      ? await this.sayToHobkin(app, agent.hobkin, offer, text)
+      : await this.sayToRun(app, agent.run, text)
+    this.count(name)
+    return { sent }
   }
 
   /** Claude Code's commands for a folder, or none when it cannot say: the page still takes messages. */

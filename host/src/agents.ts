@@ -1,8 +1,10 @@
 import type { ImageContent, TakenBack, TalkQueue } from 'hobkin/src/cli/application.mjs'
 import { isHobkinTurn, type KeptNote } from '#shared/protocol/hobkins.ts'
 import { ENDED_SCHEDULE_STATES, type AgentSchedule } from '#shared/protocol/schedules.ts'
+import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import type { ListedAgent, RunSummary } from '#shared/protocol/snapshot.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
+import { antigravityChange } from '#shared/tiers/antigravity.ts'
 import { claudeChange } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
@@ -42,6 +44,10 @@ export interface AgentsSeat {
   schedules?: () => readonly AgentSchedule[] | undefined
   /** Whether the host sent this run to Claude Code (`ClaudeRuns`), so it changes among Claude Code's models (079). */
   onClaudeCode?: (run: RunSummary) => boolean
+  /** Whether the host sent this run to Antigravity CLI (`AntigravityRuns`). */
+  onAntigravity?: (run: RunSummary) => boolean
+  /** Live models reported by Antigravity CLI, for `/model` matching. */
+  antigravityModels?: () => Promise<readonly AntigravityModelOption[]>
 }
 
 /**
@@ -73,7 +79,7 @@ const isAgent = (run: RunSummary): run is RunSummary & { id: string } =>
   (run.state === 'running' || run.state === 'waiting') && run.kind !== 'main' && typeof run.id === 'string' && !isHobkinTurn(run)
 
 /** What hobkin needs to find the agent the user names, and what it runs on. */
-const listed = ({ id, title, state, model, effort, tier, work, onClaudeCode }: RunSummary & { id: string }): ListedAgent => ({
+const listed = ({ id, title, state, model, effort, tier, work, onClaudeCode, onAntigravity }: RunSummary & { id: string }): ListedAgent => ({
   run: id,
   title,
   state,
@@ -82,9 +88,10 @@ const listed = ({ id, title, state, model, effort, tier, work, onClaudeCode }: R
   ...(tier ? { tier } : {}),
   ...(work ? { work } : {}),
   ...(onClaudeCode ? { onClaudeCode } : {}),
+  ...(onAntigravity ? { onAntigravity } : {}),
 })
 
-export function agentHandlers({ app, runs, models, images: attached, schedules, onClaudeCode }: AgentsSeat): Pick<HostHandlers, 'agent.list' | 'agent.stop' | 'agent.say' | 'agent.change' | 'agent.dequeue' | 'agent.notes'> {
+export function agentHandlers({ app, runs, models, images: attached, schedules, onClaudeCode, onAntigravity, antigravityModels }: AgentsSeat): Pick<HostHandlers, 'agent.list' | 'agent.stop' | 'agent.say' | 'agent.change' | 'agent.dequeue' | 'agent.notes'> {
   /**
    * The run, while it runs, or also while it waits for its time when `waits` says so (spec 053). hobkin's own
    * conversation is no agent: its turn stops from the input.
@@ -113,7 +120,12 @@ export function agentHandlers({ app, runs, models, images: attached, schedules, 
       const changeRun = app().runtime?.changeRun
       if (!changeRun) throw new Unavailable('This hobkin cannot change a working agent yet. Restart the app to load it.')
 
-      const asked = onClaudeCode?.(run) ? claudeChange({ model, effort }) : changeFrom((await models?.()) ?? null, { model, effort }, run.model)
+      const asked =
+        onClaudeCode?.(run)
+          ? claudeChange({ model, effort })
+          : onAntigravity?.(run)
+            ? antigravityChange({ model, effort }, (await antigravityModels?.().catch(() => [])) ?? [])
+            : changeFrom((await models?.()) ?? null, { model, effort }, run.model)
       if ('problem' in asked) throw new Unavailable(asked.problem)
       try {
         const held = await changeRun.call(app().runtime, id, asked.change)

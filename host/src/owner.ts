@@ -10,6 +10,8 @@ import { checkArguments } from '#shared/commands/registry.ts'
 import type { OwnerState } from '#shared/protocol/messages.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
+import { sharedPiDirectionsForAntigravity } from './antigravity/directions.ts'
+import { antigravitySkillsSection } from './antigravity/skills.ts'
 import { agentHarness, type ClaudeCodeHooks } from './claude-code/agents.ts'
 import { sharedPiDirections } from './claude-code/directions.ts'
 import type { RunFacts } from './claude-code/route.ts'
@@ -61,11 +63,16 @@ const refuseNetwork: typeof fetch = async () => {
  * `HERDR_*` variables a process inherits. So no home passes them on, the real one included.
  *
  * Every `hobkin` command an agent runs works on the home `HOBKIN_HOME` names, or on `~/.hobkin`. A run that is not
- * the real home, live, is kept to its own home. Both hold for hobkin in this process and for every process it starts.
+ * the real home, live, is kept to its own home. A turn's token and a schedule token this host inherited belong to the
+ * agent that started it, never to this host's own runs, so they go too. All of it holds for hobkin in this process and
+ * for every process it starts.
  */
+/** Tokens that make a process act as a hobkin's turn or schedule for it, given by whoever started it. */
+const INHERITED_TOKENS = ['HOBKIN_TURN', 'HOBKIN_SCHEDULE_TOKEN']
+
 export function keepToSurroundings({ root, live, real }: { root: string; live: boolean; real: boolean }, env: Record<string, string | undefined> = process.env): void {
   for (const name of Object.keys(env)) {
-    if (name.startsWith('HERDR_')) delete env[name]
+    if (name.startsWith('HERDR_') || INHERITED_TOKENS.includes(name)) delete env[name]
   }
   if (!(live && real)) env.HOBKIN_HOME = root
 }
@@ -494,8 +501,29 @@ export class HomeOwner {
           return ''
         }
       }
+      const sharedPiAgy = () => {
+        try {
+          return sharedPiDirectionsForAntigravity({ agentDir: piAgentDir })
+        } catch {
+          return ''
+        }
+      }
+      const skillsAgy = () => {
+        try {
+          return antigravitySkillsSection({ root: this.options.root, agentDir: piAgentDir })
+        } catch {
+          return ''
+        }
+      }
+      const hooks: ClaudeCodeHooks = {
+        ...this.options.claudeCode,
+        sharedPi,
+        ...(this.options.claudeCode.antigravity
+          ? { antigravity: { ...this.options.claudeCode.antigravity, sharedPi: sharedPiAgy, skills: skillsAgy } }
+          : {}),
+      }
       // A durable hobkin on Pi goes to hobkin's own harness untouched, so this one starts its process ahead as that one does.
-      return { harnessWarms: true, runHarness: await agentHarness({ ...this.options.claudeCode, sharedPi }, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
+      return { harnessWarms: true, runHarness: await agentHarness(hooks, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
     } catch {
       return {}
     }
@@ -619,9 +647,14 @@ export class HomeOwner {
     if (this.app?.config.background) Object.assign(this.app.config.background, saved)
   }
 
+  /** As when opening the app: a script or a temporary home never inspects the user's real teams settings. */
+  private get teamsHome(): string | undefined {
+    return this.options.real && this.options.live ? homedir() : undefined
+  }
+
   /** hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
   tiers(): Promise<HostTiers> {
-    return readHostTiers(this.options.root)
+    return readHostTiers(this.options.root, this.teamsHome)
   }
 
   /**
@@ -631,7 +664,7 @@ export class HomeOwner {
   async applyTiers(change: TiersChange): Promise<HostTiers> {
     const session = this.main
     const modelRuntime = this.app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    return applyHostTiers(this.options.root, change, modelRuntime)
+    return applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome)
   }
 
   /**

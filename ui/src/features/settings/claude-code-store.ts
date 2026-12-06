@@ -5,6 +5,7 @@ import type { ClaudeTiersChange } from '#shared/tiers/claude-code.ts'
 import { runCommand } from '@/lib/host/client.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { createClaudeCodeSaver } from './claude-code-save.ts'
+import { readAntigravity } from './antigravity-store.ts'
 
 interface ClaudeCodeStore {
   state: ClaudeCodeState | null
@@ -55,7 +56,13 @@ const saver = createClaudeCodeSaver({
     useClaudeCode.setState({ state })
   },
   problem: (saveProblem) => useClaudeCode.setState({ saveProblem }),
-  apply: (change) => runCommand('claude-code.apply', change),
+  apply: async (change) => {
+    const state = await runCommand('claude-code.apply', change)
+    if (change.enabled !== undefined || change.kinds !== undefined || change.tiers !== undefined) {
+      void readAntigravity()
+    }
+    return state
+  },
 })
 
 /** Shows a change at once and saves it after a short quiet time, merged with the changes made meanwhile. */
@@ -71,4 +78,5 @@ export async function applyClaudeTiers(tiers: ClaudeTiersChange): Promise<void> 
   const state = await runCommand('claude-code.apply', { tiers })
   changes += 1
   useClaudeCode.setState({ state })
+  void readAntigravity()
 }

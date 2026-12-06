@@ -51,7 +51,7 @@ function writeSkill(root, { name, description, body, userOnly = false }) {
 }
 
 /** A real Pi session that loads only the load_skill extension and the skills given as paths, as `--skill` gives them. */
-async function piWithSkills(t) {
+async function piWithSkills(t, { advertise = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-load-skill-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agentDir = join(root, 'agent');
@@ -76,7 +76,7 @@ async function piWithSkills(t) {
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
   const resourceLoader = new DefaultResourceLoader({
     cwd: root, agentDir, settingsManager, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    additionalSkillPaths: [join(humanizer, 'SKILL.md'), join(release, 'SKILL.md')],
+    additionalSkillPaths: advertise ? [join(humanizer, 'SKILL.md'), join(release, 'SKILL.md')] : [],
     extensionFactories: [loadSkill],
   });
   await resourceLoader.reload();
@@ -85,7 +85,7 @@ async function piWithSkills(t) {
   });
   t.after(() => session.dispose());
   await session.bindExtensions({});
-  return { session, humanizer };
+  return { session, root, agentDir, humanizer, release };
 }
 
 const toolResults = session => session.messages.filter(message => message.role === 'toolResult');
@@ -102,7 +102,38 @@ test("load_skill answers a skill's name and folder first, then its instructions 
   assert.equal(textOf(result), `Skill: humanizer\nFolder: ${humanizer}\n\n# Humanizer\n\nRead \`patterns.md\` in this folder first.`);
 });
 
-test('load_skill refuses a name it is not offered, and names the skills it can load', async t => {
+test('an active session can load an installed skill by name and an unlisted skill by file', async t => {
+  const { session, root, agentDir } = await piWithSkills(t, { advertise: false });
+  const installed = writeSkill(agentDir, { name: 'local-guide', description: 'A local guide.', body: 'Use the local guide.' });
+  const nested = join(root, 'guides');
+  mkdirSync(nested);
+  writeFileSync(join(nested, 'reference.md'), '---\nname: reference\ndescription: A standalone skill.\n---\nUse the reference.');
+  scriptedModel(session, [
+    { name: 'load_skill', arguments: { name: 'local-guide' } },
+    { name: 'load_skill', arguments: { name: join(installed, 'SKILL.md') } },
+    { name: 'load_skill', arguments: { name: 'guides/reference.md' } },
+  ]);
+
+  await session.prompt('Use the local guides.', { preflightResult() {} });
+
+  const results = toolResults(session);
+  assert.deepEqual(results.map(textOf), [
+    `Skill: local-guide\nFolder: ${installed}\n\nUse the local guide.`,
+    `Skill: local-guide\nFolder: ${installed}\n\nUse the local guide.`,
+    `Skill: reference\nFolder: ${nested}\n\nUse the reference.`,
+  ]);
+});
+
+test('an explicit path does not invoke a user-only skill', async t => {
+  const { session, release } = await piWithSkills(t);
+  scriptedModel(session, [{ name: 'load_skill', arguments: { name: join(release, 'SKILL.md') } }]);
+  await session.prompt('Load what you need.', { preflightResult() {} });
+  const [result] = toolResults(session);
+  assert.equal(result.isError, true);
+  assert.match(textOf(result), /only the user/i);
+});
+
+test('a missing name points the agent to file lookup in the same session', async t => {
   const { session } = await piWithSkills(t);
   scriptedModel(session, [
     { name: 'load_skill', arguments: { name: 'tla-plus' } },
@@ -116,12 +147,12 @@ test('load_skill refuses a name it is not offered, and names the skills it can l
   assert.deepEqual(rest, []);
   for (const [result, name] of [[unknown, 'tla-plus'], [userOnly, 'release']]) {
     assert.equal(result.isError, true);
-    assert.match(textOf(result), new RegExp(`No skill named "${name}"`));
-    assert.match(textOf(result), /You can load: humanizer\./);
+    assert.match(textOf(result), new RegExp(name));
+    assert.match(textOf(result), /path/i);
   }
 });
 
-test("the agent's list of skills tells it to load each with load_skill rather than read its file", async t => {
+test("the agent's list of skills advertises load_skill", async t => {
   const { session } = await piWithSkills(t);
   const prompts = [];
   scriptedModel(session, [], prompts);
@@ -130,7 +161,6 @@ test("the agent's list of skills tells it to load each with load_skill rather th
 
   const skills = /<skills>\n([\s\S]*?)\n<\/skills>/.exec(prompts[0])?.[1] ?? '';
   assert.match(skills, /load_skill/);
-  assert.doesNotMatch(skills, /Use the read tool/);
   assert.match(skills, /<name>humanizer<\/name>/);
   assert.doesNotMatch(skills, /release/);
 });

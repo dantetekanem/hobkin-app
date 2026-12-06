@@ -247,3 +247,36 @@ test('the tasks line counts how many are done of how many, and one task is a tas
   assert.equal(taskCount(progressOf(allDone)), '3 of 3 tasks')
   assert.equal(taskCount(progressOf(onlyOne)), '0 of 1 task')
 })
+
+test('Antigravity update_steps projects full ordered checklists into the pinned task bar', () => {
+  const first = call(
+    'ag1',
+    'update_steps',
+    {
+      steps: [
+        { title: 'Inspect the codebase', status: 'done' },
+        { title: 'Implement ACP harness', status: 'in_progress' },
+        { title: 'Run tests', status: 'pending' },
+      ],
+    },
+    'OK',
+  )
+  assert.deepEqual(brief(tasksOf([first])), ['1 done Inspect the codebase', '2 now Implement ACP harness', '3 queued Run tests'])
+  assert.equal(taskCount(progressOf(tasksOf([first]))), '1 of 3 tasks')
+
+  // Later update_steps replaces the full checklist and preserves exact step order even when a later step completes first.
+  const replanned = call(
+    'ag2',
+    'update_steps',
+    {
+      steps: [
+        { title: 'Inspect the codebase', status: 'in_progress' },
+        { title: 'Optional check', status: 'skipped' },
+        { title: 'Fix edge case', status: 'failed' },
+      ],
+    },
+    'OK',
+  )
+  assert.deepEqual(brief(tasksOf([first, replanned])), ['1 now Inspect the codebase', '2 done Optional check', '3 queued Fix edge case'])
+  assert.equal(taskCount(progressOf(tasksOf([first, replanned]))), '1 of 3 tasks')
+})

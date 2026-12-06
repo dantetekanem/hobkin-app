@@ -8,7 +8,7 @@
 /** One reading. */
 export interface AgentContext {
   /** Whose numbers these are. What compacting by itself means differs by engine. */
-  engine: 'pi' | 'claude'
+  engine: 'pi' | 'claude' | 'antigravity'
   /** Tokens the context holds. Null when unknown: after a compaction, until the next reply, as in Pi. */
   tokens: number | null
   /** The model's context window in tokens. Null until the engine gives it: Claude Code gives it when its turn ends. */

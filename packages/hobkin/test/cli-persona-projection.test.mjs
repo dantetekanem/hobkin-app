@@ -19,7 +19,9 @@ net.Socket.prototype.connect = blocked;
 globalThis.fetch = blocked;
 syncBuiltinESMExports();
 guardImports(/\/pi-coding-agent\//, () => null);
-modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value, stripFrontmatter: text => text }));
+// The rest of Pi's package is never used here; it only has to be there for what imports it.
+const unused = () => { throw Error('Pi is not used in this test.'); };
+modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value, stripFrontmatter: text => text, getAgentDir: unused, parseFrontmatter: unused }));
 const { initialize, atomicJson, setPersona } = await import('../src/cli/config.mjs');
 const { HobkinApplication, readLocalView } = await import('../src/cli/application.mjs');
 

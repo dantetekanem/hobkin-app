@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Markdown } from '../src/features/chat/markdown.ts'
 import { decideLink, type LinkEnvironment } from '../src/features/viewer/catch.ts'
-import { localPathOf, splitPaths } from '../src/features/viewer/paths.ts'
+import { localPathOf, remarkFilePaths, splitPaths } from '../src/features/viewer/paths.ts'
 
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }))
 const paths = (text: string) => splitPaths(text).flatMap((piece) => ('path' in piece ? [piece.path] : []))
@@ -38,6 +38,17 @@ test('markdown shows local paths as file links and keeps web links as they were'
   assert.doesNotMatch(html.match(/<pre>.*<\/pre>/s)?.[0] ?? '', /<a /, 'code blocks stay code')
   // A path inside a link's own words is not linked twice.
   assert.equal((render('[see /Users/x/a.md](https://hobkin.dev)').match(/<a /g) ?? []).length, 1)
+})
+
+test('a path inside emphasis is linked, and a tree with no path is left as it was', () => {
+  assert.match(render('*see /tmp/x.md*'), /<em[^>]*>see <a [^>]*data-file="\/tmp\/x\.md"[^>]*>\/tmp\/x\.md<\/a><\/em>/)
+  const words = [{ type: 'text', value: 'and/or 1/2 ' }, { type: 'inlineCode', value: 'src/app/main.ts' }]
+  const paragraph = { type: 'paragraph', children: words }
+  const top = [paragraph]
+  const tree = { type: 'root', children: top }
+  remarkFilePaths()(tree)
+  assert.equal(tree.children, top, 'no copy of the top level')
+  assert.equal(paragraph.children, words, 'no copy of a paragraph without a path')
 })
 
 const mac: LinkEnvironment = { inMacWindow: true, hasHost: true }

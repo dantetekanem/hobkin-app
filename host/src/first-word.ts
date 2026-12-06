@@ -47,7 +47,7 @@ export interface FirstWordSummary {
 }
 
 const KINDS = ['main', 'durable', 'helper', 'work', 'routine', 'session', 'other']
-const ENGINES = ['pi', 'claude']
+const ENGINES = ['pi', 'claude', 'antigravity']
 // A prompt smaller than this says nothing about caching either way.
 const CACHE_WORTH_TOKENS = 20000
 

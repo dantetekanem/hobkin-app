@@ -17,12 +17,21 @@ import { Backups, type Archiver } from './backup.ts'
 import { agentImages, Attachments } from './attachments.ts'
 import { appStateHandlers } from './app-state.ts'
 import { createClientTool } from './client-tool.ts'
+import { KeptAcpSessions } from './antigravity/acp-client.ts'
+import { AntigravityCommands } from './antigravity/commands.ts'
+import { antigravityStatus, findAgy } from './antigravity/install.ts'
+import { AntigravityMcpBridge } from './antigravity/mcp-bridge.ts'
+import { AntigravityRuns } from './antigravity/runs.ts'
+import { AntigravitySettingsFile } from './antigravity/settings.ts'
+import { AntigravitySubagents } from './antigravity/subagents.ts'
 import { claudeStatus, findClaude } from './claude-code/install.ts'
 import { ClaudeCommands } from './claude-code/commands.ts'
 import { ContextWindows } from './claude-code/context-windows.ts'
 import { ClaudeRuns } from './claude-code/runs.ts'
 import { ClaudeCodeSettingsFile } from './claude-code/settings.ts'
+import type { AntigravityStatus } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
+import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
 import type { PiSetup } from '#shared/protocol/setup.ts'
 import { bundledPiSetup, piSetupHandlers, refuseInstall } from './pi/install.ts'
 import { configDeps, configLauncher, useLauncher } from './setup-launcher.ts'
@@ -148,6 +157,8 @@ export interface HostOptions {
   questionWaitMs?: number
   /** What the host finds of the `claude` CLI (033-claude-code-agents). The real lookup runs `claude` when not given. */
   claudeStatus?: () => Promise<ClaudeCodeStatus>
+  /** What the host finds of the `agy` CLI (092-antigravity-cli). The real lookup runs `agy` when not given. */
+  antigravityStatus?: () => Promise<AntigravityStatus>
   /** What the host finds of Pi for the first-run setup (025-onboarding). The real lookup runs `pi` when not given. */
   piSetup?: () => Promise<PiSetup>
   /**
@@ -355,16 +366,24 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
 
   // Load optional styling before any owner startup; canonical data comes from root admission.
   const appearance = await loadHostAppearance(root, publish, log)
-  // How hobkin's other agents use Claude Code (033-claude-code-agents), kept beside the custom theme in the home's data root.
+  /** How hobkin's other agents use Claude Code (033-claude-code-agents), kept beside the custom theme in the home's data root. */
   const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
-  const claudeCode = new ClaudeCodeSettingsFile(resolveDataRoot(root))
+  const dataRootPath = resolveDataRoot(root)
+  const claudeCode = new ClaudeCodeSettingsFile(dataRootPath)
+  const antigravity = new AntigravitySettingsFile(dataRootPath)
   // The window each model last reported, which a run on Claude Code shows until it reports its own (083-context-meter).
-  const contextWindows = new ContextWindows(resolveDataRoot(root))
-  // The runs sent to Claude Code, which the window's snapshot marks so it draws the crab pal beside their faces.
-  const claudeRuns = new ClaudeRuns({ onChange: publish })
+  const contextWindows = new ContextWindows(dataRootPath)
+  // The runs sent to Claude Code & Antigravity CLI, persisted boundedly across restarts so marks survive host reloads.
+  const claudeRuns = new ClaudeRuns({ onChange: publish, file: join(dataRootPath, 'client', 'claude-runs.json') })
+  const antigravityRuns = new AntigravityRuns({ onChange: publish, file: join(dataRootPath, 'client', 'antigravity-runs.json') })
+  const keptAcp = new KeptAcpSessions()
+  const antigravitySubagents = new AntigravitySubagents({ onChange: publish })
+  const antigravityCommands = new AntigravityCommands({ findAgy })
+  const antigravityMcp = new AntigravityMcpBridge(() => integrationHost?.runtimeOption() ?? null)
   // The schedules agents keep for themselves (056-agent-schedules), read without trust on their way to the window.
   const agentSchedules = new AgentScheduleReader()
   const lookUpClaude = options.claudeStatus ?? (() => claudeStatus({ find: findClaude }))
+  const lookUpAntigravity = options.antigravityStatus ?? (() => antigravityStatus({ find: findAgy }))
   // What the setup's review installs and signs in on a press. GitHub builds gh for a Mac's chips, and Apple's installer is a Mac's.
   const programs = programSetup({
     live,
@@ -412,6 +431,15 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       windows: contextWindows,
       // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token hobkin gives it (056-agent-schedules).
       scheduling: (harnessId, options) => scheduleEnvironmentOf(owner.app, harnessId, options),
+      antigravity: {
+        settings: () => antigravity.read(),
+        findAgy,
+        runs: antigravityRuns,
+        kept: keptAcp,
+        subagents: antigravitySubagents,
+        commands: antigravityCommands,
+        mcp: antigravityMcp,
+      },
     },
   })
   const customTheme = appearanceSession(
@@ -559,7 +587,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     themes: appearance.kept(),
     // Work mode for the Work screen, read from the snapshot with hobkin's own rules (011-work).
     work: homeEvidence(owner.snapshot ? workOf(owner.snapshot) : null, (url, head) => mergedPulls?.openAt(url, head) ?? false),
-    snapshot: owner.snapshot && { ...activity.keep(claudeRuns.mark(agentSchedules.wire(owner.wireSnapshot()!))), reminderOccurrences: reminders() },
+    snapshot: owner.snapshot && {
+      ...activity.keep(antigravitySubagents.merge(antigravityRuns.mark(claudeRuns.mark(agentSchedules.wire(owner.wireSnapshot()!))))),
+      reminderOccurrences: reminders(),
+    },
   })
   // hobkin's main conversations, only read, from the home (014-continuity A8). The one its session has open is current.
   // Titles: a small model on the quick tier names a conversation from its first messages, once, and the name is kept
@@ -607,9 +638,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       publish()
     },
     runs: () => (owner.snapshot?.runs ?? []) as RunSummary[],
-    // Claude Code's own commands for an agent on Claude Code (079-claude-code-commands). Only a live host asks the real claude.
-    ...(live ? { claude: new ClaudeCommands({ findClaude }) } : {}),
+    // Claude Code's & Antigravity's own commands for agents running on them. Only a live host probes real CLIs.
+    ...(live ? { claude: new ClaudeCommands({ findClaude }), antigravity: antigravityCommands } : {}),
     onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
+    onAntigravity: (run) => antigravityRuns.has(run as { harnessId?: unknown }),
   })
   const done = { ok: true } as const
   // Local backup of the home: automatic while this host runs, and on the user's word (never agent restore).
@@ -786,7 +818,59 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
     'signin.out': ({ provider }) => signIn.signOut(provider),
     'claude-code.read': async () => ({ status: await lookUpClaude(), settings: claudeCode.read() }),
-    'claude-code.apply': async (change) => ({ settings: claudeCode.apply(change), status: await lookUpClaude() }),
+    'claude-code.apply': async (change) => {
+      const settings = claudeCode.apply(change)
+      // Mutual exclusion: tiers or kinds assigned to Claude Code clear conflicting overrides on Antigravity.
+      const clearAgyTiers: Partial<Record<TierId, null>> = {}
+      if (change.tiers) {
+        for (const tier of TIER_IDS) {
+          if (change.tiers[tier]) clearAgyTiers[tier] = null
+        }
+      }
+      const clearAgyKinds: Record<string, boolean> = {}
+      if (settings.enabled) {
+        const agyNow = antigravity.read()
+        if (agyNow.enabled) {
+          for (const kind of ['work', 'sessions', 'routines'] as const) {
+            if (settings.kinds[kind] && agyNow.kinds[kind]) clearAgyKinds[kind] = false
+          }
+        }
+      }
+      if (Object.keys(clearAgyTiers).length || Object.keys(clearAgyKinds).length) {
+        antigravity.apply({
+          ...(Object.keys(clearAgyTiers).length ? { tiers: clearAgyTiers } : {}),
+          ...(Object.keys(clearAgyKinds).length ? { kinds: clearAgyKinds } : {}),
+        })
+      }
+      return { settings, status: await lookUpClaude() }
+    },
+    'antigravity.read': async () => ({ status: await lookUpAntigravity(), settings: antigravity.read() }),
+    'antigravity.apply': async (change) => {
+      const settings = antigravity.apply(change)
+      // Mutual exclusion: tiers or kinds assigned to Antigravity clear conflicting overrides on Claude Code.
+      const clearClaudeTiers: Partial<Record<TierId, null>> = {}
+      if (change.tiers) {
+        for (const tier of TIER_IDS) {
+          if (change.tiers[tier]) clearClaudeTiers[tier] = null
+        }
+      }
+      const clearClaudeKinds: Record<string, boolean> = {}
+      if (settings.enabled) {
+        const claudeNow = claudeCode.read()
+        if (claudeNow.enabled) {
+          for (const kind of ['work', 'sessions', 'routines'] as const) {
+            if (settings.kinds[kind] && claudeNow.kinds[kind]) clearClaudeKinds[kind] = false
+          }
+        }
+      }
+      if (Object.keys(clearClaudeTiers).length || Object.keys(clearClaudeKinds).length) {
+        claudeCode.apply({
+          ...(Object.keys(clearClaudeTiers).length ? { tiers: clearClaudeTiers } : {}),
+          ...(Object.keys(clearClaudeKinds).length ? { kinds: clearClaudeKinds } : {}),
+        })
+      }
+      return { settings, status: await lookUpAntigravity() }
+    },
     // Who the user is, for the first-run setup. hobkin's snapshot carries the name the window greets them by, so it is
     // read again once the profile is saved.
     ...profileHandlers({
@@ -824,6 +908,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       models: async () => handlers['models.list']!({}),
       proofTools: () => findTools(owner.app?.runtime.directory ?? resolveDataRoot(root)),
       claude: async () => ({ settings: claudeCode.read(), status: await lookUpClaude() }),
+      antigravity: async () => ({ settings: antigravity.read(), status: await lookUpAntigravity() }),
       ownNode: nodeBin(root),
       presses: programs.offers,
     }),
@@ -966,6 +1051,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       images: imagesForAgents,
       schedules: () => agentSchedules.read(owner.snapshot),
       onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
+      onAntigravity: (run) => antigravityRuns.has(run as { harnessId?: unknown }),
+      antigravityModels: async () => (await lookUpAntigravity()).models,
     }),
     // An agent's schedules, cancelled, paused or run now from the window's list, through hobkin's own methods (056).
     ...newProjectHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
@@ -984,6 +1071,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       images: imagesForAgents,
       models: async () => (await signIn.refresh(), signIn.models ?? null),
       claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
+      antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
+      antigravityModels: async () => (await lookUpAntigravity()).models,
+      onEnd: (sessionFile) => keptAcp.close(sessionFile),
       // Only a model Pi can use now: what the models slice lists, asked again.
       modelProblem: async (model, effort) => {
         await signIn.refresh()
@@ -1227,6 +1317,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         questions.close()
         signIn.cancel()
         options.programSignIns?.close()
+        antigravitySubagents.close()
+        antigravityMcp.close()
+        await keptAcp.closeAll()
         loadedIntegrations.close()
         mergedPulls?.close()
         backups.close()

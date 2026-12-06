@@ -495,8 +495,8 @@ test('each engine runs a turn on its own model and thinking', async t => {
   await refused({ engine: { kind: 'pi', model: 'other/model-x', effort: 'extreme' } }, /thinking level/);
   await refused({ engine: { kind: 'claude', model: 'gpt' } }, /Claude Code model is one of default, opus, sonnet, haiku, fable/);
   await refused({ engine: { kind: 'claude', effort: 'tier' } }, /Claude Code thinking level is one of default, low, medium, high, xhigh, max/);
-  await refused({ engine: { kind: 'gpt' } }, /a tier, Claude Code or a Pi model/);
-  await refused({ engine: undefined }, /a tier, Claude Code or a Pi model/);
+  await refused({ engine: { kind: 'gpt' } }, /a tier, Claude Code, Antigravity CLI or a Pi model/);
+  await refused({ engine: undefined }, /a tier, Claude Code, Antigravity CLI or a Pi model/);
   await refused({ engine: { kind: 'claude' }, cwd: 'project' }, /full path to a folder that exists/);
   await refused({ engine: { kind: 'claude' }, cwd: join(h.folder, 'missing') }, /full path to a folder that exists/);
   await refused({ engine: { kind: 'claude' }, title: 'x'.repeat(121) }, /at most 120 characters/);

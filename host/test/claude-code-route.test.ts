@@ -405,3 +405,21 @@ test("a run on Claude Code carries the name hobkin's runtime gave it, and only a
   assert.equal(turn?.HOBKIN_TURN, 'a'.repeat(32), "a durable turn's token lets hobkin memory read its private memories")
   assert.equal(turn?.HOBKIN_RUN, undefined)
 })
+
+test("a turn's token the host itself inherited never reaches a run that is not a durable turn", async (t) => {
+  const inherited = process.env.HOBKIN_TURN
+  process.env.HOBKIN_TURN = 'c'.repeat(32)
+  t.after(() => {
+    if (inherited === undefined) delete process.env.HOBKIN_TURN
+    else process.env.HOBKIN_TURN = inherited
+  })
+  const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
+  await run(work, {})
+  await run({ ...session, env: { HOBKIN_RUN: 'Research the move' } }, {})
+  await run(durableTurn, {})
+
+  const [workRun, sessionRun, turn] = calls.map((call) => call.launch?.env)
+  assert.equal(workRun?.HOBKIN_TURN, undefined, 'a run given no environment of its own')
+  assert.equal(sessionRun?.HOBKIN_TURN, undefined, 'a run given only its name')
+  assert.equal(turn?.HOBKIN_TURN, 'a'.repeat(32), 'a durable turn carries its own token, not the inherited one')
+})

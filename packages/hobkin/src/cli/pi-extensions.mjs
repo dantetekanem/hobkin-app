@@ -7,8 +7,8 @@ import { hobkinSkills } from './skills-extension.mjs';
 
 // Naming extensions turns off the ones Pi adds by itself, so its built-in ones are named too.
 const PI_BUILT_INS = ['llama.cpp', 'codemode', 'tool-search', 'mcp'];
-// Hobkin has its own face. This stays out of the chat and background runs, and stays installed in Pi. A pane is the user's own Pi, so it keeps it.
-const LEFT_OUT = ['pi-emote'];
+// Hobkin has its own face and runs Antigravity natively through `agy acp`. These stay out of the chat and background runs.
+const LEFT_OUT = ['pi-emote', 'pi-antigravity'];
 /**
  * The main chat compacts by hobkin's rule and keeps hobkin's memory. One package holds compaction off until the window is nearly full, which let
  * the chat reach 420K tokens and lose its own past, and one adds a second memory beside hobkin's. The scheduler gave the main agent timers of its

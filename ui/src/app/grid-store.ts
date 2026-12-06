@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware'
 import { hasHost } from '@/lib/host/frame.ts'
 import { hostStore } from '@/lib/host/index.ts'
 import { agentInputOf, requestCanvasFocus } from './focus.ts'
-import { afterEnd, gridOf, gridsFromPairs, inGrid, pruneGrids, sameLayout, saneGrids, separate, type DropPlan, type Grid } from './grids.ts'
+import { afterEnd, gridOf, gridsFromPairs, inGrid, planAddAgent, pruneGrids, sameLayout, saneGrids, separate, type DropPlan, type Grid } from './grids.ts'
 import { runningAgents } from './running-agents.ts'
 import { useView } from './view-store.ts'
 
@@ -74,6 +74,17 @@ export function applyPlan(plan: DropPlan): void {
   const view = useView.getState()
   if (view.openAgent !== plan.active) view.openAgentCanvas(plan.active)
   requestCanvasFocus(agentInputOf(plan.active))
+}
+
+/** Add the selected preview to the page that was open before walking the agents list. */
+export function addPreviewToGrid(agent: string): boolean {
+  const view = useView.getState()
+  if (view.screen !== 'agent' || view.previewReturn !== null) return false
+  const plan = planAddAgent(useGrids.getState().grids, view.previewFrom ?? view.openAgent, agent)
+  if (!plan) return false
+  view.openAgentCanvas(plan.active)
+  applyPlan(plan)
+  return true
 }
 
 /**

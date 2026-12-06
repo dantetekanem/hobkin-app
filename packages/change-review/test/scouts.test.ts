@@ -240,7 +240,7 @@ describe('reviewRequest, a large change', () => {
   it('tells the Reviewer how to read a large change, and a small change exactly as before', () => {
     const large = reviewRequest({ triage, nodes: many.slice(0, 2), units: units.slice(0, 2), code, large: true })
     const small = reviewRequest({ triage, nodes: many.slice(0, 2), units: units.slice(0, 2), code })
-    const review = readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')
+    const review = `${readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')}\n${readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')}`
     assert.equal(small.system, review)
     assert.equal(large.system, `${review}\n${readFileSync(new URL('../prompts/review-large.md', import.meta.url), 'utf8')}`)
     assert.equal(sentOf(small.prompt).scouts, undefined)

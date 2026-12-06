@@ -1,7 +1,7 @@
 import { hobkinAgentId, type HobkinEngine, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { Tier } from '../../app/sample.ts'
-import { TIER_BY_EFFORT, agentsFrom, doingOf, folderName, hueOf, isAgentRun, madeOnce, updateOf, waitNoteOf, type HostedAgent, type MadeLists } from '../../lib/host/frame.ts'
+import { TIER_BY_EFFORT, agentFromRun, agentsFrom, doingOf, folderName, hueOf, isAgentRun, madeOnce, updateOf, waitNoteOf, type HostedAgent, type MadeLists } from '../../lib/host/frame.ts'
 
 /**
  * Durable hobkins as agents of the list under the input (`034-durable-hobkins`). A durable hobkin stays listed for as long
@@ -58,6 +58,7 @@ function durableAgent(hobkin: HobkinSummary, activity: Activity): ListedAgent {
     kind: 'session',
     ...(run && hobkin.mode === 'autoresearch' ? { activeResearch: true as const } : {}),
     ...(hobkin.engine.kind === 'claude' ? { onClaudeCode: true as const } : {}),
+    ...(hobkin.engine.kind === 'antigravity' ? { onAntigravity: true as const } : {}),
     durable: {
       id: hobkin.id,
       state: run ? 'working' : 'waiting',
@@ -103,6 +104,16 @@ const hobkinsByAgent = new WeakMap<readonly HobkinSummary[], Map<string, HobkinS
 const runsById = new WeakMap<readonly RunSummary[], Map<string, RunSummary>>()
 const NO_HOBKINS: readonly HobkinSummary[] = []
 const NO_RUNS: readonly RunSummary[] = []
+
+/** The agent on the open page, without rebuilding every other row when a feed changes. */
+export function listedAgent(snapshot: WireSnapshot, id: string | null): ListedAgent | undefined {
+  if (id === null) return undefined
+  const activity = (snapshot.jobActivity ?? {}) as Record<string, NonNullable<Activity[string]>>
+  const hobkin = indexBy(hobkinsByAgent, snapshot.hobkins ?? NO_HOBKINS, (item) => hobkinAgentId(item.id)).get(id)
+  if (hobkin) return durableAgent(hobkin, activity)
+  const run = indexBy(runsById, snapshot.runs ?? NO_RUNS, (item) => String(item.id)).get(id)
+  return run && isAgentRun(run) ? agentFromRun(run, activity) : undefined
+}
 
 /**
  * One agent's latest words, the `update` the agents list gives it, read from that agent alone: the activity of its own

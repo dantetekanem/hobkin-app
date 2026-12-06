@@ -54,6 +54,9 @@ const UNNAMED = 'New hobkin';
 // Claude Code's model aliases and thinking levels, as the client offers them. `default` is Claude Code's own.
 const CLAUDE_MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
 const CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
+// Antigravity CLI's model slug pattern and thinking levels (`092-antigravity-cli`). `default` is the account's own.
+const ANTIGRAVITY_MODEL_PATTERN = /^(?:default|[a-z0-9][a-z0-9._-]{0,127})$/;
+const ANTIGRAVITY_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
 const STOPPED = 'It was stopped before it finished.';
 
 /**
@@ -142,6 +145,17 @@ function engineOf(engine) {
     if (effort !== undefined && !CLAUDE_EFFORTS.includes(effort)) throw Error(`A Claude Code thinking level is one of ${CLAUDE_EFFORTS.join(', ')}.`);
     return { kind: 'claude', ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
   }
+  if (engine?.kind === 'antigravity') {
+    // Its own model slug and thinking, when the user chose them. The host passes them to `agy acp`; with none it uses its settings.
+    const { model, effort } = engine;
+    if (model !== undefined && (typeof model !== 'string' || !ANTIGRAVITY_MODEL_PATTERN.test(model))) {
+      throw Error('An Antigravity model is "default" or a lowercase model slug.');
+    }
+    if (effort !== undefined && !ANTIGRAVITY_EFFORTS.includes(effort)) {
+      throw Error(`An Antigravity thinking level is one of ${ANTIGRAVITY_EFFORTS.join(', ')}.`);
+    }
+    return { kind: 'antigravity', ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
+  }
   if (engine?.kind === 'pi') {
     const { model, effort } = engine;
     if (typeof model !== 'string' || !/^[^/\s-][^/\s]*\/\S+$/.test(model) || model.length > 200) throw Error('A Pi model is named as provider/model.');
@@ -153,7 +167,7 @@ function engineOf(engine) {
     }
     return { kind: 'pi', model, effort };
   }
-  throw Error('Choose what it runs on: a tier, Claude Code or a Pi model.');
+  throw Error('Choose what it runs on: a tier, Claude Code, Antigravity CLI or a Pi model.');
 }
 
 /**
@@ -163,7 +177,7 @@ function engineOf(engine) {
 function modeOf(mode, engine) {
   if (mode === undefined) return undefined;
   if (mode !== 'autoresearch') throw Error('Autoresearch is the only mode a hobkin starts in.');
-  if (engine.kind === 'claude') throw Error('Autoresearch runs on Pi: choose a tier or a Pi model.');
+  if (engine.kind === 'claude' || engine.kind === 'antigravity') throw Error('Autoresearch runs on Pi: choose a tier or a Pi model.');
   return mode;
 }
 
@@ -334,7 +348,7 @@ export class Hobkins {
   keptMemories(record) {
     let kept = this.memoryPrompts.get(record.id);
     if (!kept) {
-      const recall = record.engine?.kind === 'claude' ? 'hobkin memory' : 'hobkin_recall';
+      const recall = record.engine?.kind === 'claude' || record.engine?.kind === 'antigravity' ? 'hobkin memory' : 'hobkin_recall';
       kept = keptPrompt({ memories: () => memorySnapshot(this.root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall, by: 'hobkin' }) });
       this.memoryPrompts.set(record.id, kept);
     }
@@ -696,8 +710,9 @@ export class Hobkins {
     } catch {
       // A configuration that cannot be read just now leaves the tiers as hobkin last knew them.
     }
-    // The host runs Claude Code with its own settings, so the main binding only fills the run's record.
+    // The host runs Claude Code or Antigravity CLI with its own settings, so the main binding only fills the run's record.
     if (engine.kind === 'claude') return { harness: 'claude', model: config.main.model, effort: config.main.effort };
+    if (engine.kind === 'antigravity') return { harness: 'antigravity', model: config.main.model, effort: config.main.effort };
     const { model, effort, tier } = tierBinding(config, engine.tier);
     return { harness: 'pi', model, effort, tier };
   }
@@ -717,12 +732,17 @@ export class Hobkins {
     const inHome = !record.compute && isHome(record.cwd, this.home);
     const token = this.tokenOf(record.sessionFile);
     this.tokens.set(token, { id: record.id, run: runId });
-    const resume = record.engine.kind === 'claude' && record.engineSession ? record.engineSession : undefined;
-    // What the user chose for Claude Code, for the host that runs it. None when they chose nothing.
+    const resume = (record.engine.kind === 'claude' || record.engine.kind === 'antigravity') && record.engineSession ? record.engineSession : undefined;
+    // What the user chose for Claude Code or Antigravity CLI, for the host that runs it. None when they chose nothing.
     const { model: claudeModel, effort: claudeEffort } = record.engine.kind === 'claude' ? record.engine : {};
     const claude = {
       ...(claudeModel === undefined ? {} : { model: claudeModel }),
       ...(claudeEffort === undefined ? {} : { effort: claudeEffort }),
+    };
+    const { model: antigravityModel, effort: antigravityEffort } = record.engine.kind === 'antigravity' ? record.engine : {};
+    const antigravity = {
+      ...(antigravityModel === undefined ? {} : { model: antigravityModel }),
+      ...(antigravityEffort === undefined ? {} : { effort: antigravityEffort }),
     };
     const harnessId = randomUUID();
     const inbox = Promise.withResolvers();
@@ -769,6 +789,7 @@ export class Hobkins {
         ...images,
         ...(resume ? { resume } : {}),
         ...(Object.keys(claude).length ? { claude } : {}),
+        ...(Object.keys(antigravity).length ? { antigravity } : {}),
         signal,
       }, { onEvent: event => this.runner.onActivity(runId, event), onReady: send => inbox.resolve(send),
         // When the turn began and what it has passed, for whichever engine times its stages.
@@ -855,7 +876,7 @@ export class Hobkins {
       if (!record) throw Error('There is no hobkin with that id.');
       if (record.state === 'ended') {
         requireRoom(records);
-        const externalSession = record.compute?.machine || record.engine.kind === 'claude';
+        const externalSession = record.compute?.machine || record.engine.kind === 'claude' || record.engine.kind === 'antigravity';
         const hasSession = externalSession ? Boolean(record.engineSession) : existsSync(record.sessionFile);
         if (record.turns && !hasSession) {
           throw Error('The saved session is unavailable. You can still read this conversation.');
@@ -910,6 +931,7 @@ export class Hobkins {
     const record = live(state, id);
     if (record.compute) throw Error('The binding for this external compute grant was chosen at launch.');
     if (record.engine.kind === 'claude') return this.changeClaudeEngine(record, change);
+    if (record.engine.kind === 'antigravity') return this.changeAntigravityEngine(record, change);
     const asked = bindingChange(change);
     const turn = record.state === 'working' && record.run ? state.runs[record.run] : null;
     // What it works on now: the turn in flight's, which a change may have moved, else what its next turn would start with.
@@ -935,6 +957,25 @@ export class Hobkins {
     if (model === undefined && effort === undefined) throw Error('Say what to change: a model, a thinking level or both.');
     const was = record.engine;
     const engine = engineOf({ kind: 'claude', model: model ?? was.model, effort: effort ?? was.effort });
+
+    const run = await this.saveEngine(record.id, engine);
+    if (!run) return { engine, turn: null };
+    const passed = {
+      ...(engine.model === was.model ? {} : { model: engine.model }),
+      ...(engine.effort === was.effort || engine.effort === 'default' ? {} : { effort: engine.effort }),
+    };
+    const turn = (await this.runtime.state()).runs[run];
+    return { engine, turn: await this.passToTurn(run, passed, { model: turn?.model ?? null, effort: turn?.effort ?? null }) };
+  }
+
+  /**
+   * A hobkin on Antigravity CLI moves to another Antigravity model or thinking level (`092-antigravity-cli`).
+   * Saved for every later turn, and pushed live to the turn in flight via ACP `session/set_config_option`.
+   */
+  async changeAntigravityEngine(record, { model, effort } = {}) {
+    if (model === undefined && effort === undefined) throw Error('Say what to change: a model, a thinking level or both.');
+    const was = record.engine;
+    const engine = engineOf({ kind: 'antigravity', model: model ?? was.model, effort: effort ?? was.effort });
 
     const run = await this.saveEngine(record.id, engine);
     if (!run) return { engine, turn: null };

@@ -12,7 +12,7 @@
 
 ## Outcome
 
-hobkin's agents load a skill with a `load_skill` tool, by its name, instead of reading its `SKILL.md` with the read tool. An agent's page shows the skills it loaded as one line in the row with tasks, helpers and teams: "Using 3 skills". Hovering it, or focusing it with the keyboard, lists their names.
+hobkin's agents load a skill with a `load_skill` tool, by name or local Markdown path. When the tool is unavailable they read the trusted skill file directly and continue in the same session. An agent's page shows the skills it loaded as one line in the row with tasks, helpers and teams: "Using 3 skills". Hovering it, or focusing it with the keyboard, lists their names.
 
 The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just reading), which will also display as "x loaded skills" like tasks do, and hovering will just list the name of all skills."
 
@@ -20,10 +20,10 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 
 ### The tool
 
-- `load_skill { name }` answers with the skill's instructions, its `SKILL.md` without the front matter, and the folder it lives in, so the files the skill names can be read from there. An unknown name is refused with the names the agent can load.
-- The skills it can load are the ones the agent is already offered: Pi's own list for that agent, hobkin's shipped skills included. The tool adds no skill and no permission.
+- `load_skill { name }` answers with the skill's instructions, its `SKILL.md` without the front matter, and the folder it lives in, so the files the skill names can be read from there. Listed names take precedence, followed by installed names in the personal Pi and Agent Skills directories. For a skill elsewhere, pass its Markdown file path. A missing name points to file lookup, never a session restart.
+- Reading a local skill does not enable it or run its scripts. `disable-model-invocation: true` remains user-only.
 - Every Pi agent hobkin runs gets it: the main conversation, work runs, routines, durable hobkins and helpers.
-- The prompts that tell an agent to read a skill tell it to call `load_skill` instead.
+- Prefer `load_skill`, but read the file directly when the tool cannot resolve it. The advertised list is for discovery.
 
 ### What counts as loaded
 
@@ -39,12 +39,12 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 
 ## Contract
 
-- The tool's name is `load_skill`; its one argument is `name`; its result's text starts with the skill's name and folder, then its instructions.
+- The tool's name is `load_skill`; its `name` argument accepts a name or a local Markdown path; its result's text starts with the skill's name and folder, then its instructions.
 - The window reads loaded skills from the agent's activity entries alone: a tool call named `load_skill` with `args.name`, a `read` whose path ends in `/SKILL.md`, and a Claude Code `Skill` call with its skill's name.
 
 ## Acceptance
 
-- A1. `load_skill` answers a known skill's instructions and folder, refuses an unknown name with the names it can load, and is offered to every Pi agent hobkin runs.
+- A1. `load_skill` answers a known skill's instructions and folder, reads a local skill file even when it was not listed at startup, and is offered to every Pi agent hobkin runs.
 - A2. The prompts that told agents to read a skill name `load_skill`.
 - A3. The window counts each skill once from `load_skill`, `SKILL.md` reads and Claude Code's `Skill`, in the order first loaded, and counts no failed load.
 - A4. The line says "Using 1 skill" or "Using N skills", shows only once one is loaded, lists the names on hover and on focus, and moves nothing in its row when it appears or grows.

@@ -327,7 +327,9 @@ test('a tier is inspected and set by its name: a model and an effort of its own,
 
 test('the tiers and the two review tiers are read and saved together, as a settings window needs them', { concurrency: false }, async t => {
   const root = fixture(t);
-  assert.deepEqual(readTiers(root), {
+  const { slots, ...runTiers } = readTiers(root);
+  assert.deepEqual(slots.fast.read, { engine: 'pi', model: 'openai-codex/old', effort: 'low', follows: 'tier', runs: true });
+  assert.deepEqual(runTiers, {
     main: { model: 'openai-codex/old', effort: 'medium' },
     tiers: {
       fast: { model: 'openai-codex/old', effort: 'low', follows: 'background' },

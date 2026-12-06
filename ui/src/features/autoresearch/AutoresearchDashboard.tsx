@@ -37,9 +37,9 @@ function liveTurnOf(state: HostState, liveRun: string | null): LiveTurn {
   return entries ? { running: runningExperiment(entries), done: experimentsDone(entries) } : NO_TURN
 }
 
-/** The widget for this hobkin: none on Claude Code, which runs no Pi extension, and a running experiment only while it works. */
+/** The widget for this hobkin: none on Claude Code or Antigravity, which run no Pi extension, and a running experiment only while it works. */
 function faceOf(view: AutoresearchView | null, turn: LiveTurn, hobkin: HobkinSummary | undefined): WidgetFace {
-  if (!hobkin || hobkin.engine.kind === 'claude') return { kind: 'none' }
+  if (!hobkin || hobkin.engine.kind === 'claude' || hobkin.engine.kind === 'antigravity') return { kind: 'none' }
   return widgetFace(view, hobkin.state === 'working' ? turn.running : null, hobkin)
 }
 

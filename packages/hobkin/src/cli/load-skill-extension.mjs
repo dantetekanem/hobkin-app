@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { stripFrontmatter } from '@earendil-works/pi-coding-agent';
+import { getAgentDir, parseFrontmatter } from '@earendil-works/pi-coding-agent';
 
 /**
  * The path hobkin loads with `--extension` into every run with tools (`namingExtensions` in `harnesses.mjs`). The main
@@ -15,38 +17,47 @@ const description = promptText('load-skill-tool');
 const listLead = promptText('skills-list');
 
 const parameters = Type.Object({
-  name: Type.String({ minLength: 1, maxLength: 200, description: "The skill's name, as your list of skills gives it." }),
+  name: Type.String({ minLength: 1, description: "A skill name or a local Markdown skill file path." }),
 }, { additionalProperties: false });
 
 // A skill marked `disable-model-invocation` is one only the user starts, so Pi does not offer it to the model.
 const offered = skills => skills.filter(skill => !skill.disableModelInvocation);
 
-function refusal(name, known) {
-  const notOffered = `No skill named "${name}" is offered to you`;
-  const available = known.length ? `You can load: ${known.map(skill => skill.name).join(', ')}.` : 'No skills are enabled for this session.';
-  return `${notOffered}. If the skill is installed and allows assistant use, you can enable it for a new Hobkin session. ${available}`;
+/** Listed names keep Pi's precedence. Other skills can be read in place without changing the session's picks. */
+function skillFile(name, cwd, listed) {
+  if (listed) return listed.filePath;
+  if (name.endsWith('.md')) return resolve(cwd, name.startsWith('~/') ? join(homedir(), name.slice(2)) : name);
+  if (/^[a-z0-9-]+$/.test(name)) {
+    for (const root of [join(getAgentDir(), 'skills'), join(homedir(), '.agents', 'skills')]) {
+      const file = join(root, name, 'SKILL.md');
+      if (existsSync(file)) return file;
+    }
+  }
+  throw Error(`No installed skill named "${name}" found. Locate its Markdown file and pass its path as name, or read it directly and continue.`);
 }
 
-/**
- * `load_skill { name }`: the skill's SKILL.md without its front matter, after its name and folder. `offeredSkills()`
- * gives the skills Pi offers this agent, so the tool adds no skill: a name not among them is refused.
- */
 export function createLoadSkillTool(offeredSkills) {
   return {
     name: LOAD_SKILL,
     label: 'Load skill',
     description,
     parameters,
-    async execute(_id, { name }) {
-      const known = offeredSkills();
-      const skill = known.find(item => item.name === name);
-      if (!skill) throw Error(refusal(name, known));
-
-      const instructions = stripFrontmatter(readFileSync(skill.filePath, 'utf8')).trim();
-      const text = [`Skill: ${skill.name}`, `Folder: ${skill.baseDir}`, '', instructions].join('\n');
+    async execute(_id, { name }, _signal, _update, ctx) {
+      const listed = offeredSkills().find(item => item.name === name);
+      const file = skillFile(name, ctx.cwd, listed);
+      if (!statSync(file).isFile()) throw Error(`Expected a Markdown skill file: ${file}`);
+      const { frontmatter, body } = parseFrontmatter(readFileSync(file, 'utf8'));
+      if (frontmatter['disable-model-invocation'] === true) throw Error(`Only the user can invoke this skill: ${file}`);
+      if (!listed && basename(file) !== 'SKILL.md' && !(typeof frontmatter.description === 'string' && frontmatter.description.trim())) {
+        throw Error(`Expected a SKILL.md or a standalone Markdown skill with a description: ${file}`);
+      }
+      const folder = dirname(file);
+      const declared = typeof frontmatter.name === 'string' ? frontmatter.name.trim() : '';
+      const skillName = listed?.name ?? (declared || basename(folder));
+      const text = [`Skill: ${skillName}`, `Folder: ${folder}`, '', body.trim()].join('\n');
       return {
         content: [{ type: 'text', text }],
-        details: { name: skill.name, folder: skill.baseDir },
+        details: { name: skillName, folder },
       };
     },
   };
@@ -59,10 +70,11 @@ const skillEntry = skill => [
   '  <skill>',
   `    <name>${xml(skill.name)}</name>`,
   `    <description>${xml(skill.description)}</description>`,
+  `    <location>${xml(skill.filePath)}</location>`,
   '  </skill>',
 ];
 
-/** Pi's list of skills for the system prompt, with each to be loaded by name rather than read from its file. */
+/** Advertise selected skills without limiting which local skill files an agent can read. */
 const skillsSection = skills => [
   listLead,
   '',
@@ -83,8 +95,7 @@ export default function loadSkill(pi) {
 
   pi.on('before_agent_start', event => {
     offeredSkills = offered(event.systemPromptOptions.skills ?? []);
-    const listsThem = offeredSkills.length > 0 && pi.getActiveTools().includes(LOAD_SKILL);
-    if (listsThem) event.systemPromptOptions.sections.skills = skillsSection(offeredSkills);
+    if (pi.getActiveTools().includes(LOAD_SKILL)) event.systemPromptOptions.sections.skills = skillsSection(offeredSkills);
   });
   return tool;
 }

@@ -24,16 +24,18 @@ function piPackage(home, name) {
   return join(folder, 'index.mjs');
 }
 
-test('Hobkin gets every extension Pi would load, without pi-emote', async t => {
-  const { home, cwd, agentDir } = agentHome(t, { packages: ['../pi-emote', '../pi-chrome'] });
+test('Hobkin gets every extension Pi would load, without pi-emote or pi-antigravity', async t => {
+  const { home, cwd, agentDir } = agentHome(t, { packages: ['../pi-emote', '../pi-antigravity', '../pi-chrome'] });
   const chrome = piPackage(home, 'pi-chrome');
   piPackage(home, 'pi-emote');
+  piPackage(home, 'pi-antigravity');
 
   const paths = await extensionPaths(cwd, { agentDir });
 
   assert.ok(paths.includes(chrome));
   assert.ok(paths.includes('builtin:mcp'), 'naming extensions must not lose the built-in ones');
   assert.deepEqual(paths.filter(path => path.includes('pi-emote')), []);
+  assert.deepEqual(paths.filter(path => path.includes('pi-antigravity')), []);
 });
 
 test('an extension the user switched off in Pi stays off', async t => {

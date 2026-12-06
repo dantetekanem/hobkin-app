@@ -4,11 +4,21 @@
  * it sets no level and no fact; and no level sets a rating, except through the caps here, each said in the score's
  * evidence when it bites.
  */
+import { readFileSync } from 'node:fs'
 import { isTestPath } from './triage.ts'
 import { changesOnlyModels, isModelFile, modelsOf, modelCheckWords } from './tla.ts'
 import { readRatings } from './model.ts'
 import { NEED_CRITERIA, NEED_KINDS } from './types.ts'
-import type { Answered, ChangedFile, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, ReviewNeeds, ReviewNode, TestRun } from './types.ts'
+import type { Answered, ChangedFile, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, ReviewNeeds, ReviewNode, ScorePathItem, TestRun } from './types.ts'
+
+/** A part of the review behind a measured gap: where a rule item is placed, and the places a Reviewer's item on it may name. */
+export interface GapPlace {
+  id: string
+  symbol: string
+  path: string
+  lines: [number, number]
+  changed_lines?: number[]
+}
 
 /** What the caps read, as the review measured it. */
 export interface NeedsFacts {
@@ -45,6 +55,12 @@ export interface NeedsFacts {
   /** Explicit branch gaps are not regressions, even when another test proves the definition. */
   coverageGaps?: string[]
   changedProof?: number
+  /**
+   * The parts behind each measured gap, by node id, so each has an item on its score's path to 10 (spec 088): changed
+   * definitions no test that ran proves, those no test added or changed with the change proves, and parts nothing undoes.
+   * Absent only on older callers.
+   */
+  places?: { unproven: GapPlace[]; unprovenByChange: GapPlace[]; undoNone: GapPlace[] }
   /** Criterion-specific measured evidence. Absent only on older callers. */
   evidence?: Record<string, { criteria: NeedCriterion[]; text: string; uncertain?: boolean; highRisk?: boolean }>
 }
@@ -103,8 +119,16 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
   if (proofCoverage) evidence.conformance = { criteria: ['coverage', 'proof'], text: `Native Review matched ${proofCoverage.spec} to ${proofCoverage.models.join(', ')} and observed passing real trace and negative-control cases in ${proofCoverage.tests.join(', ')}.` }
   if (monitoring) evidence.monitoring = { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' }
   if (onlyUnread) evidence.unread = { criteria: ['coverage', 'proof', 'safety', 'rollback'], text: `No runtime, build or generator consumer found for ${paths.join(', ')}.` }
+  const placeOf = ({ id, symbol, path, lines, changed_lines }: ReviewNode): GapPlace => ({ id, symbol, path, lines, changed_lines })
+  const byChange = definitions.filter((node) => !(PROVEN.has(node.facts.proof.value) && node.extras.testChangedWithIt))
   return {
     evidence,
+    places: {
+      unproven: definitions.filter((node) => !PROVEN.has(node.facts.proof.value)).map(placeOf),
+      // With no definition changed, the parts that changed are what a test added with the change would prove.
+      unprovenByChange: (definitions.length ? byChange : parts).map(placeOf),
+      undoNone: parts.filter((node) => node.facts.undo.value === 'none').map(placeOf),
+    },
     coverageGaps: parts.flatMap((node) => node.findings.filter((finding) => finding.rule === 'coverage-gap').map((finding) => `${node.symbol}: ${finding.text}`)),
     changedProof: definitions.filter((node) => PROVEN.has(node.facts.proof.value) && node.extras.testChangedWithIt).length,
     unproven: definitions.filter((node) => !PROVEN.has(node.facts.proof.value)).map((node) => node.symbol),
@@ -175,6 +199,121 @@ function heldTo(kept: NeedScore, cap: { most: number; why: string } | undefined)
 /** The rating visibility gets when no monitoring is known: a stated rule, never the Reviewer's guess (spec 063). */
 export const VISIBILITY_BY_RULE: NeedScore = { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true }
 
+/** The most items a score's path to 10 has. */
+export const MOST_ITEMS = 5
+/** The longest `do` and `why` of an item. */
+const ITEM_LINE = 200
+const clipped = (text: string) => (text.length <= ITEM_LINE ? text : `${text.slice(0, ITEM_LINE - 1).trimEnd()}…`)
+
+/** A gap the review measured on one question: the cap it holds the score to, the parts behind it, and what closes it. */
+interface Gap {
+  cap: { most: number; why: string }
+  places: readonly GapPlace[]
+  effort: ScorePathItem['effort']
+  words: (names: readonly string[]) => { do: string; why: string }
+}
+
+const PROJECT: GapPlace = { id: 'project', symbol: 'the project', path: '', lines: [0, 0] }
+
+/**
+ * The gaps hobkin's rule writes items for, whatever the Reviewer said (spec 088): each changed definition no test
+ * proves (coverage), no test added or changed with the change (proof), each part nothing undoes (rollback), and no
+ * monitoring known (visibility, a project item). Coverage with unproven definitions is held below 9 even with no cap
+ * (`unsupportedScore`), so that is the cap its items lift then.
+ */
+function gapsOf(facts: NeedsFacts, caps: ReturnType<typeof capsOf>): Partial<Record<NeedCriterion, Gap>> {
+  const places = facts.places
+  const gaps: Partial<Record<NeedCriterion, Gap>> = {}
+  const unproven = places?.unproven ?? []
+  const coverageCap = caps.coverage ?? (unproven.length ? { most: 8, why: `no test that ran proves ${named(unproven.map(({ symbol }) => symbol))}` } : undefined)
+  if (coverageCap && unproven.length) {
+    gaps.coverage = {
+      cap: coverageCap,
+      places: unproven,
+      effort: 'small',
+      words: (names) => ({ do: clipped(`Add ${several(names) ? 'tests that run' : 'a test that runs'} ${named(names)} and fail${several(names) ? '' : 's'} without this change.`), why: clipped(`No test that ran proves ${named(names)}.`) }),
+    }
+  }
+  const testGap = !facts.conformance && !facts.onlyModels && !facts.onlyUnread && !facts.brokenModels.length && (facts.testsChanged === 0 || (!facts.onlyTests && facts.changedProof === 0))
+  if (caps.proof && testGap && places?.unprovenByChange.length) {
+    gaps.proof = {
+      cap: caps.proof,
+      places: places.unprovenByChange,
+      effort: 'small',
+      words: (names) => ({ do: clipped(`Add or change a test with this change that shows ${named(names)} working.`), why: clipped(`No test added or changed with the change proves ${named(names)}.`) }),
+    }
+  }
+  if (caps.rollback && places?.undoNone.length) {
+    gaps.rollback = {
+      cap: caps.rollback,
+      places: places.undoNone,
+      effort: 'medium',
+      words: (names) => ({ do: clipped(`Give ${named(names)} a way back: a reverse migration, a flag or a step that undoes ${several(names) ? 'them' : 'it'}.`), why: clipped(`Nothing undoes ${named(names)}, so a bad deploy cannot be rolled back.`) }),
+    }
+  }
+  if (!facts.monitoring) {
+    gaps.visibility = {
+      cap: { most: VISIBILITY_BY_RULE.score, why: VISIBILITY_BY_RULE.evidence },
+      places: [PROJECT],
+      effort: 'medium',
+      words: () => ({ do: "Hand hobkin the project's monitoring: where its errors, metrics and alerts are kept.", why: 'No monitoring is known, so a regression here would not show.' }),
+    }
+  }
+  return gaps
+}
+
+/** Whether an item's place is the part: its node id, or one of its lines at head. */
+function isAt(at: string, place: GapPlace): boolean {
+  if (at === place.id) return true
+  const colon = at.lastIndexOf(':')
+  if (colon < 0 || at.slice(0, colon) !== place.path) return false
+  const line = Number(at.slice(colon + 1))
+  return Number.isInteger(line) && ((place.changed_lines ?? []).includes(line) || (line >= place.lines[0] && line <= place.lines[1]))
+}
+
+const gainOf = (items: readonly ScorePathItem[]) => items.reduce((total, { gain }) => total + gain, 0)
+const largestFirst = (a: ScorePathItem, b: ScorePathItem) => b.gain - a.gain
+
+/**
+ * A score's path to 10 (spec 088): the rule's items for the gap measured on its question first, each part's even share
+ * of the points the cap holds back, and past five the rest as one item that names them; a Reviewer's or a lane's item
+ * on the same part takes the rule item's place. The model's other items fill what the score lost beyond, largest gain
+ * first, at most five in all. A score of 10 has none. Items that explain less than it lost say how many points.
+ */
+function pathOf(score: NeedScore, gap?: Gap): NeedScore {
+  const { items: given = [], explains: _was, ...rest } = score
+  const lost = 10 - score.score
+  if (lost <= 0) return rest
+  const offered = [...given].sort(largestFirst)
+  const used = new Set<ScorePathItem>()
+  const ruled: ScorePathItem[] = []
+  const held = gap ? Math.min(lost, (score.capped?.from ?? 10) - gap.cap.most) : 0
+  if (gap && held >= 1 && gap.places.length) {
+    const lifts = { most: gap.cap.most, why: oneLine(gap.cap.why) }
+    const ownOf = (place: GapPlace) => offered.find((item) => !used.has(item) && isAt(item.at, place))
+    // Parts the model wrote an item for come first, so each keeps an item of its own rather than going into the rest.
+    const places = [...gap.places].sort((a, b) => Number(Boolean(ownOf(b))) - Number(Boolean(ownOf(a))))
+    const shares = places.map((_, index) => Math.floor(held / places.length) + (index < held % places.length ? 1 : 0))
+    const slots = Math.min(places.length, MOST_ITEMS, held)
+    for (let slot = 0; slot < slots; slot += 1) {
+      const last = slot === slots - 1 && places.length > slots
+      const gain = last ? shares.slice(slot).reduce((total, share) => total + share, 0) : shares[slot]!
+      const own = last ? undefined : ownOf(places[slot]!)
+      if (own) used.add(own)
+      ruled.push(own ? { ...own, gain, lifts } : { at: places[slot]!.id, ...gap.words(places.slice(slot, last ? undefined : slot + 1).map(({ symbol }) => symbol)), gain, effort: gap.effort, by: 'rule', lifts })
+    }
+  }
+  let room = lost - gainOf(ruled)
+  const others = offered.filter((item) => {
+    if (used.has(item) || item.gain > room) return false
+    room -= item.gain
+    return true
+  })
+  const items = [...ruled, ...others.slice(0, MOST_ITEMS - ruled.length)].sort(largestFirst)
+  const points = gainOf(items)
+  return { ...rest, ...(items.length ? { items } : {}), ...(items.length && points < lost ? { explains: { points, of: lost } } : {}) }
+}
+
 /** How many narrow calls a review makes for ratings still missing, when the host passes no number. */
 export const DEFAULT_RATING_TRIES = 3
 
@@ -195,8 +334,9 @@ export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, pr
     problems.push(`needs.scores.${criterion}: ${reason}; dropped`)
     return false
   })
-  const held = given.map(([criterion, kept]) => [criterion, heldTo(kept!, caps[criterion as NeedCriterion])] as const)
-  const byRule = facts.monitoring ? [] : ([['visibility', VISIBILITY_BY_RULE]] as const)
+  const gaps = gapsOf(facts, caps)
+  const held = given.map(([criterion, kept]) => [criterion, pathOf(heldTo(kept!, caps[criterion as NeedCriterion]), gaps[criterion as NeedCriterion])] as const)
+  const byRule = facts.monitoring ? [] : ([['visibility', pathOf(VISIBILITY_BY_RULE, gaps.visibility)]] as const)
   const scores = Object.fromEntries(NEED_CRITERIA.flatMap((criterion) => [...held, ...byRule].filter(([name]) => name === criterion)))
   return { ...answered, scores, head, by: 'change-review', monitoring: facts.monitoring ? 'given' : 'unknown' }
 }
@@ -205,14 +345,18 @@ export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, pr
 const requiredOf = (facts: NeedsFacts): NeedCriterion[] => NEED_CRITERIA.filter((criterion) => criterion !== 'visibility' || facts.monitoring)
 
 const MOST_OF_REVIEW = 30_000
+/** How the Reviewer writes a score's path to 10 (spec 088), read only by this code, so `review.md` stays as it was. */
+const TO_TEN = () => readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')
 
 /** What the narrow call is told, and what it asks for: only the ratings that are missing. */
-function ratingsRequest({ held, missing, kind, review, monitoring, attempt, of, facts }: { facts: NeedsFacts; held: Answered['scores']; missing: readonly ('kind' | NeedCriterion)[]; kind?: NeedKind; review: string; monitoring?: readonly string[]; attempt: number; of: number }) {
+function ratingsRequest({ held, missing, paths, kind, review, monitoring, attempt, of, facts }: { facts: NeedsFacts; held: Answered['scores']; missing: readonly ('kind' | NeedCriterion)[]; paths: readonly NeedCriterion[]; kind?: NeedKind; review: string; monitoring?: readonly string[]; attempt: number; of: number }) {
   const system = [
-    "You are the Reviewer of a change. Your earlier answer left some of the user's ratings out or malformed. Give only the ratings named in `missing`, each from 1 to 10, as the user reads them: a whole number and one line of evidence that names what it rests on.",
-    'Never give a rating that is not in `missing`. Answer with one JSON object: {"needs":{"kind":"<one of ' + NEED_KINDS.join(', ') + '>","scores":{"<name>":{"score":7,"evidence":"one line","facts":["rating_evidence key"]}}}}. The kind is needed only when `missing` names it.',
+    "You are the Reviewer of a change. Your earlier answer left some of the user's ratings out or malformed, or gave a score under 10 with no path to 10. Give only the ratings named in `missing`, each from 1 to 10, as the user reads them: a whole number and one line of evidence that names what it rests on.",
+    'For each name in `paths`, give the score and evidence you gave in `given` again, with its `items`: what would make it 10. The number you gave first is kept.',
+    'Never give a rating that is not in `missing` or `paths`. Answer with one JSON object: {"needs":{"kind":"<one of ' + NEED_KINDS.join(', ') + '>","scores":{"<name>":{"score":7,"evidence":"one line","facts":["rating_evidence key"],"items":[{"at":"n1","do":"one line","why":"one line","gain":2,"effort":"small"}]}}}}. The kind is needed only when `missing` names it.',
+    TO_TEN(),
   ].join('\n')
-  const data = { rating_evidence: facts.evidence, measured: { unproven: facts.unproven, coverage_gaps: facts.coverageGaps, high: facts.high, changed_proof: facts.changedProof, undo_none: facts.undoNone }, ask: 'missing-ratings', try: attempt, of, kind: kind ?? null, missing, given: held, monitoring: monitoring?.length ? monitoring : 'unknown', review: review.slice(0, MOST_OF_REVIEW) }
+  const data = { rating_evidence: facts.evidence, measured: { unproven: facts.unproven, coverage_gaps: facts.coverageGaps, high: facts.high, changed_proof: facts.changedProof, undo_none: facts.undoNone }, ask: 'missing-ratings', try: attempt, of, kind: kind ?? null, missing, paths, given: held, monitoring: monitoring?.length ? monitoring : 'unknown', review: review.slice(0, MOST_OF_REVIEW) }
   return { attempt, of, system, prompt: `Ratings still missing\n${JSON.stringify(data)}` }
 }
 
@@ -243,6 +387,8 @@ export async function rateNeeds(input: {
   /** Absent: there is no model to ask. */
   ask?: AskRatings
   problems?: string[]
+  /** The places an item may be at: the review's node ids and their changed lines at head (`placesIn`). */
+  locations?: ReadonlySet<string>
 }): Promise<{ needs?: ReviewNeeds; notRated?: NotRated }> {
   const { facts, head, review, monitoring, ask } = input
   const problems = input.problems ?? []
@@ -256,12 +402,22 @@ export async function rateNeeds(input: {
   })) as Answered['scores']
   const scores: Answered['scores'] = validScores(input.answered?.scores ?? {})
   const missingNow = (): ('kind' | NeedCriterion)[] => [...(kind ? [] : (['kind'] as const)), ...required.filter((criterion) => !scores[criterion])]
+  // A score under 10 whose path is still empty once the rule's items for its measured gap are in: asked for its items (spec 088).
+  const caps = capsOf(facts)
+  const gaps = gapsOf(facts, caps)
+  const pathless = (): NeedCriterion[] => required.filter((criterion) => {
+    const given = scores[criterion]
+    if (!given) return false
+    const path = pathOf(heldTo(given, caps[criterion]), gaps[criterion])
+    return path.score < 10 && !path.items?.length
+  })
   let reason = input.answered ? 'the answer lacked ratings' : 'the answer had no ratings'
   let tried = 0
-  while (ask && tried < allowed && missingNow().length) {
+  while (ask && tried < allowed && (missingNow().length || pathless().length)) {
     tried += 1
     const missing = missingNow()
-    const call = ratingsRequest({ facts, held: scores, missing, ...(kind ? { kind } : {}), review, ...(monitoring ? { monitoring } : {}), attempt: tried, of: allowed })
+    const paths = pathless()
+    const call = ratingsRequest({ facts, held: scores, missing, paths, ...(kind ? { kind } : {}), review, ...(monitoring ? { monitoring } : {}), attempt: tried, of: allowed })
     const answer = await ask(call)
     if ('failed' in answer) {
       reason = `the Reviewer could not be asked (${answer.failed})`
@@ -272,9 +428,22 @@ export async function rateNeeds(input: {
       reason = 'the Reviewer gave no answer'
       continue
     }
-    const read = readRatings(answer.text, missing.filter((name): name is NeedCriterion => name !== 'kind'), missing.includes('kind'))
+    const read = readRatings(answer.text, [...missing.filter((name): name is NeedCriterion => name !== 'kind'), ...paths], missing.includes('kind'), input.locations)
+    // An item whose place is not in the review is dropped and said in the problems, as in the first answer.
+    problems.push(...read.why.filter((line) => /^\w+\.items\[\d+\]: /.test(line)).map((line) => `needs.scores.${line}; dropped`))
     if (read.kind && !kind) kind = read.kind
-    const valid = validScores(read.scores)
+    // A path keeps the number given first: its items are taken within what that number lost, largest gain first.
+    for (const criterion of paths) {
+      const kept = scores[criterion]!
+      let room = 10 - kept.score
+      const items = (read.scores[criterion]?.items ?? []).filter((item) => {
+        if (item.gain > room) return false
+        room -= item.gain
+        return true
+      })
+      if (items.length) scores[criterion] = { ...kept, items }
+    }
+    const valid = validScores(Object.fromEntries(Object.entries(read.scores).filter(([criterion]) => !paths.includes(criterion as NeedCriterion))))
     for (const criterion of required) if (valid[criterion] && !scores[criterion]) scores[criterion] = valid[criterion]
     const left = missingNow()
     if (left.length) {
@@ -282,6 +451,7 @@ export async function rateNeeds(input: {
       problems.push(`Ratings asked for again (try ${tried} of ${allowed}): ${reason}.`)
     }
   }
+  if (ask && tried) for (const criterion of pathless()) problems.push(`needs.scores.${criterion}: a score under 10 with no path to 10 after ${tried} ${tried === 1 ? 'try' : 'tries'}`)
   const missing = missingNow()
   const needs = kind ? capNeeds({ kind, ...(input.answered?.missing ? { missing: input.answered.missing } : {}), scores }, facts, head, problems) : undefined
   if (!missing.length) return { needs }

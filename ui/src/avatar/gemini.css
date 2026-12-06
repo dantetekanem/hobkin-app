@@ -1,0 +1,103 @@
+/*
+ * The Gemini sparkle pal (Gemini.tsx, Pals.tsx), for runs on Antigravity CLI. Its root is a `.hob`, so hob.css sizes
+ * its boxes and holds it still as it holds the face and crab: Still, reduced motion, and `data-still`. Every animation
+ * is on a `.hob-layer` HTML box, never on a part of an SVG (spec 052, A6).
+ */
+
+.hob.hob-gemini {
+  --hob-mark: var(--hb-gemini);
+}
+
+.hob-gemini .hob-gemini-star,
+.hob-gemini .hob-gemini-spark {
+  transition: transform 360ms cubic-bezier(0.3, 0.7, 0.4, 1), opacity 300ms ease;
+}
+
+/* Base poses per mood. hobkin stands on its left, so leaning in turns left. */
+.hob-gemini .hob-g-listening { transform: translateX(-1.5625%) rotate(-8deg); }
+.hob-gemini .hob-g-sad { transform: translateY(3.125%) scale(0.92); opacity: 0.78; }
+.hob-gemini .hob-g-sleepy { transform: translateY(3.90625%) scale(0.9); opacity: 0.72; }
+
+/* Mood motion on the main star. */
+.hob-gemini .hob-layer.hob-g-idle { animation: hob-gemini-float 3.8s ease-in-out -1.1s 1 forwards; }
+.hob-gemini .hob-layer.hob-g-working { animation: hob-gemini-pulse 0.9s ease-in-out -0.2s 2 forwards; }
+.hob-gemini .hob-layer.hob-g-thinking { animation: hob-gemini-sway 3.2s ease-in-out -0.8s 1 forwards; }
+.hob-gemini .hob-layer.hob-g-searching { animation: hob-gemini-scan 1.8s ease-in-out 1 forwards; }
+.hob-gemini .hob-layer.hob-g-listening { animation: hob-gemini-lean 3.4s ease-in-out -1.4s 1 forwards; }
+.hob-gemini .hob-layer.hob-g-happy { animation: hob-gemini-hop 0.95s cubic-bezier(0.3, 0.7, 0.4, 1) -0.45s 2 forwards; }
+.hob-gemini .hob-layer.hob-g-surprised { animation: hob-pop 2.2s ease-out -0.5s 1 forwards; }
+.hob-gemini .hob-layer.hob-g-sad { animation: hob-gemini-sad 4.4s ease-in-out 1 forwards; }
+.hob-gemini .hob-layer.hob-g-dizzy { animation: hob-wobble 1.3s ease-in-out -0.3s 2 forwards; }
+.hob-gemini .hob-layer.hob-g-sleepy { animation: hob-gemini-sleep 5s ease-in-out 1 forwards; }
+
+/* Companion mini-sparkle twinkles asynchronously. */
+.hob-gemini .hob-g-idle .hob-layer.hob-gemini-spark { animation: hob-gemini-twinkle 4.6s ease-in-out -1.6s 1 forwards; }
+.hob-gemini .hob-g-working .hob-layer.hob-gemini-spark { animation: hob-gemini-twinkle-fast 0.9s ease-in-out -0.45s 2 forwards; }
+.hob-gemini .hob-g-thinking .hob-layer.hob-gemini-spark { animation: hob-gemini-orbit 2.8s ease-in-out -0.6s 1 forwards; }
+.hob-gemini .hob-g-happy .hob-layer.hob-gemini-spark { animation: hob-gemini-twinkle-fast 0.95s ease-in-out -0.2s 2 forwards; }
+.hob-gemini .hob-g-sad .hob-gemini-spark,
+.hob-gemini .hob-g-sleepy .hob-gemini-spark { opacity: 0.45; transform: scale(0.75); }
+
+/* At rest the sparkle holds its pose; only the greeting still plays. */
+.hob.hob-gemini[data-rest] .hob-layer.hob-gemini-star,
+.hob.hob-gemini[data-rest] .hob-layer.hob-gemini-spark { animation: none; }
+
+/* Lively keeps looping the mood's motion. */
+:root[data-motion='lively'] .hob-gemini .hob-layer:is(.hob-gemini-star, .hob-gemini-spark) {
+  animation-iteration-count: infinite;
+  animation-fill-mode: none;
+}
+
+/* Greeting: leans toward hobkin with a friendly shimmer while hobkin leans back. */
+.hob-gemini .hob-layer.hob-gemini-greet { animation: hob-gemini-greet 1.1s cubic-bezier(0.77, 0, 0.175, 1) 0.35s both; }
+
+@keyframes hob-gemini-float {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2.34375%) scale(1.03); }
+}
+@keyframes hob-gemini-pulse {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  50% { transform: translateY(-1.5625%) scale(1.08) rotate(12deg); }
+}
+@keyframes hob-gemini-sway {
+  0%, 100% { transform: rotate(-6deg) scale(0.98); }
+  50% { transform: rotate(8deg) scale(1.04); }
+}
+@keyframes hob-gemini-scan {
+  0%, 100% { transform: translateX(-2.34375%) rotate(-4deg); }
+  50% { transform: translateX(2.34375%) rotate(4deg); }
+}
+@keyframes hob-gemini-lean {
+  0%, 100% { transform: translateX(-1.5625%) rotate(-8deg) scale(1); }
+  50% { transform: translateX(-1.5625%) rotate(-8deg) scale(1.04); }
+}
+@keyframes hob-gemini-hop {
+  0% { transform: translateY(0) scale(1.04, 0.94); }
+  32% { transform: translateY(-6.25%) scale(0.96, 1.06) rotate(16deg); }
+  58% { transform: translateY(0) scale(1.05, 0.95) rotate(0deg); }
+  78%, 100% { transform: translateY(0) scale(1); }
+}
+@keyframes hob-gemini-sad {
+  0%, 100% { transform: translateY(3.125%) scale(0.92); }
+  50% { transform: translateY(3.90625%) scale(0.9); }
+}
+@keyframes hob-gemini-sleep {
+  0%, 100% { transform: translateY(3.90625%) scale(0.9); }
+  50% { transform: translateY(4.6875%) scale(0.93); }
+}
+@keyframes hob-gemini-twinkle {
+  0%, 100% { transform: scale(0.92) rotate(0deg); opacity: 0.78; }
+  50% { transform: scale(1.18) rotate(22deg); opacity: 1; }
+}
+@keyframes hob-gemini-twinkle-fast {
+  0%, 100% { transform: scale(0.82) rotate(0deg); opacity: 0.7; }
+  50% { transform: scale(1.24) rotate(45deg); opacity: 1; }
+}
+@keyframes hob-gemini-orbit {
+  0%, 100% { transform: translate(-1.5625%, 1.5625%) scale(0.88); opacity: 0.75; }
+  50% { transform: translate(1.5625%, -1.5625%) scale(1.16); opacity: 1; }
+}
+@keyframes hob-gemini-greet {
+  0%, 100% { transform: translateX(0) rotate(0deg) scale(1); }
+  38%, 60% { transform: translateX(-2.34375%) rotate(-12deg) scale(1.08); }
+}

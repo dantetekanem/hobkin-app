@@ -51,9 +51,9 @@ export interface TeamsAgent {
   group?: string
   /**
    * `run`: only the run's own events said this. `teams`: teams' own files for the run's session filled it in. `claude`:
-   * one of a Claude Code run's own subagents, as Claude Code's stream said it.
+   * one of a Claude Code run's own subagents, as Claude Code's stream said it. `antigravity`: Antigravity CLI subagent transcript.
    */
-  from: 'run' | 'teams' | 'claude'
+  from: 'run' | 'teams' | 'claude' | 'antigravity'
   /** Its last steps, from its own Pi session when teams kept one, kept as any agent's are. */
   steps?: readonly ActivityEntry[]
   messages?: readonly TeamsMessage[]

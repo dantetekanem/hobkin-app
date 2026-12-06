@@ -99,9 +99,9 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
         agentId={agentId}
         split={split}
         face={
-          // A run on Claude Code has the crab pal beside its face. A finished run's record says how it ended.
-          agent?.onClaudeCode ? (
-            <Pals id={agentId} hue={hue} size={48} mood={mood} asking={waiting} working={!finished && !idle} endedWell={finished && agent.doing === 'completed'} />
+          // A run on Claude Code has the crab pal; a run on Antigravity has the Gemini sparkle pal.
+          agent?.onClaudeCode || agent?.onAntigravity ? (
+            <Pals pal={agent.onAntigravity ? 'antigravity' : 'claude'} id={agentId} hue={hue} size={48} mood={mood} asking={waiting} working={!finished && !idle} endedWell={finished && agent.doing === 'completed'} />
           ) : (
             <AgentHood hue={hue} size={48} mood={mood} asking={waiting} working={Boolean(agent) && !finished && !idle} />
           )
