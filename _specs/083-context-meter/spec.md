@@ -35,7 +35,8 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 
 - A Pi run: its own Pi over RPC. `get_session_stats` gives `contextUsage`, the number Pi's footer reads, asked when the turn starts, after each reply and after each compaction, one ask at a time. `get_state` gives `autoCompactionEnabled`. The reserve and the kept tokens come from Pi's settings for the run's folder and model (`SettingsManager.getCompactionSettings`), read only.
 - A Claude Code run: its stream. The tokens are the latest reply's input, cache reads, cache writes and output. The window is the turn result's `modelUsage[model].contextWindow`. Until that result, the host gives the window its model last reported, marked `windowRemembered`. It keeps each model's last window by the model the session's `init` names (`claude-opus-4-6[1m]` apart from `claude-opus-4-6`) in `<data root>/client/context-windows.json`, so a restart keeps them. A `status` record of `compacting` starts a compaction and a `compact_boundary` record ends it, after which the tokens are unknown until the next reply. Auto is Claude Code's `autoCompactEnabled`, on unless its config turns it off or `DISABLE_AUTO_COMPACT` or `DISABLE_COMPACT` is set.
-- A reading is `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent? }` (`shared/protocol/context.ts`). Each engine's harness sends it as a `hobkin_context` event among the run's own, and the runtime keeps the latest by run.
+- The popup also shows the engine’s estimated session cost in USD: `get_session_stats.cost` for Pi and `total_cost_usd` when Claude Code reports a result. It appears to the right of the token count on the same line, e.g. `~$14.20`. Older readings use the saved cumulative estimate for the same session; when none is known, only the token count appears. The compact header stays unchanged.
+- A reading is `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent?, windowRemembered?, sessionCostUsd? }` (`shared/protocol/context.ts`). Each engine's harness sends it as a `hobkin_context` event among the run's own, and the runtime keeps the latest by run.
 - On the wire: `contexts`, by run id, for working runs, published with the activity. A run that ended or waits keeps its last reading as `context` on its row, and a durable hobkin keeps its last turn's as `context` on its summary, which a restart does not lose.
 - A host or a runtime older than this sends none, and the page shows what it shows today.
 
@@ -46,7 +47,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 ## Out of scope
 
 - The main chat. hobkin compacts it on its own schedule (`compaction.mjs`), and its status row stays as it is.
-- Token totals, cache rates and cost, which Pi's footer also shows.
+- Token totals and cache rates, which Pi's footer also shows.
 - Changing compaction settings or compacting by hand from the window.
 
 ## Acceptance

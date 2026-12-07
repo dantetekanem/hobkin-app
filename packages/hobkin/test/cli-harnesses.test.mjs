@@ -720,7 +720,7 @@ test("a Pi run reads its context as Pi's footer does, and its result keeps the l
   };
   const events = [];
   const result = await runHarness(input, { spawnProcess: fake(program), readCompaction, onEvent: event => events.push(event) });
-  const reading = tokens => ({ engine: 'pi', tokens, window: 200000, auto: true, compactAt: 190000, keepRecent: 5000 });
+  const reading = tokens => ({ engine: 'pi', tokens, window: 200000, auto: true, compactAt: 190000, keepRecent: 5000, sessionCostUsd: 0.25 });
   assert.equal(result.status, 'completed');
   assert.deepEqual(read, [[input.cwd, { provider: 'test', id: 'model', contextWindow: 200000 }, '/settings/of/this/pi']]);
   assert.deepEqual(events.filter(event => event.type === 'hobkin_context'), [{ type: 'hobkin_context', context: reading(65000) }],

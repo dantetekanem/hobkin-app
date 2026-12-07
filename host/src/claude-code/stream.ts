@@ -242,9 +242,11 @@ export class ClaudeStream {
   get context(): AgentContext | null {
     // Once a reading was told, a count that became unknown is told too, so the meter does not keep the old one.
     if (this.holds === null && this.window === null && !this.compacting && this.told === null) return null
+    const usd = this.result?.total_cost_usd
     return {
       engine: 'claude',
       tokens: this.holds,
+      ...(typeof usd === 'number' && Number.isFinite(usd) && usd >= 0 ? { sessionCostUsd: usd } : {}),
       window: this.window,
       auto: this.auto,
       ...(this.compacting ? { compacting: true } : {}),

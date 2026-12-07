@@ -68,8 +68,11 @@ export function ContextMeter({ context }: { context: AgentContext | null }) {
         {meter.text}
       </TooltipTrigger>
       <TooltipContent side="bottom" align="end" sideOffset={6}>
-        <span className="flex w-48 flex-col gap-1.5 py-0.5 tabular-nums">
-          <span>{reading}</span>
+        <span className="flex min-w-48 flex-col gap-1.5 py-0.5 tabular-nums">
+          <span className="flex items-baseline justify-between gap-3 whitespace-nowrap">
+            <span>{reading}</span>
+            {context.sessionCostUsd != null && <span><span className="sr-only">Estimated session cost: </span>~${context.sessionCostUsd.toFixed(2)}</span>}
+          </span>
           <UsageBar fill={fill} tone={meter.tone} limit={limit} />
           {limit !== null && <span className="sr-only">Auto-compaction threshold: {context.compactAt?.toLocaleString()} tokens.</span>}
         </span>

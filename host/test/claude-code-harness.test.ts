@@ -514,7 +514,7 @@ test('a finished run reports its text, cost and tokens, and records its usage', 
     freshSession: true,
     tokens,
     // How full its context was at the end (083-context-meter): its last reply's request and output, of its model's window.
-    context: { engine: 'claude', tokens: 25 + 3000 + 40, window: 200000, auto: true },
+    context: { engine: 'claude', tokens: 25 + 3000 + 40, window: 200000, auto: true, sessionCostUsd: 0.0421 },
   })
   // Work's budget, its stall check and its identity check read the run's session as they read a Pi run's.
   assert.deepEqual(sessionUsage(run.request.sessionFile), { tokens, cached: 3000, usd: 0, sessionId: RUN_ID })
@@ -542,8 +542,9 @@ test('until its result gives its own window, a run reads the one the last sessio
   run.fake.print(result('Done.', { modelUsage: { [MODEL]: { inputTokens: 12, outputTokens: 1, cacheCreationInputTokens: 3000, contextWindow: 200_000 } } }))
   await until(() => run.fake.inputClosed, 'the input to close')
   run.fake.exit(0)
-  assert.deepEqual((await run.finished).context, own, 'its own window replaces the remembered one')
-  assert.deepEqual(readings().at(-1), own)
+  const reported = { ...own, sessionCostUsd: 0.01 }
+  assert.deepEqual((await run.finished).context, reported, 'its own window replaces the remembered one')
+  assert.deepEqual(readings().at(-1), reported)
   assert.deepEqual(windows.reading(MODEL, { ...own, window: null }), { ...own, windowRemembered: true }, 'and the next session on its model starts with it')
 })
 

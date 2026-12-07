@@ -135,6 +135,12 @@ test('a reading from an engine is kept only when it is one', () => {
     { ...reading, auto: 'yes' }, { ...reading, compactAt: -3 }, { engine: 'pi', tokens: 1, auto: true }]) {
     assert.equal(contextReading(bad), null, JSON.stringify(bad));
   }
+  for (const sessionCostUsd of [0, 0.0123]) {
+    assert.deepEqual(contextReading({ ...reading, sessionCostUsd }), { ...reading, sessionCostUsd });
+  }
+  for (const sessionCostUsd of [null, -1, Infinity, NaN, '0.25']) {
+    assert.deepEqual(contextReading({ ...reading, sessionCostUsd }), reading, 'an invalid estimate does not hide token usage');
+  }
 });
 
 test('the runtime keeps each working run\'s reading and lets it go when the run stops', () => {
@@ -158,5 +164,10 @@ test("a run's row keeps the last reading of its result, or of its wait", () => {
   assert.deepEqual(lastContext({ context: reading }), reading);
   assert.deepEqual(lastContext({ result: { context: { ...reading, tokens: 2000 } }, context: reading }).tokens, 2000);
   assert.equal(lastContext({ result: { context: { engine: 'pi' } } }), null);
+  const cost = { usd: 1.3335056, kind: 'estimate', cumulative: true, sessionId: 'this-session' };
+  const result = { context: reading, sessionId: cost.sessionId, cost };
+  assert.deepEqual(lastContext({ result }), { ...reading, sessionCostUsd: cost.usd });
+  assert.deepEqual(lastContext({ result: { ...result, cost: { ...cost, cumulative: false } } }), reading);
+  assert.deepEqual(lastContext({ result: { ...result, sessionId: 'another' } }), reading);
   assert.equal(lastContext({}), null);
 });

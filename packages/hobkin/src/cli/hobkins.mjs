@@ -28,7 +28,7 @@ import { memoryHandler } from './memory-tools.mjs';
 import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
 import { reviewActionGuidance } from './review-command.mjs';
-import { contextField, contextReading, lastContext } from './context-meter.mjs';
+import { contextField, lastContext, savedContext } from './context-meter.mjs';
 
 /**
  * Durable hobkins: the hobkins the user starts with Command+N in the window and talks to directly. Each is one record in
@@ -266,7 +266,7 @@ function expireChildGrant(record) {
 }
 
 /** A record as the window reads it (`HobkinSummary`). */
-const summaryOf = record => ({
+const summaryOf = (record, runs) => ({
   id: record.id,
   title: record.title,
   cwd: record.cwd,
@@ -283,7 +283,7 @@ const summaryOf = record => ({
   waiting: record.waiting ? { since: record.waiting.since, seen: record.waiting.seen } : null,
   createdAt: record.createdAt,
   // How full its context was when its last turn ended (083-context-meter). The turn in flight's is in `contexts`.
-  ...contextField(contextReading(record.context)),
+  ...contextField(savedContext(record.context, runs?.[turnRunId(record.id, record.turns - (record.run ? 1 : 0))]?.result?.cost, record.engineSession)),
 });
 
 function requireRoom(records) {
@@ -304,7 +304,7 @@ export function hobkinSummaries(state) {
   return Object.values(state.hobkins ?? {})
     .filter(record => record.state !== 'ended')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-    .map(summaryOf);
+    .map(record => summaryOf(record, state.runs));
 }
 
 // A standalone pool process cannot authorize a new workspace turn. Only the open durable store can confirm its owner.
@@ -1136,7 +1136,7 @@ export class Hobkins {
       const count = pictures.get(`${run.id}:asked`)?.length;
       return count ? { ...turn, images: count } : turn;
     });
-    return { hobkin: summaryOf(record), turns };
+    return { hobkin: summaryOf(record, state.runs), turns };
   }
 
   async image(id, runId, row, ordinal) {

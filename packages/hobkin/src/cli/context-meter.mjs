@@ -8,11 +8,12 @@ export const CONTEXT_EVENT = 'hobkin_context';
 
 const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : undefined);
 const positive = value => (Number.isSafeInteger(value) && value > 0 ? value : undefined);
+const costField = sessionCostUsd => Number.isFinite(sessionCostUsd) && sessionCostUsd >= 0 ? { sessionCostUsd } : {};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * A reading as the wire carries it, `{ engine, tokens, window, auto, compacting?, compactAt?, keepRecent?,
- * windowRemembered? }`, or null for anything that is not one. Tokens and window are whole counts or null, and only what
+ * windowRemembered?, sessionCostUsd? }`, or null for anything that is not one. Tokens and window are whole counts or null, and only what
  * is known is kept. `windowRemembered` marks a window the last session on its model reported, which the host gives a
  * Claude Code session until it reports its own.
  */
@@ -36,6 +37,7 @@ export function contextReading(value) {
     ...(compacting === true ? { compacting } : {}),
     ...(compactAt !== undefined ? { compactAt } : {}),
     ...(keepRecent !== undefined ? { keepRecent } : {}),
+    ...costField(value.sessionCostUsd),
     ...(windowRemembered === true && window !== null ? { windowRemembered } : {}),
   };
 }
@@ -46,7 +48,7 @@ export function contextReading(value) {
  * for the run's model (`piCompactionSettings`), and Pi compacts by itself once the context holds more than the window
  * less the reserve (its `shouldCompact`). Null when Pi gives no window.
  */
-export function piReading(usage, { auto = null, compaction = null, compacting = false } = {}) {
+export function piReading(usage, { auto = null, compaction = null, compacting = false, sessionCostUsd } = {}) {
   const window = positive(usage?.contextWindow);
   if (!window) return null;
   const tokens = Number.isFinite(usage.tokens) && usage.tokens >= 0 ? Math.round(usage.tokens) : null;
@@ -59,6 +61,7 @@ export function piReading(usage, { auto = null, compaction = null, compacting = 
     tokens,
     window,
     auto: typeof auto === 'boolean' ? auto : settingsSay,
+    ...costField(sessionCostUsd),
     ...(compacting ? { compacting: true } : {}),
     ...(reserve !== undefined ? { compactAt: Math.max(0, window - reserve) } : {}),
     ...(keepRecent !== undefined ? { keepRecent } : {}),
@@ -119,7 +122,7 @@ export function piContextMeter({ ask, settings = null, auto = null, emit }) {
         again = false;
         const stats = await statsNow();
         const compaction = await settingsRead;
-        tell(piReading(stats?.contextUsage, { auto, compaction, compacting }));
+        tell(piReading(stats?.contextUsage, { auto, compaction, compacting, sessionCostUsd: stats?.cost }));
       } while (again && !finished);
     } finally {
       asking = false;
@@ -149,14 +152,22 @@ export function piContextMeter({ ask, settings = null, auto = null, emit }) {
     async finish(stats) {
       finished = true;
       const compaction = await settingsRead;
-      return piReading(stats?.contextUsage, { auto, compaction }) ?? last;
+      return piReading(stats?.contextUsage, { auto, compaction, sessionCostUsd: stats?.cost }) ?? last;
     },
   };
 }
 
+/** Older readings kept the cumulative estimate on the turn result only. Use it only for its own session. */
+export function savedContext(value, cost, sessionId) {
+  const reading = contextReading(value);
+  if (!reading || reading.sessionCostUsd !== undefined || !sessionId || cost?.sessionId !== sessionId || cost.cumulative !== true) return reading;
+  return { ...reading, ...costField(cost.usd) };
+}
+
 /** The last reading a run keeps: its result's, or the one it kept when it went to wait. Null when it has none. */
 export function lastContext(run) {
-  return contextReading(run?.result?.context) ?? contextReading(run?.context);
+  const result = run?.result;
+  return savedContext(result?.context, result?.cost, result?.sessionId) ?? contextReading(run?.context);
 }
 
 /** `{ context }` for a row or a summary that has a reading, and nothing for one that has none. */

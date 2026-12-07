@@ -18,7 +18,7 @@ import { drawCanvas, readCanvases } from '../src/cli/canvas.mjs';
 import { readEvents } from '../src/cli/events.mjs';
 import { readReport, savedReportPath } from '../src/cli/reports.mjs';
 import { allCardActions } from '../src/cli/work/card-actions.mjs';
-import { durableDirections, Hobkins } from '../src/cli/hobkins.mjs';
+import { durableDirections, Hobkins, hobkinSummaries } from '../src/cli/hobkins.mjs';
 import { addMemory } from '../src/cli/memories.mjs';
 import { readMemoryUse } from '../src/cli/memory-use.mjs';
 import { readDirections } from '../src/cli/directions.mjs';
@@ -391,6 +391,18 @@ test("a durable hobkin keeps its last turn's context reading, and its turn's rea
   await app.close();
   app = await h.openApp({ runHarness: fakeTurns().runHarness });
   assert.deepEqual((await listed(app, id)).context, reading(66000), 'a restart keeps it');
+});
+
+test('a saved Pi meter recovers the estimate from its own finished turn', () => {
+  const context = { engine: 'pi', tokens: 92241, window: 272000, auto: true };
+  const record = { id: 'abc', turns: 1, run: null, state: 'waiting', engine: { kind: 'tier', tier: 'mid' }, engineSession: 'session-a', context };
+  const cost = { usd: 1.3335056, cumulative: true, sessionId: 'session-a' };
+  const result = { sessionId: 'session-a', cost, context };
+  const summary = (overrides = {}) => hobkinSummaries({ hobkins: { abc: { ...record, ...overrides } }, runs: { 'hobkin:abc:1': { result } } })[0].context;
+  assert.deepEqual(summary(), { ...context, sessionCostUsd: cost.usd });
+  assert.deepEqual(summary({ turns: 2, run: 'hobkin:abc:2', state: 'working' }), summary(), 'the saved reading is still the previous turn’s');
+  assert.deepEqual(summary({ engineSession: 'different-session' }), context);
+  assert.deepEqual(summary({ context: { ...context, sessionCostUsd: 0 } }), { ...context, sessionCostUsd: 0 });
 });
 
 test('a turn leaves no report, no humanizer pass and no place taken', async t => {

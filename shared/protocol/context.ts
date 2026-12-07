@@ -13,6 +13,8 @@ export interface AgentContext {
   tokens: number | null
   /** The model's context window in tokens. Null until the engine gives it: Claude Code gives it when its turn ends. */
   window: number | null
+  /** Latest cumulative cost estimate in USD reported by this session's engine, not a bill. */
+  sessionCostUsd?: number
   /** The window is the one the last session on this model reported, until this session reports its own. */
   windowRemembered?: boolean
   /** Whether the engine compacts by itself. Null when it does not say. */
