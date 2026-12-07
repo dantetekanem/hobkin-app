@@ -136,6 +136,7 @@ export function GlossWord({ gloss, children }: { gloss: Gloss; children?: ReactN
   }
   const language = languageName(gloss.lang)
   const fix = gloss.kind === 'fix'
+  const playInline = !fix && gloss.say
   const play = gloss.say ? (
     <Button size="sm" variant="secondary" onClick={press} aria-label={sound === 'still' ? `Play ${gloss.shown}` : `Stop ${gloss.shown}`}>
       {sound === 'loading' ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : sound === 'playing' ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />}
@@ -152,6 +153,12 @@ export function GlossWord({ gloss, children }: { gloss: Gloss; children?: ReactN
         ref={hold}
         onPointerEnter={follow}
         onPointerMove={follow}
+        onClick={playInline ? (event) => {
+          // Selecting a phrase to copy is not a request to hear it.
+          if (event.detail && event.currentTarget.ownerDocument.getSelection()?.isCollapsed === false) return
+          press()
+        } : undefined}
+        aria-description={playInline ? (sound === 'still' ? 'Play pronunciation' : 'Stop pronunciation') : undefined}
         openOnHover
         delay={OPEN_MS}
         closeDelay={CLOSE_MS}
@@ -163,7 +170,8 @@ export function GlossWord({ gloss, children }: { gloss: Gloss; children?: ReactN
         data-kind={gloss.kind}
         aria-label={fix ? `${gloss.text}, better: ${gloss.shown}` : `${gloss.shown}, for ${gloss.note}`}
         className={cn(
-          'cursor-help rounded-[3px] underline decoration-[1.5px] underline-offset-[3px] outline-offset-1 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2 focus-visible:outline data-[popup-open]:bg-surface-2',
+          playInline ? 'cursor-pointer' : 'cursor-help',
+          'rounded-[3px] underline decoration-[1.5px] underline-offset-[3px] outline-offset-1 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2 focus-visible:outline data-[popup-open]:bg-surface-2',
           fix ? 'decoration-warn-fg decoration-wavy' : 'decoration-primary/70 decoration-dotted',
         )}
       >

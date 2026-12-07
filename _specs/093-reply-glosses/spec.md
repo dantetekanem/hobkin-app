@@ -47,7 +47,7 @@ An integration can change how agents' finished replies read in the window: in ho
 - A10. Glosses land in reading order, and one whose words are not in the reply is left out.
 - A11. Code, links and paths keep their words: a gloss reaches only plain prose.
 - A12. A gloss inside bold or a list item draws, and one across formatting is left out.
-- A13. Hovering a gloss shows the words as written, and Play speaks the shown words in the integration's voice.
+- A13. Hovering a gloss shows the words as written. Clicking a spoken replacement plays or stops its pronunciation directly, as does the card’s Play button. Fixes and silent glosses do not speak on click.
 - A14. An integration's questions run on the Fast tier at its thinking up to low, even when the review's Quick role names another tier.
 - A15. The user's own message reaches the parts as `user`, and a part's fixes keep their kind.
 - A16. A fix keeps the user's own words in their message, marked, and names the better words.
@@ -69,7 +69,7 @@ An integration can change how agents' finished replies read in the window: in ho
 - A10. `ui/test/reply-glosses.test.ts` › "glosses are placed in reading order, each after the one before, and one whose words are missing is left out"
 - A11. `ui/test/reply-glosses.test.ts` › "code, links and paths keep their words: a gloss only reaches plain prose"
 - A12. `ui/test/reply-glosses.test.ts` › "a gloss inside bold or a list item still draws, and one across formatting is left out"
-- A13. check: with the French integration's immersion on, a finished reply shows some words in French with a dotted underline. Hovering one shows the English, and Play speaks the French.
+- A13. `ui/test/gloss-playback.test.tsx` › "clicking a swapped phrase plays its shown words directly, but corrections and silent phrases do not speak on click". Manual check: hover the dotted French to see the English; click the phrase or the card’s Play button to hear it.
 - A14. `host/test/review-agent.test.ts` › "an integration's questions run on the fast tier at its thinking up to low, wherever Quick points"
 - A15. `host/test/integration-replies.test.ts` › "the user's own message reaches the parts as theirs, and a part may answer fixes, which keep their kind"
 - A16. `ui/test/reply-glosses.test.ts` › "a fix keeps the user's own words in their message, marked, and names the better words"
