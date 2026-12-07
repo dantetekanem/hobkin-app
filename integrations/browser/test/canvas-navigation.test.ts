@@ -56,7 +56,11 @@ test('interactive steps batch into a single canvas claim, without exposing typed
   const parsed = JSON.parse((await pending).text)
   assert.equal(parsed.ok, true)
   assert.equal(parsed.steps.length, steps.length)
-  assert.equal(stateOf(part).controlling, undefined, 'control state clears once finished')
+  // Session stays active with live: false between steps until released or closed.
+  assert.equal(stateOf(part).controlling?.[0]?.owner, 'main')
+  assert.equal(stateOf(part).controlling?.[0]?.live, false)
+  await answered(part, 'browser.canvas.release', { owner: 'main' })
+  assert.equal(stateOf(part).controlling, undefined, 'control state clears once released')
   assert.equal(engine.calls.length, 0)
 })
 
@@ -71,6 +75,7 @@ test('canvas commands never fall back to isolated automation or let an unrelated
     { do: 'click', x: 10, y: 20 },
     { do: 'scroll', dx: 40 },
     { do: 'press', key: 'Space', repeat: 5 },
+    { do: 'press', key: 'ArrowLeft+Space', holdMs: 250 },
   ]) {
     const answer = await callTool(part, isolatedOnly)
     assert.equal(answer.failed, true)

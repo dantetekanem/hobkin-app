@@ -147,18 +147,26 @@ test('1Password canvas autofill is offered only on HTTPS and loopback addresses'
   assert.equal(supportsOnePassword('not a url'), false)
 })
 
-test('canvasControlOf reports active control only for the matching canvas owner', () => {
-  assert.deepEqual(canvasControlOf(undefined, '874beeff'), { active: false, label: null })
+test('canvasControlOf reports active control continuously during a working turn and clears when idle', () => {
+  assert.deepEqual(canvasControlOf(undefined, '874beeff'), { active: false, live: false, label: null })
   assert.deepEqual(
-    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Running 5 steps', since: 1 }] }, '874beeff'),
-    { active: true, label: 'Running 5 steps' },
+    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Running 5 steps', live: true, since: 1 }] }, '874beeff', true),
+    { active: true, live: true, label: 'Running 5 steps' },
   )
   assert.deepEqual(
-    canvasControlOf({ controlling: [{ owner: 'main', label: 'Reading page', since: 1 }] }, '874beeff'),
-    { active: false, label: null },
+    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Active session', live: false, since: 1 }] }, '874beeff', true),
+    { active: true, live: false, label: 'Thinking…' },
   )
   assert.deepEqual(
-    canvasControlOf({ navigation: [{ id: '1', owner: '874beeff', revision: 2 }] }, '874beeff'),
-    { active: true, label: 'Driving browser' },
+    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Active session', live: false, since: 1 }] }, '874beeff', false),
+    { active: false, live: false, label: null },
+  )
+  assert.deepEqual(
+    canvasControlOf({ controlling: [{ owner: 'main', label: 'Reading page', live: true, since: 1 }] }, '874beeff', true),
+    { active: false, live: false, label: null },
+  )
+  assert.deepEqual(
+    canvasControlOf({ navigation: [{ id: '1', owner: '874beeff', revision: 2 }] }, '874beeff', false),
+    { active: true, live: true, label: 'Driving browser' },
   )
 })

@@ -56,7 +56,7 @@ test('searches, reads and GitHub are named, and a cat, head or sed that writes a
   assert.deepEqual(nameCommand('hobkin browser open https://leonardopereira.com'), {
     running: 'Hobkin Browser',
     done: 'Hobkin Browser',
-    rest: 'hobkin browser open https://leonardopereira.com',
+    rest: 'open https://leonardopereira.com',
   })
   assert.equal(running("hobkin browser batch 'open https://example.com' 'read --all'"), 'Hobkin Browser')
 })

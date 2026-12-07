@@ -24,6 +24,7 @@
   const INTERACTIVE_ROLES = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'slider', 'spinbutton', 'treeitem', 'gridcell'])
   const FIELD_ROLES = new Set(['textbox', 'searchbox', 'password', 'combobox', 'spinbutton', 'slider', 'email', 'text', 'search', 'tel', 'url', 'number', 'date', 'time', 'textarea'])
   const OVERLAY_ID = '__hobkin_canvas_annotate_overlay__'
+  const VISUAL_ID = '__hobkin_canvas_visual_v1__'
 
   const clean = (value, max = 200) => String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, max)
   const plain = value => clean(value, 400).toLowerCase()
@@ -32,8 +33,8 @@
 
   const visible = el => {
     if (!el || typeof el.getClientRects !== 'function') return false
-    if (el.id === OVERLAY_ID) return false
-    if (typeof el.closest === 'function' && el.closest(`#${OVERLAY_ID}`)) return false
+    if (el.id === OVERLAY_ID || el.id === VISUAL_ID) return false
+    if (typeof el.closest === 'function' && (el.closest(`#${OVERLAY_ID}`) || el.closest(`#${VISUAL_ID}`))) return false
     if (!el.getClientRects().length) return false
     if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
     if (typeof getComputedStyle === 'function') {
@@ -205,7 +206,7 @@
       if (visible(el)) items.push({ el, offset })
     }
     for (const node of root.querySelectorAll('*')) {
-      if (node.id === OVERLAY_ID) continue
+      if (node.id === OVERLAY_ID || node.id === VISUAL_ID) continue
       if (node.shadowRoot) {
         items.push(...collect(node.shadowRoot, selector, offset, depth + 1))
       }
@@ -232,7 +233,7 @@
     if (base.trim()) chunks.push(base.trim())
     if (typeof root.querySelectorAll === 'function') {
       for (const node of root.querySelectorAll('*')) {
-        if (node.id === OVERLAY_ID) continue
+        if (node.id === OVERLAY_ID || node.id === VISUAL_ID) continue
         if (node.shadowRoot) {
           const shadow = collectText(node.shadowRoot, depth + 1)
           if (shadow) chunks.push(shadow)
@@ -278,7 +279,7 @@
         return
       }
       if (node.nodeType !== 1) return
-      if (node.id === OVERLAY_ID) return
+      if (node.id === OVERLAY_ID || node.id === VISUAL_ID) return
       const tag = node.localName || ''
       if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return
       if (!visible(node)) return
@@ -505,6 +506,208 @@
       }
       el.dispatchEvent(new Event('change', { bubbles: true }))
     }
+  }
+
+  // ── Internal: Hobkin live pointer cursor, click ripples & top-edge glow ─────────────────────
+  function ensureVisual() {
+    if (typeof document.getElementById !== 'function' || typeof document.createElement !== 'function' || !document.documentElement) {
+      return null
+    }
+    let layer = document.getElementById(VISUAL_ID)
+    if (!layer) {
+      layer = document.createElement('div')
+      layer.id = VISUAL_ID
+      layer.setAttribute('aria-hidden', 'true')
+      layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;'
+
+      // Seamless top-of-page golden aurora wash extending Hobkin's header glow into the viewport.
+      const glow = document.createElement('div')
+      glow.id = '__hobkin_page_glow__'
+      glow.style.cssText = [
+        'position:fixed',
+        'inset:0 0 auto 0',
+        'height:48px',
+        'pointer-events:none',
+        'background:radial-gradient(75% 100% at 50% -20%, rgba(255,201,64,0.26) 0%, rgba(124,148,255,0.11) 52%, transparent 100%)',
+        'transition:opacity 240ms ease-out',
+      ].join(';')
+      layer.appendChild(glow)
+
+      // Smooth animated Hobkin pointer cursor.
+      const ptr = document.createElement('div')
+      ptr.id = '__hobkin_cursor_ptr__'
+      const startX = refs.cursor?.x ?? Math.round(vw() * 0.5)
+      const startY = refs.cursor?.y ?? 24
+      refs.cursor = { x: startX, y: startY }
+      ptr.style.cssText = [
+        'position:fixed',
+        'left:0',
+        'top:0',
+        'pointer-events:none',
+        `transform:translate3d(${startX}px,${startY}px,0)`,
+        'will-change:transform',
+        'transition:transform 180ms cubic-bezier(0.22,1,0.36,1),opacity 180ms ease-out',
+        'opacity:0',
+        'filter:drop-shadow(0 3px 10px rgba(0,0,0,0.42))',
+      ].join(';')
+      ptr.innerHTML = [
+        '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;transform:translate(-2px,-2px)">',
+        '<path d="M4.5 2.5L20 11.2L12.6 13.4L9.8 20.6L4.5 2.5Z" fill="#16181f" stroke="#ffc940" stroke-width="1.8" stroke-linejoin="round"/>',
+        '</svg>',
+        '<span style="position:absolute;left:16px;top:16px;padding:1px 6px;border-radius:9999px;background:rgba(22,24,31,0.92);color:#ffc940;border:1px solid rgba(255,201,64,0.68);font:600 10px/14px -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:0.01em;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);">Hobkin</span>',
+      ].join('')
+      layer.appendChild(ptr)
+      document.documentElement.appendChild(layer)
+    }
+    return layer
+  }
+
+  function moveVisualCursor(nx, ny, fast) {
+    const layer = ensureVisual()
+    if (!layer) return 0
+    const ptr = typeof document.getElementById === 'function' ? document.getElementById('__hobkin_cursor_ptr__') : null
+    const x = Math.round(Math.max(0, Math.min(vw(), nx * vw())))
+    const y = Math.round(Math.max(0, Math.min(vh(), ny * vh())))
+    const prev = refs.cursor || { x: Math.round(vw() * 0.5), y: 24 }
+    const dist = Math.hypot(x - prev.x, y - prev.y)
+    const dur = fast
+      ? Math.round(Math.max(40, Math.min(140, dist * 0.22)))
+      : Math.round(Math.max(100, Math.min(240, dist * 0.36)))
+    refs.cursor = { x, y }
+    if (ptr && ptr.style) {
+      ptr.style.transition = `transform ${dur}ms cubic-bezier(0.22,1,0.36,1),opacity 160ms ease-out`
+      ptr.style.opacity = '1'
+      void ptr.offsetWidth
+      ptr.style.transform = `translate3d(${x}px,${y}px,0)`
+    }
+    return dist < 6 ? 20 : dur
+  }
+
+  function clickVisualRipple(nx, ny, right) {
+    const layer = ensureVisual()
+    if (!layer) return
+    const x = Math.round(Math.max(0, Math.min(vw(), nx * vw())))
+    const y = Math.round(Math.max(0, Math.min(vh(), ny * vh())))
+    const ptr = typeof document.getElementById === 'function' ? document.getElementById('__hobkin_cursor_ptr__') : null
+    if (ptr && ptr.style) {
+      ptr.style.opacity = '1'
+      ptr.style.transform = `translate3d(${x}px,${y}px,0) scale(0.86)`
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => {
+          if (ptr.isConnected && refs.cursor) {
+            ptr.style.transform = `translate3d(${refs.cursor.x}px,${refs.cursor.y}px,0) scale(1)`
+          }
+        }, 90)
+      }
+    }
+    const ring = document.createElement('div')
+    const color = right ? '#8b6cf6' : '#ffc940'
+    ring.style.cssText = [
+      'position:fixed',
+      `left:${x}px`,
+      `top:${y}px`,
+      'width:28px',
+      'height:28px',
+      'margin-left:-14px',
+      'margin-top:-14px',
+      'border-radius:9999px',
+      `border:2px solid ${color}`,
+      `background:radial-gradient(circle, ${right ? 'rgba(139,108,246,0.28)' : 'rgba(255,201,64,0.34)'} 0%, transparent 72%)`,
+      `box-shadow:0 0 14px ${color}`,
+      'pointer-events:none',
+      'transform:scale(0.35)',
+      'opacity:0.95',
+    ].join(';')
+    layer.appendChild(ring)
+    if (typeof ring.animate === 'function') {
+      const anim = ring.animate(
+        [
+          { transform: 'scale(0.35)', opacity: 0.95 },
+          { transform: 'scale(2.15)', opacity: 0 },
+        ],
+        { duration: 380, easing: 'cubic-bezier(0.22,1,0.36,1)', fill: 'forwards' },
+      )
+      anim.onfinish = () => ring.remove()
+    } else if (typeof setTimeout === 'function') {
+      setTimeout(() => ring.remove(), 380)
+    } else {
+      ring.remove()
+    }
+  }
+
+  if (action.do === '__visual') {
+    if (action.mode === 'clear') {
+      const existing = typeof document.getElementById === 'function' ? document.getElementById(VISUAL_ID) : null
+      if (existing) existing.remove()
+      refs.cursor = null
+      return 'ok'
+    }
+    if (action.mode === 'hide' || action.mode === 'show') {
+      const existing = typeof document.getElementById === 'function' ? document.getElementById(VISUAL_ID) : null
+      if (existing) existing.style.display = action.mode === 'hide' ? 'none' : ''
+      return 'ok'
+    }
+    if (action.mode === 'glow') {
+      ensureVisual()
+      return 'ok'
+    }
+    if (action.mode === 'move') {
+      const dur = moveVisualCursor(Number(action.nx ?? 0.5), Number(action.ny ?? 0.5), Boolean(action.fast))
+      return String(dur)
+    }
+    if (action.mode === 'click') {
+      clickVisualRipple(Number(action.nx ?? 0.5), Number(action.ny ?? 0.5), Boolean(action.right))
+      return 'ok'
+    }
+    return 'ok'
+  }
+
+  // ── Internal: realistic incremental typing helpers ──────────────────────────────────────────
+  if (action.do === '__type_prepare') {
+    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+    let el
+    let offset = { x: 0, y: 0 }
+    if (!action.on) {
+      el = activeInDoc(document)
+      if (!el || el === document.body) throw Error('No focused field to type into. Pass `on` or click a field first.')
+      offset = refs.offsets.get(el) || { x: 0, y: 0 }
+    } else {
+      const entry = resolveTarget(action.on, true)
+      el = entry.el
+      offset = entry.offset
+    }
+    if (el.readOnly) throw Error('That field is read-only.')
+    const isDateLike = matches(el, 'input:is([type=date],[type=time],[type=month],[type=week],[type=datetime-local],[type=color],[type=range],[type=number])')
+    const isTextLike = el.isContentEditable || matches(el, 'textarea,input:not([type]),input:is([type=text],[type=email],[type=password],[type=search],[type=tel],[type=url],[type=number])')
+    if (!isTextLike && !(action.replace && isDateLike)) {
+      throw Error('Not an editable text field.')
+    }
+    if (action.replace && isDateLike) {
+      return JSON.stringify({ instant: true, nx: 0.5, ny: 0.5, moveMs: 0 })
+    }
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const box = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
+    const nx = box && box.width > 0 ? Math.max(0, Math.min(1, (box.left + offset.x + Math.min(box.width * 0.5, 120)) / vw())) : 0.5
+    const ny = box && box.height > 0 ? Math.max(0, Math.min(1, (box.top + offset.y + box.height / 2) / vh())) : 0.5
+    const moveMs = moveVisualCursor(nx, ny, false)
+    if (typeof el.focus === 'function') el.focus()
+    if (action.replace) setFieldValue(el, '', true)
+    refs.typingEl = el
+    return JSON.stringify({ instant: false, nx, ny, moveMs })
+  }
+
+  if (action.do === '__type_chunk') {
+    const el = (refs.typingEl && refs.typingEl.isConnected) ? refs.typingEl : activeInDoc(document)
+    if (!el || el === document.body) throw Error('The input field lost focus.')
+    const chunk = String(action.text ?? '')
+    if (chunk.length === 1) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: chunk, bubbles: true }))
+    }
+    setFieldValue(el, chunk, false)
+    if (chunk.length === 1) {
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: chunk, bubbles: true }))
+    }
+    return 'ok'
   }
 
   // ── Internal: annotated screenshot overlay ──────────────────────────────────────────────────

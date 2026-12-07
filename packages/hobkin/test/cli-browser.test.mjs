@@ -18,6 +18,7 @@ test('tokenizeCommand handles quotes, escapes, and throws on unclosed quotes', (
 test('parseStepTokens converts subcommands and flags into browser_run steps', () => {
   assert.deepEqual(parseStepTokens(['open', 'https://example.org']), { do: 'open', url: 'https://example.org' });
   assert.deepEqual(parseStepTokens(['read', '--all', '--within', 'main']), { do: 'read', what: 'all', within: 'main' });
+  assert.deepEqual(parseStepTokens(['read', '--text']), { do: 'read', what: 'text' });
   assert.deepEqual(parseStepTokens(['click', '--xy', '120,45', '--right', '--mod', 'shift,meta']), {
     do: 'click',
     x: 120,
@@ -25,10 +26,11 @@ test('parseStepTokens converts subcommands and flags into browser_run steps', ()
     button: 'right',
     modifiers: ['shift', 'meta'],
   });
-  assert.deepEqual(parseStepTokens(['press', 'Space', '--repeat', '8', '--delay', '20']), {
+  assert.deepEqual(parseStepTokens(['press', 'ArrowLeft+Space', '--hold', '250', '--repeat', '4', '--delay', '20']), {
     do: 'press',
-    key: 'Space',
-    repeat: 8,
+    key: 'ArrowLeft+Space',
+    holdMs: 250,
+    repeat: 4,
     delayMs: 20,
   });
   assert.deepEqual(parseStepTokens(['drag', '--from', '10,20', '--to', '200,150']), {

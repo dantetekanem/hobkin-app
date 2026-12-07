@@ -25,6 +25,10 @@ export default defineIntegration({
       description: 'Return what happened in the visible canvas.', runs: 'host',
       args: Type.Object({ ...receipt, text: Type.String({ maxLength: 32000 }), failed: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     },
+    'browser.canvas.release': {
+      description: 'Release Hobkin control indicator on a canvas owner.', runs: 'host',
+      args: Type.Object({ owner: Type.String({ maxLength: 72 }) }, { additionalProperties: false }),
+    },
     'browser.status': {
       description:
         "Look again at what is installed and answer the browser's state: `engine.state` is `missing`, `installing`, `ready` or `failed`, with the versions once it is there and a note saying what an install is doing or why it failed; `sessions` lists the agents that have a browser open now, each with the page it is on. It only reads.",

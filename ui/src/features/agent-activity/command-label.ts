@@ -239,7 +239,9 @@ export function nameCommand(text: string): CommandName | null {
   // firstCommand passes over a cd that leads on to a command, so a cd it stops at is all there is.
   if (!command || command.words[0] === 'cd') return null
   const words = wordsOf(command.words) ?? RUNS
-  return { running: words[0], done: words[1], rest: text.slice(command.start).trim() }
+  const rawRest = text.slice(command.start).trim()
+  const rest = words[0] === 'Hobkin Browser' ? rawRest.replace(/^(?:\S*\/)?hobkin\s+browser\s+/, '') || rawRest : rawRest
+  return { running: words[0], done: words[1], rest }
 }
 
 /** A command in one line: its first line, cut at 80 characters, with " …" where more was left out. */

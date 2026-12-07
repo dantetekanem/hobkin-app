@@ -47,7 +47,7 @@ export type BrowserStep =
   | { do: 'type'; on?: string; text: string }
   | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
   | { do: 'upload'; on: string }
-  | { do: 'press'; key: string; repeat?: number; delayMs?: number }
+  | { do: 'press'; key: string; repeat?: number; delayMs?: number; holdMs?: number }
   | { do: 'select'; on: string; option: string }
   | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
   | WaitStep
@@ -70,6 +70,7 @@ interface TypedStep {
   key?: string
   repeat?: number
   delayMs?: number
+  holdMs?: number
   option?: string
   what?: string
   within?: string
@@ -174,7 +175,7 @@ const FIELDS: Record<Verb, { needs?: readonly Field[]; takes?: readonly Field[] 
   type: { needs: ['text'], takes: ['on'] },
   drag: { takes: ['on', 'to', 'x', 'y', 'toX', 'toY'] },
   upload: { needs: ['on'] },
-  press: { needs: ['key'], takes: ['repeat', 'delayMs'] },
+  press: { needs: ['key'], takes: ['repeat', 'delayMs', 'holdMs'] },
   select: { needs: ['on', 'option'] },
   hover: { takes: ['on', 'x', 'y'] },
   scroll: { takes: ['by', 'dx', 'to', 'x', 'y'] },
@@ -192,7 +193,7 @@ const FIELDS: Record<Verb, { needs?: readonly Field[]; takes?: readonly Field[] 
 const TEXT_FIELDS: readonly string[] = ['url', 'on', 'text', 'key', 'option', 'what', 'within', 'to', 'code', 'button', 'item']
 const BOOL_FIELDS: readonly string[] = ['full', 'annotate', 'submit']
 const NUMBER_FIELDS: readonly string[] = ['x', 'y', 'toX', 'toY']
-const INT_FIELDS: readonly string[] = ['by', 'dx', 'ms', 'clicks', 'repeat', 'delayMs']
+const INT_FIELDS: readonly string[] = ['by', 'dx', 'ms', 'clicks', 'repeat', 'delayMs', 'holdMs']
 const STEP_FIELDS: readonly string[] = ['do', ...TEXT_FIELDS, ...BOOL_FIELDS, ...NUMBER_FIELDS, ...INT_FIELDS, 'modifiers']
 const WAIT_KINDS = ['text', 'on', 'url', 'ms'] as const
 
@@ -361,6 +362,9 @@ function checkRules(step: TypedStep, say: Say, refused: readonly string[]): void
   }
   if (step.delayMs !== undefined && (step.delayMs < 0 || step.delayMs > 500)) {
     throw Error(say('`delayMs` is from 0 to 500'))
+  }
+  if (step.holdMs !== undefined && (step.holdMs < 0 || step.holdMs > 2000)) {
+    throw Error(say('`holdMs` is from 0 to 2000'))
   }
 
   if (step.do === 'open' && step.url !== undefined) {

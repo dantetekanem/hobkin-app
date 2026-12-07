@@ -99,6 +99,7 @@ const stepFields = {
   key: Type.Optional(Type.String({ description: 'press: a key or chord such as Enter, Tab, Escape, Command+a, or F5.' })),
   repeat: Type.Optional(Type.Integer({ description: 'press (canvas): repeat count from 1 to 30 in one fast burst.' })),
   delayMs: Type.Optional(Type.Integer({ description: 'press (canvas): milliseconds between repeated presses (default 25, max 500).' })),
+  holdMs: Type.Optional(Type.Integer({ description: 'press (canvas): milliseconds to hold key down before releasing (default 40, max 2000; use with multi-key chords like ArrowLeft+Space).' })),
   option: Type.Optional(Type.String({ description: 'select: the option, by its label or value.' })),
   what: Type.Optional(plainEnum<ReadKind>(READ_KINDS, 'read: elements (default), text, or all (full screen-reader accessibility tree).')),
   within: Type.Optional(Type.String({ description: 'read: a CSS selector to read only that part of the page.' })),
@@ -176,8 +177,8 @@ function canvasOnlyFeature(steps: readonly BrowserStep[]): string | null {
     if (step.do === 'scroll' && (step.x !== undefined || step.dx !== undefined)) {
       return 'Coordinate or horizontal scroll requires target: "canvas".'
     }
-    if (step.do === 'press' && (step.repeat !== undefined || step.delayMs !== undefined)) {
-      return 'Repeated key presses require target: "canvas".'
+    if (step.do === 'press' && (step.repeat !== undefined || step.delayMs !== undefined || step.holdMs !== undefined)) {
+      return 'Repeated or held key presses require target: "canvas".'
     }
   }
   return null
@@ -627,6 +628,7 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
     handlers: {
       'browser.canvas.claim': canvas.claim,
       'browser.canvas.finish': canvas.finish,
+      'browser.canvas.release': canvas.release,
       'browser.status': async (): Promise<BrowserState> => {
         await look()
         await reconcile()

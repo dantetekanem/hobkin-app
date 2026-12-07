@@ -72,6 +72,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const wanted = useRef({ url, visit: revision ?? 0, present })
   wanted.current = { url, visit: revision ?? 0, present }
   const following = useRef<{ cue(): void } | null>(null)
+  const syncNow = useRef<(() => void) | null>(null)
 
   // The native view lives as long as this pane. It follows the page area: where it is and whether anything covers it,
   // looked at when something can have changed that and every frame only while something moves (placement.ts). Only a
@@ -99,7 +100,9 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
     const follow = element ? followArea(element, look) : null
     following.current = follow
+    syncNow.current = () => { look() }
     return () => {
+      syncNow.current = null
       follow?.stop()
       following.current = null
       view.current = null
@@ -107,10 +110,24 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
   }, [browser, scope])
 
-  // The pane leaving, hobkin showing another page, or a status bar opening/closing is looked at on the next frame.
+  // Navigate immediately when Hobkin updates the page URL/revision so CanvasNavigation's queue flush sees the new navigation.
+  useEffect(() => {
+    syncNow.current?.()
+  }, [url, revision])
+
+  // The pane leaving, or a status bar opening/closing is looked at on the next frame.
   useEffect(() => {
     following.current?.cue()
   }, [present, url, revision, onePasswordChoices, onePasswordNote, refusal, control.active])
+
+  // Clear Hobkin's in-page cursor and top glow cleanly once the control session ends.
+  const wasControlled = useRef(false)
+  useEffect(() => {
+    if (wasControlled.current && !control.active) {
+      void browser.clearVisual?.(scope).catch(() => {})
+    }
+    wasControlled.current = control.active
+  }, [browser, control.active, scope])
 
   // What the browser shows: as it says, and once a second while the window is visible, since a page can change its
   // address without loading.
@@ -269,6 +286,16 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           <span aria-hidden="true" className="cb-control-dot size-2 shrink-0 rounded-full" />
           <span className="shrink-0 font-medium text-foreground">Being controlled by Hobkin</span>
           {control.label ? <span className="min-w-0 truncate text-muted-foreground">· {control.label}</span> : null}
+          <button
+            type="button"
+            onClick={() => {
+              control.release()
+              void browser.clearVisual?.(scope).catch(() => {})
+            }}
+            className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+          >
+            Release
+          </button>
         </div>
       ) : null}
       {refusal ? (

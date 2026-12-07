@@ -42,19 +42,31 @@ function controlLabel(steps: readonly BrowserStep[]): string {
   }
 }
 
+/** How long a canvas stays marked under Hobkin control after the last step if the agent is still thinking. */
+const SESSION_IDLE_MS = 45_000
+
 /** Only the calling conversation's window can take its request. A closed/hidden canvas never falls back to Chrome. */
 export function canvasNavigation(context: HostContext) {
   const waiting = new Map<string, { request: CanvasRequest; payload: CanvasClaim; claimed: boolean; end(text: string, failed?: boolean): void }>()
-  const controlling = new Map<string, { count: number; control: CanvasControl }>()
+  const controlling = new Map<string, { count: number; control: CanvasControl; timer?: ReturnType<typeof setTimeout> }>()
   const find = ({ id, owner }: { id: string; owner: string }) => {
     const job = waiting.get(id)
     return job?.request.owner === owner ? job : undefined
   }
 
+  function clearControl(owner: string): void {
+    const cur = controlling.get(owner)
+    if (!cur) return
+    if (cur.timer) clearTimeout(cur.timer)
+    controlling.delete(owner)
+    context.changed()
+  }
+
   function beginControl(owner: string, label: string): () => void {
     const prev = controlling.get(owner)
+    if (prev?.timer) clearTimeout(prev.timer)
     const since = prev?.control.since ?? Date.now()
-    controlling.set(owner, { count: (prev?.count ?? 0) + 1, control: { owner, label, since } })
+    controlling.set(owner, { count: (prev?.count ?? 0) + 1, control: { owner, label, live: true, since } })
     context.changed()
     let released = false
     return () => {
@@ -62,8 +74,23 @@ export function canvasNavigation(context: HostContext) {
       released = true
       const cur = controlling.get(owner)
       if (!cur) return
-      if (cur.count <= 1) controlling.delete(owner)
-      else controlling.set(owner, { ...cur, count: cur.count - 1 })
+      const left = Math.max(0, cur.count - 1)
+      if (left > 0) {
+        controlling.set(owner, { ...cur, count: left })
+        context.changed()
+        return
+      }
+      // Keep the control session smoothly active while the agent thinks between steps (never flashes off!).
+      const timer = setTimeout(() => {
+        const latest = controlling.get(owner)
+        if (latest && latest.count === 0) clearControl(owner)
+      }, SESSION_IDLE_MS)
+      timer.unref?.()
+      controlling.set(owner, {
+        count: 0,
+        control: { owner, label: 'Active session', live: false, since: cur.control.since },
+        timer,
+      })
       context.changed()
     }
   }
@@ -113,7 +140,13 @@ export function canvasNavigation(context: HostContext) {
       if (action.do === 'upload') ms = Math.max(ms, 250_000)
       else if (action.do === 'signin') ms = Math.max(ms, 55_000)
       else if (action.do === 'wait') ms += typeof action.ms === 'number' ? action.ms + 2_000 : 26_000
-      else ms += 1_000
+      else if (action.do === 'press') {
+        const rep = action.repeat ?? 1
+        const each = (action.holdMs ?? 40) + (action.delayMs ?? 25) + 40
+        ms += rep * each + 1_000
+      } else if (action.do === 'fill' || action.do === 'type') {
+        ms += Math.min(action.text.length * 35, 10_000) + 1_500
+      } else ms += 1_200
     }
     return Math.min(ms, 300_000)
   }
@@ -130,7 +163,7 @@ export function canvasNavigation(context: HostContext) {
     }
     if (step.do === 'close') {
       closeCanvas(root, owner)
-      context.changed()
+      clearControl(owner)
       return 'Closed your canvas.'
     }
     if (step.do === 'wait' && 'ms' in step) {
@@ -221,6 +254,7 @@ export function canvasNavigation(context: HostContext) {
       }
     } finally {
       release()
+      if (steps.at(-1)?.do === 'close') clearControl(owner)
     }
 
     return results
@@ -229,7 +263,14 @@ export function canvasNavigation(context: HostContext) {
   return {
     requests: () => [...waiting.values()].map(job => job.request),
     controls: () => [...controlling.values()].map(entry => entry.control),
+    release(key: { owner: string }) {
+      clearControl(key.owner)
+      return null
+    },
     close: () => {
+      for (const entry of controlling.values()) {
+        if (entry.timer) clearTimeout(entry.timer)
+      }
       controlling.clear()
       for (const job of waiting.values()) job.end('Browser host closed.', true)
     },

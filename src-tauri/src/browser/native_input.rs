@@ -413,6 +413,7 @@ pub fn drag_native<R: Runtime>(
         .map_err(|_| "The canvas did not confirm the drag.".to_string())?
 }
 
+#[derive(Clone)]
 struct Key {
     chars: String,
     base: String,
@@ -420,18 +421,24 @@ struct Key {
     flags: usize,
 }
 
-fn parse_key(description: &str) -> Result<Key, String> {
-    let mut parts: Vec<_> = description.split('+').collect();
-    let last = parts.pop().unwrap_or("");
-    let mod_strings: Vec<String> = parts.into_iter().map(str::to_owned).collect();
-    let flags = modifier_flags(&mod_strings)?;
+fn modifier_bit(token: &str) -> Option<usize> {
+    match token.to_ascii_lowercase().as_str() {
+        "shift" => Some(1 << 17),
+        "ctrl" | "control" => Some(1 << 18),
+        "alt" | "option" => Some(1 << 19),
+        "meta" | "cmd" | "command" => Some(1 << 20),
+        _ => None,
+    }
+}
 
-    let (chars, code) = match last {
+fn single_key(token: &str, flags: usize) -> Result<Key, String> {
+    let (chars, code) = match token {
         "Enter" | "Return" => ("\r", 36),
         "Tab" => ("\t", 48),
         "Space" => (" ", 49),
         "Backspace" => ("\u{7f}", 51),
         "Escape" | "Esc" => ("\u{1b}", 53),
+        "Shift" => ("", 56),
         "ArrowLeft" | "Left" => ("\u{f702}", 123),
         "ArrowRight" | "Right" => ("\u{f703}", 124),
         "ArrowDown" | "Down" => ("\u{f701}", 125),
@@ -460,7 +467,7 @@ fn parse_key(description: &str) -> Result<Key, String> {
                 .position(|key| Some(key) == c.chars().next().map(|ch| ch.to_ascii_lowercase()))
                 .unwrap_or(0) as u16,
         ),
-        _ => return Err("Use a character, navigation key, function key, or modifier chord.".into()),
+        _ => return Err(format!("Unsupported key {token:?}. Use a character, navigation key, function key, or chord.")),
     };
     let rendered = if flags & (1 << 17) != 0 {
         chars.to_uppercase()
@@ -475,84 +482,147 @@ fn parse_key(description: &str) -> Result<Key, String> {
     })
 }
 
+/// Parses a single key, modifier chord (`Command+a`), or simultaneous multi-key hold (`ArrowLeft+Space`).
+fn parse_keys(description: &str) -> Result<(Vec<Key>, bool), String> {
+    let parts: Vec<&str> = description.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return Err("Key description is empty.".into());
+    }
+    let mut flags = 0usize;
+    let mut non_mod = Vec::new();
+    for part in &parts {
+        if let Some(bit) = modifier_bit(part) {
+            flags |= bit;
+        } else {
+            non_mod.push(*part);
+        }
+    }
+    if non_mod.is_empty() {
+        if parts.len() == 1 && parts[0].eq_ignore_ascii_case("shift") {
+            return Ok((vec![single_key("Shift", flags)?], false));
+        }
+        return Err("Key chord needs a non-modifier key.".into());
+    }
+    if non_mod.len() > 4 {
+        return Err("Press at most 4 simultaneous keys at once.".into());
+    }
+    let has_shortcut_mod = flags & ((1 << 18) | (1 << 19) | (1 << 20)) != 0;
+    let mut keys = Vec::with_capacity(non_mod.len());
+    for token in non_mod {
+        keys.push(single_key(token, flags)?);
+    }
+    Ok((keys, has_shortcut_mod))
+}
+
+#[cfg(test)]
+fn parse_key(description: &str) -> Result<Key, String> {
+    let (mut keys, _) = parse_keys(description)?;
+    if keys.len() != 1 {
+        return Err("Expected a single key.".into());
+    }
+    Ok(keys.remove(0))
+}
+
+fn dispatch_keys_phase<R: Runtime>(
+    view: &Webview<R>,
+    keys: &[Key],
+    expected_url: &str,
+    down: bool,
+) -> Result<(), String> {
+    let held = view.clone();
+    let batch: Vec<Key> = if down {
+        keys.to_vec()
+    } else {
+        keys.iter().rev().cloned().collect()
+    };
+    let expected = expected_url.to_owned();
+    let kind: usize = if down { 10 } else { 11 };
+    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    view.with_webview(move |platform| {
+        // SAFETY: target only this WKWebView (or its focused descendant), on its main thread; never the OS event queue.
+        let result = (|| unsafe {
+            let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
+                return Err("AppKit NSEvent class unavailable.".into());
+            };
+            let wk = &*platform.inner().cast::<AnyObject>();
+            if !ready(&held) || !at_url(wk, &expected) {
+                return Err("The canvas page changed.".into());
+            }
+            let win: *mut AnyObject = msg_send![wk, window];
+            if win.is_null() {
+                return Err("The canvas is closed.".into());
+            }
+            let mut target: *const AnyObject = wk;
+            let responder: *mut AnyObject = msg_send![win, firstResponder];
+            if let (Some(resp), Some(view_cls)) = (responder.as_ref(), AnyClass::get(c"NSView")) {
+                let is_view: bool = msg_send![resp, isKindOfClass: view_cls];
+                if is_view {
+                    let inside: bool = msg_send![resp, isDescendantOf: wk];
+                    if inside {
+                        target = responder;
+                    }
+                }
+            }
+            let number: isize = msg_send![win, windowNumber];
+            for key in &batch {
+                let event: *mut AnyObject = msg_send![
+                    ns_event_cls,
+                    keyEventWithType: kind,
+                    location: NSPoint::new(0., 0.),
+                    modifierFlags: key.flags,
+                    timestamp: 0.0f64,
+                    windowNumber: number,
+                    context: ptr::null_mut::<AnyObject>(),
+                    characters: &*NSString::from_str(&key.chars),
+                    charactersIgnoringModifiers: &*NSString::from_str(&key.base),
+                    isARepeat: false,
+                    keyCode: key.code
+                ];
+                if event.is_null() {
+                    return Err("The key event could not be created.".into());
+                }
+                if down {
+                    let _: () = msg_send![target, keyDown: event];
+                } else {
+                    let _: () = msg_send![target, keyUp: event];
+                }
+            }
+            Ok(())
+        })();
+        let _ = tx.send(result);
+    })
+    .map_err(text)?;
+    rx.recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "No confirmation of the key press.".to_string())?
+}
+
 pub fn press<R: Runtime>(
     view: &Webview<R>,
     description: &str,
     expected: String,
     repeat: u8,
     delay_ms: u64,
+    hold_ms: Option<u64>,
 ) -> Result<String, String> {
-    let key = parse_key(description)?;
+    let (keys, has_shortcut_mod) = parse_keys(description)?;
     let count = repeat.clamp(1, 30);
     let pause = Duration::from_millis(delay_ms.min(500));
+    // Default to 40ms (~2.5 frames at 60fps) for normal keys so rAF games/apps actually register held state;
+    // keep Command/Ctrl/Alt shortcuts crisp (10ms) unless an explicit hold duration is requested.
+    let hold = Duration::from_millis(
+        hold_ms
+            .unwrap_or(if has_shortcut_mod { 10 } else { 40 })
+            .min(2000),
+    );
     for i in 0..count {
         if i > 0 && !pause.is_zero() {
             std::thread::sleep(pause);
         }
-        let held = view.clone();
-        let chars = key.chars.clone();
-        let base = key.base.clone();
-        let code = key.code;
-        let flags = key.flags;
-        let expected_url = expected.clone();
-        let (tx, rx) = mpsc::channel::<Result<(), String>>();
-        view.with_webview(move |platform| {
-            // SAFETY: target only this WKWebView (or its focused descendant), on its main thread; never the OS event queue.
-            let result = (|| unsafe {
-                let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
-                    return Err("AppKit NSEvent class unavailable.".into());
-                };
-                let wk = &*platform.inner().cast::<AnyObject>();
-                if !ready(&held) || !at_url(wk, &expected_url) {
-                    return Err("The canvas page changed.".into());
-                }
-                let win: *mut AnyObject = msg_send![wk, window];
-                if win.is_null() {
-                    return Err("The canvas is closed.".into());
-                }
-                // Prefer the focused view inside WKWebView when present so inputs and editors receive key events.
-                let mut target: *const AnyObject = wk;
-                let responder: *mut AnyObject = msg_send![win, firstResponder];
-                if let (Some(resp), Some(view_cls)) = (responder.as_ref(), AnyClass::get(c"NSView")) {
-                    let is_view: bool = msg_send![resp, isKindOfClass: view_cls];
-                    if is_view {
-                        let inside: bool = msg_send![resp, isDescendantOf: wk];
-                        if inside {
-                            target = responder;
-                        }
-                    }
-                }
-                let number: isize = msg_send![win, windowNumber];
-                for kind in [10usize, 11] {
-                    let event: *mut AnyObject = msg_send![
-                        ns_event_cls,
-                        keyEventWithType: kind,
-                        location: NSPoint::new(0., 0.),
-                        modifierFlags: flags,
-                        timestamp: 0.0f64,
-                        windowNumber: number,
-                        context: ptr::null_mut::<AnyObject>(),
-                        characters: &*NSString::from_str(&chars),
-                        charactersIgnoringModifiers: &*NSString::from_str(&base),
-                        isARepeat: false,
-                        keyCode: code
-                    ];
-                    if event.is_null() {
-                        return Err("The key event could not be created.".into());
-                    }
-                    if kind == 10 {
-                        let _: () = msg_send![target, keyDown: event];
-                    } else {
-                        let _: () = msg_send![target, keyUp: event];
-                    }
-                }
-                Ok(())
-            })();
-            let _ = tx.send(result);
-        })
-        .map_err(text)?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "No confirmation of the key press.".to_string())??;
+        dispatch_keys_phase(view, &keys, &expected, true)?;
+        if !hold.is_zero() {
+            std::thread::sleep(hold);
+        }
+        dispatch_keys_phase(view, &keys, &expected, false)?;
     }
     Ok(if count > 1 {
         format!("Sent {description} ×{count} to the canvas.")
@@ -577,6 +647,16 @@ mod tests {
 
         let f5 = parse_key("F5").expect("F5 should parse");
         assert_eq!(f5.code, 96);
+
+        let (combo, shortcut) = parse_keys("ArrowLeft+Space").expect("multi-key hold should parse");
+        assert!(!shortcut);
+        assert_eq!(combo.len(), 2);
+        assert_eq!(combo[0].code, 123);
+        assert_eq!(combo[1].code, 49);
+
+        let (boost, _) = parse_keys("Shift+ArrowRight+Space").expect("shift + multi-key should parse");
+        assert_eq!(boost.len(), 2);
+        assert_eq!(boost[0].flags, 1 << 17);
 
         assert!(parse_key("Hyper+a").is_err());
         assert!(parse_key("NotAKey").is_err());

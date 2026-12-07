@@ -72,6 +72,8 @@ export interface BrowserShell {
   listOnePassword?(scope: string): Promise<OnePasswordCandidate[]>
   /** Fills a matching 1Password login straight into the visible canvas page without exposing secrets. */
   fillOnePassword?(scope: string, item?: string, submit?: boolean): Promise<string>
+  /** Clears Hobkin's in-page pointer cursor and top-edge glow when control ends. */
+  clearVisual?(scope: string): Promise<void>
 }
 
 /** How much of the page's own background shows, and its color: what the window shows behind the page. */
@@ -119,6 +121,11 @@ function inTurn<T>(command: string, args?: Record<string, unknown>): Promise<T> 
   return turn
 }
 
+/** Resolves once any pending open/navigate/place calls on the native browser view have completed. */
+export function flushBrowserQueue(): Promise<void> {
+  return queue.then(() => {}, () => {})
+}
+
 const browser: BrowserShell = {
   open: (url, area, scope) => inTurn('browser_open', { url, area, scope }),
   place: (area) => inTurn('browser_place', { area }),
@@ -139,6 +146,7 @@ const browserWithOnePassword: BrowserShell = {
   // Runs outside `inTurn` so waiting for Touch ID never blocks window resizing or hiding the native view.
   listOnePassword: (scope) => invoke<OnePasswordCandidate[]>('browser_onepassword_list', { scope }),
   fillOnePassword: (scope, item, submit) => invoke<string>('browser_onepassword_fill', { scope, item, submit }),
+  clearVisual: (scope) => invoke<void>('browser_canvas_clear_visual', { scope }),
 }
 
 let asked: Promise<Shell> | null = null

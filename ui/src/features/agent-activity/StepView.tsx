@@ -460,6 +460,8 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
   const whole = useWhole(command.id)
   const tail = shown && whole.text === null ? tailOf(command.output, all ? Number.MAX_SAFE_INTEGER : command.state === 'done' ? DONE_LINES : TAIL_LINES) : null
   const lines = command.command.split('\n')
+  const isBrowserCmd = nameCommand(command.command)?.running === 'Hobkin Browser'
+  const Icon = isBrowserCmd ? Globe : SquareTerminal
   return (
     <div
       ref={box}
@@ -474,7 +476,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
         onClick={toggleShown}
         className={cn(ROW, 'w-full transition-colors hover:bg-tone-1')}
       >
-        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className={cn('min-w-0 flex-1 text-[13px]', shown ? 'break-words whitespace-pre-wrap' : 'flex items-center gap-1 [&>code]:truncate [&>span]:shrink-0')}>
           <CommandWords command={command.command} running={command.state === 'running'} whole={shown} />
         </span>

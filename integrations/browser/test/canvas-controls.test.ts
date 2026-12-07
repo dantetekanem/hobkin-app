@@ -205,3 +205,21 @@ test('drag starts on the source, drops on the destination, and ends on the sourc
     ['Card:dragstart', 'Done:dragenter', 'Done:dragover', 'Done:drop', 'Card:dragend'],
   )
 })
+
+test('visual cursor overlay and incremental typing work cleanly without polluting read output', () => {
+  const page = fixture()
+  page.run({ do: 'read' })
+  const moveMs = Number(page.run({ do: '__visual', mode: 'move', nx: 0.4, ny: 0.3 }))
+  assert.ok(moveMs >= 20 && moveMs <= 240, `moveMs=${moveMs}`)
+  page.run({ do: '__visual', mode: 'click', nx: 0.4, ny: 0.3 })
+  assert.ok(page.overlays.has('__hobkin_canvas_visual_v1__'))
+  assert.doesNotMatch(page.run({ do: 'read' }) as string, /Hobkin/)
+  const prep = JSON.parse(page.run({ do: '__type_prepare', on: 'Title', replace: true }) as string)
+  assert.equal(prep.instant, false)
+  for (const ch of 'game') page.run({ do: '__type_chunk', text: ch })
+  assert.equal(page.title.value, 'game')
+  assert.ok(page.events.includes('Title:keydown'))
+  assert.ok(page.events.includes('Title:keyup'))
+  page.run({ do: '__visual', mode: 'clear' })
+  assert.equal(page.overlays.has('__hobkin_canvas_visual_v1__'), false)
+})

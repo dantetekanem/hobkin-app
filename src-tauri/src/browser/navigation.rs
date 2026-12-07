@@ -90,6 +90,8 @@ pub enum Action {
         repeat: Option<u8>,
         #[serde(rename = "delayMs")]
         delay_ms: Option<u64>,
+        #[serde(rename = "holdMs")]
+        hold_ms: Option<u64>,
     },
     Screenshot {
         annotate: Option<bool>,
@@ -396,6 +398,118 @@ struct NativeDragPlan {
     end: [f64; 2],
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct TypePreparePlan {
+    instant: bool,
+    nx: f64,
+    ny: f64,
+    #[serde(rename = "moveMs")]
+    move_ms: u64,
+}
+
+async fn sleep_ms(ms: u64) -> Result<(), String> {
+    if ms == 0 {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms)))
+        .await
+        .map_err(text)
+}
+
+#[cfg(target_os = "macos")]
+async fn glide_cursor_to_point<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    point_json: &str,
+    fast: bool,
+) -> Option<(f64, f64)> {
+    let coords: [f64; 2] = serde_json::from_str(point_json).ok()?;
+    let move_script = raw_script(
+        serde_json::json!({ "do": "__visual", "mode": "move", "nx": coords[0], "ny": coords[1], "fast": fast }),
+        shown_url,
+    )
+    .ok()?;
+    let dur_str = super::native_input::interact(view, move_script).ok()?;
+    let dur_ms = dur_str.trim().parse::<u64>().unwrap_or(140).min(300);
+    let _ = sleep_ms(dur_ms).await;
+    Some((coords[0], coords[1]))
+}
+
+#[cfg(target_os = "macos")]
+fn show_click_ripple<R: Runtime>(view: &Webview<R>, shown_url: &str, nx: f64, ny: f64, right: bool) {
+    if let Ok(script) = raw_script(
+        serde_json::json!({ "do": "__visual", "mode": "click", "nx": nx, "ny": ny, "right": right }),
+        shown_url,
+    ) {
+        let _ = super::native_input::interact(view, script);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_page_glow<R: Runtime>(view: &Webview<R>, shown_url: &str) {
+    if let Ok(script) = raw_script(serde_json::json!({ "do": "__visual", "mode": "glow" }), shown_url) {
+        let _ = super::native_input::interact(view, script);
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn type_realistically<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    on: Option<&str>,
+    text_value: &str,
+    replace: bool,
+    fallback_action: &Action,
+) -> Result<String, String> {
+    let prep_script = raw_script(
+        serde_json::json!({
+            "do": "__type_prepare",
+            "on": on,
+            "replace": replace,
+        }),
+        shown_url,
+    )?;
+    let prep_raw = super::native_input::interact(view, prep_script)?;
+    let plan: TypePreparePlan =
+        serde_json::from_str(&prep_raw).map_err(|e| format!("Unexpected typing setup response: {e}"))?;
+    if plan.instant {
+        return super::native_input::interact(view, interaction_script(fallback_action, shown_url)?);
+    }
+    if plan.move_ms > 0 {
+        let _ = sleep_ms(plan.move_ms.min(280)).await;
+    }
+    show_click_ripple(view, shown_url, plan.nx, plan.ny, false);
+
+    let chars: Vec<char> = text_value.chars().collect();
+    let (chunk_size, step_ms) = if chars.len() <= 60 {
+        (1usize, 24u64)
+    } else if chars.len() <= 200 {
+        (3usize, 18u64)
+    } else {
+        (10usize, 14u64)
+    };
+    for (idx, group) in chars.chunks(chunk_size).enumerate() {
+        if idx > 0 {
+            sleep_ms(step_ms).await?;
+        }
+        let chunk: String = group.iter().collect();
+        let chunk_script = raw_script(
+            serde_json::json!({ "do": "__type_chunk", "text": chunk }),
+            shown_url,
+        )?;
+        super::native_input::interact(view, chunk_script)?;
+    }
+
+    Ok(if replace {
+        "Replaced the field contents.".into()
+    } else if on.is_some() {
+        "Typed into the field.".into()
+    } else {
+        "Typed into the focused field.".into()
+    })
+}
+
 /// Runs one validated action against the visible canvas. When `batch_mode` is true, wait conditions poll
 /// directly inside Rust and fast key/coordinate steps skip redundant JS/IPC round trips.
 async fn execute_one<R: Runtime>(
@@ -407,25 +521,31 @@ async fn execute_one<R: Runtime>(
 ) -> Result<String, String> {
     if let Action::Wait { ms: Some(ms), .. } = action {
         let clamped = (*ms).min(MAX_WAIT_MS);
-        tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(clamped)))
-            .await
-            .map_err(text)?;
+        sleep_ms(clamped).await?;
         return Ok("Wait ended.".into());
     }
 
-    // Fast path for repeated key presses inside a batch when we already verified the active page.
+    // Fast path for repeated/held key presses inside a batch when we already verified the active page.
     #[cfg(target_os = "macos")]
     if batch_mode {
-        if let Action::Press { key, repeat, delay_ms } = action {
+        if let Action::Press {
+            key,
+            repeat,
+            delay_ms,
+            hold_ms,
+        } = action
+        {
             if let Some(expected_url) = fast_url.clone() {
                 if let Ok(view) = active_canvas(app, scope) {
-                    return super::native_input::press(
-                        &view,
-                        key,
-                        expected_url,
-                        repeat.unwrap_or(1),
-                        delay_ms.unwrap_or(25),
-                    );
+                    let key_owned = key.clone();
+                    let rep = repeat.unwrap_or(1);
+                    let delay = delay_ms.unwrap_or(25);
+                    let hold = *hold_ms;
+                    return tauri::async_runtime::spawn_blocking(move || {
+                        super::native_input::press(&view, &key_owned, expected_url, rep, delay, hold)
+                    })
+                    .await
+                    .map_err(text)?;
                 }
             }
         }
@@ -447,9 +567,7 @@ async fn execute_one<R: Runtime>(
                 if Instant::now() >= deadline {
                     return Err("The canvas wait condition did not become true.".into());
                 }
-                tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(80)))
-                    .await
-                    .map_err(text)?;
+                sleep_ms(80).await?;
             }
         }
     }
@@ -457,6 +575,11 @@ async fn execute_one<R: Runtime>(
     let wait_for_load = !matches!(action, Action::Back | Action::Forward | Action::Reload | Action::Wait { .. });
     let (view, shown, url) = ready_canvas(app, scope, wait_for_load).await?;
     *fast_url = Some(shown.url.clone());
+
+    #[cfg(target_os = "macos")]
+    if !matches!(action, Action::Back | Action::Forward | Action::Reload | Action::Screenshot { .. } | Action::Console) {
+        ensure_page_glow(&view, &shown.url);
+    }
 
     match action {
         Action::Back | Action::Forward => {
@@ -481,6 +604,9 @@ async fn execute_one<R: Runtime>(
         #[cfg(target_os = "macos")]
         Action::Screenshot { annotate, .. } => {
             let want_annotate = annotate.unwrap_or(false);
+            if let Ok(hide_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "hide" }), &shown.url) {
+                let _ = super::native_input::interact(&view, hide_visual);
+            }
             let legend = if want_annotate {
                 let show_script = raw_script(serde_json::json!({ "do": "__annotate", "show": true }), &shown.url)?;
                 Some(super::native_input::interact(&view, show_script)?)
@@ -492,6 +618,9 @@ async fn execute_one<R: Runtime>(
                 if let Ok(hide_script) = raw_script(serde_json::json!({ "do": "__annotate", "show": false }), &shown.url) {
                     let _ = super::native_input::interact(&view, hide_script);
                 }
+            }
+            if let Ok(show_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "show" }), &shown.url) {
+                let _ = super::native_input::interact(&view, show_visual);
             }
             let bytes = captured?;
             let path = save_screenshot_png(&bytes)?;
@@ -514,13 +643,18 @@ async fn execute_one<R: Runtime>(
             ref modifiers,
             ..
         } => {
-            use super::native_input::{modifier_flags, Pointer, PointerOptions};
+            use super::native_input::{modifier_flags, MouseButton, Pointer, PointerOptions};
+            let parsed_btn = parse_mouse_button(button.as_deref())?;
+            let is_right = matches!(parsed_btn, MouseButton::Right);
             let opts = PointerOptions {
-                button: parse_mouse_button(button.as_deref())?,
+                button: parsed_btn,
                 clicks: clicks.unwrap_or(1),
                 modifiers: modifier_flags(modifiers.as_deref().unwrap_or(&[]))?,
             };
             let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            if let Some((nx, ny)) = glide_cursor_to_point(&view, &shown.url, &point, batch_mode).await {
+                show_click_ripple(&view, &shown.url, nx, ny, is_right);
+            }
             let out = super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))?;
             if on.is_some() {
                 *fast_url = None;
@@ -536,6 +670,9 @@ async fn execute_one<R: Runtime>(
                 modifiers: modifier_flags(modifiers.as_deref().unwrap_or(&[]))?,
             };
             let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            if let Some((nx, ny)) = glide_cursor_to_point(&view, &shown.url, &point, batch_mode).await {
+                show_click_ripple(&view, &shown.url, nx, ny, false);
+            }
             super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))
         }
         #[cfg(target_os = "macos")]
@@ -547,25 +684,45 @@ async fn execute_one<R: Runtime>(
                 modifiers: modifier_flags(modifiers.as_deref().unwrap_or(&[]))?,
             };
             let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            if let Some((nx, ny)) = glide_cursor_to_point(&view, &shown.url, &point, batch_mode).await {
+                show_click_ripple(&view, &shown.url, nx, ny, true);
+            }
             super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))
         }
         #[cfg(target_os = "macos")]
         Action::Hover { .. } => {
             use super::native_input::Pointer;
             let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            let _ = glide_cursor_to_point(&view, &shown.url, &point, batch_mode).await;
             super::native_input::pointer(&view, &point, shown.url, Pointer::Hover)
         }
         #[cfg(target_os = "macos")]
         Action::Upload { .. } => {
             use super::native_input::Pointer;
             let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            if let Some((nx, ny)) = glide_cursor_to_point(&view, &shown.url, &point, false).await {
+                show_click_ripple(&view, &shown.url, nx, ny, false);
+            }
             super::native_input::pointer(&view, &point, shown.url, Pointer::Upload)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Fill { ref on, ref text } => {
+            type_realistically(&view, &shown.url, Some(on.as_str()), text, true, action).await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Type { ref on, ref text } => {
+            type_realistically(&view, &shown.url, on.as_deref(), text, false, action).await
         }
         #[cfg(target_os = "macos")]
         Action::Drag { .. } => {
             let answer = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
             if let Ok(plan) = serde_json::from_str::<NativeDragPlan>(&answer) {
                 if plan.native {
+                    let start_json = serde_json::to_string(&plan.start).unwrap_or_default();
+                    let _ = glide_cursor_to_point(&view, &shown.url, &start_json, false).await;
+                    show_click_ripple(&view, &shown.url, plan.start[0], plan.start[1], false);
+                    let end_json = serde_json::to_string(&plan.end).unwrap_or_default();
+                    let _ = glide_cursor_to_point(&view, &shown.url, &end_json, false).await;
                     return super::native_input::drag_native(&view, plan.start, plan.end, shown.url);
                 }
             }
@@ -576,15 +733,20 @@ async fn execute_one<R: Runtime>(
             ref key,
             repeat,
             delay_ms,
+            hold_ms,
         } => {
             super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
-            super::native_input::press(
-                &view,
-                key,
-                shown.url,
-                repeat.unwrap_or(1),
-                delay_ms.unwrap_or(25),
-            )
+            let key_owned = key.clone();
+            let rep = repeat.unwrap_or(1);
+            let delay = delay_ms.unwrap_or(25);
+            let hold = *hold_ms;
+            let expected_url = shown.url.clone();
+            let view_owned = view.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                super::native_input::press(&view_owned, &key_owned, expected_url, rep, delay, hold)
+            })
+            .await
+            .map_err(text)?
         }
         #[cfg(target_os = "macos")]
         _ => super::native_input::interact(&view, interaction_script(action, &shown.url)?),
@@ -630,6 +792,29 @@ pub async fn browser_canvas_batch<R: Runtime>(
         }
     }
     Ok(results)
+}
+
+/// Clears Hobkin's in-page pointer cursor and top-edge glow when the control session ends.
+#[tauri::command]
+pub async fn browser_canvas_clear_visual<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    scope: String,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(view) = active_canvas(&app, &scope) {
+            if let Some(shown) = read(&view) {
+                if let Ok(script) = raw_script(serde_json::json!({ "do": "__visual", "mode": "clear" }), &shown.url) {
+                    let _ = super::native_input::interact(&view, script);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, scope);
+    Ok(())
 }
 
 /// Lists matching 1Password logins for the current Canvas page (non-secret metadata only, for the toolbar UI).
@@ -701,7 +886,7 @@ mod tests {
             r#"{"do":"rightclick","x":50,"y":60}"#,
             r#"{"do":"drag","x":10,"y":20,"toX":200,"toY":250}"#,
             r#"{"do":"scroll","x":100,"y":200,"by":300,"dx":0}"#,
-            r#"{"do":"press","key":"Space","repeat":5,"delayMs":40}"#,
+            r#"{"do":"press","key":"Space","repeat":5,"delayMs":40,"holdMs":120}"#,
             r#"{"do":"wait","ms":250}"#,
             r#"{"do":"screenshot","annotate":true}"#,
             r#"{"do":"console"}"#,

@@ -20,7 +20,7 @@ Commands:
   hover <target | --xy x,y>               Hover over element or coordinates
   fill <target> <text>                    Replace an input field's value
   type <text> [--on <target>]             Type into target or currently focused field
-  press <key> [--repeat N] [--delay ms]   Send key or chord (Enter, Space, Command+a, F5); burst with --repeat
+  press <key> [--hold ms] [--repeat N] [--delay ms]  Send key/chord (Enter, Command+a, ArrowLeft+Space); hold or burst
   select <target> <option>                Select a native dropdown option by label or value
   drag <from> <to> | --from x,y --to x,y  Drag element-to-element or native coordinate drag
   scroll [flags]                          --by <px> --dx <px> --to top|bottom|<target> --xy <x,y>
@@ -106,7 +106,8 @@ export function parseStepTokens(tokens) {
     }
     const eq = arg.indexOf('=');
     const key = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
-    const takesValue = new Set(['within', 'xy', 'mod', 'modifiers', 'on', 'repeat', 'delay', 'by', 'dx', 'to', 'from', 'text', 'url', 'ms', 'item', 'button', 'clicks']);
+    const takesValue = new Set(['within', 'xy', 'mod', 'modifiers', 'on', 'repeat', 'delay', 'hold', 'by', 'dx', 'to', 'from', 'url', 'ms', 'item', 'button', 'clicks']);
+    if (verb !== 'read') takesValue.add('text');
     if (eq >= 0) {
       flags[key] = arg.slice(eq + 1);
     } else if (takesValue.has(key)) {
@@ -179,12 +180,13 @@ export function parseStepTokens(tokens) {
     case 'press':
     case 'key': {
       const key = pos[0];
-      if (!key) throw Error('Usage: hobkin browser press <key> [--repeat N] [--delay ms]');
+      if (!key) throw Error('Usage: hobkin browser press <key> [--hold ms] [--repeat N] [--delay ms]');
       return {
         do: 'press',
         key,
         ...(flags.repeat !== undefined ? { repeat: parseIntOpt(flags.repeat, '--repeat') } : {}),
         ...(flags.delay !== undefined ? { delayMs: parseIntOpt(flags.delay, '--delay') } : {}),
+        ...(flags.hold !== undefined ? { holdMs: parseIntOpt(flags.hold, '--hold') } : {}),
       };
     }
     case 'select': {

@@ -25,10 +25,11 @@ const versionChecks = (calls: Calls): number => calls.filter(({ args }) => args[
 
 test('the manifest names window commands, and the tool is one flat schema every provider takes', async (t) => {
   assert.equal(manifest.id, 'browser')
-  assert.deepEqual(Object.keys(manifest.commands), ['browser.canvas.claim', 'browser.canvas.finish', 'browser.status', 'browser.install', 'browser.close'])
+  assert.deepEqual(Object.keys(manifest.commands), ['browser.canvas.claim', 'browser.canvas.finish', 'browser.canvas.release', 'browser.status', 'browser.install', 'browser.close'])
   assert.deepEqual(Object.entries(manifest.commands).map(([name, command]) => [name, 'hobkin' in command, 'outside' in command]), [
     ['browser.canvas.claim', false, false],
     ['browser.canvas.finish', false, false],
+    ['browser.canvas.release', false, false],
     ['browser.status', true, false],
     // It downloads to disk, so only the user starts it, from the window.
     ['browser.install', false, true],
@@ -54,7 +55,7 @@ test('the manifest names window commands, and the tool is one flat schema every 
   assert.equal(schema.properties.steps.items.additionalProperties, false)
   assert.equal(schema.required, undefined)
   assert.deepEqual(Object.keys(schema.properties), [
-    'do', 'url', 'on', 'text', 'key', 'repeat', 'delayMs', 'option', 'what', 'within', 'by', 'dx', 'to', 'x', 'y', 'toX', 'toY',
+    'do', 'url', 'on', 'text', 'key', 'repeat', 'delayMs', 'holdMs', 'option', 'what', 'within', 'by', 'dx', 'to', 'x', 'y', 'toX', 'toY',
     'button', 'clicks', 'modifiers', 'ms', 'code', 'full', 'annotate', 'item', 'submit', 'target', 'steps', 'json',
   ])
   assert.deepEqual(Object.keys(schema.properties.steps.items.properties), Object.keys(schema.properties).slice(0, -3))

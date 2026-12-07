@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef } from 'react'
 import { useSlice } from '@/integration/use-slice.ts'
+import { flushBrowserQueue } from '@/lib/native.ts'
 import type { BrowserState } from '../protocol.ts'
 import { run } from './commands.ts'
 
@@ -34,6 +35,7 @@ export function CanvasNavigation({ owner, revision, scope }: { owner: string; re
       const claimed = await run('browser.canvas.claim', key)
       if (!claimed) return
       try {
+        await flushBrowserQueue()
         if (current.current !== id) throw Error('The canvas changed before this action.')
         if (Array.isArray(claimed)) {
           const results = await invoke<{ do: string; ok: boolean; text: string }[]>('browser_canvas_batch', { scope, actions: claimed })

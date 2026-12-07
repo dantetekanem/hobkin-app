@@ -6,7 +6,7 @@
  */
 
 export interface CanvasRequest { id: string; owner: string; revision: number }
-export interface CanvasControl { owner: string; label: string; since: number }
+export interface CanvasControl { owner: string; label: string; live: boolean; since: number }
 export type MouseButton = 'left' | 'right' | 'middle'
 export type CanvasAction =
   | { do: 'read'; what?: 'elements' | 'text' | 'all'; within?: string }
@@ -17,7 +17,7 @@ export type CanvasAction =
   | { do: 'upload'; on: string }
   | { do: 'fill'; on: string; text: string }
   | { do: 'type'; on?: string; text: string }
-  | { do: 'press'; key: string; repeat?: number; delayMs?: number }
+  | { do: 'press'; key: string; repeat?: number; delayMs?: number; holdMs?: number }
   | { do: 'select'; on: string; option: string }
   | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
   | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
@@ -60,6 +60,7 @@ export interface BrowserSession {
 export interface BrowserResults {
   'browser.canvas.claim': CanvasClaim | null
   'browser.canvas.finish': null
+  'browser.canvas.release': null
   'browser.status': BrowserState
   'browser.install': BrowserState
   'browser.close': { closed: number }

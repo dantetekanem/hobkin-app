@@ -64,6 +64,8 @@ test('input that could not run is refused in plain words, before anything runs',
     [{ do: 'press', key: 'Space', repeat: 31 }, /`repeat` is from 1 to 30/],
     [{ do: 'press', key: 'Space', delayMs: -1 }, /`delayMs` is from 0 to 500/],
     [{ do: 'press', key: 'Space', delayMs: 501 }, /`delayMs` is from 0 to 500/],
+    [{ do: 'press', key: 'Space', holdMs: -1 }, /`holdMs` is from 0 to 2000/],
+    [{ do: 'press', key: 'Space', holdMs: 2001 }, /`holdMs` is from 0 to 2000/],
     [{ steps: [{ steps: [{ do: 'read' }] }] }, /steps\[0\]: a step cannot hold `steps`/],
     [{ steps: [{ do: 'read' }, { do: 'help' }] }, /`help` is asked for on its own/],
     [{ steps: Array.from({ length: LIMITS.steps + 1 }, () => ({ do: 'read' })) }, /at most 50 steps/],
@@ -82,7 +84,7 @@ test('input that could not run is refused in plain words, before anything runs',
   assert.equal(browserSteps({ do: 'read', within: undefined, steps: undefined }).length, 1)
   assert.equal(browserSteps({ do: 'fill', on: 'Email', text: '' }).length, 1)
   assert.equal(browserSteps({ do: 'click', x: 120, y: 240, button: 'right', modifiers: ['meta'] }).length, 1)
-  assert.equal(browserSteps({ do: 'press', key: 'Space', repeat: 5, delayMs: 20 }).length, 1)
+  assert.equal(browserSteps({ do: 'press', key: 'Space', repeat: 5, delayMs: 20, holdMs: 250 }).length, 1)
   assert.equal(browserSteps({ do: 'signin', item: 'GitHub', submit: true }).length, 1)
   assert.equal(VERBS.length, 23)
 })
