@@ -9,8 +9,9 @@ import type { WaitingRow } from './items.ts'
  * over with hobkin, opens a finished branch in Review, and dismisses what hobkin lists. It sits last on the card, so it is
  * always in the same place.
  */
-export function ItemMenu({ row, action, onAsk, onReview, onDiscuss, onDismiss }: {
+export function ItemMenu({ row, title, action, onAsk, onReview, onDiscuss, onDismiss }: {
   row: WaitingRow
+  title: string
   /** The card's own action, in its words: Reply, or Read. */
   action: string
   onAsk: (row: WaitingRow) => void
@@ -27,7 +28,7 @@ export function ItemMenu({ row, action, onAsk, onReview, onDiscuss, onDismiss }:
             size="icon-sm"
             tabIndex={-1}
             data-row-control=""
-            aria-label={`More for ${row.summary}`}
+            aria-label={`More for ${title}`}
             title="Everything this item can do"
             className="pointer-events-auto text-muted-foreground"
           />

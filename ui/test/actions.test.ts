@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { isFinishedBranch, kindOf, stepInRow, tally, toQuestion, waiting, type ActionItem } from '../src/features/actions/items.ts'
+import { decisionBrief, decisionFacts } from '../src/features/actions/brief.ts'
 import { answer, defer, emptyQueue, raise, type Question } from '../src/features/questions/queue.ts'
 
 const CHOICES = [
@@ -40,6 +41,61 @@ const merge = item('merge', {
 })
 
 const ids = (rows: readonly { id: string }[]) => rows.map(({ id }) => id)
+
+test('leads with the actual ask, not the filed status or the suggested answer', () => {
+  const question = 'How should we record the tested forecast fix for issue #159?'
+  const [row] = waiting([item('forecast', {
+    question, tldr: 'All 11 tests pass. Nothing is committed or p',
+    recommended: 'commit', choices: [{ value: 'commit', label: 'Commit locally only' }], why: 'Publishing needs separate approval.',
+  })], emptyQueue)
+  assert.equal(decisionBrief(row!).call, question)
+  assert.equal(decisionBrief(row!).reason, 'Publishing needs separate approval.')
+})
+
+test('keeps the subject with a short inline ask and finds a separate ask in long notes', () => {
+  const brief = (question: string) => decisionBrief(waiting([item('ask', { question, tldr: 'A status update' })], emptyQueue)[0]!).call
+  assert.equal(brief('Should the patch stay local? Publishing creates a public branch.'), 'Should the patch stay local?')
+  assert.equal(brief('The release check ran clean five times. Should it run unattended?'), 'The release check ran clean five times. Should it run unattended?')
+  assert.equal(brief('The local checks passed.\nShould the fix stay local or be published?\nThe remote branch is unchanged.'), 'Should the fix stay local or be published?')
+})
+
+test('uses the authored action title rather than making a question out of supporting evidence', () => {
+  const [row] = waiting([item('domain', { answerTo: { kind: 'action' }, question: 'The registrar wrote: Did your card expire?', tldr: 'Renew the domain', why: null })], emptyQueue)
+  assert.deepEqual(decisionBrief(row!), { call: 'Renew the domain', reason: null, risk: null })
+})
+
+test('a work pair names what approval does and does not guess when the step is unknown', () => {
+  const pair = (steps: string[]) => decisionBrief(waiting([item('pair', {
+    question: 'First patch. Second patch. Six more wait.', tldr: 'Get the next two moving',
+    answerTo: { kind: 'pair', rows: steps.map(step => ({ slug: 'storefront', step })) },
+  })], emptyQueue)[0]!).call
+  assert.equal(pair(['land', 'land']), 'Merge both storefront branches locally?')
+  assert.equal(pair(['rebase', 'review']), 'Rebase one storefront branch and review the other?')
+  assert.equal(pair(['land', 'unknown']), 'Get the next two moving')
+})
+
+test('a manual deadline remains visible without implying hobkin will answer for the user', () => {
+  const deadline = '2026-11-09T12:00:00Z'
+  const now = Date.parse('2026-11-09T10:00:00Z')
+  const make = (over: Partial<ActionItem>) => waiting([item('timed', { deadline, reversible: true, recommended: 'yes', ...over })], emptyQueue)[0]!
+  const manual = make({ defaultsAt: null })
+  assert.match(decisionFacts(manual, now, 'list').join(' '), /^Deadline:/)
+  assert.match(decisionFacts(manual, now, 'detail').join(' '), /^Can be undone Deadline:/)
+  assert.match(decisionFacts(make({ defaultsAt: deadline }), now, 'list').join(' '), /^If you don't answer.*Unsubscribe$/)
+  assert.deepEqual(decisionFacts(make({ deadline: null, reversible: false }), now, 'list'), ["Can't be undone"])
+})
+
+test('a branch offer names the merge, not just the change title', () => {
+  const brief = decisionBrief(waiting([merge], emptyQueue)[0]!)
+  assert.equal(brief.call, 'Merge “storefront: Fix the login redirect loop”?')
+  assert.equal(brief.risk, 'Expired sessions return to the page they came from.')
+})
+
+test('a deferred question uses its own ask and never invents a recommendation or reason', () => {
+  const question = { id: 'deferred', from: 'hobkin', question: 'Which calendar should I use?', choices: CHOICES }
+  const [row] = waiting([], defer(raise(emptyQueue, question), question.id))
+  assert.deepEqual(decisionBrief(row!), { call: question.question, reason: null, risk: null })
+})
 
 test('lists waiting items and counts them', () => {
   const items = [

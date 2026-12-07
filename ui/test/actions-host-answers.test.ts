@@ -54,6 +54,15 @@ test('a learning proposal is answered with the three choices hobkin offers for i
   assert.equal(rows[0]!.question.question, 'Keep reports short: 4 of 5 were skimmed. Shall hobkin plan it?', 'the sheet asks the whole question')
 })
 
+test('the headline of a known learning proposal says yes makes a plan, not the change', () => {
+  const [row] = hostRows({ decisions: [], waiting: { proposals: [{
+    id: 'abc123', kind: 'refactor', title: 'Calendar cleanup',
+    question: 'Calendar cleanup: the last five runs found nothing. Refactor it?',
+  }] } })
+  assert.equal(row!.summary, 'Plan a refactor for Calendar cleanup?')
+  assert.equal(row!.question.question, 'Calendar cleanup: the last five runs found nothing. Refactor it?')
+})
+
 test('what waits elsewhere opens where it is handled: a report in Reports, work in the Work screen', () => {
   const rows = hostRows({
     decisions: [],

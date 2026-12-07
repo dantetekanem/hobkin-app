@@ -4,8 +4,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useStops } from '@/app/stops.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { CardFactsLine, ChoiceText, PickMark } from '@/features/questions/CardParts.tsx'
+import { ChoiceText, PickMark } from '@/features/questions/CardParts.tsx'
 import type { Answer } from '@/features/questions/queue.ts'
+import { decisionBrief, decisionFacts } from './brief.ts'
 import { itemContext } from './context.ts'
 import { Created, ItemContext } from './ItemContext.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -109,7 +110,8 @@ export function OpenItem({ rows, row, sample, now, slides, aside, step, onSwitch
                 />
                 <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-heading text-[14px] leading-snug font-medium tracking-[-0.01em]">{each.summary}</span>
+                  <span className="block line-clamp-2 font-heading text-[14px] leading-snug font-medium tracking-[-0.01em]">{decisionBrief(each).call}</span>
+                  {each.pick ? <span title={each.pick} className="block truncate text-[12px] text-sun-fg">hobkin's pick: {each.pick}</span> : null}
                   <span className="block truncate text-[12px] text-muted-foreground">{context?.project ?? each.from}</span>
                   {context?.change ? <span className="block truncate text-[12px] text-muted-foreground" title={context.change.label}>{context.change.label}</span> : null}
                 </span>
@@ -125,8 +127,8 @@ export function OpenItem({ rows, row, sample, now, slides, aside, step, onSwitch
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 /**
- * One item as a whole decision: who asks and since when, the whole question, what changed and why it is the user's,
- * then its answers in words, hobkin's pick marked with its reason, and the user's own words where hobkin takes them.
+ * One item as a whole decision: the call, what changed and what happens if nobody answers, then its answers in words,
+ * hobkin's pick marked with its reason, and the user's own words where hobkin takes them. The original context follows.
  * A number answers at once. Discuss, first among its buttons, talks it over with hobkin, and Dismiss after it takes the item
  * away unanswered. Neither answers anything.
  */
@@ -138,10 +140,16 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
   const { label, icon: Icon } = KIND[row.kind]
   const context = itemContext(row.item?.workContext, row.item?.answerTo?.slug, row.links)
   const whole = (row.item?.question ?? row.question.question).trim()
-  // An item's own summary is made of its question, what changed and why, which the card shows apart.
-  const summary = row.item ? '' : (row.question.tldr?.trim() ?? '')
-  const why = row.question.why ?? row.item?.why ?? null
+  const { call, reason: why, risk } = decisionBrief(row)
+  // The projected title may only be the call within a longer question. Keep the original words and TL;DR.
+  const summary = (row.item?.tldr ?? row.question.tldr ?? '').trim()
+  const showWhole = whole !== '' && flat(whole) !== flat(call)
+  const showSummary = summary !== '' && flat(summary) !== flat(whole) && flat(summary) !== flat(call)
+  // “Do these two” and “Start these” need their actual work list in sight before any answer buttons.
+  const listBeforeChoices = showWhole && (row.item?.answerTo?.kind === 'pair' || row.kind === 'pickup')
   const pick = row.question.recommended
+  const facts = decisionFacts(row, now, 'detail')
+  if (risk) facts.unshift(`Risk: ${risk}`)
   const dismisses = canDismiss(row)
 
   // Opening hands the keyboard to the card, so its keys work at once.
@@ -172,27 +180,26 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
               <Icon className="size-3 shrink-0" aria-hidden="true" />
               {row.from.toLowerCase().startsWith(label.toLowerCase()) ? row.from : `${label} · ${row.from}`}
             </p>
+            <h2 id={titleId} className="mt-2 font-heading text-[24px] leading-[1.2] font-semibold tracking-[-0.022em] text-balance">{call}</h2>
             <ItemContext row={row} />
-            <h2 id={titleId} className="mt-2 font-heading text-[24px] leading-[1.2] font-semibold tracking-[-0.022em] text-balance">{row.summary}</h2>
-            <Created row={row} now={now} />
           </header>
-          {flat(whole) !== flat(row.summary) ? <p className="text-[15px] leading-relaxed whitespace-pre-line">{whole}</p> : null}
-          {summary && flat(summary) !== flat(whole) ? <p className="text-[14px] leading-relaxed whitespace-pre-line text-muted-foreground">{summary}</p> : null}
+          {showSummary && row.item ? <p className="text-[14px] leading-snug text-muted-foreground">{summary}</p> : null}
+          {listBeforeChoices ? <p className="text-[14px] leading-relaxed whitespace-pre-line">{whole}</p> : null}
           {row.changed ? (
             <p className="flex items-baseline gap-2 text-[14px]">
               <span className="eyebrow shrink-0">Changed</span>
               <span>{row.changed}</span>
             </p>
           ) : null}
-          {why && !pick ? (
+          {why && !choices.some((choice) => choice.value === pick) ? (
             <p className="flex items-baseline gap-2 text-[14px]">
               <span className="eyebrow shrink-0">Why you</span>
               <span className="text-muted-foreground">{why}</span>
             </p>
           ) : null}
 
+          {facts.length ? <p className="text-[13px] leading-snug">{facts.join(' · ')}</p> : null}
           <TestLocally answerTo={row.item?.answerTo} />
-          <CardFactsLine question={row.question} now={now} />
           {choices.length ? (
             <div role="group" aria-label="Answers" className="flex flex-col gap-1.5">
               {choices.map((choice, index) => (
@@ -205,7 +212,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
                 >
                   <Kbd className="mt-0.5 shrink-0 group-focus-visible:bg-primary group-focus-visible:text-primary-foreground">{index + 1}</Kbd>
                   <span className="min-w-0 flex-1">
-                    <ChoiceText choice={choice} question={row.question} className="text-[15px] leading-snug font-medium" />
+                    <ChoiceText choice={choice} question={row.question} className="line-clamp-none text-[15px] leading-snug font-medium break-words" />
                     {choice.value === pick && why ? <span className="mt-0.5 block text-[13px] leading-snug text-muted-foreground">{why}</span> : null}
                   </span>
                   {choice.value === pick ? <PickMark sure={row.question.sure} className="mt-1" /> : null}
@@ -263,14 +270,15 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
             ))}
           </p>
 
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-            {[...(choices.length ? [[`1–${choices.length}`, 'answer']] : []), ['r', 'discuss'], ...(dismisses ? [['⌫', 'dismiss']] : []), ['↑ ↓', 'move'], ['enter', 'press'], ['esc', 'back']].map(([keys, does]) => (
-              <span key={keys} className="flex items-center gap-1">
-                <Kbd>{keys}</Kbd> {does}
-              </span>
-            ))}
-            {sample && !row.answers ? <span>Sample: an answer stays in this window.</span> : null}
-          </p>
+          {(showWhole && !listBeforeChoices) || (showSummary && !row.item) ? (
+            <section className="flex flex-col gap-2 border-t border-border pt-4" aria-label="Decision context">
+              <h3 className="eyebrow">Context</h3>
+              {showWhole && !listBeforeChoices ? <p className="text-[15px] leading-relaxed whitespace-pre-line">{whole}</p> : null}
+              {showSummary && !row.item ? <p className="text-[14px] leading-relaxed whitespace-pre-line text-muted-foreground">{summary}</p> : null}
+            </section>
+          ) : null}
+          <Created row={row} now={now} />
+          {sample && !row.answers ? <p className="text-[11px] text-muted-foreground">Sample: an answer stays in this window.</p> : null}
         </article>
       </div>
     </div>

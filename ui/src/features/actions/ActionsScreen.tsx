@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { requestCanvasFocus } from '@/app/focus.ts'
 import { focusInput } from '@/app/keys.ts'
 import { useRemembered } from '@/app/location.ts'
-import { Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
@@ -279,18 +278,14 @@ export function ActionsScreen() {
             </AnimatePresence>
           </ul>
 
-          <Rise className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 pt-1">
-            <p className="text-[12px] text-muted-foreground">
-              {sample
-                ? "Sample data. hobkin's own items show here once the host is connected."
-                : 'Enter opens an item to answer, or opens it where it is handled. r talks it over with hobkin, and Backspace dismisses it. Right reaches its buttons and links.'}
-            </p>
-            {sample ? (
+          {sample ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-[12px] text-muted-foreground">Sample data. Your own items appear when connected.</p>
               <Button variant="ghost" size="sm" data-stop="" data-sample-question="" onClick={askSample}>
                 Ask a sample question
               </Button>
-            ) : null}
-          </Rise>
+            </div>
+          ) : null}
         </motion.div>
       </motion.div>
       <AnimatePresence custom={aside}>

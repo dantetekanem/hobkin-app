@@ -43,6 +43,14 @@ const learningChoices = (scope: string) => [
   { value: 'no', label: scope.startsWith('work.') ? 'No, never again for this repo' : 'Let it continue, don’t ask me again' },
 ]
 
+// A yes to learning requests a plan. It does not authorize changing the project or the routine.
+function learningCall(kind: unknown, title: string): string {
+  if (kind === 'refactor') return `Plan a refactor for ${title}?`
+  if (kind === 'rethink') return `Plan a different approach for ${title}?`
+  if (kind === 'ideas') return `Plan new ideas for ${title}?`
+  return title
+}
+
 /** hobkin's `work done`: what the step left for the user is cleared, and any branch or PR stays as it is. */
 const DONE = { value: 'done', label: 'Mark it done' }
 
@@ -96,7 +104,7 @@ export function hostRows(snapshot: WireSnapshot): WaitingRow[] {
       const clears = group === 'yours' && Boolean(slug && item) && !inWork.has(`${slug}:${item}`)
       // A work-mode project proposal is answered here, taken or skipped, so it never opens onto Work's hidden panel.
       const projectProposal = group === 'asks' && text(entry.kind) === 'proposal' && Boolean(slug)
-      const summary = projectProposal ? `Add ${from} to Work mode?` : title
+      const summary = projectProposal ? `Add ${from} to Work mode?` : proposal ? learningCall(entry.kind, title) : title
       const parent = text(entry.path).split('/').filter(Boolean).at(-2)
       const normalized = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, '')
       const detail = projectProposal ? [
