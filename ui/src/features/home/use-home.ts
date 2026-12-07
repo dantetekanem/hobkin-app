@@ -30,6 +30,7 @@ export const homeHostFields = (state: HostState) => ({
   snapshotReady: state.snapshotReady,
   /** What the host said of each integration. */
   slices: state.slices,
+  integrationCatalog: state.integrationCatalog,
   integrations: state.integrations,
   reportAttention: state.snapshot.reportAttention,
   reminderOccurrences: state.snapshot.reminderOccurrences,
@@ -38,8 +39,8 @@ export const homeHostFields = (state: HostState) => ({
 })
 
 /** The whole host state `gatherHomeInput` takes, built from those fields. What Home does not read keeps its initial value. */
-export function homeHost({ home, question, work, link, snapshotReady, slices, integrations, ...snapshot }: ReturnType<typeof homeHostFields>): HostState {
-  return { ...initialHostState, home, question, work, link, snapshotReady, slices, integrations, snapshot }
+export function homeHost({ home, question, work, link, snapshotReady, slices, integrationCatalog, integrations, ...snapshot }: ReturnType<typeof homeHostFields>): HostState {
+  return { ...initialHostState, home, question, work, link, snapshotReady, slices, integrationCatalog, integrations, snapshot }
 }
 
 /**

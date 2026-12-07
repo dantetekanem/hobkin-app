@@ -41,7 +41,7 @@ bun scripts/integration-source.ts --review https://github.com/OWNER/REPO/tree/FU
    ```
 
    For a packaged app with this loader, launch its `hobkin.app/Contents/MacOS/hobkin` executable from that shell. To keep the same approved list across normal Mac launches instead, set the app’s `dev.hobkin.client` / `ReviewedIntegrations` user default to the JSON array as a **string** (`defaults write dev.hobkin.client ReviewedIntegrations -string '…'`). Only the real Mac desktop reads it at startup. The explicit environment setting wins, including `[]`. There is no remote registration command. To remove the saved list use `defaults delete dev.hobkin.client ReviewedIntegrations` and restart; to remove one integration, leave other entries intact.
-4. The host loads the verified files from a private runtime copy. An edit does not change an already running command or workflow. At the next start, a missing folder or digest mismatch leaves that integration out and logs why. To update, repeat the review and replace its registration yourself. To disable, remove its entry (or unset the variable) and restart. A running host deletes its private copies on normal close.
+4. The host loads the verified files from a private runtime copy. An edit does not change an already running command or workflow. At the next start, a missing folder or digest mismatch leaves that integration out and logs why. To update, repeat the review and replace its registration yourself. To stop it temporarily, turn it off in **Settings → Integrations**. It stays installed and off until you turn it on again, even if you quit Hobkin. Its menu pin is a separate choice. To uninstall it, remove its registration and restart. A running host deletes its private copies on normal close.
 
 For an external React screen, run `bun scripts/integration-window.ts /path/to/integration` from the app checkout before reviewing the digest. Rebuild and review again after edits. The app’s Tailwind scan does not cover the external folder; use inline styles or ship compiled CSS with the screen.
 
@@ -127,8 +127,7 @@ screen id must not repeat one of the core's (`home`, `work`, `settings` and the 
 
 ## The host part: `host.ts`
 
-`host.ts` default-exports a function. The host calls it once when it starts and passes it a context, described
-below. The function returns your host part: an object with only the fields you use. The types are in
+`host.ts` default-exports a function. The host calls it when the integration starts, including when the user turns it back on, and passes it a context, described below. The function returns your host part: an object with only the fields you use. The types are in
 `host/src/integration-contract.ts`.
 
 ```ts
@@ -176,8 +175,8 @@ export default echo
 | --- | --- |
 | `state()` | Each time the host publishes. What it returns is your slice of the app's state: JSON only, and nothing secret. The host sends the whole slice to every window when it changes, and again on every reconnect. |
 | `handlers` | When one of your commands runs. Give one function per command in your manifest, keyed by its full name. Throw `Unavailable` (from `#host/commands.ts`) to refuse, with a reason that the user and hobkin read. Anything else a handler throws counts as a failure. (An agent tool refuses differently: see "Tools for agents".) |
-| `start()` | Once, when the host is serving. Start timers here, and `unref()` them. |
-| `close()` | Once, when the host stops. Clear what `start` started. |
+| `start()` | When this instance starts serving. Start timers here, and `unref()` them. |
+| `close()` | When the user turns the integration off or the host stops. Clear timers and release resources owned by this instance. |
 | `beforeCommand(call)` | Before every command the host runs, yours and the app's, from the window (`call.from === 'window'`) or from hobkin (`'hobkin'`). Throw `Unavailable` to refuse it. |
 | `afterCommand(call)` | After every command, with `call.outcome`: `{ ok: true, value }` or `{ ok: false, error: { code, message } }` (`CommandOutcome` in `#host/commands.ts`). |
 | `onToolCall(call)` | For every tool call of every agent, once when the call starts and once when it ends. `call` holds `agent` (`#main` for hobkin's main conversation, or a run's id), the tool's `name`, its `args`, `state` and, once the call has ended, `output`. It can only watch, not change the call. |
@@ -378,7 +377,7 @@ const echo: HostPartFactory = (context) => ({
   instead, because a person or hobkin's `client` tool reads that.) `run` is `{ agent, id, signal? }`: `agent` is
   `#main` or the run's id, `id` is the call's id, and `signal` is set when the agent stops waiting.
 - The main conversation picks up tools when hobkin opens it, so it sees a new tool only after hobkin opens again.
-  Runs pick up tools when they start.
+  Runs pick up tools when they start. Turning an integration off prevents further calls, even from an agent that already has its tools listed.
 - If a folder has an invalid or repeated tool name, the host leaves the whole folder out and logs why.
 
 ### Hooks on tool calls

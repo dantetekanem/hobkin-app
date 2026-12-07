@@ -9,6 +9,7 @@ import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } fr
 import { Unavailable, type CommandHooks } from './commands.ts'
 import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, Reply, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
+import { IntegrationPauses } from './integration-pauses.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CommandOutcome } from './commands.ts'
 import { ReviewedWindow } from './reviewed-window.ts'
@@ -56,6 +57,10 @@ export interface IntegrationHostOptions {
   connected: () => boolean
   hobkin: () => WorkApp
   dataRoot: () => string
+  /** The resolved data home when known before hobkin opens (dataRoot may not yet be available to a part). */
+  pauseDataRoot?: string
+  /** Whether this host owns the home now; rechecked after asynchronous setup before saving a user change. */
+  canChangeRunning?: () => boolean
   snapshotWork: () => unknown
   /** hobkin's workflows: starts one by its id (`<integration>/<name>`), and the rows of the snapshot's `schedules`, which say what starts each. Without it no workflow starts. */
   workflows?: {
@@ -102,7 +107,7 @@ function manifestProblem(manifest: unknown): string | null {
 /** Whether a folder holds an integration: not hidden, and a folder. */
 const isFolder = (path: string, name: string): boolean => !name.startsWith('.') && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
-/** Imports each folder's `integration.ts`, and its `host.ts` when it has one. A folder that cannot be loaded is logged and left out. */
+/** Discovers manifests. A host module, including its top-level code, is only imported when the integration runs. */
 async function modulesIn(folder: string, log: (line: string) => void, reviewed?: ReviewedFolder): Promise<IntegrationModule[]> {
   if (!existsSync(folder)) return []
   const found: IntegrationModule[] = []
@@ -123,12 +128,11 @@ async function modulesIn(folder: string, log: (line: string) => void, reviewed?:
         }
       }
       const hostFile = join(path, 'host.ts')
-      let host: HostPartFactory | undefined
-      if (existsSync(hostFile)) {
+      const host: HostPartFactory | undefined = existsSync(hostFile) ? async (context) => {
         const factory = ((await import(pathToFileURL(hostFile).href)) as { default?: unknown }).default
         if (typeof factory !== 'function') throw Error('host.ts has no default export that is a function')
-        host = factory as HostPartFactory
-      }
+        return (factory as HostPartFactory)(context)
+      } : undefined
       const workflows = join(path, 'workflows')
       found.push({ folder: name, manifest, window, ...(host ? { host } : {}), ...(isFolder(workflows, 'workflows') ? { workflows } : {}) })
     } catch (error) {
@@ -140,7 +144,11 @@ async function modulesIn(folder: string, log: (line: string) => void, reviewed?:
 
 const isRefusal = (error: unknown): boolean => error instanceof Unavailable || (error instanceof Error && error.constructor.name === 'Unavailable')
 
+interface Installed extends IntegrationModule { active?: Running }
+
 interface Running {
+  lifetime: AbortController
+  handlers: Record<string, (args: never) => unknown>
   window?: ReviewedWindow
   manifest: IntegrationManifest
   part: HostPart
@@ -199,18 +207,26 @@ function hooksProblem(hooks: ToolHooks | undefined): string | null {
 const covers = (hooks: ToolHooks | undefined, name: string): boolean => hooks !== undefined && (hooks.tools === 'all' || hooks.tools.includes(name))
 
 export class IntegrationHost {
-  private readonly running: Running[]
+  // Map order is discovery order and does not change when a part is resumed.
+  private readonly installed = new Map<string, Installed>()
   private readonly options: IntegrationHostOptions
-
+  private readonly pauses: IntegrationPauses
   private readonly reviewed: ReviewedFolder[]
+  private serving = false
+  private closed = false
+  private transition: Promise<void> = Promise.resolve()
 
-  private constructor(running: Running[], options: IntegrationHostOptions, reviewed: ReviewedFolder[]) {
+  private constructor(options: IntegrationHostOptions, reviewed: ReviewedFolder[]) {
     this.reviewed = reviewed
-    this.running = running
     this.options = options
+    this.pauses = new IntegrationPauses(() => options.pauseDataRoot ?? options.dataRoot())
   }
 
-  /** Loads every integration. One that fails is logged and left out, and never fails the host. */
+  private get running(): Running[] {
+    return [...this.installed.values()].flatMap(({ active }) => active ? [active] : [])
+  }
+
+  /** Loads every accepted manifest; runs its host code only if this home has not paused it. */
   static async load(options: IntegrationHostOptions): Promise<IntegrationHost> {
     const log = options.log ?? (() => {})
     const given = options.integrations ?? INTEGRATIONS_FOLDER
@@ -219,51 +235,124 @@ export class IntegrationHost {
     const setting = options.integrations === undefined && reviewedAtLaunch(options.realMacDesktop === true, process.env.HOBKIN_REVIEWED_INTEGRATIONS)
     const reviewed = setting ? reviewedFolders(setting, new Set(existsSync(INTEGRATIONS_FOLDER) ? readdirSync(INTEGRATIONS_FOLDER) : []), log) : []
     for (const folder of reviewed) modules.push(...await modulesIn(folder.drops, log, folder))
-    const running: Running[] = []
-    for (const { folder, manifest, host, workflows, window } of modules) {
+    const host = new IntegrationHost(options, reviewed)
+    const screens = new Set<string>()
+    for (const module of modules) {
+      const { folder, manifest } = module
       try {
         const problem = manifestProblem(manifest)
         if (problem) throw Error(problem)
         if (manifest.id !== folder) throw Error(`its manifest's id is "${manifest.id}", not its folder's name`)
-        // Asked before its code runs, so a folder the app refuses has run nothing.
         checkIntegration(manifest)
-        const id = manifest.id
-        const say = (line: string) => log(`${id}: ${line}`)
-        const context: HostContext = {
-          id,
-          live: options.live,
-          ...(options.reviews ? { reviews: options.reviews } : {}),
-          ...(options.gh ? { gh: options.gh } : {}),
-          options: Object.freeze({ ...options.integrationOptions?.[id] }),
-          log: say,
-          changed: options.changed,
-          connected: options.connected,
-          hobkin: options.hobkin,
-          dataRoot: options.dataRoot,
-          snapshotWork: options.snapshotWork,
-          startWorkflow: async (name, input) => {
-            if (!options.workflows) throw new Unavailable('hobkin is not open in this host, so no workflow starts.')
-            if (!WORKFLOW_NAME.test(name)) throw new Unavailable(`"${name}" is not a workflow's file name.`)
-            return options.workflows.start(`${id}/${name}`, input)
-          },
-          ...(options.ask ? { ask: (question: Parameters<NonNullable<HostContext['ask']>>[0]) => askWithin(options.ask!, question) } : {}),
-        }
-        const part: HostPart = host ? await host(context) : {}
-        if (!part || typeof part !== 'object') throw Error('host.ts did not give a part')
-        const stray = Object.keys(part.handlers ?? {}).find((name) => !Object.hasOwn(manifest.commands, name))
-        if (stray) throw Error(`host.ts handles ${stray}, which its manifest does not have`)
-        const badHooks = hooksProblem(part.toolHooks)
-        if (badHooks) throw Error(badHooks)
-        const replies = part.replies
-        if (replies !== undefined && (!replies || typeof replies.version !== 'function' || typeof replies.dress !== 'function' || (replies.say !== undefined && typeof replies.say !== 'function'))) throw Error('its replies hooks need version and dress, and say only as a function')
-        const tools = toolsOf(id, part, new Set(running.flatMap((other) => [...other.tools.keys()])))
-        registerIntegration(manifest)
-        running.push({ manifest, window, part, log: say, tools, ...(workflows ? { workflows } : {}) })
+        if (host.installed.has(folder)) throw Error(`the app already has an integration named ${folder}`)
+        for (const { id } of manifest.screens) if (screens.has(id)) throw Error(`${id} is a screen the app already has.`)
+        const entry: Installed = { ...module }
+        if (!host.pauses.has(folder)) await host.activate(entry, false)
+        host.installed.set(folder, entry)
+        for (const { id } of manifest.screens) screens.add(id)
       } catch (error) {
         log(`The integration ${folder} is left out: ${message(error)}`)
       }
     }
-    return new IntegrationHost(running, options, reviewed)
+    return host
+  }
+
+  catalog(): { id: string; name: string; line: string; running: boolean }[] {
+    return [...this.installed.values()].map(({ manifest: { id, name, line }, active }) => ({ id, name, line, running: !!active }))
+  }
+
+  private checkOwner(): void {
+    if (this.closed) throw new Unavailable('The integration host is closed.')
+    if (this.options.canChangeRunning?.() === false) throw new Unavailable('Open this home before changing its integrations.')
+  }
+
+  /** Serialize user changes (including async factories/cleanup). A failed change never prevents retrying. */
+  setRunning(id: string, running: boolean): Promise<void> {
+    const change = this.transition.then(async () => {
+      this.checkOwner()
+      const entry = this.installed.get(id)
+      if (!entry) throw new Unavailable(`There is no installed integration named ${id}.`)
+      if (running === !!entry.active) return
+      if (running) {
+        await this.activate(entry, true)
+      } else if (entry.active) {
+        this.pauses.set(id, true)
+        const { part, log, lifetime } = entry.active
+        delete entry.active
+        unregisterIntegration(entry.manifest)
+        lifetime.abort()
+        await this.closePart(part, log)
+      }
+      if (!this.closed) this.options.changed()
+    })
+    this.transition = change.catch(() => {})
+    return change
+  }
+
+  private async closePart(part: HostPart, log: (line: string) => void): Promise<void> {
+    try { await part.close?.() } catch (error) { log(`close failed: ${message(error)}`) }
+  }
+
+  private async activate(entry: Installed, resume: boolean): Promise<void> {
+    const { manifest, host, workflows, window } = entry
+    const { id } = manifest
+    const options = this.options
+    const log = (line: string) => options.log?.(`${id}: ${line}`)
+    checkIntegration(manifest)
+    let part: HostPart | undefined
+    const lifetime = new AbortController()
+    const checkRunning = () => {
+      if (lifetime.signal.aborted || this.closed) throw new Unavailable(`${id} is not running.`)
+    }
+    try {
+      const context: HostContext = {
+        id,
+        live: options.live,
+        ...(options.reviews ? { reviews: options.reviews } : {}),
+        ...(options.gh ? { gh: options.gh } : {}),
+        options: Object.freeze({ ...options.integrationOptions?.[id] }),
+        log,
+        changed: () => { if (part && entry.active?.part === part && !lifetime.signal.aborted) options.changed() },
+        connected: () => !lifetime.signal.aborted && options.connected(),
+        hobkin: options.hobkin,
+        dataRoot: options.dataRoot,
+        snapshotWork: options.snapshotWork,
+        startWorkflow: async (name, input) => {
+          checkRunning()
+          if (!options.workflows) throw new Unavailable('hobkin is not open in this host, so no workflow starts.')
+          if (!WORKFLOW_NAME.test(name)) throw new Unavailable(`"${name}" is not a workflow's file name.`)
+          return options.workflows.start(`${id}/${name}`, input)
+        },
+        ...(options.ask ? { ask: async (question: Parameters<NonNullable<HostContext['ask']>>[0]) => {
+          checkRunning()
+          const signal = question.signal ? AbortSignal.any([question.signal, lifetime.signal]) : lifetime.signal
+          return askWithin(options.ask!, { ...question, signal })
+        } } : {}),
+      }
+      part = host ? await host(context) : {}
+      if (!part || typeof part !== 'object') throw Error('host.ts did not give a part')
+      const stray = Object.keys(part.handlers ?? {}).find((name) => !Object.hasOwn(manifest.commands, name))
+      if (stray) throw Error(`host.ts handles ${stray}, which its manifest does not have`)
+      const badHooks = hooksProblem(part.toolHooks)
+      if (badHooks) throw Error(badHooks)
+      const replies = part.replies
+      if (replies !== undefined && (!replies || typeof replies.version !== 'function' || typeof replies.dress !== 'function' || (replies.say !== undefined && typeof replies.say !== 'function'))) throw Error('its replies hooks need version and dress, and say only as a function')
+      const tools = toolsOf(id, part, new Set(this.running.flatMap((other) => [...other.tools.keys()])))
+      // A command may have captured its handlers before awaiting a hook; never invoke a since-closed part.
+      const handlers = Object.fromEntries(Object.entries(part.handlers ?? {}).map(([name, handler]) => [name, (args: never) => { checkRunning(); return handler(args) }]))
+      if (resume) {
+        this.checkOwner()
+        if (this.serving) await part.start?.()
+        this.checkOwner()
+      }
+      registerIntegration(manifest)
+      try { if (resume) this.pauses.set(id, false) } catch (error) { unregisterIntegration(manifest); throw error }
+      entry.active = { manifest, part, log, tools, workflows, window, handlers, lifetime }
+    } catch (error) {
+      lifetime.abort()
+      if (part) await this.closePart(part, log)
+      throw error
+    }
   }
 
   /** The ids of the integrations that loaded, in order. */
@@ -280,7 +369,9 @@ export class IntegrationHost {
   serveWindow(request: IncomingMessage, response: ServerResponse, run: (name: string, args: unknown) => Promise<CommandOutcome>): boolean {
     const match = this.running.find(({ window }) => window && window.path === request.url)
     if (!match?.window) return false
-    void match.window.respond(request, response, match.manifest, () => match.part.state?.(), run)
+    // Reading a POST body may finish after this part has already been closed.
+    const check = () => { if (match.lifetime.signal.aborted) throw new Unavailable(`${match.manifest.id} is not running.`) }
+    void match.window.respond(request, response, match.manifest, () => { check(); return match.part.state?.() }, (name, args) => { check(); return run(name, args) })
     return true
   }
 
@@ -291,7 +382,7 @@ export class IntegrationHost {
 
   /** The parts' handlers, merged. */
   handlers(): Record<string, (args: never) => unknown> {
-    return Object.assign({}, ...this.running.map(({ part }) => part.handlers ?? {}))
+    return Object.assign({}, ...this.running.map(({ handlers }) => handlers))
   }
 
   /** Each part's state by its id. A part with none, or whose state cannot be read, is left out. */
@@ -315,11 +406,12 @@ export class IntegrationHost {
 
   /** Before a command runs: the reason a part refused it, or null. What else a hook throws is logged and ignored. */
   async before(call: CommandCall): Promise<string | null> {
-    for (const { part, log } of this.running) {
-      if (!part.beforeCommand) continue
+    for (const { part, log, lifetime } of this.running) {
+      if (lifetime.signal.aborted || !part.beforeCommand) continue
       try {
         await part.beforeCommand(call)
       } catch (error) {
+        if (lifetime.signal.aborted) continue
         if (isRefusal(error)) return message(error)
         log(`beforeCommand failed for ${call.name}: ${message(error)}`)
       }
@@ -349,6 +441,7 @@ export class IntegrationHost {
     for (const row of rows) {
       const { id, on, integration, enabled } = (row ?? {}) as { id?: unknown; on?: unknown; integration?: unknown; enabled?: unknown }
       if (typeof id !== 'string' || typeof integration !== 'string' || enabled === false || !Array.isArray(on) || !on.includes(`after:${name}`)) continue
+      if (!this.installed.get(integration)?.active) continue
       workflows.start(id, { command: name, args, answer: outcome.value }).catch((error: unknown) => this.options.log?.(`${id} did not start after ${name}: ${message(error)}`))
     }
   }
@@ -358,10 +451,8 @@ export class IntegrationHost {
    * calls its parts hook, and the folders of workflows. Null when no part gives any, so no agent loads anything new.
    */
   runtimeOption(): RuntimeIntegrations | null {
-    const folders = this.running.flatMap(({ manifest, tools, workflows }) => (workflows ? [{ id: manifest.id, folder: workflows, tools: [...tools.keys()] }] : []))
-    const hooked = this.hookedTools()
-    const offered = this.running.some(({ tools }) => tools.size > 0)
-    if (!offered && hooked.length === 0 && !folders.length) return null
+    // A paused part's tools/hooks are unknown until it runs. Give existing application owners a live handle.
+    if (![...this.installed.values()].some(({ active }) => !active || active.tools.size || active.workflows) && !this.hookedTools().length) return null
     return {
       tools: () => this.running.flatMap(({ tools }) => [...tools].map(([name, tool]) => ({
         name,
@@ -370,10 +461,10 @@ export class IntegrationHost {
         ...(tool.agents ? { agents: [...tool.agents] } : {}),
       }))),
       callTool: (name, args, call, signal) => this.callTool(name, args, call, signal),
-      hookedTools: () => (hooked === 'all' ? 'all' : hooked),
+      hookedTools: () => this.hookedTools(),
       beforeTool: (call) => this.beforeTool(call),
       afterTool: (call, result) => this.afterTool(call, result),
-      workflowFolders: () => folders,
+      workflowFolders: () => this.running.flatMap(({ manifest, tools, workflows }) => workflows ? [{ id: manifest.id, folder: workflows, tools: [...tools.keys()] }] : []),
     }
   }
 
@@ -398,7 +489,8 @@ export class IntegrationHost {
       return { text: `${name} was given arguments that do not fit${why ? `: ${why.instancePath ? `${why.instancePath.slice(1).replaceAll('/', '.')} ` : ''}${why.message}` : ''}.`, failed: true }
     }
     try {
-      const answer = await tool.execute(args, { agent: call.agent, id: call.id, ...(signal ? { signal } : {}) })
+      const stopped = running.lifetime.signal
+      const answer = await tool.execute(args, { agent: call.agent, id: call.id, signal: signal ? AbortSignal.any([signal, stopped]) : stopped })
       return typeof answer === 'string' ? { text: answer } : { text: String(answer?.text ?? ''), ...(answer?.failed ? { failed: true } : {}) }
     } catch (error) {
       running.log(`The tool ${name} failed: ${message(error)}`)
@@ -429,11 +521,12 @@ export class IntegrationHost {
    */
   async dress(reply: Reply): Promise<Dressing> {
     const glosses: Gloss[] = []
-    for (const { manifest, part, log } of this.running) {
+    for (const { manifest, part, log, lifetime } of this.running) {
       const hooks = part.replies
-      if (!hooks) continue
+      if (lifetime.signal.aborted || !hooks) continue
       const stop = new AbortController()
-      const answer = await this.guarded(() => hooks.dress({ text: reply.text, surface: reply.surface, role: reply.role }, stop.signal), DRESS_MS)
+      const answer = await this.guarded(() => hooks.dress({ text: reply.text, surface: reply.surface, role: reply.role }, AbortSignal.any([stop.signal, lifetime.signal])), DRESS_MS)
+      if (lifetime.signal.aborted) continue
       if (!answer.ok) {
         stop.abort()
         log(`It could not change a reply: ${answer.why}`)
@@ -451,7 +544,8 @@ export class IntegrationHost {
     const hooks = running?.part.replies
     if (!running || !hooks?.say) throw new Unavailable(`${by} does not speak words of replies.`)
     const stop = new AbortController()
-    const answer = await this.guarded(() => hooks.say!({ text, lang }, stop.signal), SAY_MS)
+    const answer = await this.guarded(() => hooks.say!({ text, lang }, AbortSignal.any([stop.signal, running.lifetime.signal])), SAY_MS)
+    if (running.lifetime.signal.aborted) throw new Unavailable(`${by} is not running.`)
     if (!answer.ok) {
       stop.abort()
       running.log(`It could not speak a gloss: ${answer.why}`)
@@ -470,7 +564,7 @@ export class IntegrationHost {
       timer.unref()
     })
     try {
-      return { ok: true, value: await Promise.race([Promise.resolve().then(run), slow]) }
+      return { ok: true, value: await Promise.race([run(), slow]) }
     } catch (error) {
       return { ok: false, why: message(error) }
     } finally {
@@ -486,9 +580,11 @@ export class IntegrationHost {
   private async beforeTool(call: HookedCall): Promise<{ block: string } | { args: Record<string, unknown> } | null> {
     let args = call.args
     let changed = false
-    for (const { manifest, part, log } of this.hooksFor(call.name, 'before')) {
+    for (const { manifest, part, log, lifetime } of this.hooksFor(call.name, 'before')) {
+      if (lifetime.signal.aborted) continue
       const hooks = part.toolHooks!
       const answer = await this.guarded(() => hooks.before!({ ...call, args }))
+      if (lifetime.signal.aborted) continue
       if (!answer.ok) {
         log(`Its before hook failed for ${call.name}, so the call ${hooks.failClosed ? 'was refused' : 'went through'}: ${answer.why}`)
         if (hooks.failClosed) return { block: `The ${manifest.id} integration's check of this call failed, so it was refused: ${answer.why}.` }
@@ -507,9 +603,11 @@ export class IntegrationHost {
   private async afterTool(call: HookedCall, result: { text: string; failed: boolean }): Promise<{ text?: string; failed?: boolean } | null> {
     let current = result
     let changed = false
-    for (const { manifest, part, log } of this.hooksFor(call.name, 'after')) {
+    for (const { manifest, part, log, lifetime } of this.hooksFor(call.name, 'after')) {
+      if (lifetime.signal.aborted) continue
       const hooks = part.toolHooks!
       const answer = await this.guarded(() => hooks.after!(call, current))
+      if (lifetime.signal.aborted) continue
       if (!answer.ok) {
         log(`Its after hook failed for ${call.name}, so ${hooks.failClosed ? 'its result was withheld' : 'the agent read it as it was'}: ${answer.why}`)
         if (hooks.failClosed) return { text: `The ${manifest.id} integration's check of this result failed, so it is withheld: ${answer.why}.`, failed: true }
@@ -557,13 +655,24 @@ export class IntegrationHost {
 
   /** Once the host is serving. */
   start(): void {
+    if (this.closed || this.serving) return
+    this.serving = true
     this.tell((part) => part.start?.(), 'start failed')
   }
 
   /** Once the host stops: the parts close, and the commands and screens leave the registry. */
   close(): void {
-    this.tell((part) => part.close?.(), 'close failed')
-    for (const { manifest } of this.running) unregisterIntegration(manifest)
+    if (this.closed) return
+    this.closed = true
+    for (const entry of this.installed.values()) {
+      const running = entry.active
+      if (!running) continue
+      delete entry.active
+      unregisterIntegration(entry.manifest)
+      running.lifetime.abort()
+      void this.closePart(running.part, running.log)
+    }
+    this.installed.clear()
     for (const folder of this.reviewed.splice(0)) folder.close()
   }
 

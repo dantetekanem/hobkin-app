@@ -15,10 +15,11 @@ import { useNerdStats } from '@/features/settings/nerd-stats-store.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { useWorkView } from '@/features/work/store.ts'
 import { partScreens, isPartScreen } from '@/integration/screens.ts'
-import { windowPart, windowParts } from '@/integration/registry.ts'
+import { windowPart } from '@/integration/registry.ts'
 import { runWorkflow, useWorkflows } from '@/integration/use-workflows.ts'
 import { pressable, type WorkflowRow } from '@/integration/workflows.ts'
-import { useSlice } from '@/integration/use-slice.ts'
+import { useRunningPartSlices } from '@/integration/use-running-parts.ts'
+import { useHost } from '@/lib/host/hooks.ts'
 import { usePartChanges } from '@/integration/use-part-changes.ts'
 import type { WorkProject } from '@/lib/host/index.ts'
 import { activeCanvasScreen, requestCanvasFocus } from './focus.ts'
@@ -314,14 +315,13 @@ export function workflowTarget(workflow: WorkflowRow): SpotlightTarget {
 
 /**
  * What each integration's part says the spotlight can find of it, from its slice and what it keeps of its own, read
- * again as either changes. The parts are fixed once the window has started.
+ * again as either changes.
  */
 function usePartTargets(): SpotlightTarget[] {
-  const parts = windowParts()
-  const states = parts.map((part) => useSlice<unknown>(part.manifest.id))
+  const { parts, states } = useRunningPartSlices()
   const changed = usePartChanges()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => parts.flatMap((part, at) => part.spotlight?.(states[at] as never) ?? []), [...states, changed])
+  // A part can change its own data without changing its host slice.
+  return useMemo(() => parts.flatMap((part, at) => part.spotlight?.(states[at] as never) ?? []), [parts, states, changed])
 }
 
 /** Untimed reference in existing search. Tips explain; selecting one never runs the feature. */
@@ -339,6 +339,7 @@ export function useSpotlightTargets(): SpotlightTarget[] {
   const rows = useWaitingRows()
   const fromParts = usePartTargets()
   const workflows = useWorkflows()
+  const reviewedScreens = useHost(state => state.reviewedScreens)
   const projects = useWorkView().work?.projects
 
   return useMemo(() => {
@@ -356,5 +357,5 @@ export function useSpotlightTargets(): SpotlightTarget[] {
       ...fromParts,
       ...workflows.filter(pressable).map(workflowTarget),
     ]
-  }, [outOfMenu, agents, projects, reports, routines, rows, fromParts, workflows])
+  }, [outOfMenu, agents, projects, reports, routines, rows, fromParts, workflows, reviewedScreens])
 }

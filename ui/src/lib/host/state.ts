@@ -4,7 +4,7 @@ import type { KeptThemes } from '#shared/protocol/theme-history.ts'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { IntegrationsState } from '#shared/integrations/wire.ts'
 import { applyMessageOps } from '#shared/protocol/message-ops.ts'
-import type { ReviewedScreen, ReviewActionMessage, HostMessage, OwnerState, StateMessage } from '#shared/protocol/messages.ts'
+import type { IntegrationCatalogEntry, ReviewedScreen, ReviewActionMessage, HostMessage, OwnerState, StateMessage } from '#shared/protocol/messages.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import type { Nudge } from '#shared/protocol/nudge.ts'
 import type { ProofsState } from '#shared/protocol/proofs.ts'
@@ -28,6 +28,8 @@ export type Link = 'none' | 'connecting' | 'open' | 'lost'
 /** Everything the UI knows from the host. It is a function of the messages received, and of nothing else. */
 export interface HostState {
   reviewedScreens?: readonly ReviewedScreen[]
+  /** Folder integrations admitted by this host, including paused ones. Older hosts do not send a catalog. */
+  integrationCatalog?: readonly IntegrationCatalogEntry[] | null
   /** One-shot agent review action, consumed only by a matching currently mounted review. */
   reviewAction?: ReviewActionMessage
   link: Link
@@ -88,6 +90,7 @@ export const initialHostState: HostState = {
   signIn: { status: 'unknown' },
   models: null,
   slices: {},
+  integrationCatalog: null,
   integrations: null,
   work: null,
   canvas: null,
@@ -109,10 +112,13 @@ export const initialHostState: HostState = {
 }
 
 /** The slices a state message carries, by id. A reset starts from none. */
-function slicesAfter(held: Record<string, unknown>, message: StateMessage): Record<string, unknown> {
-  const sent = (message as { slices?: Record<string, unknown> }).slices
-  if (!sent) return message.reset ? NO_SLICES : held
-  return { ...(message.reset ? NO_SLICES : held), ...sent }
+function slicesAfter(held: Record<string, unknown>, message: StateMessage, catalog: HostState['integrationCatalog']): Record<string, unknown> {
+  const base = message.reset ? NO_SLICES : held
+  const next = message.slices ? { ...base, ...message.slices } : base
+  if (!catalog || (!message.slices && !message.integrationCatalog)) return next
+  // A changed catalog can retire a slice even when the host sent no new slice values.
+  const running = new Set(catalog.filter(entry => entry.running).map(entry => entry.id))
+  return Object.keys(next).every(id => running.has(id)) ? next : Object.fromEntries(Object.entries(next).filter(([id]) => running.has(id)))
 }
 
 const NO_SLICES: Record<string, unknown> = {}
@@ -145,6 +151,7 @@ function applyState(state: HostState, message: StateMessage): HostState {
     }
   }
   const messages = message.messages ? applyMessageOps(base.messages, message.messages) : base.messages
+  const integrationCatalog = message.integrationCatalog ?? (message.reset ? null : state.integrationCatalog)
 
   return {
     ...state,
@@ -155,7 +162,9 @@ function applyState(state: HostState, message: StateMessage): HostState {
     signIn: message.signIn ?? state.signIn,
     models: message.models ?? state.models,
     // The same for each integration's slice: a reset without an id's slice means the host does not run it.
-    slices: slicesAfter(state.slices, message),
+    integrationCatalog,
+    reviewedScreens: message.reviewedScreens ?? state.reviewedScreens,
+    slices: slicesAfter(state.slices, message, integrationCatalog),
     // The same for Pi's MCP servers: a host that reads them sends the slice with every reset.
     integrations: message.integrations ?? (message.reset ? null : state.integrations),
     // Work mode comes whole with every reset that has it, and null once hobkin's snapshot has none. It comes whole each
@@ -203,6 +212,7 @@ export function applyHostMessage(state: HostState, message: HostMessage): HostSt
         link: 'open',
         snapshotReady: false,
         reviewedScreens: message.reviewedScreens,
+        integrationCatalog: state.home === message.home ? state.integrationCatalog : null,
         reviewAction: undefined,
         home: message.home,
         model: message.model,

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useStill } from '@/app/still.ts'
 import { sameFields } from '@/lib/host/frame.ts'
 import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
-import { windowParts } from '@/integration/registry.ts'
+import { useRunningParts } from '@/integration/use-running-parts.ts'
 import './canvas-control.css'
 import { PanelButton } from './PanelButton.tsx'
 import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, supportsOnePassword, type NativeView } from './browser.ts'
@@ -53,6 +53,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   onOpenInBrowser: ((page: string) => void) | null
 }) {
   const present = useIsPresent()
+  const parts = useRunningParts()
   const [scope] = useState(() => crypto.randomUUID())
   const [visible, setVisible] = useState(false)
   const still = useStill()
@@ -224,7 +225,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
 
   return (
     <>
-      {present && visible && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
+      {present && visible && parts.map(({ manifest, canvasNavigation: Navigation }) =>
         Navigation ? <Navigation key={manifest.id} owner={owner} revision={revision ?? 0} scope={scope} /> : null)}
       <header className="relative z-10 flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-2">
         <PanelButton label="Back" disabled={!bar.back} onClick={() => void view.current?.back()}>

@@ -180,6 +180,7 @@ function usePageInset(onPage: boolean, split: boolean, canvasWidth: number, stil
  */
 export function Canvas() {
   useHost(state => state.reviewedScreens)
+  const catalog = useHost(state => state.snapshotReady && state.link === 'open' ? state.integrationCatalog : null)
   const screen = useView((view) => view.screen)
   const motionOf = useView((view) => view.screenMotion)
   const openAgent = useView((view) => view.openAgent)
@@ -193,7 +194,13 @@ export function Canvas() {
   const enteringAgent = screen === 'agent' && !needsModel
   const travelOf: Travel = { ...motionOf, still, agent: enteringAgent }
   // Every agent has the same page, a durable hobkin's and a run's (034-durable-hobkins).
-  const View = needsModel ? SignInScreen : SCREEN_VIEWS[screen as CoreScreenId] ?? partScreen(screen)?.component ?? WorkScreen
+  const page = SCREEN_VIEWS[screen as CoreScreenId] ?? partScreen(screen)?.component
+  // Another window can pause a page we are on, or the trail can return to one that stopped.
+  // Keep the route and its keyboard shortcuts in agreement with the fallback we draw.
+  useLayoutEffect(() => {
+    if (catalog && !page && useView.getState().screen === screen) useView.getState().openMenuScreen('work')
+  }, [catalog, page, screen])
+  const View = needsModel ? SignInScreen : page ?? WorkScreen
   const splitNow = useSplit()
   const split = needsModel ? null : splitNow
   // A review with its own agent open beside it covers the chat the way a split does: the agent takes the chat's place,

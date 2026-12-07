@@ -316,6 +316,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
   const publish = () => {
+    // A part may notify from its factory. The first full state collects that change once startup is complete.
+    if (!server) return
     const now = facts()
     windows.publish(now)
     // The runs' tool calls are in their feeds, which move with the snapshot.
@@ -588,6 +590,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     connected,
     hobkin,
     dataRoot: () => hobkin().runtime.directory,
+    pauseDataRoot: dataRootPath,
+    canChangeRunning: () => owner.state.state === 'live' && owner.app?.runtime.directory === dataRootPath,
     snapshotWork: () => owner.snapshot?.work,
     workflows: {
       start: (id, input) => startOf(hobkin())(id, input),
@@ -601,6 +605,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     signIn: signIn.state,
     models: signIn.models,
     integrations: integrations.state,
+    integrationCatalog: loadedIntegrations.catalog(),
+    reviewedScreens: server ? loadedIntegrations.reviewedScreens(server.port) : [],
     slices: loadedIntegrations.slices(),
     replies: { version: loadedIntegrations.repliesVersion() },
     proofs: proofs.state,
@@ -979,6 +985,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         }
       },
     }),
+    'integrations.setRunning': async ({ id, running }) => {
+      await loadedIntegrations.setRunning(id, running)
+      return { id, running }
+    },
     // Integrations changes Pi's configuration only on the user's word, through Pi's own code (023-integrations).
     'integrations.refresh': () => integrations.refresh(),
     'integrations.turn-off': ({ name }) => integrations.turnOff(name),
@@ -1202,7 +1212,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return socket.close(CLOSE.badMessage, 'Not JSON')
     }
     if (message?.type === 'command' && typeof message.id === 'string' && typeof message.name === 'string') {
-      const outcome = await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, loadedIntegrations.hooks('window'), log)
+      // A part cannot redirect or veto the user's command to pause it.
+      const hooks = message.name === 'integrations.setRunning' ? undefined : loadedIntegrations.hooks('window')
+      const outcome = await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, hooks, log)
       if (outcome.ok && owner.app && message.name !== 'pool.pair') {
         // Observe the window boundary, not the handler: agents and scheduled wakes call those handlers too.
         const facts = windowMessageFacts(message.name, message.args, outcome.value)

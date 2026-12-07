@@ -1,3 +1,4 @@
+import type { HostState } from '../lib/host/state.ts'
 import type { WindowPart } from './contract.ts'
 
 /**
@@ -22,4 +23,14 @@ export function setWindowParts(parts: readonly WindowPart[]): void {
 /** The part of the integration with this id. */
 export function windowPart(id: string): WindowPart | undefined {
   return windowParts().find((part) => part.manifest.id === id)
+}
+
+export type IntegrationCatalog = HostState['integrationCatalog']
+
+/** Without a catalog (sample or older host), keep the legacy bundled parts. A published catalog is authoritative. */
+export const integrationRunning = (catalog: IntegrationCatalog, id: string): boolean =>
+  catalog == null || catalog.some(entry => entry.id === id && entry.running)
+
+export function runningParts(catalog: IntegrationCatalog, parts = windowParts()): readonly WindowPart[] {
+  return catalog == null ? parts : parts.filter(part => integrationRunning(catalog, part.manifest.id))
 }

@@ -798,6 +798,11 @@ export const COMMANDS = {
     args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS) }, { additionalProperties: false }),
     outside: true,
   },
+  'integrations.setRunning': {
+    description: 'Pause or resume an installed folder integration in this home. Its files stay in place. This does not change any MCP server.',
+    runs: 'host',
+    args: Type.Object({ id: Type.String({ pattern: INTEGRATION_ID.source }), running: Type.Boolean() }, { additionalProperties: false }),
+  },
   'integrations.refresh': {
     description:
       "Read Pi's MCP configuration again and connect to each server that is on, the way `pi mcp list` does, to report its state, its tools and Pi's message when it fails. It only reads, and closes every connection it opened. A look already under way answers this one too.",
@@ -2278,6 +2283,7 @@ export interface CommandResults {
   'review.preview': VerdictPreview
   /** What was done, in plain words: where GitHub shows the review, or what hobkin said. */
   'review.verdict': { message: string }
+  'integrations.setRunning': { id: string; running: boolean }
   /** Each answers with the servers as they stand once the change is made and the server it touched was looked at. */
   'integrations.refresh': IntegrationsState
   'integrations.turn-off': IntegrationsState

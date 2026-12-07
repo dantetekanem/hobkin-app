@@ -17,7 +17,7 @@ import { useStackStart } from '@/features/review/use-stack-start.ts'
 import { clockWords } from '@/features/review/preparing-model.ts'
 import { heldDown } from '@/features/review/verdict.ts'
 import { pullScreens } from '@/integration/pull-screen.ts'
-import { runCommand } from '@/lib/host/index.ts'
+import { runCommand, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { buildButton, canReviewAgain, canReviewNow, nothingChanged, repoWordsOf, reviewToOpen, REVIEW_ORDERS, rowsOf, type PriorityOf, type ReviewOrder, type ReviewRow } from './ai-reviews.ts'
 import { GRADE_WORDS, orderRows, placedRows, setKeyOf, stateNews, stateWords } from './review-list.ts'
@@ -139,6 +139,7 @@ function eitherOf(names: readonly string[]): string {
 
 /** How a review starts, for a host that has none yet. Each integration with pull requests is offered. */
 function NoReviews() {
+  useHost(state => state.integrationCatalog)
   const screens = pullScreens()
   const pages = eitherOf(screens.map(({ label }) => label))
   return (

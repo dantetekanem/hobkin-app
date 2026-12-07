@@ -40,6 +40,14 @@ export type OwnerState = { startup?: { target: StartupTarget | null; receipt: St
   | { state: 'failed'; message: string }
 )
 
+/** An admitted folder integration, including one the user has paused. Separate from Pi's MCP servers. */
+export interface IntegrationCatalogEntry {
+  id: string
+  name: string
+  line: string
+  running: boolean
+}
+
 export type ReviewedScreen = import('../integration/manifest.ts').IntegrationScreen & { integration: string; url: string }
 
 export interface HelloMessage {
@@ -95,6 +103,10 @@ export interface StateMessage {
   models?: ModelsState
   /** Each integration's own state by its id (spec 064), whole per integration whenever it differs and with every reset. An id missing from a reset is an integration this host does not run. */
   slices?: Record<string, unknown>
+  /** All admitted folder integrations, sent on changes and resets. Older hosts omit this. */
+  integrationCatalog?: readonly IntegrationCatalogEntry[]
+  /** Reviewed pages of the currently running integrations. Older hosts send these only in hello. */
+  reviewedScreens?: readonly ReviewedScreen[]
   /** The MCP servers in Pi's configuration with their state, secrets hidden, whole, whenever any of it changed and with every reset. */
   integrations?: IntegrationsState
   /** Work mode as the Work screen draws it, whole, whenever any of it changed and with every reset. Null once hobkin's snapshot has none. */

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
@@ -12,10 +13,11 @@ import { createClientTool } from '../src/client-tool.ts'
 import type { CommandCall, HostContext, HostPart, ToolHooks } from '../src/integration-contract.ts'
 import { IntegrationHost, type IntegrationHostOptions, type IntegrationModule } from '../src/integration-host.ts'
 import { workflowHandlers } from '../src/workflows.ts'
+import { reviewedDigest } from '../src/reviewed-source.ts'
 import { ToolCallWatcher } from '../src/tool-calls.ts'
 import echo from './fixtures/integrations/echo/integration.ts'
 import echoHost from './fixtures/integrations/echo/host.ts'
-import { afterTest, Client, hostFor } from './support.ts'
+import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 test('integrations can prepare and stop reviews only when the host provides reviews', async (t) => {
   const id = 'pr:example:owner/repo/1'
@@ -212,6 +214,205 @@ test('start and close reach the parts, and a merge is heard', async (t) => {
   assert.deepEqual(only('start'), [null])
   assert.deepEqual(only('merged'), [{ repo: 'acme/web', number: 4 }])
   assert.deepEqual(only('close'), [null])
+})
+
+test('pausing removes a running part from dispatch but keeps its catalog entry, and resuming starts exactly one fresh part', async (t) => {
+  const root = temporaryDirectory(t)
+  const starts: string[] = []
+  let context!: HostContext
+  const { host, only, changes } = await loaded(t, {}, [{ folder: 'echo', manifest: echo, workflows: root, host: (given) => { context = given; return echoHost(given) } }], {
+    dataRoot: () => root,
+    workflows: { start: async (id) => { starts.push(id); return { run: 'r' } }, rows: () => [{ id: 'echo/digest', integration: 'echo', on: ['after:app.state'] }] },
+  })
+  const kept = (running: boolean) => [{ id: 'echo', name: 'Echo', line: echo.line, running }]
+  const runtime = host.runtimeOption()!
+  const first = context
+  const oldHandlers = host.handlers()
+  host.start()
+  assert.deepEqual(host.catalog(), kept(true))
+  await Promise.all([host.setRunning('echo', false), host.setRunning('echo', false)])
+  assert.deepEqual(host.catalog(), kept(false))
+  assert.deepEqual(host.ids(), [])
+  assert.deepEqual(host.handlers(), {})
+  assert.deepEqual(host.slices(), {})
+  assert.equal(isCommand('echo.say'), false)
+  assert.equal(isScreen('echo-page'), false)
+  assert.equal(host.hearsToolCalls(), false)
+  host.merged({ repo: 'acme/web', number: 4 })
+  host.after({ name: 'app.state', args: {}, from: 'window', outcome: { ok: true, value: {} } })
+  assert.deepEqual(only('merged'), [])
+  assert.deepEqual(only('after'), [])
+  assert.deepEqual(starts, [])
+  assert.deepEqual(runtime.tools(), [])
+  assert.deepEqual(runtime.hookedTools(), [])
+  assert.deepEqual(runtime.workflowFolders(), [])
+  assert.equal((await runtime.callTool('echo_shout', { text: 'hi' }, call('echo_shout'))).failed, true)
+  assert.deepEqual(await runtime.beforeTool(call('bash')), null)
+  await assert.rejects(first.startWorkflow('digest'), /not running/)
+  await Promise.all([host.setRunning('echo', true), host.setRunning('echo', true)])
+  assert.deepEqual(host.catalog(), kept(true))
+  assert.equal(host.hearsToolCalls(), true)
+  assert.equal((await runCommand(oldHandlers, 'echo.say', { text: 'stale' })).ok, false, 'dispatch captured before the pause cannot run a closed handler')
+  assert.equal(isCommand('echo.say'), true)
+  assert.equal(isScreen('echo-page'), true)
+  assert.deepEqual(runtime.tools().map(tool => tool.name), ['echo_shout'])
+  assert.deepEqual(runtime.hookedTools(), ['echo_shout', 'bash'])
+  assert.deepEqual(runtime.workflowFolders().map(row => row.id), ['echo'])
+  assert.deepEqual(await context.startWorkflow('digest'), { run: 'r' })
+  await assert.rejects(first.startWorkflow('digest'), /not running/, 'a stale part cannot start work after resumption')
+  assert.equal(changes.length, 2)
+  host.close()
+  host.close()
+  assert.equal(only('start').length, 2)
+  assert.equal(only('close').length, 2)
+})
+
+test('booting a paused integration preserves its metadata without importing its host, only in the chosen home', async (t) => {
+  const root = temporaryDirectory(t)
+  const dataRoot = () => join(root, 'home')
+  const stub = inline('frozen', {})
+  const initial = await loaded(t, {}, [stub], { dataRoot })
+  await initial.host.setRunning('frozen', false)
+  initial.host.close()
+  const drops = join(root, 'drops')
+  const folder = join(drops, 'frozen')
+  const marker = join(root, 'imported')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'integration.ts'), `export default ${JSON.stringify(stub.manifest)}`)
+  writeFileSync(join(folder, 'host.ts'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'loaded'); export default () => ({toolHooks:{tools:'all', before(){}}, state:()=>'awake'})`)
+  const { host } = await loaded(t, {}, drops, { dataRoot })
+  host.start()
+  assert.deepEqual(host.catalog(), [{ id: 'frozen', name: 'frozen', line: 'x', running: false }])
+  assert.equal(existsSync(marker), false)
+  assert.deepEqual(host.slices(), {})
+  const runtime = host.runtimeOption()!
+  assert.deepEqual(runtime.hookedTools(), [])
+  const other = await loaded(t, {}, [stub], { dataRoot: () => join(root, 'other') })
+  assert.deepEqual(other.host.ids(), ['frozen'])
+  other.host.close()
+  await host.setRunning('frozen', true)
+  assert.equal(existsSync(marker), true)
+  assert.equal(runtime.hookedTools(), 'all')
+  assert.deepEqual(host.slices(), { frozen: 'awake' })
+  host.close()
+  assert.deepEqual((await loaded(t, {}, [stub], { dataRoot })).host.ids(), ['frozen'])
+})
+
+test('a paused reviewed integration resumes from verified bytes; changed source is not admitted on the next boot', async (t) => {
+  const root = temporaryDirectory(t)
+  const folder = join(root, 'reviewed-sample')
+  const marker = join(root, 'unverified')
+  mkdirSync(folder)
+  writeFileSync(join(folder, 'integration.ts'), `export default {id:'reviewed-sample',name:'Sample',line:'Test',commands:{},screens:[]}`)
+  writeFileSync(join(folder, 'host.ts'), `export default () => ({ state: () => 'verified' })`)
+  const setting = 'HOBKIN_REVIEWED_INTEGRATIONS'
+  const previous = process.env[setting]
+  t.after(() => { if (previous === undefined) delete process.env[setting]; else process.env[setting] = previous })
+  process.env[setting] = JSON.stringify([{ folder, sha256: reviewedDigest(folder) }])
+  const more = { integrations: undefined, dataRoot: () => join(root, 'home') }
+  const first = await loaded(t, {}, [], more)
+  await first.host.setRunning('reviewed-sample', false)
+  first.host.close()
+  const second = await loaded(t, {}, [], more)
+  assert.equal(second.host.catalog().find(row => row.id === 'reviewed-sample')?.running, false)
+  writeFileSync(join(folder, 'host.ts'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'bad'); export default () => ({})`)
+  await second.host.setRunning('reviewed-sample', true)
+  assert.equal(second.host.slices()['reviewed-sample'], 'verified')
+  await second.host.setRunning('reviewed-sample', false)
+  second.host.close()
+  const next = await loaded(t, {}, [], more)
+  assert.ok(!next.host.catalog().some(row => row.id === 'reviewed-sample'))
+  assert.ok(next.logs.some(line => /changed.*review/i.test(line)))
+  assert.equal(existsSync(marker), false)
+})
+
+test('a failed resume closes the part and leaves the saved pause and global registry untouched', async (t) => {
+  const root = temporaryDirectory(t)
+  let fail = false
+  let closes = 0
+  const module: IntegrationModule = { folder: 'retry', manifest: manifest('retry'), host: () => ({ start() { if (fail) throw Error('start failed') }, close() { closes++ } }) }
+  const more = { dataRoot: () => root }
+  const { host } = await loaded(t, {}, [module], more)
+  host.start()
+  await assert.rejects(host.setRunning('absent', false), /absent/)
+  await host.setRunning('retry', false)
+  fail = true
+  await assert.rejects(host.setRunning('retry', true), /start failed/)
+  assert.equal(closes, 2)
+  assert.equal(isCommand('retry.ping'), false)
+  assert.deepEqual(host.ids(), [])
+  host.close()
+  const restarted = await loaded(t, {}, [module], more)
+  assert.equal(restarted.host.catalog()[0]?.running, false)
+  fail = false
+  await restarted.host.setRunning('retry', true)
+  assert.equal(isCommand('retry.ping'), true)
+})
+
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('a hook deferred behind another integration is skipped when its part has since paused', async (t) => {
+  const root = temporaryDirectory(t)
+  const entered = gate()
+  const finish = gate()
+  let heard = 0
+  const { host } = await loaded(t, {}, [
+    inline('a-slow', { toolHooks: { tools: 'all', before: () => { entered.resolve(); return finish.promise } } }),
+    inline('b-next', { toolHooks: { tools: 'all', before: () => { heard++ } } }),
+  ], { dataRoot: () => root })
+  const pending = host.runtimeOption()!.beforeTool(call('read'))
+  await entered.promise
+  await host.setRunning('b-next', false)
+  finish.resolve()
+  await pending
+  assert.equal(heard, 0)
+})
+
+test('losing the open home during resume leaves the preference and registrations paused', async (t) => {
+  const root = temporaryDirectory(t)
+  let owns = true
+  let close = 0
+  const module: IntegrationModule = { folder: 'lease', manifest: manifest('lease'), host: () => ({
+    start() { owns = false }, close() { close++ },
+  }) }
+  const more = { dataRoot: () => root, canChangeRunning: () => owns }
+  const { host } = await loaded(t, {}, [module], more)
+  await host.setRunning('lease', false)
+  host.start()
+  await assert.rejects(host.setRunning('lease', true), Unavailable)
+  assert.equal(close, 2)
+  assert.equal(isCommand('lease.ping'), false)
+  host.close()
+  assert.deepEqual((await loaded(t, {}, [module], more)).host.ids(), [])
+})
+
+test('closing during an asynchronous resume never re-registers or starts the returning part', async (t) => {
+  const root = temporaryDirectory(t)
+  const creating = gate()
+  const finish = gate()
+  let block = false
+  let starts = 0
+  let closes = 0
+  const module: IntegrationModule = { folder: 'closing', manifest: manifest('closing'), host: async () => {
+    if (block) { creating.resolve(); await finish.promise }
+    return { start() { starts++ }, close() { closes++ } }
+  } }
+  const { host } = await loaded(t, {}, [module], { dataRoot: () => root })
+  host.start()
+  await host.setRunning('closing', false)
+  block = true
+  const resume = host.setRunning('closing', true)
+  await creating.promise
+  host.close()
+  finish.resolve()
+  await assert.rejects(resume, /closed/)
+  assert.equal(starts, 1)
+  assert.equal(closes, 2)
+  assert.equal(isCommand('closing.ping'), false)
 })
 
 test('the pull requests the parts know are combined, and a sample never counts beside real ones', async (t) => {

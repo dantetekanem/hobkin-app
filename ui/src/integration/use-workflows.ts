@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { runCommand } from '../lib/host/client.ts'
 import { useHost } from '../lib/host/hooks.ts'
+import { integrationRunning } from './registry.ts'
 import { workflowRowsOf, type WorkflowRow } from './workflows.ts'
 
 /**
@@ -9,7 +10,8 @@ import { workflowRowsOf, type WorkflowRow } from './workflows.ts'
  */
 export function useWorkflows(integration?: string): readonly WorkflowRow[] {
   const rows = useHost((state) => state.snapshot.schedules)
-  return useMemo(() => workflowRowsOf(rows, integration), [rows, integration])
+  const catalog = useHost(state => state.integrationCatalog)
+  return useMemo(() => workflowRowsOf(rows, integration).filter(row => integrationRunning(catalog, row.integration)), [rows, integration, catalog])
 }
 
 /** Starts one run of a workflow now, by its id `<integration>/<name>`. Rejects with the host's reason. */

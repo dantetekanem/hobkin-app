@@ -111,7 +111,7 @@ function runner(t, setUp, { at = NOW } = {}) {
     config: { concurrency: 3, initializedAt: '2026-01-01T00:00:00Z', main: { cwd: h.root }, background: { harness: 'pi', model: 'fixture/check', effort: 'medium' } },
     runHarness: async request => { asked.push(request); return { status: 'completed', text: 'ok' }; } });
   const listing = () => readdirSync(h.folder).map(name => [name, statSync(join(h.folder, name)).mtimeMs]);
-  return { ...h, asked, runtime, runner: made, listing, clock };
+  return { ...h, asked, runtime, runner: made, listing, clock, folders };
 }
 
 test('a scheduled workflow runs on its schedule as a routine does, with its directions, and one with no schedule never runs by the clock', async t => {
@@ -255,6 +255,24 @@ test('a daily 09:00 workflow first seen at 08:00 runs at 09:00 that day', async 
   assert.deepEqual(runsOf(h, 'github/triage'), []);
   await tickAt(h, '2026-11-24T09:00:30Z');
   assert.deepEqual(runsOf(h, 'github/triage'), ['github:triage:2026-11-24']);
+});
+
+test('pausing an installed integration suspends its workflows without losing their own switches or catching up a missed run', async t => {
+  const h = runner(t, ({ write }) => {
+    write('triage.md', file({ title: 'Triage', at: '09:00', timezone: 'UTC' }));
+    write('digest.md', file({ title: 'Digest', on: ['press'] }));
+  }, { at: Date.parse('2026-11-24T08:00:00Z') });
+  await h.runner.tick();
+  await h.runner.setWorkflowEnabled('github/digest', false);
+  const [installed] = h.folders.splice(0);
+  await tickAt(h, '2026-11-24T09:01:00Z');
+  await assert.rejects(h.runner.startWorkflow('github/triage'), /Unknown workflow/);
+  h.folders.push(installed);
+  await tickAt(h, '2026-11-24T10:00:00Z');
+  assert.deepEqual(runsOf(h, 'github/triage'), []);
+  await assert.rejects(h.runner.startWorkflow('github/digest'), /turned off/);
+  await tickAt(h, '2026-11-25T09:01:00Z');
+  assert.deepEqual(runsOf(h, 'github/triage'), ['github:triage:2026-11-25']);
 });
 
 test('a workflow that leaves its folder and comes back counts from its return', async t => {

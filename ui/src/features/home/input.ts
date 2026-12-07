@@ -56,7 +56,7 @@ export function gatherHomeInput(now: number, host: HostState, reports: Reports, 
     contributions: homeContributions(now, (id) => {
       const held = heldSlice(host, id)
       return (held as { sample?: boolean } | undefined)?.sample ? undefined : held
-    }),
+    }, host.integrationCatalog),
     routines: routines.sample === null ? routines.prepared.facts : [],
     agents,
     wins: host.snapshot.wins,

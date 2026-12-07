@@ -50,6 +50,7 @@ const full: HostState = {
   owner: { state: 'live', limits: { images: 4, imageBytes: 1 } },
   signIn: { status: 'signed-in' },
   models: { providers: [], models: [{ id: 'fake-model', provider: 'fake', name: 'Fake', thinking: ['low'], contextWindow: null }] },
+  integrationCatalog: [{ id: 'forge', name: 'Forge', line: 'Source control', running: false }],
   slices: { forge: { login: 'other' } },
   integrations: { path: '~/.pi/agent/mcp.json', servers: [], problems: [], checking: false, checkedAt: '2026-01-01T00:00:00Z', error: null },
   work,

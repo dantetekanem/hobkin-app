@@ -120,6 +120,8 @@ export interface HostFacts {
   models: ModelsState | null
   /** Each integration's state by its id (spec 064). Left out by a host that runs none. */
   slices?: Record<string, unknown>
+  integrationCatalog?: StateMessage['integrationCatalog']
+  reviewedScreens?: StateMessage['reviewedScreens']
   /** The MCP servers in Pi's configuration, with their secrets hidden. Left out by a host that does not read them. */
   integrations?: IntegrationsState
   /** Work mode as the Work screen draws it, read from the snapshot. Null or left out while the snapshot has none, as in a view the terminal saved. */
@@ -160,6 +162,8 @@ export class StateSync {
   private signIn: SignInState
   private models: ModelsState | null
   private integrations: IntegrationsState | null
+  private integrationCatalog: StateMessage['integrationCatalog']
+  private reviewedScreens: StateMessage['reviewedScreens']
   /** Each integration's slice as last sent, with the JSON it was compared by. */
   private slices = new Map<string, { value: unknown; json: string }>()
   private work: WorkState | null = null
@@ -185,7 +189,7 @@ export class StateSync {
   private readonly now: () => number
 
   constructor(
-    { owner, signIn, models, integrations, slices, proofs, ludicrous, widgets, replies, canvas, canvases, appearance, themes }: Omit<HostFacts, 'snapshot'>,
+    { owner, signIn, models, integrations, integrationCatalog, reviewedScreens, slices, proofs, ludicrous, widgets, replies, canvas, canvases, appearance, themes }: Omit<HostFacts, 'snapshot'>,
     { now = Date.now }: { now?: () => number } = {},
   ) {
     this.replies = replies ?? null
@@ -198,6 +202,8 @@ export class StateSync {
     this.signIn = signIn
     this.models = models
     this.integrations = integrations ?? null
+    this.integrationCatalog = integrationCatalog
+    this.reviewedScreens = reviewedScreens
     this.slices = new Map(Object.entries(slices ?? {}).map(([id, value]) => [id, { value, json: JSON.stringify(value) }]))
     this.proofs = proofs ?? null
     this.ludicrous = ludicrous ?? null
@@ -237,6 +243,8 @@ export class StateSync {
       signIn: this.signIn,
       ...(this.models ? { models: this.models } : {}),
       ...(this.integrations ? { integrations: this.integrations } : {}),
+      ...(this.integrationCatalog ? { integrationCatalog: this.integrationCatalog } : {}),
+      ...(this.reviewedScreens ? { reviewedScreens: this.reviewedScreens } : {}),
       ...(this.slices.size ? { slices: this.slicesSent(true) } : {}),
       ...(this.work ? { work: this.work } : {}),
       ...(this.proofs ? { proofs: this.proofs } : {}),
@@ -254,11 +262,13 @@ export class StateSync {
    * What changed, or null when nothing did. A new owner state starts over, because its snapshot is another source.
    * Without `activity`, the jobs' feeds are only kept, not compared: no window that connects reads them whole.
    */
-  update({ owner, signIn, models, integrations, slices, work = null, proofs, ludicrous, widgets, replies, canvas, canvases, nudge, appearance, themes, snapshot }: HostFacts, { activity: whole = true }: { activity?: boolean } = {}): StateMessage | null {
+  update({ owner, signIn, models, integrations, integrationCatalog, reviewedScreens, slices, work = null, proofs, ludicrous, widgets, replies, canvas, canvases, nudge, appearance, themes, snapshot }: HostFacts, { activity: whole = true }: { activity?: boolean } = {}): StateMessage | null {
     const ownerChanged = this.differs('owner', owner, this.owner)
     const signInChanged = this.differs('signIn', signIn, this.signIn)
     const modelsChanged = models !== null && this.differs('models', models, this.models)
     const integrationsChanged = integrations !== undefined && this.differs('integrations', integrations, this.integrations)
+    const catalogChanged = integrationCatalog !== undefined && this.differs('integrationCatalog', integrationCatalog, this.integrationCatalog)
+    const screensChanged = reviewedScreens !== undefined && this.differs('reviewedScreens', reviewedScreens, this.reviewedScreens)
     const slicesChanged = slices === undefined ? [] : this.changedSlices(slices)
     const workChanged = this.differs('work', work, this.work)
     const proofsChanged = proofs !== undefined && this.differs('proofs', proofs, this.proofs)
@@ -277,6 +287,8 @@ export class StateSync {
     this.signIn = signIn
     if (models) this.models = models
     if (integrations) this.integrations = integrations
+    if (integrationCatalog) this.integrationCatalog = integrationCatalog
+    if (reviewedScreens) this.reviewedScreens = reviewedScreens
     if (proofs) this.proofs = proofs
     if (ludicrous) this.ludicrous = ludicrous
     if (widgets) this.widgets = widgets
@@ -318,6 +330,8 @@ export class StateSync {
       !signInChanged &&
       !modelsChanged &&
       !integrationsChanged &&
+      !catalogChanged &&
+      !screensChanged &&
       !slicesChanged.length &&
       !workChanged &&
       !proofsChanged &&
@@ -349,6 +363,8 @@ export class StateSync {
       ...(signInChanged ? { signIn } : {}),
       ...(modelsChanged ? { models: models! } : {}),
       ...(this.integrations && (integrationsChanged || startOver) ? { integrations: this.integrations } : {}),
+      ...(this.integrationCatalog && (catalogChanged || startOver) ? { integrationCatalog: this.integrationCatalog } : {}),
+      ...(this.reviewedScreens && (screensChanged || startOver) ? { reviewedScreens: this.reviewedScreens } : {}),
       ...(this.slices.size && (slicesChanged.length || startOver) ? { slices: this.slicesSent(startOver, slicesChanged) } : {}),
       // Work mode goes whole, and null once the snapshot has none, so a UI never keeps one that is gone.
       ...(workChanged || (startOver && this.work) ? { work: this.work } : {}),

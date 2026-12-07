@@ -2,16 +2,12 @@ import { RotateCw } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion, type Variants } from 'motion/react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { IntegrationsState } from '#shared/integrations/wire.ts'
-import { Hero, Rise } from '@/app/Reveal.tsx'
+import { Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { requestCanvasFocus } from '@/app/focus.ts'
-import { useView } from '@/app/view-store.ts'
-import { windowPart, windowParts } from '@/integration/registry.ts'
-import { partScreens } from '@/integration/screens.ts'
-import { useHost } from '@/lib/host/hooks.ts'
 import { spring, stagger, staggerDelay } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { InstalledIntegrations } from './InstalledIntegrations.tsx'
 import { Detail } from './Detail.tsx'
 import { itemsOf, type Item } from './items.ts'
 import { actionsFor, useServers } from './live.ts'
@@ -27,7 +23,7 @@ const pieces: Variants = {
 
 /** The controls the keyboard can reach in a layer (the tiles, or the open detail), as they are now. */
 function stopsIn(layer: HTMLElement): HTMLElement[] {
-  return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled') && stop.getClientRects().length > 0)
+  return [...layer.querySelectorAll<HTMLElement>('[data-key-stop]')].filter((stop) => !stop.matches(':disabled, [aria-disabled="true"]') && stop.getClientRects().length > 0)
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -76,9 +72,6 @@ export function IntegrationsScreen() {
   const actions = actionsFor(live)
   /** What the host said when connecting or removing did not happen. */
   const [notice, setNotice] = useState<string | null>(null)
-  useHost((state) => state.reviewedScreens)
-  const cards = windowParts().flatMap((part) => (part.card ? [{ id: part.manifest.id, Card: part.card }] : []))
-  const reviewedScreens = partScreens().filter(({ integration }) => !windowPart(integration))
   const items = useMemo(() => itemsOf(servers), [servers])
   const [openKey, setOpenKey] = useState<string | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
@@ -179,35 +172,7 @@ export function IntegrationsScreen() {
         <motion.div ref={scroller} layoutScroll inert={open !== null} className={`${SCREEN_SCROLLER} pb-12`}>
           {/* The screen loads on demand and may arrive after the canvas has played its entrance, so it starts its own. */}
           <motion.div variants={pieces} initial="enter" animate="center" className={`flex flex-col gap-12 ${SCREEN_COLUMN}`}>
-            {cards.length || reviewedScreens.length ? (
-              <Hero>
-                <section aria-label="Full integrations" className="flex flex-col gap-4">
-                  <KindHeading title="Full integrations" line="Open an integration’s own page in hobkin." />
-                  {cards.map(({ id, Card }) => (
-                    <Card key={id} still={still} />
-                  ))}
-                  {reviewedScreens.map(({ id, label, line, integration }) => (
-                    <section key={id} aria-label={label} className="flex flex-col items-start gap-3 rounded-[28px] bg-background p-5">
-                      <div>
-                        <p className="eyebrow">{integration}</p>
-                        <h3 className="font-heading text-[22px] font-semibold">{label}</h3>
-                        <p className="text-[13px] text-muted-foreground">{line}</p>
-                      </div>
-                      <Button
-                        data-key-stop=""
-                        aria-label={`Open ${label}`}
-                        onClick={() => {
-                          useView.getState().openPartScreen(id)
-                          requestCanvasFocus()
-                        }}
-                      >
-                        Open {label}
-                      </Button>
-                    </section>
-                  ))}
-                </section>
-              </Hero>
-            ) : null}
+            <InstalledIntegrations still={still} />
             <section aria-label="MCP servers" className="flex flex-col gap-10">
               <Rise>
                 <KindHeading title="MCP servers" line="Allow connections to the services you use. Each is an MCP server in Pi's configuration, and routines and agents use its tools." />
@@ -279,7 +244,7 @@ export function IntegrationsScreen() {
   )
 }
 
-/** The heading of one kind of integration: full integrations, or MCP servers. */
+/** The heading of the MCP servers section. */
 function KindHeading({ title, line }: { title: string; line: string }) {
   return (
     <header>
