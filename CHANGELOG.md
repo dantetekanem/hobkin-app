@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.4 — 2026-12-06
+
+- Dreaming Engine and four-tier Stratified Routine Memory (`cursor`, `hot`, `warm`, `dream`): scheduled nightly and Foundation Dream passes compile routine experience, consolidate durable memories with an isolated opt-in private pass, and run step-3 micro-dreams after routine runs.
+- Unified Hot Memory Tree injects compact shared memory and routine experience across Chat, durable hobkins, and background runs, with `hobkin_recall` / `hobkin memory` supporting `hot`, `tree`, and `routine` lookups while keeping private memories isolated.
+- Signal-first Reports, Digest, and Catch-Up: quiet runs (`hobkin_quiet` / `Nothing new.`) skip empty reports, routines auto-fit into categories, Sound Settings adds Quiet Hours, and Action Items lead with the decision and its stakes while reusing `Keep` answers across harmless routine changes.
+- Report links match Chat: external links stand out with an external-link cue, standalone URLs render as clickable chips, `<details>` folds match Chat styling, fold-only links surface automatically in both collapsed short reports and full reports, and routines/humanizer/short reports keep actionable links and `hobkin link` cards visible.
+
 ## 0.5.3 — 2026-12-05
 
 - The New hobkin dialog remembers your model choice across refreshes. Press Enter to start while settings load; if the tier now uses a different provider, the dialog asks you to try again rather than starting it there.
