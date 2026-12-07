@@ -264,11 +264,14 @@ export function markAlways(root, [id, value] = []) {
   return ['answer', id, choice];
 }
 
-/** The newest answer under a key, from the user or from evidence, however old. */
-export const latestAnswer = (root, key) => readAll(root)
-  .filter(decision => decision.key === key && decision.answeredAt)
+/** The newest answer matching `predicate`, from the user or from evidence, however old. */
+export const latestAnswerMatching = (root, predicate) => readAll(root)
+  .filter(decision => decision.answeredAt && predicate(decision))
   .toSorted((first, second) => first.answeredAt.localeCompare(second.answeredAt))
   .at(-1) ?? null;
+
+/** The newest answer under a key, from the user or from evidence, however old. */
+export const latestAnswer = (root, key) => latestAnswerMatching(root, decision => decision.key === key);
 
 /** Report calls explicitly represented by actions, open or settled. Unknown answers do not settle a call. */
 export const actionReportIds = root => new Set(readAll(root)

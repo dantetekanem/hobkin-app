@@ -296,7 +296,7 @@ test('a routine file that did not load keeps its item, since it may only be unre
   assert.equal(lookAfterRoutines(root, { schedules: [], attention: [], now: NOW + 2000 }).settled.length, 1, 'once every file loads, a missing routine is gone');
 });
 
-test('keeping a routine as it is holds until it is edited, and not now comes back after a week', t => {
+test('keeping a routine holds across harmless definition edits for the same reason, while rework and not now re-evaluate cleanly', t => {
   const root = home(t);
   const schedules = [routine('news')];
   const attention = [seen('news')];
@@ -304,10 +304,12 @@ test('keeping a routine as it is holds until it is edited, and not now comes bac
   answerDecision(root, routineItems(root)[0].id, 'keep', NOW);
 
   assert.deepEqual(lookAfterRoutines(root, { schedules, attention, now: NOW + 30 * DAY_MS }).filed, []);
-  assert.equal(lookAfterRoutines(root, { schedules: [routine('news', { prompt: 'Look harder.' })], attention, now: NOW + 30 * DAY_MS }).filed.length, 1, 'an edit asks again');
-
-  answerDecision(root, routineItems(root)[0].id, 'later', NOW + 30 * DAY_MS);
   const edited = [routine('news', { prompt: 'Look harder.' })];
+  assert.deepEqual(lookAfterRoutines(root, { schedules: edited, attention: [seen('news', { read: 0, reports: 12 })], now: NOW + 30 * DAY_MS }).filed, [], 'keep holds across harmless edits and count drift for the same reason');
+
+  // An explicit user-requested review reopens it; choosing not now holds for a week then returns.
+  assert.equal(lookAfterRoutines(root, { schedules: edited, attention, reopen: ['news'], now: NOW + 30 * DAY_MS }).filed.length, 1);
+  answerDecision(root, routineItems(root)[0].id, 'later', NOW + 30 * DAY_MS);
   assert.deepEqual(lookAfterRoutines(root, { schedules: edited, attention, now: NOW + 32 * DAY_MS }).filed, []);
   assert.equal(lookAfterRoutines(root, { schedules: edited, attention, now: NOW + 38 * DAY_MS }).filed.length, 1);
 });

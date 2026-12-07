@@ -1,5 +1,5 @@
 import { scheduleDefinition } from './checks.mjs';
-import { fileActionItem, latestAnswer, openDecisions, settleDecision } from './decisions.mjs';
+import { fileActionItem, latestAnswer, latestAnswerMatching, openDecisions, settleDecision } from './decisions.mjs';
 import { recordEvent } from './events.mjs';
 
 const DAY_MS = 86400000;
@@ -34,7 +34,8 @@ export const ROUTINE_ASKS = {
 
 const costLine = ({ usd, reports }) => (usd > 0 ? `Each run costs about $${(usd / reports).toFixed(2)}. ` : '');
 
-// An edit makes it a new routine as far as this goes, so its definition is in the key, and an answer about the old one does not hold for the new.
+// Keep the definition hash in the key so `rework`/`less`/`later` re-evaluate after an edit, while explicit `keep`
+// answers are reused across harmless definition/count changes for the exact same routine and reason.
 function routineItem(schedule, seen) {
   const { reports, read, nothingNew } = seen;
   const about = `${ROUTINE_KEY}${schedule.id}:${scheduleDefinition(schedule).slice(0, 12)}`;
@@ -42,6 +43,8 @@ function routineItem(schedule, seen) {
   if (nothingNew / reports >= QUIET_SHARE) {
     return {
       key: `${about}:quiet`,
+      routineId: schedule.id,
+      reason: 'quiet',
       title: `Nothing new in ${nothingNew} of the last ${reports} runs of ${schedule.title}`,
       detail: `${costLine(seen)}Running it less often would cost less, and turning it off ends it.`,
       choices: QUIET,
@@ -50,6 +53,8 @@ function routineItem(schedule, seen) {
   }
   return {
     key: `${about}:unread`,
+    routineId: schedule.id,
+    reason: 'unread',
     title: `You opened ${read} of the last ${reports} reports from ${schedule.title}`,
     detail: `${costLine(seen)}Turning it off saves its runs, and reworking it could make its reports worth opening.`,
     choices: UNREAD,
@@ -57,11 +62,42 @@ function routineItem(schedule, seen) {
   };
 }
 
+/** Matches either a legacy/hashed care key (`care:routine:<id>:<12hex>:<reason>`) or a stable (`care:routine:<id>:<reason>`) key for one exact routine and reason. */
+function matchesRoutineReason(key, routineId, reason) {
+  if (typeof key !== 'string' || !key.startsWith(`${ROUTINE_KEY}${routineId}:`)) return false;
+  const tail = key.slice(`${ROUTINE_KEY}${routineId}:`.length);
+  return tail === reason || (/^[a-f0-9]{12}:/.test(tail) && tail.slice(13) === reason);
+}
+
+function shouldReopen(reopen, routineId) {
+  if (reopen === true) return true;
+  if (reopen instanceof Set) return reopen.has(routineId);
+  if (Array.isArray(reopen)) return reopen.includes(routineId);
+  return false;
+}
+
 /** An answer holds for its key: not now for a week, anything else for good. Evidence that settled one says nothing about what the user wants. */
 function answered(root, key, now) {
   const earlier = latestAnswer(root, key);
   if (!earlier || earlier.evidence) return false;
   return earlier.answer !== 'later' || now - Date.parse(earlier.answeredAt) < LATER_MS;
+}
+
+/**
+ * Routine-care answer lookup:
+ * - An explicit user-requested review (`reopen`) bypasses prior suppression so the user can always re-evaluate.
+ * - An explicit `keep` answer holds for the exact `(routineId, reason)` across harmless definition edits, count changes,
+ *   and restarts (reusing historical hashed keys on disk as well), unless superseded by a later non-keep user answer.
+ * - Other answers (`later`, `rework`, `less`, `off`) continue to follow per-definition key semantics.
+ */
+function answeredRoutine(root, item, now, { reopen = false } = {}) {
+  if (shouldReopen(reopen, item.routineId)) return false;
+  const latestForReason = latestAnswerMatching(
+    root,
+    decision => !decision.evidence && matchesRoutineReason(decision.key, item.routineId, item.reason),
+  );
+  if (latestForReason?.answer === 'keep') return true;
+  return answered(root, item.key, now);
 }
 
 function whatSettled({ answerTo }, schedules) {
@@ -76,7 +112,7 @@ function whatSettled({ answerTo }, schedules) {
  * true. `attention` is the report attention rollup, and `schedules` the routines as loaded. With `partial`, some routine files did not load, so a
  * routine missing from the list may only be unreadable, and its item stays.
  */
-export function lookAfterRoutines(root, { schedules, attention, partial = false, now = Date.now() }) {
+export function lookAfterRoutines(root, { schedules, attention, partial = false, reopen = false, now = Date.now() }) {
   const recurring = schedules.filter(({ enabled, cadence }) => enabled && cadence !== 'once');
   const wanted = attention.filter(({ ignored }) => ignored).flatMap(seen => {
     const schedule = recurring.find(({ id }) => id === seen.scheduleId);
@@ -89,9 +125,9 @@ export function lookAfterRoutines(root, { schedules, attention, partial = false,
   // Filing again only brings the numbers up to date, so it happens only when they moved.
   const filed = wanted.filter(item => {
     const known = open.find(({ key }) => key === item.key);
-    return known ? known.answerTo?.seen !== item.answerTo.seen : !answered(root, item.key, now);
+    return known ? known.answerTo?.seen !== item.answerTo.seen : !answeredRoutine(root, item, now, { reopen });
   });
-  for (const item of filed) fileActionItem(root, { ...item, from: 'hobkin', why: STILL_WORTH_IT }, now);
+  for (const { routineId: _r, reason: _reason, ...item } of filed) fileActionItem(root, { ...item, from: 'hobkin', why: STILL_WORTH_IT }, now);
   if (filed.length || settled.length) recordEvent(root, 'routines_looked_after', { filed: filed.length, settled: settled.length }, now);
   return { filed: filed.map(({ key }) => key), settled: settled.map(({ id }) => id) };
 }
