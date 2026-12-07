@@ -1,6 +1,19 @@
 # The browser tool
 
-Use `target: "canvas"` whenever the user wants you to browse, sign in, fill forms, or inspect a page alongside them. The native macOS Canvas browser opens beside the conversation with persistent logins and shared user + agent control—no Chrome setup or `/chrome` approval is needed, and a failed canvas step never falls back to Chrome.
+Use `target: "canvas"` (or the universal CLI `hobkin browser <command>` / `hobkin browser batch '<cmd1>' '<cmd2>' ...`) whenever the user wants you to browse, sign in, fill forms, or inspect a page alongside them. The native macOS Canvas browser opens beside the conversation with persistent logins and shared user + agent control—no Chrome setup or `/chrome` approval is needed, and a failed canvas step never falls back to Chrome.
+
+## Fast CLI (`hobkin browser`)
+
+Any agent or shell can drive the same native Canvas browser without MCP overhead:
+
+```sh
+hobkin browser open https://example.com
+hobkin browser read --all
+hobkin browser batch 'click --xy 615,500' 'press Space --repeat 5' 'wait 200' 'read'
+hobkin browser signin --submit
+```
+
+Contiguous canvas actions in `steps: [...]` or `hobkin browser batch` execute in **one** native IPC batch inside WebKit (no round-trip per step). Run `hobkin browser help` for all flags.
 
 ## Native Canvas browser (`target: "canvas"`)
 

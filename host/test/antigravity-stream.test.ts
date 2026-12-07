@@ -40,6 +40,10 @@ test('normalizeAntigravityTool maps native Antigravity tools to Hobkin rendering
     name: 'update_steps',
     args: { steps },
   })
+  assert.deepEqual(normalizeAntigravityTool('mcp_hobkin_browser_run', { target: 'canvas', do: 'read' }), {
+    name: 'browser_run',
+    args: { target: 'canvas', do: 'read' },
+  })
 })
 
 test('formatAntigravityToolOutput normalizes shell exit codes for Hobkin shell blocks', () => {

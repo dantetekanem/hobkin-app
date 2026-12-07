@@ -22,7 +22,7 @@ Never wait for later. Do not sleep in a shell, poll in a loop, keep a command op
 
 ## Browser
 
-Use Hobkin's built-in `browser_run` tool directly (`target: "isolated"` for headless background checks) instead of asking for `/chrome` authorization.
+Use Hobkin's built-in `browser_run` tool (`target: "isolated"`) or `hobkin browser --isolated <command>` directly for headless background checks instead of asking for `/chrome` authorization.
 
 Read public pages and the user's own projects freely. Two things need an approved plan first:
 

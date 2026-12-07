@@ -341,6 +341,7 @@ pub fn run() {
             backdrop::window_backdrop,
             browser::browser_open,
             browser::navigation::browser_canvas_action,
+            browser::navigation::browser_canvas_batch,
             browser::navigation::browser_onepassword_list,
             browser::navigation::browser_onepassword_fill,
             browser::browser_place,

@@ -55,6 +55,7 @@ const BY_COMMAND = new Map<string, ReadonlyMap<string, Words>>([
   ['ruff', named([[LINT, 'check'], [FORMAT, 'format']])],
   ['uv', named([[INSTALL, 'sync add']])],
   ['poetry', named([[INSTALL, 'install add']])],
+  ['hobkin', named([[['Hobkin Browser', 'Hobkin Browser'], 'browser']])],
   ...['pip', 'pip3', 'bundle', 'gem', 'brew'].map((tool) => [tool, INSTALLS] as const),
 ])
 

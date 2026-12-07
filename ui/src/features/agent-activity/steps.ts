@@ -145,10 +145,15 @@ const SHELL = /^(bash|sh|zsh|shell|powershell|pwsh|exec|terminal|run_?command)$/
 const CHANGE = /^(edit|write)$/i
 const LIST = /^(ls|list_?dir(ectory)?)$/i
 const READ = /^(read|read_?file|view)$/i
+export const BROWSER_TOOL = /(?:^|[_:])browser_run$/i
 const FETCH = /fetch|browse/i
 const SEARCH = /grep|find|glob|search/i
 
 export type Family = 'shell' | 'change' | LookKind | 'other'
+
+export function isBrowserTool(name: string | undefined): boolean {
+  return Boolean(name && BROWSER_TOOL.test(name))
+}
 
 export function familyOf(name: string | undefined): Family {
   const tool = name ?? ''
@@ -156,6 +161,7 @@ export function familyOf(name: string | undefined): Family {
   if (CHANGE.test(tool)) return 'change'
   if (LIST.test(tool)) return 'list'
   if (READ.test(tool)) return 'read'
+  if (BROWSER_TOOL.test(tool)) return 'other'
   if (FETCH.test(tool)) return 'fetch'
   if (SEARCH.test(tool)) return 'search'
   return 'other'
@@ -336,9 +342,62 @@ function readText(output: string): { text: string; notice?: string } {
   return notice ? { text: output.slice(0, notice.index), notice: notice[1]! } : { text: output }
 }
 
+function browserStepLabel(step: Args): string {
+  const verb = typeof step.do === 'string' ? step.do : ''
+  if (!verb) return ''
+  if (verb === 'open' && typeof step.url === 'string') {
+    try {
+      const u = new URL(step.url)
+      return `open ${u.host}${u.pathname === '/' ? '' : u.pathname}`
+    } catch {
+      return `open ${step.url}`
+    }
+  }
+  if (verb === 'signin') {
+    const who = typeof step.item === 'string' ? ` (${step.item})` : ''
+    return `1Password sign-in${who}`
+  }
+  if (verb === 'read') return step.what && step.what !== 'elements' ? `read (${step.what})` : 'read'
+  if (verb === 'screenshot') return step.annotate ? 'screenshot (annotated)' : 'screenshot'
+  if (verb === 'press' && typeof step.key === 'string') {
+    const rep = typeof step.repeat === 'number' && step.repeat > 1 ? ` ×${step.repeat}` : ''
+    return `press ${step.key}${rep}`
+  }
+  if (verb === 'click' || verb === 'dblclick' || verb === 'rightclick' || verb === 'hover') {
+    if (typeof step.on === 'string') return `${verb} ${step.on}`
+    if (typeof step.x === 'number' && typeof step.y === 'number') return `${verb} (${Math.round(step.x)},${Math.round(step.y)})`
+    return verb
+  }
+  if (verb === 'fill' && typeof step.on === 'string') return `fill ${step.on}`
+  if (verb === 'type') return typeof step.on === 'string' ? `type in ${step.on}` : 'type'
+  if (verb === 'wait') {
+    if (typeof step.url === 'string') return `wait ${step.url}`
+    if (typeof step.text === 'string') return `wait "${step.text}"`
+    if (typeof step.on === 'string') return `wait ${step.on}`
+    if (typeof step.ms === 'number') return `wait ${step.ms}ms`
+  }
+  return verb
+}
+
+function browserSummary(args: Args): string {
+  const steps = Array.isArray(args.steps)
+    ? args.steps.filter((s): s is Args => Boolean(s) && typeof s === 'object' && !Array.isArray(s))
+    : typeof args.do === 'string'
+      ? [args]
+      : []
+  if (steps.length === 0) return ''
+  const labels = steps.map(browserStepLabel).filter(Boolean)
+  if (labels.length <= 3) return labels.join(' → ')
+  return `${labels.slice(0, 2).join(' → ')} → … (${labels.length} steps)`
+}
+
 /** The subject of a tool call, falling back to its first text argument. */
 export function summaryOf(entry: ActivityEntry, cwd?: string): string {
   const args = argsOf(entry)
+  if (isBrowserTool(entry.name)) {
+    const line = browserSummary(args)
+    return line.length > 80 ? `${line.slice(0, 79)}…` : line
+  }
   if (entry.name === 'sparsity_collect' && typeof args.target === 'string') {
     return [shortPath(args.target, cwd),
       typeof args.max_depth === 'number' && `depth ${args.max_depth}`,
@@ -768,14 +827,17 @@ export function doingNow(entries: readonly ActivityEntry[], options: ReadOptions
   let subject: string
   if (family === 'shell') subject = firstLine(commandOf(entry, false).command)
   else if (family === 'change') subject = pathOf(entry, options.cwd)
+  else if (isBrowserTool(entry.name)) subject = summaryOf(entry, options.cwd)
   else if (family === 'other') subject = entry.name ?? 'a tool'
   else subject = lookOf(entry, family, options).what
   const aboutPath = family === 'change' || family === 'read' || family === 'list'
   const drawn = {
-    ...(family === 'other' ? {} : { code: true }),
+    ...(family === 'other' && !isBrowserTool(entry.name) ? {} : { code: true }),
     ...(aboutPath ? { path: true } : {}),
   }
-  const [running, done, failed] = DOING[family]
+  const [running, done, failed] = isBrowserTool(entry.name)
+    ? ['Hobkin Browser', 'Hobkin Browser', 'Hobkin Browser failed']
+    : DOING[family]
   const writes = /^write$/i.test(entry.name ?? '')
   const lead = writes ? 'Write' : state === 'running' ? running : done
 

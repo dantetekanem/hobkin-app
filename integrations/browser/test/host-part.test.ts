@@ -54,7 +54,7 @@ test('the manifest names window commands, and the tool is one flat schema every 
   assert.equal(schema.properties.steps.items.additionalProperties, false)
   assert.equal(schema.required, undefined)
   assert.deepEqual(Object.keys(schema.properties), [
-    'do', 'url', 'on', 'text', 'key', 'option', 'what', 'within', 'by', 'dx', 'to', 'x', 'y', 'toX', 'toY',
+    'do', 'url', 'on', 'text', 'key', 'repeat', 'delayMs', 'option', 'what', 'within', 'by', 'dx', 'to', 'x', 'y', 'toX', 'toY',
     'button', 'clicks', 'modifiers', 'ms', 'code', 'full', 'annotate', 'item', 'submit', 'target', 'steps', 'json',
   ])
   assert.deepEqual(Object.keys(schema.properties.steps.items.properties), Object.keys(schema.properties).slice(0, -3))

@@ -53,6 +53,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const present = useIsPresent()
   const [scope] = useState(() => crypto.randomUUID())
   const [visible, setVisible] = useState(false)
+  const [syncedVisit, setSyncedVisit] = useState<number | null>(null)
   const still = useStill()
   const area = useRef<HTMLDivElement | null>(null)
   const view = useRef<NativeView | null>(null)
@@ -74,6 +75,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   // looked at when something can have changed that and every frame only while something moves (placement.ts). Only a
   // change reaches the shell.
   useEffect(() => {
+    let alive = true
     const element = area.current
     const native = createNativeView(browser, scope)
     view.current = native
@@ -86,9 +88,12 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
         const hit = document.elementFromPoint(x, y)
         return hit !== null && element?.contains(hit) === true
       }
+      const visit = wanted.current.visit
       const show = at !== null && nativeShown({ open: wanted.current.present, covered: covered(at, ours), area: at })
       setVisible(show)
-      void native.sync({ url: wanted.current.url, visit: wanted.current.visit, area: show ? at : null })
+      void native.sync({ url: wanted.current.url, visit, area: show ? at : null }).then(() => {
+        if (alive && show && wanted.current.visit === visit) setSyncedVisit(visit)
+      })
       const now = show ? `${at.x},${at.y},${at.width},${at.height}` : 'hidden'
       const changed = now !== placed
       placed = now
@@ -97,6 +102,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     const follow = element ? followArea(element, look) : null
     following.current = follow
     return () => {
+      alive = false
       follow?.stop()
       following.current = null
       view.current = null
@@ -204,7 +210,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
 
   return (
     <>
-      {present && visible && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
+      {present && visible && syncedVisit === (revision ?? 0) && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
         Navigation ? <Navigation key={manifest.id} owner={owner} revision={revision ?? 0} scope={scope} /> : null)}
       <header className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-2">
         <PanelButton label="Back" disabled={!bar.back} onClick={() => void view.current?.back()}>

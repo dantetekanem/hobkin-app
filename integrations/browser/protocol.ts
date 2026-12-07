@@ -16,13 +16,15 @@ export type CanvasAction =
   | { do: 'upload'; on: string }
   | { do: 'fill'; on: string; text: string }
   | { do: 'type'; on?: string; text: string }
-  | { do: 'press'; key: string }
+  | { do: 'press'; key: string; repeat?: number; delayMs?: number }
   | { do: 'select'; on: string; option: string }
   | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
   | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
-  | { do: 'wait'; on?: string; text?: string; url?: string }
+  | { do: 'wait'; on?: string; text?: string; url?: string; ms?: number }
   | { do: 'screenshot'; annotate?: boolean; full?: boolean }
   | { do: 'signin'; item?: string; submit?: boolean }
+
+export type CanvasClaim = CanvasAction | CanvasAction[]
 
 /** What the window is told. Nothing secret. */
 export interface BrowserState {
@@ -54,7 +56,7 @@ export interface BrowserSession {
 }
 
 export interface BrowserResults {
-  'browser.canvas.claim': CanvasAction | null
+  'browser.canvas.claim': CanvasClaim | null
   'browser.canvas.finish': null
   'browser.status': BrowserState
   'browser.install': BrowserState

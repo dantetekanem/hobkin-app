@@ -12,6 +12,8 @@ use super::onepassword::{self, LoginCandidate};
 use super::{browser, from_main, page, read, step, text, Browser, Ordering, Shown, LABEL};
 
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(1);
+const MAX_BATCH_ACTIONS: usize = 50;
+const MAX_WAIT_MS: u64 = 60_000;
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
@@ -81,9 +83,13 @@ pub enum Action {
         on: Option<String>,
         text: Option<String>,
         url: Option<String>,
+        ms: Option<u64>,
     },
     Press {
         key: String,
+        repeat: Option<u8>,
+        #[serde(rename = "delayMs")]
+        delay_ms: Option<u64>,
     },
     Screenshot {
         annotate: Option<bool>,
@@ -97,6 +103,40 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+}
+
+impl Action {
+    fn verb(&self) -> &'static str {
+        match self {
+            Self::Read { .. } => "read",
+            Self::Click { .. } => "click",
+            Self::Dblclick { .. } => "dblclick",
+            Self::Rightclick { .. } => "rightclick",
+            Self::Hover { .. } => "hover",
+            Self::Upload { .. } => "upload",
+            Self::Type { .. } => "type",
+            Self::Fill { .. } => "fill",
+            Self::Select { .. } => "select",
+            Self::Drag { .. } => "drag",
+            Self::Scroll { .. } => "scroll",
+            Self::Wait { .. } => "wait",
+            Self::Press { .. } => "press",
+            Self::Screenshot { .. } => "screenshot",
+            Self::Console => "console",
+            Self::Signin { .. } => "signin",
+            Self::Back => "back",
+            Self::Forward => "forward",
+            Self::Reload => "reload",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct BatchStepResult {
+    #[serde(rename = "do")]
+    pub verb: &'static str,
+    pub ok: bool,
+    pub text: String,
 }
 
 fn destination(address: &str, own: Option<&Url>) -> Result<Url, String> {
@@ -207,7 +247,7 @@ fn active_canvas<R: Runtime>(app: &AppHandle<R>, scope: &str) -> Result<Webview<
         .ok_or_else(|| "That canvas is no longer visible.".to_string())
 }
 
-/// Waits briefly for a loading canvas page to settle before executing page interactions.
+/// Waits briefly for a newly opened or loading canvas view to become visible and settle.
 async fn ready_canvas<R: Runtime>(
     app: &AppHandle<R>,
     scope: &str,
@@ -218,20 +258,39 @@ async fn ready_canvas<R: Runtime>(
     let own = app.config().build.dev_url.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let deadline = Instant::now() + Duration::from_secs(12);
+        let visible_deadline = Instant::now() + Duration::from_secs(5);
+        let load_deadline = Instant::now() + Duration::from_secs(12);
         loop {
-            let view = active_canvas(&app_owned, &scope_owned)?;
-            let shown = read(&view).ok_or_else(|| "The page is not ready.".to_string())?;
+            let view = match active_canvas(&app_owned, &scope_owned) {
+                Ok(v) => v,
+                Err(err) => {
+                    if Instant::now() >= visible_deadline {
+                        return Err(err);
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                    continue;
+                }
+            };
+            let shown = match read(&view) {
+                Some(s) => s,
+                None => {
+                    if Instant::now() >= visible_deadline {
+                        return Err("The page is not ready.".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                    continue;
+                }
+            };
             let waiting = wait_for_load
                 && (shown.loading || shown.url.is_empty() || shown.url == "about:blank");
             if !waiting {
                 let url = destination(&shown.url, own.as_ref())?;
                 return Ok((view, shown, url));
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= load_deadline {
                 return Err("The page is still loading.".into());
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(35));
         }
     })
     .await
@@ -337,19 +396,71 @@ struct NativeDragPlan {
     end: [f64; 2],
 }
 
-#[tauri::command]
-pub async fn browser_canvas_action<R: Runtime>(
-    app: AppHandle<R>,
-    webview: Webview<R>,
-    scope: String,
-    action: Action,
+/// Runs one validated action against the visible canvas. When `batch_mode` is true, wait conditions poll
+/// directly inside Rust and fast key/coordinate steps skip redundant JS/IPC round trips.
+async fn execute_one<R: Runtime>(
+    app: &AppHandle<R>,
+    scope: &str,
+    action: &Action,
+    batch_mode: bool,
+    fast_url: &mut Option<String>,
 ) -> Result<String, String> {
-    from_main(&webview)?;
+    if let Action::Wait { ms: Some(ms), .. } = action {
+        let clamped = (*ms).min(MAX_WAIT_MS);
+        tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(clamped)))
+            .await
+            .map_err(text)?;
+        return Ok("Wait ended.".into());
+    }
+
+    // Fast path for repeated key presses inside a batch when we already verified the active page.
+    #[cfg(target_os = "macos")]
+    if batch_mode {
+        if let Action::Press { key, repeat, delay_ms } = action {
+            if let Some(expected_url) = fast_url.clone() {
+                if let Ok(view) = active_canvas(app, scope) {
+                    return super::native_input::press(
+                        &view,
+                        key,
+                        expected_url,
+                        repeat.unwrap_or(1),
+                        delay_ms.unwrap_or(25),
+                    );
+                }
+            }
+        }
+    }
+
+    // Condition wait inside a batch polls directly inside Rust instead of round-tripping per 150ms tick.
+    #[cfg(target_os = "macos")]
+    if batch_mode {
+        if let Action::Wait { ms: None, .. } = action {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            loop {
+                let (view, shown, _) = ready_canvas(app, scope, false).await?;
+                if let Ok(ans) = super::native_input::interact(&view, interaction_script(action, &shown.url)?) {
+                    if ans == "found" {
+                        *fast_url = Some(shown.url);
+                        return Ok("The wait condition is true in the visible canvas.".into());
+                    }
+                }
+                if Instant::now() >= deadline {
+                    return Err("The canvas wait condition did not become true.".into());
+                }
+                tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(80)))
+                    .await
+                    .map_err(text)?;
+            }
+        }
+    }
+
     let wait_for_load = !matches!(action, Action::Back | Action::Forward | Action::Reload | Action::Wait { .. });
-    let (view, shown, url) = ready_canvas(&app, &scope, wait_for_load).await?;
+    let (view, shown, url) = ready_canvas(app, scope, wait_for_load).await?;
+    *fast_url = Some(shown.url.clone());
 
     match action {
         Action::Back | Action::Forward => {
+            *fast_url = None;
             let forward = matches!(action, Action::Forward);
             if !(if forward { shown.forward } else { shown.back }) {
                 return Err("No page in that direction.".into());
@@ -358,6 +469,7 @@ pub async fn browser_canvas_action<R: Runtime>(
             Ok("Navigated in the canvas.".into())
         }
         Action::Reload => {
+            *fast_url = None;
             view.reload().map_err(text)?;
             Ok("Reloading the canvas.".into())
         }
@@ -391,10 +503,12 @@ pub async fn browser_canvas_action<R: Runtime>(
         }
         #[cfg(target_os = "macos")]
         Action::Signin { item, submit } => {
-            run_onepassword_signin(view, shown.url, url, item, submit.unwrap_or(false)).await
+            *fast_url = None;
+            run_onepassword_signin(view, shown.url, url, item.clone(), submit.unwrap_or(false)).await
         }
         #[cfg(target_os = "macos")]
         Action::Click {
+            ref on,
             ref button,
             clicks,
             ref modifiers,
@@ -406,8 +520,12 @@ pub async fn browser_canvas_action<R: Runtime>(
                 clicks: clicks.unwrap_or(1),
                 modifiers: modifier_flags(modifiers.as_deref().unwrap_or(&[]))?,
             };
-            let point = super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
-            super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))
+            let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            let out = super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))?;
+            if on.is_some() {
+                *fast_url = None;
+            }
+            Ok(out)
         }
         #[cfg(target_os = "macos")]
         Action::Dblclick { ref modifiers, .. } => {
@@ -417,7 +535,7 @@ pub async fn browser_canvas_action<R: Runtime>(
                 clicks: 2,
                 modifiers: modifier_flags(modifiers.as_deref().unwrap_or(&[]))?,
             };
-            let point = super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
+            let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
             super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))
         }
         #[cfg(target_os = "macos")]
@@ -428,24 +546,24 @@ pub async fn browser_canvas_action<R: Runtime>(
                 clicks: 1,
                 modifiers: modifier_flags(modifiers.as_deref().unwrap_or(&[]))?,
             };
-            let point = super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
+            let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
             super::native_input::pointer(&view, &point, shown.url, Pointer::Click(opts))
         }
         #[cfg(target_os = "macos")]
         Action::Hover { .. } => {
             use super::native_input::Pointer;
-            let point = super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
+            let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
             super::native_input::pointer(&view, &point, shown.url, Pointer::Hover)
         }
         #[cfg(target_os = "macos")]
         Action::Upload { .. } => {
             use super::native_input::Pointer;
-            let point = super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
+            let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
             super::native_input::pointer(&view, &point, shown.url, Pointer::Upload)
         }
         #[cfg(target_os = "macos")]
         Action::Drag { .. } => {
-            let answer = super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
+            let answer = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
             if let Ok(plan) = serde_json::from_str::<NativeDragPlan>(&answer) {
                 if plan.native {
                     return super::native_input::drag_native(&view, plan.start, plan.end, shown.url);
@@ -454,15 +572,64 @@ pub async fn browser_canvas_action<R: Runtime>(
             Ok(answer)
         }
         #[cfg(target_os = "macos")]
-        Action::Press { ref key } => {
-            super::native_input::interact(&view, interaction_script(&action, &shown.url)?)?;
-            super::native_input::press(&view, key, shown.url)
+        Action::Press {
+            ref key,
+            repeat,
+            delay_ms,
+        } => {
+            super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            super::native_input::press(
+                &view,
+                key,
+                shown.url,
+                repeat.unwrap_or(1),
+                delay_ms.unwrap_or(25),
+            )
         }
         #[cfg(target_os = "macos")]
-        _ => super::native_input::interact(&view, interaction_script(&action, &shown.url)?),
+        _ => super::native_input::interact(&view, interaction_script(action, &shown.url)?),
         #[cfg(not(target_os = "macos"))]
         _ => Err("Canvas interactions require the Mac window.".into()),
     }
+}
+
+#[tauri::command]
+pub async fn browser_canvas_action<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    scope: String,
+    action: Action,
+) -> Result<String, String> {
+    from_main(&webview)?;
+    let mut fast_url = None;
+    execute_one(&app, &scope, &action, false, &mut fast_url).await
+}
+
+/// Runs a whole sequence of Canvas actions in one native IPC call, stopping at the first error.
+#[tauri::command]
+pub async fn browser_canvas_batch<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    scope: String,
+    actions: Vec<Action>,
+) -> Result<Vec<BatchStepResult>, String> {
+    from_main(&webview)?;
+    if actions.is_empty() || actions.len() > MAX_BATCH_ACTIONS {
+        return Err(format!("Canvas batch takes between 1 and {MAX_BATCH_ACTIONS} actions."));
+    }
+    let mut results = Vec::with_capacity(actions.len());
+    let mut fast_url = None;
+    for action in &actions {
+        let verb = action.verb();
+        match execute_one(&app, &scope, action, true, &mut fast_url).await {
+            Ok(text) => results.push(BatchStepResult { verb, ok: true, text }),
+            Err(err) => {
+                results.push(BatchStepResult { verb, ok: false, text: err });
+                break;
+            }
+        }
+    }
+    Ok(results)
 }
 
 /// Lists matching 1Password logins for the current Canvas page (non-secret metadata only, for the toolbar UI).
@@ -534,6 +701,8 @@ mod tests {
             r#"{"do":"rightclick","x":50,"y":60}"#,
             r#"{"do":"drag","x":10,"y":20,"toX":200,"toY":250}"#,
             r#"{"do":"scroll","x":100,"y":200,"by":300,"dx":0}"#,
+            r#"{"do":"press","key":"Space","repeat":5,"delayMs":40}"#,
+            r#"{"do":"wait","ms":250}"#,
             r#"{"do":"screenshot","annotate":true}"#,
             r#"{"do":"console"}"#,
             r#"{"do":"signin","item":"GitHub","submit":true}"#,

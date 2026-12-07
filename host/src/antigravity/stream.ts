@@ -154,6 +154,8 @@ export function normalizeAntigravityTool(
       const query = textOf(args.query) || textOf(args.Query)
       return { name: 'web_search', args: { query } }
     }
+    case 'mcp_hobkin_browser_run':
+      return { name: 'browser_run', args }
     default:
       return { name: rawName || 'tool', args }
   }

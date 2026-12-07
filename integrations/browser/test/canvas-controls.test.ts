@@ -55,12 +55,17 @@ function fixture() {
   const otp = field('One-time code', 'input', 'text', { attrs: { 'aria-label': 'One-time code', autocomplete: 'one-time-code' } })
   const agree = field('Agree', 'input', 'checkbox', { checked: true })
   const submitBtn = field('Sign In', 'button', 'submit')
-  const controls = [title, files, select, card, done, email, password, otp, agree, submitBtn]
+  const hiddenModal = field('Hidden Close', 'button', 'button', { style: { opacity: '0', visibility: 'visible', display: 'block' } })
+  const gameCanvas = field('Asteroid Game', 'canvas', '', {
+    getBoundingClientRect: () => ({ left: 10, top: 20, right: 90, bottom: 80, width: 80, height: 60 }),
+  })
+  const controls = [title, files, select, card, done, email, password, otp, agree, submitBtn, hiddenModal]
+  const allContext = [...controls, gameCanvas]
 
   const document: Record<string, unknown> = {
     title: 'Example Form',
     activeElement: null,
-    querySelectorAll: (sel: string) => (sel === '*' ? [] : controls),
+    querySelectorAll: (sel: string) => (sel === '*' ? [] : sel.includes('canvas') ? allContext : controls),
     getElementById: (id: string) => overlays.get(id) ?? null,
     elementFromPoint: () => done,
     createElement: (tag: string) => {
@@ -86,11 +91,16 @@ function fixture() {
       focused.value += text
       return true
     },
-    body: { querySelectorAll: (sel: string) => (sel === '*' ? [] : controls), innerText: 'Form body text' },
+    body: { querySelectorAll: (sel: string) => (sel === '*' ? [] : sel.includes('canvas') ? allContext : controls), innerText: 'Form body text' },
   }
   const act = runInNewContext(`(${source})`, {
     document,
     window: { scrollX: 0, scrollY: 0, scrollBy() {}, scrollTo() {} },
+    getComputedStyle: (el: { style?: Record<string, string> }) => ({
+      display: el.style?.display ?? 'block',
+      visibility: el.style?.visibility ?? 'visible',
+      opacity: el.style?.opacity ?? '1',
+    }),
     innerWidth: 100,
     innerHeight: 100,
     location: new URL(url),
@@ -119,9 +129,13 @@ test('edit and select the controls in the last read document; only the file cont
   const page = fixture()
   assert.throws(() => page.run({ do: 'fill', on: 'Title', text: 'x' }), /Read this canvas page/)
   const readOut = page.run({ do: 'read' }) as string
-  assert.match(readOut, /e1 text "Title"/)
+  assert.match(readOut, /e1 text "Title" @\(35,20\)/)
   assert.match(readOut, /\[viewport 100x100 scroll 0,0\/500\]/)
   assert.match(readOut, /checkbox "Agree" \[checked\]/)
+  assert.doesNotMatch(readOut, /Hidden Close/, 'opacity:0 elements are excluded from read')
+  const fullTree = page.run({ do: 'read', what: 'all' }) as string
+  assert.match(fullTree, /canvas "Asteroid Game" @\(50,50\) 80x60/)
+  assert.doesNotMatch(fullTree, /Hidden Close/, 'opacity:0 elements are excluded from a11y tree')
   page.run({ do: 'fill', on: 'e1', text: 'Hello' })
   page.run({ do: 'type', on: 'title', text: ' world' }) // case-insensitive label match
   assert.equal(page.title.value, 'Hello world')

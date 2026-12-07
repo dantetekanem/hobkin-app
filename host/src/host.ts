@@ -1,3 +1,5 @@
+import { randomUUID, timingSafeEqual } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
@@ -1216,12 +1218,91 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
   }
 
+  /** Direct loopback HTTP endpoint for `hobkin browser ...` CLI calls (authenticated with the host token). */
+  function serveBrowserCli(request: IncomingMessage, response: ServerResponse): boolean {
+    if (request.method !== 'POST') return false
+    const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (pathname !== '/browser/run') return false
+
+    const auth = request.headers.authorization ?? ''
+    const expected = Buffer.from(`Bearer ${token}`)
+    const provided = Buffer.from(auth)
+    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+      response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Unauthorized.' }))
+      return true
+    }
+
+    const chunks: Buffer[] = []
+    let bytes = 0
+    let aborted = false
+    request.on('data', (chunk: Buffer) => {
+      if (aborted) return
+      bytes += chunk.length
+      if (bytes > 1024 * 1024) {
+        aborted = true
+        response.writeHead(413, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Request too large.' }))
+        request.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    request.on('end', () => {
+      if (aborted) return
+      void (async () => {
+        let body: { input?: unknown; hobkin?: unknown; main?: unknown; turnToken?: unknown; runId?: unknown }
+        try {
+          body = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as typeof body
+        } catch {
+          response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid JSON body.' }))
+          return
+        }
+        const runtime = integrationHost?.runtimeOption()
+        if (!runtime) {
+          response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Browser integration is not ready.' }))
+          return
+        }
+        let agent = '#main'
+        if (body.main === true) {
+          agent = '#main'
+        } else if (body.hobkin !== undefined) {
+          if (typeof body.hobkin !== 'string' || !/^[0-9a-f]{8}$/.test(body.hobkin)) {
+            response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid hobkin id.' }))
+            return
+          }
+          agent = `hobkin:${body.hobkin}:0`
+        } else {
+          const turn = typeof body.turnToken === 'string' && body.turnToken ? owner.app?.hobkins?.turnOf?.(body.turnToken) : null
+          if (turn?.run) agent = turn.run
+          else if (turn?.id && /^[0-9a-f]{8}$/.test(turn.id)) agent = `hobkin:${turn.id}:0`
+          else if (typeof body.runId === 'string' && body.runId) agent = body.runId
+        }
+        const controller = new AbortController()
+        response.once('close', () => { if (!response.writableEnded) controller.abort() })
+        try {
+          const result = await runtime.callTool('browser_run', body.input ?? {}, { agent, id: randomUUID() }, controller.signal)
+          canvases.refresh()
+          response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(
+            JSON.stringify({ ok: !result.failed, text: result.text }),
+          )
+        } catch (error) {
+          response.writeHead(500, { 'content-type': 'application/json' }).end(
+            JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+          )
+        }
+      })()
+    })
+    return true
+  }
+
   server = await listen({
     port,
     token,
     origins: options.origins ?? [APP_ORIGIN, ...(dev ? [DEV_UI_ORIGIN] : [])],
     dev,
-    serve: (request, response) => loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) || canvases.serve(request, response),
+    serve: (request, response) =>
+      serveBrowserCli(request, response) ||
+      loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||
+      canvases.serve(request, response),
     onConnection: (socket, request) => {
       owner.reconnectStartup()
       send(socket, hello())

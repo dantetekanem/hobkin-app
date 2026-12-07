@@ -24,12 +24,13 @@ for (const [agent, owner] of [
   assert.equal(engine.calls.length, 0)
 })
 
-test('interactive steps reach only the visible canvas, without exposing typed text in shared state', async t => {
+test('interactive steps batch into a single canvas claim, without exposing typed text in shared state', async t => {
   const { part, engine } = await readyPart(t)
   await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org' })
   const steps = [
     { do: 'fill', on: 'Email', text: 'draft@example.org' }, { do: 'type', on: 'Message', text: 'hello' },
     { do: 'type', text: ' focused' }, { do: 'press', key: 'Command+a' },
+    { do: 'press', key: 'Space', repeat: 5, delayMs: 15 },
     { do: 'click', on: 'Submit' }, { do: 'click', x: 120, y: 80, button: 'right' as const, modifiers: ['shift'] },
     { do: 'dblclick', on: 'Item' }, { do: 'rightclick', x: 50, y: 60 },
     { do: 'select', on: 'Plan', option: 'Basic' },
@@ -39,16 +40,20 @@ test('interactive steps reach only the visible canvas, without exposing typed te
     { do: 'upload', on: 'Choose folder' },
   ]
   const pending = callTool(part, { target: 'canvas', steps, json: true })
-  for (const step of steps) {
-    await new Promise(resolve => setImmediate(resolve))
-    const [request] = stateOf(part).navigation ?? []
-    assert.ok(request, step.do)
-    assert.deepEqual(Object.keys(request).sort(), ['id', 'owner', 'revision'])
-    const key = { id: request.id, owner: 'main' }
-    assert.deepEqual(await answered(part, 'browser.canvas.claim', key), step)
-    await answered(part, 'browser.canvas.finish', { ...key, text: 'ok' })
-  }
-  assert.equal(JSON.parse((await pending).text).ok, true)
+  await new Promise(resolve => setImmediate(resolve))
+  const [request] = stateOf(part).navigation ?? []
+  assert.ok(request, 'contiguous canvas steps dispatch as one request')
+  assert.deepEqual(Object.keys(request).sort(), ['id', 'owner', 'revision'])
+  const key = { id: request.id, owner: 'main' }
+  const claimed = await answered(part, 'browser.canvas.claim', key)
+  assert.deepEqual(claimed, steps)
+  await answered(part, 'browser.canvas.finish', {
+    ...key,
+    text: JSON.stringify(steps.map(s => ({ do: s.do, ok: true, text: 'ok' }))),
+  })
+  const parsed = JSON.parse((await pending).text)
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.steps.length, steps.length)
   assert.equal(engine.calls.length, 0)
 })
 
@@ -62,10 +67,11 @@ test('canvas commands never fall back to isolated automation or let an unrelated
     { do: 'rightclick', on: 'Save' },
     { do: 'click', x: 10, y: 20 },
     { do: 'scroll', dx: 40 },
+    { do: 'press', key: 'Space', repeat: 5 },
   ]) {
     const answer = await callTool(part, isolatedOnly)
     assert.equal(answer.failed, true)
-    assert.match(answer.text, /requires target: "canvas"/)
+    assert.match(answer.text, /requires? target: "canvas"/)
   }
   assert.equal(engine.calls.length, 0)
 })

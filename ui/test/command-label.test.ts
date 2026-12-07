@@ -53,6 +53,12 @@ test('searches, reads and GitHub are named, and a cat, head or sed that writes a
   }
   for (const command of ["cat > notes.md <<'EOF'\nhello\nEOF", "sed -i '' 's/a/b/' x.ts", 'head -5 a > b']) assert.equal(running(command), 'Run', command)
   assert.deepEqual(nameCommand('gh pr view 12 --json title'), { running: 'Use GitHub', done: 'Use GitHub', rest: 'gh pr view 12 --json title' })
+  assert.deepEqual(nameCommand('hobkin browser open https://leonardopereira.com'), {
+    running: 'Hobkin Browser',
+    done: 'Hobkin Browser',
+    rest: 'hobkin browser open https://leonardopereira.com',
+  })
+  assert.equal(running("hobkin browser batch 'open https://example.com' 'read --all'"), 'Hobkin Browser')
 })
 
 test('a command it does not know still says it runs, in its own row, without the cd before it', () => {

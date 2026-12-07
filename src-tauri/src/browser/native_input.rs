@@ -479,67 +479,86 @@ pub fn press<R: Runtime>(
     view: &Webview<R>,
     description: &str,
     expected: String,
+    repeat: u8,
+    delay_ms: u64,
 ) -> Result<String, String> {
     let key = parse_key(description)?;
-    let held = view.clone();
-    let (tx, rx) = mpsc::channel();
-    view.with_webview(move |platform| {
-        // SAFETY: target only this WKWebView (or its focused descendant), on its main thread; never the OS event queue.
-        let result = (|| unsafe {
-            let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
-                return Err("AppKit NSEvent class unavailable.".into());
-            };
-            let wk = &*platform.inner().cast::<AnyObject>();
-            if !ready(&held) || !at_url(wk, &expected) {
-                return Err("The canvas page changed.".into());
-            }
-            let win: *mut AnyObject = msg_send![wk, window];
-            if win.is_null() {
-                return Err("The canvas is closed.".into());
-            }
-            // Prefer the focused view inside WKWebView when present so inputs and editors receive key events.
-            let mut target: *const AnyObject = wk;
-            let responder: *mut AnyObject = msg_send![win, firstResponder];
-            if let (Some(resp), Some(view_cls)) = (responder.as_ref(), AnyClass::get(c"NSView")) {
-                let is_view: bool = msg_send![resp, isKindOfClass: view_cls];
-                if is_view {
-                    let inside: bool = msg_send![resp, isDescendantOf: wk];
-                    if inside {
-                        target = responder;
+    let count = repeat.clamp(1, 30);
+    let pause = Duration::from_millis(delay_ms.min(500));
+    for i in 0..count {
+        if i > 0 && !pause.is_zero() {
+            std::thread::sleep(pause);
+        }
+        let held = view.clone();
+        let chars = key.chars.clone();
+        let base = key.base.clone();
+        let code = key.code;
+        let flags = key.flags;
+        let expected_url = expected.clone();
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        view.with_webview(move |platform| {
+            // SAFETY: target only this WKWebView (or its focused descendant), on its main thread; never the OS event queue.
+            let result = (|| unsafe {
+                let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
+                    return Err("AppKit NSEvent class unavailable.".into());
+                };
+                let wk = &*platform.inner().cast::<AnyObject>();
+                if !ready(&held) || !at_url(wk, &expected_url) {
+                    return Err("The canvas page changed.".into());
+                }
+                let win: *mut AnyObject = msg_send![wk, window];
+                if win.is_null() {
+                    return Err("The canvas is closed.".into());
+                }
+                // Prefer the focused view inside WKWebView when present so inputs and editors receive key events.
+                let mut target: *const AnyObject = wk;
+                let responder: *mut AnyObject = msg_send![win, firstResponder];
+                if let (Some(resp), Some(view_cls)) = (responder.as_ref(), AnyClass::get(c"NSView")) {
+                    let is_view: bool = msg_send![resp, isKindOfClass: view_cls];
+                    if is_view {
+                        let inside: bool = msg_send![resp, isDescendantOf: wk];
+                        if inside {
+                            target = responder;
+                        }
                     }
                 }
-            }
-            let number: isize = msg_send![win, windowNumber];
-            for kind in [10usize, 11] {
-                let event: *mut AnyObject = msg_send![
-                    ns_event_cls,
-                    keyEventWithType: kind,
-                    location: NSPoint::new(0., 0.),
-                    modifierFlags: key.flags,
-                    timestamp: 0.0f64,
-                    windowNumber: number,
-                    context: ptr::null_mut::<AnyObject>(),
-                    characters: &*NSString::from_str(&key.chars),
-                    charactersIgnoringModifiers: &*NSString::from_str(&key.base),
-                    isARepeat: false,
-                    keyCode: key.code
-                ];
-                if event.is_null() {
-                    return Err("The key event could not be created.".into());
+                let number: isize = msg_send![win, windowNumber];
+                for kind in [10usize, 11] {
+                    let event: *mut AnyObject = msg_send![
+                        ns_event_cls,
+                        keyEventWithType: kind,
+                        location: NSPoint::new(0., 0.),
+                        modifierFlags: flags,
+                        timestamp: 0.0f64,
+                        windowNumber: number,
+                        context: ptr::null_mut::<AnyObject>(),
+                        characters: &*NSString::from_str(&chars),
+                        charactersIgnoringModifiers: &*NSString::from_str(&base),
+                        isARepeat: false,
+                        keyCode: code
+                    ];
+                    if event.is_null() {
+                        return Err("The key event could not be created.".into());
+                    }
+                    if kind == 10 {
+                        let _: () = msg_send![target, keyDown: event];
+                    } else {
+                        let _: () = msg_send![target, keyUp: event];
+                    }
                 }
-                if kind == 10 {
-                    let _: () = msg_send![target, keyDown: event];
-                } else {
-                    let _: () = msg_send![target, keyUp: event];
-                }
-            }
-            Ok("Sent the key to the canvas.".into())
-        })();
-        let _ = tx.send(result);
+                Ok(())
+            })();
+            let _ = tx.send(result);
+        })
+        .map_err(text)?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "No confirmation of the key press.".to_string())??;
+    }
+    Ok(if count > 1 {
+        format!("Sent {description} ×{count} to the canvas.")
+    } else {
+        "Sent the key to the canvas.".into()
     })
-    .map_err(text)?;
-    rx.recv_timeout(Duration::from_secs(5))
-        .map_err(|_| "No confirmation of the key press.".to_string())?
 }
 
 #[cfg(test)]

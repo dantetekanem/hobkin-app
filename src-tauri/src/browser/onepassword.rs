@@ -4,15 +4,21 @@
 //! approval through the 1Password desktop app) and injected straight into WebKit's private `WKContentWorld`.
 //! Passwords and one-time codes never cross IPC, the host WebSocket, React UI state, logs, or LLM transcripts.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::Url;
 
 const OP_TIMEOUT: Duration = Duration::from_secs(45);
+/// Non-secret Login URL/title list cache TTL so repeated sign-in checks across pages are instant.
+const LIST_CACHE_TTL: Duration = Duration::from_secs(60);
 const CANDIDATE_BINS: &[&str] = &["/opt/homebrew/bin/op", "/usr/local/bin/op"];
+
+static LIST_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
 /// Multi-part public suffixes and shared hosting domains where subdomain sharing is unsafe.
 const MULTI_LABEL_SUFFIXES: &[&str] = &[
@@ -361,60 +367,103 @@ fn find_op_binary() -> Result<PathBuf, String> {
     Err("1Password CLI (`op`) is not installed. Install it (`brew install 1password-cli`) and enable 1Password desktop app integration.".into())
 }
 
-fn run_op(args: &[&str]) -> Result<String, String> {
-    let op = find_op_binary()?;
-    let mut child = Command::new(&op)
+fn run_command_with_timeout(program: &Path, args: &[&str], timeout: Duration) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String> {
+    let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Could not start 1Password CLI: {e}"))?;
+        .map_err(|e| format!("Could not start {}: {e}", program.display()))?;
 
-    let deadline = Instant::now() + OP_TIMEOUT;
-    loop {
+    // Drain stdout and stderr concurrently so large outputs (>64 KiB OS pipe buffer) never deadlock `try_wait`.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
                     return Err("1Password timed out waiting for approval (Touch ID or unlock).".into());
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(30));
             }
             Err(e) => {
                 let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
                 return Err(format!("1Password CLI failed: {e}"));
             }
         }
-    }
+    };
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Could not read 1Password output: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if stderr.to_ascii_lowercase().contains("cancel")
-            || stderr.to_ascii_lowercase().contains("biometric")
-            || stderr.to_ascii_lowercase().contains("not signed in")
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok((status, stdout, stderr))
+}
+
+fn run_op(args: &[&str]) -> Result<String, String> {
+    let op = find_op_binary()?;
+    let (status, stdout, stderr) = run_command_with_timeout(&op, args, OP_TIMEOUT)?;
+    if !status.success() {
+        let err_text = String::from_utf8_lossy(&stderr).trim().to_owned();
+        if err_text.to_ascii_lowercase().contains("cancel")
+            || err_text.to_ascii_lowercase().contains("biometric")
+            || err_text.to_ascii_lowercase().contains("not signed in")
         {
-            return Err(format!("1Password authorization was not completed: {stderr}"));
+            return Err(format!("1Password authorization was not completed: {err_text}"));
         }
-        return Err(if stderr.is_empty() {
-            format!("1Password CLI exited with status {}.", output.status)
+        return Err(if err_text.is_empty() {
+            format!("1Password CLI exited with status {status}.")
         } else {
-            format!("1Password CLI error: {}", stderr.chars().take(300).collect::<String>())
+            format!("1Password CLI error: {}", err_text.chars().take(300).collect::<String>())
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 /// Lists all 1Password Login items matching the given page URL (returns non-secret metadata only).
 pub fn list_matching(url: &Url) -> Result<Vec<LoginCandidate>, String> {
     let host = eligible_url(url)?;
+    // Reuse recent non-secret metadata list when warm; refresh immediately if cold or if nothing matched.
+    let cached = {
+        let guard = LIST_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < LIST_CACHE_TTL)
+            .map(|(_, json)| json.clone())
+    };
+    if let Some(json) = cached {
+        let found = filter_matching_items(&json, &host)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
     let stdout = run_op(&["item", "list", "--categories", "Login", "--format", "json"])?;
-    filter_matching_items(&stdout, &host)
+    let found = filter_matching_items(&stdout, &host)?;
+    *LIST_CACHE.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), stdout));
+    Ok(found)
 }
 
 /// Fetches credentials for a single validated 1Password item ID.
@@ -540,5 +589,18 @@ mod tests {
         assert!(!valid_item_id("--vault=Private"));
         assert!(!valid_item_id("bad id with spaces"));
         assert!(!valid_item_id(""));
+    }
+
+    #[test]
+    fn large_stdout_past_os_pipe_buffer_drains_without_deadlocking() {
+        // Produce ~256 KiB (> 64 KiB macOS pipe buffer) and verify completion well under timeout.
+        let (status, stdout, _) = run_command_with_timeout(
+            Path::new("/bin/sh"),
+            &["-c", "head -c 262144 /dev/zero | tr '\\0' 'x'"],
+            Duration::from_secs(5),
+        )
+        .expect("large stdout should drain cleanly without deadlocking");
+        assert!(status.success());
+        assert_eq!(stdout.len(), 262_144);
     }
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import { atOf, doingNow, exchangeOf, foldOf, looksParts, looksSummary, pauseOf, readNames, stepCount, stepsOf, tailOf, type Step } from '../src/features/agent-activity/steps.ts'
+import { atOf, doingNow, exchangeOf, familyOf, foldOf, isBrowserTool, looksParts, looksSummary, pauseOf, readNames, stepCount, stepsOf, tailOf, type Step } from '../src/features/agent-activity/steps.ts'
 
 const said = (id: string, text: string): ActivityEntry => ({ id: `message:${id}`, kind: 'assistant', text })
 const tool = (id: string, name: string, args: object, state: ActivityEntry['state'] = 'completed', output = ''): ActivityEntry => ({
@@ -337,4 +337,38 @@ test('the user\'s messages sit where they were sent, and split a run of steps ar
   const timed = entries.map((entry, index) => ({ ...entry, at: 1000 + index * 100 }))
   const late = exchangeOf(timed, [{ id: 'n1', text: 'Skip the lint.', at: 1150 }], { seenAt: () => 5000 })
   assert.deepEqual(late.map((item) => (item.kind === 'note' ? 'note' : item.kind === 'shell' ? item.commands.length : item.kind)), [2, 'note', 1])
+})
+
+test('Hobkin Browser calls stay out of Fetch and summarize their actions clearly', () => {
+  for (const name of ['browser_run', 'mcp_hobkin_browser_run', 'mcp__hobkin__browser_run']) {
+    assert.equal(isBrowserTool(name), true, name)
+    assert.equal(familyOf(name), 'other', name)
+  }
+  const openAndRead = tool('b1', 'mcp_hobkin_browser_run', {
+    target: 'canvas',
+    steps: [
+      { do: 'open', url: 'https://leonardopereira.com/' },
+      { do: 'read', what: 'all' },
+      { do: 'press', key: 'Space', repeat: 5 },
+    ],
+  })
+  const failedSignin = tool('b2', 'browser_run', { target: 'canvas', do: 'signin', submit: true }, 'failed', 'No 1Password login matched example.com.')
+  const steps = stepsOf([openAndRead, failedSignin])
+  assert.deepEqual(kinds(steps), ['tool', 'tool'])
+  assert.ok(steps[0]?.kind === 'tool' && steps[1]?.kind === 'tool')
+  assert.equal(steps[0].summary, 'open leonardopereira.com → read (all) → press Space ×5')
+  assert.equal(steps[1].summary, '1Password sign-in')
+  assert.equal(steps[1].state, 'failed')
+  assert.equal(steps[1].failure, 'No 1Password login matched example.com.')
+  assert.deepEqual(doingNow([openAndRead]), {
+    lead: 'Hobkin Browser',
+    subject: 'open leonardopereira.com → read (all) → press Space ×5',
+    code: true,
+  })
+  assert.deepEqual(doingNow([failedSignin]), {
+    lead: 'Hobkin Browser failed',
+    subject: '1Password sign-in',
+    code: true,
+    failed: true,
+  })
 })

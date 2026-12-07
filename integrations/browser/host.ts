@@ -97,6 +97,8 @@ const stepFields = {
   on: Type.Optional(Type.String({ description: 'Target element: a ref such as e12, css: and a selector, or visible text/label.' })),
   text: Type.Optional(Type.String({ description: 'fill/type: what to enter. wait: text that must show up on the page.' })),
   key: Type.Optional(Type.String({ description: 'press: a key or chord such as Enter, Tab, Escape, Command+a, or F5.' })),
+  repeat: Type.Optional(Type.Integer({ description: 'press (canvas): repeat count from 1 to 30 in one fast burst.' })),
+  delayMs: Type.Optional(Type.Integer({ description: 'press (canvas): milliseconds between repeated presses (default 25, max 500).' })),
   option: Type.Optional(Type.String({ description: 'select: the option, by its label or value.' })),
   what: Type.Optional(plainEnum<ReadKind>(READ_KINDS, 'read: elements (default), text, or all (full screen-reader accessibility tree).')),
   within: Type.Optional(Type.String({ description: 'read: a CSS selector to read only that part of the page.' })),
@@ -173,6 +175,9 @@ function canvasOnlyFeature(steps: readonly BrowserStep[]): string | null {
     }
     if (step.do === 'scroll' && (step.x !== undefined || step.dx !== undefined)) {
       return 'Coordinate or horizontal scroll requires target: "canvas".'
+    }
+    if (step.do === 'press' && (step.repeat !== undefined || step.delayMs !== undefined)) {
+      return 'Repeated key presses require target: "canvas".'
     }
   }
   return null
@@ -513,17 +518,14 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
 
     if (target === 'canvas') {
       return inTurn('canvas:' + sessionFor(agent).name, async () => {
-        const results: { do: string; ok: boolean; text: string }[] = []
-        for (const step of steps) {
-          try {
-            results.push({ do: step.do, ok: true, text: await canvas.run(agent, step, signal) })
-          } catch (error) {
-            results.push({ do: step.do, ok: false, text: message(error) })
-            break
-          }
+        try {
+          const results = await canvas.runSteps(agent, steps, signal)
+          const ok = results.every(step => step.ok)
+          return json ? JSON.stringify({ ok, steps: results }) : { text: results.map(step => step.text).join('\n'), failed: !ok }
+        } catch (error) {
+          const text = message(error)
+          return json ? JSON.stringify({ ok: false, steps: [{ do: steps[0]?.do ?? 'canvas', ok: false, text }] }) : { text, failed: true }
         }
-        const ok = results.every(step => step.ok)
-        return json ? JSON.stringify({ ok, steps: results }) : { text: results.map(step => step.text).join('\n'), failed: !ok }
       })
     }
 

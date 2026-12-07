@@ -29,7 +29,7 @@ import { earlierWords, type EarlierRow } from './newest.ts'
 import { wholeOutput } from './older-steps.ts'
 import { previewOf } from './preview.ts'
 import { RowStamp, Stamped } from './Stamp.tsx'
-import { atOf, foldOf, looksParts, readNames, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
+import { atOf, foldOf, isBrowserTool, looksParts, readNames, sameStep, tailOf, type CallState, type Change, type Command, type Look, type LookKind, type Step } from './steps.ts'
 import { useUnfold, type Unfold } from './unfold.ts'
 import { ExperimentStep } from '@/features/autoresearch/ExperimentStep.tsx'
 import { proofCheckOf } from '@/features/proofs/proof-match.ts'
@@ -148,7 +148,7 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
     case 'looks':
       return <Looks id={step.key} looks={step.looks} />
     case 'tool':
-      return <OtherTool id={step.key} name={step.name} summary={step.summary} state={step.state} output={step.output} failure={step.failure} />
+      return <OtherTool id={step.key} name={step.name} summary={step.summary} state={step.state} output={step.output} failure={step.failure} time={timeOf(step.key)} />
     case 'report':
       return <AgentReport step={step} />
     case 'experiment':
@@ -751,22 +751,27 @@ function RunningLook({ look }: { look: Look }) {
 }
 
 /** A finished tool's summary and expandable output. */
-function OtherTool({ id, name, summary, state, output, failure }: { id: string; name: string; summary: string; state: CallState; output: string; failure?: string }) {
+function OtherTool({ id, name, summary, state, output, failure, time }: { id: string; name: string; summary: string; state: CallState; output: string; failure?: string; time?: EntryTime }) {
   const whole = useWhole(id)
   const running = state === 'running'
   const block = useBlock('other', id)
   const opens = Boolean(output.trim() || failure)
   const open = opens && block.open
+  const browser = isBrowserTool(name)
   return (
     <div {...liveIf(running)} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col')}>
-      <FoldRow inFrame icon={Wrench} open={open} onToggle={opens ? block.toggle : undefined} failed={state === 'failed'}>
-        <ToolName name={name} className="shrink-0 font-mono text-[13px] font-semibold" />
+      <FoldRow inFrame icon={browser ? Globe : Wrench} open={open} onToggle={opens ? block.toggle : undefined} failed={state === 'failed'}>
+        {browser ? (
+          <ToolName name={name} className="shrink-0 font-medium">Hobkin Browser</ToolName>
+        ) : (
+          <ToolName name={name} className="shrink-0 font-mono text-[13px] font-semibold" />
+        )}
         {summary ? <code className="truncate text-[12px]" title={summary}>{summary}</code> : null}
         <span className="ml-auto">
-          <StateMark state={state} />
+          <StateMark state={state} time={time} />
         </span>
       </FoldRow>
-      {open && failure ? <p className="pl-[22px] text-[12px] break-words whitespace-pre-wrap text-bad-fg">{failure}</p> : null}
+      {(open || (browser && state === 'failed')) && failure ? <p className="px-2.5 pb-2 pl-[30px] text-[12px] break-words whitespace-pre-wrap text-bad-fg">{failure}</p> : null}
       {open && !failure ? (
         <div className="pb-2">
           <CodeText unframed text={whole.text ?? output} most={8} language={null} label={`Output of ${name}`} />

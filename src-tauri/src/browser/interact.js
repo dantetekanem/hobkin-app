@@ -15,7 +15,7 @@
 
   const CONTEXT_QUERY = [
     INTERACTIVE_QUERY,
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'iframe',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'iframe', 'canvas',
     '[role=heading]', '[role=dialog]', '[role=alertdialog]', '[role=alert]', '[role=status]',
   ].join(',')
 
@@ -35,7 +35,13 @@
     if (el.id === OVERLAY_ID) return false
     if (typeof el.closest === 'function' && el.closest(`#${OVERLAY_ID}`)) return false
     if (!el.getClientRects().length) return false
-    if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
+    if (typeof getComputedStyle === 'function') {
+      try {
+        const style = getComputedStyle(el)
+        if (style && (style.visibility === 'hidden' || style.visibility === 'collapse' || parseFloat(style.opacity) <= 0.01)) return false
+      } catch { /* ignore detached/mock nodes */ }
+    }
     return true
   }
 
@@ -160,6 +166,18 @@
     if (tag === 'a' && typeof el.href === 'string' && /^https?:\/\//i.test(el.href)) {
       parts.push(`href=${JSON.stringify(clean(el.href, 200))}`)
     }
+    if (typeof el.getBoundingClientRect === 'function') {
+      const box = el.getBoundingClientRect()
+      if (box && box.width > 0 && box.height > 0) {
+        const off = refs.offsets.get(el) || { x: 0, y: 0 }
+        const cx = Math.round(box.left + off.x + box.width / 2)
+        const cy = Math.round(box.top + off.y + box.height / 2)
+        if (cx >= 0 && cy >= 0 && cx <= vw() && cy <= vh()) {
+          if (tag === 'canvas') parts.push(`@(${cx},${cy}) ${Math.round(box.width)}x${Math.round(box.height)}`)
+          else if (refId) parts.push(`@(${cx},${cy})`)
+        }
+      }
+    }
     return parts.join(' ')
   }
 
@@ -282,6 +300,10 @@
       if (tag === 'img') {
         const alt = clean(getAttr(node, 'alt') || getAttr(node, 'aria-label'), 160)
         if (alt) pushLine(indent, `- img ${JSON.stringify(alt)}`)
+        return
+      }
+      if (tag === 'canvas') {
+        pushLine(indent, `- ${describe(node, null)}`)
         return
       }
       if (tag === 'iframe') {

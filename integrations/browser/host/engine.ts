@@ -47,7 +47,7 @@ export type BrowserStep =
   | { do: 'type'; on?: string; text: string }
   | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
   | { do: 'upload'; on: string }
-  | { do: 'press'; key: string }
+  | { do: 'press'; key: string; repeat?: number; delayMs?: number }
   | { do: 'select'; on: string; option: string }
   | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
   | WaitStep
@@ -68,6 +68,8 @@ interface TypedStep {
   on?: string
   text?: string
   key?: string
+  repeat?: number
+  delayMs?: number
   option?: string
   what?: string
   within?: string
@@ -172,7 +174,7 @@ const FIELDS: Record<Verb, { needs?: readonly Field[]; takes?: readonly Field[] 
   type: { needs: ['text'], takes: ['on'] },
   drag: { takes: ['on', 'to', 'x', 'y', 'toX', 'toY'] },
   upload: { needs: ['on'] },
-  press: { needs: ['key'] },
+  press: { needs: ['key'], takes: ['repeat', 'delayMs'] },
   select: { needs: ['on', 'option'] },
   hover: { takes: ['on', 'x', 'y'] },
   scroll: { takes: ['by', 'dx', 'to', 'x', 'y'] },
@@ -190,7 +192,7 @@ const FIELDS: Record<Verb, { needs?: readonly Field[]; takes?: readonly Field[] 
 const TEXT_FIELDS: readonly string[] = ['url', 'on', 'text', 'key', 'option', 'what', 'within', 'to', 'code', 'button', 'item']
 const BOOL_FIELDS: readonly string[] = ['full', 'annotate', 'submit']
 const NUMBER_FIELDS: readonly string[] = ['x', 'y', 'toX', 'toY']
-const INT_FIELDS: readonly string[] = ['by', 'dx', 'ms', 'clicks']
+const INT_FIELDS: readonly string[] = ['by', 'dx', 'ms', 'clicks', 'repeat', 'delayMs']
 const STEP_FIELDS: readonly string[] = ['do', ...TEXT_FIELDS, ...BOOL_FIELDS, ...NUMBER_FIELDS, ...INT_FIELDS, 'modifiers']
 const WAIT_KINDS = ['text', 'on', 'url', 'ms'] as const
 
@@ -353,6 +355,12 @@ function checkRules(step: TypedStep, say: Say, refused: readonly string[]): void
   }
   if (step.clicks !== undefined && (step.clicks < 1 || step.clicks > 3)) {
     throw Error(say('`clicks` is 1, 2 or 3'))
+  }
+  if (step.repeat !== undefined && (step.repeat < 1 || step.repeat > 30)) {
+    throw Error(say('`repeat` is from 1 to 30'))
+  }
+  if (step.delayMs !== undefined && (step.delayMs < 0 || step.delayMs > 500)) {
+    throw Error(say('`delayMs` is from 0 to 500'))
   }
 
   if (step.do === 'open' && step.url !== undefined) {
