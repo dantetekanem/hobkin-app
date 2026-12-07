@@ -1,0 +1,1 @@
+The user is redirecting the work already in progress. Before the next tool call, briefly say what you’re changing if the plan changed, then act on the latest direction. A tool already running may finish; don’t continue a step the user superseded.

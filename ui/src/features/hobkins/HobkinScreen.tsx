@@ -336,6 +336,7 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
       <AgentLines agentId={hobkinAgentId(id)} hue={hueOf(id)} className="mx-[var(--page-gutter,10%)]" />
       <Conversation
         id={id}
+        split={split}
         prepared={prepared}
         turns={turns}
         cwd={hobkin?.cwd}
@@ -488,6 +489,8 @@ const NO_TURNS: readonly string[] = []
 interface ConversationProps {
   /** The hobkin's id: how many of its newest rows are drawn is kept by it. */
   id: string
+  /** Shown beside a canvas or review panel: user bubbles take the column's full width instead of capping at 72%. */
+  split: boolean
   /** It was made ready unseen: it draws first the turns that drew, kept with its page. */
   prepared: boolean
   turns: readonly ShownTurn[]
@@ -512,7 +515,7 @@ const Conversation = memo(function Conversation(props: ConversationProps) {
   return windowedSteps() ? <WindowedConversation {...props} /> : <ConversationRows {...props} />
 })
 
-function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading }: ConversationProps) {
+function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, loading }: ConversationProps) {
   const still = useStill()
   const live = useHasHost()
   // A kept page opens again where the reader left it (`KeptPage`). Hiding runs this cleanup before the page is hidden.
@@ -560,46 +563,49 @@ function ConversationRows({ id, prepared, turns, cwd, sending, problem, loading 
   }
 
   return (
-    <div
-      ref={scroll.scroller}
-      onScroll={scroll.onScroll}
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
-    >
-      <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="The conversation" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
-        {newest.earlier ? <EarlierSteps row={{ kind: 'held', count: newest.earlier }} onMore={newest.more} /> : null}
-        <ShowStamps>
-          {/* The rows drawn with the page are simply there. Later ones arrive, and nothing leaves with a motion. */}
-          <Arrivals>
-            {newest.shown.map((row) =>
-              row.kind === 'older' ? (
-                saved ? <EarlierSteps key={row.key} row={saved} onMore={readOlder} /> : null
-              ) : row.kind === 'said' ? (
-                <Said key={row.key} text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} />
-              ) : row.kind === 'wake' ? (
-                <ScheduleWakeItem key={row.key} wake={row.wake} at={row.at} />
-              ) : row.kind === 'step' ? (
-                // The same element whether its turn is in flight or over, so a step keeps its place as its turn ends.
-                <StepJob.Provider key={row.key} value={jobOf(row.run)}>
-                  <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
-                </StepJob.Provider>
-              ) : row.kind === 'answer' ? (
-                <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} />
-              ) : row.kind === 'schedule' ? (
-                <ScheduleRunsItem key={row.key} row={row} />
-              ) : null,
-            )}
-          </Arrivals>
-        </ShowStamps>
-        {loading ? <li className="self-center text-[13px] text-muted-foreground">Reading the conversation.</li> : null}
-        {problem ? (
-          <li role="alert" className="self-center text-[13px] text-bad-fg">
-            The conversation could not be read: {problem}
-          </li>
-        ) : null}
-      </ol>
-      {/* Stays just above the talk box while the user reads further up, and takes them back to the newest. */}
-      <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+    // Keep the top fade mask on a non-scrolling wrapper: masking an overflow-y scroll layer directly triggers stale WebKit repaints on scroll.
+    <div className="relative flex min-h-0 flex-1 flex-col [mask-image:linear-gradient(to_bottom,transparent,black_20px)]">
+      <div
+        ref={scroll.scroller}
+        onScroll={scroll.onScroll}
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)]"
+      >
+        <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="The conversation" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
+          {newest.earlier ? <EarlierSteps row={{ kind: 'held', count: newest.earlier }} onMore={newest.more} /> : null}
+          <ShowStamps>
+            {/* The rows drawn with the page are simply there. Later ones arrive, and nothing leaves with a motion. */}
+            <Arrivals>
+              {newest.shown.map((row) =>
+                row.kind === 'older' ? (
+                  saved ? <EarlierSteps key={row.key} row={saved} onMore={readOlder} /> : null
+                ) : row.kind === 'said' ? (
+                  <Said key={row.key} text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} fullWidth={split} />
+                ) : row.kind === 'wake' ? (
+                  <ScheduleWakeItem key={row.key} wake={row.wake} at={row.at} />
+                ) : row.kind === 'step' ? (
+                  // The same element whether its turn is in flight or over, so a step keeps its place as its turn ends.
+                  <StepJob.Provider key={row.key} value={jobOf(row.run)}>
+                    <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
+                  </StepJob.Provider>
+                ) : row.kind === 'answer' ? (
+                  <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} />
+                ) : row.kind === 'schedule' ? (
+                  <ScheduleRunsItem key={row.key} row={row} />
+                ) : null,
+              )}
+            </Arrivals>
+          </ShowStamps>
+          {loading ? <li className="self-center text-[13px] text-muted-foreground">Reading the conversation.</li> : null}
+          {problem ? (
+            <li role="alert" className="self-center text-[13px] text-bad-fg">
+              The conversation could not be read: {problem}
+            </li>
+          ) : null}
+        </ol>
+        {/* Stays just above the talk box while the user reads further up, and takes them back to the newest. */}
+        <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
+          <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+        </div>
       </div>
     </div>
   )
@@ -611,8 +617,8 @@ const rowKey = (row: ShownRow) => row.key
  * step as StepView guesses it, anything else at one row. Rows are measured as they are drawn, and kept, so a guess
  * counts only until then.
  */
-function rowHeight(row: ShownRow, width: number): number {
-  if (row.kind === 'said') return bubbleHeight(row.text, width)
+function rowHeight(row: ShownRow, width: number, fullWidth = false): number {
+  if (row.kind === 'said') return bubbleHeight(row.text, width, fullWidth)
   if (row.kind === 'answer') return (row.turn.reply ? textHeight(row.turn.reply, rowTextWidth(width) * 0.92) : 0) + (whyOf(row.turn) ? 20 : 0)
   if (row.kind === 'step') return stepHeight(row.step, width)
   return 36
@@ -631,7 +637,7 @@ const SPACING = { gap: 12, top: 8, bottom: 12 }
  * are read from its run's saved session by themselves as the place they go comes near the view, and asked again as the
  * feed lets steps go only while they are in view or near it.
  */
-function WindowedConversation({ id, prepared, turns, cwd, sending, problem, loading }: ConversationProps) {
+function WindowedConversation({ id, split, prepared, turns, cwd, sending, problem, loading }: ConversationProps) {
   const still = useStill()
   const live = useHasHost()
   const run = turns.find((turn) => turn.live)?.run ?? null
@@ -648,7 +654,8 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
     const said = pageRows(turns, { sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
     return drawnRows(withRuns(said, schedules, rowTime) as readonly ShownRow[])
   }, [turns, sending, activity, older.steps, cwd, schedules, finished])
-  const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate: rowHeight, walkable: canStand, spacing: SPACING })
+  const estimate = useCallback((row: ShownRow, width: number) => rowHeight(row, width, split), [split])
+  const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate, walkable: canStand, spacing: SPACING })
   const { scroll } = list
   useNewestFirst(id, turnsWithSteps, setDrawn, { turns, rows, known, shown: list.shown, window: NEWEST_STEPS })
 
@@ -671,7 +678,7 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
   const draw = useCallback(
     (row: ShownRow) =>
       row.kind === 'said' ? (
-        <Said text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} />
+        <Said text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} fullWidth={split} />
       ) : row.kind === 'wake' ? (
         <ScheduleWakeItem wake={row.wake} at={row.at} />
       ) : row.kind === 'step' ? (
@@ -684,38 +691,41 @@ function WindowedConversation({ id, prepared, turns, cwd, sending, problem, load
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : null,
-    [id, run, job, live, timeOf, finished],
+    [id, split, run, job, live, timeOf, finished],
   )
 
   return (
-    <div
-      ref={scroll.scroller}
-      onScroll={scroll.onScroll}
-      // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [overflow-anchor:none] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
-    >
-      <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="The conversation" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
-        <ShowStamps>
-          {/* The rows drawn with the page are simply there. A row new to it arrives, and one scrolled back to does not. */}
-          <WindowedRows list={list} draw={draw} />
-        </ShowStamps>
-        {loading ? <li className="self-center text-[13px] text-muted-foreground">Reading the conversation.</li> : null}
-        {problem ? (
-          <li role="alert" className="self-center text-[13px] text-bad-fg">
-            The conversation could not be read: {problem}
-          </li>
-        ) : null}
-      </ol>
-      {/* Stays just above the talk box while the user reads further up, and takes them back to the newest. */}
-      <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+    // Keep the top fade mask on a non-scrolling wrapper: masking an overflow-y scroll layer directly triggers stale WebKit repaints on scroll.
+    <div className="relative flex min-h-0 flex-1 flex-col [mask-image:linear-gradient(to_bottom,transparent,black_20px)]">
+      <div
+        ref={scroll.scroller}
+        onScroll={scroll.onScroll}
+        // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [overflow-anchor:none]"
+      >
+        <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="The conversation" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
+          <ShowStamps>
+            {/* The rows drawn with the page are simply there. A row new to it arrives, and one scrolled back to does not. */}
+            <WindowedRows list={list} draw={draw} />
+          </ShowStamps>
+          {loading ? <li className="self-center text-[13px] text-muted-foreground">Reading the conversation.</li> : null}
+          {problem ? (
+            <li role="alert" className="self-center text-[13px] text-bad-fg">
+              The conversation could not be read: {problem}
+            </li>
+          ) : null}
+        </ol>
+        {/* Stays just above the talk box while the user reads further up, and takes them back to the newest. */}
+        <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
+          <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+        </div>
       </div>
     </div>
   )
 }
 
-// Layout and style containment only: paint containment clips to the rounded corners, cutting the first glyph of a row's time.
-const STEP = 'rounded-[18px] outline-none [contain:layout_style] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]'
+// No CSS containment on transcript rows: WebKit isolated layers inside a scrolling transcript can skip dirty-rect repaints on scroll.
+const STEP = 'rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]'
 
 /**
  * What began a turn, or what the user added while it worked. The user's own words sit on their side, marked as on an
@@ -723,14 +733,15 @@ const STEP = 'rounded-[18px] outline-none [contain:layout_style] focus-visible:[
  * outlined, under who sent them. The row spans the page, so its time stands in the column with the others, and the
  * bubble takes the keyboard's ring.
  */
-function Said({ text, images, stored, id, at, delivery, from = null }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null }) {
+function Said({ text, images, stored, id, at, delivery, from = null, fullWidth = false }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null; fullWidth?: boolean }) {
   const arrival = useArrival()
   return (
-    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none [contain:content]', arrival)}>
+    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none', arrival)}>
       <Stamped at={at} line={from ? 'from' : 'bubble'}>
         <div
           className={cn(
-            'relative w-fit max-w-[72%] rounded-2xl px-3.5 py-2 has-[[data-delivery-check]]:pr-7 text-left text-[15px] leading-relaxed break-words group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+            'relative w-fit rounded-2xl px-3.5 py-2 has-[[data-delivery-check]]:pr-7 text-left text-[15px] leading-relaxed break-words group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+            fullWidth ? 'max-w-full' : 'max-w-[72%]',
             from ? 'rounded-bl-md border border-border' : 'ml-auto rounded-br-md bg-secondary',
           )}
         >

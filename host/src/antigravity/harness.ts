@@ -1,5 +1,5 @@
 import type { ChildProcess, spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,8 +17,9 @@ import { AcpClient, type KeptAcpSessions } from './acp-client.ts'
 import { answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from './asking.ts'
 import type { AntigravityCommands } from './commands.ts'
 import type { AntigravityMcpBridge } from './mcp-bridge.ts'
+import { AcpPromptTurn } from './prompt-turn.ts'
 import type { ReportAntigravityBinding } from './runs.ts'
-import { AntigravityStream } from './stream.ts'
+import { AntigravityStream, userReceipt } from './stream.ts'
 import type { AntigravitySubagents } from './subagents.ts'
 import { antigravityTurnTiming, type AntigravityTurnFacts, type AntigravityTurnTiming } from './timing.ts'
 
@@ -143,6 +144,7 @@ const EFFORTS = new Map([
   ['max', 'max'],
 ])
 const COMPACT_PROMPT = /^\/compact(?:\s|$)/
+const STEER_GUIDANCE = readFileSync(new URL('./prompts/steer.md', import.meta.url), 'utf8').trim()
 
 const clean = (value: unknown) => stripVTControlCharacters(String(value ?? '')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -226,76 +228,164 @@ function readConfigValues(payload: Record<string, unknown>): { model: string | n
   return { model: model ? normalizeAntigravityModel(model) : null, effort }
 }
 
+const NOTE_PREFIX = /^(\[hobkin-note:[0-9a-f-]{36}\])/i
+const CHECKPOINT_POLL_MS = 1500
+const STEER_POLL_MS = 250
+
+/** Stable substring used to recognize a prompt or steered message in Antigravity's `transcript.jsonl`. */
+export function steerMarker(text: string): string {
+  const note = text.match(NOTE_PREFIX)
+  if (note) return note[1]!
+  return text.trim().slice(0, 120)
+}
+
+/** Whether a `USER_INPUT` record's content in `transcript.jsonl` corresponds to `marker`. */
+export function matchesTranscriptUserInput(content: string, marker: string): boolean {
+  if (!marker) return true
+  return content.includes(marker)
+}
+
+interface TranscriptWatch {
+  stop(): void
+  /** True once `transcript.jsonl` has been observed on disk for this session. */
+  readonly present: boolean
+  /** Scans `transcript.jsonl` synchronously for newly appended checkpoints or admitted user inputs. */
+  poll(): void
+  /** Uses a shorter fallback poll interval while steered messages wait for admission. */
+  setFast(fast: boolean): void
+}
+
 /**
  * Watches `~/.gemini/antigravity-cli/brain/<sessionId>/.system_generated/logs/transcript.jsonl` for
- * `CHECKPOINT` records so automatic and manual compactions accurately toggle `compacting: true` -> `?/<window>`.
+ * `CHECKPOINT` compaction records and `USER_INPUT` steer admissions so compaction indicators and mid-turn
+ * delivery receipts reflect when Antigravity actually processes them.
  */
-function watchCheckpoints(
+function watchTranscript(
   brainDir: string,
   sessionId: string,
-  onStart: () => void,
-  onDone: () => void,
-): () => void {
+  callbacks: {
+    onCompactingStart: () => void
+    onCompactingDone: () => void
+    onUserInput: (content: string) => void
+  },
+): TranscriptWatch {
   const file = join(brainDir, sessionId, '.system_generated', 'logs', 'transcript.jsonl')
-  let seenSize = 0
+  let present = false
+  let seenSize = -1
+  let fast = false
+  let stopped = false
+  let watcher: FSWatcher | null = null
+  let timer: NodeJS.Timeout | null = null
   const seenDone = new Set<number>()
   const seenActive = new Set<number>()
+  const seenUserSteps = new Set<number>()
 
-  // Snapshot existing checkpoints on resume so old compactions don't re-trigger.
+  const attachWatcher = () => {
+    if (stopped || watcher || !existsSync(file)) return
+    try {
+      watcher = watch(file, () => scan())
+      watcher.on('error', () => {
+        watcher?.close()
+        watcher = null
+      })
+      watcher.unref?.()
+    } catch {
+      watcher = null
+    }
+  }
+
+  // Snapshot existing checkpoints and user inputs on resume so historical entries never re-trigger.
   try {
     if (existsSync(file)) {
+      present = true
       const content = readFileSync(file, 'utf8')
       seenSize = Buffer.byteLength(content)
       for (const line of content.split('\n')) {
-        if (!line.includes('"CHECKPOINT"')) continue
+        if (!line.includes('"CHECKPOINT"') && !line.includes('"USER_INPUT"')) continue
         try {
           const rec = JSON.parse(line) as Record<string, unknown>
           if (rec.type === 'CHECKPOINT' && typeof rec.step_index === 'number') {
             seenDone.add(rec.step_index)
             seenActive.add(rec.step_index)
+          } else if (rec.type === 'USER_INPUT' && typeof rec.step_index === 'number') {
+            seenUserSteps.add(rec.step_index)
           }
         } catch {
           // Ignored.
         }
       }
+      attachWatcher()
     }
   } catch {
     // File not created yet.
   }
 
-  const timer = setInterval(() => {
+  const scan = () => {
+    if (stopped) return
     try {
       const stat = statSync(file)
-      if (stat.size <= seenSize) return
+      present = true
+      attachWatcher()
+      if (seenSize >= 0 && stat.size <= seenSize) return
       const content = readFileSync(file, 'utf8')
       seenSize = Buffer.byteLength(content)
       for (const line of content.split('\n')) {
-        if (!line.includes('"CHECKPOINT"')) continue
+        if (!line.includes('"CHECKPOINT"') && !line.includes('"USER_INPUT"')) continue
         let rec: unknown
         try {
           rec = JSON.parse(line)
         } catch {
           continue
         }
-        if (!isRecord(rec) || rec.type !== 'CHECKPOINT' || typeof rec.step_index !== 'number') continue
+        if (!isRecord(rec) || typeof rec.step_index !== 'number') continue
         const idx = rec.step_index
-        if (rec.status === 'DONE') {
-          if (!seenDone.has(idx)) {
-            seenDone.add(idx)
-            onDone()
+        if (rec.type === 'CHECKPOINT') {
+          if (rec.status === 'DONE') {
+            if (!seenDone.has(idx)) {
+              seenDone.add(idx)
+              callbacks.onCompactingDone()
+            }
+          } else if (!seenActive.has(idx)) {
+            seenActive.add(idx)
+            callbacks.onCompactingStart()
           }
-        } else if (!seenActive.has(idx)) {
-          seenActive.add(idx)
-          onStart()
+        } else if (rec.type === 'USER_INPUT' && !seenUserSteps.has(idx)) {
+          seenUserSteps.add(idx)
+          callbacks.onUserInput(textOf(rec.content))
         }
       }
     } catch {
       // Transcript not ready yet.
     }
-  }, 1500)
-  timer.unref()
+  }
 
-  return () => clearInterval(timer)
+  const scheduleTimer = () => {
+    if (stopped) return
+    if (timer) clearInterval(timer)
+    timer = setInterval(scan, fast ? STEER_POLL_MS : CHECKPOINT_POLL_MS)
+    timer.unref()
+  }
+  scheduleTimer()
+
+  return {
+    get present() {
+      return present
+    },
+    poll: scan,
+    setFast(next: boolean) {
+      if (fast === next || stopped) return
+      fast = next
+      scheduleTimer()
+    },
+    stop() {
+      if (stopped) return
+      stopped = true
+      if (timer) clearInterval(timer)
+      timer = null
+      watcher?.close()
+      watcher = null
+    },
+  }
 }
 
 function timed(result: AntigravityHarnessResult, timing: AntigravityTurnTiming, root: string | undefined): AntigravityHarnessResult {
@@ -435,7 +525,8 @@ async function runTurn(
   let stopping = false
   let forced = false
   let promptActive = false
-  let unwatchCheckpoints = () => {}
+  let transcriptWatch: TranscriptWatch | null = null
+  let onStreamUpdate: (kind: string) => void = () => {}
   const askingControllers = new Set<AbortController>()
   let askQueue = Promise.resolve()
 
@@ -494,6 +585,7 @@ async function runTurn(
       const { events, lines } = stream.acceptUpdate(update)
       writeSession(lines)
       emit(events)
+      onStreamUpdate(textOf(update.sessionUpdate))
     },
     onRequest: async (method, params) => {
       if (method !== 'session/request_permission' && method !== 'elicitation/create') {
@@ -689,30 +781,67 @@ async function runTurn(
     writeSession(opened.lines)
     emit(opened.events)
 
-    // Watch `transcript.jsonl` for automatic and manual `CHECKPOINT` compaction records.
-    const brainDir = setup.brainDir ?? join(homedir(), '.gemini', 'antigravity-cli', 'brain')
-    unwatchCheckpoints = watchCheckpoints(
-      brainDir,
-      sessionId!,
-      () => emit(stream.beginCompacting()),
-      () => emit(stream.endCompacting()),
-    )
-
     // Register mid-turn message steering, follow-ups, interrupts, and take-back with Hobkin's runner.
     interface QueuedPrompt {
       text: string
       images?: ImageContent[]
       emitReceipt?: boolean
     }
-    interface ActivePrompt {
-      seq: number
-      promise: Promise<Record<string, unknown>>
+    interface PendingSteer {
+      text: string
+      images?: ImageContent[]
       isCompact: boolean
+      admitted: boolean
+      confirmedByReply?: boolean
+      marker: string
     }
     const followUpQueue: QueuedPrompt[] = []
+    const pendingSteers: PendingSteer[] = []
+    const basePromptsPending: string[] = []
     let interruptedWith: QueuedPrompt | null = null
-    let promptSeq = 0
-    let activePrompt: ActivePrompt | null = null
+    let turn: AcpPromptTurn | null = null
+
+    const flushAdmittedSteers = (turnFinished = false) => {
+      while (pendingSteers.length > 0) {
+        const next = pendingSteers[0]!
+        const useReply = next.confirmedByReply && (!transcriptWatch?.present || turnFinished)
+        if ((!next.admitted && !useReply) || (!turnFinished && stream.hasRunningTools)) break
+        pendingSteers.shift()
+        const steered = stream.recordUserMessage(next.text, next.images, next.isCompact, !next.admitted && useReply)
+        writeSession(steered.lines)
+        emit(steered.events)
+      }
+      transcriptWatch?.setFast(pendingSteers.some((entry) => !entry.admitted))
+    }
+
+    // Watch `transcript.jsonl` for automatic/manual `CHECKPOINT` compactions and actual `USER_INPUT` steer admissions.
+    const brainDir = setup.brainDir ?? join(homedir(), '.gemini', 'antigravity-cli', 'brain')
+    transcriptWatch = watchTranscript(brainDir, sessionId!, {
+      onCompactingStart: () => emit(stream.beginCompacting()),
+      onCompactingDone: () => emit(stream.endCompacting()),
+      onUserInput: (content) => {
+        if (basePromptsPending.length > 0 && matchesTranscriptUserInput(content, basePromptsPending[0]!)) {
+          basePromptsPending.shift()
+          return
+        }
+        const matchIndex = pendingSteers.findIndex((entry) => !entry.admitted && matchesTranscriptUserInput(content, entry.marker))
+        if (matchIndex >= 0) {
+          pendingSteers[matchIndex]!.admitted = true
+          flushAdmittedSteers()
+        }
+      },
+    })
+
+    onStreamUpdate = (kind) => {
+      if (pendingSteers.length === 0) return
+      if (
+        pendingSteers.some((entry) => !entry.admitted) &&
+        (kind === 'tool_call_update' || kind === 'usage_update' || kind === 'agent_thought_chunk' || kind === 'agent_message_chunk')
+      ) {
+        transcriptWatch?.poll()
+      }
+      flushAdmittedSteers()
+    }
 
     try {
       onReady(async (message, images, how = 'steer') => {
@@ -729,28 +858,52 @@ async function runTurn(
           return { disposition: 'queued' as const }
         }
         if (how === 'interrupt') {
+          transcriptWatch?.poll()
+          flushAdmittedSteers()
+          pendingSteers.length = 0
+          transcriptWatch?.setFast(false)
           const unsent = followUpQueue.splice(0).map((m) => m.text)
           interruptedWith = { text, images, emitReceipt: true }
           client.notify('session/cancel', { sessionId })
           return { disposition: 'queued' as const, ...(unsent.length ? { unsent } : {}) }
         }
-        // Default (`steer`): sending a concurrent `session/prompt` over ACP causes `agy acp` to resolve the
-        // superseded `session/prompt` immediately and transfer turn ownership to this new `session/prompt`.
-        // Record the user message + emit its delivery receipt (`message_end` role=user) and advance `activePrompt`
-        // so the turn loop keeps awaiting the steered prompt to completion.
-        const isSteerCompact = COMPACT_PROMPT.test(text.trimStart())
-        const steered = stream.recordUserMessage(text, images, isSteerCompact)
-        writeSession(steered.lines)
-        emit(steered.events)
-
-        const steerPromise = client.send(
-          'session/prompt',
-          { sessionId, prompt: buildPromptBlocks(text, images) },
-          0,
-        )
-        // Prevent unhandled rejection if a later steer supersedes this prompt before the loop awaits it.
-        steerPromise.catch(() => {})
-        activePrompt = { seq: ++promptSeq, promise: steerPromise, isCompact: isSteerCompact }
+        // Default (`steer`): sending a concurrent `session/prompt` over ACP queues the message inside `agy acp` for the
+        // next step boundary (after the in-flight model/tool step finishes) and transfers turn ownership to this prompt.
+        // Hold the delivery receipt (`message_end` role=user) until `agy` admits it so the UI shows it queued above the
+        // box and session JSONL never splits an in-flight toolCall from its toolResult.
+        if (!turn) throw Object.assign(Error('That check has finished.'), { notQueued: true })
+        await turn.steer(() => {
+          if (stopping || forced || interruptedWith || !client.alive) {
+            throw Object.assign(Error('That turn is stopping.'), { notQueued: true })
+          }
+          transcriptWatch?.poll()
+          const words = text.replace(NOTE_PREFIX, '').trimStart()
+          const compact = COMPACT_PROMPT.test(words)
+          const entry: PendingSteer = { text, images, isCompact: compact, admitted: false, marker: steerMarker(text) }
+          pendingSteers.push(entry)
+          transcriptWatch?.setFast(true)
+          // Keep the UUID for transcript matching. Don't wrap slash commands or inter-agent envelopes.
+          const prompt = NOTE_PREFIX.test(text) && !words.startsWith('/') ? `${STEER_GUIDANCE}\n\n${text}` : text
+          const reply = client.send('session/prompt', { sessionId, prompt: buildPromptBlocks(prompt, images) }, 0).then(
+            (result) => {
+              if (result.stopReason && result.stopReason !== 'cancelled') {
+                entry.confirmedByReply = true
+                flushAdmittedSteers()
+              }
+              return result
+            },
+            (error: unknown) => {
+              const index = pendingSteers.indexOf(entry)
+              if (index >= 0) pendingSteers.splice(index, 1)
+              flushAdmittedSteers()
+              if (error instanceof Error && 'code' in error && typeof error.code === 'number') {
+                throw Object.assign(error, { notQueued: true })
+              }
+              throw error
+            },
+          )
+          return { reply, compact }
+        })
         return { disposition: 'queued' as const }
       })
     } catch {
@@ -769,7 +922,8 @@ async function runTurn(
       nextPrompt = null
       const isCompact = COMPACT_PROMPT.test(current.text.trimStart())
 
-      const started = stream.beginPrompt(current.text, current.images, isCompact, current.emitReceipt === true)
+      basePromptsPending.push(steerMarker(current.text))
+      const started = stream.beginPrompt(current.text, current.images, isCompact)
       writeSession(started.lines)
       emit(started.events)
 
@@ -778,46 +932,20 @@ async function runTurn(
       let response: Record<string, unknown>
       let finalCompact = isCompact
       try {
-        let mySeq = ++promptSeq
-        let myPromise = client.send(
-          'session/prompt',
-          {
-            sessionId: sessionId!,
-            prompt: buildPromptBlocks(current.text, current.images),
-          },
-          0,
-        )
-        myPromise.catch(() => {})
-        activePrompt = { seq: mySeq, promise: myPromise, isCompact }
-
-        // Keep awaiting until the latest steered `session/prompt` completes.
-        while (true) {
-          try {
-            response = await myPromise
-          } catch (error) {
-            if (activePrompt && activePrompt.seq !== mySeq && !stopping && !forced) {
-              mySeq = activePrompt.seq
-              myPromise = activePrompt.promise
-              finalCompact = activePrompt.isCompact
-              continue
-            }
-            throw error
-          }
-          if (activePrompt && activePrompt.seq !== mySeq && !stopping && !forced) {
-            // Preserve any partial token usage reported on the superseded prompt before following the steer.
-            stream.recordUsage(response)
-            const partialUsage = isRecord(response.usage) ? response.usage : null
-            if (partialUsage) timing.observeUsage(partialUsage, false)
-            mySeq = activePrompt.seq
-            myPromise = activePrompt.promise
-            finalCompact = activePrompt.isCompact
-            continue
-          }
-          break
-        }
+        const reply = client.send('session/prompt', { sessionId, prompt: buildPromptBlocks(current.text, current.images) }, 0).then((result) => {
+          if (current.emitReceipt && result.stopReason && result.stopReason !== 'cancelled') emit([userReceipt(current.text, current.images)])
+          return result
+        })
+        turn = new AcpPromptTurn({ reply, compact: isCompact }, (partial) => {
+          stream.recordUsage(partial)
+          if (isRecord(partial.usage)) timing.observeUsage(partial.usage, false)
+        })
+        const finished = await turn.finish()
+        response = finished.response
+        finalCompact = finished.compact
       } finally {
         promptActive = false
-        activePrompt = null
+        turn = null
       }
 
       if (interruptedWith && !stopping && !forced) {
@@ -828,6 +956,11 @@ async function runTurn(
         interruptedWith = null
         nextPrompt = replacement
         continue
+      }
+
+      if (!stopping && !forced) {
+        transcriptWatch.poll()
+        if (textOf(response.stopReason) !== 'cancelled') flushAdmittedSteers(true)
       }
 
       const usage = isRecord(response.usage) ? response.usage : null
@@ -849,7 +982,8 @@ async function runTurn(
     turnError = clean((error as Error | null)?.message ?? error).trim() || 'Antigravity CLI failed.'
   } finally {
     promptActive = false
-    unwatchCheckpoints()
+    onStreamUpdate = () => {}
+    transcriptWatch?.stop()
     abortAllAsking()
     request.signal?.removeEventListener('abort', stop)
     setup.subagents?.finishRun(runId)

@@ -65,36 +65,39 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
 
   return (
     <div className="relative h-full min-h-0">
-      <div
-        ref={scroll.scroller}
-        onScroll={scroll.onScroll}
-        role="log"
-        aria-label="Messages"
-        // What scrolls up under the header fades over the padding at the top, so no line is cut flat.
-        className="scroll-quiet h-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4 [mask-image:linear-gradient(to_bottom,transparent,black_16px)]"
-      >
-        <ol ref={scroll.content} className="mx-auto flex max-w-[640px] flex-col gap-5 pb-2 pl-[6px]">
-          {label ? (
-            <li className="flex justify-center">
-              <span className="eyebrow rounded-full bg-surface-2 px-2.5 py-1">{label}</span>
-            </li>
-          ) : null}
-          {days.length === 0 ? <li className="py-10 text-center text-[14px] text-muted-foreground">{empty}</li> : null}
-          {days.map((day) => (
-            <li key={day.key}>
-              <h2
-                className="eyebrow mb-3 flex items-center gap-3 before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
-              >
-                {day.label}
-              </h2>
-              <ol className="flex flex-col [&>li+li]:mt-4 [&>li[data-notice]+li[data-notice]]:mt-1">
-                {day.entries.map((entry) => (
-                  <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} />
-                ))}
-              </ol>
-            </li>
-          ))}
-        </ol>
+      {/* Keep the top fade mask on a non-scrolling wrapper so WebKit scrolls a clean unmasked layer. */}
+      <div className="h-full [mask-image:linear-gradient(to_bottom,transparent,black_16px)]">
+        <div
+          ref={scroll.scroller}
+          onScroll={scroll.onScroll}
+          role="log"
+          aria-label="Messages"
+          // What scrolls up under the header fades over the padding at the top, so no line is cut flat.
+          className="scroll-quiet h-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4"
+        >
+          <ol ref={scroll.content} className="mx-auto flex max-w-[640px] flex-col gap-5 pb-2 pl-[6px]">
+            {label ? (
+              <li className="flex justify-center">
+                <span className="eyebrow rounded-full bg-surface-2 px-2.5 py-1">{label}</span>
+              </li>
+            ) : null}
+            {days.length === 0 ? <li className="py-10 text-center text-[14px] text-muted-foreground">{empty}</li> : null}
+            {days.map((day) => (
+              <li key={day.key}>
+                <h2
+                  className="eyebrow mb-3 flex items-center gap-3 before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
+                >
+                  {day.label}
+                </h2>
+                <ol className="flex flex-col [&>li+li]:mt-4 [&>li[data-notice]+li[data-notice]]:mt-1">
+                  {day.entries.map((entry) => (
+                    <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} />
+                  ))}
+                </ol>
+              </li>
+            ))}
+          </ol>
+        </div>
       </div>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">

@@ -151,27 +151,32 @@ function WholeExchange({ timeOf, turnStart, ended, cwd, word, sample }: Exchange
   useEffect(() => (scroll.scroller.current ? handOffCanvasFocus(scroll.scroller.current) : undefined), [scroll.scroller])
 
   return (
+    // Keep the top fade mask and entrance transform on a non-scrolling wrapper so WebKit scrolls a clean unmasked layer.
     <motion.div
-      ref={scroll.scroller}
-      onScroll={scroll.onScroll}
-      tabIndex={-1}
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] outline-none [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
+      className="relative flex min-h-0 flex-1 flex-col [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
       initial={holdStill({ opacity: 0, transform: 'translateY(24px)' }, still)}
       animate={holdStill({ opacity: 1, transform: 'translateY(0px)', transition: { transform: spring.rise, opacity: { duration: 0.24, delay: 0.06 } } }, still)}
     >
-      <ol ref={scroll.content} aria-label="What hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
-        <ShowStamps>
-          {/* The steps drawn with the mind are simply there. Later ones arrive, and nothing leaves with a motion. */}
-          <Arrivals>
-            {steps.map((step) => (
-              <StepItem key={step.key} step={step} timeOf={timeOf} ended={ended} />
-            ))}
-          </Arrivals>
-          {word ? <Quiet word={word} entries={entries} timeOf={timeOf} turnStart={turnStart} /> : null}
-        </ShowStamps>
-        {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is hobkin's own main agent, as it works.</li> : null}
-      </ol>
-      <ToNewest pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+      <div
+        ref={scroll.scroller}
+        onScroll={scroll.onScroll}
+        tabIndex={-1}
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] outline-none"
+      >
+        <ol ref={scroll.content} aria-label="What hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
+          <ShowStamps>
+            {/* The steps drawn with the mind are simply there. Later ones arrive, and nothing leaves with a motion. */}
+            <Arrivals>
+              {steps.map((step) => (
+                <StepItem key={step.key} step={step} timeOf={timeOf} ended={ended} />
+              ))}
+            </Arrivals>
+            {word ? <Quiet word={word} entries={entries} timeOf={timeOf} turnStart={turnStart} /> : null}
+          </ShowStamps>
+          {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is hobkin's own main agent, as it works.</li> : null}
+        </ol>
+        <ToNewest pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+      </div>
     </motion.div>
   )
 }
@@ -216,24 +221,29 @@ function WindowedExchange({ timeOf, turnStart, ended, cwd, word, sample }: Excha
   const draw = useCallback((step: Step) => <StepItem step={step} timeOf={timeOf} ended={ended} />, [timeOf, ended])
 
   return (
+    // Keep the top fade mask and entrance transform on a non-scrolling wrapper so WebKit scrolls a clean unmasked layer.
     <motion.div
-      ref={scroll.scroller}
-      onScroll={scroll.onScroll}
-      tabIndex={-1}
-      // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] outline-none [overflow-anchor:none] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
+      className="relative flex min-h-0 flex-1 flex-col [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
       initial={holdStill({ opacity: 0, transform: 'translateY(24px)' }, still)}
       animate={holdStill({ opacity: 1, transform: 'translateY(0px)', transition: { transform: spring.rise, opacity: { duration: 0.24, delay: 0.06 } } }, still)}
     >
-      <ol ref={scroll.content} aria-label="What hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
-        <ShowStamps>
-          {/* The steps drawn with the mind are simply there. A step new to it arrives, and one scrolled back to does not. */}
-          <WindowedRows list={list} draw={draw} />
-          {word ? <Quiet word={word} entries={entries} timeOf={timeOf} turnStart={turnStart} /> : null}
-        </ShowStamps>
-        {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is hobkin's own main agent, as it works.</li> : null}
-      </ol>
-      <ToNewest pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+      <div
+        ref={scroll.scroller}
+        onScroll={scroll.onScroll}
+        tabIndex={-1}
+        // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] outline-none [overflow-anchor:none]"
+      >
+        <ol ref={scroll.content} aria-label="What hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
+          <ShowStamps>
+            {/* The steps drawn with the mind are simply there. A step new to it arrives, and one scrolled back to does not. */}
+            <WindowedRows list={list} draw={draw} />
+            {word ? <Quiet word={word} entries={entries} timeOf={timeOf} turnStart={turnStart} /> : null}
+          </ShowStamps>
+          {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is hobkin's own main agent, as it works.</li> : null}
+        </ol>
+        <ToNewest pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+      </div>
     </motion.div>
   )
 }

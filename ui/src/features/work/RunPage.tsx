@@ -113,7 +113,7 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
         context={context}
       />
       {agent ? <AgentLines agentId={agentId} hue={hue} className="mx-[var(--page-gutter,10%)]" /> : null}
-      <Exchange agentId={agentId} hue={hue} question={question} waiting={waiting} idle={idle} />
+      <Exchange agentId={agentId} split={split} hue={hue} question={question} waiting={waiting} idle={idle} />
     </PartFrame>
   )
 }
@@ -143,6 +143,7 @@ const Exchange = memo(function Exchange(props: ExchangeProps) {
 
 interface ExchangeProps {
   agentId: string
+  split: boolean
   hue: number
   question?: string
   waiting: boolean
@@ -155,7 +156,7 @@ function itemTime(item: ExchangeItem): number | null {
   return atOf(item) ?? null
 }
 
-function ExchangeSteps({ agentId, hue, question, waiting, idle }: ExchangeProps) {
+function ExchangeSteps({ agentId, split, hue, question, waiting, idle }: ExchangeProps) {
   const activity = useAgentActivity(agentId)
   const still = useStill()
   const live = useHasHost()
@@ -214,47 +215,50 @@ function ExchangeSteps({ agentId, hue, question, waiting, idle }: ExchangeProps)
   const empty = rows.length === 0 && !question && !thinking
 
   return (
-    <div
-      ref={scroll.scroller}
-      onScroll={scroll.onScroll}
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
-    >
-      <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="What the agent has done" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
-        {question ? (
-          <li data-step="question" tabIndex={-1} className="flex flex-col gap-2 rounded-[18px] outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
-            <QuestionBubble hue={hue} question={question} waiting={waiting} />
-            <p className="flex h-6 items-center self-start pl-8 text-[12px] text-muted-foreground">{waiting ? 'Your answer goes in the box below.' : 'Answered.'}</p>
-          </li>
-        ) : null}
-        {earlier ? <EarlierSteps row={earlier} onMore={showEarlier} /> : null}
-        <ShowStamps>
-          {/* The steps drawn with the page are simply there. Later ones arrive, and nothing leaves with a motion. */}
-          <Arrivals>
-            <StepJob.Provider value={job}>
-              {newest.shown.map((item) =>
-                item.kind === 'note' ? (
-                  <Said key={item.key} note={item.note} />
-                ) : item.kind === 'schedule' ? (
-                  <ScheduleRunsItem key={item.key} row={item} />
-                ) : (
-                  <StepItem key={item.key} step={item} timeOf={activity!.timeOf} ended={activity!.ended} />
-                ),
-              )}
-            </StepJob.Provider>
-            {/* That it thinks is said by the line over the talk box (`ThinkingLine`), not by a row here. */}
-            {thinking ? null : <AgentWaits key="waits" agentId={agentId} />}
-          </Arrivals>
-        </ShowStamps>
-        {empty ? <li className="self-center text-[13px] text-muted-foreground">No steps yet. They draw here as it works.</li> : null}
-        {activity?.sample ? (
-          <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is the agent's own work, as it happens.</li>
-        ) : !live && notes?.length ? (
-          <li className="self-end text-[12px] text-muted-foreground">Sample data. The host will deliver these to the agent as it works.</li>
-        ) : null}
-      </ol>
-      {/* Stays just above the talk box while the user reads further up, and takes them back to the newest step. */}
-      <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+    // Keep the top fade mask on a non-scrolling wrapper: masking an overflow-y scroll layer directly triggers stale WebKit repaints on scroll.
+    <div className="relative flex min-h-0 flex-1 flex-col [mask-image:linear-gradient(to_bottom,transparent,black_20px)]">
+      <div
+        ref={scroll.scroller}
+        onScroll={scroll.onScroll}
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)]"
+      >
+        <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="What the agent has done" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
+          {question ? (
+            <li data-step="question" tabIndex={-1} className="flex flex-col gap-2 rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
+              <QuestionBubble hue={hue} question={question} waiting={waiting} />
+              <p className="flex h-6 items-center self-start pl-8 text-[12px] text-muted-foreground">{waiting ? 'Your answer goes in the box below.' : 'Answered.'}</p>
+            </li>
+          ) : null}
+          {earlier ? <EarlierSteps row={earlier} onMore={showEarlier} /> : null}
+          <ShowStamps>
+            {/* The steps drawn with the page are simply there. Later ones arrive, and nothing leaves with a motion. */}
+            <Arrivals>
+              <StepJob.Provider value={job}>
+                {newest.shown.map((item) =>
+                  item.kind === 'note' ? (
+                    <Said key={item.key} note={item.note} fullWidth={split} />
+                  ) : item.kind === 'schedule' ? (
+                    <ScheduleRunsItem key={item.key} row={item} />
+                  ) : (
+                    <StepItem key={item.key} step={item} timeOf={activity!.timeOf} ended={activity!.ended} />
+                  ),
+                )}
+              </StepJob.Provider>
+              {/* That it thinks is said by the line over the talk box (`ThinkingLine`), not by a row here. */}
+              {thinking ? null : <AgentWaits key="waits" agentId={agentId} />}
+            </Arrivals>
+          </ShowStamps>
+          {empty ? <li className="self-center text-[13px] text-muted-foreground">No steps yet. They draw here as it works.</li> : null}
+          {activity?.sample ? (
+            <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is the agent's own work, as it happens.</li>
+          ) : !live && notes?.length ? (
+            <li className="self-end text-[12px] text-muted-foreground">Sample data. The host will deliver these to the agent as it works.</li>
+          ) : null}
+        </ol>
+        {/* Stays just above the talk box while the user reads further up, and takes them back to the newest step. */}
+        <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
+          <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+        </div>
       </div>
     </div>
   )
@@ -265,8 +269,8 @@ type QuestionRow = { kind: 'question'; key: 'question'; question: string }
 type RunRow = ExchangeItem | RunsRow | QuestionRow
 const runRowKey = (row: RunRow) => row.key
 /** How tall a row not drawn yet is guessed to be in a list `width` pixels wide: a message's bubble by its words, the question with its line, a step as StepView guesses it. */
-function runRowHeight(row: RunRow, width: number): number {
-  if (row.kind === 'note') return bubbleHeight(row.note.text, width)
+function runRowHeight(row: RunRow, width: number, fullWidth = false): number {
+  if (row.kind === 'note') return bubbleHeight(row.note.text, width, fullWidth)
   if (row.kind === 'question') return 84
   if (row.kind === 'schedule') return 36
   return stepHeight(row, width)
@@ -280,7 +284,7 @@ const RUN_SPACING = { gap: 12, top: 8, bottom: 12 }
  * "Show 40 more": the run's older steps are read from its saved session by themselves as its first step comes near the
  * view, and asked again as the feed lets steps go only while they are in view or near it.
  */
-function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangeProps) {
+function WindowedExchange({ agentId, split, hue, question, waiting, idle }: ExchangeProps) {
   const activity = useAgentActivity(agentId)
   const still = useStill()
   const live = useHasHost()
@@ -310,7 +314,8 @@ function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangePro
     const steps = withRuns(items, runs, itemTime)
     return question ? [{ kind: 'question', key: 'question', question }, ...steps] : steps
   }, [items, runs, question])
-  const list = useWindowedList({ name: agentId, rows, keyOf: runRowKey, estimate: runRowHeight, spacing: RUN_SPACING })
+  const estimate = useCallback((row: RunRow, width: number) => runRowHeight(row, width, split), [split])
+  const list = useWindowedList({ name: agentId, rows, keyOf: runRowKey, estimate, spacing: RUN_SPACING })
   const { scroll } = list
 
   // The run's older steps go before its first step: the pages read so far, then the feed.
@@ -334,50 +339,53 @@ function WindowedExchange({ agentId, hue, question, waiting, idle }: ExchangePro
   const draw = useCallback(
     (row: RunRow) =>
       row.kind === 'question' ? (
-        <li data-step="question" tabIndex={-1} className="flex flex-col gap-2 rounded-[18px] outline-none [contain:content] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
+        <li data-step="question" tabIndex={-1} className="flex flex-col gap-2 rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
           <QuestionBubble hue={hue} question={row.question} waiting={waiting} />
           <p className="flex h-6 items-center self-start pl-8 text-[12px] text-muted-foreground">{waiting ? 'Your answer goes in the box below.' : 'Answered.'}</p>
         </li>
       ) : row.kind === 'note' ? (
-        <Said note={row.note} />
+        <Said note={row.note} fullWidth={split} />
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : timeOf ? (
         <StepItem step={row} timeOf={timeOf} ended={ended} />
       ) : null,
-    [hue, waiting, timeOf, ended],
+    [hue, waiting, split, timeOf, ended],
   )
   const thinking = activity !== null && !waiting && !idle && pauseOf(activity.entries, { ended: activity.ended }) === 'thinking'
   const empty = rows.length === 0 && !thinking
 
   return (
-    <div
-      ref={scroll.scroller}
-      onScroll={scroll.onScroll}
-      // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
-      className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [overflow-anchor:none] [mask-image:linear-gradient(to_bottom,transparent,black_20px)]"
-    >
-      <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="What the agent has done" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
-        <ShowStamps>
-          {/* The rows drawn with the page are simply there. A row new to it arrives, and one scrolled back to does not. */}
-          <StepJob.Provider value={job}>
-            <WindowedRows list={list} draw={draw} />
-          </StepJob.Provider>
-          <Arrivals>
-            {/* That it thinks is said by the line over the talk box (`ThinkingLine`), not by a row here. */}
-            {thinking ? null : <AgentWaits key="waits" agentId={agentId} />}
-          </Arrivals>
-        </ShowStamps>
-        {empty ? <li className="self-center text-[13px] text-muted-foreground">No steps yet. They draw here as it works.</li> : null}
-        {activity?.sample ? (
-          <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is the agent's own work, as it happens.</li>
-        ) : !live && notes?.length ? (
-          <li className="self-end text-[12px] text-muted-foreground">Sample data. The host will deliver these to the agent as it works.</li>
-        ) : null}
-      </ol>
-      {/* Stays just above the talk box while the user reads further up, and takes them back to the newest step. */}
-      <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
-        <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+    // Keep the top fade mask on a non-scrolling wrapper: masking an overflow-y scroll layer directly triggers stale WebKit repaints on scroll.
+    <div className="relative flex min-h-0 flex-1 flex-col [mask-image:linear-gradient(to_bottom,transparent,black_20px)]">
+      <div
+        ref={scroll.scroller}
+        onScroll={scroll.onScroll}
+        // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [overflow-anchor:none]"
+      >
+        <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="What the agent has done" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
+          <ShowStamps>
+            {/* The rows drawn with the page are simply there. A row new to it arrives, and one scrolled back to does not. */}
+            <StepJob.Provider value={job}>
+              <WindowedRows list={list} draw={draw} />
+            </StepJob.Provider>
+            <Arrivals>
+              {/* That it thinks is said by the line over the talk box (`ThinkingLine`), not by a row here. */}
+              {thinking ? null : <AgentWaits key="waits" agentId={agentId} />}
+            </Arrivals>
+          </ShowStamps>
+          {empty ? <li className="self-center text-[13px] text-muted-foreground">No steps yet. They draw here as it works.</li> : null}
+          {activity?.sample ? (
+            <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is the agent's own work, as it happens.</li>
+          ) : !live && notes?.length ? (
+            <li className="self-end text-[12px] text-muted-foreground">Sample data. The host will deliver these to the agent as it works.</li>
+          ) : null}
+        </ol>
+        {/* Stays just above the talk box while the user reads further up, and takes them back to the newest step. */}
+        <div className="pointer-events-none sticky bottom-3 z-10 flex h-0 justify-center">
+          <NewestMessageControl pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
+        </div>
       </div>
     </div>
   )
@@ -417,12 +425,17 @@ function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: bo
 }
 
 /** What the user said to the agent, on their side, timed by when they pressed Enter. The bubble takes the keyboard's ring. */
-function Said({ note }: { note: AgentNote }) {
+function Said({ note, fullWidth = false }: { note: AgentNote; fullWidth?: boolean }) {
   const arrival = useArrival()
   return (
-    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none [contain:content]', arrival)}>
+    <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none', arrival)}>
       <Stamped at={note.at} line="bubble">
-        <div className="relative ml-auto w-fit max-w-[72%] rounded-2xl rounded-br-md bg-secondary px-3.5 py-2 has-[[data-delivery-check]]:pr-7 text-left text-[15px] leading-relaxed break-words whitespace-pre-wrap group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
+        <div
+          className={cn(
+            'relative ml-auto w-fit rounded-2xl rounded-br-md bg-secondary px-3.5 py-2 has-[[data-delivery-check]]:pr-7 text-left text-[15px] leading-relaxed break-words whitespace-pre-wrap group-focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+            fullWidth ? 'max-w-full' : 'max-w-[72%]',
+          )}
+        >
           {note.images ? <SentImages attachments={note.images} /> : null}
           {note.text}
           <DeliveryMark delivery={note.delivery} why={note.why} />

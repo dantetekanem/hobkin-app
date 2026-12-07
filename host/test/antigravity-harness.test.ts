@@ -9,7 +9,14 @@ import { atomicJson, initialize } from 'hobkin/src/cli/config.mjs'
 import { ANTIGRAVITY_DEFAULTS } from '#shared/protocol/antigravity.ts'
 import { KeptAcpSessions } from '../src/antigravity/acp-client.ts'
 import { AntigravityCommands } from '../src/antigravity/commands.ts'
-import { runAntigravityHarness, type AntigravityChild, type AntigravityHarnessOptions, type AntigravityHarnessRequest } from '../src/antigravity/harness.ts'
+import {
+  matchesTranscriptUserInput,
+  runAntigravityHarness,
+  steerMarker,
+  type AntigravityChild,
+  type AntigravityHarnessOptions,
+  type AntigravityHarnessRequest,
+} from '../src/antigravity/harness.ts'
 
 /** Writes an executable fake `agy` script speaking ACP v1 JSON-RPC 2.0 over stdio. */
 function makeFakeAgy(dir: string, logFile: string): string {
@@ -666,5 +673,189 @@ test('Hobkins.tell injects multiple <hobkin-message> updates mid-turn into an ac
     await app.close()
     kept.closeAll()
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('runAntigravityHarness holds steer receipts until transcript USER_INPUT admission and keeps toolCall/toolResult paired', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hobkin-agy-admit-'))
+  const brainDir = join(dir, 'brain')
+  const sessionId = 'agy-admit-1'
+  const logDir = join(brainDir, sessionId, '.system_generated', 'logs')
+  mkdirSync(logDir, { recursive: true })
+  const transcriptFile = join(logDir, 'transcript.jsonl')
+  const sessionFile = join(dir, 'session.jsonl')
+  const fakeAgy = join(dir, 'fake-agy-admit')
+
+  // Fake agy that writes USER_INPUT to transcript.jsonl only after the active tool completes (matching real `agy acp`).
+  const js = `#!/usr/bin/env node
+const fs = require('node:fs');
+const readline = require('node:readline');
+const transcriptFile = ${JSON.stringify(transcriptFile)};
+const sessionId = ${JSON.stringify(sessionId)};
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+let stepIndex = 0;
+const appendTranscript = (rec) => fs.appendFileSync(transcriptFile, JSON.stringify({ step_index: stepIndex++, ...rec }) + '\\n');
+let active = null;
+const queuedSteers = [];
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId, configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }] } });
+    return;
+  }
+  if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === 'session/cancel') {
+    if (active) {
+      const cur = active;
+      active = null;
+      queuedSteers.length = 0;
+      send({ jsonrpc: '2.0', id: cur.id, result: { stopReason: 'cancelled' } });
+    }
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    const text = (msg.params.prompt || []).map((b) => b.text || '').join('');
+    if (active) {
+      const prev = active;
+      active = { id: msg.id, text };
+      queuedSteers.push(text);
+      send({ jsonrpc: '2.0', id: prev.id, result: { stopReason: 'end_turn' } });
+      if (text.includes('FINISH_TOOL')) {
+        // Keep the in-flight tool alive briefly so the harness must hold the receipt until tool completion + USER_INPUT.
+        setTimeout(() => {
+          if (!active) return;
+          send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-busy', status: 'completed', rawOutput: 'done' } } });
+          for (const queued of queuedSteers.splice(0)) {
+            appendTranscript({ type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\\n' + queued + '\\n</USER_REQUEST>' });
+          }
+          setTimeout(() => {
+            if (!active) return;
+            const cur = active;
+            active = null;
+            send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Acted on steer.' } } } });
+            send({ jsonrpc: '2.0', id: cur.id, result: { stopReason: 'end_turn' } });
+          }, 40);
+        }, 120);
+      }
+      return;
+    }
+    appendTranscript({ type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\\n' + text + '\\n</USER_REQUEST>' });
+    if (text.includes('HOLD_STEP')) {
+      active = { id: msg.id, text };
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tc-busy', name: 'run_command', args: { CommandLine: 'sleep 1' }, status: 'in_progress' } } });
+      return;
+    }
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Replaced: ' + text } } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`
+  writeFileSync(fakeAgy, js, 'utf8')
+  chmodSync(fakeAgy, 0o755)
+
+  // Verify marker matching distinguishes duplicate messages by note UUID.
+  const firstTag = '[hobkin-note:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa]'
+  const secondTag = '[hobkin-note:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb]'
+  assert.equal(steerMarker(`${firstTag}\nsame text`), firstTag)
+  assert.equal(matchesTranscriptUserInput(`<USER_REQUEST>\n${secondTag}\nsame text\n</USER_REQUEST>`, steerMarker(`${firstTag}\nsame text`)), false)
+  assert.equal(matchesTranscriptUserInput(`<USER_REQUEST>\n${secondTag}\nsame text\n</USER_REQUEST>`, steerMarker(`${secondTag}\nsame text`)), true)
+
+  const kept = new KeptAcpSessions()
+  try {
+    const steerNote = '[hobkin-note:12121212-1212-4121-8121-121212121212]\nFINISH_TOOL pivot now'
+    const events: Record<string, unknown>[] = []
+    let receiptsBeforeToolEnd = -1
+    let sendFn: Parameters<NonNullable<AntigravityHarnessOptions['onReady']>>[0] | null = null
+    let steered = false
+
+    const res = await runAntigravityHarness(
+      { id: 'admit-1', cwd: dir, prompt: 'HOLD_STEP initial task', sessionFile },
+      {
+        onReady: (send) => { sendFn = send },
+        onEvent: (ev) => {
+          events.push(ev)
+          if (!steered && ev.type === 'tool_execution_start' && sendFn) {
+            steered = true
+            void sendFn(steerNote, undefined, 'steer')
+          }
+          if (ev.type === 'tool_execution_end') {
+            receiptsBeforeToolEnd = events.filter((e) => e.type === 'message_end' && (e.message as { role?: string } | undefined)?.role === 'user').length
+          }
+        },
+      },
+      {
+        agy: fakeAgy,
+        brainDir,
+        settings: { ...ANTIGRAVITY_DEFAULTS, model: 'gemini-4-neon', effort: 'high', permissions: 'all' },
+        title: 'Admit Test',
+        directions: '',
+        ask: async () => null,
+        durable: true,
+        kept,
+      },
+    )
+
+    assert.equal(res.status, 'completed')
+    assert.equal(receiptsBeforeToolEnd, 0, 'steer receipt must NOT fire while the in-flight tool is still running')
+    const receiptIdx = events.findIndex((e) => e.type === 'message_end' && (e.message as { role?: string } | undefined)?.role === 'user')
+    const toolEndIdx = events.findIndex((e) => e.type === 'tool_execution_end')
+    assert.ok(toolEndIdx >= 0 && receiptIdx > toolEndIdx, 'steer receipt fires after the active tool finishes and transcript records USER_INPUT')
+
+    // Saved Pi v3 JSONL keeps assistant(toolCall) -> toolResult -> user(steer) intact without splitting the pair.
+    const roles = readFileSync(sessionFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { type?: string; message?: { role?: string } })
+      .filter((entry) => entry.type === 'message')
+      .map((entry) => entry.message?.role)
+    assert.deepEqual(roles, ['user', 'assistant', 'toolResult', 'user', 'assistant'])
+
+    // Cancelling via interrupt before a steer is admitted must NOT emit a false receipt for the unread steer.
+    const unreadSteer = '[hobkin-note:34343434-3434-4343-8343-343434343434]\nNEVER_ADMITTED'
+    const interruptNote = '[hobkin-note:56565656-5656-4565-8565-565656565656]\nSTOP_AND_REPLACE'
+    const cancelEvents: Record<string, unknown>[] = []
+    let cancelSend: Parameters<NonNullable<AntigravityHarnessOptions['onReady']>>[0] | null = null
+    let fired = false
+    const res2 = await runAntigravityHarness(
+      { id: 'admit-2', cwd: dir, prompt: 'HOLD_STEP second task', resume: sessionId, sessionFile },
+      {
+        onReady: (send) => { cancelSend = send },
+        onEvent: (ev) => {
+          cancelEvents.push(ev)
+          if (!fired && ev.type === 'tool_execution_start' && cancelSend) {
+            fired = true
+            void cancelSend(unreadSteer, undefined, 'steer').then(() => cancelSend?.(interruptNote, undefined, 'interrupt'))
+          }
+        },
+      },
+      {
+        agy: fakeAgy,
+        brainDir,
+        settings: { ...ANTIGRAVITY_DEFAULTS, model: 'gemini-4-neon', effort: 'high', permissions: 'all' },
+        title: 'Admit Cancel Test',
+        directions: '',
+        ask: async () => null,
+        durable: true,
+        kept,
+      },
+    )
+    assert.equal(res2.status, 'completed')
+    const cancelReceipts = cancelEvents
+      .filter((e) => e.type === 'message_end' && (e.message as { role?: string } | undefined)?.role === 'user')
+      .map((e) => ((e.message as { content?: { text?: string }[] }).content?.[0]?.text ?? ''))
+    assert.deepEqual(cancelReceipts, [interruptNote])
+  } finally {
+    await kept.closeAll()
+    rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -222,10 +222,12 @@ const thoughtDelta = (delta: string): PiEvent => ({
   type: 'message_update',
   assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta },
 })
-const messageEnd = (role: 'assistant' | 'user', text: string, images: unknown[] = []): PiEvent => ({
+const messageEnd = (role: 'assistant' | 'user', text: string, images: readonly unknown[] = []): PiEvent => ({
   type: 'message_end',
   message: { role, content: [{ type: 'text', text }, ...images] },
 })
+
+export const userReceipt = (text: string, images: readonly ImageContent[] = []): PiEvent => messageEnd('user', text, images)
 
 export class AntigravityStream {
   sessionId: string | null = null
@@ -277,6 +279,14 @@ export class AntigravityStream {
     return this.parentId
   }
 
+  /** True while any ACP tool call in the current step has not yet reached a terminal state. */
+  get hasRunningTools(): boolean {
+    for (const tool of this.tools.values()) {
+      if (!tool.ended) return true
+    }
+    return false
+  }
+
   get context(): AgentContext | null {
     if (this.holds === null && this.window === null && !this.compacting && this.told === null) return null
     return {
@@ -314,7 +324,6 @@ export class AntigravityStream {
     prompt: string,
     images: readonly ImageContent[] = [],
     isCompactCommand = false,
-    emitUserReceipt = false,
   ): { events: PiEvent[]; lines: SessionLine[] } {
     const events: PiEvent[] = []
     const lines: SessionLine[] = []
@@ -333,28 +342,29 @@ export class AntigravityStream {
     const imageBlocks = images.map((img) => ({ type: 'image', data: img.data, mimeType: img.mimeType }))
     const content: Record<string, unknown>[] = [{ type: 'text', text: prompt }, ...imageBlocks]
     this.appendMessage(lines, { role: 'user', content, timestamp: this.now().getTime() })
-    if (emitUserReceipt) {
-      events.push(messageEnd('user', prompt, imageBlocks))
-    }
     this.tell(events)
     return { events, lines }
   }
 
   /**
-   * Records a mid-turn steered user message into the session JSONL and emits `message_end` (`role: 'user'`)
-   * so Hobkin's runner confirms delivery (`✓✓`) immediately without disrupting an active assistant stream.
+   * Records an admitted mid-turn steered user message into the session JSONL and emits `message_end` (`role: 'user'`)
+   * so Hobkin's runner confirms delivery (`✓✓`) once Antigravity accepts it into the turn.
    */
   recordUserMessage(
     prompt: string,
     images: readonly ImageContent[] = [],
     isCompactCommand = false,
+    confirmedByReply = false,
   ): { events: PiEvent[]; lines: SessionLine[] } {
     const events: PiEvent[] = []
     const lines: SessionLine[] = []
-    this.closeOpenText(events)
-    this.flushAssistantAndResults(lines)
-    this.turnText = ''
-    this.finishedTextSegments.length = 0
+    // ACP streams the answer before resolving its request. A late receipt must not close or erase that answer.
+    if (!confirmedByReply) {
+      this.closeOpenText(events)
+      this.flushAssistantAndResults(lines)
+      this.turnText = ''
+      this.finishedTextSegments.length = 0
+    }
     if (isCompactCommand) {
       this.compacting = true
     }

@@ -57,7 +57,7 @@ export function stepHeight(step: Step, width: number): number {
 }
 
 /** How tall a message's bubble is guessed to be in a windowed list `width` pixels wide: its words at the bubble's width, and its padding. */
-export const bubbleHeight = (text: string, width: number) => 16 + textHeight(text, rowTextWidth(width) * 0.72 - 28)
+export const bubbleHeight = (text: string, width: number, fullWidth = false) => 16 + textHeight(text, rowTextWidth(width) * (fullWidth ? 1 : 0.72) - 28)
 
 /**
  * The run whose steps these are, so an output the feed cut to its ends can be read whole from the run's saved session.
@@ -89,8 +89,8 @@ export const StepItem = memo(
         data-step-key={step.key}
         tabIndex={-1}
         className={cn(
-          // Layout and style only: paint containment clips to the rounded corners, and cut the first glyph of the time beside a paragraph.
-          'w-full min-w-0 rounded-[18px] text-left outline-none [contain:layout_style] focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+          // No CSS containment on transcript rows: WebKit isolated layers inside a scrolling transcript can skip dirty-rect repaints on scroll.
+          'w-full min-w-0 rounded-[18px] text-left outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
           !buffered && arrival,
         )}
       >
@@ -334,7 +334,7 @@ function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[];
           {open ? <Opened>{folded.map((command) => <CommandCard key={command.id} command={command} time={timeOf(command.id)} />)}</Opened> : null}
         </div>
       ) : null}
-      <div className="relative flex flex-col gap-1.5">
+      <div className="relative flex flex-col gap-1.5 empty:hidden">
         <Arrivals>
           {shown.map((command) => (
             <ShownCommand key={command.id} command={command} time={timeOf(command.id)} />
@@ -864,8 +864,9 @@ function FittingFiles({ files, quiet = false, className }: { files: readonly str
     observer.observe(measure)
     return () => observer.disconnect()
   }, [labels])
-  return <span ref={box} className={cn('relative min-w-max flex-1 overflow-hidden whitespace-pre', className)}>
-    <span aria-hidden="true" className="invisible">{labels[0]}</span>
+  return <span ref={box} className={cn('relative flex-1 overflow-hidden whitespace-pre', quiet ? 'min-w-0' : 'min-w-max', className)}>
+    {/* Keep a non-empty zero-width strut when `quiet` makes `labels[0]` empty, so the flex item never collapses to 0px height. */}
+    <span aria-hidden="true" className="invisible">{labels[0] || '\u200B'}</span>
     <span className="absolute inset-0 truncate">{labels[Math.min(visible, labels.length - 1)]}</span>
     <span ref={probe} aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0 flex w-max flex-col items-start">
       {labels.map((label, index) => <span key={index}>{label}</span>)}
