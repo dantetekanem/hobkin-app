@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.6 — 2026-12-06
+
+- Integrations can change how replies read: a `replies` hook glosses words of agents' finished replies in Chat, on durable hobkins' pages and in History, drawn with a dotted underline, with the original words and Play a hover away. In your own messages an integration can mark a fix with a wavy underline, whose card gives the better words and why. The agents' words never change, and integration questions run on the Fast tier at low thinking.
+- Select any text in a hobkin window for a small menu: **Comment this** quotes the selection into your next message, the way replying to a report does, and **Copy** copies it.
+
 ## 0.5.5 — 2026-12-06
 
 - Native Canvas browser control across Pi, Antigravity CLI, and Claude Code: agents can inspect pages via a full screen-reader accessibility tree with coordinates, take PNG screenshots (including annotated ref overlays), read console logs, scroll/drag/click by ref or coordinates, hold keys and simultaneous chords (e.g. `ArrowLeft+Space`), upload files, and keep persistent cookies with a Safari user agent directly beside the chat.
