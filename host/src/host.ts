@@ -312,6 +312,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     const text = JSON.stringify(message)
     for (const socket of open) socket.send(text)
   }
+  const onAgentRequestFailure = () => broadcast({ type: 'agent-request-failed' })
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
   const publish = () => {
@@ -412,6 +413,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       publish()
       startEvidence()
     },
+    onAgentRequestFailure,
     onSessionEvent: (event) => {
       const message = turns.accept(event)
       if (message) broadcast(message)
@@ -523,6 +525,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     app: () => hobkin(),
     runtime: async () => (live ? ((await access()) as Partial<LiveModelAccess>).runtime : undefined),
     gh: options.reviewGh,
+    onAgentRequestFailure,
     // A pull request that merged on the user's word is heard by the integrations, which drop it from their lists now.
     merged: (pull) => integrationHost?.merged(pull),
     log,
@@ -559,6 +562,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return owner.app.runtime.directory
     },
     runtime: async () => (live ? ((await access()) as Partial<LiveModelAccess>).runtime : undefined),
+    onAgentRequestFailure,
   }
   const quick = piModelRunner(modelPlace)
   const fast = piModelRunner({ ...modelPlace, tier: fastTier })

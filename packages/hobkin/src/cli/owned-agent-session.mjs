@@ -227,6 +227,7 @@ export function createOwnedAgentAdapter({
       }
       if (record.type === 'message_end' && record.message?.role === 'assistant') {
         const message = record.message;
+        if (message.stopReason === 'error') emit({ type: 'agent-request-failed' });
         report = (message.content ?? []).filter(block => block.type === 'text').map(block => clean(block.text)).join('\n').slice(0, 8000);
         finalError = message.stopReason === 'stop' ? undefined : Error('Owned child response did not finish');
         emit({ type: 'message_end', text: report, usage: message.usage });

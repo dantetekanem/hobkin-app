@@ -36,12 +36,19 @@ function keep(): Kept {
 // code it opened with until it reloads. A copy of this file from before kept nothing here: its window reloads once.
 const holder = globalThis as { __hobkinHost?: Kept }
 if (!holder.__hobkinHost && typeof document !== 'undefined' && document.getElementById('root')?.hasChildNodes()) location.reload()
+// Older connections kept through a hot update cannot deliver the new live notification.
+if (holder.__hobkinHost && !holder.__hobkinHost.connection.subscribeAgentRequestFailures && typeof document !== 'undefined') location.reload()
 const kept = (holder.__hobkinHost ??= keep())
 const { connection } = kept
 const watched = (kept.watched ??= new Watched())
 
 /** Everything the host has told this window. Components read it through the hooks in `hooks.ts`. */
 export const hostStore = kept.store
+
+/** Hears new agent/provider request failures, including retries and agents the window does not watch. */
+export function subscribeAgentRequestFailures(listener: () => void): () => void {
+  return connection.subscribeAgentRequestFailures?.(listener) ?? (() => {})
+}
 
 /** Holds a job watched, so a host that takes watching sends its whole steps, until the function it returns lets go. */
 export function watchJob(job: string): () => void {

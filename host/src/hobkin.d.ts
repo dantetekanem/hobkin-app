@@ -179,6 +179,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     showRow?: (target: { tab: string; report?: unknown }) => void
     presence?: () => { seenAt: number; away: boolean; occupied: boolean }
     onChange?: (snapshot: HobkinSnapshot) => void
+    /** A live agent request ended in error, before its possible retry. No history or error content. */
+    onAgentRequestFailure?: () => void
     /** What the host's integrations give agents: tools, hooks on tool calls, and workflow folders (065-integration-drops). A runtime from before ignores it. */
     integrations?: object
     /** The home whose pi-extended-teams tiers hobkin keeps equal to its own while it runs (`teams-tiers.mjs`). None keeps nothing. A runtime from before ignores it. */

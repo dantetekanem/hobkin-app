@@ -40,6 +40,7 @@ export interface OwnerOptions {
   onChange: () => void
   /** Each event of the main session, as Pi emitted it. */
   onSessionEvent: (event: PiSessionEvent) => void
+  onAgentRequestFailure?: () => void
   /** hobkin's other calls into its front end: questions, presence, what to show, and where images come from. */
   frontEnd?: Pick<OpenOptions, 'askQuestion' | 'presence' | 'showDone' | 'showRow' | 'clipboard'>
   /** What the integrations give agents (tools, hooks, workflows), read each time hobkin opens. Nothing when it gives none. */
@@ -424,6 +425,7 @@ export class HomeOwner {
         ...this.options.frontEnd,
         ...(integrations ? { integrations } : {}),
         onChange: (snapshot) => this.publish(snapshot),
+        onAgentRequestFailure: () => { if (!this.closed && this.lifecycle === lifecycle && !slot.fenced) this.options.onAgentRequestFailure?.() },
       })
       if (this.closed || slot.fenced) return void (await app.close())
 

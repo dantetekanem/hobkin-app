@@ -5,6 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { HobkinRuntime, MAIN_BUSY, MAX_MESSAGE_BYTES, controlWait, descendantReceipt } from './runtime.mjs';
 import { ChatImages } from './chat-images.mjs';
 import { createOwnedLifecycle } from './owned-agent-lifecycle.mjs';
+import { reportRequestFailure, withRequestFailures } from './agent-request-failures.mjs';
 import { HobkinRunner } from './runner.mjs';
 import { JobActivity, MOST_OUTPUT, MOST_STEPS } from './job-activity.mjs';
 import { createPulses, createPulseWire, feedPiEvent } from './pulse.mjs';
@@ -417,7 +418,7 @@ export class HobkinApplication {
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
    */
-  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
+  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
@@ -438,10 +439,12 @@ export class HobkinApplication {
       const run = runHarness;
       runHarness = (request, options) => run({ ...request, providerExtensions: app.config.providerExtensions }, options);
     }
+    runHarness = withRequestFailures(runHarness, onAgentRequestFailure);
     app.snapshot = readLocalView(root);
     // The agents a run's own Pi starts with pi-extended-teams, shown and never controlled or counted (046-teams-layer).
     app.teamsAgents = new TeamsAgents({
       now: app.now,
+      onAgentRequestFailure,
       onChange: () => app.requestRefresh(true),
       // On recovery a displayed run can already have a report. A teams lifecycle names its own dispatch rather than
       // joining the parent run or taking on any helper custody or cost.
@@ -464,7 +467,10 @@ export class HobkinApplication {
     app.runtime = await HobkinRuntime.open(root, app.config, {
       ownedLifecycle: ownedLifecycle ?? createOwnedLifecycle({
         onChange: () => app.requestRefresh(),
-        onEvent: (identity, event) => app.observeOwnedEvent(identity, event),
+        onEvent: (identity, event) => {
+          reportRequestFailure(event, onAgentRequestFailure);
+          app.observeOwnedEvent(identity, event);
+        },
         onPerformance: row => app.recordOwnedPerformance(row),
       }),
       createMain,
@@ -473,7 +479,10 @@ export class HobkinApplication {
       triggerSchedule: (...args) => app.runner.trigger(...args),
       messageCheck: request => app.runner.messageCheck(request),
       // The agents the main chat's own Pi starts with pi-extended-teams, kept as a run's are, under the main chat's name.
-      onMainEvent: event => app.teamsAgents?.observe(MAIN_AGENT, event),
+      onMainEvent: event => {
+        reportRequestFailure(event, onAgentRequestFailure);
+        app.teamsAgents?.observe(MAIN_AGENT, event);
+      },
       stopWorkload: request => app.stopWorkload(request),
       // The main agent's own schedules, run in its folder (056-agent-schedules).
       agentSchedules: app.scheduleHandler({ kind: 'main' }, app.config.main.cwd),

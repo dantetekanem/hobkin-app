@@ -1,12 +1,12 @@
 export type InternetStatus = 'clear' | 'retrying' | 'paused'
 const retryPolicy = { delays: [2_000, 4_000, 8_000], budget: 30_000 }
 
-/** The Mac can still have Wi-Fi when its router loses the internet. Check both layers. */
-export function watchInternet(events: EventTarget, online: () => boolean, probe: () => Promise<boolean | null>, show: (status: InternetStatus) => void, policy = retryPolicy) {
+/** Sleep and browser network changes say nothing about a request. Stay idle until an agent actually fails. */
+export function watchInternet(subscribeFailures: (listener: () => void) => () => void, probe: () => Promise<boolean | null>, show: (status: InternetStatus) => void, policy = retryPolicy) {
+  let phase: 'idle' | 'checking' | 'paused' | 'stopped' = 'idle'
   let generation = 0, retries = 0
-  let timer: ReturnType<typeof setTimeout>
+  let timer: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
-  let down = false
 
   function cancel() {
     generation++
@@ -16,6 +16,7 @@ export function watchInternet(events: EventTarget, online: () => boolean, probe:
   }
   function pause() {
     cancel()
+    phase = 'paused'
     show('paused')
   }
   function retrying() {
@@ -25,14 +26,12 @@ export function watchInternet(events: EventTarget, online: () => boolean, probe:
   async function check() {
     const turn = generation
     // An unavailable or older local host says nothing about the internet.
-    const reachable = online() ? await probe().catch(() => null) : false
+    const reachable = await probe().catch(() => null)
     if (turn !== generation) return
-    down = reachable === false
-    if (!down) {
+    if (reachable !== false) {
       cancel()
-      retries = 0
+      phase = 'idle'
       show('clear')
-      timer = setTimeout(check, 60_000)
       return
     }
     const delay = policy.delays[retries++]
@@ -41,17 +40,16 @@ export function watchInternet(events: EventTarget, online: () => boolean, probe:
     timer = setTimeout(check, delay)
   }
   function retry() {
-    cancel()
+    if (phase === 'checking' || phase === 'stopped') return
+    if (phase === 'paused') retrying()
+    phase = 'checking'
     retries = 0
-    if (down) retrying()
     void check()
   }
-  events.addEventListener('online', retry)
-  events.addEventListener('offline', retry)
-  void check()
+  const unsubscribe = subscribeFailures(retry)
   return { retry, stop() {
+    phase = 'stopped'
     cancel()
-    events.removeEventListener('online', retry)
-    events.removeEventListener('offline', retry)
+    unsubscribe()
   } }
 }

@@ -2975,3 +2975,36 @@ test('a session job hears its own tier in its request, so it knows whether it ma
 
   assert.equal(JSON.parse(request.prompt).tier, 'mid');
 });
+
+test('main and unselected background assistant request failures notify as live events without provider content', async t => {
+  const h = fixture(t);
+  const notices = [], mainListeners = new Set();
+  const failed = { type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'private', content: [] } };
+  const mainEvent = event => { for (const listener of mainListeners) listener(event); };
+  const app = await h.openApp({ intervalMs: 60000,
+    createMain: async options => {
+      const session = await h.fake.createMain(options);
+      const subscribe = session.subscribe.bind(session);
+      session.subscribe = listener => {
+        mainListeners.add(listener);
+        const unsubscribe = subscribe(listener);
+        return () => { mainListeners.delete(listener); unsubscribe(); };
+      };
+      return session;
+    },
+    onAgentRequestFailure: (...args) => notices.push(args),
+    runHarness: async (_request, { onEvent }) => {
+      onEvent(failed);
+      onEvent({ type: 'auto_retry_start' });
+      onEvent(failed);
+      return {};
+    },
+  });
+  t.after(() => app.close());
+  assert.deepEqual(notices, []);
+  mainEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'aborted', content: [] } });
+  mainEvent(failed);
+  assert.deepEqual(notices, [[]]);
+  await app.runner.runHarness({ id: 'unselected' });
+  assert.deepEqual(notices, [[], [], []]);
+});

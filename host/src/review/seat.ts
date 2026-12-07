@@ -65,6 +65,7 @@ export interface ReviewSeat {
    */
   app: () => { workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown>; requestRefresh?(): void }
   runtime: () => Promise<PiModelRuntime | undefined>
+  onAgentRequestFailure?: () => void
   /**
    * gh, to read pull requests, which are checked out on this Mac to be reviewed. Without it a pull request reads as the
    * sample change, as the GitHub page shows sample data.
@@ -276,7 +277,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         hostTree: hosts.treeOf,
         run: async (request) => {
           // Each model call's tokens are kept beside the review it is for (spec 058).
-          const model = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime, onUsage: (call) => recordUsage(request.out, call) })
+          const model = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime, onAgentRequestFailure: seat.onAgentRequestFailure, onUsage: (call) => recordUsage(request.out, call) })
           // hobkin's TLC runs at the head of the change's models, which the Reviewer weighs like tests that ran (050-tla-proofs).
           const modelChecks = await reviewModelChecks(request, { data: seat.data, log: seat.log })
           // What hobkin's readiness record says of the project's monitoring and its way back, for the visibility rating (spec 058).
@@ -649,14 +650,14 @@ export function finishTimes(repoOf: (slug: string) => string | null, { data, now
 }
 
 /** The quick tier, as the grammar check asks it: the model the blind check runs on. */
-function quickGrammar(seat: { root: string; data: () => string; runtime: Parameters<typeof piModelRunner>[0]['runtime'] }): GrammarAsk {
-  const quick = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime })
+function quickGrammar(seat: Pick<ReviewSeat, 'root' | 'data' | 'runtime' | 'onAgentRequestFailure'>): GrammarAsk {
+  const quick = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime, onAgentRequestFailure: seat.onAgentRequestFailure })
   return ({ system, prompt, signal }) => quick({ pass: 'checker', system, prompt, signal })
 }
 
 /** The mid tier, with no tools, for placing a review's comments on the lines they are about (`comment-places.ts`). */
-function midPlacement(seat: { root: string; data: () => string; runtime: Parameters<typeof piModelRunner>[0]['runtime'] }): PlaceAsk {
-  const mid = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime })
+function midPlacement(seat: Pick<ReviewSeat, 'root' | 'data' | 'runtime' | 'onAgentRequestFailure'>): PlaceAsk {
+  const mid = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime, onAgentRequestFailure: seat.onAgentRequestFailure })
   return ({ system, prompt, signal }) => mid({ pass: 'brief', system, prompt, signal })
 }
 

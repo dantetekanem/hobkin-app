@@ -590,3 +590,30 @@ test('a child on another harness kind is named by its profile and not called cla
   assert.deepEqual(performance, [{ runId: 'teams:run-1', sessionId: 'child-session', model: 'profile:my-opencode', tokens: 31,
     teamsAgent: { id: 'scout@team', name: 'scout', runId: 'run-1', status: 'completed', harnessKind: 'opencode', parentRunId: 'parent' } }]);
 });
+
+test('matched live teammates report new assistant request failures once, not old records or aborts', async t => {
+  const time = clock();
+  const dir = folder(t);
+  const notices = [];
+  const teams = new TeamsAgents({ teamsDir: dir, now: time.read, schedule: () => () => {}, onAgentRequestFailure: (...args) => notices.push(args) });
+  teams.observe('unselected', started('call', 'spawn_agent', { name: 'scout' }));
+  teams.observe('unselected', ended('call', 'spawn_agent', { name: 'scout', session: 'session-abc', lifecycleRunId: 'run-1' }));
+  teams.observe('alias', started('call', 'spawn_agent', { name: 'scout' }));
+  teams.observe('alias', ended('call', 'spawn_agent', { name: 'scout', session: 'session-abc', lifecycleRunId: 'run-1' }));
+  const team = session(dir, 'abc', { members: [member('scout', 10000, 'run-1')] });
+  const sessionDir = join(team, 'agent-sessions', 'scout', 'run-1');
+  mkdirSync(sessionDir, { recursive: true });
+  const file = join(sessionDir, 'current.jsonl');
+  const row = (id, stopReason, at) => ({ type: 'message', id, timestamp: new Date(at).toISOString(), message: { role: 'assistant', stopReason, content: [], errorMessage: 'private' } });
+  const initial = [row('old', 'error', 9000), row('abort', 'aborted', 10100), row('first', 'error', 10200)];
+  writeFileSync(file, initial.map(row => JSON.stringify(row)).join('\n') + '\n');
+  time.tick(500);
+  await teams.read();
+  await teams.read();
+  assert.deepEqual(notices, [[]]);
+  writeFileSync(file, [...initial, row('retry', 'error', 10600), row('success', 'stop', 10700)].map(row => JSON.stringify(row)).join('\n') + '\n');
+  time.tick(500);
+  await teams.read();
+  await teams.read();
+  assert.deepEqual(notices, [[], []]);
+});

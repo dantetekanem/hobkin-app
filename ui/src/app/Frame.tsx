@@ -1,7 +1,7 @@
 import { MotionConfig } from 'motion/react'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { hostStore, runCommand, subscribeAgentRequestFailures } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { watchInternet, type InternetStatus as NetworkStatus } from './internet-status.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
@@ -100,14 +100,17 @@ export function Frame() {
 
 function InternetStatus() {
   const liveHost = useHost(state => state.link === 'open' && state.model === 'live')
-  const [status, show] = useState<NetworkStatus>(() => navigator.onLine === false ? 'retrying' : 'clear')
+  return liveHost ? <LiveInternetStatus /> : null
+}
+
+function LiveInternetStatus() {
+  const [status, show] = useState<NetworkStatus>('clear')
   const monitor = useRef<ReturnType<typeof watchInternet> | null>(null)
   useEffect(() => {
-    const current = watchInternet(window, () => navigator.onLine !== false,
-      async () => liveHost ? runCommand('system.internet') : null, show)
+    const current = watchInternet(subscribeAgentRequestFailures, () => runCommand('system.internet'), show)
     monitor.current = current
     return () => { current.stop(); monitor.current = null }
-  }, [liveHost])
+  }, [])
   return status !== 'clear' ? (
     <p role="status" className="pointer-events-none fixed bottom-3 right-3 z-[60] rounded-full border border-[#555] bg-[#202020] px-3 py-1.5 text-xs text-[#ffda66]">
       {status === 'retrying' ? 'Internet is down, retrying silently…' : <>

@@ -302,3 +302,24 @@ test("a scout is one Pi session in the change's checkout with only read, grep an
   assert.equal(await run(scout), null)
   assert.equal(fake.opened.length, 2)
 })
+
+test('direct model sessions notify of each failed request before retries, not cancellation or tools', async () => {
+  const notices: unknown[][] = []
+  let listener: ((event: { type: string; message?: { role?: string; stopReason?: string } }) => void) | undefined
+  const fake: PiSession = {
+    messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Recovered' }] }],
+    prompt: async () => {
+      listener?.({ type: 'message_end', message: { role: 'assistant', stopReason: 'error' } })
+      listener?.({ type: 'auto_retry_start' })
+      listener?.({ type: 'message_end', message: { role: 'assistant', stopReason: 'error' } })
+      listener?.({ type: 'message_end', message: { role: 'assistant', stopReason: 'aborted' } })
+      listener?.({ type: 'message_end', message: { role: 'toolResult', stopReason: 'error' } })
+    },
+    subscribe: (next) => { listener = next; return () => { listener = undefined } },
+    abort: async () => {},
+    dispose: () => {},
+  }
+  assert.equal(await askSession(fake, 'ask', new AbortController().signal, undefined, (...args) => notices.push(args)), 'Recovered')
+  assert.deepEqual(notices, [[], []])
+  assert.equal(listener, undefined)
+})

@@ -77,12 +77,14 @@ export class TeamsAgents {
   sessions = new Map();
   /** Each file's size and time when it was last parsed, and what it held. */
   files = new Map();
+  /** Failed request entry ids already delivered, by the exact team lifecycle they belong to. */
+  requestFailures = new Map();
   published = {};
   publishedText = '{}';
   dirty = false;
 
-  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, onPerformance = () => {}, schedule = defaultSchedule, mostSteps = 16 } = {}) {
-    Object.assign(this, { teamsDir, now, onChange, onReport, onPerformance, schedule, mostSteps });
+  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, onPerformance = () => {}, onAgentRequestFailure, schedule = defaultSchedule, mostSteps = 16 } = {}) {
+    Object.assign(this, { teamsDir, now, onChange, onReport, onPerformance, onAgentRequestFailure, schedule, mostSteps });
   }
 
   /** One event of a run's own Pi, as hobkin received it. It is only read: nothing in it is changed or kept whole. */
@@ -274,10 +276,13 @@ export class TeamsAgents {
     for (const [id] of dropped) this.runs.delete(id);
 
     // What was read of a session no kept run names is let go.
-    const named = new Set([...this.runs.values()].flatMap(run => run.rows.map(row => row.team)));
+    const rows = [...this.runs.values()].flatMap(run => run.rows);
+    const named = new Set(rows.map(row => row.team));
     for (const team of this.sessions.keys()) {
       if (!named.has(team)) this.sessions.delete(team);
     }
+    const lifecycles = new Set(rows.filter(row => row.lifecycle).map(row => `${row.team}/${row.name}/${row.lifecycle}`));
+    for (const key of this.requestFailures.keys()) if (!lifecycles.has(key)) this.requestFailures.delete(key);
   }
 
   rowsOf(run) {
@@ -453,7 +458,19 @@ export class TeamsAgents {
       const ownRuntime = runtime && (!runId || runtime.lifecycleRunId === runId);
       const fence = member && runId && await this.json(join(dir, 'lifecycle', 'quarantine', `${row.name}.json`));
       const quarantined = fence?.team === team && fence.agent === row.name && fence.runId === runId;
-      const session = runId ? await this.session(join(dir, 'agent-sessions', row.name, runId)) : NO_SESSION;
+      const { requestFailures, ...session } = runId ? await this.session(join(dir, 'agent-sessions', row.name, runId)) : NO_SESSION;
+      // These are newly observed records of the exact lifecycle the live spawn named, not existing session history.
+      if (this.onAgentRequestFailure && !this.closed && row.lifecycle === runId && runId) {
+        for (const { id, at } of requestFailures ?? []) {
+          if (at < row.callAt || (row.endedAt !== undefined && at > row.endedAt)) continue;
+          const key = `${team}/${row.name}/${runId}`;
+          if (!this.requestFailures.has(key)) this.requestFailures.set(key, new Set());
+          const seen = this.requestFailures.get(key);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          try { this.onAgentRequestFailure(); } catch { /* Observers cannot fail execution. */ }
+        }
+      }
       const harness = member?.externalHarness;
       // Claude Code takes --model and --effort; another harness kind spells its model its own way, so its arguments are
       // not read and its engine is not called claude. The profile name is then the honest label.
@@ -698,6 +715,7 @@ function contextTokens(message) {
 function sessionOf(text, most) {
   let at;
   let tokens;
+  const requestFailures = [];
   const feed = new JobActivity({ now: () => at });
   for (const line of text.split('\n')) {
     let entry;
@@ -705,6 +723,7 @@ function sessionOf(text, most) {
     const message = entry?.type === 'message' ? entry.message : undefined;
     at = timeOf(entry?.timestamp);
     if (message?.role === 'assistant') {
+      if (message.stopReason === 'error' && at !== undefined && typeof entry.id === 'string') requestFailures.push({ id: entry.id, at });
       tokens = contextTokens(message) ?? tokens;
       feed.accept({ type: 'message_end', message: { role: 'assistant', content: message.content } });
     }
@@ -712,7 +731,7 @@ function sessionOf(text, most) {
       feed.accept({ type: 'tool_execution_end', toolCallId: message.toolCallId, toolName: message.toolName, isError: message.isError === true, result: { content: message.content } });
     }
   }
-  return fields({ steps: keptSteps(feed, most), tokens });
+  return fields({ steps: keptSteps(feed, most), tokens, requestFailures });
 }
 
 /** An agent's last steps as a row keeps them: the newest `most`, each cut short, without a codemode script's details. */

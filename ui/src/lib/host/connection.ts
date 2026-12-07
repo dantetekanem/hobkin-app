@@ -51,6 +51,7 @@ export class HostConnection {
   private readonly options: ConnectionOptions
   private socket: SocketLike | null = null
   private readonly waiting = new Map<string, Waiting>()
+  private readonly requestFailures = new Set<() => void>()
   private commands = 0
   private attempts = 0
   private everOpen = false
@@ -88,7 +89,9 @@ export class HostConnection {
     // What this window reads: a host from before ignores it and sends every feed whole.
     const socket = create(`${address.url}/?token=${encodeURIComponent(address.token)}&${READS_PARAM}=tails,extend`)
     this.socket = socket
-    socket.onmessage = ({ data }) => this.receive(String(data))
+    socket.onmessage = ({ data }) => {
+      if (this.socket === socket && this.current(run)) this.receive(String(data))
+    }
     socket.onclose = () => {
       if (this.socket !== socket) return
       this.socket = null
@@ -122,6 +125,12 @@ export class HostConnection {
       this.everOpen = true
       this.attempts = 0
     }
+    if (message.type === 'agent-request-failed') {
+      for (const listener of [...this.requestFailures]) {
+        try { listener() } catch { /* One observer does not own the connection. */ }
+      }
+      return
+    }
     if (message.type === 'result') {
       const asked = this.waiting.get(message.id)
       this.waiting.delete(message.id)
@@ -130,6 +139,12 @@ export class HostConnection {
       return
     }
     this.options.onMessage(message)
+  }
+
+  /** Hears new failed agent requests across all host agents, not state or history. */
+  subscribeAgentRequestFailures(listener: () => void): () => void {
+    this.requestFailures.add(listener)
+    return () => { this.requestFailures.delete(listener) }
   }
 
   /** Sends a message the host needs no answer for. False when there is no connection. */

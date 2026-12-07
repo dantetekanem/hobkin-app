@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.8 — 2026-12-07
+
+- Waking your Mac no longer triggers an offline warning. Hobkin checks the connection when an agent reports a failed request and shows the warning only if neither of its two test sites responds. It retries automatically, then offers Retry if the connection is still down.
+
 ## 0.5.7 — 2026-12-06
 
 - Native Canvas browser actions no longer steal focus from your chat input: you can keep typing messages while an agent clicks, fills, types, drags, or navigates in the canvas, and clicking inside the canvas still focuses it normally.

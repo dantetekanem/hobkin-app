@@ -166,7 +166,12 @@ export interface PresenceMessage {
   typing: boolean
 }
 
-export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage
+/** A new failed agent request. Not part of state, never replayed, and carries no provider error content. */
+export interface AgentRequestFailedMessage {
+  type: 'agent-request-failed'
+}
+
+export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage | AgentRequestFailedMessage
 export type ClientMessage = CommandMessage | PresenceMessage | ShownMessage | WatchMessage
 
 /** Close codes the host uses. 4000 to 4999 are free for applications. */

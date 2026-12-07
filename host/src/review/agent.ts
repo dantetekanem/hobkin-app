@@ -142,6 +142,7 @@ export function piModelRunner({
   program = runProgram,
   pi = async () => (await loadPiCodingAgent()) as unknown as ReviewPi,
   onUsage,
+  onAgentRequestFailure,
   tier,
 }: PiAgentPlace & {
   program?: typeof runProgram
@@ -149,6 +150,7 @@ export function piModelRunner({
   pi?: () => Promise<ReviewPi>
   /** Hears each call that answered: its tier and model, and the model's own token count when it gave one (spec 058). */
   onUsage?: (call: CallUsage) => void
+  onAgentRequestFailure?: () => void
   /** One tier for every call, whatever its pass: integrations' questions run on `fastTier` (093-reply-glosses). */
   tier?: (home: string) => TierChoice | null
 }): ModelRunner {
@@ -166,9 +168,9 @@ export function piModelRunner({
     if (pass === 'scout') {
       // A scout's tools are held inside the checkout by this process, which a launcher's Pi is not.
       if (launcher || !cwd) return null
-      said = await askScout({ root, models, choice, system, prompt, signal, pi: await pi(), cwd, reads: reads ?? SCOUT_READS, onTokens })
+      said = await askScout({ root, models, choice, system, prompt, signal, pi: await pi(), cwd, reads: reads ?? SCOUT_READS, onTokens, onAgentRequestFailure })
     } else if (launcher) said = await askLauncher({ launcher, choice, system, prompt, signal, program })
-    else said = await askPi({ root, models, choice, system, prompt, signal, pi: await pi(), onTokens })
+    else said = await askPi({ root, models, choice, system, prompt, signal, pi: await pi(), onTokens, onAgentRequestFailure })
     try {
       onUsage?.({ pass, tier: choice.tier, model: choice.model, at: new Date().toISOString(), ...(tokens ?? {}) })
     } catch {
@@ -252,6 +254,7 @@ interface Asking {
   prompt: string
   signal: AbortSignal
   onTokens?: (tokens: CallTokens) => void
+  onAgentRequestFailure?: () => void
 }
 
 /** The tools a session is given, and the folder they read. */
@@ -307,8 +310,8 @@ async function openSession({ root, models, choice, system, pi, tools }: SessionP
 }
 
 /** One question to a model in a session of its own, with no tools: its written answer, as text. */
-async function askPi({ prompt, signal, onTokens, ...place }: SessionPlace & Asking): Promise<string> {
-  return askSession(await openSession(place), prompt, signal, onTokens)
+async function askPi({ prompt, signal, onTokens, onAgentRequestFailure, ...place }: SessionPlace & Asking): Promise<string> {
+  return askSession(await openSession(place), prompt, signal, onTokens, onAgentRequestFailure)
 }
 
 /** What a scout reads a change with: Pi's read and ls, and a search of the checkout's own files with git's grep. */
@@ -318,7 +321,7 @@ export const SCOUT_TOOLS = ['read', 'grep', 'ls'] as const
  * One area of a large change, read by a scout in a session of its own (spec 086): in the review's checkout, with the
  * scout's tools and no other. A session that comes up with any other tool active is closed before it is asked anything.
  */
-async function askScout({ prompt, signal, onTokens, cwd, reads, ...place }: SessionPlace & Asking & { cwd: string; reads: number }): Promise<string> {
+async function askScout({ prompt, signal, onTokens, onAgentRequestFailure, cwd, reads, ...place }: SessionPlace & Asking & { cwd: string; reads: number }): Promise<string> {
   const session = await openSession({ ...place, tools: { cwd, names: SCOUT_TOOLS, defined: scoutTools(place.pi, cwd, reads) } })
   const active = session.getActiveToolNames?.() ?? []
   const onlyScoutTools = active.length === SCOUT_TOOLS.length && SCOUT_TOOLS.every((name) => active.includes(name))
@@ -326,7 +329,7 @@ async function askScout({ prompt, signal, onTokens, cwd, reads, ...place }: Sess
     session.dispose()
     throw new Error(`The scout's session came up with ${active.join(', ') || 'no tools'}, not only ${SCOUT_TOOLS.join(', ')}, so it was not asked.`)
   }
-  return askSession(session, prompt, signal, onTokens)
+  return askSession(session, prompt, signal, onTokens, onAgentRequestFailure)
 }
 
 const git = promisify(execFile)
@@ -443,7 +446,7 @@ export const MODEL_DEADLINE_MS = 10 * 60_000
  * was stopped before it started is never asked. One stopped on the way, by its run or by its deadline, stops the
  * session and fails: what it wrote by then is no answer.
  */
-export async function askSession(session: PiSession, prompt: string, signal: AbortSignal, onTokens?: (tokens: CallTokens) => void): Promise<string> {
+export async function askSession(session: PiSession, prompt: string, signal: AbortSignal, onTokens?: (tokens: CallTokens) => void, onAgentRequestFailure?: () => void): Promise<string> {
   const deadline = new AbortController()
   const timer = setTimeout(() => deadline.abort(), MODEL_DEADLINE_MS)
   const stop = AbortSignal.any([signal, deadline.signal])
@@ -457,9 +460,15 @@ export async function askSession(session: PiSession, prompt: string, signal: Abo
   const stopped = () =>
     new Error(deadline.signal.aborted ? `The model gave no answer within ${MODEL_DEADLINE_MS / 60_000} minutes, so it was stopped.` : 'The review was stopped before its model answered.')
   stop.addEventListener('abort', halt, { once: true })
+  let unsubscribe: (() => void) | undefined
   try {
     // A listener added to a signal that is already aborted is never called, so that call is refused here.
     if (stop.aborted) throw stopped()
+    if (onAgentRequestFailure) unsubscribe = session.subscribe?.(event => {
+      if (!stop.aborted && event.type === 'message_end' && event.message?.role === 'assistant' && event.message.stopReason === 'error') {
+        try { onAgentRequestFailure() } catch { /* An observer cannot fail the call. */ }
+      }
+    })
     // Waited for only until it is stopped, so a session slow to stop never holds the run.
     await Promise.race([session.prompt(prompt), halted])
     if (stop.aborted) throw stopped()
@@ -472,6 +481,7 @@ export async function askSession(session: PiSession, prompt: string, signal: Abo
   } finally {
     clearTimeout(timer)
     stop.removeEventListener('abort', halt)
+    unsubscribe?.()
     session.dispose()
   }
 }
@@ -480,6 +490,7 @@ export interface PiSession {
   prompt(text: string): Promise<void>
   abort(): Promise<void>
   dispose(): void
+  subscribe?(listener: (event: { type: string; message?: { role?: string; stopReason?: string } }) => void): () => void
   messages: { role?: string; content?: { type?: string; text?: unknown }[]; usage?: unknown }[]
   /** The tools the session's model can call, which a scout's session is checked by before it is asked. */
   getActiveToolNames?(): string[]
