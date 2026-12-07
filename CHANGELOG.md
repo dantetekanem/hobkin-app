@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5 — 2026-12-06
+
+- Native Canvas browser control across Pi, Antigravity CLI, and Claude Code: agents can inspect pages via a full screen-reader accessibility tree with coordinates, take PNG screenshots (including annotated ref overlays), read console logs, scroll/drag/click by ref or coordinates, hold keys and simultaneous chords (e.g. `ArrowLeft+Space`), upload files, and keep persistent cookies with a Safari user agent directly beside the chat.
+- Secret-free 1Password Touch ID autofill inside the Canvas browser (`signin` tool step, `hobkin browser signin`, and toolbar button): matches logins for the active HTTPS/loopback site, prompts macOS Touch ID via the `op` CLI, and fills username, password, and OTP straight into the page without exposing secrets to the model or logs.
+- Live visual feedback and fast batching: added the `hobkin browser` CLI and native `browser_canvas_batch` IPC, animated Hobkin pointer glide with click ripples, realistic incremental typing, named **Hobkin Browser** activity rows, and a steady GPU-composited "Being controlled by Hobkin" top aurora glow backed by turn-scoped host session tracking.
+- Transcript scroll and Antigravity steering fixes: eliminated WebKit scroll repaint glitches and collapsed file-read/shell gaps, expanded user bubbles cleanly in split view, and kept Antigravity mid-turn steering receipts aligned with transcript admission and active tool completion.
+
 ## 0.5.4 — 2026-12-06
 
 - Dreaming Engine and four-tier Stratified Routine Memory (`cursor`, `hot`, `warm`, `dream`): scheduled nightly and Foundation Dream passes compile routine experience, consolidate durable memories with an isolated opt-in private pass, and run step-3 micro-dreams after routine runs.
