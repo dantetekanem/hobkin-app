@@ -263,7 +263,7 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
         .disable_drag_drop_handler()
         .user_agent(SAFARI_USER_AGENT)
         .initialization_script(CONSOLE_CAPTURE_SCRIPT)
-        .data_store_identifier(DATA_STORE)
+        .profile_identifier(DATA_STORE)
         .on_navigation(move |next| may_visit(next, own.as_ref()) && (!scoped || !matches!(next.port(), Some(5187 | 4848))))
         // A link that would open a window opens here instead, when it is a page the browser may show.
         .on_new_window(move |next, _features| {
