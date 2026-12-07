@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrowserArea, BrowserShell, BrowserShown } from '../src/lib/native.ts'
 import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, samplePoints, supportsOnePassword } from '../src/features/canvas-panel/browser.ts'
+import { canvasControlOf } from '../src/features/canvas-panel/control.ts'
 
 test('a typed address becomes a page, and words are not searched', () => {
   const goes = (typed: string) => {
@@ -144,4 +145,20 @@ test('1Password canvas autofill is offered only on HTTPS and loopback addresses'
   assert.equal(supportsOnePassword('http://example.com/login'), false)
   assert.equal(supportsOnePassword('file:///etc/passwd'), false)
   assert.equal(supportsOnePassword('not a url'), false)
+})
+
+test('canvasControlOf reports active control only for the matching canvas owner', () => {
+  assert.deepEqual(canvasControlOf(undefined, '874beeff'), { active: false, label: null })
+  assert.deepEqual(
+    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Running 5 steps', since: 1 }] }, '874beeff'),
+    { active: true, label: 'Running 5 steps' },
+  )
+  assert.deepEqual(
+    canvasControlOf({ controlling: [{ owner: 'main', label: 'Reading page', since: 1 }] }, '874beeff'),
+    { active: false, label: null },
+  )
+  assert.deepEqual(
+    canvasControlOf({ navigation: [{ id: '1', owner: '874beeff', revision: 2 }] }, '874beeff'),
+    { active: true, label: 'Driving browser' },
+  )
 })

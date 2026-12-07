@@ -565,7 +565,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...(options.reviewGh ? { gh: options.reviewGh } : {}),
     integrationOptions: options.integrationOptions,
     log,
-    changed: publish,
+    changed: () => {
+      canvases.refresh()
+      publish()
+    },
     connected,
     hobkin,
     dataRoot: () => hobkin().runtime.directory,

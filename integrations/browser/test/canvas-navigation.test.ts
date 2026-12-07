@@ -44,6 +44,8 @@ test('interactive steps batch into a single canvas claim, without exposing typed
   const [request] = stateOf(part).navigation ?? []
   assert.ok(request, 'contiguous canvas steps dispatch as one request')
   assert.deepEqual(Object.keys(request).sort(), ['id', 'owner', 'revision'])
+  assert.equal(stateOf(part).controlling?.[0]?.owner, 'main')
+  assert.match(stateOf(part).controlling?.[0]?.label ?? '', /Running \d+ steps/)
   const key = { id: request.id, owner: 'main' }
   const claimed = await answered(part, 'browser.canvas.claim', key)
   assert.deepEqual(claimed, steps)
@@ -54,6 +56,7 @@ test('interactive steps batch into a single canvas claim, without exposing typed
   const parsed = JSON.parse((await pending).text)
   assert.equal(parsed.ok, true)
   assert.equal(parsed.steps.length, steps.length)
+  assert.equal(stateOf(part).controlling, undefined, 'control state clears once finished')
   assert.equal(engine.calls.length, 0)
 })
 

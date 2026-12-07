@@ -331,13 +331,15 @@ const browserPart: HostPartFactory = (context: HostContext): HostPart => {
 
   function state(): BrowserState {
     const requests = canvas.requests()
+    const controls = canvas.controls()
     const navigation = requests.length ? { navigation: requests } : {}
-    if (!exec) return { ...sample, ...navigation }
+    const controlling = controls.length ? { controlling: controls } : {}
+    if (!exec) return { ...sample, ...navigation, ...controlling }
 
     const newestFirst = [...open.values()].sort((a, b) => b.lastAt - a.lastAt)
     // The engine's name for a browser is the host's own business.
     const sessions = newestFirst.map(({ session: _session, ...shown }) => shown)
-    return { engine, sessions, ...navigation }
+    return { engine, sessions, ...navigation, ...controlling }
   }
 
   /** The Chrome for Testing that is there, or null. */

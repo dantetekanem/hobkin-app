@@ -5,8 +5,10 @@ import { useStill } from '@/app/still.ts'
 import { sameFields } from '@/lib/host/frame.ts'
 import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
 import { windowParts } from '@/integration/registry.ts'
+import './canvas-control.css'
 import { PanelButton } from './PanelButton.tsx'
 import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, supportsOnePassword, type NativeView } from './browser.ts'
+import { useCanvasControl } from './control.ts'
 import { everyWhileVisible, followArea } from './placement.ts'
 
 /** The shell's browser, once it has said whether it has one. Asked when this module first loads, so it is known by the time a page opens. */
@@ -53,8 +55,8 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const present = useIsPresent()
   const [scope] = useState(() => crypto.randomUUID())
   const [visible, setVisible] = useState(false)
-  const [syncedVisit, setSyncedVisit] = useState<number | null>(null)
   const still = useStill()
+  const control = useCanvasControl(owner)
   const area = useRef<HTMLDivElement | null>(null)
   const view = useRef<NativeView | null>(null)
   const [shown, setShown] = useState<BrowserShown | null>(null)
@@ -75,7 +77,6 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   // looked at when something can have changed that and every frame only while something moves (placement.ts). Only a
   // change reaches the shell.
   useEffect(() => {
-    let alive = true
     const element = area.current
     const native = createNativeView(browser, scope)
     view.current = native
@@ -88,12 +89,9 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
         const hit = document.elementFromPoint(x, y)
         return hit !== null && element?.contains(hit) === true
       }
-      const visit = wanted.current.visit
       const show = at !== null && nativeShown({ open: wanted.current.present, covered: covered(at, ours), area: at })
       setVisible(show)
-      void native.sync({ url: wanted.current.url, visit, area: show ? at : null }).then(() => {
-        if (alive && show && wanted.current.visit === visit) setSyncedVisit(visit)
-      })
+      void native.sync({ url: wanted.current.url, visit: wanted.current.visit, area: show ? at : null })
       const now = show ? `${at.x},${at.y},${at.width},${at.height}` : 'hidden'
       const changed = now !== placed
       placed = now
@@ -102,7 +100,6 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     const follow = element ? followArea(element, look) : null
     following.current = follow
     return () => {
-      alive = false
       follow?.stop()
       following.current = null
       view.current = null
@@ -110,10 +107,10 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
   }, [browser, scope])
 
-  // The pane leaving, hobkin showing another page, or a 1Password bar opening/closing is looked at on the next frame.
+  // The pane leaving, hobkin showing another page, or a status bar opening/closing is looked at on the next frame.
   useEffect(() => {
     following.current?.cue()
-  }, [present, url, revision, onePasswordChoices, onePasswordNote, refusal])
+  }, [present, url, revision, onePasswordChoices, onePasswordNote, refusal, control.active])
 
   // What the browser shows: as it says, and once a second while the window is visible, since a page can change its
   // address without loading.
@@ -210,9 +207,9 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
 
   return (
     <>
-      {present && visible && syncedVisit === (revision ?? 0) && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
+      {present && visible && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
         Navigation ? <Navigation key={manifest.id} owner={owner} revision={revision ?? 0} scope={scope} /> : null)}
-      <header className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-2">
+      <header className="relative z-10 flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-2">
         <PanelButton label="Back" disabled={!bar.back} onClick={() => void view.current?.back()}>
           <ArrowLeft className="size-3.5" />
         </PanelButton>
@@ -262,6 +259,18 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           </PanelButton>
         ) : null}
       </header>
+      {control.active ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-live={control.live ? 'true' : undefined}
+          className="cb-control-bar relative z-10 flex h-7 shrink-0 items-center gap-2 px-3 text-[12px]"
+        >
+          <span aria-hidden="true" className="cb-control-dot size-2 shrink-0 rounded-full" />
+          <span className="shrink-0 font-medium text-foreground">Being controlled by Hobkin</span>
+          {control.label ? <span className="min-w-0 truncate text-muted-foreground">· {control.label}</span> : null}
+        </div>
+      ) : null}
       {refusal ? (
         <p role="status" className="flex h-7 shrink-0 items-center border-b border-border px-4 text-[12px] text-muted-foreground">
           {refusal}

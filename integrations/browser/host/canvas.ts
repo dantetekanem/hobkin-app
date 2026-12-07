@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { closeCanvas, readCanvas, showPage } from 'hobkin/src/cli/canvas.mjs'
 import { sessionCanvasOwner } from 'hobkin/src/cli/canvas-owner.mjs'
 import type { HostContext } from '#host/integration-contract.ts'
-import type { CanvasAction, CanvasClaim, CanvasRequest } from '../protocol.ts'
+import type { CanvasAction, CanvasClaim, CanvasControl, CanvasRequest } from '../protocol.ts'
 import type { BrowserStep } from './engine.ts'
 
 export interface CanvasStepOutcome {
@@ -12,12 +12,60 @@ export interface CanvasStepOutcome {
   text: string
 }
 
+function controlLabel(steps: readonly BrowserStep[]): string {
+  if (steps.length > 1) return `Running ${steps.length} steps`
+  const step = steps[0]
+  if (!step) return 'Working'
+  switch (step.do) {
+    case 'open': return 'Opening page'
+    case 'read': return 'Reading page'
+    case 'click': return 'Clicking'
+    case 'dblclick': return 'Double-clicking'
+    case 'rightclick': return 'Right-clicking'
+    case 'hover': return 'Hovering'
+    case 'fill': return 'Filling field'
+    case 'type': return 'Typing'
+    case 'press': return step.repeat && step.repeat > 1 ? `Pressing ${step.key} ×${step.repeat}` : `Pressing ${step.key}`
+    case 'select': return 'Selecting option'
+    case 'drag': return 'Dragging'
+    case 'scroll': return 'Scrolling'
+    case 'wait': return 'Waiting'
+    case 'screenshot': return 'Taking screenshot'
+    case 'console': return 'Reading console'
+    case 'signin': return '1Password sign-in'
+    case 'upload': return 'Opening file picker'
+    case 'back': return 'Going back'
+    case 'forward': return 'Going forward'
+    case 'reload': return 'Reloading page'
+    case 'close': return 'Closing canvas'
+    default: return 'Working'
+  }
+}
+
 /** Only the calling conversation's window can take its request. A closed/hidden canvas never falls back to Chrome. */
 export function canvasNavigation(context: HostContext) {
   const waiting = new Map<string, { request: CanvasRequest; payload: CanvasClaim; claimed: boolean; end(text: string, failed?: boolean): void }>()
+  const controlling = new Map<string, { count: number; control: CanvasControl }>()
   const find = ({ id, owner }: { id: string; owner: string }) => {
     const job = waiting.get(id)
     return job?.request.owner === owner ? job : undefined
+  }
+
+  function beginControl(owner: string, label: string): () => void {
+    const prev = controlling.get(owner)
+    const since = prev?.control.since ?? Date.now()
+    controlling.set(owner, { count: (prev?.count ?? 0) + 1, control: { owner, label, since } })
+    context.changed()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const cur = controlling.get(owner)
+      if (!cur) return
+      if (cur.count <= 1) controlling.delete(owner)
+      else controlling.set(owner, { ...cur, count: cur.count - 1 })
+      context.changed()
+    }
   }
 
   function resolveOwner(agent: string): string {
@@ -33,7 +81,17 @@ export function canvasNavigation(context: HostContext) {
     const id = randomUUID()
     return new Promise<string>((resolve, reject) => {
       const abort = () => end('Canvas interaction was cancelled.', true)
-      const timeout = () => end('The visible canvas did not confirm the action. Inspect it before retrying.', true)
+      const timeout = () => {
+        const job = waiting.get(id)
+        const claimed = Boolean(job?.claimed)
+        context.log(`canvas timeout owner=${owner} rev=${revision} claimed=${claimed}`)
+        end(
+          claimed
+            ? 'The visible canvas started the action but did not finish in time.'
+            : 'No visible canvas panel claimed this action. Ensure this conversation and its canvas panel are open on screen.',
+          true,
+        )
+      }
       const end = (text: string, failed = false) => {
         waiting.delete(id)
         clearTimeout(timer)
@@ -67,10 +125,12 @@ export function canvasNavigation(context: HostContext) {
     const root = context.dataRoot()
     if (step.do === 'open') {
       showPage(root, owner, { url: step.url })
+      context.changed()
       return 'Requested this page in your canvas.'
     }
     if (step.do === 'close') {
       closeCanvas(root, owner)
+      context.changed()
       return 'Closed your canvas.'
     }
     if (step.do === 'wait' && 'ms' in step) {
@@ -105,57 +165,62 @@ export function canvasNavigation(context: HostContext) {
     if (!context.connected()) throw Error('No Hobkin window is connected.')
     const root = context.dataRoot()
     const results: CanvasStepOutcome[] = []
+    const release = beginControl(owner, controlLabel(steps))
 
-    let i = 0
-    while (i < steps.length) {
-      const step = steps[i]!
-      if (step.do === 'open' || step.do === 'close' || step.do === 'eval' || step.do === 'help') {
-        try {
-          results.push({ do: step.do, ok: true, text: await runSingle(agent, step, signal) })
-        } catch (error) {
-          results.push({ do: step.do, ok: false, text: error instanceof Error ? error.message : String(error) })
-          break
-        }
-        i++
-        continue
-      }
-
-      // Collect all contiguous in-canvas actions into one batch.
-      const batch: CanvasAction[] = []
+    try {
+      let i = 0
       while (i < steps.length) {
-        const next = steps[i]!
-        if (next.do === 'open' || next.do === 'close' || next.do === 'eval' || next.do === 'help') break
-        batch.push(next as CanvasAction)
-        i++
-      }
+        const step = steps[i]!
+        if (step.do === 'open' || step.do === 'close' || step.do === 'eval' || step.do === 'help') {
+          try {
+            results.push({ do: step.do, ok: true, text: await runSingle(agent, step, signal) })
+          } catch (error) {
+            results.push({ do: step.do, ok: false, text: error instanceof Error ? error.message : String(error) })
+            break
+          }
+          i++
+          continue
+        }
 
-      if (batch.length === 1) {
-        const only = batch[0]!
-        try {
-          results.push({ do: only.do, ok: true, text: await runSingle(agent, only as BrowserStep, signal) })
-        } catch (error) {
-          results.push({ do: only.do, ok: false, text: error instanceof Error ? error.message : String(error) })
+        // Collect all contiguous in-canvas actions into one batch.
+        const batch: CanvasAction[] = []
+        while (i < steps.length) {
+          const next = steps[i]!
+          if (next.do === 'open' || next.do === 'close' || next.do === 'eval' || next.do === 'help') break
+          batch.push(next as CanvasAction)
+          i++
+        }
+
+        if (batch.length === 1) {
+          const only = batch[0]!
+          try {
+            results.push({ do: only.do, ok: true, text: await runSingle(agent, only as BrowserStep, signal) })
+          } catch (error) {
+            results.push({ do: only.do, ok: false, text: error instanceof Error ? error.message : String(error) })
+            break
+          }
+          continue
+        }
+
+        const { state } = readCanvas(root, owner)
+        if (!state.open || state.kind !== 'page') {
+          results.push({ do: batch[0]!.do, ok: false, text: 'Open a page in your canvas first.' })
           break
         }
-        continue
-      }
 
-      const { state } = readCanvas(root, owner)
-      if (!state.open || state.kind !== 'page') {
-        results.push({ do: batch[0]!.do, ok: false, text: 'Open a page in your canvas first.' })
-        break
+        try {
+          const raw = await dispatch(owner, state.revision, batch, batchTimeout(batch), signal)
+          const parsed = JSON.parse(raw) as CanvasStepOutcome[]
+          if (!Array.isArray(parsed)) throw Error('Invalid batch response from canvas.')
+          results.push(...parsed)
+          if (parsed.some(item => !item.ok)) break
+        } catch (error) {
+          results.push({ do: batch[0]!.do, ok: false, text: error instanceof Error ? error.message : String(error) })
+          break
+        }
       }
-
-      try {
-        const raw = await dispatch(owner, state.revision, batch, batchTimeout(batch), signal)
-        const parsed = JSON.parse(raw) as CanvasStepOutcome[]
-        if (!Array.isArray(parsed)) throw Error('Invalid batch response from canvas.')
-        results.push(...parsed)
-        if (parsed.some(item => !item.ok)) break
-      } catch (error) {
-        results.push({ do: batch[0]!.do, ok: false, text: error instanceof Error ? error.message : String(error) })
-        break
-      }
+    } finally {
+      release()
     }
 
     return results
@@ -163,7 +228,11 @@ export function canvasNavigation(context: HostContext) {
 
   return {
     requests: () => [...waiting.values()].map(job => job.request),
-    close: () => { for (const job of waiting.values()) job.end('Browser host closed.', true) },
+    controls: () => [...controlling.values()].map(entry => entry.control),
+    close: () => {
+      controlling.clear()
+      for (const job of waiting.values()) job.end('Browser host closed.', true)
+    },
     claim(key: { id: string; owner: string }): CanvasClaim | null {
       const job = find(key)
       if (!job || job.claimed) return null

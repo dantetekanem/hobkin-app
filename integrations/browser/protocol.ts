@@ -6,6 +6,7 @@
  */
 
 export interface CanvasRequest { id: string; owner: string; revision: number }
+export interface CanvasControl { owner: string; label: string; since: number }
 export type MouseButton = 'left' | 'right' | 'middle'
 export type CanvasAction =
   | { do: 'read'; what?: 'elements' | 'text' | 'all'; within?: string }
@@ -29,6 +30,7 @@ export type CanvasClaim = CanvasAction | CanvasAction[]
 /** What the window is told. Nothing secret. */
 export interface BrowserState {
   navigation?: CanvasRequest[]
+  controlling?: CanvasControl[]
   engine: {
     /** unknown before the first look; missing; installing; ready; failed (the last install or look went wrong). */
     state: 'unknown' | 'missing' | 'installing' | 'ready' | 'failed'

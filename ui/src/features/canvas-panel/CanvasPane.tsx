@@ -1,7 +1,9 @@
 import { motion } from 'motion/react'
 import { useStill } from '@/app/still.ts'
 import { spring, tween } from '@/lib/motion.ts'
+import './canvas-control.css'
 import { CanvasView } from './CanvasView.tsx'
+import { useCanvasControl } from './control.ts'
 import { CANVAS_TOP } from './rules.ts'
 import { useArrival } from './use-board.ts'
 
@@ -13,6 +15,7 @@ import { useArrival } from './use-board.ts'
 export function CanvasPane({ owner, width }: { owner: string; width: number }) {
   const still = useStill()
   const arrived = useArrival(spring.screen.duration)
+  const control = useCanvasControl(owner)
 
   return (
     <motion.aside
@@ -23,6 +26,7 @@ export function CanvasPane({ owner, width }: { owner: string; width: number }) {
       animate={still ? { opacity: 1, transition: tween.enter } : { transform: 'translateX(0%)', transition: spring.screen }}
       exit={still ? { opacity: 0, transition: tween.exit } : { transform: 'translateX(100%)', transition: spring.screenExit }}
     >
+      <div aria-hidden="true" className="cb-panel-aurora" data-controlled={control.active ? 'true' : undefined} />
       <CanvasView key={owner} owner={owner} arrived={arrived} className="absolute inset-x-0 bottom-0 rounded-bl-[26px]" style={{ top: CANVAS_TOP }} />
     </motion.aside>
   )
