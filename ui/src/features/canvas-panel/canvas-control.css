@@ -1,109 +1,133 @@
 /*
  * "Being controlled by Hobkin" top-down glow for the native Canvas browser.
- * Zero idle animation: keyframes run only while [data-controlled='true'] is set,
- * and stop cleanly under Hobkin's Still mode or prefers-reduced-motion.
+ * - Outer container handles opacity fade-in/fade-out ONLY (never fights keyframe opacity).
+ * - Inner layers run smooth, constant-speed, GPU-composited animations with exact 0-seam loops.
+ * - Zero idle animation: keyframes run only while [data-controlled='true'] is set,
+ *   and stop cleanly under Hobkin's Still mode or prefers-reduced-motion.
  */
 
-/* Soft aurora pouring down from the very top edge of the Canvas panel. */
+/* Outer fade container pouring down from the very top edge of the Canvas panel (stays above WKWebView area). */
 .cb-panel-aurora {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 146px;
+  height: 144px;
   pointer-events: none;
   z-index: 2;
+  overflow: hidden;
   opacity: 0;
-  transition: opacity 420ms var(--ease-out);
-  background:
-    radial-gradient(84% 110% at 50% -12%, color-mix(in oklab, var(--hb-accent) 44%, transparent) 0%, color-mix(in oklab, var(--hb-code) 22%, transparent) 52%, transparent 100%),
-    linear-gradient(180deg, color-mix(in oklab, var(--hb-accent) 22%, transparent) 0%, color-mix(in oklab, var(--hb-code) 8%, transparent) 50%, transparent 100%);
-}
-
-.cb-panel-aurora::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in oklab, var(--hb-code) 82%, transparent) 16%,
-    var(--hb-accent) 46%,
-    var(--hb-wire-pulse) 58%,
-    color-mix(in oklab, var(--hb-code) 82%, transparent) 84%,
-    transparent 100%
-  );
-  background-size: 200% 100%;
-  box-shadow:
-    0 0 22px 3px color-mix(in oklab, var(--hb-accent) 68%, transparent),
-    0 4px 36px 8px color-mix(in oklab, var(--hb-code) 36%, transparent);
+  transition: opacity 280ms var(--ease-out);
 }
 
 .cb-panel-aurora[data-controlled='true'] {
   opacity: 1;
-  transition-duration: var(--dur-fast);
-  animation: cb-aurora-breathe 2.4s ease-in-out infinite;
 }
 
-.cb-panel-aurora[data-controlled='true']::before {
-  animation: cb-beam-sweep 2.6s linear infinite;
+/* Soft ambient radial wash: calm, steady presence that never drops dark or snaps. */
+.cb-panel-aurora-wash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(84% 110% at 50% -14%, color-mix(in oklab, var(--hb-accent) 38%, transparent) 0%, color-mix(in oklab, var(--hb-code) 18%, transparent) 54%, transparent 100%),
+    linear-gradient(180deg, color-mix(in oklab, var(--hb-accent) 18%, transparent) 0%, color-mix(in oklab, var(--hb-code) 6%, transparent) 52%, transparent 100%);
 }
 
-/* Slim glowing ribbon directly above the native webview viewport (never overlaps WKWebView). */
+.cb-panel-aurora[data-controlled='true'] .cb-panel-aurora-wash {
+  animation: cb-aurora-breathe 4.2s ease-in-out infinite;
+}
+
+/* Top edge luminous bar with a seamless 200%-wide periodic gradient gliding on the GPU compositor. */
+.cb-panel-aurora-beam {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2.5px;
+  pointer-events: none;
+  overflow: hidden;
+  box-shadow:
+    0 0 18px 2px color-mix(in oklab, var(--hb-accent) 52%, transparent),
+    0 3px 28px 6px color-mix(in oklab, var(--hb-code) 26%, transparent);
+}
+
+.cb-panel-aurora-beam::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--hb-accent) 52%, transparent) 0%,
+    color-mix(in oklab, var(--hb-code) 82%, transparent) 12.5%,
+    var(--hb-accent) 25%,
+    var(--hb-wire-pulse) 31%,
+    color-mix(in oklab, var(--hb-code) 82%, transparent) 37.5%,
+    color-mix(in oklab, var(--hb-accent) 52%, transparent) 50%,
+    color-mix(in oklab, var(--hb-code) 82%, transparent) 62.5%,
+    var(--hb-accent) 75%,
+    var(--hb-wire-pulse) 81%,
+    color-mix(in oklab, var(--hb-code) 82%, transparent) 87.5%,
+    color-mix(in oklab, var(--hb-accent) 52%, transparent) 100%
+  );
+  will-change: transform;
+}
+
+.cb-panel-aurora[data-controlled='true'] .cb-panel-aurora-beam::before {
+  animation: cb-beam-glide 4s linear infinite;
+}
+
+/* Slim glowing ribbon directly above the native webview viewport (constant smooth speed, never jumps). */
 .cb-control-bar {
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(90% 170% at 50% 0%, color-mix(in oklab, var(--hb-accent) 28%, var(--hb-surface)) 0%, color-mix(in oklab, var(--hb-code) 14%, var(--hb-surface)) 65%, var(--hb-surface) 100%);
-  border-bottom: 1px solid color-mix(in oklab, var(--hb-accent) 46%, var(--hb-border));
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--hb-wire-pulse) 35%, transparent);
+    radial-gradient(90% 170% at 50% 0%, color-mix(in oklab, var(--hb-accent) 24%, var(--hb-surface)) 0%, color-mix(in oklab, var(--hb-code) 12%, var(--hb-surface)) 65%, var(--hb-surface) 100%);
+  border-bottom: 1px solid color-mix(in oklab, var(--hb-accent) 42%, var(--hb-border));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--hb-wire-pulse) 30%, transparent);
 }
 
 .cb-control-bar::after {
   content: '';
   position: absolute;
-  inset: auto 0 0 0;
+  inset: auto auto 0 0;
+  width: 200%;
   height: 2px;
   pointer-events: none;
   background: linear-gradient(
     90deg,
-    transparent 0%,
-    color-mix(in oklab, var(--hb-code) 75%, transparent) 18%,
-    var(--hb-accent) 50%,
-    var(--hb-wire-pulse) 60%,
-    color-mix(in oklab, var(--hb-code) 75%, transparent) 82%,
-    transparent 100%
+    color-mix(in oklab, var(--hb-accent) 48%, transparent) 0%,
+    color-mix(in oklab, var(--hb-code) 78%, transparent) 12.5%,
+    var(--hb-accent) 25%,
+    var(--hb-wire-pulse) 31%,
+    color-mix(in oklab, var(--hb-code) 78%, transparent) 37.5%,
+    color-mix(in oklab, var(--hb-accent) 48%, transparent) 50%,
+    color-mix(in oklab, var(--hb-code) 78%, transparent) 62.5%,
+    var(--hb-accent) 75%,
+    var(--hb-wire-pulse) 81%,
+    color-mix(in oklab, var(--hb-code) 78%, transparent) 87.5%,
+    color-mix(in oklab, var(--hb-accent) 48%, transparent) 100%
   );
-  background-size: 200% 100%;
-  opacity: 0.92;
-  animation: cb-beam-sweep 3.4s linear infinite;
-}
-
-.cb-control-bar[data-live='true']::after {
-  animation-duration: 1.8s;
+  opacity: 0.9;
+  will-change: transform;
+  animation: cb-beam-glide 4s linear infinite;
 }
 
 .cb-control-dot {
   background: var(--hb-accent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--hb-accent) 32%, transparent), 0 0 12px var(--hb-accent);
-  animation: cb-dot-pulse 2.2s ease-in-out infinite;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--hb-accent) 28%, transparent), 0 0 10px var(--hb-accent);
+  animation: cb-dot-pulse 2s ease-in-out infinite;
 }
 
-.cb-control-bar[data-live='true'] .cb-control-dot {
-  animation-duration: 1.1s;
-}
-
-@keyframes cb-beam-sweep {
-  0% {
-    background-position: 100% 0;
+@keyframes cb-beam-glide {
+  from {
+    transform: translate3d(-50%, 0, 0);
   }
-  100% {
-    background-position: -100% 0;
+  to {
+    transform: translate3d(0%, 0, 0);
   }
 }
 
 @keyframes cb-aurora-breathe {
   0%, 100% {
-    opacity: 0.84;
+    opacity: 0.82;
   }
   50% {
     opacity: 1;
@@ -113,24 +137,22 @@
 @keyframes cb-dot-pulse {
   0%, 100% {
     opacity: 1;
-    transform: scale(1);
   }
   50% {
     opacity: 0.45;
-    transform: scale(0.84);
   }
 }
 
-:root[data-motion='still'] .cb-panel-aurora,
-:root[data-motion='still'] .cb-panel-aurora::before,
+:root[data-motion='still'] .cb-panel-aurora-wash,
+:root[data-motion='still'] .cb-panel-aurora-beam::before,
 :root[data-motion='still'] .cb-control-bar::after,
 :root[data-motion='still'] .cb-control-dot {
   animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion='lively']) .cb-panel-aurora,
-  :root:not([data-motion='lively']) .cb-panel-aurora::before,
+  :root:not([data-motion='lively']) .cb-panel-aurora-wash,
+  :root:not([data-motion='lively']) .cb-panel-aurora-beam::before,
   :root:not([data-motion='lively']) .cb-control-bar::after,
   :root:not([data-motion='lively']) .cb-control-dot {
     animation: none !important;

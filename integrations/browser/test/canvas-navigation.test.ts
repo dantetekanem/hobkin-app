@@ -83,3 +83,39 @@ test('canvas commands never fall back to isolated automation or let an unrelated
   }
   assert.equal(engine.calls.length, 0)
 })
+
+test('canvas control clears on failed initial calls, ends when the turn finishes, and never leaks into the next turn', async t => {
+  const record = { state: 'working', run: 'hobkin:0a1b2c3d:4' as string | null }
+  const { part } = await readyPart(t, {}, {}, {
+    hobkin: () => ({ hobkins: { records: { '0a1b2c3d': record } } }),
+  })
+  const agent = 'hobkin:0a1b2c3d:4'
+
+  // A failed first call (canvas not open yet) must never leave a ghost control banner behind.
+  const failed = await callTool(part, { target: 'canvas', do: 'read' }, agent)
+  assert.equal(failed.failed, true)
+  assert.equal(stateOf(part).controlling, undefined)
+
+  // Opening a canvas starts a control session that stays solidly active while this turn keeps working.
+  const opened = await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org/' }, agent)
+  assert.equal(opened.failed, false)
+  assert.equal(stateOf(part).controlling?.[0]?.owner, '0a1b2c3d')
+  assert.equal(stateOf(part).controlling?.[0]?.live, false)
+
+  // As soon as the turn finishes, controlling prunes synchronously with zero stale glow.
+  record.state = 'waiting'
+  record.run = null
+  assert.equal(stateOf(part).controlling, undefined)
+
+  // A subsequent turn starting right away does not inherit the finished turn's session.
+  record.state = 'working'
+  record.run = 'hobkin:0a1b2c3d:5'
+  assert.equal(stateOf(part).controlling, undefined)
+
+  // And even if a new turn starts immediately before waiting is observed, a different run id prunes the old session.
+  const openedTurn5 = await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org/' }, 'hobkin:0a1b2c3d:5')
+  assert.equal(openedTurn5.failed, false)
+  assert.equal(stateOf(part).controlling?.[0]?.owner, '0a1b2c3d')
+  record.run = 'hobkin:0a1b2c3d:6'
+  assert.equal(stateOf(part).controlling, undefined)
+})

@@ -154,8 +154,8 @@ test('canvasControlOf reports active control continuously during a working turn 
     { active: true, live: true, label: 'Running 5 steps' },
   )
   assert.deepEqual(
-    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Active session', live: false, since: 1 }] }, '874beeff', true),
-    { active: true, live: false, label: 'Thinking…' },
+    canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Working…', live: false, since: 1 }] }, '874beeff', true),
+    { active: true, live: false, label: 'Working…' },
   )
   assert.deepEqual(
     canvasControlOf({ controlling: [{ owner: '874beeff', label: 'Active session', live: false, since: 1 }] }, '874beeff', false),

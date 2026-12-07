@@ -42,34 +42,109 @@ function controlLabel(steps: readonly BrowserStep[]): string {
   }
 }
 
-/** How long a canvas stays marked under Hobkin control after the last step if the agent is still thinking. */
-const SESSION_IDLE_MS = 45_000
+/** Safety cap for keeping an idle control session when runtime turn state is unavailable. */
+const SESSION_IDLE_MS = 180_000
+/** Lightweight poll interval while any canvas control session is idle between commands. */
+const WATCHDOG_MS = 1_000
+
+interface RuntimeOwnerSnapshot {
+  runtime?: { mainFree?: boolean }
+  hobkins?: { records?: Record<string, { state?: string; run?: string | null }> }
+}
+
+interface ControlEntry {
+  count: number
+  control: CanvasControl
+  startedRun: string | null
+  idleSince: number | null
+}
 
 /** Only the calling conversation's window can take its request. A closed/hidden canvas never falls back to Chrome. */
 export function canvasNavigation(context: HostContext) {
   const waiting = new Map<string, { request: CanvasRequest; payload: CanvasClaim; claimed: boolean; end(text: string, failed?: boolean): void }>()
-  const controlling = new Map<string, { count: number; control: CanvasControl; timer?: ReturnType<typeof setTimeout> }>()
+  const controlling = new Map<string, ControlEntry>()
+  let watchdog: ReturnType<typeof setInterval> | null = null
   const find = ({ id, owner }: { id: string; owner: string }) => {
     const job = waiting.get(id)
     return job?.request.owner === owner ? job : undefined
   }
 
+  function ownerTurn(owner: string): { known: boolean; working: boolean; run: string | null } {
+    try {
+      const app = context.hobkin() as unknown as RuntimeOwnerSnapshot
+      if (owner === 'main') {
+        if (typeof app?.runtime?.mainFree === 'boolean') {
+          const working = !app.runtime.mainFree
+          return { known: true, working, run: working ? '#main' : null }
+        }
+        return { known: false, working: true, run: null }
+      }
+      const record = app?.hobkins?.records?.[owner]
+      if (record && typeof record.state === 'string') {
+        const working = record.state === 'working'
+        return { known: true, working, run: working ? (record.run ?? owner) : null }
+      }
+      return { known: false, working: true, run: null }
+    } catch {
+      return { known: false, working: true, run: null }
+    }
+  }
+
+  function stopWatchdogIfEmpty(): void {
+    if (controlling.size === 0 && watchdog) {
+      clearInterval(watchdog)
+      watchdog = null
+    }
+  }
+
+  function pruneEndedControls(): boolean {
+    const now = Date.now()
+    let removed = false
+    for (const [owner, entry] of controlling) {
+      if (entry.count > 0) continue
+      const turn = ownerTurn(owner)
+      const turnEnded = turn.known && (!turn.working || (entry.startedRun !== null && turn.run !== entry.startedRun))
+      const expired = entry.idleSince !== null && now - entry.idleSince >= SESSION_IDLE_MS
+      if (turnEnded || expired) {
+        controlling.delete(owner)
+        removed = true
+      }
+    }
+    stopWatchdogIfEmpty()
+    return removed
+  }
+
+  function ensureWatchdog(): void {
+    if (watchdog || controlling.size === 0) return
+    watchdog = setInterval(() => {
+      if (pruneEndedControls()) context.changed()
+    }, WATCHDOG_MS)
+    watchdog.unref?.()
+  }
+
   function clearControl(owner: string): void {
-    const cur = controlling.get(owner)
-    if (!cur) return
-    if (cur.timer) clearTimeout(cur.timer)
-    controlling.delete(owner)
+    if (!controlling.delete(owner)) return
+    stopWatchdogIfEmpty()
     context.changed()
   }
 
-  function beginControl(owner: string, label: string): () => void {
+  function beginControl(owner: string, label: string): (succeeded: boolean) => void {
+    pruneEndedControls()
     const prev = controlling.get(owner)
-    if (prev?.timer) clearTimeout(prev.timer)
+    const hadPriorSession = Boolean(prev)
+    const turn = ownerTurn(owner)
     const since = prev?.control.since ?? Date.now()
-    controlling.set(owner, { count: (prev?.count ?? 0) + 1, control: { owner, label, live: true, since } })
+    const startedRun = turn.run ?? prev?.startedRun ?? null
+    controlling.set(owner, {
+      count: (prev?.count ?? 0) + 1,
+      control: { owner, label, live: true, since },
+      startedRun,
+      idleSince: null,
+    })
+    ensureWatchdog()
     context.changed()
     let released = false
-    return () => {
+    return (succeeded: boolean) => {
       if (released) return
       released = true
       const cur = controlling.get(owner)
@@ -80,17 +155,24 @@ export function canvasNavigation(context: HostContext) {
         context.changed()
         return
       }
-      // Keep the control session smoothly active while the agent thinks between steps (never flashes off!).
-      const timer = setTimeout(() => {
-        const latest = controlling.get(owner)
-        if (latest && latest.count === 0) clearControl(owner)
-      }, SESSION_IDLE_MS)
-      timer.unref?.()
+      // Never leave a ghost control banner behind when a first/unclaimed call failed.
+      if (!succeeded && !hadPriorSession) {
+        clearControl(owner)
+        return
+      }
+      const latestTurn = ownerTurn(owner)
+      if (latestTurn.known && (!latestTurn.working || (cur.startedRun !== null && latestTurn.run !== cur.startedRun))) {
+        clearControl(owner)
+        return
+      }
+      // Keep the control session solidly active while this exact turn keeps working between steps.
       controlling.set(owner, {
         count: 0,
-        control: { owner, label: 'Active session', live: false, since: cur.control.since },
-        timer,
+        control: { owner, label: 'Working…', live: false, since: cur.control.since },
+        startedRun: cur.startedRun ?? latestTurn.run,
+        idleSince: Date.now(),
       })
+      ensureWatchdog()
       context.changed()
     }
   }
@@ -253,7 +335,9 @@ export function canvasNavigation(context: HostContext) {
         }
       }
     } finally {
-      release()
+      const unclaimed = results.some(item => !item.ok && /No visible canvas panel claimed/i.test(item.text))
+      const succeeded = results.some(item => item.ok) && !unclaimed
+      release(succeeded)
       if (steps.at(-1)?.do === 'close') clearControl(owner)
     }
 
@@ -262,16 +346,17 @@ export function canvasNavigation(context: HostContext) {
 
   return {
     requests: () => [...waiting.values()].map(job => job.request),
-    controls: () => [...controlling.values()].map(entry => entry.control),
+    controls: () => {
+      pruneEndedControls()
+      return [...controlling.values()].map(entry => entry.control)
+    },
     release(key: { owner: string }) {
       clearControl(key.owner)
       return null
     },
     close: () => {
-      for (const entry of controlling.values()) {
-        if (entry.timer) clearTimeout(entry.timer)
-      }
       controlling.clear()
+      stopWatchdogIfEmpty()
       for (const job of waiting.values()) job.end('Browser host closed.', true)
     },
     claim(key: { id: string; owner: string }): CanvasClaim | null {

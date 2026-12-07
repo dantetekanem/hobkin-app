@@ -26,7 +26,10 @@ export function CanvasPane({ owner, width }: { owner: string; width: number }) {
       animate={still ? { opacity: 1, transition: tween.enter } : { transform: 'translateX(0%)', transition: spring.screen }}
       exit={still ? { opacity: 0, transition: tween.exit } : { transform: 'translateX(100%)', transition: spring.screenExit }}
     >
-      <div aria-hidden="true" className="cb-panel-aurora" data-controlled={control.active ? 'true' : undefined} />
+      <div aria-hidden="true" className="cb-panel-aurora" data-controlled={control.active ? 'true' : undefined}>
+        <span className="cb-panel-aurora-wash" />
+        <span className="cb-panel-aurora-beam" />
+      </div>
       <CanvasView key={owner} owner={owner} arrived={arrived} className="absolute inset-x-0 bottom-0 rounded-bl-[26px]" style={{ top: CANVAS_TOP }} />
     </motion.aside>
   )

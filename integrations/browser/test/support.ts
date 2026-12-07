@@ -176,6 +176,7 @@ export interface Fakes {
   root?: string
   live?: boolean
   connected?: () => boolean
+  hobkin?: () => unknown
 }
 
 export function fakeContext(fakes: Fakes = {}) {
@@ -193,7 +194,7 @@ export function fakeContext(fakes: Fakes = {}) {
       heard.onChange?.()
     },
     connected: fakes.connected ?? (() => true),
-    hobkin: closed,
+    hobkin: (fakes.hobkin as HostContext['hobkin']) ?? closed,
     dataRoot: () => fakes.root ?? closed(),
     snapshotWork: () => undefined,
     startWorkflow: async () => closed(),
@@ -225,7 +226,7 @@ export function commandNames(calls: readonly Call[]): (string | undefined)[] {
 }
 
 /** A part whose engine is installed already: a fake engine, and a binary and a Chrome that are only names. */
-export async function readyPart(t: TestContext, answers: Record<string, Answer> = {}, options: Record<string, unknown> = {}, more: Pick<Fakes, 'connected'> = {}) {
+export async function readyPart(t: TestContext, answers: Record<string, Answer> = {}, options: Record<string, unknown> = {}, more: Pick<Fakes, 'connected' | 'hobkin'> = {}) {
   const engine = fakeEngine(answers)
   const root = temporaryFolder(t)
   const part = await partFor({ root, ...more, options: { exec: engine.exec, binary: '/fake/agent-browser', chrome: '/fake/chrome-158.0.1/Chrome', ...options } })

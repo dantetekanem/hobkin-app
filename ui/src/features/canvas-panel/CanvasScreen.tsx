@@ -25,7 +25,10 @@ export function CanvasScreen() {
 
   return (
     <div className="relative h-full overflow-hidden">
-      <div aria-hidden="true" className="cb-panel-aurora" data-controlled={control.active ? 'true' : undefined} />
+      <div aria-hidden="true" className="cb-panel-aurora" data-controlled={control.active ? 'true' : undefined}>
+        <span className="cb-panel-aurora-wash" />
+        <span className="cb-panel-aurora-beam" />
+      </div>
       <CanvasView ref={area} owner={MAIN_CANVAS} arrived={arrived} className="absolute inset-x-0 bottom-0 rounded-bl-[26px]" style={{ top: CANVAS_TOP }} />
     </div>
   )
