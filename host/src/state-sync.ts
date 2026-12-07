@@ -14,6 +14,7 @@ import type { Nudge } from '#shared/protocol/nudge.ts'
 import type { ProofsState } from '#shared/protocol/proofs.ts'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WidgetsState } from '#shared/protocol/widgets.ts'
+import type { RepliesFacts } from '#shared/protocol/replies.ts'
 import type { SignInState } from '#shared/protocol/signin.ts'
 import { shellFields, type ChatMessage, type WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
@@ -129,6 +130,8 @@ export interface HostFacts {
   ludicrous?: LudicrousState
   /** Home's board and its command widgets' last runs (078). Left out by a host that keeps none. */
   widgets?: WidgetsState
+  /** Whether integrations change how replies show, and their version (093). Left out by a host that runs none. */
+  replies?: RepliesFacts
   /** The canvas panel. Left out by a host that has none. */
   canvas?: CanvasState
   /** Each durable hobkin's canvas by its id. Left out by a host that has none. */
@@ -163,6 +166,7 @@ export class StateSync {
   private proofs: ProofsState | null = null
   private ludicrous: LudicrousState | null = null
   private widgets: WidgetsState | null = null
+  private replies: RepliesFacts | null = null
   private canvas: CanvasState | null = null
   private canvases: Record<string, CanvasState> | null = null
   /** The last one-shot window instruction sent. Kept only so a repeat of the same one is not sent twice. */
@@ -181,9 +185,10 @@ export class StateSync {
   private readonly now: () => number
 
   constructor(
-    { owner, signIn, models, integrations, slices, proofs, ludicrous, widgets, canvas, canvases, appearance, themes }: Omit<HostFacts, 'snapshot'>,
+    { owner, signIn, models, integrations, slices, proofs, ludicrous, widgets, replies, canvas, canvases, appearance, themes }: Omit<HostFacts, 'snapshot'>,
     { now = Date.now }: { now?: () => number } = {},
   ) {
+    this.replies = replies ?? null
     this.now = now
     this.canvas = canvas ?? null
     this.canvases = canvases ?? null
@@ -237,6 +242,7 @@ export class StateSync {
       ...(this.proofs ? { proofs: this.proofs } : {}),
       ...(this.ludicrous ? { ludicrous: this.ludicrous } : {}),
       ...(this.widgets ? { widgets: this.widgets } : {}),
+      ...(this.replies ? { replies: this.replies } : {}),
       ...(this.canvas ? { canvas: this.canvas } : {}),
       ...(this.canvases ? { canvases: this.canvases } : {}),
       appearance: this.appearance,
@@ -248,7 +254,7 @@ export class StateSync {
    * What changed, or null when nothing did. A new owner state starts over, because its snapshot is another source.
    * Without `activity`, the jobs' feeds are only kept, not compared: no window that connects reads them whole.
    */
-  update({ owner, signIn, models, integrations, slices, work = null, proofs, ludicrous, widgets, canvas, canvases, nudge, appearance, themes, snapshot }: HostFacts, { activity: whole = true }: { activity?: boolean } = {}): StateMessage | null {
+  update({ owner, signIn, models, integrations, slices, work = null, proofs, ludicrous, widgets, replies, canvas, canvases, nudge, appearance, themes, snapshot }: HostFacts, { activity: whole = true }: { activity?: boolean } = {}): StateMessage | null {
     const ownerChanged = this.differs('owner', owner, this.owner)
     const signInChanged = this.differs('signIn', signIn, this.signIn)
     const modelsChanged = models !== null && this.differs('models', models, this.models)
@@ -258,6 +264,7 @@ export class StateSync {
     const proofsChanged = proofs !== undefined && this.differs('proofs', proofs, this.proofs)
     const ludicrousChanged = ludicrous !== undefined && this.differs('ludicrous', ludicrous, this.ludicrous)
     const widgetsChanged = widgets !== undefined && this.differs('widgets', widgets, this.widgets)
+    const repliesChanged = replies !== undefined && this.differs('replies', replies, this.replies)
     const canvasChanged = canvas !== undefined && this.differs('canvas', canvas, this.canvas)
     const canvasesChanged = canvases !== undefined && this.differs('canvases', canvases, this.canvases)
     // A one-shot instruction is only ever sent when it is new, and never on a reset or in a full state, so the
@@ -273,6 +280,7 @@ export class StateSync {
     if (proofs) this.proofs = proofs
     if (ludicrous) this.ludicrous = ludicrous
     if (widgets) this.widgets = widgets
+    if (replies) this.replies = replies
     if (canvas) this.canvas = canvas
     if (canvases) this.canvases = canvases
     if (nudge) this.nudge = nudge
@@ -315,6 +323,7 @@ export class StateSync {
       !proofsChanged &&
       !ludicrousChanged &&
       !widgetsChanged &&
+      !repliesChanged &&
       !canvasChanged &&
       !canvasesChanged &&
       !nudgeChanged &&
@@ -346,6 +355,7 @@ export class StateSync {
       ...(this.proofs && (proofsChanged || startOver) ? { proofs: this.proofs } : {}),
       ...(this.ludicrous && (ludicrousChanged || startOver) ? { ludicrous: this.ludicrous } : {}),
       ...(this.widgets && (widgetsChanged || startOver) ? { widgets: this.widgets } : {}),
+      ...(this.replies && (repliesChanged || startOver) ? { replies: this.replies } : {}),
       ...(this.canvas && (canvasChanged || startOver) ? { canvas: this.canvas } : {}),
       ...(this.canvases && (canvasesChanged || startOver) ? { canvases: this.canvases } : {}),
       // Only when new — never forced on a reset — so a reconnect never re-navigates the window or rewrites the draft.

@@ -168,6 +168,7 @@ export default echo
 | `dataRoot()` | The folder that holds hobkin's home data. Throws `Unavailable` while hobkin is not open. |
 | `snapshotWork()` | The `work` key of hobkin's current snapshot, or undefined. It is a new object each time it changes. |
 | `startWorkflow(name, input?)` | Starts one run of your `workflows/<name>.md` now (see "Workflows" below). `name` is the file's name alone: `summarize` for `workflows/summarize.md`. Returns a promise of `{ run }`. The promise rejects with `Unavailable` when hobkin is not open, or when the workflow is unknown or turned off. A hook cannot return the promise, so when you call this from a hook, add a `.catch` that logs why the workflow did not start. |
+| `ask({ system, prompt, signal? })` | Asks the model of the user's Fast tier one question, at its thinking up to low and with no tools, and returns a promise of its answer as text, or null. It is there only on a host that has models, so check for it first. The question holds at most 200,000 characters and gets 60 seconds. The Fast tier is small and quick, so use it for short jobs such as picking words of a reply (see "Changing how replies show"). |
 
 ### What the part may give
 
@@ -184,6 +185,7 @@ export default echo
 | `tools` | Tools hobkin's agents can call, run in the host. See "Tools for agents" below. |
 | `toolHooks` | Hooks that may refuse or change an agent's tool call before it runs, and change what the agent reads after. See "Hooks on tool calls" below. |
 | `pulls()` | Returns the open pull requests you know, as `{ mine, waiting, sample }` (the shape is `PullRequest` in `shared/protocol/pulls.ts`). Change Review prepares reviews of them in the background when the user's settings ask for it. `sample: true` marks made-up ones, which are never reviewed. |
+| `replies` | Hooks that change how agents' finished replies show in the window, and speak the words they change. See "Changing how replies show" below. |
 
 When a hook throws, the host logs it and nothing changes. The one exception is a refusal from `beforeCommand`. Keep
 hooks fast: they run on every command.
@@ -474,6 +476,54 @@ export function TidyButton() {
 
 Any command you run from the window works the same way: when the host refuses, the call rejects with the host's
 reason. Show that reason on the screen where the user pressed, not in the console.
+
+## Changing how replies show
+
+An integration can change how agents' finished replies and the user's own messages read in the window, while the
+words written stay as they are. It names words of a message and the words to show in their place: a gloss. The window
+draws each gloss with a dotted underline. Hovering one shows the words as written, and a Play button when the
+integration can speak it. In the user's own messages it can also mark words that could be better: a fix. The window
+keeps the user's words, marks them with a wavy underline, and the hover shows the better words and why. The French
+integration uses this to show part of each reply in French and to correct the French the user writes.
+
+```ts
+replies: {
+  // Changes whenever dress would answer differently, such as when the user moves a setting.
+  version: () => `${percent}`,
+  dress: async ({ text, surface, role }, signal) => {
+    if (role === 'user') return [{ text: 'tu fait', shown: 'tu fasses', note: 'Subjonctif après « vouloir que ».', kind: 'fix' }]
+    const answer = await context.ask?.({ system: 'Pick words to translate…', prompt: text, signal })
+    return answer ? [{ text: 'the tests pass', shown: 'les tests passent', lang: 'fr-CA' }] : []
+  },
+  say: async ({ text, lang }, signal) => ({ audio: await speak(text, lang, signal), type: 'audio/wav' }),
+},
+```
+
+- `version()` says which glosses the part gives now. When it changes, the window asks again for the replies it shows,
+  so change it with your settings and call `changed()`. While no part gives `replies`, the window asks nothing.
+- `dress(reply, signal)` gets one finished message: `text` holds its Markdown as written, `surface` says where the
+  user reads it: `main` (hobkin's main conversation), `durable` (a durable hobkin's page) or `history` (a past
+  conversation), and `role` says who wrote it: `assistant` for an agent's reply, `user` for the user's own message.
+  Return the glosses, or nothing to leave the message as written. A gloss gives:
+  - `text`: words of the reply exactly as written, on one line. Only whole words of plain prose change. Words in code,
+    links and file paths, and words across formatting such as `**bold**`, stay as written.
+  - `shown`: the words to show in their place.
+  - `note`: what the hover card says. Leave it out to say `text`, or nothing more for a fix.
+  - `lang`: the language of `shown` as a tag such as `fr-CA`. The window marks the words with it.
+  - `say: false`: offer no Play for this gloss. A part without `say` never offers Play.
+  - `kind: 'fix'`: for the user's own words. The window keeps `text` as the user wrote it, with a wavy underline, and
+    the hover card gives `shown` as the better words, `note` as why, and Play for `shown`. Leave `kind` out for a gloss.
+- The host keeps the first gloss of the same words, and at most 80 for a reply. It drops a gloss that is empty, longer
+  than 240 characters, on more than one line, or the same as the words it replaces.
+- The window asks only for replies near the view, two at a time, newest first, and keeps the answers until the version
+  changes. A reply longer than 60,000 characters shows as written. `dress` gets 45 seconds: when it fails or takes
+  longer, the reply shows as written and the host logs why.
+- `say(words, signal)` speaks a gloss when the user presses Play. `words` is `{ text, lang }`, with the shown words.
+  Return `{ audio, type? }`: `audio` as base64, at most 16 MiB, and `type` its media type, `audio/wav` when left out.
+  The window decodes the audio itself, so give WAV. Throw `Unavailable` with a reason the user reads when you cannot
+  speak. `say` gets 30 seconds.
+- When several parts give `replies`, their glosses join in folder order, and a later part never glosses words an
+  earlier one did.
 
 ## Testing
 

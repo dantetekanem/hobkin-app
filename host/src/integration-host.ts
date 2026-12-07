@@ -5,8 +5,9 @@ import { Check, Errors } from 'typebox/value'
 import { checkIntegration, registerIntegration, unregisterIntegration } from '#shared/commands/registry.ts'
 import type { IntegrationManifest } from '#shared/integration/manifest.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
+import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } from '#shared/protocol/replies.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
-import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, ToolCall, ToolHooks } from './integration-contract.ts'
+import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, Reply, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CommandOutcome } from './commands.ts'
@@ -63,6 +64,8 @@ export interface IntegrationHostOptions {
   }
   /** How long a tool hook may take before the call goes on without it. Ten seconds when not given. */
   hookTimeoutMs?: number
+  /** One question to the user's Fast tier: its answer, or null when no model can be asked. Without it, parts get no `ask`. */
+  ask?: (question: { system: string; prompt: string; signal: AbortSignal }) => Promise<string | null>
 }
 
 /** What the host hands hobkin's application as `integrations` (hobkin's `src/cli/integrations.mjs`). */
@@ -152,6 +155,22 @@ const TOOL_NAME = /^[a-z][a-z0-9_]{0,40}$/
 const WORKFLOW_NAME = /^[a-z0-9][a-z0-9._-]{0,79}$/
 const TOOL_AGENTS = ['main', 'runs', 'durable']
 const HOOK_MS = 10_000
+/** How long a part may take to dress a reply, to speak a gloss, and the Fast tier to answer a part (093). */
+const DRESS_MS = 45_000
+const SAY_MS = 30_000
+const ASK_MS = 60_000
+/** The longest question a part asks the Fast tier, and the most audio one gloss speaks, as base64. */
+const LONGEST_QUESTION = 200_000
+const LONGEST_AUDIO = 16 * 1024 * 1024
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
+
+/** A part's question to the Fast tier, held to its limits and its time. */
+function askWithin(ask: NonNullable<IntegrationHostOptions['ask']>, { system, prompt, signal }: { system: string; prompt: string; signal?: AbortSignal }): Promise<string | null> {
+  if (typeof system !== 'string' || typeof prompt !== 'string' || !prompt.trim()) return Promise.reject(new Unavailable('A question to the Fast tier needs a prompt.'))
+  if (system.length + prompt.length > LONGEST_QUESTION) return Promise.reject(new Unavailable(`A question to the Fast tier holds at most ${LONGEST_QUESTION} characters.`))
+  const timeout = AbortSignal.timeout(ASK_MS)
+  return ask({ system, prompt, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+}
 
 const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
@@ -227,6 +246,7 @@ export class IntegrationHost {
             if (!WORKFLOW_NAME.test(name)) throw new Unavailable(`"${name}" is not a workflow's file name.`)
             return options.workflows.start(`${id}/${name}`, input)
           },
+          ...(options.ask ? { ask: (question: Parameters<NonNullable<HostContext['ask']>>[0]) => askWithin(options.ask!, question) } : {}),
         }
         const part: HostPart = host ? await host(context) : {}
         if (!part || typeof part !== 'object') throw Error('host.ts did not give a part')
@@ -234,6 +254,8 @@ export class IntegrationHost {
         if (stray) throw Error(`host.ts handles ${stray}, which its manifest does not have`)
         const badHooks = hooksProblem(part.toolHooks)
         if (badHooks) throw Error(badHooks)
+        const replies = part.replies
+        if (replies !== undefined && (!replies || typeof replies.version !== 'function' || typeof replies.dress !== 'function' || (replies.say !== undefined && typeof replies.say !== 'function'))) throw Error('its replies hooks need version and dress, and say only as a function')
         const tools = toolsOf(id, part, new Set(running.flatMap((other) => [...other.tools.keys()])))
         registerIntegration(manifest)
         running.push({ manifest, window, part, log: say, tools, ...(workflows ? { workflows } : {}) })
@@ -384,9 +406,64 @@ export class IntegrationHost {
     }
   }
 
-  /** Runs one hook, giving up on it after its time. */
-  private async guarded<Value>(run: () => Value | Promise<Value>): Promise<{ ok: true; value: Value } | { ok: false; why: string }> {
-    const ms = this.options.hookTimeoutMs ?? HOOK_MS
+  /**
+   * How the parts change the way replies show, as one version the windows compare, or null when no part changes
+   * them, so no window asks. A part whose version cannot be read counts as changing nothing.
+   */
+  repliesVersion(): string | null {
+    const versions: string[] = []
+    for (const { manifest, part, log } of this.running) {
+      if (!part.replies) continue
+      try {
+        versions.push(`${manifest.id}:${String(part.replies.version())}`)
+      } catch (error) {
+        log(`Its replies version could not be read: ${message(error)}`)
+      }
+    }
+    return versions.length ? versions.join(' ') : null
+  }
+
+  /**
+   * A finished reply as the parts show it: each part's glosses in folder order, with words an earlier part glossed
+   * left to that part. A part that fails or is slow is logged and leaves the reply as written.
+   */
+  async dress(reply: Reply): Promise<Dressing> {
+    const glosses: Gloss[] = []
+    for (const { manifest, part, log } of this.running) {
+      const hooks = part.replies
+      if (!hooks) continue
+      const stop = new AbortController()
+      const answer = await this.guarded(() => hooks.dress({ text: reply.text, surface: reply.surface, role: reply.role }, stop.signal), DRESS_MS)
+      if (!answer.ok) {
+        stop.abort()
+        log(`It could not change a reply: ${answer.why}`)
+        continue
+      }
+      const taken = new Set(glosses.map(({ text }) => text))
+      for (const gloss of cleanGlosses(answer.value, { by: manifest.id, from: manifest.name, speaks: typeof hooks.say === 'function' })) if (!taken.has(gloss.text)) glosses.push(gloss)
+    }
+    return { glosses: glosses.slice(0, MOST_GLOSSES) }
+  }
+
+  /** A gloss's shown words as speech, from the part that gave the gloss. Refused with that part's reason when it cannot. */
+  async say(by: string, text: string, lang: string | null): Promise<Spoken> {
+    const running = this.running.find(({ manifest }) => manifest.id === by)
+    const hooks = running?.part.replies
+    if (!running || !hooks?.say) throw new Unavailable(`${by} does not speak words of replies.`)
+    const stop = new AbortController()
+    const answer = await this.guarded(() => hooks.say!({ text, lang }, stop.signal), SAY_MS)
+    if (!answer.ok) {
+      stop.abort()
+      running.log(`It could not speak a gloss: ${answer.why}`)
+      throw new Unavailable(answer.why)
+    }
+    const { audio, type } = (answer.value ?? {}) as { audio?: unknown; type?: unknown }
+    if (typeof audio !== 'string' || !audio || audio.length > LONGEST_AUDIO || !BASE64.test(audio)) throw new Unavailable(`${by} gave no audio for those words.`)
+    return { audio, type: typeof type === 'string' && /^audio\/[a-z0-9.+-]{1,40}$/i.test(type) ? type : 'audio/wav' }
+  }
+
+  /** Runs one hook, giving up on it after its time: a tool hook's, unless `ms` says. */
+  private async guarded<Value>(run: () => Value | Promise<Value>, ms = this.options.hookTimeoutMs ?? HOOK_MS): Promise<{ ok: true; value: Value } | { ok: false; why: string }> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const slow = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(Error(`it did not answer within ${ms / 1000} seconds`)), ms)

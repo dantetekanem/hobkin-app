@@ -10,6 +10,7 @@ import type { Nudge } from '#shared/protocol/nudge.ts'
 import type { ProofsState } from '#shared/protocol/proofs.ts'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WidgetsState } from '#shared/protocol/widgets.ts'
+import type { RepliesFacts } from '#shared/protocol/replies.ts'
 import type { PendingQuestion } from '#shared/protocol/question.ts'
 import type { SignInState } from '#shared/protocol/signin.ts'
 import type { ChatMessage, WireSnapshot } from '#shared/protocol/snapshot.ts'
@@ -60,6 +61,8 @@ export interface HostState {
   ludicrous?: LudicrousState | null
   /** Home's board and its command widgets' last runs (078-home-widgets). Null until the host says, and always from a host from before it. */
   widgets?: WidgetsState | null
+  /** Whether integrations change how replies show, and their version (093-reply-glosses). Null until the host says, and always from a host from before it. */
+  replies?: RepliesFacts | null
   /** hobkin's snapshot, by top-level key. */
   snapshot: WireSnapshot
   /** The stored conversation. */
@@ -95,6 +98,7 @@ export const initialHostState: HostState = {
   proofs: null,
   ludicrous: null,
   widgets: null,
+  replies: null,
   snapshot: {},
   messages: [],
   live: null,
@@ -170,6 +174,8 @@ function applyState(state: HostState, message: StateMessage): HostState {
     ludicrous: message.ludicrous ?? (message.reset ? null : (state.ludicrous ?? null)),
     // Home's board comes whole whenever it changed and with every reset from a host that keeps one.
     widgets: message.widgets ?? (message.reset ? null : (state.widgets ?? null)),
+    // Whether integrations change replies comes whenever it changed and with every reset from a host that knows it.
+    replies: message.replies ?? (message.reset ? null : (state.replies ?? null)),
     live: settleLive(message.reset ? null : state.live, messages, snapshot.busy),
     epoch: message.reset ? state.epoch + 1 : state.epoch,
   }

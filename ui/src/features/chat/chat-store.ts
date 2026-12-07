@@ -10,6 +10,7 @@ import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { executionKey, executionTargets, type ExecutionControl } from '../work/actions.ts'
 import { runExecution, useExecution } from '../work/store.ts'
 import { useReportReply, withRoutineReference } from '@/features/reports/reply.ts'
+import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quotes.ts'
 import { draftReducer, emptyDraft, storedDraft, type DraftAction, type DraftState } from './draft.ts'
 import { attachImages, forgetPreviews as forget } from './image-uploads.ts'
 import { emptyOutbox, settleOutbox, settleStored, type Outbox, type OutboxEntry } from './outbox.ts'
@@ -110,9 +111,12 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   // The report the message is about goes with it, once, as in the terminal app.
   const report = plain ? null : useReportReply.getState().report
   if (report) useReportReply.getState().clear()
+  // The slices the user chose to comment on go first, as quotes, once (094-selection-comments).
+  const quotes = plain ? [] : takeQuotes('main')
+  const quoted = withQuotes(quotes, words)
   // A routine goes as a line before the words, since hobkin's `about` only knows reports. The chat shows it as "About ...".
   const routine = report?.kind === 'routine' && report.file
-  const sentText = routine && words ? withRoutineReference(report, words) : words
+  const sentText = routine && quoted ? withRoutineReference(report, quoted) : quoted
   // An action item goes whole, as the host has no item to look up: hobkin gets it the way it gets a report.
   const item = report?.kind === 'item' ? { id: report.id, title: report.title, body: report.body ?? '' } : null
   const about = item ? `Action item: ${item.title}` : report && !routine ? report.title : null
@@ -150,8 +154,9 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     },
     (error) => {
       firstWord.refused(measure)
-      // A message that did not go takes its report back, unless another one was chosen meanwhile.
+      // A message that did not go takes its report back, unless another one was chosen meanwhile, and its quotes.
       if (report && !useReportReply.getState().report) useReportReply.getState().attach(report)
+      restoreQuotes('main', quotes)
       useChat.setState(({ draft, outbox }) => ({
         outbox: { ...outbox, entries: outbox.entries.filter((sent) => sent.id !== entry.id) },
         draft: plain ? draft : draftReducer(draft, { type: 'restored', text, attachments }),

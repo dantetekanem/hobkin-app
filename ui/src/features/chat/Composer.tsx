@@ -16,6 +16,7 @@ import { ChatAvatar } from './ChatAvatar.tsx'
 import { composerKey, type ComposerKeyAction } from './composer-keys.ts'
 import { PromptEditor } from './PromptEditor.tsx'
 import { useReportReply } from '@/features/reports/reply.ts'
+import { QuoteChips } from '@/features/selection/QuoteChips.tsx'
 import { watchRoutineSuggestion } from '@/features/routines/ask.ts'
 import { slashList, type SlashKey } from './slash.ts'
 import { SlashPanel, slashRowId } from './SlashPanel.tsx'
@@ -259,6 +260,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
               }}
             >
               <AnimatePresence initial={false}>{report ? <ReportChip key={`${report.kind ?? 'report'}:${report.id}`} title={report.title} onDrop={dropReport} /> : null}</AnimatePresence>
+              <QuoteChips target="main" />
               <AttachmentTray attachments={attachments} onRemove={detach} />
               <div className="flex items-end gap-1">
                 <AttachButton picker={picker} disabled={!ready} onPick={attach} />

@@ -35,6 +35,9 @@ import { AttachmentTray, SentImages } from '@/features/chat/AttachmentTray.tsx'
 import { StoredImages } from '@/features/chat/StoredImages.tsx'
 import type { Attachment } from '@/features/chat/draft.ts'
 import { MessageText } from '@/features/chat/markdown.ts'
+import { ReplyText } from '@/features/chat/ReplyText.ts'
+import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quotes.ts'
+import { QuoteChips } from '@/features/selection/QuoteChips.tsx'
 import { WorkingPulse } from '@/features/pulse/Pulse.tsx'
 import { useAgent } from '@/app/running-agents.ts'
 import { focusNewestStep, upToAgents, walkSteps } from '@/features/work/agent-keys.ts'
@@ -748,7 +751,8 @@ function Said({ text, images, stored, id, at, delivery, from = null, fullWidth =
           {from ? <p className="mb-1 text-[11px] leading-normal text-muted-foreground">From {from}</p> : null}
           {images?.length ? <SentImages attachments={images} /> : stored ? <StoredImages messageId={stored.row} count={stored.count} durable={{ id, run: stored.run, row: stored.row }} /> : null}
           <div>
-            <MessageText text={text} role="user" />
+            {/* The user's own words may come back with fixes (093-reply-glosses); another hobkin's note shows as sent. */}
+            {from ? <MessageText text={text} role="user" /> : <ReplyText text={text} surface="durable" role="user" />}
           </div>
           <DeliveryMark delivery={delivery} why="The turn ended without a confirmed receipt." />
         </div>
@@ -786,7 +790,7 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {reply ? (
           <div className={TRANSCRIPT_PROSE}>
-            <MessageText text={reply} role="assistant" />
+            <ReplyText text={reply} surface="durable" />
           </div>
         ) : null}
         {summary?.files.length ? <TaskFiles summary={summary} /> : null}
@@ -931,23 +935,27 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     const noteId = crypto.randomUUID()
     const attached = words === undefined ? useAgentImages.getState().take(agent) : []
     const pictures = attached.length ? { images: attached } : {}
+    // The slices the user chose to comment on go first, as quotes, once (094-selection-comments).
+    const quotes = words === undefined ? takeQuotes(agent) : []
+    const quoted = withQuotes(quotes, text)
     const waits = working && queue !== 'interrupt' ? (queue ?? 'steer') : undefined
     setBusy(true)
     setProblem(null)
     if (words === undefined) setDraft('')
-    onSending({ text, at, ...pictures, ...(waits ? { queue: waits } : {}) })
+    onSending({ text: quoted, at, ...pictures, ...(waits ? { queue: waits } : {}) })
     try {
       // When Enter was pressed goes with the words, for the timing of the turn, to a host that takes it.
       const handles = attached.flatMap(({ handle }) => (handle ? [handle] : []))
-      const said = await controls.talk.say({ text, noteId, images: handles, ...sentAtArg(hostStore.getState(), at), ...(queue ? { queue } : {}) })
-      onSent({ text, at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
+      const said = await controls.talk.say({ text: quoted, noteId, images: handles, ...sentAtArg(hostStore.getState(), at), ...(queue ? { queue } : {}) })
+      onSent({ text: quoted, at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
       controls.giveBack(said.unsent)
     } catch (error) {
-      // Nothing was sent: the words come back into the box, with why, and the images to its tray. A box the user
-      // left while the send was out gets them when it is back.
+      // Nothing was sent: the words come back into the box, with why, the images to its tray and the quotes above
+      // it. A box the user left while the send was out gets them when it is back.
       if (words === undefined) refuse(id, { text, why: message(error) })
       else setProblem(message(error))
       useAgentImages.getState().restore(agent, attached)
+      restoreQuotes(agent, quotes)
     } finally {
       onSending(null)
       setBusy(false)
@@ -964,6 +972,8 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
       {working ? <WorkingLine run={hobkin?.run ?? null} /> : null}
       <form
         ref={box}
+        // Words selected on this page are commented on here (094-selection-comments).
+        data-quote-box={agent}
         className={cn(
           'relative rounded-[26px] border-[1.5px] bg-background py-2 pr-2 pl-3 shadow-panel transition-colors duration-[160ms] ease-[ease] focus-within:border-ring',
           images.dropping ? 'border-ring' : 'border-input',
@@ -975,6 +985,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
         }}
       >
         <AgentSlashOver slash={slash} agentId={agent} box={box} input={input} />
+        <QuoteChips target={agent} />
         <AttachmentTray attachments={images.attachments} onRemove={images.remove} />
         <div className="flex items-end gap-2">
           <span className="grid size-9 shrink-0 place-items-center">

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { askSession, checkerTier, MODEL_DEADLINE_MS, piModelRunner, reviewTier, SCOUT_TOOLS, scoutTier, scoutTools, type PiSession, type ReviewPi } from '../src/review/agent.ts'
+import { askSession, checkerTier, fastTier, MODEL_DEADLINE_MS, piModelRunner, reviewTier, SCOUT_TOOLS, scoutTier, scoutTools, type PiSession, type ReviewPi } from '../src/review/agent.ts'
 import { loadPiCodingAgent } from '../src/pi.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -42,6 +42,16 @@ test('each review role runs on the tier the user named for it', (t) => {
   assert.deepEqual(checkerTier(home(t, config)), { tier: 'mid', model: 'p/mid', effort: 'low' })
   // A name hobkin does not have is no choice: the role keeps its default.
   assert.deepEqual(reviewTier(home(t, { ...config, review: { reviewer: 'huge' } })), { tier: 'main', model: 'p/main', effort: 'high' })
+})
+
+test("an integration's questions run on the fast tier at its thinking up to low, wherever Quick points", (t) => {
+  const config = { main: { model: 'p/main', effort: 'medium' }, tiers: { fast: { model: 'p/fast', effort: 'xhigh' }, mid: { model: 'p/mid', effort: 'low' } }, review: { quick: 'mid' } }
+  assert.deepEqual(fastTier(home(t, config)), { tier: 'fast', model: 'p/fast', effort: 'low' })
+  assert.deepEqual(checkerTier(home(t, config)), { tier: 'mid', model: 'p/mid', effort: 'low' })
+  // With no fast model of its own, Fast is the checks model, then the chat model at low; with neither, nothing.
+  assert.deepEqual(fastTier(home(t, { background: { harness: 'pi', model: 'p/checks', effort: 'minimal' } })), { tier: 'background', model: 'p/checks', effort: 'minimal' })
+  assert.deepEqual(fastTier(home(t, { main: { model: 'p/main', effort: 'xhigh' } })), { tier: 'main', model: 'p/main', effort: 'low' })
+  assert.equal(fastTier(home(t, {})), null)
 })
 
 /** A Pi session that answers when told to, or as soon as it is stopped, as Pi's does, and writes down what it was asked. */
@@ -128,6 +138,16 @@ test('with a launcher in the home, a review model call runs the launcher’s Pi 
   // The blind check, and the titles that ask the same tier, go the same way on the fast tier.
   await run({ pass: 'checker', ...asked })
   assert.deepEqual(runs[1]!.args.slice(runs[1]!.args.indexOf('--model'), runs[1]!.args.indexOf('--model') + 4), ['--model', 'acme/small', '--thinking', 'low'])
+})
+
+test('a runner pinned to the fast tier asks it for every call, even with Quick on another tier', async (t) => {
+  const home = temporaryDirectory(t)
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ ...LAUNCHED, review: { quick: 'high' }, launcher: { command: ['company-pi'] } }))
+  const { runs, program } = oneShot({ code: 0, stdout: 'ok' })
+  const model = (args: readonly string[]) => args.slice(args.indexOf('--model'), args.indexOf('--model') + 4)
+  await piModelRunner({ root: home, data: () => home, runtime: async () => ({}) as never, program })({ pass: 'checker', ...asked })
+  await piModelRunner({ root: home, data: () => home, runtime: async () => ({}) as never, program, tier: fastTier })({ pass: 'checker', ...asked })
+  assert.deepEqual(runs.map(({ args }) => model(args)), [['--model', 'acme/big', '--thinking', 'low'], ['--model', 'acme/small', '--thinking', 'low']])
 })
 
 test('a launcher that manages Pi’s extensions keeps them, and a call that fails names the model it asked for with secrets hidden', async (t) => {

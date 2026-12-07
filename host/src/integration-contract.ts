@@ -1,6 +1,7 @@
 import type { Static, TSchema } from 'typebox'
 import type { ReviewList, ReviewStatus } from '#shared/review/status.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
+import type { GlossKind, ReplyRole, ReplySurface } from '#shared/protocol/replies.ts'
 import type { CommandOutcome } from './commands.ts'
 import type { GhCall } from './review/gh.ts'
 import type { WorkApp } from './work.ts'
@@ -104,6 +105,55 @@ export interface ToolHooks {
   failClosed?: boolean
 }
 
+/** An agent's finished reply, or the user's own message, as the user reads it (_specs/093-reply-glosses). */
+export interface Reply {
+  /** Its Markdown, as the agent or the user wrote it. */
+  text: string
+  /** Where the user reads it: hobkin's main conversation (`main`), a durable hobkin (`durable`), or the main conversation's History (`history`). */
+  surface: ReplySurface
+  /** Whose words: an agent's (`assistant`) or the user's own (`user`), which a part may correct with fixes. */
+  role: ReplyRole
+}
+
+/** Words of a reply and what draws in their place. The host adds which integration gave it. */
+export interface ReplyGloss {
+  /**
+   * The words as the agent wrote them, inside one run of the reply's plain words: never in code, a link, or across bold
+   * or italics. The window looks for them in reading order, and leaves out a gloss it does not find.
+   */
+  text: string
+  /** What draws in their place. */
+  shown: string
+  /** What the hover card says. The words as written when left out. */
+  note?: string
+  /** The language of `shown`, as a BCP 47 tag such as `fr-CA`. */
+  lang?: string
+  /** False keeps Play off this gloss when the part can speak. */
+  say?: boolean
+  /**
+   * `fix` marks a mistake in the user's own words: they stay as written, marked, and the hover card gives `shown` as the
+   * better words and `note` as why. A gloss (the default) draws `shown` in their place.
+   */
+  kind?: GlossKind
+}
+
+/**
+ * How a part changes the way agents' finished replies show the user (_specs/093-reply-glosses): it names words of a
+ * reply and what draws in their place, and the window keeps the words as written a hover away. The reply itself never
+ * changes, for the agent or anywhere it is kept.
+ */
+export interface ReplyHooks {
+  /** Changes whenever `dress` would answer differently for the same reply, such as after the user changes a setting. The windows then ask again. Read on every publish, so keep it cheap. */
+  version(): string
+  /**
+   * The glosses of one reply or of one of the user's own messages (`reply.role`), in reading order, or nothing to show
+   * it as written. Given 45 seconds, then `signal` aborts.
+   */
+  dress(reply: Reply, signal: AbortSignal): readonly ReplyGloss[] | null | void | Promise<readonly ReplyGloss[] | null | void>
+  /** A gloss's shown words as speech: audio as base64 WAV. With it, the hover card offers Play. Given 30 seconds. Throw to refuse, with a reason the user reads. */
+  say?(words: { text: string; lang: string | null }, signal: AbortSignal): { audio: string; type?: string } | Promise<{ audio: string; type?: string }>
+}
+
 export interface HostReviews {
   prepare(id: string, flags?: { refresh?: boolean; changeReview?: boolean }): ReviewStatus
   stop(id: string, reason?: string): ReviewStatus
@@ -139,6 +189,12 @@ export interface HostContext {
    * workflows, or the workflow is unknown or turned off.
    */
   startWorkflow(name: string, input?: unknown): Promise<{ run: string }>
+  /**
+   * One question to the model the user's Fast tier runs on, at its thinking up to low, with no tools and no conversation:
+   * what it answered, or null when no model can be asked. It runs on the user's own model plan, so ask only for what
+   * the user turned on. Gives up after 60 seconds. Absent on a host with no models.
+   */
+  ask?(question: { system: string; prompt: string; signal?: AbortSignal }): Promise<string | null>
 }
 
 /** Everything is optional: an integration gives only what it uses. */
@@ -168,6 +224,8 @@ export interface HostPart {
   onMerged?(pull: Merged): void
   /** The open pull requests it knows, for Change Review's background (spec 053). Made-up ones say `sample` and are never reviewed. */
   pulls?(): { mine: readonly PullRequest[]; waiting: readonly PullRequest[]; sample: boolean } | null
+  /** How it changes the way agents' finished replies show the user (_specs/093-reply-glosses). */
+  replies?: ReplyHooks
 }
 
 export type HostPartFactory = (context: HostContext) => HostPart | Promise<HostPart>

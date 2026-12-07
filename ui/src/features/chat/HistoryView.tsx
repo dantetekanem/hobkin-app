@@ -7,7 +7,7 @@ import { clockTime, dayLabel } from '@/features/reports/time.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { historyBadge } from './history-search.ts'
-import { MessageText } from './markdown.ts'
+import { ReplyText } from './ReplyText.ts'
 import { ShellTranscript } from './MessageList.tsx'
 import { StoredImages } from './StoredImages.tsx'
 
@@ -92,7 +92,7 @@ export function HistoryView({ title, when, source = 'main', conversation, error,
                 {message.about ? <div className="text-[12px] text-code-fg">About {message.about}</div> : null}
                 {message.text ? (
                   <div className={cn('max-w-[92%] min-w-0 text-[15px] leading-relaxed break-words', mine && 'rounded-2xl rounded-br-md bg-secondary px-3.5 py-2')}>
-                    <MessageText text={message.text} role={message.role} />
+                    <ReplyText text={message.text} surface="history" role={message.role} />
                   </div>
                 ) : null}
                 {message.images ? <StoredImages messageId={conversation.id ? message.id : undefined} count={message.images} history={conversation.id} /> : null}

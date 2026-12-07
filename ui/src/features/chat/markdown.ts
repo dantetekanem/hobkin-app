@@ -1,5 +1,5 @@
 import { createElement, Fragment, memo, type ComponentProps, type ElementType, type ReactElement } from 'react'
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { reviewOfLink } from '#shared/review/ids.ts'
 import { useView } from '../../app/view-store.ts'
@@ -124,6 +124,20 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
 /** A message's words. hobkin's replies and the user's own messages are both Markdown. */
 export function MessageText({ text, role }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
   return createElement(AgentReply.Provider, { value: role === 'assistant' }, createElement(Markdown, { text: role === 'assistant' ? finishedAssistantText(text) : text }))
+}
+
+/**
+ * A finished reply, or the user's own message, as `MessageText` draws it, with more remark plugins after the app's own
+ * and more components, such as an integration's glosses (_specs/093-reply-glosses). Drawn each time and not kept: what
+ * it draws depends on more than the text.
+ */
+export function drawReplyWith(text: string, more: { remarkPlugins: NonNullable<Options['remarkPlugins']>; components: Record<string, unknown> }, role: 'assistant' | 'user' = 'assistant'): ReactElement {
+  const reply = role === 'assistant'
+  return createElement(
+    AgentReply.Provider,
+    { value: reply },
+    ReactMarkdown({ remarkPlugins: [...plugins, ...more.remarkPlugins], rehypePlugins, components: { ...components, ...more.components } as Components, urlTransform, children: reply ? finishedAssistantText(text) : text }),
+  )
 }
 
 /** A block of Markdown that may still grow: its text and where it starts in the whole. */

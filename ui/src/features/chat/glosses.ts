@@ -1,0 +1,128 @@
+import type { Gloss } from '#shared/protocol/replies.ts'
+
+/**
+ * An integration's glosses placed in a reply's Markdown tree (_specs/093-reply-glosses). Each gloss's words, found in
+ * one run of plain text, become a `gloss` element that draws what the integration shows instead. Code, links, pictures
+ * and raw HTML keep their words, so a path, a command or an address never changes. Glosses are placed in reading
+ * order: each at the first place after the one before where its words stand whole, or else anywhere free. One whose
+ * words are not found is left out, and the reply shows as written there.
+ *
+ * This file has no JSX so the tests can render it with Node alone.
+ */
+
+interface Node {
+  type: string
+  value?: string
+  children?: Node[]
+  data?: unknown
+}
+
+/** What a gloss never reaches into: what the reply means literally. */
+const LEAVE_ALONE = new Set(['code', 'inlineCode', 'html', 'link', 'linkReference', 'image', 'imageReference', 'definition', 'footnoteDefinition', 'footnoteReference', 'math', 'inlineMath', 'yaml'])
+
+/** A letter or a digit: what makes words in a run one word. */
+const WORDISH = /[\p{L}\p{N}]/u
+
+/** One run of plain text and where it is. */
+interface Run {
+  node: Node
+  parent: Node
+}
+
+/** Where a gloss goes: its run, where it starts and ends there, and which gloss it is. */
+interface Place {
+  run: number
+  from: number
+  to: number
+  gloss: number
+}
+
+function runsOf(tree: Node): Run[] {
+  const runs: Run[] = []
+  const walk = (parent: Node) => {
+    for (const child of parent.children ?? []) {
+      if (LEAVE_ALONE.has(child.type)) continue
+      if (child.type === 'text' && child.value) runs.push({ node: child, parent })
+      else if (child.children) walk(child)
+    }
+  }
+  walk(tree)
+  return runs
+}
+
+/** Where `words` stand whole in `text`, from `start`, or -1: not inside a longer word on either side. */
+export function wholeAt(text: string, words: string, start: number): number {
+  for (let at = text.indexOf(words, start); at !== -1; at = text.indexOf(words, at + 1)) {
+    const before = text[at - 1]
+    const after = text[at + words.length]
+    const startsWord = WORDISH.test(words[0] ?? '')
+    const endsWord = WORDISH.test(words.at(-1) ?? '')
+    if ((!startsWord || !before || !WORDISH.test(before)) && (!endsWord || !after || !WORDISH.test(after))) return at
+  }
+  return -1
+}
+
+/** Where each gloss goes, in reading order, none over another. */
+function placesOf(runs: readonly Run[], glosses: readonly Gloss[]): Place[] {
+  const places: Place[] = []
+  const free = (run: number, from: number, to: number) => !places.some((place) => place.run === run && from < place.to && place.from < to)
+  const find = (gloss: number, fromRun: number, fromAt: number, toRun: number): Place | null => {
+    const words = glosses[gloss]!.text
+    for (let run = fromRun; run < toRun; run++) {
+      const text = runs[run]!.node.value!
+      for (let at = wholeAt(text, words, run === fromRun ? fromAt : 0); at !== -1; at = wholeAt(text, words, at + 1)) {
+        if (free(run, at, at + words.length)) return { run, from: at, to: at + words.length, gloss }
+      }
+    }
+    return null
+  }
+  let cursor = { run: 0, at: 0 }
+  glosses.forEach((_, gloss) => {
+    const place = find(gloss, cursor.run, cursor.at, runs.length) ?? find(gloss, 0, 0, runs.length)
+    if (!place) return
+    places.push(place)
+    if (place.run > cursor.run || (place.run === cursor.run && place.to > cursor.at)) cursor = { run: place.run, at: place.to }
+  })
+  return places
+}
+
+/**
+ * A gloss as a node the Markdown renderer draws with the window's `gloss` component, which reads its index. A fix keeps
+ * the user's own words, to be marked; a gloss draws its shown words.
+ */
+const glossNode = (gloss: Gloss, index: number): Node => ({
+  type: 'gloss',
+  children: [{ type: 'text', value: gloss.kind === 'fix' ? gloss.text : gloss.shown }],
+  data: { hName: 'gloss', hProperties: { dataGloss: String(index) } },
+})
+
+/** Places the glosses in a Markdown tree, in place. Answers how many were placed. */
+export function placeGlosses(tree: Node, glosses: readonly Gloss[]): number {
+  if (!glosses.length) return 0
+  const runs = runsOf(tree)
+  const places = placesOf(runs, glosses)
+  const byRun = new Map<number, Place[]>()
+  for (const place of places) byRun.set(place.run, [...(byRun.get(place.run) ?? []), place])
+  const replaced = new Map<Node, Node[]>()
+  for (const [run, here] of byRun) {
+    const text = runs[run]!.node.value!
+    const pieces: Node[] = []
+    let at = 0
+    for (const place of here.sort((left, right) => left.from - right.from)) {
+      if (place.from > at) pieces.push({ type: 'text', value: text.slice(at, place.from) })
+      pieces.push(glossNode(glosses[place.gloss]!, place.gloss))
+      at = place.to
+    }
+    if (at < text.length) pieces.push({ type: 'text', value: text.slice(at) })
+    replaced.set(runs[run]!.node, pieces)
+  }
+  for (const parent of new Set([...byRun.keys()].map((run) => runs[run]!.parent))) {
+    parent.children = parent.children!.flatMap((child) => replaced.get(child) ?? [child])
+  }
+  return places.length
+}
+
+/** A remark plugin that places the glosses. It runs after the app's own, so a path already became a link. */
+export const remarkGlosses = (glosses: readonly Gloss[]) => () => (tree: Node) => {
+  placeGlosses(tree, glosses)
+}

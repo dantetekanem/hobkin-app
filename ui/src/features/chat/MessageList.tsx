@@ -20,6 +20,8 @@ import type { Digest } from './digest.ts'
 import { heldBy, type Holder } from './doing.ts'
 import { useSettings, type MessageReveal } from '@/features/settings/store.ts'
 import { bufferedBlocksOf, BufferedMarkdown, GrowingMarkdown, MessageText } from './markdown.ts'
+import { useGlosses } from './dressing.ts'
+import { GlossedText, useNearView } from './ReplyText.ts'
 import { shownTurn, stopLineId } from './stop-turn.ts'
 import { ContinueButton } from './TalkControls.tsx'
 import { nextReveal, revealedNow } from './stream-buffer.ts'
@@ -203,6 +205,12 @@ function Message({ entry, mine, mode }: { entry: MessageEntry; mine: boolean; mo
   const sentAt = queued ? entry.at : null
   const held = useHost((state) => (sentAt === null ? null : heldBy(state.snapshot, sentAt)))
   const copy = copyOf(entry)
+  // A finished reply shows with the glosses an integration gives it, and the user's own message with its fixes, once
+  // near the view (093-reply-glosses).
+  const words = useRef<HTMLDivElement | null>(null)
+  const near = useNearView(words)
+  const role = entry.role === 'user' ? 'user' : 'assistant'
+  const glosses = useGlosses(entry.role === 'user' || (entry.role === 'assistant' && entry.state !== 'writing') ? entry.text : null, 'main', near, role)
   return (
     <>
       {/* The side a message is on says whose it is, so only an extension's note wears its name. The row keeps the
@@ -226,6 +234,7 @@ function Message({ entry, mine, mode }: { entry: MessageEntry; mine: boolean; mo
       ) : null}
       {entry.text ? (
         <div
+          ref={words}
           aria-busy={entry.state === 'writing' || undefined}
           // A theme's CSS names a message's text by whose it is (084-theme-styles).
           data-part="message"
@@ -240,7 +249,8 @@ function Message({ entry, mine, mode }: { entry: MessageEntry; mine: boolean; mo
             queued && 'opacity-60',
           )}
         >
-          {mode !== 'natural' ? <BufferedMarkdown text={entry.text} writing={entry.state === 'writing'} />
+          {glosses ? <GlossedText text={entry.text} glosses={glosses} role={role} />
+            : mode !== 'natural' ? <BufferedMarkdown text={entry.text} writing={entry.state === 'writing'} />
             : isLive(entry) ? <GrowingMarkdown text={entry.text} whole={entry.state !== 'writing'} /> : <MessageText text={entry.text} role={entry.role} />}
         </div>
       ) : null}

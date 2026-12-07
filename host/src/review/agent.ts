@@ -97,9 +97,24 @@ const CHECKER_EFFORTS: readonly string[] = ['off', 'minimal', 'low']
  */
 export function checkerTier(root: string): TierChoice | null {
   const found = roleTier(root, 'quick')
-  if (!found) return null
+  return found ? upToLow(found) : null
+}
+
+/** A tier at its own thinking up to low, or at low on the chat model, the way Quick runs it. */
+function upToLow(found: TierChoice & { own: boolean }): TierChoice {
   const own = found.own || found.tier === 'background'
   return { tier: found.tier, model: found.model, effort: own && CHECKER_EFFORTS.includes(found.effort) ? found.effort : 'low' }
+}
+
+/**
+ * Fast: what an integration's short questions run on (093-reply-glosses), such as which words of a reply to show in
+ * French. Always the fast tier, read the way `roleTier` reads a tier, at its thinking up to low as Quick runs it, so a
+ * reply waits seconds. No review role moves it. Null when nothing names a model.
+ */
+export function fastTier(root: string): TierChoice | null {
+  const config = readConfig(root)
+  const found = config && tierOf(config, 'fast')
+  return found ? upToLow(found) : null
 }
 
 /**
@@ -127,18 +142,21 @@ export function piModelRunner({
   program = runProgram,
   pi = async () => (await loadPiCodingAgent()) as unknown as ReviewPi,
   onUsage,
+  tier,
 }: PiAgentPlace & {
   program?: typeof runProgram
   /** Pi's coding agent, loaded when a session is first made. Tests hand in a fake. */
   pi?: () => Promise<ReviewPi>
   /** Hears each call that answered: its tier and model, and the model's own token count when it gave one (spec 058). */
   onUsage?: (call: CallUsage) => void
+  /** One tier for every call, whatever its pass: integrations' questions run on `fastTier` (093-reply-glosses). */
+  tier?: (home: string) => TierChoice | null
 }): ModelRunner {
   return async ({ pass, system, prompt, signal, cwd, reads }) => {
     const models = await runtime()
     const home = data()
     // A description made brief (086) runs on the mid tier, as a scout does, with no tools.
-    const choice = pass === 'checker' ? checkerTier(home) : pass === 'scout' || pass === 'brief' ? scoutTier(home) : reviewTier(home)
+    const choice = tier ? tier(home) : pass === 'checker' ? checkerTier(home) : pass === 'scout' || pass === 'brief' ? scoutTier(home) : reviewTier(home)
     if (!models || !choice) return null
     let tokens: CallTokens | null = null
     const onTokens = (counted: CallTokens) => (tokens = counted)

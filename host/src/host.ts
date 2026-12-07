@@ -57,7 +57,7 @@ import { NewVersion, REPO, versionHandlers } from './new-version.ts'
 import { MergedPulls } from './merged-pulls.ts'
 import { History } from './history.ts'
 import { Titles, titleHobkins } from './titles.ts'
-import { piModelRunner } from './review/agent.ts'
+import { fastTier, piModelRunner } from './review/agent.ts'
 import { mainImage } from './message-images.ts'
 import { readJobSession } from './job-session.ts'
 import { olderStepsHandlers } from './older-steps.ts'
@@ -550,6 +550,18 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return { home, entries: [] }
     }
   }
+  // Small models with no tools, made before the integrations load. Quick names conversations (below). Fast, and only
+  // Fast, answers the integrations' questions (093-reply-glosses), whatever tier the review's Quick role names.
+  const modelPlace = {
+    root,
+    data: () => {
+      if (!owner.app) throw new Unavailable(whyNotLive(owner.state))
+      return owner.app.runtime.directory
+    },
+    runtime: async () => (live ? ((await access()) as Partial<LiveModelAccess>).runtime : undefined),
+  }
+  const quick = piModelRunner(modelPlace)
+  const fast = piModelRunner({ ...modelPlace, tier: fastTier })
   // The integrations: each folder under `integrations/`, found now that what they read is there (spec 064).
   const loadedIntegrations = (integrationHost = await IntegrationHost.load({
     reviews: {
@@ -577,6 +589,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       start: (id, input) => startOf(hobkin())(id, input),
       rows: () => (Array.isArray(owner.snapshot?.schedules) ? owner.snapshot.schedules : []),
     },
+    // A part's one question to the Fast tier's model (093-reply-glosses). The pass is the checker's, with no tools.
+    ask: ({ system, prompt, signal }) => fast({ pass: 'checker', system, prompt, signal }),
   }))
   const facts = () => ({
     owner: owner.wireState(),
@@ -584,6 +598,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     models: signIn.models,
     integrations: integrations.state,
     slices: loadedIntegrations.slices(),
+    replies: { version: loadedIntegrations.repliesVersion() },
     proofs: proofs.state,
     ludicrous: ludicrous.state,
     widgets: homeWidgets.state,
@@ -603,14 +618,6 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // Titles: a small model on the quick tier names a conversation from its first messages, once, and the name is kept
   // in the home. History shows them, and a durable hobkin named only by its first message takes one. With the
   // scripted model nothing is asked, so first lines stay.
-  const quick = piModelRunner({
-    root,
-    data: () => {
-      if (!owner.app) throw new Unavailable(whyNotLive(owner.state))
-      return owner.app.runtime.directory
-    },
-    runtime: async () => (live ? ((await access()) as Partial<LiveModelAccess>).runtime : undefined),
-  })
   const titleHobkinsNow = () => {
     const hobkins = owner.app?.hobkins
     if (hobkins) void titleHobkins(hobkins, titles, (line, error) => log(`${line}${error ? ` ${error instanceof Error ? error.message : String(error)}` : ''}`))
@@ -941,6 +948,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // a signal, and the app that started it starts another. Answered first, so the window hears it went.
     'system.internet': () => live ? internetReachable() : null,
     'system.metrics': () => systemMetrics(root),
+    // How integrations show an agent's finished reply, and a gloss's words as speech (093-reply-glosses).
+    'replies.dress': ({ text, surface, role }) => loadedIntegrations.dress({ text, surface, role: role ?? 'assistant' }),
+    'replies.say': ({ by, text, lang }) => loadedIntegrations.say(by, text, lang ?? null),
     'usage.facts': () => usageFacts(root, options.backupsDir ?? `${root}-backups`),
     'backup.list': () => backups.state(),
     'backup.config': (change) => backups.setConfig(change),

@@ -22,6 +22,7 @@ import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type Dir
 import { MEMORY_KINDS, MEMORY_NAME, type MemoryForgot, type MemoryList, type MemoryNowChanged, type MemorySaved, type MemoryUndone } from '../protocol/memory.ts'
 import type { SettingsFile } from '../protocol/ui-settings.ts'
 import type { FileContent } from '../protocol/files.ts'
+import { LONGEST_DRESSED, LONGEST_GLOSS, REPLY_ROLES, REPLY_SURFACES, type Dressing, type Spoken } from '../protocol/replies.ts'
 import type { KeyHelp, ModelsState, ModelsUpdate } from '../protocol/models.ts'
 import { NUDGE_SCREENS } from '../protocol/nudge.ts'
 import { INTEGRATION_ID, type IntegrationManifest } from '../integration/manifest.ts'
@@ -1202,6 +1203,16 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }), pdfInChrome: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
+  'replies.dress': {
+    description: "How an agent's finished reply, or the user's own message, shows as the integrations change it (_specs/093-reply-glosses): words of it and what draws in their place, or for the user's words a fix, with the words as written a hover away. `text` is its Markdown, `surface` where the user reads it, and `role` whose words they are, `assistant` unless given. Answers no glosses when no integration changes replies. The words themselves never change.",
+    runs: 'host',
+    args: Type.Object({ text: Type.String({ minLength: 1, maxLength: LONGEST_DRESSED }), surface: oneOf(REPLY_SURFACES), role: Type.Optional(oneOf(REPLY_ROLES)) }, { additionalProperties: false }),
+  },
+  'replies.say': {
+    description: "A gloss's shown words as speech, from the integration that gave the gloss (`by`): audio as base64 WAV. Refused with that integration's reason when it cannot speak them.",
+    runs: 'host',
+    args: Type.Object({ by: Type.String({ pattern: INTEGRATION_ID.source }), text: Type.String({ minLength: 1, maxLength: LONGEST_GLOSS }), lang: Type.Optional(Type.String({ pattern: '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$' })) }, { additionalProperties: false }),
+  },
   'review.prepare': {
     description:
       "Start the review of a finished hobkin change or a GitHub pull request, by its review id, or review it again. It runs in the background and answers at once with how it stands: follow it with review.status or review.list. A review already prepared for the change's commit is used as it is. To review again, pass `refresh: true`: the review is built once more at the change's commit, with its tests and its model pass. `changeReview: false` builds only the review's graph and the change's files, which asks no model, for the window's code view; an ask without it, later or while that graph is built, starts the change review. A pull request is only read, through gh.",
@@ -2232,6 +2243,8 @@ export interface CommandResults {
   'work.local-test': { repo: string | null; head: string | null; candidate: string | null; dirty: boolean | null; guides: (string | null)[] }
   'file.read': FileContent
   'file.open': { ok: true }
+  'replies.dress': Dressing
+  'replies.say': Spoken
   'review.prepare': ReviewStatus
   'review.again': ReviewStatus & { link: string }
   'review.open': { link: string }
