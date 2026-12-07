@@ -98,6 +98,23 @@ test('the one call a report asks for survives the edit, or the edit is thrown aw
   }
 });
 
+test('a link card survives the edit, and stripping its card marker throws the edit away', async t => {
+  const cardDraft = [
+    'Useful: Saturday’s London Collectibles Expo runs from 11am.',
+    '',
+    '![London Collectibles Expo](https://www.londontourism.ca/events/london-collectibles-expo)',
+  ].join('\n');
+  const kept = [
+    'Useful: The London Collectibles Expo opens Saturday at 11am.',
+    '',
+    '![London Collectibles Expo](https://www.londontourism.ca/events/london-collectibles-expo)',
+  ].join('\n');
+  const stripped = kept.replace('![London Collectibles Expo]', '[London Collectibles Expo]');
+
+  assert.equal((await editor(t, kept).edit(finished(cardDraft))).text, kept);
+  assert.equal((await editor(t, stripped).edit(finished(cardDraft))).text, cardDraft);
+});
+
 test('code the editor only formats differently still counts as kept', async t => {
   const plain = draft.replace('`hobkin/7298ae`', 'hobkin/7298ae');
   const { edit } = editor(t, human);

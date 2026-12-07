@@ -1,12 +1,14 @@
+import { ExternalLink } from 'lucide-react'
 import { createContext, memo, useContext, useMemo, type ComponentProps } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { LinkCard, cardName, onlyWebPictures, rehypeCardLines } from '../viewer/link-card.ts'
+import { CARD_ROW, LinkCard, cardName, onlyWebPictures, rehypeCardLines } from '../viewer/link-card.ts'
 import { localPathOf, rehypeCodePaths, remarkFilePaths } from '../viewer/paths.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
 import { foldsOf, type ReportPart } from './folds.ts'
 import { reportLinkOf } from './report-link.ts'
+import { extractFoldOnlyLinks, standaloneWebLinks, type ReportLinkItem } from './report-links.ts'
 
 /**
  * A report's Markdown, set for reading. What a run wrote is never markup of ours: raw HTML shows as the text it
@@ -32,6 +34,31 @@ const PRE =
   'my-4 overflow-x-auto rounded-2xl bg-code-bg px-4 py-3 font-mono text-[13px] leading-[1.7] text-code-text [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[13px]'
 
 const LINK = 'underline decoration-border-strong underline-offset-[3px] transition-colors duration-[160ms] ease-[ease] hover:decoration-foreground'
+const WEB_LINK = 'break-words text-primary underline decoration-primary/45 underline-offset-[3px] transition-colors duration-[160ms] ease-[ease] hover:decoration-primary'
+const LINK_CHIP =
+  'group inline-flex max-w-full items-center gap-2 rounded-xl border border-border bg-surface-2/40 px-3 py-1.5 text-[13px] leading-snug text-foreground no-underline transition-colors duration-[160ms] ease-[ease] hover:border-border-strong hover:bg-surface-2/80'
+
+const isWebHref = (href: string | undefined): href is string => typeof href === 'string' && /^https?:\/\//i.test(href)
+
+/** Clickable native link chips for standalone report URLs and links surfaced from folds or short views. */
+export function ReportLinkStrip({ links, className = '' }: { links: readonly ReportLinkItem[]; className?: string }) {
+  if (links.length === 0) return null
+  return (
+    <div data-report-link-strip="" className={`flex flex-wrap items-center gap-2 ${className}`.trim()}>
+      {links.map((item) => (
+        <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" title={item.href} data-report-link-chip="" className={LINK_CHIP}>
+          <span className="min-w-0 truncate font-medium">{item.label}</span>
+          {item.label !== item.host ? (
+            <span className="shrink-0 text-[12px] text-muted-foreground">{item.host}</span>
+          ) : item.path ? (
+            <span className="min-w-0 truncate text-[12px] text-muted-foreground">{item.path}</span>
+          ) : null}
+          <ExternalLink className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
+        </a>
+      ))}
+    </div>
+  )
+}
 
 /** Opens the report a link names, in the reader. Where nothing provides it, such a link does nothing. */
 export const OpenReport = createContext<((id: string) => void) | null>(null)
@@ -39,12 +66,22 @@ export const OpenReport = createContext<((id: string) => void) | null>(null)
 /** A link to a report keeps its address so its press can find the report. Every other address goes through react-markdown's own rule. */
 const keepReportLinks = (url: string, key: string) => (key === 'href' && reportLinkOf(url) !== null ? url : keepSlackLinks(defaultUrlTransform)(url))
 
-function Link({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: unknown }) {
+function Link({ node: _node, href, children, ...props }: ComponentProps<'a'> & { node?: unknown }) {
   const openReport = useContext(OpenReport)
   const file = localPathOf(href)
-  if (file) return <a {...props} href="#" data-file={file} title={file} className={LINK} />
+  if (file) return <a {...props} href="#" data-file={file} title={file} className={LINK}>{children}</a>
   const id = reportLinkOf(href)
-  if (id === null) return <a {...props} href={href} target="_blank" rel="noopener noreferrer" className={LINK} />
+  if (id === null) {
+    if (isWebHref(href)) {
+      return (
+        <a {...props} href={href} target="_blank" rel="noopener noreferrer" className={WEB_LINK}>
+          {children}
+          <ExternalLink className="ml-0.5 inline size-3 shrink-0 align-[-0.12em] opacity-75" aria-hidden="true" />
+        </a>
+      )
+    }
+    return <a {...props} href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{children}</a>
+  }
   return (
     <a
       {...props}
@@ -54,19 +91,22 @@ function Link({ node: _node, href, ...props }: ComponentProps<'a'> & { node?: un
         openReport?.(id)
       }}
       className={LINK}
-    />
+    >
+      {children}
+    </a>
   )
 }
 
 const PARAGRAPH = 'my-3 first:mt-0 last:mb-0'
 const components: Components = {
-  // Pictures of web pages on lines of their own draw side by side, as a row of cards (`link-card.ts`).
-  p: ({ node, className: given, ...props }) =>
-    onlyWebPictures(node) ? (
-      <div className={`${PARAGRAPH} flex flex-wrap items-start gap-2.5`}>{props.children}</div>
-    ) : (
-      <p {...props} className={given ? `${given} ${PARAGRAPH}` : PARAGRAPH} />
-    ),
+  // Pictures of web pages on lines of their own draw side by side as a row of cards (`link-card.ts`), and standalone
+  // web URLs on their own lines draw as clickable link chips rather than raw URL strings.
+  p: ({ node, className: given, ...props }) => {
+    if (onlyWebPictures(node)) return <div className={`mt-3 first:mt-0 ${CARD_ROW}`}>{props.children}</div>
+    const links = standaloneWebLinks(node)
+    if (links) return <ReportLinkStrip links={links} className={PARAGRAPH} />
+    return <p {...props} className={given ? `${given} ${PARAGRAPH}` : PARAGRAPH} />
+  },
   h1: styled('h1', 'mt-7 mb-2 font-heading text-[20px] leading-snug font-semibold first:mt-0'),
   h2: styled('h2', 'mt-7 mb-2 font-heading text-[17px] leading-snug font-semibold first:mt-0'),
   h3: styled('h3', 'mt-5 mb-1.5 font-heading text-[15px] leading-snug font-semibold first:mt-0'),
@@ -111,7 +151,8 @@ const rehypePlugins = [rehypeCodePaths, rehypeCardLines]
 /** What a fold's label may hold of Markdown: marks within a line. Anything else in it shows as its words. */
 const LABEL_MARKS = ['strong', 'em', 'del', 'code', 'a']
 
-function Parts({ parts }: { parts: readonly ReportPart[] }) {
+function Parts({ parts, foldLinks = [] }: { parts: readonly ReportPart[]; foldLinks?: readonly ReportLinkItem[] }) {
+  const firstFold = foldLinks.length > 0 ? parts.findIndex((part) => part.kind === 'fold') : -1
   return (
     <>
       {parts.map((part, index) =>
@@ -120,16 +161,19 @@ function Parts({ parts }: { parts: readonly ReportPart[] }) {
             {part.text}
           </ReactMarkdown>
         ) : (
-          <details key={index} open={part.open} className="my-4">
-            <summary className="cursor-pointer text-sm text-muted-foreground">
-              <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} components={components} urlTransform={keepReportLinks} allowedElements={LABEL_MARKS} unwrapDisallowed>
-                {part.summary}
-              </ReactMarkdown>
-            </summary>
-            <div className="mt-2">
-              <Parts parts={part.parts} />
-            </div>
-          </details>
+          <div key={index} className="my-4">
+            {index === firstFold ? <ReportLinkStrip links={foldLinks} className="mb-3" /> : null}
+            <details open={part.open} className="rounded-xl border border-border bg-surface-2/20 px-3.5 py-2.5 [&[open]>summary]:mb-2">
+              <summary className="cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline">
+                <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} components={components} urlTransform={keepReportLinks} allowedElements={LABEL_MARKS} unwrapDisallowed>
+                  {part.summary}
+                </ReactMarkdown>
+              </summary>
+              <div className="mt-2">
+                <Parts parts={part.parts} />
+              </div>
+            </details>
+          </div>
         ),
       )}
     </>
@@ -139,5 +183,6 @@ function Parts({ parts }: { parts: readonly ReportPart[] }) {
 /** A failed run's raw error, which hobkin collapses at the end of its report, is one of its folds: "Error details", over the error as code. */
 export const ReportMarkdown = memo(function ReportMarkdown({ text }: { text: string }) {
   const parts = useMemo(() => foldsOf(text), [text])
-  return <Parts parts={parts} />
+  const foldLinks = useMemo(() => extractFoldOnlyLinks(parts), [parts])
+  return <Parts parts={parts} foldLinks={foldLinks} />
 })

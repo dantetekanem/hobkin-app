@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import { kindOf, plainLine, readerParts, shortOf, sourceOf, type Report, type Triage, type TriageLevel } from './report.ts'
-import { OpenReport, ReportMarkdown } from './ReportMarkdown.tsx'
+import { extractReportLinks, extractWebLinks } from './report-links.ts'
+import { OpenReport, ReportLinkStrip, ReportMarkdown } from './ReportMarkdown.tsx'
 import { clockTime, dayLabel, timeOf } from './time.ts'
 import { KIND_NAME, TONE_NAME, TONE_TEXT, kindIconOf } from './Tone.tsx'
 
@@ -144,6 +145,10 @@ function Page({ report }: { report: Report }) {
   const source = sourceOf(report)
   // Chosen as the report opens. A short version that lands while it is open shows the next time, so nothing moves under the reader.
   const [short] = useState(() => shortOf(report))
+  const shortLinks = useMemo(
+    () => (short && extractWebLinks(short, 1).length === 0 ? extractReportLinks(markdown) : []),
+    [short, markdown],
+  )
   const full = (
     <>
       {triage ? <TriageBand triage={triage} /> : <OutcomeBand outcome={report.outcome} />}
@@ -165,7 +170,7 @@ function Page({ report }: { report: Report }) {
       <p className="mt-2 text-[13px] text-muted-foreground">
         {at === null ? 'No time given' : `${dayLabel(at, Date.now())} at ${clockTime(at)}`} · {OUTCOME_SAYS[report.outcome] ?? report.outcome}
       </p>
-      {short ? <ShortFirst short={short}>{full}</ShortFirst> : full}
+      {short ? <ShortFirst short={short} links={shortLinks}>{full}</ShortFirst> : full}
     </article>
   )
 }
@@ -175,7 +180,7 @@ function Page({ report }: { report: Report }) {
  * (051-short-reports). How the run judged its report, Useful or Critical and its color, is in the full report only. The
  * full report opens below the control, so the control and all above it stay where they are.
  */
-function ShortFirst({ short, children }: { short: string; children: ReactNode }) {
+function ShortFirst({ short, links, children }: { short: string; links: ReturnType<typeof extractReportLinks>; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const fullId = useId()
 
@@ -188,7 +193,9 @@ function ShortFirst({ short, children }: { short: string; children: ReactNode })
         <ChevronDown aria-hidden="true" className={cn('transition-transform duration-[160ms] ease-out', open && 'rotate-180')} />
         {open ? 'Hide the full report' : 'Show the full report'}
       </Button>
-      <div id={fullId}>{open ? children : null}</div>
+      <div id={fullId}>
+        {open ? children : links.length > 0 ? <ReportLinkStrip links={links} className="mt-4" /> : null}
+      </div>
     </>
   )
 }

@@ -148,6 +148,22 @@ test('cadence-adaptive memory policy separates Slack hourly hot window from Emai
   assert.equal(readCursor(root, 'email-watch')?.state?.lastThreadId, 'thr_99');
   assert.equal(readCursor(root, 'email-watch')?.lastQuiet, true);
 
+  // Manual once:<64-hex> run IDs must not trip secret detection while real secrets in content remain blocked
+  const manualRunId = `once:${'a'.repeat(64)}`;
+  const recorded = recordRunEpisode(root, {
+    id: manualRunId,
+    scheduleId: 'enjoyable-nearby',
+    status: 'completed',
+    trigger: 'manual',
+    finishedAt: '2026-12-06T20:00:25Z',
+    result: { text: 'Useful: London Collectibles Expo on December 12.' },
+  }, { quiet: false, now });
+  assert.equal(recorded?.runId, manualRunId);
+  assert.equal(readCursor(root, 'enjoyable-nearby')?.lastRunId, manualRunId);
+  assert.equal(readHotEpisodes(root, 'enjoyable-nearby', resolveMemoryPolicy({ id: 'enjoyable-nearby', cadence: 'weekly' }), now).at(-1)?.runId, manualRunId);
+  assert.throws(() => updateCursor(root, 'enjoyable-nearby', { lastRunId: manualRunId, lastSummary: 'Token ghp_abcdefghijklmnopqrstuvwxyz123456' }), /Refused/);
+  assert.throws(() => appendHotEpisode(root, 'enjoyable-nearby', { runId: manualRunId, summary: 'Token ghp_abcdefghijklmnopqrstuvwxyz123456' }), /Refused/);
+
   // openCheck & readCheckDetail surface dreamt experience and stratified memory
   const opened = openCheck(root, 'email-watch', emailSchedule, now);
   assert.match(opened.routineExperience, /Prioritize billing/);

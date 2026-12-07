@@ -9,6 +9,7 @@ const MOST_PROMPT_BYTES = 65536;
 
 const CODE = /`([^`\n]+)`/g;
 const LINK = /https?:\/\/[^\s)>\]]+/g;
+const CARD_LINK = /!\[[^\]\n]*\]\((?:<(https?:\/\/[^>\n]+)>|(https?:\/\/[^\s)\n]+))\)/g;
 const NUMBER = /\d[\d.,:]*\d|\d/g;
 
 /** The parts of a report an edit may not touch: words can change, and these are the evidence. */
@@ -18,16 +19,23 @@ export const fixedParts = text => [
   ...(text.match(NUMBER) ?? []),
 ];
 
+const cardUrls = text => [...text.matchAll(CARD_LINK)].map(match => match[1] ?? match[2]);
+
 const triageOf = text => reportTriage({ status: 'completed', result: { text } });
 const triageLevel = text => triageOf(text)?.level;
 
 const allKept = (from, into) => fixedParts(from).every(part => into.includes(part));
+const cardsKept = (draft, edited) => {
+  const editedCards = new Set(cardUrls(edited));
+  return cardUrls(draft).every(url => editedCards.has(url));
+};
 
 function changesNoFact(draft, edited) {
   return triageLevel(edited) === triageLevel(draft)
     && triageOf(edited)?.next === triageOf(draft)?.next
     && allKept(draft, edited)
-    && allKept(edited, draft);
+    && allKept(edited, draft)
+    && cardsKept(draft, edited);
 }
 
 function isReportToEdit(result) {

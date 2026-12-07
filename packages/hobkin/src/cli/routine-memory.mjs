@@ -136,8 +136,9 @@ export function readCursor(root, id) {
 export function updateCursor(root, id, patch = {}, now = Date.now()) {
   assertSafeId(id);
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Error('Cursor update must be an object.');
-  const serializedPatch = JSON.stringify(patch);
-  assertNoSecret(serializedPatch, 'routine cursor');
+  // Validate content fields only; Hobkin's internal `once:<64-hex>` run IDs must not trip secret detection.
+  const { lastRunId: _ignoredRunId, ...checkablePatch } = patch;
+  assertNoSecret(JSON.stringify(checkablePatch), 'routine cursor');
   const existing = readCursor(root, id) ?? { version: 1, state: {}, recentActions: [] };
   const mergedState = {
     ...(existing.state && typeof existing.state === 'object' && !Array.isArray(existing.state) ? existing.state : {}),
@@ -231,8 +232,9 @@ export function appendHotEpisode(root, id, episode, { now = Date.now() } = {}) {
     ...(observed.length ? { observed } : {}),
     ...(actionsTaken.length ? { actionsTaken } : {}),
   };
+  const { runId: _ignoredRunId, ...checkableEntry } = entry;
+  assertNoSecret(JSON.stringify(checkableEntry), 'routine hot memory');
   const line = JSON.stringify(entry);
-  assertNoSecret(line, 'routine hot memory');
   mkdirSync(checkDir(root, id), { recursive: true, mode: 0o700 });
   const file = hotPath(root, id);
   appendFileSync(file, `${line}\n`, { mode: 0o600 });
