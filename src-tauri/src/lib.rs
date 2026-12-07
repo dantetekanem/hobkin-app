@@ -378,6 +378,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 backdrop::blur_behind(&window);
+                browser::focus_guard::install(&window);
                 let _ = window.with_webview(|platform| {
                     // Tauri supplies the main WKWebView on the AppKit thread.
                     if let Some(view) = unsafe { platform.inner().cast::<objc2::runtime::AnyObject>().as_ref() } {

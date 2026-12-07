@@ -288,6 +288,7 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(area.width.max(1.0), area.height.max(1.0)))
         .map_err(text)?;
     escape::keep(&child);
+    focus_guard::keep(&child);
     *app.state::<Browser>().current() = Some(label);
     app.state::<Browser>().visible.store(true, Ordering::Release);
     Ok(())
@@ -361,6 +362,7 @@ pub async fn browser_close<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -
     Ok(())
 }
 
+pub mod focus_guard;
 pub mod navigation;
 pub mod onepassword;
 #[cfg(target_os = "macos")]
@@ -372,6 +374,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
     let label = app.state::<Browser>().current().take();
     if let Some(open) = label.and_then(|label| app.get_webview(&label)) {
         escape::let_go(&open);
+        focus_guard::let_go(&open);
         let _ = open.close();
     }
 }

@@ -6,9 +6,9 @@ import { answered, callTool, readyPart, stateOf } from './support.ts'
 for (const [agent, owner] of [
   ['hobkin:0a1b2c3d:4', '0a1b2c3d'],
   ['session:hobkin-preview-abcd', 'session-hobkin-preview-abcd'],
-] as const) test(`${agent} opens and navigates its own visible canvas`, async t => {
-  const { part, root, engine } = await readyPart(t)
-  const opened = await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org/' }, agent)
+] as const) test(`${agent} opens and navigates its own visible canvas by default`, async t => {
+  const { part, root } = await readyPart(t)
+  const opened = await callTool(part, { do: 'open', url: 'https://example.org/' }, agent)
   assert.equal(opened.failed, false, opened.text)
   assert.equal(readCanvas(root, owner).state.url, 'https://example.org/')
   assert.equal(readCanvas(root, 'main').state.open, false)
@@ -21,12 +21,11 @@ for (const [agent, owner] of [
   assert.equal(await answered(part, 'browser.canvas.claim', { id: request!.id, owner }), null)
   await answered(part, 'browser.canvas.finish', { id: request!.id, owner, text: 'https://example.org/about' })
   assert.match((await pending).text, /example.org\/about/)
-  assert.equal(engine.calls.length, 0)
 })
 
 test('interactive steps batch into a single canvas claim, without exposing typed text in shared state', async t => {
-  const { part, engine } = await readyPart(t)
-  await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org' })
+  const { part } = await readyPart(t)
+  await callTool(part, { do: 'open', url: 'https://example.org' })
   const steps = [
     { do: 'fill', on: 'Email', text: 'draft@example.org' }, { do: 'type', on: 'Message', text: 'hello' },
     { do: 'type', text: ' focused' }, { do: 'press', key: 'Command+a' },
@@ -39,7 +38,7 @@ test('interactive steps batch into a single canvas claim, without exposing typed
     { do: 'screenshot', annotate: true }, { do: 'console' }, { do: 'signin', item: 'GitHub', submit: true },
     { do: 'upload', on: 'Choose folder' },
   ]
-  const pending = callTool(part, { target: 'canvas', steps, json: true })
+  const pending = callTool(part, { steps, json: true })
   await new Promise(resolve => setImmediate(resolve))
   const [request] = stateOf(part).navigation ?? []
   assert.ok(request, 'contiguous canvas steps dispatch as one request')
@@ -61,43 +60,41 @@ test('interactive steps batch into a single canvas claim, without exposing typed
   assert.equal(stateOf(part).controlling?.[0]?.live, false)
   await answered(part, 'browser.canvas.release', { owner: 'main' })
   assert.equal(stateOf(part).controlling, undefined, 'control state clears once released')
-  assert.equal(engine.calls.length, 0)
 })
 
-test('canvas commands never fall back to isolated automation or let an unrelated background job take a canvas', async t => {
-  const { part, engine } = await readyPart(t)
-  for (const [agent, input] of [['#main', { do: 'eval', code: '1' }], ['work-123', { do: 'open', url: 'https://example.org' }]] as const) {
-    assert.equal((await callTool(part, { target: 'canvas', ...input }, agent)).failed, true)
-  }
-  for (const isolatedOnly of [
-    { do: 'signin' },
-    { do: 'rightclick', on: 'Save' },
-    { do: 'click', x: 10, y: 20 },
-    { do: 'scroll', dx: 40 },
-    { do: 'press', key: 'Space', repeat: 5 },
-    { do: 'press', key: 'ArrowLeft+Space', holdMs: 250 },
+test('browser_run rejects unsafe URLs and background jobs without a canvas', async t => {
+  const { part } = await readyPart(t)
+
+  const background = await callTool(part, { do: 'open', url: 'https://example.org' }, 'work-123')
+  assert.equal(background.failed, true)
+  assert.match(background.text, /own canvas/)
+
+  for (const badUrl of [
+    'http://127.0.0.1:5187/',
+    'http://localhost:4848/',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'https://user:pass@example.org/',
   ]) {
-    const answer = await callTool(part, isolatedOnly)
-    assert.equal(answer.failed, true)
-    assert.match(answer.text, /requires? target: "canvas"/)
+    const answer = await callTool(part, { do: 'open', url: badUrl })
+    assert.equal(answer.failed, true, badUrl)
   }
-  assert.equal(engine.calls.length, 0)
 })
 
 test('canvas control clears on failed initial calls, ends when the turn finishes, and never leaks into the next turn', async t => {
   const record = { state: 'working', run: 'hobkin:0a1b2c3d:4' as string | null }
-  const { part } = await readyPart(t, {}, {}, {
+  const { part } = await readyPart(t, {}, {
     hobkin: () => ({ hobkins: { records: { '0a1b2c3d': record } } }),
   })
   const agent = 'hobkin:0a1b2c3d:4'
 
   // A failed first call (canvas not open yet) must never leave a ghost control banner behind.
-  const failed = await callTool(part, { target: 'canvas', do: 'read' }, agent)
+  const failed = await callTool(part, { do: 'read' }, agent)
   assert.equal(failed.failed, true)
   assert.equal(stateOf(part).controlling, undefined)
 
   // Opening a canvas starts a control session that stays solidly active while this turn keeps working.
-  const opened = await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org/' }, agent)
+  const opened = await callTool(part, { do: 'open', url: 'https://example.org/' }, agent)
   assert.equal(opened.failed, false)
   assert.equal(stateOf(part).controlling?.[0]?.owner, '0a1b2c3d')
   assert.equal(stateOf(part).controlling?.[0]?.live, false)
@@ -113,7 +110,7 @@ test('canvas control clears on failed initial calls, ends when the turn finishes
   assert.equal(stateOf(part).controlling, undefined)
 
   // And even if a new turn starts immediately before waiting is observed, a different run id prunes the old session.
-  const openedTurn5 = await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org/' }, 'hobkin:0a1b2c3d:5')
+  const openedTurn5 = await callTool(part, { do: 'open', url: 'https://example.org/' }, 'hobkin:0a1b2c3d:5')
   assert.equal(openedTurn5.failed, false)
   assert.equal(stateOf(part).controlling?.[0]?.owner, '0a1b2c3d')
   record.run = 'hobkin:0a1b2c3d:6'

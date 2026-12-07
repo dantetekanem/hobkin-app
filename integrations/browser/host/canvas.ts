@@ -4,7 +4,7 @@ import { closeCanvas, readCanvas, showPage } from 'hobkin/src/cli/canvas.mjs'
 import { sessionCanvasOwner } from 'hobkin/src/cli/canvas-owner.mjs'
 import type { HostContext } from '#host/integration-contract.ts'
 import type { CanvasAction, CanvasClaim, CanvasControl, CanvasRequest } from '../protocol.ts'
-import type { BrowserStep } from './engine.ts'
+import type { BrowserStep } from './steps.ts'
 
 export interface CanvasStepOutcome {
   do: string
@@ -252,8 +252,8 @@ export function canvasNavigation(context: HostContext) {
       await delay(step.ms, undefined, { signal })
       return 'Wait ended.'
     }
-    if (step.do === 'eval' || step.do === 'help') {
-      throw Error(`${step.do} is not a canvas interaction.`)
+    if (step.do === 'help') {
+      throw Error('help is not a canvas interaction.')
     }
     const action: CanvasAction = step as CanvasAction
     const { state } = readCanvas(root, owner)
@@ -286,7 +286,7 @@ export function canvasNavigation(context: HostContext) {
       let i = 0
       while (i < steps.length) {
         const step = steps[i]!
-        if (step.do === 'open' || step.do === 'close' || step.do === 'eval' || step.do === 'help') {
+        if (step.do === 'open' || step.do === 'close' || step.do === 'help') {
           try {
             results.push({ do: step.do, ok: true, text: await runSingle(agent, step, signal) })
           } catch (error) {
@@ -301,7 +301,7 @@ export function canvasNavigation(context: HostContext) {
         const batch: CanvasAction[] = []
         while (i < steps.length) {
           const next = steps[i]!
-          if (next.do === 'open' || next.do === 'close' || next.do === 'eval' || next.do === 'help') break
+          if (next.do === 'open' || next.do === 'close' || next.do === 'help') break
           batch.push(next as CanvasAction)
           i++
         }

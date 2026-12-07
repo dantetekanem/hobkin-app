@@ -3,12 +3,11 @@ import { join } from 'node:path';
 
 export const USAGE = `Usage: hobkin browser [options] <command> [args]
 
-Control Hobkin's built-in Canvas browser (default) or isolated Chrome directly from any agent or shell.
+Control Hobkin's built-in native Canvas browser directly from any agent or shell.
 
 Global options:
   --hobkin <id>   Target a durable hobkin's canvas (auto-detected from HOBKIN_TURN)
   --main          Target the main chat canvas
-  --isolated      Run in headless isolated Chrome instead of the visible Canvas
   --json          Return structured JSON instead of compact text
 
 Commands:
@@ -25,7 +24,7 @@ Commands:
   drag <from> <to> | --from x,y --to x,y  Drag element-to-element or native coordinate drag
   scroll [flags]                          --by <px> --dx <px> --to top|bottom|<target> --xy <x,y>
   wait <ms | --text s | --on t | --url g> Wait for condition or milliseconds
-  screenshot [--annotate] [--full]        Capture native PNG (with optional numbered ref overlay)
+  screenshot [--annotate]                 Capture native PNG (with optional numbered ref overlay)
   console                                 Read recent console logs and page errors
   signin [--item <name|id>] [--submit]    1Password Touch ID auto sign-in (secret-free)
   upload <target>                         Open Mac file picker on a file input
@@ -232,7 +231,6 @@ export function parseStepTokens(tokens) {
       return {
         do: 'screenshot',
         ...(flags.annotate ? { annotate: true } : {}),
-        ...(flags.full ? { full: true } : {}),
       };
     }
     case 'console':
@@ -274,8 +272,7 @@ export async function parseBrowserArgs(args, inputStream = process.stdin) {
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--isolated') target = 'isolated';
-    else if (arg === '--canvas') target = 'canvas';
+    if (arg === '--canvas') target = 'canvas';
     else if (arg === '--json') json = true;
     else if (arg === '--main') main = true;
     else if (arg === '--hobkin' && i + 1 < args.length) hobkin = args[++i];

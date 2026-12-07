@@ -78,9 +78,9 @@ test('parseBrowserArgs handles help, batch, raw JSON run, and global options', a
     ],
   });
 
-  const fromStdin = await parseBrowserArgs(['--isolated', 'run', '-'], Readable.from(['[{"do":"read","what":"text"}]']));
+  const fromStdin = await parseBrowserArgs(['run', '-'], Readable.from(['[{"do":"read","what":"text"}]']));
   assert.equal(fromStdin.help, false);
-  assert.deepEqual(fromStdin.input, { target: 'isolated', steps: [{ do: 'read', what: 'text' }] });
+  assert.deepEqual(fromStdin.input, { target: 'canvas', steps: [{ do: 'read', what: 'text' }] });
 });
 
 test('runBrowserCommand posts authenticated requests to the running host and routes turn tokens', async () => {

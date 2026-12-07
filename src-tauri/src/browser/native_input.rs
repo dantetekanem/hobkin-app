@@ -304,6 +304,7 @@ pub fn pointer<R: Runtime>(
     let held = view.clone();
     let (tx, rx) = mpsc::channel();
     view.with_webview(move |platform| {
+        let _synthetic = super::focus_guard::SyntheticInputGuard::new();
         // SAFETY: WKWebView is the child on its AppKit thread; hitTest is restricted to descendants of that view.
         let result = (|| unsafe {
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
@@ -376,6 +377,7 @@ pub fn drag_native<R: Runtime>(
     let held = view.clone();
     let (tx, rx) = mpsc::channel();
     view.with_webview(move |platform| {
+        let _synthetic = super::focus_guard::SyntheticInputGuard::new();
         // SAFETY: Runs on the main AppKit thread; targets only this WKWebView and its descendants.
         let result = (|| unsafe {
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
@@ -539,6 +541,7 @@ fn dispatch_keys_phase<R: Runtime>(
     let kind: usize = if down { 10 } else { 11 };
     let (tx, rx) = mpsc::channel::<Result<(), String>>();
     view.with_webview(move |platform| {
+        let _synthetic = super::focus_guard::SyntheticInputGuard::new();
         // SAFETY: target only this WKWebView (or its focused descendant), on its main thread; never the OS event queue.
         let result = (|| unsafe {
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {

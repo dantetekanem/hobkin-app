@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
 
 /**
- * Which browser an agent gets. The engine keeps one browser per session name, so the name is made from the agent the
- * host says is calling and from nothing the agent wrote: no call can reach another agent's browser.
+ * Per-agent session key used to serialize concurrent `browser_run` calls from the same conversation.
+ * Derived strictly from the host's caller id so no call can collide with another agent's queue.
  */
 
 /** A turn of a durable hobkin: `hobkin:<8 hex>:<n>`. Its browser is the hobkin's, the same from turn to turn. */
 const DURABLE_TURN = /^hobkin:([0-9a-f]{8}):\d+$/
 
 export interface AgentSession {
-  /** The engine's session name: letters, digits and `-`. */
+  /** Normalized session key: letters, digits and `-`. */
   name: string
   /** Words for a person. */
   label: string
