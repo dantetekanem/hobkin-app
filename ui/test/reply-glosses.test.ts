@@ -3,7 +3,9 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Gloss } from '#shared/protocol/replies.ts'
-import { placeGlosses, wholeAt } from '../src/features/chat/glosses.ts'
+import { newestToDress as newestInChat, type DayGroup } from '../src/features/chat/conversation.ts'
+import { cardAnchor, placeGlosses, wholeAt } from '../src/features/chat/glosses.ts'
+import { newestToDress as newestOnPage, type PageRow } from '../src/features/hobkins/conversation.ts'
 import { GlossedText } from '../src/features/chat/ReplyText.ts'
 
 const gloss = (text: string, shown: string, more: Partial<Gloss> = {}): Gloss => ({ text, shown, note: text, lang: 'fr-CA', by: 'learn-french-canada', from: 'Francês do Canadá', say: true, kind: 'gloss', ...more })
@@ -68,4 +70,34 @@ test("a fix keeps the user's own words in their message, marked, and names the b
   assert.match(html, /aria-label="tu fait, better: tu fasses"/)
   assert.doesNotMatch(html, /lang="fr-CA"/)
   assert.match(html, /Je veux que <span[^>]*>tu fait<\/span> le <strong[^>]*>deploy<\/strong> demain\./)
+})
+
+test("in Chat only the newest finished reply and the user's newest message ask, so older ones cost nothing", () => {
+  const message = (key: string, role: 'user' | 'assistant' | 'note', state?: 'writing' | 'queued') => ({ kind: 'message' as const, key, role, text: key, at: null, ...(state ? { state } : {}) })
+  const days: DayGroup[] = [
+    { key: 'd1', label: 'Yesterday', entries: [message('u1', 'user'), message('a1', 'assistant')] },
+    { key: 'd2', label: 'Today', entries: [message('u2', 'user'), message('a2', 'assistant'), message('n1', 'note'), message('a3', 'assistant', 'writing')] },
+  ]
+  assert.deepEqual([...newestInChat(days)].sort(), ['a2', 'u2'])
+  assert.deepEqual([...newestInChat([])], [])
+})
+
+test("on a durable hobkin's page the newest finished words ask, a mid-turn message or the answer, and the user's newest message", () => {
+  const said = (key: string, from: string | null = null) => ({ kind: 'said', key, text: key, delivery: null, from, at: null })
+  const says = (key: string, writing = false) => ({ kind: 'step', key, run: 'r', ended: !writing, step: { kind: 'says', key, entries: [], text: key, writing } })
+  const shell = (key: string) => ({ kind: 'step', key, run: 'r', ended: true, step: { kind: 'shell', key, entries: [] } })
+  const answer = (key: string, reply: string | null) => ({ kind: 'answer', key, at: null, run: 'r', turn: { reply } })
+  const rows = (...each: object[]) => each as unknown as PageRow[]
+  const midTurn = rows(said('u1'), says('s1'), shell('t1'), answer('a1', 'Done.'), said('u2'), says('s2'), shell('t2'), said('m1', 'main'), says('s3', true), { kind: 'thinking', key: 'working' })
+  assert.deepEqual([...newestOnPage(midTurn)].sort(), ['s2', 'u2'])
+  assert.deepEqual([...newestOnPage(rows(said('u1'), says('s1'), answer('a1', 'Done.'), answer('a2', null)))].sort(), ['a1', 'u1'])
+})
+
+test('the card opens just above the line under the pointer, at the pointer, and over the middle of the first line from the keyboard', () => {
+  const lines = [{ left: 100, top: 10, right: 400, bottom: 30 }, { left: 0, top: 30, right: 120, bottom: 50 }]
+  assert.deepEqual(cardAnchor(lines, { x: 60, y: 40 }), { x: 60, y: 30, width: 0, height: 20 })
+  assert.deepEqual(cardAnchor(lines, { x: 500, y: 20 }), { x: 400, y: 10, width: 0, height: 20 })
+  assert.deepEqual(cardAnchor(lines, { x: 50, y: 70 }), { x: 50, y: 30, width: 0, height: 20 })
+  assert.deepEqual(cardAnchor(lines, null), { x: 250, y: 10, width: 0, height: 20 })
+  assert.equal(cardAnchor([], { x: 1, y: 1 }), null)
 })

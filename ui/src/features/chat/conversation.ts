@@ -60,6 +60,25 @@ export interface DayGroup {
   entries: Entry[]
 }
 
+/**
+ * The entries an integration may change the words of now (_specs/093-reply-glosses): the newest finished reply and the
+ * user's newest message. Older ones keep what they were told and ask nothing more, so a long chat costs no more.
+ */
+export function newestToDress(days: readonly DayGroup[]): ReadonlySet<string> {
+  let reply: string | null = null
+  let user: string | null = null
+  for (let day = days.length - 1; day >= 0 && !(reply && user); day--) {
+    const { entries } = days[day]!
+    for (let index = entries.length - 1; index >= 0 && !(reply && user); index--) {
+      const entry = entries[index]!
+      if (entry.kind !== 'message') continue
+      if (!reply && entry.role === 'assistant' && entry.state !== 'writing') reply = entry.key
+      if (!user && entry.role === 'user') user = entry.key
+    }
+  }
+  return new Set([reply, user].filter((key): key is string => key !== null))
+}
+
 export interface ConversationInput {
   messages: readonly ChatMessage[]
   /** What the app said for the user only, such as the help. Each sits where it was said. */

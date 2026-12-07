@@ -3,6 +3,9 @@ import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, 
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { FilePath } from '@/components/FilePath.tsx'
 import { BufferedMarkdown, GrowingMarkdown } from '@/features/chat/markdown.ts'
+import { useGlosses } from '@/features/chat/dressing.ts'
+import { GlossedText, useNearView } from '@/features/chat/ReplyText.ts'
+import type { ReplySurface } from '#shared/protocol/replies.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { ToolName } from '@/features/settings/ToolName.tsx'
 import { COUNT_COLOR, RANGE_COLOR } from '@/features/settings/tool-colors.ts'
@@ -78,13 +81,19 @@ const StepEntries = createContext<readonly ActivityEntry[]>([])
  * and a new step blank at a guessed height, so the page flickered while steps came in.
  */
 export const StepItem = memo(
-  function StepItem({ step, timeOf, ended, renderSays }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode }) {
+  function StepItem({ step, timeOf, ended, renderSays, glossSurface, glossAsk = false }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode; glossSurface?: ReplySurface; glossAsk?: boolean }) {
     const arrival = useArrival()
     const mode = useSettings(state => step.kind === 'says' ? state.messageReveal : 'natural')
-    const reply = step.kind === 'says' && !step.writing ? renderSays?.(step.text) : null
+    // A finished message where replies are glossed shows with an integration's glosses; only the newest asks
+    // (093-reply-glosses).
+    const words = useRef<HTMLLIElement | null>(null)
+    const near = useNearView(words, glossAsk)
+    const glosses = useGlosses(step.kind === 'says' && !step.writing && glossSurface ? step.text : null, glossSurface ?? 'durable', near && glossAsk, 'assistant')
+    const reply = step.kind === 'says' && !step.writing ? (renderSays?.(step.text) ?? (glosses ? <div className={TRANSCRIPT_PROSE}><GlossedText text={step.text} glosses={glosses} /></div> : null)) : null
     const buffered = mode !== 'natural' && step.kind === 'says' && !reply
     return (
       <li
+        ref={words}
         data-step={step.kind}
         data-step-key={step.key}
         tabIndex={-1}
@@ -105,7 +114,7 @@ export const StepItem = memo(
       </li>
     )
   },
-  (before, after) => before.timeOf === after.timeOf && before.ended === after.ended && before.renderSays === after.renderSays && sameStep(before.step, after.step),
+  (before, after) => before.timeOf === after.timeOf && before.ended === after.ended && before.renderSays === after.renderSays && before.glossSurface === after.glossSurface && before.glossAsk === after.glossAsk && sameStep(before.step, after.step),
 )
 
 /**

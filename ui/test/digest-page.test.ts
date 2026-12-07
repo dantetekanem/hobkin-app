@@ -9,7 +9,7 @@ readViews({
   'motion/react': { motion: stillMotion, AnimatePresence: passing, useReducedMotion: () => true },
   'features/schedules/ScheduleRuns.tsx': { ScheduleRuns: passing },
   'features/chat/StoredImages.tsx': { StoredImages: passing },
-  'features/chat/markdown.ts': { MessageText: passing, GrowingMarkdown: passing, BufferedMarkdown: passing, bufferedBlocksOf: () => [] },
+  'features/chat/markdown.ts': { MessageText: passing, GrowingMarkdown: passing, BufferedMarkdown: passing, bufferedBlocksOf: () => [], drawReplyWith: passing },
 })
 const { MessageList } = await import('../src/features/chat/MessageList.tsx')
 const { DigestScreen } = await import('../src/features/chat/DigestScreen.tsx')

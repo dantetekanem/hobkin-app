@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { LoaderCircle, Play, Square } from 'lucide-react'
 import type { Gloss } from '#shared/protocol/replies.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx'
 import { runCommand } from '@/lib/host/client.ts'
 import { cn } from '@/lib/utils.ts'
+import { cardAnchor } from './glosses.ts'
 
 /**
  * Words an integration shows in place of the agent's (_specs/093-reply-glosses). They read as part of the reply, with
@@ -48,7 +49,8 @@ async function soundOf(gloss: Gloss): Promise<ArrayBuffer> {
 
 /**
  * Plays a gloss's words, stopping anything that played. Decoded here rather than given to an `<audio>`, because the
- * window plays media only from itself. `done` hears the end, a stop, or a failure.
+ * window plays media only from itself. `done` hears the end, a stop, or a failure. The sound is the page's, not the
+ * word's: a word drawn again, or scrolled out of a long page, while its sound loads or plays still lets it finish.
  */
 async function playGloss(gloss: Gloss, done: () => void): Promise<void> {
   stopPlaying()
@@ -96,10 +98,27 @@ export function GlossWord({ gloss, children }: { gloss: Gloss; children?: ReactN
   const [why, setWhy] = useState<string | null>(null)
   // What hears this word's sound end. The same function for the word's whole life, so it knows its own sound.
   const settle = useRef(() => setSound('still')).current
-  // A word that leaves the page stops what it plays.
-  useEffect(() => () => {
-    if (playing?.done === settle) stopPlaying()
-  }, [settle])
+  // The card opens over the line the pointer rests on, at the pointer: where it was when the card opened, so the card
+  // stays put while the pointer moves to it.
+  // The trigger draws as a span, so it is held through a function rather than a button's ref.
+  const words = useRef<HTMLElement | null>(null)
+  const hold = useCallback((node: HTMLElement | null) => {
+    words.current = node
+  }, [])
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const open = useRef(false)
+  const follow = (event: { clientX: number; clientY: number }) => {
+    if (!open.current) pointer.current = { x: event.clientX, y: event.clientY }
+  }
+  const anchor = useMemo(() => ({
+    get contextElement() {
+      return words.current ?? undefined
+    },
+    getBoundingClientRect() {
+      const box = cardAnchor(words.current ? [...words.current.getClientRects()] : [], pointer.current)
+      return box ? new DOMRect(box.x, box.y, box.width, box.height) : (words.current?.getBoundingClientRect() ?? new DOMRect())
+    },
+  }), [])
   const press = () => {
     if (sound !== 'still') {
       stopPlaying()
@@ -124,8 +143,15 @@ export function GlossWord({ gloss, children }: { gloss: Gloss; children?: ReactN
     </Button>
   ) : null
   return (
-    <Popover>
+    <Popover onOpenChange={(next) => {
+      open.current = next
+      // A card opened from the keyboard opens over the words' first line.
+      if (!next) pointer.current = null
+    }}>
       <PopoverTrigger
+        ref={hold}
+        onPointerEnter={follow}
+        onPointerMove={follow}
         openOnHover
         delay={OPEN_MS}
         closeDelay={CLOSE_MS}
@@ -143,7 +169,7 @@ export function GlossWord({ gloss, children }: { gloss: Gloss; children?: ReactN
       >
         {children}
       </PopoverTrigger>
-      <PopoverContent side="top" sideOffset={6} initialFocus={false} finalFocus={false} className="w-auto max-w-80 gap-2 p-3">
+      <PopoverContent anchor={anchor} side="top" sideOffset={6} initialFocus={false} finalFocus={false} className="w-auto max-w-80 gap-2 p-3">
         {fix ? (
           <>
             <p className="eyebrow">{`Correction · ${gloss.from}`}</p>

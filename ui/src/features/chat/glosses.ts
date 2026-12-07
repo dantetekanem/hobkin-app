@@ -126,3 +126,23 @@ export function placeGlosses(tree: Node, glosses: readonly Gloss[]): number {
 export const remarkGlosses = (glosses: readonly Gloss[]) => () => (tree: Node) => {
   placeGlosses(tree, glosses)
 }
+
+/** A box on the page, as `getClientRects` gives each line of a gloss's words. */
+interface Line {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/**
+ * Where a gloss's card opens: just above the line of its words nearest the pointer, at the pointer, so it opens where
+ * the user looks and not over the middle of words that wrap. From the keyboard, over the middle of the first line.
+ */
+export function cardAnchor(lines: readonly Line[], pointer: { x: number; y: number } | null): { x: number; y: number; width: number; height: number } | null {
+  if (!lines.length) return null
+  const away = (line: Line) => (pointer ? Math.max(line.top - pointer.y, pointer.y - line.bottom, 0) : 0)
+  const line = lines.reduce((best, each) => (away(each) < away(best) ? each : best))
+  const x = pointer ? Math.min(Math.max(pointer.x, line.left), line.right) : (line.left + line.right) / 2
+  return { x, y: line.top, width: 0, height: line.bottom - line.top }
+}

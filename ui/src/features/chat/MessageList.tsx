@@ -14,7 +14,7 @@ import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { arrivalsOf, copyOf, drawnOf, isLive, type Drawn } from './chat-rows.ts'
 import { useChat } from './chat-store.ts'
-import type { DayGroup, Entry, MessageEntry, NoticeEntry } from './conversation.ts'
+import { newestToDress, type DayGroup, type Entry, type MessageEntry, type NoticeEntry } from './conversation.ts'
 import { CopyButton } from './CopyBlock.ts'
 import type { Digest } from './digest.ts'
 import { heldBy, type Holder } from './doing.ts'
@@ -54,6 +54,8 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
   const moves = drawn.current !== null && drawn.current.epoch === epoch
   const arrivals = arrivalsOf(days, epoch, drawn.current)
   const arriving = arrivals.size
+  // Only the newest words ask an integration for glosses (093-reply-glosses).
+  const dressable = newestToDress(days)
 
   // Follow new rows or a replaced conversation before paint; a growing row is followed by the scroll itself.
   const { stick } = scroll
@@ -93,7 +95,7 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
                 </h2>
                 <ol className="flex flex-col [&>li+li]:mt-4 [&>li[data-notice]+li[data-notice]]:mt-1">
                   {day.entries.map((entry) => (
-                    <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} />
+                    <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} ask={dressable.has(entry.key)} />
                   ))}
                 </ol>
               </li>
@@ -125,10 +127,11 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
 }
 
 /**
- * One entry. `order` is its place among the entries arriving now, or null when it was already there. It draws again
- * only when its own entry changes, so a token draws the reply being written and no other row.
+ * One entry. `order` is its place among the entries arriving now, or null when it was already there. `ask` is true for
+ * the conversation's newest words, which may ask for glosses. It draws again only when its own entry changes, so a
+ * token draws the reply being written and no other row.
  */
-const Row = memo(function Row({ entry, order }: { entry: Entry; order: number | null }) {
+const Row = memo(function Row({ entry, order, ask }: { entry: Entry; order: number | null; ask: boolean }) {
   const writing = entry.kind === 'message' && entry.state === 'writing'
   const arrivedHere = useRef(order !== null)
   const mode = useSettings(state => entry.kind === 'message' && entry.role === 'assistant' && (isLive(entry) || arrivedHere.current) ? state.messageReveal : 'natural')
@@ -150,7 +153,7 @@ const Row = memo(function Row({ entry, order }: { entry: Entry; order: number | 
         {entry.kind === 'shell' ? (
           <ShellTranscript message={{ role: 'bashExecution', ...entry }} at={entry.at} />
         ) : entry.kind === 'message' ? (
-          <Message entry={{ ...entry, text }} mine={mine} mode={mode} />
+          <Message entry={{ ...entry, text }} mine={mine} mode={mode} ask={ask} />
         ) : entry.kind === 'schedule' ? (
           // A run of the main chat's own schedules: a quiet row with its time at its end, as a notice's.
           <ScheduleRuns row={entry} aside={<Clock at={entry.at} />} />
@@ -199,18 +202,18 @@ const HELD: Record<Holder, string> = {
   turn: 'hobkin is finishing its turn. Your message goes as soon as that ends.',
 }
 
-function Message({ entry, mine, mode }: { entry: MessageEntry; mine: boolean; mode: MessageReveal }) {
+function Message({ entry, mine, mode, ask }: { entry: MessageEntry; mine: boolean; mode: MessageReveal; ask: boolean }) {
   const queued = entry.state === 'queued'
   // A message hobkin has not taken yet says what it waits behind, if anything. A message already taken never looks.
   const sentAt = queued ? entry.at : null
   const held = useHost((state) => (sentAt === null ? null : heldBy(state.snapshot, sentAt)))
   const copy = copyOf(entry)
-  // A finished reply shows with the glosses an integration gives it, and the user's own message with its fixes, once
-  // near the view (093-reply-glosses).
+  // A finished reply shows with the glosses an integration gives it, and the user's own message with its fixes. Only the
+  // newest ask, once near the view; older ones keep what they were told (093-reply-glosses).
   const words = useRef<HTMLDivElement | null>(null)
-  const near = useNearView(words)
+  const near = useNearView(words, ask)
   const role = entry.role === 'user' ? 'user' : 'assistant'
-  const glosses = useGlosses(entry.role === 'user' || (entry.role === 'assistant' && entry.state !== 'writing') ? entry.text : null, 'main', near, role)
+  const glosses = useGlosses(entry.role === 'user' || (entry.role === 'assistant' && entry.state !== 'writing') ? entry.text : null, 'main', near && ask, role)
   return (
     <>
       {/* The side a message is on says whose it is, so only an extension's note wears its name. The row keeps the

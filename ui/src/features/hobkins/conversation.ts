@@ -172,6 +172,22 @@ export type PageRow =
   | { kind: 'answer'; key: string; turn: ShownTurn; at: number | null; run: string }
   | { kind: 'thinking'; key: 'working' }
 
+/**
+ * The rows an integration may change the words of now (_specs/093-reply-glosses): an agent's newest finished words, a
+ * mid-turn message or a turn's answer, and the user's newest message. Older rows keep what they were told and ask
+ * nothing more. Rows of other kinds are passed over.
+ */
+export function newestToDress(rows: readonly { readonly kind: string; readonly key: string }[]): ReadonlySet<string> {
+  let agent: string | null = null
+  let user: string | null = null
+  for (let index = rows.length - 1; index >= 0 && !(agent && user); index--) {
+    const row = rows[index] as PageRow
+    if (!agent && ((row.kind === 'step' && row.step.kind === 'says' && !row.step.writing) || (row.kind === 'answer' && row.turn.reply))) agent = row.key
+    if (!user && row.kind === 'said' && row.from === null) user = row.key
+  }
+  return new Set([agent, user].filter((key): key is string => key !== null))
+}
+
 /** A message the page shows from this window: on its way, or sent to a turn. */
 type PageNote = SendingNote & Partial<SentNote>
 

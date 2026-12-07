@@ -18,19 +18,19 @@ An integration can change how agents' finished replies read in the window: in ho
 
 - The agent's words never change: not in its session, the transcript, a copy or what the agent reads next. A gloss changes only how the window draws a finished reply.
 - A part gives `replies: { version, dress, say? }` (`host/src/integration-contract.ts`). `version()` names what `dress` would answer now. The host joins the parts' versions into the `replies.version` fact, which is null when no part gives hooks, so a window asks nothing then.
-- The window asks with the core command `replies.dress { text, surface, role? }` for each finished assistant reply and each of the user's own messages near the view, two at a time, newest first, and keeps the answers until the version changes (`ui/src/features/chat/dressing.ts`). A reply still being written, or longer than 60,000 characters, shows as written.
+- The window asks with the core command `replies.dress { text, surface, role? }` only about a conversation's newest words: its newest finished agent words, a mid-turn message or the final answer, and the user's newest message (`newestToDress` in `ui/src/features/chat/conversation.ts` and `ui/src/features/hobkins/conversation.ts`). It asks once they come near the view, two at a time, newest first, and keeps the answers until the version changes (`ui/src/features/chat/dressing.ts`). Older words show what they were told while they were newest and ask nothing more, words that stop being newest before their turn to ask leave the line, and History asks nothing, so a long conversation costs no more than a short one. Only words that may ask watch for the view. Words still being written, or longer than 60,000 characters, show as written.
 - Parts get `role`: `assistant` for an agent's reply, `user` for the user's own message. The window sends `role` only with the user's own messages, so replies ask as before.
 - The host asks each part in folder order and gives each 45 seconds. A part that fails or is slow is logged and leaves the reply to the others. Glosses are cleaned in `shared/protocol/replies.ts`: one line, at most 240 characters, different from the words they replace, the first of the same words, at most 80 a reply, and a BCP 47 language tag or none. A later part never glosses words an earlier one did.
 - The window places each gloss on whole words of plain prose, in reading order, inside one run of text: never in code, links, paths, math or HTML, and never across formatting (`ui/src/features/chat/glosses.ts`). A gloss it cannot place is left out.
-- A gloss draws as its shown words with a dotted underline, marked with its language. Hovering opens a card with the integration's name, the words as written and Play (`GlossWord.tsx`), made of the app's Popover and Button.
+- A gloss draws as its shown words with a dotted underline, marked with its language. Hovering opens a card with the integration's name, the words as written and Play (`GlossWord.tsx`), made of the app's Popover and Button. The card opens just above the line under the pointer, at the pointer, and stays where it opened while the pointer moves to it; from the keyboard it opens over the middle of the words' first line (`cardAnchor` in `ui/src/features/chat/glosses.ts`). A word drawn again stays the same word, so its card stays open.
 - A fix (`kind: 'fix'`) keeps the user's words as written, with a wavy underline, like a spell checker. Its card gives the better words, the part's note on why, and Play for the better words. The message goes to the agent as the user wrote it.
-- Play runs `replies.say { by, text, lang }`. The part that gave the gloss answers base64 audio within 30 seconds, at most 16 MiB. The window decodes it with Web Audio, because the media policy allows no other source, plays one sound at a time and keeps the last 40.
+- Play runs `replies.say { by, text, lang }`. The part that gave the gloss answers base64 audio within 30 seconds, at most 16 MiB. The window decodes it with Web Audio, because the media policy allows no other source, plays one sound at a time and keeps the last 40. A sound plays to its end even when its word is drawn again or scrolled away.
 - A part may ask the user's Fast tier with `context.ask({ system, prompt, signal })`: its model at its thinking up to low, with no tools, within 60 seconds and 200,000 characters (`fastTier` in `host/src/review/agent.ts`). It stays on Fast wherever the review's Quick role points, so a reply waits seconds. Only a host with models gives it.
 
 ## Out of scope
 
 - Changing what an agent writes or reads.
-- Glosses on replies still being written, on reports, Work runs or agents' activity.
+- Glosses on words still being written, on reports, on Work runs, and on agents' steps other than their messages.
 - Speech from the core: an integration brings its own voice.
 
 ## Acceptance
@@ -51,6 +51,9 @@ An integration can change how agents' finished replies read in the window: in ho
 - A14. An integration's questions run on the Fast tier at its thinking up to low, even when the review's Quick role names another tier.
 - A15. The user's own message reaches the parts as `user`, and a part's fixes keep their kind.
 - A16. A fix keeps the user's own words in their message, marked, and names the better words.
+- A17. In the main conversation only the newest finished reply and the user's newest message ask, so older ones cost nothing.
+- A18. On a durable hobkin's page the newest finished agent words ask, a mid-turn message or the answer, with the user's newest message.
+- A19. The card opens just above the line under the pointer, at the pointer, and over the middle of the first line from the keyboard.
 
 ## Proof
 
@@ -70,3 +73,6 @@ An integration can change how agents' finished replies read in the window: in ho
 - A14. `host/test/review-agent.test.ts` › "an integration's questions run on the fast tier at its thinking up to low, wherever Quick points"
 - A15. `host/test/integration-replies.test.ts` › "the user's own message reaches the parts as theirs, and a part may answer fixes, which keep their kind"
 - A16. `ui/test/reply-glosses.test.ts` › "a fix keeps the user's own words in their message, marked, and names the better words"
+- A17. `ui/test/reply-glosses.test.ts` › "in Chat only the newest finished reply and the user's newest message ask, so older ones cost nothing"
+- A18. `ui/test/reply-glosses.test.ts` › "on a durable hobkin's page the newest finished words ask, a mid-turn message or the answer, and the user's newest message"
+- A19. `ui/test/reply-glosses.test.ts` › "the card opens just above the line under the pointer, at the pointer, and over the middle of the first line from the keyboard"

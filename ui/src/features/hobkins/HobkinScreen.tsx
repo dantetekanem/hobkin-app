@@ -55,6 +55,7 @@ import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import {
   firstMessageNext,
+  newestToDress,
   pageReady,
   pageRows,
   pageState,
@@ -558,6 +559,8 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
   // being read stays where it was when older steps come.
   const newest = useNewest(id, rows)
   useNewestFirst(id, turnsWithSteps, setDrawn, { turns, rows, known, shown: newest.shown, window: NEWEST_STEPS })
+  // Only the newest words ask an integration for glosses (093-reply-glosses).
+  const dressable = useMemo(() => newestToDress(rows), [rows])
   const holdPlace = useReadingPlace(scroll.scroller, older.steps)
   const readOlder = () => {
     holdPlace()
@@ -582,16 +585,16 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
                 row.kind === 'older' ? (
                   saved ? <EarlierSteps key={row.key} row={saved} onMore={readOlder} /> : null
                 ) : row.kind === 'said' ? (
-                  <Said key={row.key} text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} fullWidth={split} />
+                  <Said key={row.key} text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} fullWidth={split} ask={dressable.has(row.key)} />
                 ) : row.kind === 'wake' ? (
                   <ScheduleWakeItem key={row.key} wake={row.wake} at={row.at} />
                 ) : row.kind === 'step' ? (
                   // The same element whether its turn is in flight or over, so a step keeps its place as its turn ends.
                   <StepJob.Provider key={row.key} value={jobOf(row.run)}>
-                    <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} />
+                    <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} glossSurface="durable" glossAsk={dressable.has(row.key)} />
                   </StepJob.Provider>
                 ) : row.kind === 'answer' ? (
-                  <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} />
+                  <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} ask={dressable.has(row.key)} />
                 ) : row.kind === 'schedule' ? (
                   <ScheduleRunsItem key={row.key} row={row} />
                 ) : null,
@@ -661,6 +664,8 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
   const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate, walkable: canStand, spacing: SPACING })
   const { scroll } = list
   useNewestFirst(id, turnsWithSteps, setDrawn, { turns, rows, known, shown: list.shown, window: NEWEST_STEPS })
+  // Only the newest words ask an integration for glosses (093-reply-glosses).
+  const dressable = useMemo(() => newestToDress(rows), [rows])
 
   // The live turn's older steps go before its first step: the pages read so far, then the feed.
   const place = useMemo(() => {
@@ -681,20 +686,20 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
   const draw = useCallback(
     (row: ShownRow) =>
       row.kind === 'said' ? (
-        <Said text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} fullWidth={split} />
+        <Said text={row.text} images={row.images} stored={row.stored} id={id} at={row.at} delivery={row.delivery} from={row.from} fullWidth={split} ask={dressable.has(row.key)} />
       ) : row.kind === 'wake' ? (
         <ScheduleWakeItem wake={row.wake} at={row.at} />
       ) : row.kind === 'step' ? (
         // A step reads a whole output from its own turn's run, and its times as that run's.
         <StepJob.Provider value={row.run === run ? job : live ? row.run : null}>
-          <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={row.run === run && timeOf ? timeOf : timeOfTurn(row.run)} ended={row.ended} />
+          <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={row.run === run && timeOf ? timeOf : timeOfTurn(row.run)} ended={row.ended} glossSurface="durable" glossAsk={dressable.has(row.key)} />
         </StepJob.Provider>
       ) : row.kind === 'answer' ? (
-        <Answer id={id} turn={row.turn} finished={finished} at={row.at} />
+        <Answer id={id} turn={row.turn} finished={finished} at={row.at} ask={dressable.has(row.key)} />
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : null,
-    [id, split, run, job, live, timeOf, finished],
+    [id, split, run, job, live, timeOf, finished, dressable],
   )
 
   return (
@@ -736,7 +741,7 @@ const STEP = 'rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_va
  * outlined, under who sent them. The row spans the page, so its time stands in the column with the others, and the
  * bubble takes the keyboard's ring.
  */
-function Said({ text, images, stored, id, at, delivery, from = null, fullWidth = false }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null; fullWidth?: boolean }) {
+function Said({ text, images, stored, id, at, delivery, from = null, fullWidth = false, ask = false }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null; fullWidth?: boolean; ask?: boolean }) {
   const arrival = useArrival()
   return (
     <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none', arrival)}>
@@ -751,8 +756,9 @@ function Said({ text, images, stored, id, at, delivery, from = null, fullWidth =
           {from ? <p className="mb-1 text-[11px] leading-normal text-muted-foreground">From {from}</p> : null}
           {images?.length ? <SentImages attachments={images} /> : stored ? <StoredImages messageId={stored.row} count={stored.count} durable={{ id, run: stored.run, row: stored.row }} /> : null}
           <div>
-            {/* The user's own words may come back with fixes (093-reply-glosses); another hobkin's note shows as sent. */}
-            {from ? <MessageText text={text} role="user" /> : <ReplyText text={text} surface="durable" role="user" />}
+            {/* The user's own words may come back with fixes, asked while they are the newest (093-reply-glosses); another
+                hobkin's note shows as sent. */}
+            {from ? <MessageText text={text} role="user" /> : <ReplyText text={text} surface="durable" role="user" ask={ask} />}
           </div>
           <DeliveryMark delivery={delivery} why="The turn ended without a confirmed receipt." />
         </div>
@@ -771,7 +777,7 @@ function whyOf(turn: ShownTurn): string | null {
 }
 
 /** A finished turn's answer, or why it has none, timed by when the turn ended. */
-function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finished: Readonly<Record<string, TurnActivity>>; at: number | null }) {
+function Answer({ id, turn, finished, at, ask = false }: { id: string; turn: ShownTurn; finished: Readonly<Record<string, TurnActivity>>; at: number | null; ask?: boolean }) {
   const summary = useMemo(() => turn.status === 'completed' ? taskFilesForTurn(turn, finished) : null, [turn, finished])
   const canSend = (state: ReturnType<typeof hostStore.getState>) => state.link === 'open' && state.snapshot.hobkins?.some(h => h.id === id && h.state === 'waiting' && h.turns === turn.n) === true
   const current = useHost(canSend)
@@ -790,7 +796,7 @@ function Answer({ id, turn, finished, at }: { id: string; turn: ShownTurn; finis
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {reply ? (
           <div className={TRANSCRIPT_PROSE}>
-            <ReplyText text={reply} surface="durable" />
+            <ReplyText text={reply} surface="durable" ask={ask} />
           </div>
         ) : null}
         {summary?.files.length ? <TaskFiles summary={summary} /> : null}

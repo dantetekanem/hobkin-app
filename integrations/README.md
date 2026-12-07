@@ -499,8 +499,8 @@ replies: {
 },
 ```
 
-- `version()` says which glosses the part gives now. When it changes, the window asks again for the replies it shows,
-  so change it with your settings and call `changed()`. While no part gives `replies`, the window asks nothing.
+- `version()` says which glosses the part gives now. When it changes, the window asks again for the newest words it
+  shows, so change it with your settings and call `changed()`. While no part gives `replies`, the window asks nothing.
 - `dress(reply, signal)` gets one finished message: `text` holds its Markdown as written, `surface` says where the
   user reads it: `main` (hobkin's main conversation), `durable` (a durable hobkin's page) or `history` (a past
   conversation), and `role` says who wrote it: `assistant` for an agent's reply, `user` for the user's own message.
@@ -515,8 +515,10 @@ replies: {
     the hover card gives `shown` as the better words, `note` as why, and Play for `shown`. Leave `kind` out for a gloss.
 - The host keeps the first gloss of the same words, and at most 80 for a reply. It drops a gloss that is empty, longer
   than 240 characters, on more than one line, or the same as the words it replaces.
-- The window asks only for replies near the view, two at a time, newest first, and keeps the answers until the version
-  changes. A reply longer than 60,000 characters shows as written. `dress` gets 45 seconds: when it fails or takes
+- The window asks only about a conversation's newest words: the newest finished agent words, a mid-turn message or
+  the final answer, and the user's newest message, once they come near the view, two at a time, newest first. It keeps
+  the answers until the version changes. Older words keep what they were told and ask nothing more, and History asks
+  nothing. A reply longer than 60,000 characters shows as written. `dress` gets 45 seconds: when it fails or takes
   longer, the reply shows as written and the host logs why.
 - `say(words, signal)` speaks a gloss when the user presses Play. `words` is `{ text, lang }`, with the shown words.
   Return `{ audio, type? }`: `audio` as base64, at most 16 MiB, and `type` its media type, `audio/wav` when left out.

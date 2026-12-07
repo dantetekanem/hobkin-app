@@ -5,10 +5,12 @@ import { useHost } from '../../lib/host/hooks.ts'
 import { runCommand } from '../../lib/host/client.ts'
 
 /**
- * The glosses integrations give the replies the window shows (_specs/093-reply-glosses). The window asks the host for
- * a reply only when an integration changes replies, only once the reply is near the view, and a few at a time, newest
- * asked first. What it was told is kept for the version it was told under. A new version, such as after the user
- * changed a setting, drops it, and the replies in view ask again.
+ * The glosses integrations give the replies the window shows (_specs/093-reply-glosses). The window asks the host only
+ * when an integration changes replies, and only about a conversation's newest words: its newest finished reply, mid-turn
+ * or final, and the user's newest message, once near the view, a few at a time, newest asked first. Older words show
+ * what they were told while they were newest and ask nothing more, so a long conversation costs no more. What it was
+ * told is kept for the version it was told under. A new version, such as after the user changed a setting, drops it,
+ * and the newest words ask again.
  */
 
 /** How many replies are asked about at once. */
@@ -89,17 +91,25 @@ function want(version: string, surface: ReplySurface, role: ReplyRole, text: str
   pump()
 }
 
+/** Takes a reply out of line, if it still waits: its words are no longer the newest. One being asked about goes on. */
+function unwant(key: string): void {
+  waiting = waiting.filter((each) => each.key !== key)
+}
+
 /**
  * The glosses for a finished reply, or for the user's own message (`role`), or null to show it as written: while no
- * integration changes replies, before the answer comes, and when it came with none. `near` is false until the words
- * come near the view, and nothing is asked before.
+ * integration changes replies, before the answer comes, and when it came with none. `ask` is false unless the words
+ * are their conversation's newest and near the view; nothing is asked then, and an answer already given still shows.
+ * Words that stop asking before their turn comes leave the line.
  */
-export function useGlosses(text: string | null, surface: ReplySurface, near: boolean, role: ReplyRole = 'assistant'): readonly Gloss[] | null {
+export function useGlosses(text: string | null, surface: ReplySurface, ask: boolean, role: ReplyRole = 'assistant'): readonly Gloss[] | null {
   const version = useHost((state) => state.replies?.version ?? null)
   const asked = Boolean(version && text && text.length <= LONGEST_DRESSED && /\S/.test(text))
   const glosses = useDressings((state) => (asked && state.version === version ? (state.answers.get(keyOf(surface, role, text!)) ?? null) : null))
   useEffect(() => {
-    if (asked && near) want(version!, surface, role, text!)
-  }, [asked, near, version, surface, role, text])
+    if (!(asked && ask)) return
+    want(version!, surface, role, text!)
+    return () => unwant(keyOf(surface, role, text!))
+  }, [asked, ask, version, surface, role, text])
   return glosses && glosses.length ? glosses : null
 }
