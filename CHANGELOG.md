@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.7 — 2026-12-06
+
+- Native Canvas browser actions no longer steal focus from your chat input: you can keep typing messages while an agent clicks, fills, types, drags, or navigates in the canvas, and clicking inside the canvas still focuses it normally.
+- Removed the external `agent-browser` / Chrome for Testing installer, Settings install card, Home install warning, and `isolated` / `eval` paths so Hobkin uses only its built-in native Canvas browser.
+
 ## 0.5.6 — 2026-12-06
 
 - Integrations can change how replies read: a `replies` hook glosses words of agents' finished replies in Chat, on durable hobkins' pages and in History, drawn with a dotted underline, with the original words and Play a hover away. In your own messages an integration can mark a fix with a wavy underline, whose card gives the better words and why. The agents' words never change, and integration questions run on the Fast tier at low thinking.
