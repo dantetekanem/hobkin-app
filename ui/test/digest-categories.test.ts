@@ -2,19 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createElement } from 'react'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
+import { useView } from '../src/app/view-store.ts'
 import { readDigest } from '../src/features/chat/digest.ts'
-import { mountView, passing, readViews, stillMotion } from './view-draws.ts'
-
-readViews({
-  'motion/react': { motion: stillMotion, AnimatePresence: passing, useReducedMotion: () => true },
-  'features/schedules/ScheduleRuns.tsx': { ScheduleRuns: passing },
-  'features/chat/StoredImages.tsx': { StoredImages: passing },
-  'features/chat/markdown.ts': { MessageText: passing, GrowingMarkdown: passing, BufferedMarkdown: passing, bufferedBlocksOf: () => [] },
-})
-const { DigestScreen } = await import('../src/features/chat/DigestScreen.tsx')
-const { hostStore } = await import('../src/lib/host/client.ts')
-const { useReports } = await import('../src/features/reports/store.ts')
-const { useView } = await import('../src/app/view-store.ts')
+import { DigestScreen } from '../src/features/chat/DigestScreen.tsx'
+import { useReports } from '../src/features/reports/store.ts'
+import { hostStore } from '../src/lib/host/client.ts'
+import { mountView } from './view-draws.ts'
 
 type Element = Awaited<ReturnType<typeof mountView>>['container']
 function buttons(node: Element): Element[] {
