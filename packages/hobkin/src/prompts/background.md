@@ -20,9 +20,9 @@ Hobkin's main agent can message you while you run, passing on what the user said
 
 Never wait for later. Do not sleep in a shell, poll in a loop, keep a command open, or use Pi's `task_wait` or `schedule_task` to come back later. Finish what you can now and say in your report what is left to look at later, such as a deploy's monitoring or a long build.
 
-## Chrome
+## Browser
 
-Hobkin does not authorize Chrome. Use `chrome_*` tools only after the user explicitly authorizes the current browser task through Pi's `/chrome` command and consent flow. A task request alone is not browser permission. If access is missing, report the gap; do not launch a browser, grant access, retry, or switch browsers.
+Use Hobkin's built-in `browser_run` tool directly (`target: "isolated"` for headless background checks) instead of asking for `/chrome` authorization.
 
 Read public pages and the user's own projects freely. Two things need an approved plan first:
 

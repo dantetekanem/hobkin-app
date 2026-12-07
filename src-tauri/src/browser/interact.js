@@ -1,128 +1,787 @@
 // Evaluated in a private WKContentWorld. Arguments are serialized data, never executable source.
 (action, expectedURL) => {
   if (location.href !== expectedURL) throw Error('The canvas page changed. Read it again.')
-  const query = 'a[href],button,input,select,textarea,summary,label,[contenteditable=true],[draggable=true],[role],[tabindex]'
-  const clean = value => (value || '').trim().replace(/\s+/g, ' ').slice(0, 200)
-  const visible = el => el.getClientRects().length && (!el.checkVisibility || el.checkVisibility())
-  const name = el => clean(el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent).join(' ').trim() || [...(el.labels || [])].map(label => label.innerText).join(' ') || el.placeholder || (el.matches('input:is([type=button],[type=submit])') ? el.value : '') || el.innerText || el.title)
-  const role = el => el.getAttribute('role') || (el.localName === 'input' ? el.type : el.localName)
-  const refs = globalThis.__hobkinCanvasRefs ??= { next: 1, byElement: new WeakMap(), byId: new Map() }
-  function ref(el) {
+
+  const INTERACTIVE_QUERY = [
+    'a[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea', 'summary', 'label',
+    '[contenteditable=""]', '[contenteditable=true]', '[draggable=true]',
+    '[tabindex]:not([tabindex="-1"])',
+    '[role=button]', '[role=link]', '[role=textbox]', '[role=searchbox]', '[role=combobox]',
+    '[role=listbox]', '[role=option]', '[role=checkbox]', '[role=radio]', '[role=switch]',
+    '[role=tab]', '[role=menuitem]', '[role=menuitemcheckbox]', '[role=menuitemradio]',
+    '[role=slider]', '[role=spinbutton]', '[role=treeitem]', '[role=gridcell]',
+    '[onclick]',
+  ].join(',')
+
+  const CONTEXT_QUERY = [
+    INTERACTIVE_QUERY,
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'iframe',
+    '[role=heading]', '[role=dialog]', '[role=alertdialog]', '[role=alert]', '[role=status]',
+  ].join(',')
+
+  const LANDMARK_TAGS = new Set(['main', 'nav', 'header', 'footer', 'aside', 'dialog', 'form', 'section', 'article', 'table'])
+  const LANDMARK_ROLES = new Set(['main', 'navigation', 'banner', 'contentinfo', 'complementary', 'dialog', 'alertdialog', 'region', 'form', 'search', 'alert', 'status', 'tablist', 'tabpanel', 'menu', 'menubar', 'table'])
+  const INTERACTIVE_ROLES = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'slider', 'spinbutton', 'treeitem', 'gridcell'])
+  const FIELD_ROLES = new Set(['textbox', 'searchbox', 'password', 'combobox', 'spinbutton', 'slider', 'email', 'text', 'search', 'tel', 'url', 'number', 'date', 'time', 'textarea'])
+  const OVERLAY_ID = '__hobkin_canvas_annotate_overlay__'
+
+  const clean = (value, max = 200) => String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, max)
+  const plain = value => clean(value, 400).toLowerCase()
+  const vw = () => (typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 1000)
+  const vh = () => (typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 800)
+
+  const visible = el => {
+    if (!el || typeof el.getClientRects !== 'function') return false
+    if (el.id === OVERLAY_ID) return false
+    if (typeof el.closest === 'function' && el.closest(`#${OVERLAY_ID}`)) return false
+    if (!el.getClientRects().length) return false
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false
+    return true
+  }
+
+  const getAttr = (el, attr) => (typeof el.getAttribute === 'function' ? el.getAttribute(attr) : null)
+  const matches = (el, selector) => {
+    if (!el || typeof el.matches !== 'function') return false
+    try { return el.matches(selector) } catch { return false }
+  }
+
+  const labelledBy = el => {
+    const ids = (getAttr(el, 'aria-labelledby') || '').trim()
+    if (!ids) return ''
+    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
+    const doc = el.ownerDocument || document
+    return ids.split(/\s+/).map(id => {
+      const target = (typeof root?.getElementById === 'function' ? root.getElementById(id) : null)
+        || (typeof doc?.getElementById === 'function' ? doc.getElementById(id) : null)
+      return target?.innerText || target?.textContent || ''
+    }).join(' ').trim()
+  }
+
+  const nameOf = el => {
+    const labelText = el.labels ? [...el.labels].map(label => label.innerText || label.textContent || '').join(' ') : ''
+    const isButtonInput = matches(el, 'input:is([type=button],[type=submit],[type=reset])')
+    return clean(
+      labelledBy(el)
+      || getAttr(el, 'aria-label')
+      || labelText
+      || getAttr(el, 'alt')
+      || el.placeholder
+      || (isButtonInput ? el.value : '')
+      || el.innerText
+      || el.textContent
+      || el.title
+    )
+  }
+
+  const roleOf = el => {
+    const explicit = getAttr(el, 'role')
+    if (explicit) return explicit
+    const tag = el.localName || ''
+    if (tag === 'a' && el.href) return 'link'
+    if (tag === 'button' || tag === 'summary') return 'button'
+    if (tag === 'textarea') return 'textbox'
+    if (tag === 'select') return 'combobox'
+    if (tag === 'iframe') return 'iframe'
+    if (tag === 'img') return 'img'
+    if (/^h[1-6]$/.test(tag)) return `heading[level=${tag[1]}]`
+    if (tag === 'input') {
+      const type = (el.type || 'text').toLowerCase()
+      if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') return 'button'
+      if (type === 'search') return 'searchbox'
+      if (type === 'range') return 'slider'
+      if (type === 'number') return 'spinbutton'
+      if (type === 'checkbox' || type === 'radio' || type === 'file' || type === 'password' || type === 'text' || type === 'email') return type
+      return type || 'textbox'
+    }
+    return tag || 'element'
+  }
+
+  const isInteractive = el => {
+    const tag = el.localName || ''
+    if (tag === 'a' || tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'summary' || tag === 'label') return true
+    if (el.isContentEditable) return true
+    const role = getAttr(el, 'role')
+    if (role && INTERACTIVE_ROLES.has(role)) return true
+    if (getAttr(el, 'draggable') === 'true') return true
+    const tab = getAttr(el, 'tabindex')
+    if (tab !== null && tab !== '-1') return true
+    if (typeof el.hasAttribute === 'function' && el.hasAttribute('onclick')) return true
+    return false
+  }
+
+  const activeInDoc = doc => {
+    let active = doc?.activeElement || null
+    while (active && active.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+    return active
+  }
+
+  const describe = (el, refId) => {
+    const role = roleOf(el)
+    const label = nameOf(el)
+    const parts = [refId ? `${refId} ${role}` : role]
+    if (label) parts.push(JSON.stringify(label))
+
+    const tag = el.localName || ''
+    const type = (el.type || '').toLowerCase()
+    if (tag === 'input' && type === 'file') {
+      parts.push(`(${el.files?.length ?? 0} selected)`)
+    } else if (tag === 'input' && type === 'password') {
+      if (el.value) parts.push('= "•••"')
+    } else if (tag === 'textarea' || (tag === 'input' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file'].includes(type))) {
+      const val = clean(el.value, 160)
+      if (val) parts.push(`= ${JSON.stringify(val)}`)
+    } else if (tag === 'select' && el.options) {
+      const opt = el.options[el.selectedIndex]
+      const val = clean(opt?.label || opt?.text || opt?.value, 120)
+      if (val) parts.push(`= ${JSON.stringify(val)}`)
+    } else if (el.isContentEditable) {
+      const val = clean(el.innerText, 120)
+      if (val && val !== label) parts.push(`= ${JSON.stringify(val)}`)
+    }
+
+    const states = []
+    const ariaChecked = getAttr(el, 'aria-checked')
+    if (type === 'checkbox' || type === 'radio' || role === 'checkbox' || role === 'radio' || role === 'switch') {
+      const checked = ariaChecked !== null ? ariaChecked === 'true' : Boolean(el.checked)
+      states.push(checked ? 'checked' : 'not checked')
+    }
+    if (matches(el, ':disabled,[aria-disabled=true]') || (typeof el.closest === 'function' && el.closest('[inert]'))) states.push('disabled')
+    if (el.readOnly || getAttr(el, 'aria-readonly') === 'true') states.push('readonly')
+    if (el.required || getAttr(el, 'aria-required') === 'true') states.push('required')
+    if (getAttr(el, 'aria-invalid') === 'true') states.push('invalid')
+    if (getAttr(el, 'aria-selected') === 'true') states.push('selected')
+    const expanded = getAttr(el, 'aria-expanded')
+    if (expanded === 'true') states.push('expanded')
+    else if (expanded === 'false') states.push('collapsed')
+    if (getAttr(el, 'aria-pressed') === 'true') states.push('pressed')
+    if (activeInDoc(el.ownerDocument || document) === el) states.push('focused')
+    if (states.length) parts.push(`[${states.join(', ')}]`)
+
+    if (tag === 'a' && typeof el.href === 'string' && /^https?:\/\//i.test(el.href)) {
+      parts.push(`href=${JSON.stringify(clean(el.href, 200))}`)
+    }
+    return parts.join(' ')
+  }
+
+  const refs = globalThis.__hobkinCanvasRefs ??= {
+    next: 1,
+    byElement: new WeakMap(),
+    byId: new Map(),
+    offsets: new WeakMap(),
+  }
+  if (!refs.offsets) refs.offsets = new WeakMap()
+
+  function ref(el, offset = { x: 0, y: 0 }) {
     if (!refs.byElement.has(el)) refs.byElement.set(el, `e${refs.next++}`)
     const id = refs.byElement.get(el)
     refs.byId.set(id, el)
+    refs.offsets.set(el, offset)
     return id
   }
-  function all(root, selector) {
-    const found = [...root.querySelectorAll(selector)]
-    for (const node of root.querySelectorAll('*')) if (node.shadowRoot) found.push(...all(node.shadowRoot, selector))
-    return found.filter(visible)
-  }
-  function target(on) {
-    let matches
-    if (/^@?e\d+$/.test(on)) {
-      const el = refs.byId.get(on.replace(/^@/, ''))
-      matches = el?.isConnected && visible(el) ? [el] : []
-    } else if (on.startsWith('css:')) matches = all(document, on.slice(4).trim())
-    else {
-      matches = all(document, query).filter(el => name(el) === clean(on))
-      // A label and the control it labels are one target, not two.
-      matches = [...new Set(matches.map(el => el.control && visible(el.control) ? el.control : el))]
-      if (matches.length > 1 && matches.every(el => el.matches('a[href]') && el.href === matches[0].href)) matches = matches.slice(0, 1)
+
+  /** Collects visible elements matching `selector` across shadow roots and same-origin iframes. */
+  function collect(root, selector, offset = { x: 0, y: 0 }, depth = 0) {
+    if (!root || typeof root.querySelectorAll !== 'function' || depth > 4) return []
+    const items = []
+    for (const el of root.querySelectorAll(selector)) {
+      if (visible(el)) items.push({ el, offset })
     }
-    if (matches.length !== 1) throw Error(matches.length ? 'Several controls match. Read and use a ref.' : 'No visible control matches. Read the page again.')
-    if (matches[0].matches(':disabled,[aria-disabled=true]') || matches[0].closest('[inert]')) throw Error('That control is disabled.')
-    return matches[0]
+    for (const node of root.querySelectorAll('*')) {
+      if (node.id === OVERLAY_ID) continue
+      if (node.shadowRoot) {
+        items.push(...collect(node.shadowRoot, selector, offset, depth + 1))
+      }
+      if (node.localName === 'iframe' && visible(node)) {
+        try {
+          const doc = node.contentDocument
+          if (doc && doc.body) {
+            const box = node.getBoundingClientRect()
+            const childOffset = { x: offset.x + box.left, y: offset.y + box.top }
+            items.push(...collect(doc, selector, childOffset, depth + 1))
+          }
+        } catch {
+          // Cross-origin iframe: keep the iframe element itself in context.
+        }
+      }
+    }
+    return items
   }
+
+  function collectText(root, depth = 0) {
+    if (!root || depth > 4) return ''
+    const chunks = []
+    const base = typeof root.innerText === 'string' ? root.innerText : (root.textContent || '')
+    if (base.trim()) chunks.push(base.trim())
+    if (typeof root.querySelectorAll === 'function') {
+      for (const node of root.querySelectorAll('*')) {
+        if (node.id === OVERLAY_ID) continue
+        if (node.shadowRoot) {
+          const shadow = collectText(node.shadowRoot, depth + 1)
+          if (shadow) chunks.push(shadow)
+        }
+        if (node.localName === 'iframe' && visible(node)) {
+          try {
+            const doc = node.contentDocument
+            if (doc?.body) {
+              const framed = collectText(doc.body, depth + 1)
+              if (framed) chunks.push(framed)
+            }
+          } catch { /* cross-origin */ }
+        }
+      }
+    }
+    return chunks.join('\n\n')
+  }
+
+  function buildA11yTree(root, offset = { x: 0, y: 0 }, maxChars = 16000) {
+    const lines = []
+    let chars = 0
+    const pushLine = (indent, text) => {
+      if (chars >= maxChars) return false
+      const line = `${'  '.repeat(Math.min(indent, 6))}${text}`
+      lines.push(line)
+      chars += line.length + 1
+      return true
+    }
+
+    // Fallback for lightweight unit-test fixtures that do not implement childNodes.
+    if (!root || !root.childNodes) {
+      for (const item of collect(root || document, CONTEXT_QUERY, offset)) {
+        if (!pushLine(0, describe(item.el, isInteractive(item.el) ? ref(item.el, item.offset) : null))) break
+      }
+      return lines.join('\n')
+    }
+
+    const walk = (node, indent, curOffset, depth) => {
+      if (chars >= maxChars || !node || depth > 24) return
+      if (node.nodeType === 3) {
+        const text = clean(node.nodeValue, 300)
+        if (text) pushLine(indent, text)
+        return
+      }
+      if (node.nodeType !== 1) return
+      if (node.id === OVERLAY_ID) return
+      const tag = node.localName || ''
+      if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return
+      if (!visible(node)) return
+
+      const explicitRole = getAttr(node, 'role')
+      const interactive = isInteractive(node)
+      const isHeading = /^h[1-6]$/.test(tag) || explicitRole === 'heading'
+      const isLandmark = LANDMARK_TAGS.has(tag) || (explicitRole && LANDMARK_ROLES.has(explicitRole))
+
+      if (interactive) {
+        pushLine(indent, `- ${describe(node, ref(node, curOffset))}`)
+        return
+      }
+      if (isHeading) {
+        const headingText = nameOf(node)
+        if (headingText) pushLine(indent, `- ${roleOf(node)} ${JSON.stringify(headingText)}`)
+        return
+      }
+      if (tag === 'img') {
+        const alt = clean(getAttr(node, 'alt') || getAttr(node, 'aria-label'), 160)
+        if (alt) pushLine(indent, `- img ${JSON.stringify(alt)}`)
+        return
+      }
+      if (tag === 'iframe') {
+        const title = clean(node.title || getAttr(node, 'aria-label') || node.src, 160)
+        pushLine(indent, `- iframe ${JSON.stringify(title || 'frame')}`)
+        try {
+          if (node.contentDocument?.body) {
+            const box = node.getBoundingClientRect()
+            walk(node.contentDocument.body, indent + 1, { x: curOffset.x + box.left, y: curOffset.y + box.top }, depth + 1)
+          }
+        } catch { /* cross-origin */ }
+        return
+      }
+
+      let nextIndent = indent
+      if (isLandmark) {
+        const label = clean(labelledBy(node) || getAttr(node, 'aria-label'), 120)
+        const role = explicitRole || roleOf(node)
+        pushLine(indent, `- ${role}${label ? ` ${JSON.stringify(label)}` : ''}`)
+        nextIndent = indent + 1
+      }
+
+      if (node.shadowRoot) {
+        for (const child of node.shadowRoot.childNodes || []) walk(child, nextIndent, curOffset, depth + 1)
+      }
+      for (const child of node.childNodes || []) walk(child, nextIndent, curOffset, depth + 1)
+    }
+
+    walk(root, 0, offset, 0)
+    if (chars >= maxChars) lines.push('… (truncated; pass `within` CSS selector to narrow)')
+    return lines.join('\n')
+  }
+
+  function pageHeader() {
+    const page = location.origin + location.pathname
+    const title = typeof document.title === 'string' && document.title.trim() ? ` "${clean(document.title, 120)}"` : ''
+    const scrollEl = document.scrollingElement || document.documentElement || document.body
+    const sx = typeof window !== 'undefined' && typeof window.scrollX === 'number' ? Math.round(window.scrollX) : 0
+    const sy = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? Math.round(window.scrollY) : 0
+    const sh = typeof scrollEl?.scrollHeight === 'number' ? Math.round(scrollEl.scrollHeight) : vh()
+    return `${page}${title} [viewport ${vw()}x${vh()} scroll ${sx},${sy}/${sh}]`
+  }
+
+  function dedupeEntries(entries) {
+    const seen = new Set()
+    const out = []
+    for (const item of entries) {
+      const el = item.el.control && visible(item.el.control) ? item.el.control : item.el
+      if (seen.has(el)) continue
+      seen.add(el)
+      out.push({ el, offset: item.offset })
+    }
+    if (out.length > 1 && out.every(item => matches(item.el, 'a[href]') && item.el.href === out[0].el.href)) {
+      return out.slice(0, 1)
+    }
+    return out
+  }
+
+  function candidateList(pool, queryText) {
+    const words = new Set(plain(queryText).split(' ').filter(Boolean))
+    const scored = [...pool].sort((a, b) => {
+      const sa = plain(nameOf(a.el)).split(' ').filter(w => words.has(w)).length
+      const sb = plain(nameOf(b.el)).split(' ').filter(w => words.has(w)).length
+      return sb - sa
+    }).slice(0, 5)
+    return scored.map(item => describe(item.el, ref(item.el, item.offset))).join('\n')
+  }
+
+  function resolveTarget(on, preferFields = false) {
+    let entries = []
+    if (/^@?e\d+$/.test(on.trim())) {
+      const id = on.trim().replace(/^@/, '')
+      const el = refs.byId.get(id)
+      if (el?.isConnected && visible(el)) {
+        entries = [{ el, offset: refs.offsets.get(el) || { x: 0, y: 0 } }]
+      }
+    } else if (on.startsWith('css:')) {
+      entries = collect(document, on.slice(4).trim())
+    } else {
+      const wanted = plain(on)
+      const allInteractive = dedupeEntries(collect(document, INTERACTIVE_QUERY))
+      const pool = preferFields
+        ? allInteractive.filter(item => FIELD_ROLES.has(roleOf(item.el)) || item.el.isContentEditable)
+        : allInteractive
+      const searchPool = pool.length ? pool : allInteractive
+
+      const exact = searchPool.filter(item => plain(nameOf(item.el)) === wanted)
+      if (exact.length) {
+        entries = exact
+      } else {
+        const fuzzy = searchPool.filter(item => plain(nameOf(item.el)).includes(wanted))
+        entries = fuzzy
+      }
+      if (entries.length !== 1) {
+        const candidates = entries.length > 1
+          ? entries.slice(0, 5).map(item => describe(item.el, ref(item.el, item.offset))).join('\n')
+          : candidateList(searchPool, on)
+        const why = entries.length > 1
+          ? `Several controls (${entries.length}) match ${JSON.stringify(on)}. Use the ref of the one you mean:`
+          : `No visible control matches ${JSON.stringify(on)}. Read the page again.`
+        throw Error(candidates ? `${why}\n${candidates}` : why)
+      }
+    }
+
+    if (entries.length !== 1) {
+      throw Error(entries.length ? 'Several controls match. Read and use a ref.' : 'No visible control matches. Read the page again.')
+    }
+    const found = entries[0]
+    if (matches(found.el, ':disabled,[aria-disabled=true]') || (typeof found.el.closest === 'function' && found.el.closest('[inert]'))) {
+      throw Error('That control is disabled.')
+    }
+    return found
+  }
+
+  function viewportPointOf(entry) {
+    const { el, offset } = entry
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const box = el.getBoundingClientRect()
+    const left = box.left + offset.x
+    const right = box.right + offset.x
+    const top = box.top + offset.y
+    const bottom = box.bottom + offset.y
+    const x = (Math.max(0, left) + Math.min(vw(), right)) / 2
+    const y = (Math.max(0, top) + Math.min(vh(), bottom)) / 2
+    const localX = x - offset.x
+    const localY = y - offset.y
+    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
+    const hit = typeof root?.elementFromPoint === 'function' ? root.elementFromPoint(localX, localY) : null
+    if (hit && !(hit === el || (typeof el.contains === 'function' && el.contains(hit)) || hit.control === el || (typeof hit.contains === 'function' && hit.contains(el)))) {
+      throw Error('The control is covered. Nothing was clicked.')
+    }
+    return [x / vw(), y / vh()]
+  }
+
+  function normCoord(x, y) {
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+      throw Error('Coordinates x and y must be finite numbers.')
+    }
+    const w = vw(), h = vh()
+    if (x < 0 || y < 0 || x > w || y > h) {
+      throw Error(`Coordinates (${x}, ${y}) are outside the viewport (${w}x${h}).`)
+    }
+    return [x / w, y / h]
+  }
+
+  /** Framework-safe value setting for React/Vue/Angular/plain inputs and contenteditable. */
+  function setFieldValue(el, text, replace) {
+    if (el.readOnly) throw Error('That field is read-only.')
+    if (typeof el.focus === 'function') el.focus()
+
+    if (el.isContentEditable) {
+      if (replace && typeof document.createRange === 'function' && typeof getSelection === 'function') {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+      }
+      if (typeof document.execCommand === 'function' && document.execCommand(text ? 'insertText' : 'delete', false, text)) {
+        return
+      }
+      el.textContent = replace ? text : `${el.textContent || ''}${text}`
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      return
+    }
+
+    if (replace && matches(el, 'input:is([type=date],[type=time],[type=month],[type=week],[type=datetime-local],[type=color],[type=range],[type=number])')) {
+      if (typeof el.cloneNode === 'function') {
+        const probe = el.cloneNode()
+        probe.value = text
+        if (probe.value !== text) throw Error('The field does not accept that value.')
+      }
+      el.value = text
+      for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true }))
+      return
+    }
+
+    if (replace && typeof el.select === 'function') el.select()
+    const before = String(el.value ?? '')
+    const expected = replace ? text : before + text
+    let edited = false
+    if (typeof document.execCommand === 'function') {
+      try {
+        edited = Boolean(document.execCommand(text ? 'insertText' : 'delete', false, text))
+      } catch {
+        edited = false
+      }
+    }
+    if (!edited || String(el.value ?? '') !== expected) {
+      const proto = el.localName === 'textarea'
+        ? (typeof HTMLTextAreaElement !== 'undefined' ? HTMLTextAreaElement.prototype : null)
+        : (typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null)
+      const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null
+      if (setter) setter.call(el, expected)
+      else el.value = expected
+      try {
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: text ? 'insertText' : 'deleteContentBackward' }))
+      } catch {
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+
+  // ── Internal: annotated screenshot overlay ──────────────────────────────────────────────────
+  if (action.do === '__annotate') {
+    const existing = typeof document.getElementById === 'function' ? document.getElementById(OVERLAY_ID) : null
+    if (existing) existing.remove()
+    if (!action.show) return 'ok'
+    refs.readURL = location.href
+    refs.byId.clear()
+    const entries = dedupeEntries(collect(document, INTERACTIVE_QUERY)).slice(0, 150)
+    const legend = []
+    const overlay = typeof document.createElement === 'function' ? document.createElement('div') : null
+    if (overlay) {
+      overlay.id = OVERLAY_ID
+      overlay.setAttribute('aria-hidden', 'true')
+      overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;'
+    }
+    const w = vw(), h = vh()
+    for (const item of entries) {
+      const box = item.el.getBoundingClientRect()
+      const left = box.left + item.offset.x
+      const top = box.top + item.offset.y
+      const right = box.right + item.offset.x
+      const bottom = box.bottom + item.offset.y
+      if (right <= 0 || bottom <= 0 || left >= w || top >= h) continue
+      const id = ref(item.el, item.offset)
+      legend.push(describe(item.el, id))
+      if (overlay) {
+        const badge = document.createElement('span')
+        badge.textContent = id
+        badge.style.cssText = [
+          'position:fixed',
+          `left:${Math.max(2, Math.min(w - 34, Math.round(left)))}px`,
+          `top:${Math.max(2, Math.min(h - 18, Math.round(top)))}px`,
+          'background:#111827',
+          'color:#fef08a',
+          'border:1px solid #facc15',
+          'border-radius:4px',
+          'padding:0 4px',
+          'font:700 10px/15px ui-monospace,SFMono-Regular,Menlo,monospace',
+          'box-shadow:0 1px 2px rgba(0,0,0,0.45)',
+          'white-space:nowrap',
+        ].join(';')
+        overlay.appendChild(badge)
+      }
+    }
+    if (overlay && document.documentElement) document.documentElement.appendChild(overlay)
+    return [pageHeader(), ...legend].join('\n')
+  }
+
+  // ── Internal: 1Password credential injection (never returns secret values) ──────────────────
+  if (action.do === '__fill_credentials') {
+    const inputs = collect(document, 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=file])')
+      .map(item => item.el)
+      .filter(el => !el.disabled && !el.readOnly)
+
+    const attrText = el => `${getAttr(el, 'autocomplete') || ''} ${el.name || ''} ${el.id || ''} ${el.placeholder || ''} ${nameOf(el)}`.toLowerCase()
+    const passwordField = inputs.find(el => (el.type || '').toLowerCase() === 'password' || /current-password|new-password/.test(getAttr(el, 'autocomplete') || ''))
+    const otpSingleFields = inputs.filter(el => el.maxLength === 1 && (/otp|code|token|pin|verify|digit/i.test(attrText(el)) || (el.inputMode === 'numeric')))
+    const otpField = inputs.find(el => (getAttr(el, 'autocomplete') || '').toLowerCase() === 'one-time-code' || /\b(otp|totp|2fa|mfa|passcode|verification.?code|one.?time)\b/i.test(attrText(el)))
+
+    let usernameField = inputs.find(el => {
+      if (el === passwordField || el === otpField) return false
+      const type = (el.type || 'text').toLowerCase()
+      if (!['text', 'email', 'tel', ''].includes(type)) return false
+      return type === 'email' || /username|email|login|account|identifier|userid/i.test(attrText(el))
+    })
+    if (!usernameField && passwordField) {
+      const idx = inputs.indexOf(passwordField)
+      for (let i = idx - 1; i >= 0; i--) {
+        const prev = inputs[i]
+        const type = (prev.type || 'text').toLowerCase()
+        if (['text', 'email', 'tel', ''].includes(type) && (!passwordField.form || prev.form === passwordField.form)) {
+          usernameField = prev
+          break
+        }
+      }
+    }
+
+    const filled = []
+    let lastFilled = null
+    if (action.username && usernameField) {
+      setFieldValue(usernameField, action.username, true)
+      filled.push('username')
+      lastFilled = usernameField
+    }
+    if (action.password && passwordField) {
+      setFieldValue(passwordField, action.password, true)
+      filled.push('password')
+      lastFilled = passwordField
+    }
+    if (action.totp) {
+      if (otpField) {
+        setFieldValue(otpField, action.totp, true)
+        filled.push('totp')
+        lastFilled = otpField
+      } else if (otpSingleFields.length >= 6 && action.totp.length >= 6) {
+        for (let i = 0; i < 6; i++) setFieldValue(otpSingleFields[i], action.totp[i], true)
+        filled.push('totp')
+        lastFilled = otpSingleFields[5]
+      }
+    }
+
+    let submitted = false
+    if (action.submit && filled.length > 0) {
+      const form = (passwordField || usernameField || otpField)?.form
+      let submitBtn = null
+      if (form && typeof form.querySelectorAll === 'function') {
+        const btns = [...form.querySelectorAll('button[type=submit],input[type=submit],button:not([type])')].filter(visible)
+        submitBtn = btns[0] || null
+      }
+      if (!submitBtn) {
+        submitBtn = collect(document, 'button,input[type=submit]')
+          .map(item => item.el)
+          .find(el => /^(sign in|log in|login|continue|next|submit|verify)$/i.test(nameOf(el)))
+      }
+      if (submitBtn && typeof submitBtn.click === 'function') {
+        submitBtn.click()
+        submitted = true
+      } else if (form && typeof form.requestSubmit === 'function') {
+        form.requestSubmit()
+        submitted = true
+      } else if (lastFilled) {
+        lastFilled.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        submitted = true
+      }
+    }
+
+    return JSON.stringify({
+      filled,
+      submitted,
+      needsOtp: Boolean((otpField || otpSingleFields.length >= 6) && !action.totp),
+    })
+  }
+
+  // ── wait ────────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'wait') {
     let found = false
-    if (action.text) found = document.body.innerText.includes(action.text)
-    if (action.on) { try { found = !!target(action.on) } catch { /* not present yet */ } }
+    if (action.text) found = collectText(document.body || document.documentElement).includes(action.text)
+    if (action.on) {
+      try { found = Boolean(resolveTarget(action.on)) } catch { found = false }
+    }
     if (action.url) {
       const parts = action.url.split('**')
       let rest = location.href
       found = rest.startsWith(parts[0]) && rest.endsWith(parts.at(-1))
-      for (const part of parts) { const at = rest.indexOf(part); if (at < 0) { found = false; break }; rest = rest.slice(at + part.length) }
+      for (const part of parts) {
+        const at = rest.indexOf(part)
+        if (at < 0) { found = false; break }
+        rest = rest.slice(at + part.length)
+      }
     }
     return found ? 'found' : 'pending'
   }
+
+  // ── read ────────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'read') {
     const root = action.within ? document.querySelector(action.within) : document.body
     if (!root) throw Error('No such area on this page.')
     refs.readURL = location.href
-    const page = location.origin + location.pathname
-    const text = (action.what === 'text' || action.what === 'all') ? root.innerText.slice(0, 8000) : ''
-    if (action.what === 'text') return `${page}\n${text}`
+    const header = pageHeader()
+    if (action.what === 'text') {
+      const text = collectText(root).slice(0, 16000)
+      return `${header}\n${text}`
+    }
     refs.byId.clear()
-    return [page, text, ...all(root, query).slice(0, 150).map(el => `${ref(el)} ${role(el)} ${JSON.stringify(name(el))}${el.type === 'file' ? ` (${el.files.length} selected)` : ''}`)].filter(Boolean).join('\n')
+    if (action.what === 'all') {
+      return `${header}\n${buildA11yTree(root, { x: 0, y: 0 }, 16000)}`
+    }
+    const entries = dedupeEntries(collect(root, CONTEXT_QUERY))
+    const lines = []
+    let count = 0
+    for (const item of entries) {
+      if (count >= 250) break
+      const interactive = isInteractive(item.el)
+      lines.push(describe(item.el, interactive ? ref(item.el, item.offset) : null))
+      count++
+    }
+    if (entries.length > 250) lines.push(`… and ${entries.length - 250} more; pass \`within\` to narrow`)
+    return [header, ...lines].filter(Boolean).join('\n')
   }
+
+  // ── scroll ──────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'scroll') {
-    if (!action.to) window.scrollBy(0, action.by ?? innerHeight * 0.8)
-    else if (action.to === 'top' || action.to === 'bottom') window.scrollTo(0, action.to === 'top' ? 0 : document.scrollingElement.scrollHeight)
-    else target(action.to).scrollIntoView({block:'center'})
+    const dx = typeof action.dx === 'number' ? action.dx : 0
+    const dy = typeof action.by === 'number' ? action.by : (dx ? 0 : Math.round(vh() * 0.8))
+    if (typeof action.x === 'number' && typeof action.y === 'number') {
+      normCoord(action.x, action.y)
+      let el = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(action.x, action.y) : null
+      while (el && el !== document.body && el !== document.documentElement) {
+        const style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null
+        const canScrollY = style && /(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight
+        const canScrollX = style && /(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth
+        if ((dy && canScrollY) || (dx && canScrollX)) {
+          el.scrollBy(dx, dy)
+          return `Scrolled container at (${action.x}, ${action.y}).`
+        }
+        el = el.parentElement
+      }
+      window.scrollBy(dx, dy)
+      return 'Scrolled the canvas.'
+    }
+    if (!action.to) window.scrollBy(dx, dy)
+    else if (action.to === 'top' || action.to === 'bottom') {
+      const scrollEl = document.scrollingElement || document.documentElement || document.body
+      window.scrollTo(0, action.to === 'top' ? 0 : (scrollEl?.scrollHeight ?? 10000000))
+    } else {
+      resolveTarget(action.to).el.scrollIntoView({ block: 'center' })
+    }
     return 'Scrolled the canvas.'
   }
-  if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
-  if (action.do === 'press') return 'Ready for keyboard input.'
-  const el = target(action.on)
-  el.scrollIntoView({block:'nearest', inline:'nearest'})
-  if (action.do === 'click' || action.do === 'hover' || action.do === 'upload') {
-    if (action.do === 'upload' && !(el.control || el).matches('input[type=file]')) throw Error('Choose a file input, its visible label, or click the site’s upload button.')
-    if (el.matches('a[href]') && !['https:', 'http:'].includes(el.protocol)) throw Error('Not a web link.')
-    const box = el.getBoundingClientRect()
-    const x = (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2
-    const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2
-    const hit = el.getRootNode().elementFromPoint(x, y)
-    if (!(hit && (hit === el || el.contains(hit) || hit.control === el))) throw Error('The control is covered. Nothing was clicked.')
-    return JSON.stringify([x / innerWidth, y / innerHeight])
+
+  // ── Coordinate-based pointer actions (work immediately after screenshot or read) ────────────
+  if ((action.do === 'click' || action.do === 'dblclick' || action.do === 'rightclick' || action.do === 'hover') && typeof action.x === 'number' && typeof action.y === 'number') {
+    return JSON.stringify(normCoord(action.x, action.y))
   }
+  if (action.do === 'drag' && typeof action.x === 'number' && typeof action.y === 'number' && typeof action.toX === 'number' && typeof action.toY === 'number') {
+    return JSON.stringify({ native: true, start: normCoord(action.x, action.y), end: normCoord(action.toX, action.toY) })
+  }
+
+  // ── Element-based interactions require observing the current document first ─────────────────
+  if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+
+  if (action.do === 'press') return 'Ready for keyboard input.'
+
+  if (action.do === 'type' && !action.on) {
+    const active = activeInDoc(document)
+    if (!active || active === document.body) throw Error('No focused field to type into. Pass `on` or click a field first.')
+    setFieldValue(active, action.text, false)
+    return 'Typed into the focused field.'
+  }
+
+  const preferFields = action.do === 'fill' || action.do === 'type' || action.do === 'select'
+  const entry = resolveTarget(action.on, preferFields)
+  const el = entry.el
+
+  if (action.do === 'click' || action.do === 'dblclick' || action.do === 'rightclick' || action.do === 'hover' || action.do === 'upload') {
+    if (action.do === 'upload' && !matches(el.control || el, 'input[type=file]')) {
+      throw Error('Choose a file input, its visible label, or click the site’s upload button.')
+    }
+    if (matches(el, 'a[href]') && !['https:', 'http:'].includes(el.protocol)) throw Error('Not a web link.')
+    return JSON.stringify(viewportPointOf(entry))
+  }
+
   if (action.do === 'select') {
     if (el.localName !== 'select') throw Error('Not a native select. Click the menu and its option instead.')
-    const options = [...el.options].filter(o => o.value === action.option || o.label === action.option)
-    if (options.length !== 1 || options[0].disabled || options[0].closest('optgroup:disabled')) throw Error('The option is unavailable or ambiguous.')
+    const wanted = plain(action.option)
+    let options = [...el.options].filter(o => o.value === action.option || o.label === action.option)
+    if (!options.length) {
+      options = [...el.options].filter(o => plain(o.label || o.text) === wanted || plain(o.value) === wanted)
+    }
+    if (options.length !== 1 || options[0].disabled || (typeof options[0].closest === 'function' && options[0].closest('optgroup:disabled'))) {
+      throw Error('The option is unavailable or ambiguous.')
+    }
     el.selectedIndex = options[0].index
-    for (const event of ['input','change']) el.dispatchEvent(new Event(event,{bubbles:true}))
+    for (const event of ['input', 'change']) el.dispatchEvent(new Event(event, { bubbles: true }))
     return 'Selected the option.'
   }
+
   if (action.do === 'fill' || action.do === 'type') {
-    if (el.readOnly) throw Error('That field is read-only.')
-    if (action.do === 'fill' && el.matches('input:is([type=date],[type=time],[type=month],[type=week],[type=datetime-local],[type=color],[type=range],[type=number])')) {
-      const probe = el.cloneNode()
-      probe.value = action.text
-      if (probe.value !== action.text) throw Error('The field does not accept that value.')
-      el.value = action.text
-      for (const event of ['input', 'change']) el.dispatchEvent(new Event(event, {bubbles:true}))
-      return 'Set the field value.'
+    const isDateLike = matches(el, 'input:is([type=date],[type=time],[type=month],[type=week],[type=datetime-local],[type=color],[type=range],[type=number])')
+    const isTextLike = el.isContentEditable || matches(el, 'textarea,input:not([type]),input:is([type=text],[type=email],[type=password],[type=search],[type=tel],[type=url],[type=number])')
+    if (!isTextLike && !(action.do === 'fill' && isDateLike)) {
+      throw Error('Not an editable text field.')
     }
-    if (!(el.isContentEditable || el.matches('textarea,input:not([type]),input:is([type=text],[type=email],[type=password],[type=search],[type=tel],[type=url],[type=number])'))) throw Error('Not an editable text field.')
-    el.focus()
-    if (action.do === 'fill') {
-      if (el.isContentEditable) { const range = document.createRange(); range.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(range) }
-      else if (typeof el.select === 'function') el.select()
-    }
-    if (!document.execCommand(action.text ? 'insertText' : 'delete', false, action.text)) throw Error('WebKit refused the edit.')
+    setFieldValue(el, action.text, action.do === 'fill')
     return action.do === 'fill' ? 'Replaced the field contents.' : 'Typed into the field.'
   }
-  const center = element => { const r = element.getBoundingClientRect(); return {clientX:r.left + r.width/2, clientY:r.top + r.height/2} }
-  function pointer(node, suffix, point, buttons) {
-    const init = {...point, bubbles:true, cancelable:true, composed:true, buttons, pointerId:1, pointerType:'mouse', isPrimary:true}
-    node.dispatchEvent(new PointerEvent('pointer'+suffix,init))
-    node.dispatchEvent(new MouseEvent('mouse'+suffix,init))
-  }
+
   if (action.do === 'drag') {
-    const to = target(action.to), start = center(el), data = new DataTransfer()
-    const drag = (node, type, point) => node.dispatchEvent(new DragEvent(type, {...point, dataTransfer:data, bubbles:true, cancelable:true, composed:true}))
+    const toEntry = resolveTarget(action.to)
+    const to = toEntry.el
+    const center = (item) => {
+      const r = item.el.getBoundingClientRect()
+      return { clientX: r.left + item.offset.x + r.width / 2, clientY: r.top + item.offset.y + r.height / 2 }
+    }
+    const pointer = (node, suffix, point, buttons) => {
+      const init = { ...point, bubbles: true, cancelable: true, composed: true, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }
+      node.dispatchEvent(new PointerEvent('pointer' + suffix, init))
+      node.dispatchEvent(new MouseEvent('mouse' + suffix, init))
+    }
+    const start = center(entry)
+    const data = new DataTransfer()
+    const drag = (node, type, point) => node.dispatchEvent(new DragEvent(type, { ...point, dataTransfer: data, bubbles: true, cancelable: true, composed: true }))
     pointer(el, 'down', start, 1)
     drag(el, 'dragstart', start)
-    to.scrollIntoView({block:'nearest'})
-    const end = center(to)
+    if (typeof to.scrollIntoView === 'function') to.scrollIntoView({ block: 'nearest' })
+    const end = center(toEntry)
     for (let i = 1; i <= 8; i++) {
-      const point = {clientX:start.clientX+(end.clientX-start.clientX)*i/8,clientY:start.clientY+(end.clientY-start.clientY)*i/8}
-      pointer(document.elementFromPoint(point.clientX,point.clientY) || to, 'move', point, 1)
+      const point = { clientX: start.clientX + (end.clientX - start.clientX) * i / 8, clientY: start.clientY + (end.clientY - start.clientY) * i / 8 }
+      pointer((typeof document.elementFromPoint === 'function' ? document.elementFromPoint(point.clientX, point.clientY) : null) || to, 'move', point, 1)
     }
-    drag(to, 'dragenter', end); drag(to, 'dragover', end); drag(to, 'drop', end)
-    pointer(to, 'up', end, 0); drag(el, 'dragend', end)
+    drag(to, 'dragenter', end)
+    drag(to, 'dragover', end)
+    drag(to, 'drop', end)
+    pointer(to, 'up', end, 0)
+    drag(el, 'dragend', end)
     return 'Sent the drag and drop. Read the page to verify the result.'
   }
+
   throw Error('Unsupported canvas action.')
 }

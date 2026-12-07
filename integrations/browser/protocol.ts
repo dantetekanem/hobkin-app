@@ -1,20 +1,28 @@
 /**
  * What the browser integration says to the window, and what its commands answer. The host part keeps a real Chrome
- * for each of hobkin's agents, driven through the agent-browser engine; the window shows whether that engine is
- * installed and which agents have a browser open now.
+ * for each of hobkin's agents, driven through the agent-browser engine, and coordinates direct control of each
+ * conversation's native Canvas browser; the window shows whether that engine is installed and which agents have a
+ * browser open now.
  */
 
 export interface CanvasRequest { id: string; owner: string; revision: number }
+export type MouseButton = 'left' | 'right' | 'middle'
 export type CanvasAction =
   | { do: 'read'; what?: 'elements' | 'text' | 'all'; within?: string }
-  | { do: 'back' | 'forward' | 'reload' }
-  | { do: 'click' | 'hover' | 'upload'; on: string }
-  | { do: 'fill' | 'type'; on: string; text: string }
+  | { do: 'back' | 'forward' | 'reload' | 'console' }
+  | { do: 'click'; on?: string; x?: number; y?: number; button?: MouseButton; clicks?: number; modifiers?: string[] }
+  | { do: 'dblclick' | 'rightclick'; on?: string; x?: number; y?: number; modifiers?: string[] }
+  | { do: 'hover'; on?: string; x?: number; y?: number }
+  | { do: 'upload'; on: string }
+  | { do: 'fill'; on: string; text: string }
+  | { do: 'type'; on?: string; text: string }
   | { do: 'press'; key: string }
   | { do: 'select'; on: string; option: string }
-  | { do: 'scroll'; by?: number; to?: string }
-  | { do: 'drag'; on: string; to: string }
+  | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
+  | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
   | { do: 'wait'; on?: string; text?: string; url?: string }
+  | { do: 'screenshot'; annotate?: boolean; full?: boolean }
+  | { do: 'signin'; item?: string; submit?: boolean }
 
 /** What the window is told. Nothing secret. */
 export interface BrowserState {

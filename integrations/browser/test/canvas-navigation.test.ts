@@ -29,8 +29,14 @@ test('interactive steps reach only the visible canvas, without exposing typed te
   await callTool(part, { target: 'canvas', do: 'open', url: 'https://example.org' })
   const steps = [
     { do: 'fill', on: 'Email', text: 'draft@example.org' }, { do: 'type', on: 'Message', text: 'hello' },
-    { do: 'press', key: 'Enter' }, { do: 'click', on: 'Submit' }, { do: 'select', on: 'Plan', option: 'Basic' },
-    { do: 'drag', on: 'Draft', to: 'Ready' }, { do: 'hover', on: 'Help' }, { do: 'scroll', by: 210 }, { do: 'upload', on: 'Choose folder' },
+    { do: 'type', text: ' focused' }, { do: 'press', key: 'Command+a' },
+    { do: 'click', on: 'Submit' }, { do: 'click', x: 120, y: 80, button: 'right' as const, modifiers: ['shift'] },
+    { do: 'dblclick', on: 'Item' }, { do: 'rightclick', x: 50, y: 60 },
+    { do: 'select', on: 'Plan', option: 'Basic' },
+    { do: 'drag', on: 'Draft', to: 'Ready' }, { do: 'drag', x: 10, y: 10, toX: 200, toY: 120 },
+    { do: 'hover', on: 'Help' }, { do: 'scroll', by: 210, x: 50, y: 50 },
+    { do: 'screenshot', annotate: true }, { do: 'console' }, { do: 'signin', item: 'GitHub', submit: true },
+    { do: 'upload', on: 'Choose folder' },
   ]
   const pending = callTool(part, { target: 'canvas', steps, json: true })
   for (const step of steps) {
@@ -50,6 +56,16 @@ test('canvas commands never fall back to isolated automation or let an unrelated
   const { part, engine } = await readyPart(t)
   for (const [agent, input] of [['#main', { do: 'eval', code: '1' }], ['work-123', { do: 'open', url: 'https://example.org' }]] as const) {
     assert.equal((await callTool(part, { target: 'canvas', ...input }, agent)).failed, true)
+  }
+  for (const isolatedOnly of [
+    { do: 'signin' },
+    { do: 'rightclick', on: 'Save' },
+    { do: 'click', x: 10, y: 20 },
+    { do: 'scroll', dx: 40 },
+  ]) {
+    const answer = await callTool(part, isolatedOnly)
+    assert.equal(answer.failed, true)
+    assert.match(answer.text, /requires target: "canvas"/)
   }
   assert.equal(engine.calls.length, 0)
 })

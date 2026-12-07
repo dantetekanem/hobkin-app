@@ -10,6 +10,7 @@ import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { atUtilityPriority } from 'hobkin/src/cli/priority.mjs'
 import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
+import { claudeMcpConfig, type AntigravityMcpBridge } from '../antigravity/mcp-bridge.ts'
 import type { Ask } from '../questions.ts'
 import { answerToolRequest, type ToolRequest } from './asking.ts'
 import type { ContextWindows } from './context-windows.ts'
@@ -89,6 +90,12 @@ export interface ClaudeRunSetup {
    * default" setting says, unless it starts with `--chrome`.
    */
   chrome?: boolean
+  /** Optional MCP bridge exposing Hobkin's drop-in integration tools (including `browser_run` on Canvas). */
+  mcp?: AntigravityMcpBridge
+  /** Whether this run is a durable hobkin turn (determines MCP tool visibility and canvas ownership). */
+  durable?: boolean
+  /** The host's run id (`hobkin:<id>:<turn>` or `session:<name>`), used to bind canvas ownership. */
+  runId?: string
   ask: Ask
   spawnProcess?: typeof spawn
   env?: NodeJS.ProcessEnv
@@ -197,7 +204,14 @@ function killAtExit(kill: () => void): () => void {
 /** The `--effort` level Claude Code runs at, or undefined for its own. */
 const levelOf = (effort: ClaudeCodeSettings['effort'], request: ClaudeHarnessRequest) => (effort === 'tier' ? EFFORTS.get(request.effort ?? '') : effort)
 
-function claudeArguments({ model, effort, permissions }: ClaudeCodeSettings, request: ClaudeHarnessRequest, sessionId: string, directions: string, chrome = false): string[] {
+function claudeArguments(
+  { model, effort, permissions }: ClaudeCodeSettings,
+  request: ClaudeHarnessRequest,
+  sessionId: string,
+  directions: string,
+  chrome = false,
+  mcpConfig: string | null = null,
+): string[] {
   const level = levelOf(effort, request)
   return [
     '-p',
@@ -213,6 +227,7 @@ function claudeArguments({ model, effort, permissions }: ClaudeCodeSettings, req
     ...(model === 'default' ? [] : ['--model', model]),
     ...(level ? ['--effort', level] : []),
     ...(chrome ? ['--chrome'] : []),
+    ...(mcpConfig ? ['--mcp-config', mcpConfig] : []),
   ]
 }
 
@@ -365,9 +380,7 @@ export async function runClaudeHarness(request: ClaudeHarnessRequest, options: C
 }
 
 async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOptions, setup: ClaudeRunSetup, timing: TurnTiming): Promise<ClaudeHarnessResult> {
-  const { onEvent = () => {}, onReady = () => {}, onControl = () => {} } = options
-  // A stop ends the run within five seconds (A10): SIGTERM at two, SIGKILL at four.
-  const { settings, stopMs = 2000, killMs = 4000, forceGraceMs = 1000, interruptTakeMs = 30_000 } = setup
+  const { settings } = setup
   const result: ClaudeHarnessResult = {
     id: request.id,
     harness: 'claude',
@@ -383,11 +396,34 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
 
   if (request.resume !== undefined && !UUID.test(request.resume)) return { ...result, error: 'The Claude session to continue is not a valid session id.' }
   const sessionId = request.resume ?? (UUID.test(request.id) ? request.id : randomUUID())
+  const mcpScopeId = setup.runId ?? request.id
+  const mcpPrep = setup.mcp
+    ? await setup.mcp.prepare({ agent: setup.durable ? 'durable' : 'runs', id: mcpScopeId }).catch(() => null)
+    : null
+  const mcpConfig = mcpPrep ? claudeMcpConfig(mcpPrep.servers) : null
+  try {
+    return await runClaudeProcess(request, options, setup, timing, result, sessionId, mcpConfig)
+  } finally {
+    mcpPrep?.release()
+  }
+}
+
+async function runClaudeProcess(
+  request: ClaudeHarnessRequest,
+  options: ClaudeHarnessOptions,
+  setup: ClaudeRunSetup,
+  timing: TurnTiming,
+  result: ClaudeHarnessResult,
+  sessionId: string,
+  mcpConfig: string | null,
+): Promise<ClaudeHarnessResult> {
+  const { onEvent = () => {}, onReady = () => {}, onControl = () => {} } = options
+  const { settings, stopMs = 2000, killMs = 4000, forceGraceMs = 1000, interruptTakeMs = 30_000 } = setup
   // Set when a Claude Code session started the host. This run is a session of its own, not that one's child.
   const { CLAUDECODE: _code, CLAUDE_CODE_ENTRYPOINT: _entry, ...env } = setup.env ?? process.env
   let child: ChildProcess
   // A stand-in a test passes gets the command as given.
-  const args = claudeArguments(settings, request, sessionId, setup.directions, setup.chrome)
+  const args = claudeArguments(settings, request, sessionId, setup.directions, setup.chrome, mcpConfig)
   const started = setup.spawnProcess ? { command: setup.claude, args } : claudeCommand(setup.claude, args, { cwd: request.cwd, path: env.PATH })
   try {
     child = (setup.spawnProcess ?? spawn)(started.command, started.args, {

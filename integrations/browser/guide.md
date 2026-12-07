@@ -1,12 +1,32 @@
 # The browser tool
 
-Use `target: "canvas"` on each call when the user wants to see or share the page. In a temporary session, the preview opens beside that session’s conversation, not in the main chat. Open the URL, then read the page before acting on it. The user's clicks and the tool's actions work on the same page. After navigation, read again. Leave the canvas open unless asked to close it. No Chrome installation is needed, and a failed canvas step never falls back to Chrome.
+Use `target: "canvas"` whenever the user wants you to browse, sign in, fill forms, or inspect a page alongside them. The native macOS Canvas browser opens beside the conversation with persistent logins and shared user + agent control—no Chrome setup or `/chrome` approval is needed, and a failed canvas step never falls back to Chrome.
 
-Canvas `read` gives refs for controls, including buttons, links, text fields, file inputs and selects. Use a ref, an exact label, or `css:selector`. `fill` replaces a value, `type` inserts at the caret, `press` sends a key to the focused control, and `select` chooses a native option. Use `drag` with `on` and `to` for page drag/drop; hover, scroll, back, forward and reload are also available. Verify the resulting page state rather than assuming that an event was accepted.
+## Native Canvas browser (`target: "canvas"`)
 
-For uploads, use `{target:"canvas",do:"upload",on:"e7"}` on a file input, or click the site's upload button. The Mac picker lets the user choose files or a folder according to the site's input. The tool accepts no filesystem paths. Read the file count or the site's confirmation after selection. Asking to prepare a form is not permission to submit it. Do not place credentials or payment details in tool arguments: let the user enter them in the canvas. DevTools commands such as arbitrary JavaScript are not available on the shared page.
+- **Navigation:** `open` (`url`), `back`, `forward`, `reload`, `wait` (`text`, `on`, `url`, `ms`), `close`. Leave the canvas open unless asked to close it.
+- **Screen-reader & accessibility reading (`read`):**
+  - `what: "elements"` (default): interactive controls with refs (`e1`, `e2`, ...), semantic roles, accessible names, values (passwords masked as `•••`), ARIA states (`[checked]`, `[disabled]`, `[expanded]`, `[focused]`), links, headings, and viewport dimensions (`viewport WxH scroll X,Y/H`), traversing Shadow DOM and same-origin iframes.
+  - `what: "text"`: readable page text across Shadow DOM and same-origin iframes.
+  - `what: "all"`: full indented screen-reader accessibility tree (landmarks, headings, text, and interactive controls with refs).
+- **Visual inspection & debugging:**
+  - `{ target: "canvas", do: "screenshot" }` saves a PNG of the visible canvas and returns its path. Pass `annotate: true` to overlay numbered ref badges (`e1`, `e2`, ...) on the screenshot and return the matching legend.
+  - `{ target: "canvas", do: "console" }` returns recent console logs and uncaught page errors.
+- **Full mouse & keyboard control:**
+  - `click`, `dblclick`, `rightclick`, `hover` work by target (`on`: ref `e12`, `css:selector`, or case-insensitive visible label) **or** CSS viewport pixel coordinates (`x`, `y` from the viewport dimensions in `read`). `click` also accepts `button` (`left`/`right`/`middle`), `clicks` (`1`/`2`/`3`), and `modifiers` (`["meta"]`, `["shift"]`, etc.).
+  - `drag` works by elements (`on` → `to`) or coordinates (`x`, `y` → `toX`, `toY` using native macOS mouse dragging).
+  - `scroll` accepts `by` (vertical px), `dx` (horizontal px), `to` (`top`/`bottom`/target), or `x` & `y` to scroll an inner container/sidebar/modal under that point.
+  - `fill` replaces a field's value (React/Vue/controlled-input safe); `type` inserts at caret (omit `on` to type into the currently focused field); `select` picks a `<select>` option; `press` sends native keys and chords (`Enter`, `Tab`, `Escape`, `Command+a`, `F5`).
+- **1Password Touch ID auto sign-in (`signin`):**
+  - `{ target: "canvas", do: "signin" }` matches logins in 1Password for the live HTTPS page domain via the local `op` CLI, triggers macOS Touch ID / Apple Watch approval, and injects username, password, and TOTP straight into the page inside WebKit without ever exposing secrets to the model, transcripts, or UI state.
+  - If multiple logins match, it returns only non-secret titles/usernames/IDs; retry with `item: "<title or id>"`. Pass `submit: true` only when the user asked to sign in / submit.
+- **Uploads & safety:**
+  - `{ target: "canvas", do: "upload", on: "e7" }` opens the Mac file picker for the user (no filesystem paths accepted).
+  - Arbitrary JavaScript (`eval`) is intentionally disabled on the shared authenticated canvas. Never ask the user to type passwords into chat—use `{ target: "canvas", do: "signin" }` or let them sign in directly in the canvas.
 
-Without a target, `browser_run` drives a real Chrome that belongs to you. It takes one step, or a list of steps, and tells you what the page showed.
+## Isolated Chrome (`target: "isolated"`, default)
+
+Without a target, `browser_run` drives a real headless Chrome that belongs to you (clean ephemeral profile for background testing). It takes one step, or a list of steps, and tells you what the page showed.
 
 ```js
 browser_run({ do: "open", url: "http://localhost:3000" })

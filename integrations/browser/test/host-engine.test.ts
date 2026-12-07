@@ -52,6 +52,14 @@ test('input that could not run is refused in plain words, before anything runs',
     [{ steps: 'open' }, /at least one step/],
     [{ do: 'open', url: 'http://x', steps: [{ do: 'read' }] }, /one step or `steps`, not both: `do` and `url`/],
     [{ steps: [{ do: 'read' }, { do: 'click' }] }, /^Error: steps\[1\]: click needs `on`$/],
+    [{ do: 'click', x: 10 }, /give both `x` and `y`/],
+    [{ do: 'click', on: 'Save', x: 10, y: 20 }, /takes `on` or `x` and `y`, not both/],
+    [{ do: 'click', on: 'Save', button: 'side' }, /`button` is one of left, right, middle/],
+    [{ do: 'click', on: 'Save', clicks: 4 }, /`clicks` is 1, 2 or 3/],
+    [{ do: 'click', on: 'Save', modifiers: ['hyper'] }, /`modifiers` is a list of shift, ctrl, alt, or meta/],
+    [{ do: 'drag', x: 1, y: 2 }, /coordinate drag needs `x`, `y`, `toX` and `toY`/],
+    [{ do: 'screenshot', annotate: 'yes' }, /`annotate` is true or false/],
+    [{ do: 'signin', submit: 'yes' }, /`submit` is true or false/],
     [{ steps: [{ steps: [{ do: 'read' }] }] }, /steps\[0\]: a step cannot hold `steps`/],
     [{ steps: [{ do: 'read' }, { do: 'help' }] }, /`help` is asked for on its own/],
     [{ steps: Array.from({ length: LIMITS.steps + 1 }, () => ({ do: 'read' })) }, /at most 50 steps/],
@@ -69,7 +77,9 @@ test('input that could not run is refused in plain words, before anything runs',
   // A field left undefined is a field not given, and an empty `text` is how a field is cleared.
   assert.equal(browserSteps({ do: 'read', within: undefined, steps: undefined }).length, 1)
   assert.equal(browserSteps({ do: 'fill', on: 'Email', text: '' }).length, 1)
-  assert.equal(VERBS.length, 20)
+  assert.equal(browserSteps({ do: 'click', x: 120, y: 240, button: 'right', modifiers: ['meta'] }).length, 1)
+  assert.equal(browserSteps({ do: 'signin', item: 'GitHub', submit: true }).length, 1)
+  assert.equal(VERBS.length, 23)
 })
 
 test('open takes only http and https addresses, with a host and no sign-in, and asks the engine nothing otherwise', async () => {

@@ -45,13 +45,14 @@ export function canvasNavigation(context: HostContext) {
         await delay(step.ms, undefined, { signal })
         return 'Wait ended.'
       }
-      if (step.do === 'console' || step.do === 'eval' || step.do === 'help' || step.do === 'screenshot') {
+      if (step.do === 'eval' || step.do === 'help') {
         throw Error(`${step.do} is not a canvas interaction.`)
       }
       const action: CanvasAction = step as CanvasAction
       const { state } = readCanvas(root, owner)
       if (!state.open || state.kind !== 'page') throw Error('Open a page in your canvas first.')
       const deadline = Date.now() + 25_000
+      const timeoutMs = action.do === 'upload' ? 250_000 : action.do === 'signin' ? 55_000 : 20_000
       const ask = () => {
         signal?.throwIfAborted()
         if (readCanvas(root, owner).state.revision !== state.revision) throw Error('The canvas changed.')
@@ -67,7 +68,7 @@ export function canvasNavigation(context: HostContext) {
             if (failed) reject(Error(text))
             else resolve(text)
           }
-          const timer = setTimeout(timeout, action.do === 'upload' ? 250_000 : 8000)
+          const timer = setTimeout(timeout, timeoutMs)
           waiting.set(id, { request: { id, owner, revision: state.revision }, action, claimed: false, end })
           signal?.addEventListener('abort', abort, { once: true })
           context.changed()

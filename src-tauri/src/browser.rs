@@ -23,6 +23,46 @@ pub const MAIN: &str = "main";
 const SHOWN: &str = "canvas-browser:state";
 /// The browser's own website data, apart from the app's (macOS 14 and later). Exactly 16 bytes.
 const DATA_STORE: [u8; 16] = *b"hobkin.canvas.v1";
+/// Safari-compatible user agent so OAuth/SSO providers do not reject the canvas as an embedded webview.
+const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+/// Captures console messages and uncaught errors in a bounded ring buffer exposed only via a hidden symbol.
+const CONSOLE_CAPTURE_SCRIPT: &str = r#"(() => {
+  const key = Symbol.for('__hobkin_console_v1');
+  if (window[key]) return;
+  const stringify = JSON.stringify;
+  const entries = [];
+  const format = (arg) => {
+    if (typeof arg === 'string') return arg;
+    if (arg instanceof Error) return arg.stack || arg.message || String(arg);
+    try { return stringify(arg); } catch { return String(arg); }
+  };
+  const push = (type, args) => {
+    const text = Array.prototype.map.call(args, format).join(' ').slice(0, 500);
+    entries.push({ type, text });
+    if (entries.length > 200) entries.shift();
+  };
+  for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
+    const orig = console[level];
+    if (typeof orig === 'function') {
+      console[level] = function(...args) {
+        push(level, args);
+        return orig.apply(this, args);
+      };
+    }
+  }
+  window.addEventListener('error', (event) => {
+    push('error', [event?.message || 'Uncaught error']);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    push('error', ['Unhandled rejection:', event?.reason]);
+  });
+  Object.defineProperty(window, key, {
+    value: () => stringify(entries.slice(-100)),
+    configurable: false,
+    writable: false,
+    enumerable: false,
+  });
+})();"#;
 
 /// Where the page area is, in the window's points from its top left.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -194,7 +234,7 @@ fn step<R: Runtime>(webview: &Webview<R>, forward: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn shell_features<R: Runtime>(webview: Webview<R>) -> Result<serde_json::Value, String> {
     from_main(&webview)?;
-    Ok(serde_json::json!({ "notices": true, "browser": true, "backdrop": true }))
+    Ok(serde_json::json!({ "notices": true, "browser": true, "backdrop": true, "onepassword": true }))
 }
 
 /// Opens the page over the area, or takes the browser that is open there and to the page.
@@ -221,6 +261,8 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
         .focused(false)
         .disable_drag_drop_handler()
+        .user_agent(SAFARI_USER_AGENT)
+        .initialization_script(CONSOLE_CAPTURE_SCRIPT)
         .data_store_identifier(DATA_STORE)
         .on_navigation(move |next| may_visit(next, own.as_ref()) && (!scoped || !matches!(next.port(), Some(5187 | 4848))))
         // A link that would open a window opens here instead, when it is a page the browser may show.
@@ -320,6 +362,7 @@ pub async fn browser_close<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -
 }
 
 pub mod navigation;
+pub mod onepassword;
 #[cfg(target_os = "macos")]
 mod native_input;
 

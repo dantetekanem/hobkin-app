@@ -306,6 +306,21 @@ test('only the agents the user talks to get Claude in Chrome: a durable hobkin a
 
   const chromeByRun = calls.map((call) => [call.request.id, call.launch?.chrome])
   assert.deepEqual(chromeByRun, [['d1', true], ['s1', true], ['w1', undefined], ['r1', undefined]])
+  assert.equal(calls[0]!.launch?.durable, true)
+})
+
+test('Claude Code launches carry runId and durable flag so MCP tools bind to the agent canvas', async () => {
+  const withIds: Record<string, RunFacts> = {
+    d1: { id: 'hobkin:874beeff:2', title: 'Browser helper' },
+    s1: { id: 'session:preview', scheduleId: 'session.preview', title: 'Preview' },
+  }
+  const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), withIds)
+  await run(durableTurn, {})
+  await run(session, {})
+  assert.equal(calls[0]!.launch?.runId, 'hobkin:874beeff:2')
+  assert.equal(calls[0]!.launch?.durable, true)
+  assert.equal(calls[1]!.launch?.runId, 'session:preview')
+  assert.equal(calls[1]!.launch?.durable, undefined)
 })
 
 test('a session run on Claude Code gets its schedule token and home, and directions that say how to schedule', async () => {

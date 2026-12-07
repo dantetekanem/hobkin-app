@@ -430,6 +430,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       ask: questions.ask,
       runs: claudeRuns,
       windows: contextWindows,
+      mcp: antigravityMcp,
       // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token hobkin gives it (056-agent-schedules).
       scheduling: (harnessId, options) => scheduleEnvironmentOf(owner.app, harnessId, options),
       antigravity: {

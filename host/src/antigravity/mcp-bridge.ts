@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { RuntimeIntegrations } from '../integration-host.ts'
@@ -18,6 +18,22 @@ export interface AcpStdioMcpServer {
   command: string
   args: string[]
   env: { name: string; value: string }[]
+}
+
+/** Converts prepared stdio MCP servers to Claude Code's `--mcp-config` JSON format. */
+export function claudeMcpConfig(servers: readonly AcpStdioMcpServer[]): string | null {
+  if (servers.length === 0) return null
+  const mcpServers = Object.fromEntries(
+    servers.map((server) => [
+      server.name,
+      {
+        command: server.command,
+        args: server.args,
+        env: Object.fromEntries(server.env.map((entry) => [entry.name, entry.value])),
+      },
+    ]),
+  )
+  return JSON.stringify({ mcpServers })
 }
 
 export interface McpRunScope {
@@ -183,7 +199,7 @@ export class AntigravityMcpBridge {
         )
         return
       }
-      const result = await runtime.callTool(name, args, { agent: scope.agent, id: scope.id })
+      const result = await runtime.callTool(name, args, { agent: scope.id, id: randomUUID() })
       res.writeHead(200, { 'content-type': 'application/json' }).end(
         JSON.stringify({
           ...(result.failed ? { isError: true } : {}),

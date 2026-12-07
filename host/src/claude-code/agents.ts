@@ -42,6 +42,8 @@ export interface ClaudeCodeHooks {
   sharedPi?: () => string
   /** The window each model last reported, for a run's context meter until the run reports its own (083-context-meter). */
   windows?: ContextWindows
+  /** Integration MCP bridge exposing Hobkin tools (including `browser_run` on Canvas) to Claude Code. */
+  mcp?: AntigravityMcpBridge
   /** Antigravity CLI routing hooks (`092-antigravity-cli`). */
   antigravity?: AntigravityHooks
 }
@@ -66,7 +68,7 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
     claude: (request, options, launch) => {
       hooks.antigravity?.runs?.onOther(String(request.id))
       return runClaudeHarness(request as unknown as ClaudeHarnessRequest, (options ?? {}) as ClaudeHarnessOptions, {
-        ...launch, ask: hooks.ask, onBinding: hooks.runs?.routed(String(request.id)), windows: hooks.windows,
+        ...launch, ask: hooks.ask, onBinding: hooks.runs?.routed(String(request.id)), windows: hooks.windows, mcp: hooks.mcp,
       })
     },
     ...(hooks.antigravity

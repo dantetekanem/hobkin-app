@@ -43,6 +43,18 @@ export function addressFrom(typed: string): { url: string } | { refused: string 
 
 const isWeb = (address: string) => /^https?:\/\//i.test(address)
 
+/** Whether 1Password autofill can run on this address: HTTPS, or local dev HTTP on loopback. */
+export function supportsOnePassword(address: string): boolean {
+  try {
+    const parsed = new URL(address)
+    if (parsed.protocol === 'https:') return Boolean(parsed.hostname)
+    if (parsed.protocol === 'http:') return isLocal(parsed.hostname.toLowerCase())
+    return false
+  } catch {
+    return false
+  }
+}
+
 const hostOf = (address: string) => {
   try {
     return new URL(address).host || address

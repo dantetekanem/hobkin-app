@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrowserArea, BrowserShell, BrowserShown } from '../src/lib/native.ts'
-import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, samplePoints } from '../src/features/canvas-panel/browser.ts'
+import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, samplePoints, supportsOnePassword } from '../src/features/canvas-panel/browser.ts'
 
 test('a typed address becomes a page, and words are not searched', () => {
   const goes = (typed: string) => {
@@ -135,4 +135,13 @@ test('what the user does in the bar reaches the native view in order', async () 
   assert.deepEqual(fresh.calls, [])
   await unopened.sync({ url: 'https://hobkin.dev/', visit: 0, area: { x: 1, y: 2, width: 300, height: 400 } })
   assert.deepEqual(fresh.calls, ['open https://example.com/ 1,2,300x400'])
+})
+
+test('1Password canvas autofill is offered only on HTTPS and loopback addresses', () => {
+  assert.equal(supportsOnePassword('https://github.com/login'), true)
+  assert.equal(supportsOnePassword('http://localhost:3000/login'), true)
+  assert.equal(supportsOnePassword('http://127.0.0.1:8080/'), true)
+  assert.equal(supportsOnePassword('http://example.com/login'), false)
+  assert.equal(supportsOnePassword('file:///etc/passwd'), false)
+  assert.equal(supportsOnePassword('not a url'), false)
 })

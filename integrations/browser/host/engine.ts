@@ -19,12 +19,15 @@ import { blockPatterns, isRefusedPlace, OWN_WINDOW_REFUSAL, placeGuard, REFUSED_
  */
 
 export const VERBS = [
-  'open', 'read', 'click', 'fill', 'type', 'drag', 'upload', 'press', 'select', 'hover', 'scroll', 'wait',
-  'back', 'forward', 'reload', 'screenshot', 'eval', 'console', 'close', 'help',
+  'open', 'read', 'click', 'dblclick', 'rightclick', 'fill', 'type', 'drag', 'upload', 'press', 'select', 'hover', 'scroll', 'wait',
+  'back', 'forward', 'reload', 'screenshot', 'eval', 'console', 'signin', 'close', 'help',
 ] as const
 export type Verb = (typeof VERBS)[number]
 export const READ_KINDS = ['elements', 'text', 'all'] as const
 export type ReadKind = (typeof READ_KINDS)[number]
+export const MOUSE_BUTTONS = ['left', 'right', 'middle'] as const
+export type MouseButton = (typeof MOUSE_BUTTONS)[number]
+const MODIFIER_NAMES = new Set(['shift', 'ctrl', 'control', 'alt', 'option', 'meta', 'command', 'cmd'])
 
 /** What `wait` waits for: exactly one of these. */
 type WaitStep =
@@ -37,18 +40,22 @@ type WaitStep =
 export type BrowserStep =
   | { do: 'open'; url: string }
   | { do: 'read'; what?: ReadKind; within?: string }
-  | { do: 'click' | 'hover'; on: string }
-  | { do: 'fill' | 'type'; on: string; text: string }
-  | { do: 'drag'; on: string; to: string }
+  | { do: 'click'; on?: string; x?: number; y?: number; button?: MouseButton; clicks?: number; modifiers?: string[] }
+  | { do: 'dblclick' | 'rightclick'; on?: string; x?: number; y?: number; modifiers?: string[] }
+  | { do: 'hover'; on?: string; x?: number; y?: number }
+  | { do: 'fill'; on: string; text: string }
+  | { do: 'type'; on?: string; text: string }
+  | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
   | { do: 'upload'; on: string }
   | { do: 'press'; key: string }
   | { do: 'select'; on: string; option: string }
-  | { do: 'scroll'; by?: number; to?: string }
+  | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
   | WaitStep
   | { do: 'back' | 'forward' | 'reload' }
-  | { do: 'screenshot'; full?: boolean }
+  | { do: 'screenshot'; full?: boolean; annotate?: boolean }
   | { do: 'eval'; code: string }
   | { do: 'console' | 'close' }
+  | { do: 'signin'; item?: string; submit?: boolean }
   | { do: 'help' }
 
 /** A step that acts on the browser, which is every step but the guide. */
@@ -65,10 +72,21 @@ interface TypedStep {
   what?: string
   within?: string
   by?: number
+  dx?: number
   to?: string
+  x?: number
+  y?: number
+  toX?: number
+  toY?: number
+  button?: string
+  clicks?: number
+  modifiers?: string[]
   ms?: number
   code?: string
   full?: boolean
+  annotate?: boolean
+  item?: string
+  submit?: boolean
 }
 
 export interface BrowserElement {
@@ -147,27 +165,33 @@ type Field = Exclude<keyof TypedStep, 'do'>
 const FIELDS: Record<Verb, { needs?: readonly Field[]; takes?: readonly Field[] }> = {
   open: { needs: ['url'] },
   read: { takes: ['what', 'within'] },
-  click: { needs: ['on'] },
+  click: { takes: ['on', 'x', 'y', 'button', 'clicks', 'modifiers'] },
+  dblclick: { takes: ['on', 'x', 'y', 'modifiers'] },
+  rightclick: { takes: ['on', 'x', 'y', 'modifiers'] },
   fill: { needs: ['on', 'text'] },
-  type: { needs: ['on', 'text'] },
-  drag: { needs: ['on', 'to'] },
+  type: { needs: ['text'], takes: ['on'] },
+  drag: { takes: ['on', 'to', 'x', 'y', 'toX', 'toY'] },
   upload: { needs: ['on'] },
   press: { needs: ['key'] },
   select: { needs: ['on', 'option'] },
-  hover: { needs: ['on'] },
-  scroll: { takes: ['by', 'to'] },
+  hover: { takes: ['on', 'x', 'y'] },
+  scroll: { takes: ['by', 'dx', 'to', 'x', 'y'] },
   wait: { takes: ['text', 'on', 'url', 'ms'] },
   back: {},
   forward: {},
   reload: {},
-  screenshot: { takes: ['full'] },
+  screenshot: { takes: ['full', 'annotate'] },
   eval: { needs: ['code'] },
   console: {},
+  signin: { takes: ['item', 'submit'] },
   close: {},
   help: {},
 }
-const TEXT_FIELDS: readonly string[] = ['url', 'on', 'text', 'key', 'option', 'what', 'within', 'to', 'code']
-const STEP_FIELDS: readonly string[] = ['do', ...TEXT_FIELDS, 'by', 'ms', 'full']
+const TEXT_FIELDS: readonly string[] = ['url', 'on', 'text', 'key', 'option', 'what', 'within', 'to', 'code', 'button', 'item']
+const BOOL_FIELDS: readonly string[] = ['full', 'annotate', 'submit']
+const NUMBER_FIELDS: readonly string[] = ['x', 'y', 'toX', 'toY']
+const INT_FIELDS: readonly string[] = ['by', 'dx', 'ms', 'clicks']
+const STEP_FIELDS: readonly string[] = ['do', ...TEXT_FIELDS, ...BOOL_FIELDS, ...NUMBER_FIELDS, ...INT_FIELDS, 'modifiers']
 const WAIT_KINDS = ['text', 'on', 'url', 'ms'] as const
 
 /**
@@ -298,8 +322,16 @@ function checkTypes(step: Record<string, unknown>, verb: Verb, given: readonly s
       // An empty `text` is how a field is cleared; nothing else may be empty.
       const clearsField = verb === 'fill' && key === 'text'
       if (!value.trim() && !clearsField) throw Error(say(`\`${key}\` is empty`))
-    } else if (key === 'full') {
-      if (typeof value !== 'boolean') throw Error(say('`full` is true or false'))
+    } else if (BOOL_FIELDS.includes(key)) {
+      if (typeof value !== 'boolean') throw Error(say(`\`${key}\` is true or false`))
+    } else if (NUMBER_FIELDS.includes(key)) {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        throw Error(say(`\`${key}\` is a non-negative number`))
+      }
+    } else if (key === 'modifiers') {
+      if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string' && MODIFIER_NAMES.has(entry.toLowerCase()))) {
+        throw Error(say('`modifiers` is a list of shift, ctrl, alt, or meta'))
+      }
     } else if (!Number.isInteger(value)) {
       throw Error(say(`\`${key}\` is a whole number`))
     }
@@ -315,6 +347,14 @@ function checkRules(step: TypedStep, say: Say, refused: readonly string[]): void
   if (step.what !== undefined && !kinds.includes(step.what)) throw Error(say(`\`what\` is one of ${READ_KINDS.join(', ')}`))
   if (step.within?.trim().startsWith('-')) throw Error(say('`within` is a CSS selector and cannot start with -'))
 
+  const buttons: readonly string[] = MOUSE_BUTTONS
+  if (step.button !== undefined && !buttons.includes(step.button)) {
+    throw Error(say(`\`button\` is one of ${MOUSE_BUTTONS.join(', ')}`))
+  }
+  if (step.clicks !== undefined && (step.clicks < 1 || step.clicks > 3)) {
+    throw Error(say('`clicks` is 1, 2 or 3'))
+  }
+
   if (step.do === 'open' && step.url !== undefined) {
     try {
       pageUrl(step.url, refused)
@@ -323,8 +363,29 @@ function checkRules(step: TypedStep, say: Say, refused: readonly string[]): void
     }
   }
 
+  if (step.do === 'click' || step.do === 'dblclick' || step.do === 'rightclick' || step.do === 'hover') {
+    const hasCoords = step.x !== undefined || step.y !== undefined
+    if (hasCoords && (step.x === undefined || step.y === undefined)) throw Error(say('give both `x` and `y`'))
+    if (step.on !== undefined && hasCoords) throw Error(say(`${step.do} takes \`on\` or \`x\` and \`y\`, not both`))
+    if (step.on === undefined && !hasCoords) throw Error(say(`${step.do} needs \`on\``))
+  }
+
+  if (step.do === 'drag') {
+    const hasTarget = step.on !== undefined || step.to !== undefined
+    const hasCoords = step.x !== undefined || step.y !== undefined || step.toX !== undefined || step.toY !== undefined
+    if (hasTarget && hasCoords) throw Error(say('drag takes `on`/`to` or `x`/`y`/`toX`/`toY`, not both'))
+    if (hasCoords) {
+      if (step.x === undefined || step.y === undefined || step.toX === undefined || step.toY === undefined) {
+        throw Error(say('coordinate drag needs `x`, `y`, `toX` and `toY`'))
+      }
+    } else if (step.on === undefined || step.to === undefined) {
+      throw Error(say('drag needs `on` and `to`'))
+    }
+  }
+
   if (step.do === 'scroll') {
-    if (step.by !== undefined && step.to !== undefined) throw Error(say('scroll takes `by` or `to`, not both'))
+    if ((step.x !== undefined) !== (step.y !== undefined)) throw Error(say('give both `x` and `y`'))
+    if ((step.by !== undefined || step.dx !== undefined) && step.to !== undefined) throw Error(say('scroll takes `by` or `to`, not both'))
     if (step.by === 0) throw Error(say('`by` is a number of pixels, not 0'))
   }
 
@@ -851,7 +912,7 @@ async function history(verb: 'back' | 'forward' | 'reload', browser: Engine): Pr
   return { note: String(moved.url ?? 'done') }
 }
 
-async function actOn(verb: 'click' | 'hover', on: string, browser: Engine): Promise<Outcome> {
+async function actOn(verb: 'click' | 'dblclick' | 'hover', on: string, browser: Engine): Promise<Outcome> {
   const at = await locate(on, ANY, browser)
   await browser.call(verb, at.arg)
   return acted(at)
@@ -945,12 +1006,12 @@ async function oneScreen(browser: Engine): Promise<number> {
   return Math.round(Number(result)) || ONE_SCREEN_PX
 }
 
-async function screenshot(full: boolean | undefined, browser: Engine): Promise<Outcome> {
+async function screenshot(full: boolean | undefined, annotate: boolean | undefined, browser: Engine): Promise<Outcome> {
   mkdirSync(browser.shotsDir, { recursive: true })
   const file = join(browser.shotsDir, `${browser.session}-${Date.now()}.png`)
 
-  const wholePage = full ? ['--full'] : []
-  const saved = await browser.call('screenshot', ...wholePage, '--', file)
+  const flags = [...(full ? ['--full'] : []), ...(annotate ? ['--annotate'] : [])]
+  const saved = await browser.call('screenshot', ...flags, '--', file)
   const path = String(saved.path ?? file)
   return { note: path, data: { path } }
 }
@@ -997,8 +1058,12 @@ function runStep(step: PageStep, browser: Engine): Promise<Outcome> {
     case 'read':
       return read(step, browser)
     case 'click':
+    case 'dblclick':
     case 'hover':
+      if (!step.on) throw Error(`Coordinate ${step.do} requires target: "canvas".`)
       return actOn(step.do, step.on, browser)
+    case 'rightclick':
+    case 'signin':
     case 'drag':
     case 'type':
     case 'upload':
@@ -1018,7 +1083,7 @@ function runStep(step: PageStep, browser: Engine): Promise<Outcome> {
     case 'reload':
       return history(step.do, browser)
     case 'screenshot':
-      return screenshot(step.full, browser)
+      return screenshot(step.full, step.annotate, browser)
     case 'eval':
       return evaluate(step.code, browser)
     case 'console':

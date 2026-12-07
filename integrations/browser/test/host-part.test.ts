@@ -53,10 +53,13 @@ test('the manifest names window commands, and the tool is one flat schema every 
   assert.equal(schema.additionalProperties, false)
   assert.equal(schema.properties.steps.items.additionalProperties, false)
   assert.equal(schema.required, undefined)
-  assert.deepEqual(Object.keys(schema.properties), ['do', 'url', 'on', 'text', 'key', 'option', 'what', 'within', 'by', 'to', 'ms', 'code', 'full', 'target', 'steps', 'json'])
+  assert.deepEqual(Object.keys(schema.properties), [
+    'do', 'url', 'on', 'text', 'key', 'option', 'what', 'within', 'by', 'dx', 'to', 'x', 'y', 'toX', 'toY',
+    'button', 'clicks', 'modifiers', 'ms', 'code', 'full', 'annotate', 'item', 'submit', 'target', 'steps', 'json',
+  ])
   assert.deepEqual(Object.keys(schema.properties.steps.items.properties), Object.keys(schema.properties).slice(0, -3))
   assert.equal(schema.properties.do.type, 'string')
-  assert.equal(schema.properties.do.enum.length, 20)
+  assert.equal(schema.properties.do.enum.length, 23)
   assert.doesNotMatch(JSON.stringify(schema), /anyOf|oneOf|allOf/)
 
   const taken = [
@@ -371,6 +374,6 @@ test('with json the tool answers the structured result as text, and a step that 
   for (const json of [true, false]) {
     assert.deepEqual(await tool({ do: 'fill', json }), { text: 'fill needs `on` and `text`', failed: true })
     assert.deepEqual(await tool({ do: 'open', url: 'file:///etc/passwd', json }), { text: 'The browser opens only http and https addresses, written in full, such as http://localhost:3000.', failed: true })
-    assert.deepEqual(await tool({ json }), { text: '`do` is one of open, read, click, fill, type, drag, upload, press, select, hover, scroll, wait, back, forward, reload, screenshot, eval, console, close, help', failed: true })
+    assert.deepEqual(await tool({ json }), { text: '`do` is one of open, read, click, dblclick, rightclick, fill, type, drag, upload, press, select, hover, scroll, wait, back, forward, reload, screenshot, eval, console, signin, close, help', failed: true })
   }
 })

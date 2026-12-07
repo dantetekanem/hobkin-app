@@ -34,6 +34,8 @@ export interface AntigravityLaunch {
 
 /** What a run on Claude Code needs from the host besides the request. */
 export interface ClaudeLaunch {
+  runId?: string
+  durable?: boolean
   claude: string
   settings: ClaudeCodeSettings
   title: string
@@ -243,6 +245,8 @@ export function routeHarness(route: HarnessRoute): Harness {
       const commands = durable.permissions === 'all'
       const scheduling = await schedulingFor(route, String(request.id), commands)
       return route.claude(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
+        ...(run?.id ? { runId: run.id } : {}),
+        durable: true,
         claude,
         settings: durable,
         title: run?.title?.trim() || 'A hobkin',
@@ -360,6 +364,7 @@ export function routeHarness(route: HarnessRoute): Harness {
     const directions = route.directions(directionsPurpose)
     const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
     return route.claude(request, options, {
+      ...(run?.id ? { runId: run.id } : {}),
       claude,
       settings: chosen,
       title: run?.title?.trim() || 'An agent',

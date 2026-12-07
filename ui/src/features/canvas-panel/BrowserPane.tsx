@@ -1,12 +1,12 @@
 import { useIsPresent } from 'motion/react'
-import { ArrowLeft, ArrowRight, ExternalLink, RotateCw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useStill } from '@/app/still.ts'
 import { sameFields } from '@/lib/host/frame.ts'
-import { shell, type BrowserShell, type BrowserShown } from '@/lib/native.ts'
+import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
 import { windowParts } from '@/integration/registry.ts'
 import { PanelButton } from './PanelButton.tsx'
-import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, type NativeView } from './browser.ts'
+import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, supportsOnePassword, type NativeView } from './browser.ts'
 import { everyWhileVisible, followArea } from './placement.ts'
 
 /** The shell's browser, once it has said whether it has one. Asked when this module first loads, so it is known by the time a page opens. */
@@ -59,7 +59,11 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const [shown, setShown] = useState<BrowserShown | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [onePasswordBusy, setOnePasswordBusy] = useState(false)
+  const [onePasswordChoices, setOnePasswordChoices] = useState<OnePasswordCandidate[] | null>(null)
+  const [onePasswordNote, setOnePasswordNote] = useState<string | null>(null)
   const bar = barOf({ url, title, shown, editing })
+  const canOnePassword = Boolean(browser.listOnePassword && browser.fillOnePassword && supportsOnePassword(bar.opens))
 
   // What the pane wants of the native view, read at each look.
   const wanted = useRef({ url, visit: revision ?? 0, present })
@@ -100,10 +104,10 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
   }, [browser, scope])
 
-  // The pane leaving, or hobkin showing another page, is looked at on the next frame.
+  // The pane leaving, hobkin showing another page, or a 1Password bar opening/closing is looked at on the next frame.
   useEffect(() => {
     following.current?.cue()
-  }, [present, url, revision])
+  }, [present, url, revision, onePasswordChoices, onePasswordNote, refusal])
 
   // What the browser shows: as it says, and once a second while the window is visible, since a page can change its
   // address without loading.
@@ -154,9 +158,53 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
   }
 
+  // Clear stale 1Password picker/messages when navigating to another page.
+  const currentShownUrl = shown?.url ?? url
+  useEffect(() => {
+    setOnePasswordChoices(null)
+    setOnePasswordNote(null)
+  }, [currentShownUrl])
+
+  const fillOnePassword = async (item?: string) => {
+    if (!browser.fillOnePassword || onePasswordBusy) return
+    setOnePasswordBusy(true)
+    setOnePasswordChoices(null)
+    setOnePasswordNote(null)
+    try {
+      const note = await browser.fillOnePassword(scope, item, false)
+      setOnePasswordNote(note)
+    } catch (error) {
+      setOnePasswordNote(error instanceof Error ? error.message : String(error))
+    } finally {
+      setOnePasswordBusy(false)
+    }
+  }
+
+  const startOnePassword = async () => {
+    if (!browser.listOnePassword || !browser.fillOnePassword || onePasswordBusy) return
+    setOnePasswordBusy(true)
+    setOnePasswordChoices(null)
+    setOnePasswordNote(null)
+    try {
+      const matches = await browser.listOnePassword(scope)
+      if (matches.length === 0) {
+        setOnePasswordNote('No 1Password login matched this site.')
+      } else if (matches.length === 1 && matches[0]) {
+        const note = await browser.fillOnePassword(scope, matches[0].id, false)
+        setOnePasswordNote(note)
+      } else {
+        setOnePasswordChoices(matches)
+      }
+    } catch (error) {
+      setOnePasswordNote(error instanceof Error ? error.message : String(error))
+    } finally {
+      setOnePasswordBusy(false)
+    }
+  }
+
   return (
     <>
-      {present && visible && shown && !shown.loading && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
+      {present && visible && windowParts().map(({ manifest, canvasNavigation: Navigation }) =>
         Navigation ? <Navigation key={manifest.id} owner={owner} revision={revision ?? 0} scope={scope} /> : null)}
       <header className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-2">
         <PanelButton label="Back" disabled={!bar.back} onClick={() => void view.current?.back()}>
@@ -189,6 +237,19 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           onKeyDown={onKeyDown}
           className="ml-1 h-7 min-w-0 flex-1 rounded-full bg-surface-2 px-3 text-[12.5px] text-muted-foreground outline-none focus:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
+        {canOnePassword ? (
+          <PanelButton
+            label={onePasswordBusy ? 'Unlocking 1Password…' : 'Fill with 1Password'}
+            disabled={onePasswordBusy}
+            onClick={() => void startOnePassword()}
+          >
+            {onePasswordBusy ? (
+              <LoaderCircle className={`size-3.5 ${!still ? 'animate-spin' : ''}`} />
+            ) : (
+              <KeyRound className="size-3.5" />
+            )}
+          </PanelButton>
+        ) : null}
         {onOpenInBrowser ? (
           <PanelButton label="Open in the browser" onClick={() => onOpenInBrowser(bar.opens)}>
             <ExternalLink className="size-3.5" />
@@ -199,6 +260,44 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
         <p role="status" className="flex h-7 shrink-0 items-center border-b border-border px-4 text-[12px] text-muted-foreground">
           {refusal}
         </p>
+      ) : null}
+      {onePasswordChoices ? (
+        <div role="region" aria-label="Choose 1Password login" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-surface-2/60 px-3 py-1.5 text-[12px]">
+          <span className="text-muted-foreground">1Password:</span>
+          {onePasswordChoices.map((candidate) => (
+            <button
+              key={candidate.id}
+              type="button"
+              disabled={onePasswordBusy}
+              onClick={() => void fillOnePassword(candidate.id)}
+              className="rounded-full bg-background px-2.5 py-0.5 text-foreground shadow-xs ring-1 ring-border transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {candidate.title}
+              {candidate.username ? ` · ${candidate.username}` : ''}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Dismiss 1Password choices"
+            onClick={() => setOnePasswordChoices(null)}
+            className="ml-auto rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+      {onePasswordNote ? (
+        <div role="status" className="flex min-h-7 shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1 text-[12px] text-muted-foreground">
+          <span className="min-w-0 truncate">{onePasswordNote}</span>
+          <button
+            type="button"
+            aria-label="Dismiss 1Password status"
+            onClick={() => setOnePasswordNote(null)}
+            className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
       ) : null}
       {/* The native view lies exactly over this. */}
       <div ref={area} data-canvas-browser-area aria-busy={bar.loading} className="relative min-h-0 flex-1 bg-background" />

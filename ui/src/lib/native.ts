@@ -45,6 +45,15 @@ export interface BrowserKey {
   key: string
 }
 
+/** Non-secret metadata for a 1Password login matching the Canvas page's domain. */
+export interface OnePasswordCandidate {
+  id: string
+  title: string
+  username: string
+  vault: string
+  url: string
+}
+
 export interface BrowserShell {
   /** Opens the page over the area, or takes the open browser there. */
   open(url: string, area: BrowserArea, scope?: string): Promise<void>
@@ -59,6 +68,10 @@ export interface BrowserShell {
   onShown(listener: (shown: BrowserShown) => void): Promise<() => void>
   /** Escape pressed in the page (_specs/040-canvas-board A14). A shell from before it never sends one. */
   onKey(listener: (key: BrowserKey) => void): Promise<() => void>
+  /** Lists matching 1Password logins for the visible canvas URL (Touch ID via op CLI; non-secret metadata only). */
+  listOnePassword?(scope: string): Promise<OnePasswordCandidate[]>
+  /** Fills a matching 1Password login straight into the visible canvas page without exposing secrets. */
+  fillOnePassword?(scope: string, item?: string, submit?: boolean): Promise<string>
 }
 
 /** How much of the page's own background shows, and its color: what the window shows behind the page. */
@@ -121,15 +134,22 @@ const browser: BrowserShell = {
   }),
 }
 
+const browserWithOnePassword: BrowserShell = {
+  ...browser,
+  // Runs outside `inTurn` so waiting for Touch ID never blocks window resizing or hiding the native view.
+  listOnePassword: (scope) => invoke<OnePasswordCandidate[]>('browser_onepassword_list', { scope }),
+  fillOnePassword: (scope, item, submit) => invoke<string>('browser_onepassword_fill', { scope, item, submit }),
+}
+
 let asked: Promise<Shell> | null = null
 
 /** What this window's shell offers, asked once. A shell without the commands refuses the question, and offers nothing. */
 export function shell(): Promise<Shell> {
   asked ??= inMacWindow()
-    ? invoke<{ notices?: boolean; browser?: boolean; backdrop?: boolean }>('shell_features').then(
+    ? invoke<{ notices?: boolean; browser?: boolean; backdrop?: boolean; onepassword?: boolean }>('shell_features').then(
         (has) => ({
           notices: has.notices === true ? notices : null,
-          browser: has.browser === true ? browser : null,
+          browser: has.browser === true ? (has.onepassword === true ? browserWithOnePassword : browser) : null,
           backdrop: has.backdrop === true ? backdrop : null,
         }),
         () => NONE,

@@ -281,6 +281,47 @@ test('a run given Claude in Chrome starts with --chrome, and a run without it ne
   assert.deepEqual(turnedOff, unset)
 })
 
+test('a run on Claude Code given the integration MCP bridge passes --mcp-config and releases its token on exit', async (t) => {
+  const { AntigravityMcpBridge } = await import('../src/antigravity/mcp-bridge.ts')
+  const bridge = new AntigravityMcpBridge(() => ({
+    tools: () => [{ name: 'browser_run', description: 'Browser', parameters: { type: 'object', properties: {} } }],
+    callTool: async () => ({ text: 'ok' }),
+    hookedTools: () => [],
+    beforeTool: async () => null,
+    afterTool: async () => null,
+    workflowFolders: () => [],
+  }))
+  t.after(() => bridge.close())
+
+  const run = launch(t, { setup: { mcp: bridge, durable: true, runId: 'hobkin:1234abcd:1' } })
+  await until(() => run.fake.written.length === 1, 'the prompt')
+  const args = run.spawned[0]!.args
+  const flagIndex = args.indexOf('--mcp-config')
+  assert.ok(flagIndex >= 0, 'expected --mcp-config argument')
+  const config = JSON.parse(args[flagIndex + 1]!) as { mcpServers: { hobkin: { env: Record<string, string> } } }
+  const { HOBKIN_MCP_URL: url, HOBKIN_MCP_TOKEN: token } = config.mcpServers.hobkin.env
+  assert.ok(url && token)
+
+  // Token is live while the run is active.
+  const active = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ method: 'tools/list' }),
+  })
+  assert.equal(active.status, 200)
+
+  run.fake.exit(0)
+  await run.finished
+
+  // Token is released once the Claude run ends.
+  const closed = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ method: 'tools/list' }),
+  })
+  assert.equal(closed.status, 401)
+})
+
 test('a message reaches Claude and its receipt follows', async (t) => {
   const run = launch(t)
   await until(() => run.send(), 'the run to take messages')
