@@ -7,7 +7,6 @@ import { runCommand } from '@/lib/host/client.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { utf8Bytes } from './directions.ts'
-import { Tile } from './SettingsScreen.tsx'
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const count = (bytes: number) => bytes.toLocaleString('en-US')
@@ -16,7 +15,7 @@ const count = (bytes: number) => bytes.toLocaleString('en-US')
  * hobkin's directions, AGENTS.md in its home, which every agent it runs follows. The editor reads the file when it
  * opens and checks it again on save, and nothing else: no polling, and its text stays in the editor alone.
  */
-export function DirectionsTile() {
+export function DirectionsSection() {
   const hasHost = useHasHost()
   const [open, setOpen] = useState(false)
   // The editor answers whether a close must wait: the first close over unsaved changes only warns.
@@ -24,15 +23,14 @@ export function DirectionsTile() {
   const field = useRef<HTMLTextAreaElement | null>(null)
 
   return (
-    <Tile name="Directions" value="AGENTS.md" className="col-span-6 @max-[820px]:col-span-2">
-      <div className="flex flex-1 items-center justify-between gap-4 @max-[820px]:flex-col @max-[820px]:items-start">
-        <p className="max-w-[60ch] text-[13px] text-muted-foreground">
-          How every hobkin agent works: the main chat, routines and work runs. hobkin reads it again for each message and each run, so a save counts from the next one.
-        </p>
-        <Button variant="outline" className="shrink-0" data-stop="" data-tip-use="directions" disabled={!hasHost} onClick={() => setOpen(true)}>
-          Edit directions
-        </Button>
-      </div>
+    <section className="flex flex-col items-start gap-2">
+      <h3 className="font-heading text-[16px] font-semibold">AGENTS.md</h3>
+      <p className="flex-1 text-[13px] text-muted-foreground">
+        Set the instructions every hobkin agent follows. Changes apply from the next message or run.
+      </p>
+      <Button variant="outline" data-stop="" data-tip-use="directions" disabled={!hasHost} onClick={() => setOpen(true)}>
+        Edit directions
+      </Button>
       {!hasHost ? <p className="text-[12px] text-muted-foreground">The host keeps the file, and it is not connected.</p> : null}
       <Dialog open={open} onOpenChange={(next) => (next || !holdClose.current()) && setOpen(next)}>
         {/* The popup's content mounts as it opens and goes once it has closed, so each opening reads the file afresh. */}
@@ -40,7 +38,7 @@ export function DirectionsTile() {
           <DirectionsEditor holdClose={holdClose} field={field} />
         </DialogContent>
       </Dialog>
-    </Tile>
+    </section>
   )
 }
 

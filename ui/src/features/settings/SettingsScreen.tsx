@@ -23,10 +23,10 @@ import { useTiers } from '@/features/tiers/store.ts'
 import { BackupTile } from './BackupTile.tsx'
 import { CatchUpTile } from './CatchUpTile.tsx'
 import { DreamTile } from './DreamTile.tsx'
-import { DirectionsTile } from './DirectionsTile.tsx'
+import { DirectionsSection } from './DirectionsTile.tsx'
 import { ExternalComputeTile } from './ExternalComputeTile.tsx'
 import { KeptThemesList } from './KeptThemesList.tsx'
-import { MemoryTile } from './MemoryTile.tsx'
+import { MemorySection } from './MemoryTile.tsx'
 import { PetTile } from './PetTile.tsx'
 import { ReviewTile } from './ReviewTile.tsx'
 import { ShortReportsTile } from './ShortReportsTile.tsx'
@@ -78,8 +78,12 @@ export function SettingsScreen() {
         <ExternalComputeTile />
         <ReviewTile />
         <IntegrationsTile />
-        <DirectionsTile />
-        <MemoryTile />
+        <Tile name="Personalization" value="Directions and memory" className="col-span-full">
+          <div className="grid gap-5 @min-[820px]:grid-cols-2">
+            <DirectionsSection />
+            <MemorySection />
+          </div>
+        </Tile>
         <DreamTile />
         <ShortReportsTile />
         <CatchUpTile />
