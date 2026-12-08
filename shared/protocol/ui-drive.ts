@@ -22,12 +22,16 @@ export interface UiDriveView {
   controls?: UiDriveControl[]
 }
 
+export const UI_DRIVE_TIMEOUT_MS = 5000
+
 /** Never part of a snapshot or catch-up. `home` uses this socket's hello spelling. */
 export interface UiDriveRequest {
   type: 'ui-request'
   id: string
   windowId: string
   home: string
+  /** Same-machine absolute Unix time in milliseconds. The window must refuse expired requests. */
+  expiresAt: number
   action: UiDriveAction
 }
 

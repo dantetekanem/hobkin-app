@@ -1,5 +1,7 @@
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
-import { READS_PARAM, type ClientMessage, type CommandFailure, type HostMessage } from '#shared/protocol/messages.ts'
+import { PROTOCOL_VERSION, READS_PARAM, type ClientMessage, type CommandFailure, type HostMessage } from '#shared/protocol/messages.ts'
+import { isUiDriveAction, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveReceipt, type UiDriveRequest } from '#shared/protocol/ui-drive.ts'
+import type { UiDriveResult } from '../../app/ui-drive.ts'
 import type { Link } from './state.ts'
 
 export interface HostAddress {
@@ -18,7 +20,14 @@ export interface SocketLike {
   close(): void
 }
 
+export interface WindowDrive {
+  run(action: UiDriveAction, signal?: AbortSignal): UiDriveResult | Promise<UiDriveResult>
+  dispose(): void
+}
+
 export interface ConnectionOptions {
+  /** Only the actual mounted desktop window opts in. May load the adapter lazily. */
+  createUiDrive?: () => WindowDrive | Promise<WindowDrive>
   /** Where the host is right now, or null when there is none. Asked before every attempt, because a restarted host has a new token. */
   discover: () => Promise<HostAddress | null>
   createSocket?: (url: string) => SocketLike
@@ -50,6 +59,7 @@ interface Waiting {
 export class HostConnection {
   private readonly options: ConnectionOptions
   private socket: SocketLike | null = null
+  private revokeUiDrive?: () => void
   private readonly waiting = new Map<string, Waiting>()
   private readonly requestFailures = new Set<() => void>()
   private commands = 0
@@ -73,6 +83,7 @@ export class HostConnection {
 
   stop(): void {
     this.stopped = true
+    this.revokeUiDrive?.()
     this.socket?.close()
   }
 
@@ -87,13 +98,20 @@ export class HostConnection {
 
     const create = this.options.createSocket ?? ((url: string) => new WebSocket(url) as SocketLike)
     // What this window reads: a host from before ignores it and sends every feed whole.
-    const socket = create(`${address.url}/?token=${encodeURIComponent(address.token)}&${READS_PARAM}=tails,extend`)
+    const factory = this.options.createUiDrive
+    const socket = create(`${address.url}/?token=${encodeURIComponent(address.token)}&${READS_PARAM}=tails,extend${factory ? '&ui=1' : ''}`)
+    this.revokeUiDrive?.()
     this.socket = socket
+    const current = () => this.socket === socket && this.current(run)
+    const windowDrive = factory ? new SocketUiDrive(factory, socket, current) : undefined
+    this.revokeUiDrive = () => windowDrive?.dispose()
     socket.onmessage = ({ data }) => {
-      if (this.socket === socket && this.current(run)) this.receive(String(data))
+      if (current()) this.receive(String(data), windowDrive)
     }
     socket.onclose = () => {
+      windowDrive?.dispose()
       if (this.socket !== socket) return
+      this.revokeUiDrive = undefined
       this.socket = null
       for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from hobkin.'))
       this.waiting.clear()
@@ -114,13 +132,19 @@ export class HostConnection {
     }, wait)
   }
 
-  private receive(text: string): void {
+  private receive(text: string, windowDrive?: SocketUiDrive): void {
     let message: HostMessage
     try {
       message = JSON.parse(text) as HostMessage
     } catch {
       return
     }
+    if (!message || typeof message !== 'object') return
+    if (message.type === 'ui-request') {
+      windowDrive?.request(message)
+      return
+    }
+    windowDrive?.observe(message)
     if (message.type === 'hello') {
       this.everOpen = true
       this.attempts = 0
@@ -163,3 +187,135 @@ export class HostConnection {
     })
   }
 }
+
+/** A drive never uses HostConnection.send: its receipts belong only to this admitted socket and owner. */
+class SocketUiDrive {
+  private home: string | null = null
+  private ownerLive = false
+  private connected = true
+  private windowId: string | null = null
+  private adapter?: WindowDrive
+  private pending?: AbortController
+  private deadlineTimer?: ReturnType<typeof setTimeout>
+  /** Retain accepted identities for their usable lifetime; expired envelopes cannot run again. */
+  private readonly seen = new Map<string, number>()
+
+  private readonly factory: NonNullable<ConnectionOptions['createUiDrive']>
+  private readonly socket: SocketLike
+  private readonly current: () => boolean
+
+  constructor(factory: NonNullable<ConnectionOptions['createUiDrive']>, socket: SocketLike, current: () => boolean) {
+    this.factory = factory
+    this.socket = socket
+    this.current = current
+  }
+
+  observe(message: HostMessage): void {
+    if (message.type === 'hello') {
+      const home = message.protocol === PROTOCOL_VERSION && typeof message.home === 'string' && message.home ? message.home : null
+      const live = message.owner?.state === 'live'
+      // Hello is the identity boundary. The normal host sends it only once per socket.
+      this.revoke()
+      this.home = home
+      this.ownerLive = live
+      this.connected = true
+    } else if (message.type === 'state' && this.home !== null) {
+      if (message.owner) {
+        const live = message.owner.state === 'live'
+        if (live !== this.ownerLive) this.revoke()
+        this.ownerLive = live
+      }
+      if (message.set?.connection !== undefined) {
+        const connected = message.set.connection === 'connected'
+        if (connected !== this.connected) this.revoke()
+        this.connected = connected
+      }
+    }
+  }
+
+  private revoke(): void {
+    this.pending?.abort()
+    this.pending = undefined
+    clearTimeout(this.deadlineTimer)
+    this.deadlineTimer = undefined
+    const adapter = this.adapter
+    this.adapter = undefined
+    adapter?.dispose()
+  }
+
+  dispose(): void {
+    this.home = null
+    this.ownerLive = false
+    this.revoke()
+  }
+
+  request(request: UiDriveRequest): void {
+    if (!this.current() || this.home === null) return
+    // A malformed envelope cannot name a receipt; never reflect arbitrary text.
+    if (!validId(request.id) || !validId(request.windowId) || this.seen.has(request.id)) return
+    if (request.home !== this.home || (this.windowId !== null && request.windowId !== this.windowId)) return this.fail(request.id, 'stale')
+    const now = Date.now()
+    if (Object.keys(request).length !== 6 || !isUiDriveAction(request.action) || !Number.isSafeInteger(request.expiresAt)
+        || request.expiresAt > now + UI_DRIVE_TIMEOUT_MS) return this.fail(request.id, 'invalid')
+    if (request.expiresAt <= now) return this.fail(request.id, 'timeout')
+    for (const [id, expiry] of this.seen) if (expiry <= now) this.seen.delete(id)
+    // Never evict an unexpired identity to make room for another request.
+    if (this.seen.size >= 1024) return this.fail(request.id, 'unavailable')
+    this.seen.set(request.id, request.expiresAt)
+    if (!this.ownerLive || !this.connected || this.pending) return this.fail(request.id, 'unavailable')
+    this.windowId = request.windowId
+    const pending = new AbortController()
+    this.pending = pending
+    void this.run(request, pending, request.expiresAt - now)
+  }
+
+  private async run(request: UiDriveRequest, pending: AbortController, remaining: number): Promise<void> {
+    const active = () => this.current() && this.pending === pending && !pending.signal.aborted
+    // The wire deadline survives suspension; the local monotonic deadline also resists a wall-clock rollback after admission.
+    const deadline = performance.now() + remaining
+    const timeout = () => {
+      if (!active()) return
+      pending.abort()
+      this.pending = undefined
+      clearTimeout(this.deadlineTimer)
+      this.deadlineTimer = undefined
+      this.fail(request.id, 'timeout')
+    }
+    const ready = () => {
+      if (!active()) return false
+      if (Date.now() >= request.expiresAt || performance.now() >= deadline) { timeout(); return false }
+      return true
+    }
+    this.deadlineTimer = setTimeout(timeout, remaining)
+    try {
+      if (!ready()) return
+      if (!this.adapter) {
+        const adapter = await this.factory()
+        if (!ready()) { adapter.dispose(); return }
+        this.adapter = adapter
+      }
+      if (!ready()) return
+      const result = await this.adapter.run(request.action, pending.signal)
+      if (ready()) this.reply({ type: 'ui-receipt', id: request.id, ...result })
+    } catch {
+      if (ready()) this.fail(request.id, 'unavailable')
+    } finally {
+      if (this.pending === pending) {
+        this.pending = undefined
+        clearTimeout(this.deadlineTimer)
+        this.deadlineTimer = undefined
+      }
+    }
+  }
+
+  private fail(id: string, code: 'invalid' | 'stale' | 'unavailable' | 'timeout'): void {
+    this.reply({ type: 'ui-receipt', id, ok: false, error: { code, message: 'The window request was not available.' } })
+  }
+
+  private reply(receipt: UiDriveReceipt): void {
+    if (!this.current()) return
+    try { this.socket.send(JSON.stringify(receipt)) } catch { /* A closing socket cannot receive a receipt. Never retry. */ }
+  }
+}
+
+const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(id)

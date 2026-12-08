@@ -1,9 +1,11 @@
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { PresenceMessage } from '#shared/protocol/messages.ts'
 import type { QuestionReply, StepsReply } from '#shared/protocol/question.ts'
 import type { ShownFacts } from '#shared/protocol/timings.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
+import { inMacWindow } from '../native.ts'
 import { HostConnection } from './connection.ts'
 import { discoverHost } from './discover.ts'
 import { explainRefusal } from './refusal.ts'
@@ -19,10 +21,18 @@ interface Kept {
   watched?: Watched
 }
 
+function mainDesktopWindow(): boolean {
+  if (!inMacWindow() || window.top !== window) return false
+  // A canvas child webview and a browser preview must not advertise another window seat.
+  try { return getCurrentWebview().label === 'main' } catch { return false }
+}
+
 function keep(): Kept {
   const store = createStore<HostState>(() => initialHostState)
   const connection = new HostConnection({
     discover: discoverHost,
+    // The mounted reader imports app stores which themselves may use this module. Load it only for an admitted request.
+    ...(mainDesktopWindow() ? { createUiDrive: async () => (await import('../../app/ui-drive-window.ts')).createMountedUiDrive() } : {}),
     onMessage: (message) => store.setState((state) => applyHostMessage(state, message), true),
     onLink: (link) => store.setState((state) => applyLink(state, link), true),
   })

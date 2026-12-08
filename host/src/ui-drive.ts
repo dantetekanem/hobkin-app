@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
-import { isUiDriveView, type UiDriveAction, type UiDriveRequest, type UiDriveView } from '#shared/protocol/ui-drive.ts'
+import { isUiDriveView, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const errors = {
   'no-window': 'No connected Hobkin window supports this request.',
@@ -48,7 +48,7 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, timeoutMs = 5000 }: { root: string; captureEpoch: () => string | null; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
     this.timeoutMs = timeoutMs
@@ -95,9 +95,10 @@ export class UiDrive {
     if (!epoch) return uiDriveFailure('unavailable')
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch) return uiDriveFailure('stale')
-    const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action }
+    const expires = performance.now() + this.timeoutMs
+    const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, canonicalHome, resolve, expires: performance.now() + this.timeoutMs,
+      const call: Pending = { socket, seat, request, canonicalHome, resolve, expires,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -114,7 +115,7 @@ export class UiDrive {
     const call = this.pending
     if (!call || call.socket !== socket || call.request.id !== message.id) return // late or already settled
     const fail = (code: UiDriveError) => this.finish(call, uiDriveFailure(code))
-    if (performance.now() >= call.expires) return fail('timeout')
+    if (performance.now() >= call.expires || Date.now() >= call.request.expiresAt) return fail('timeout')
     if (socket.readyState !== socket.OPEN || seat.epoch !== this.captureEpoch() || this.home !== call.canonicalHome) return fail('stale')
     if (bytesOf(raw) > 64 * 1024 || Object.keys(message).length !== 4) return fail('invalid')
     if (message.ok === false) {

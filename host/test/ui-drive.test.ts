@@ -64,7 +64,8 @@ async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) 
 async function requested(socket: WebSocket) {
   const [bytes] = await once(socket, 'message', { signal: AbortSignal.timeout(1500) })
   const request = JSON.parse(String(bytes)) as UiDriveRequest
-  assert.deepEqual(Object.keys(request).sort(), ['action', 'home', 'id', 'type', 'windowId'])
+  assert.deepEqual(Object.keys(request).sort(), ['action', 'expiresAt', 'home', 'id', 'type', 'windowId'])
+  assert.ok(Number.isSafeInteger(request.expiresAt))
   assert.equal(request.type, 'ui-request')
   return request
 }
@@ -80,8 +81,10 @@ test('only the admitted, opted-in regular window receives the request; success n
   assert.equal((await f.post()).result.error.code, 'no-window')
   const socket = await f.window()
   const next = requested(socket)
+  const started = Date.now()
   const opened = f.post()
   const request = await next
+  assert.ok(request.expiresAt >= started + 5000 && request.expiresAt <= Date.now() + 5000)
   assert.deepEqual(request.action, open.action)
   assert.equal(request.home, f.root, 'the WS request uses the home in hello, including its spelling')
   answer(others[0]!, request.id, { ok: true, view: { ...view, revision: 20 } })
@@ -253,7 +256,8 @@ test('a timed-out or disconnected request is never re-sent to this or a replacem
   const request = await next
   assert.equal((await pending).result.error.code, 'timeout')
   assert.equal((await f.post()).result.error.code, 'unavailable', 'the first operation may still be running in that window')
-  answer(socket, request.id) // late, releases the seat but cannot satisfy any other request
+  assert.ok(request.expiresAt <= Date.now())
+  answer(socket, request.id, { ok: false, error: { code: 'timeout', message: 'Expired in the window.' } }) // late refusal releases the seat
   const again = requested(socket)
   const followup = f.post()
   const fresh = await again

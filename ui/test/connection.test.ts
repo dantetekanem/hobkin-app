@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { UiDriveAction, UiDriveReceipt, UiDriveView } from '#shared/protocol/ui-drive.ts'
 import type { HostMessage, StateMessage } from '#shared/protocol/messages.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
-import { HostConnection, type HostAddress, type SocketLike } from '../src/lib/host/connection.ts'
+import { HostConnection, type ConnectionOptions, type HostAddress, type SocketLike, type WindowDrive } from '../src/lib/host/connection.ts'
 import { applyHostMessage, applyLink, initialHostState, type HostState } from '../src/lib/host/state.ts'
 
 class FakeSocket implements SocketLike {
@@ -28,7 +29,7 @@ class FakeSocket implements SocketLike {
     this.onclose?.()
   }
 
-  receive(message: HostMessage) {
+  receive(message: unknown) {
     this.onmessage?.({ data: JSON.stringify(message) })
   }
 }
@@ -46,12 +47,13 @@ const everything = (rev: number, busy: boolean, messages: ChatMessage[]): StateM
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 /** A connection wired to a store the way the app wires it, with sockets and timers the test controls. */
-function harness(addresses: (HostAddress | null)[]) {
+function harness(addresses: (HostAddress | null)[], createUiDrive?: ConnectionOptions['createUiDrive']) {
   const sockets: FakeSocket[] = []
   const timers: { run: () => void; ms: number }[] = []
   let state: HostState = initialHostState
   const connection = new HostConnection({
     discover: async () => addresses.shift() ?? null,
+    createUiDrive,
     createSocket: (url) => {
       const socket = new FakeSocket(url)
       sockets.push(socket)
@@ -190,4 +192,230 @@ test('the question hobkin is asking is held until it is answered, put off, or th
   // A host that went away is not waiting for this answer any more. A new one says what it is asking.
   assert.equal(applyLink(state, 'lost').question, null)
   assert.equal(applyHostMessage(state, hello('/home/one')).question, null)
+})
+
+const address = { url: 'ws://127.0.0.1:5188', token: 't' }
+const request = (id: string, action: UiDriveAction = { kind: 'state' }, home = '/home/one', windowId = 'window-one', expiresAt = Date.now() + 5000): HostMessage => ({
+  type: 'ui-request', id, home, windowId, action, expiresAt,
+})
+const driveView: UiDriveView = { screen: 'home', revision: 0, visible: true, focus: null, overlay: null, selection: null }
+const receipts = (socket: FakeSocket): UiDriveReceipt[] => socket.sent.map(text => JSON.parse(text))
+
+test('only opted-in authenticated window requests run, using the exact hello home and closed action vocabulary', async () => {
+  let created = 0
+  const actions: UiDriveAction[] = []
+  const factory = () => {
+    created++
+    return { run: async (action: UiDriveAction) => { actions.push(action); return { ok: true as const, view: driveView } }, dispose() {} }
+  }
+  const h = harness([address], factory)
+  h.connection.start()
+  await settle()
+  const socket = h.sockets[0]!
+  assert.equal(socket.url, 'ws://127.0.0.1:5188/?token=t&reads=tails,extend&ui=1')
+  socket.receive(request('early'))
+  await settle()
+  assert.equal(created, 0)
+  assert.deepEqual(receipts(socket), [])
+  socket.receive({ ...hello('/home/one'), protocol: 2 })
+  socket.receive(request('wrong-protocol'))
+  await settle()
+  assert.equal(created, 0)
+  assert.deepEqual(receipts(socket), [])
+  socket.receive(hello('/home/one'))
+  await settle()
+  assert.equal(created, 0, 'hello from an old host does not even load the reader')
+  assert.deepEqual(receipts(socket), [])
+  socket.receive(request('wrong-home', { kind: 'state' }, '/home/one/'))
+  socket.receive(request('invalid', { kind: 'open', screen: 'home', selector: 'body' } as UiDriveAction))
+  await settle()
+  assert.equal(created, 0)
+  assert.deepEqual(actions, [])
+  assert.deepEqual(receipts(socket).map(r => r.ok ? null : r.error.code), ['stale', 'invalid'])
+  socket.receive(request('read', { kind: 'read', within: 'r:1' }))
+  await settle()
+  socket.receive(request('other-window', { kind: 'state' }, '/home/one', 'other'))
+  await settle()
+  assert.equal(created, 1)
+  assert.deepEqual(actions, [{ kind: 'read', within: 'r:1' }])
+  assert.deepEqual(receipts(socket).filter(r => r.ok), [{ type: 'ui-receipt', id: 'read', ok: true, view: driveView }])
+
+  const old = harness([address])
+  old.connection.start()
+  await settle()
+  old.sockets[0]!.receive(hello('/home/one'))
+  old.sockets[0]!.receive(request('not-opted-in'))
+  await settle()
+  assert.deepEqual(old.sockets[0]!.sent, [])
+})
+
+test('an expired or legacy envelope cannot start navigation even on the same live socket', async () => {
+  let created = 0
+  let navigated = 0
+  const h = harness([address], () => {
+    created++
+    return { run: () => { navigated++; return { ok: true, view: driveView } }, dispose() {} }
+  })
+  h.connection.start()
+  await settle()
+  const socket = h.sockets[0]!
+  socket.receive(hello('/home/one'))
+  const action = { kind: 'open', screen: 'work' } as const
+  socket.receive(request('expired', action, '/home/one', 'window-one', Date.now() - 1))
+  socket.receive({ type: 'ui-request', id: 'legacy', home: '/home/one', windowId: 'window-one', action })
+  await settle()
+  assert.equal(created, 0)
+  assert.equal(navigated, 0)
+  assert.deepEqual(receipts(socket).map(r => r.ok ? null : [r.id, r.error.code]), [['expired', 'timeout'], ['legacy', 'invalid']])
+  h.connection.stop()
+})
+
+test('lazy resolution after the absolute deadline refuses navigation even before the timer callback', async () => {
+  let resolveFactory!: (drive: WindowDrive) => void
+  let disposed = 0
+  let calls = 0
+  const h = harness([address], () => new Promise(resolve => { resolveFactory = resolve }))
+  h.connection.start()
+  await settle()
+  const socket = h.sockets[0]!
+  socket.receive(hello('/home/one'))
+  const now = Date.now
+  const expiry = now() + 5000
+  socket.receive(request('resumed', { kind: 'open', screen: 'work' }, '/home/one', 'window-one', expiry))
+  try {
+    Date.now = () => expiry + 1
+    resolveFactory({ run: () => { calls++; return { ok: true, view: driveView } }, dispose() { disposed++ } })
+    await settle()
+    assert.equal(calls, 0)
+    assert.equal(disposed, 1)
+    assert.deepEqual(receipts(socket).map(r => r.ok ? null : [r.id, r.error.code]), [['resumed', 'timeout']])
+  } finally {
+    Date.now = now
+    h.connection.stop()
+  }
+})
+
+test('an expiring lazy import releases the live socket seat; late resolution cannot navigate or complete on a replacement', async () => {
+  let resolveFactory!: (drive: WindowDrive) => void
+  let disposed = 0
+  const actions: UiDriveAction[] = []
+  const adapter = (): WindowDrive => ({ run: action => { actions.push(action); return { ok: true, view: driveView } }, dispose() { disposed++ } })
+  let created = 0
+  const h = harness([address, address], () => ++created === 1 ? new Promise(resolve => { resolveFactory = resolve }) : adapter())
+  h.connection.start()
+  await settle()
+  const first = h.sockets[0]!
+  first.receive(hello('/home/one'))
+  const action = { kind: 'open', screen: 'work' } as const
+  first.receive(request('expired-import', action, '/home/one', 'window-one', Date.now() + 40))
+  await settle()
+  assert.equal(created, 1, 'the import begins before expiry')
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.deepEqual(receipts(first).map(r => r.ok ? null : [r.id, r.error.code]), [['expired-import', 'timeout']])
+  assert.deepEqual(actions, [])
+  first.receive(request('fresh', { kind: 'state' }))
+  await settle()
+  assert.deepEqual(actions, [{ kind: 'state' }])
+  assert.equal(receipts(first).at(-1)?.id, 'fresh')
+  first.close()
+  h.timers.shift()!.run()
+  await settle()
+  const second = h.sockets[1]!
+  second.receive(hello('/home/one'))
+  resolveFactory(adapter())
+  await settle()
+  assert.equal(disposed, 2)
+  assert.deepEqual(actions, [{ kind: 'state' }])
+  assert.deepEqual(receipts(second), [])
+  assert.deepEqual(receipts(first).map(r => r.id), ['expired-import', 'fresh'])
+  h.connection.stop()
+})
+
+test('socket and owner epoch revoke pending work, including delayed factories, and ignore duplicates', async () => {
+  let resolveFactory!: (drive: WindowDrive) => void
+  let resolveRun!: (value: { ok: true; view: UiDriveView }) => void
+  const signals: AbortSignal[] = []
+  let disposed = 0
+  let calls = 0
+  const adapter = () => ({
+    run: (_action: UiDriveAction, signal?: AbortSignal) => {
+      calls++
+      if (signal) signals.push(signal)
+      return new Promise<{ ok: true; view: UiDriveView }>(resolve => { resolveRun = resolve })
+    },
+    dispose() { disposed++ },
+  })
+  let factoryCalls = 0
+  const h = harness([address, address], () => ++factoryCalls === 1 ? new Promise(resolve => { resolveFactory = resolve }) : adapter())
+  h.connection.start()
+  await settle()
+  const first = h.sockets[0]!
+  first.receive(hello('/home/one'))
+  first.receive(request('first'))
+  await settle()
+  first.close()
+  resolveFactory(adapter())
+  await settle()
+  assert.equal(disposed, 1)
+  assert.equal(calls, 0)
+  assert.deepEqual(first.sent, [])
+  h.timers.shift()!.run()
+  await settle()
+  const second = h.sockets[1]!
+  second.receive(hello('/home/one'))
+  second.receive(request('pending'))
+  await settle()
+  second.receive(request('pending'))
+  second.receive(request('collision'))
+  await settle()
+  assert.equal(calls, 1)
+  assert.deepEqual(receipts(second).map(r => r.id), ['collision'])
+  second.receive({ type: 'state', rev: 1, owner: { state: 'opening' } })
+  assert.equal(signals[0]?.aborted, true)
+  assert.equal(disposed, 2)
+  resolveRun({ ok: true, view: driveView })
+  await settle()
+  assert.deepEqual(receipts(second).map(r => r.id), ['collision'])
+  h.connection.stop()
+})
+
+
+test('hello changes, manual takeover, and stop never let an old request satisfy another epoch', async () => {
+  let disposed = 0
+  let created = 0
+  const pending: { signal?: AbortSignal; resolve: (value: Awaited<ReturnType<WindowDrive['run']>>) => void }[] = []
+  const h = harness([address], () => {
+    created++
+    return { run: (_action, signal) => new Promise(resolve => pending.push({ signal, resolve })), dispose() { disposed++ } }
+  })
+  h.connection.start()
+  await settle()
+  const socket = h.sockets[0]!
+  socket.receive(hello('/home/one'))
+  socket.receive(request('old'))
+  await settle()
+  socket.receive(hello('/home/two'))
+  assert.equal(disposed, 1)
+  assert.equal(pending[0]!.signal?.aborted, true)
+  socket.receive(request('new', { kind: 'open', screen: 'work' }, '/home/two'))
+  await settle()
+  assert.equal(created, 2)
+  pending[0]!.resolve({ ok: true, view: driveView })
+  // The mounted reader, not the transport, decides that the user manually superseded navigation.
+  const stale = { ok: false as const, error: { code: 'stale', message: 'The window or its view has changed.' } }
+  pending[1]!.resolve(stale)
+  await settle()
+  assert.deepEqual(receipts(socket), [{ type: 'ui-receipt', id: 'new', ...stale }])
+  socket.receive(request('new', { kind: 'open', screen: 'work' }, '/home/two'))
+  socket.receive(request('stop', { kind: 'read', within: 'old-ref' }, '/home/two'))
+  await settle()
+  assert.equal(pending.length, 3)
+  // The browser's close event may arrive later; stop itself revokes the work now.
+  socket.close = () => { socket.closed = true }
+  h.connection.stop()
+  assert.equal(disposed, 2)
+  assert.equal(pending[2]!.signal?.aborted, true)
+  pending[2]!.resolve({ ok: true, view: driveView })
+  await settle()
+  assert.deepEqual(receipts(socket), [{ type: 'ui-receipt', id: 'new', ...stale }])
 })
