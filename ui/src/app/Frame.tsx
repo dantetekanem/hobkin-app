@@ -16,7 +16,6 @@ import { ChatBoundary } from './ChatBoundary.tsx'
 import { ChatDim } from './ChatDim.tsx'
 import { ChatHeader } from './ChatHeader.tsx'
 import { ChatVeil } from './ChatVeil.tsx'
-import { Divider } from './Divider.tsx'
 import { useWantedOnce } from './first-use.ts'
 import { KeyHints } from './KeyHints.tsx'
 import { useFrameKeys } from './keys.ts'
@@ -84,7 +83,6 @@ export function Frame() {
           <ChatDim side={chatSide} />
         </ChatBoundary>
       </div>
-      <Divider />
       <Canvas />
       <TiersLightbox />
       <NewHobkin />

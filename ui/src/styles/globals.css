@@ -447,11 +447,27 @@
   animation-play-state: paused !important;
 }
 
+/* Give the visible seam a little room on either side without taking space from the panes. */
+[data-pane-divider] {
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-pane-divider]::before {
+  content: '';
+  position: absolute;
+  inset: 0 -6px;
+}
+[data-pane-divider][aria-orientation='horizontal']::before {
+  inset: -6px 0;
+}
+
 /*
  * While an agent is dragged onto a page (`agent-drag.ts`, 090): one grabbing hand over the whole window, and no text
  * selected as the pointer crosses it.
  */
-:root[data-agent-drag] * {
+:root[data-agent-drag] *,
+:root:has([data-pane-divider][data-resizing]) * {
   cursor: grabbing !important;
   -webkit-user-select: none !important;
   user-select: none !important;

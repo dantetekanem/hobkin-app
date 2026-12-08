@@ -1,5 +1,6 @@
 import { motion } from 'motion/react'
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { ResizeHandle } from '@/app/Divider.tsx'
 import { useAgentDrag, useDragging } from '@/app/agent-drag.ts'
 import { openPane, resizeGrid, separateAgent } from '@/app/grid-store.ts'
 import { agentsOf, cssOf, dividersOf, evened, nudged, placesOf, resized, sameLayout, shareBefore, type Divider, type Grid, type Place } from '@/app/grids.ts'
@@ -88,7 +89,7 @@ function Pane({ agent, grid, place, travels, children }: PaneProps) {
       data-agent-pane={agent}
       layout={travels ? 'position' : false}
       transition={spring.screen}
-      className={cn('@container absolute flex min-h-0 min-w-0 flex-col transition-opacity duration-150', lifted && 'opacity-40')}
+      className={cn('@container absolute isolate flex min-h-0 min-w-0 flex-col transition-opacity duration-150', lifted && 'opacity-40')}
       style={style}
       onPointerDownCapture={() => openPane(agent)}
       onFocusCapture={() => openPane(agent)}
@@ -126,21 +127,18 @@ function GridLine({ divider, grid, box, onMoving }: GridLineProps) {
   const [back, on] = upright ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
 
   return (
-    <div
-      role="separator"
+    <ResizeHandle
       aria-orientation={upright ? 'vertical' : 'horizontal'}
       aria-label="Resize the agents beside it"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(shareBefore(grid, divider) * 100)}
-      tabIndex={0}
       data-grid-line
-      className={cn('group absolute z-10 touch-none outline-none', upright ? 'cursor-col-resize' : 'cursor-row-resize')}
+      className="group absolute z-10 touch-none outline-none"
       style={cssOf(divider.place)}
-      onPointerDown={(event) => {
+      onPointerDown={() => {
         const rect = box.current?.getBoundingClientRect()
-        if (event.button !== 0 || !rect) return
-        event.currentTarget.setPointerCapture(event.pointerId)
+        if (!rect) return
         held.current = { rect, from: grid }
         onMoving(grid)
       }}
@@ -155,7 +153,8 @@ function GridLine({ divider, grid, box, onMoving }: GridLineProps) {
         resizeGrid(member, start.from, resized(start.from, divider, along(event, start.rect), roomOf(start.rect)))
         onMoving(null)
       }}
-      onPointerCancel={() => {
+      onLostPointerCapture={() => {
+        if (!held.current) return
         held.current = null
         onMoving(null)
       }}
@@ -178,6 +177,6 @@ function GridLine({ divider, grid, box, onMoving }: GridLineProps) {
           upright ? 'h-10 w-1' : 'h-1 w-10',
         )}
       />
-    </div>
+    </ResizeHandle>
   )
 }

@@ -26,6 +26,7 @@ import { useCanvasPlace } from '@/features/canvas-panel/use-place.ts'
 import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
 import { NotWiredYet } from './NotWiredYet.tsx'
 import { AgentDragLayer } from './AgentDragLayer.tsx'
+import { Divider } from './Divider.tsx'
 import { dragLeft, useDragEdge } from './drag-edge.ts'
 import { useKeptPlace } from './kept-place.ts'
 import { keepAgentPreview } from './keep-agent.ts'
@@ -36,7 +37,7 @@ import { useStill } from './still.ts'
 import { partScreen } from '@/integration/screens.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { type CoreScreenId, type ScreenId } from './screens.ts'
-import { canvasGrowth, pageInsetMove, useView, type ScreenMotion } from './view-store.ts'
+import { canvasGrowth, DIVIDER_WIDTH, pageInsetMove, useView, type ScreenMotion } from './view-store.ts'
 
 // The menu's screens load with the frame. A screen loaded on demand slides in empty, and React shows it only once its
 // fallback has been up for a while, so its content would appear in place after the slide instead of sliding in.
@@ -237,7 +238,7 @@ export function Canvas() {
       className="@container relative z-30 min-w-0 flex-1"
       // The canvas takes room from the chat by sliding its left edge over it. The chat itself does not move.
       initial={false}
-      animate={{ marginLeft: -grow }}
+      animate={{ marginLeft: DIVIDER_WIDTH - grow }}
       transition={growth}
       // A click in the canvas is as good as stepping into it with the keyboard.
       onPointerDown={engageCanvas}
@@ -255,6 +256,8 @@ export function Canvas() {
         animate={{ left: dragLeft(shift, dragEdge, besideReview) }}
         transition={growth}
       />
+      {/* Keep the grip at the visible seam, above the panes, including when an agent's canvas covers the sidebar. */}
+      {grow === 0 || split ? <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} /> : null}
       {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
       {/* Every page starts at the same height under the menu and the trail, whatever the menu shows (screen-layout.ts). */}
       {/* The right side itself: an agent's navigator opens over 95% of it (SubagentActivity.tsx). */}

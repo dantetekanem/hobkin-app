@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.11 — 2026-12-07
+
+- The sidebar and agent dividers show a hand when you can grab them. Dragging a divider resizes the panes without selecting text or opening the Comment/Copy menu. Text inside the panes remains selectable.
+
 ## 0.5.10 — 2026-12-07
 
 - Canvas browser reads return clickable text references without taking a screenshot. The default list now fits in 8,000 characters and says when to narrow the read. The full page hierarchy and screenshots remain available on request.
