@@ -110,7 +110,6 @@ test('missing stored short, unknown ID, malformed arguments, and empty inventory
     [['show', 'read', '--unread'], /unknown|usage/i],
     [['latest', 'read'], /usage/i],
     [['list', '--full'], /unknown|usage/i],
-    [['list', '--title', 'oops'], /unknown|usage/i],
     [['latest', '--bad'], /unknown|usage/i],
   ]) {
     const result = f.run(...args);
@@ -122,4 +121,68 @@ test('missing stored short, unknown ID, malformed arguments, and empty inventory
   assert.match(empty.ok('list'), /no reports/i);
   assert.equal(empty.json('latest'), null);
   assert.match(empty.ok('latest', '--unread'), /no unread reports/i);
+});
+
+test('list and latest combine title, exact routine, UI kind/category and unread filters without writes', t => {
+  const f = fixture(t);
+  const dashboard = join(f.root, 'runtime/view.json');
+  const saved = JSON.parse(readFileSync(dashboard, 'utf8'));
+  const row = (id, scheduleId, category, day, title = 'Daily review') => ({
+    id, scheduleId, category, title, at: `2026-02-${day}T00:00:00Z`, outcome: 'completed', body: 'Daily review details',
+  });
+  saved.reports = [
+    row('done-work', 'work.project.look', undefined, '12'),
+    row('done-session', 'session.name', 'projects', '11'),
+    row('catch', 'catch-up', undefined, '10'),
+    row('read', 'daily/review', 'code', '09'),
+    row('covered', 'daily/review', 'code', '08'),
+    row('near-routine', 'daily/review-extra', 'code', '07'),
+    row('other-title', 'daily/review', 'code', '06', 'Another title'),
+    row('other-category', 'daily/review', 'custom-slug', '05'),
+    row('tie-z', 'daily/review', ' code ', '04'),
+    row('tie-a', 'daily/review', 'code', '04'),
+    row('legacy-dream', 'daily/dream', undefined, '03'),
+    row('legacy-general', undefined, undefined, '02'),
+    row('deleted', 'daily/review', 'code', '13'),
+  ];
+  writeFileSync(dashboard, JSON.stringify(saved));
+  const before = snapshot(f.root);
+  const ids = (...filters) => f.json('list', ...filters).map(row => row.id);
+  assert.deepEqual(ids('--kind', 'all'), ['done-work', 'done-session', 'catch', 'read', 'covered', 'near-routine', 'other-title', 'other-category', 'tie-a', 'tie-z', 'legacy-dream', 'legacy-general']);
+  assert.deepEqual(ids('--kind', 'done'), ['done-work', 'done-session']);
+  assert.deepEqual(ids('--kind', 'scheduled'), ['read', 'covered', 'near-routine', 'other-title', 'other-category', 'tie-a', 'tie-z', 'legacy-dream', 'legacy-general']);
+  assert.deepEqual(ids('--category', 'work'), ['done-work']);
+  assert.deepEqual(ids('--category', 'catch-up'), ['catch']);
+  assert.deepEqual(ids('--category', 'dream'), ['legacy-dream']);
+  assert.deepEqual(ids('--category', 'general'), ['legacy-general']);
+  assert.deepEqual(ids('--category', 'custom-slug'), ['other-category']);
+  const filters = ['--unread', '--routine', 'daily/review', '--kind', 'scheduled', '--title', '  DAILY REVIEW ', '--category', 'code'];
+  assert.deepEqual(ids(...filters), ['tie-a', 'tie-z']);
+  assert.equal(f.json('list', ...filters)[0].scheduleId, 'daily/review');
+  assert.equal(f.json('list', ...filters)[0].kind, 'scheduled');
+  assert.equal(f.json('list', ...filters)[0].category, 'code');
+  assert.match(f.ok('list', ...filters), /daily\/review.*scheduled.*code|scheduled.*code.*daily\/review/);
+  assert.deepEqual(f.json('latest', ...filters, '--short'), f.json('show', 'tie-a', '--short'));
+  for (const filter of [['--title', 'details'], ['--routine', 'Daily review'], ['--routine', 'daily'], ['--category', 'not-found']]) {
+    assert.deepEqual(ids(...filter), []);
+    assert.equal(f.json('latest', ...filter), null);
+    assert.match(f.ok('latest', ...filter), /no reports match/i);
+  }
+  assert.deepEqual(snapshot(f.root), before);
+});
+
+test('report discovery explains invalid filter values, repetitions and missing arguments', t => {
+  const f = fixture(t);
+  for (const [args, message] of [
+    [['list', '--kind', 'work'], /kind.*all.*scheduled.*done/i],
+    [['latest', '--category', 'Code & Dev'], /category.*slug/i],
+    [['list', '--title'], /title.*value/i],
+    [['latest', '--routine', '--unread'], /routine.*value/i],
+    [['list', '--category', 'code', '--category', 'work'], /category.*once/i],
+    [['show', 'read', '--title', 'Same'], /usage/i],
+  ]) {
+    const result = f.run(...args);
+    assert.equal(result.status, 1, `${args}: ${result.stdout} ${result.stderr}`);
+    assert.match(result.stderr, message);
+  }
 });

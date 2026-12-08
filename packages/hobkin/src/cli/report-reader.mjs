@@ -2,8 +2,10 @@ import { resolveDataRoot } from './migration/admission.mjs';
 import { readLocalReportInventory } from './view.mjs';
 import { readReport, readShortReport } from './reports.mjs';
 import { reportReadStates } from './telemetry.mjs';
+import { validCategory } from './routine-categories.mjs';
 
-export const REPORT_READER_HELP = 'reports list [--unread] [--json] | reports show ID [--short|--full] [--json] | reports latest [--unread] [--short|--full] [--json]';
+const FILTER_HELP = '[--title TEXT] [--routine ID] [--kind all|scheduled|done] [--category SLUG] [--unread]';
+export const REPORT_READER_HELP = `reports list ${FILTER_HELP} [--json] | reports show ID [--short|--full] [--json] | reports latest ${FILTER_HELP} [--short|--full] [--json]`;
 export const reportReaderAction = action => ['list', 'show', 'latest'].includes(action);
 // JSON preserves these characters on parse, but does not put terminal controls or directional overrides on the wire.
 const control = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
@@ -16,30 +18,63 @@ function parseReader(args) {
   const [action, ...rest] = args;
   const words = [];
   const flags = new Set();
+  const filters = new Map();
+  const valueFlags = action !== 'show' ? ['--title', '--routine', '--kind', '--category'] : [];
   const allowed = ['--json', ...(action !== 'show' ? ['--unread'] : []), ...(action !== 'list' ? ['--short', '--full'] : [])];
-  const usage = () => Error(`Usage: hobkin ${REPORT_READER_HELP}`);
-  for (const arg of rest) {
-    if (!arg.startsWith('-')) words.push(arg);
+  const usage = (message = '') => Error(`${message ? `${message}\n` : ''}Usage: hobkin ${REPORT_READER_HELP}`);
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (valueFlags.includes(arg)) {
+      if (filters.has(arg)) throw usage(`${arg} can only be used once.`);
+      const value = rest[++i];
+      if (!value?.trim() || value.startsWith('-')) throw usage(`${arg} needs a value.`);
+      filters.set(arg, value);
+    } else if (!arg.startsWith('-')) words.push(arg);
     else if (!allowed.includes(arg) || flags.has(arg)) throw usage();
     else flags.add(arg);
   }
   if (words.length !== (action === 'show' ? 1 : 0) || (flags.has('--short') && flags.has('--full'))) throw usage();
-  return { action, id: words[0], unread: flags.has('--unread'), json: flags.has('--json'), format: flags.has('--short') ? 'short' : 'full' };
+  const kind = filters.get('--kind') ?? 'all';
+  const category = filters.get('--category');
+  if (!['all', 'scheduled', 'done'].includes(kind)) throw usage('--kind must be all, scheduled or done.');
+  if (category !== undefined && !validCategory(category)) throw usage('--category needs a category slug (e.g. code, work or catch-up).');
+  return { action, id: words[0], unread: flags.has('--unread'), json: flags.has('--json'), format: flags.has('--short') ? 'short' : 'full',
+    search: filters.get('--title')?.trim().toLowerCase(), routine: filters.get('--routine'), kind, category };
 }
 
-const metadata = ({ id, title, at, read, outcome }) => ({ id, title, at, read, outcome });
+// Match Reports UI's kindOf/categoryOf (including older snapshots that had no resolved category).
+const kindOf = ({ scheduleId }) => {
+  if (scheduleId === 'catch-up') return 'catch-up';
+  const schedule = String(scheduleId ?? '');
+  return schedule.startsWith('work.') || schedule.startsWith('session.') ? 'done' : 'scheduled';
+};
+const categoryOf = report => {
+  if (typeof report.category === 'string' && report.category.trim()) return report.category.trim();
+  if (report.scheduleId === 'catch-up') return 'catch-up';
+  if (report.scheduleId === 'dream' || report.scheduleId === 'daily/dream') return 'dream';
+  return kindOf(report) === 'done' ? 'work' : 'general';
+};
+const metadata = report => {
+  const { id, title, at, read, outcome, scheduleId } = report;
+  return { id, title, at, read, outcome, scheduleId, kind: kindOf(report), category: categoryOf(report) };
+};
 const compareReports = (a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function readReportCommand(requestedRoot, args, output) {
-  const { action, id, unread, json, format } = parseReader(args);
+  const { action, id, unread, json, format, search, routine, kind, category } = parseReader(args);
   const root = resolveDataRoot(requestedRoot);
   const states = reportReadStates(root);
   const reports = readLocalReportInventory(root).map(({ readState, ...report }) => ({ ...report, read: states.get(report.id) ?? 'unread' }))
-    .filter(report => !unread || report.read === 'unread').sort(compareReports);
-  const empty = unread ? 'No unread reports.' : 'No reports.';
+    .filter(report => (!unread || report.read === 'unread')
+      && (!search || String(report.title ?? '').toLowerCase().includes(search))
+      && (routine === undefined || report.scheduleId === routine)
+      && (kind === 'all' || kindOf(report) === kind)
+      && (category === undefined || categoryOf(report) === category)).sort(compareReports);
+  const narrowed = search || routine || kind !== 'all' || category;
+  const empty = narrowed ? 'No reports match the filters.' : unread ? 'No unread reports.' : 'No reports.';
   if (action === 'list') {
     output.write(json ? asJson(reports.map(metadata)) : reports.length
-      ? `${reports.map(report => `${oneLine(report.at)}  [${report.read}]  ${oneLine(report.title)}  (${oneLine(report.id)})`).join('\n')}\n`
+      ? `${reports.map(report => `${oneLine(report.at)}  [${report.read}]  ${oneLine(report.title)}  (${oneLine(report.id)})  [${oneLine(report.scheduleId ?? '—')}; ${kindOf(report)}; ${oneLine(categoryOf(report))}]`).join('\n')}\n`
       : `${empty}\n`);
     return 0;
   }
