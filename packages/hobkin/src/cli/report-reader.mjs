@@ -3,10 +3,11 @@ import { readLocalReportInventory } from './view.mjs';
 import { readReport, readShortReport } from './reports.mjs';
 import { reportReadStates } from './telemetry.mjs';
 import { validCategory } from './routine-categories.mjs';
+import { readSavedRunOutline, validOutlineReportId } from './report-outline-client.mjs';
 
 const FILTER_HELP = '[--title TEXT] [--routine ID] [--kind all|scheduled|done] [--category SLUG] [--unread]';
-export const REPORT_READER_HELP = `reports list ${FILTER_HELP} [--json] | reports show ID [--short|--full] [--json] | reports latest ${FILTER_HELP} [--short|--full] [--json]`;
-export const reportReaderAction = action => ['list', 'show', 'latest'].includes(action);
+export const REPORT_READER_HELP = `reports list ${FILTER_HELP} [--json] | reports show ID [--short|--full] [--json] | reports latest ${FILTER_HELP} [--short|--full] [--json] | reports saved-run REPORT_ID [--json]`;
+export const reportReaderAction = action => ['list', 'show', 'latest', 'saved-run'].includes(action);
 // JSON preserves these characters on parse, but does not put terminal controls or directional overrides on the wire.
 const control = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
 const escaped = character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
@@ -19,8 +20,9 @@ function parseReader(args) {
   const words = [];
   const flags = new Set();
   const filters = new Map();
-  const valueFlags = action !== 'show' ? ['--title', '--routine', '--kind', '--category'] : [];
-  const allowed = ['--json', ...(action !== 'show' ? ['--unread'] : []), ...(action !== 'list' ? ['--short', '--full'] : [])];
+  const discovery = action === 'list' || action === 'latest';
+  const valueFlags = discovery ? ['--title', '--routine', '--kind', '--category'] : [];
+  const allowed = ['--json', ...(discovery ? ['--unread'] : []), ...(action === 'latest' || action === 'show' ? ['--short', '--full'] : [])];
   const usage = (message = '') => Error(`${message ? `${message}\n` : ''}Usage: hobkin ${REPORT_READER_HELP}`);
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -33,7 +35,7 @@ function parseReader(args) {
     else if (!allowed.includes(arg) || flags.has(arg)) throw usage();
     else flags.add(arg);
   }
-  if (words.length !== (action === 'show' ? 1 : 0) || (flags.has('--short') && flags.has('--full'))) throw usage();
+  if (words.length !== (action === 'show' || action === 'saved-run' ? 1 : 0) || (flags.has('--short') && flags.has('--full'))) throw usage();
   const kind = filters.get('--kind') ?? 'all';
   const category = filters.get('--category');
   if (!['all', 'scheduled', 'done'].includes(kind)) throw usage('--kind must be all, scheduled or done.');
@@ -60,8 +62,24 @@ const metadata = report => {
 };
 const compareReports = (a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-export function readReportCommand(requestedRoot, args, output) {
+export async function readReportCommand(requestedRoot, args, output) {
   const { action, id, unread, json, format, search, routine, kind, category } = parseReader(args);
+  if (action === 'saved-run') {
+    if (!validOutlineReportId(id)) throw Error('Invalid report ID. Use the exact ID from hobkin reports list.');
+    const outline = await readSavedRunOutline(requestedRoot, id);
+    const guidance = `For the published report, use hobkin reports show ${id}. For the transcript, open Reports in the human Hobkin window for this home, choose ${id}, and open its Saved run view if available.`;
+    if (!outline) {
+      // Keep the offline inventory diagnostic, but never try to open a saved branch here.
+      let known;
+      if (outline === undefined) {
+        try { known = readLocalReportInventory(requestedRoot).some(row => row.id === id); } catch { /* generic fallback */ }
+      }
+      throw Error(`${known === false ? 'Unknown report ID. ' : ''}Saved run outline for ${id} is unavailable in the shell. ${guidance}`);
+    }
+    const { total, omitted, skippedFinal, entries } = outline;
+    output.write(json ? asJson(outline) : `Saved run outline for ${id} (${total} entries, ${omitted} omitted; final response ${skippedFinal ? 'skipped' : 'not skipped'}).\n${entries.map(({ kind, at, tool }) => `${at ?? '—'}  ${kind}${tool ? `  ${tool}` : ''}\n`).join('')}\n${guidance}\n`);
+    return 0;
+  }
   const root = resolveDataRoot(requestedRoot);
   const states = reportReadStates(root);
   const reports = readLocalReportInventory(root).map(({ readState, ...report }) => ({ ...report, read: states.get(report.id) ?? 'unread' }))

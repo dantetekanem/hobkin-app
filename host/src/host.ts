@@ -114,6 +114,7 @@ import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
 import { reportHandlers } from './reports.ts'
+import { reportOutlineHttp } from './report-outline-http.ts'
 import { ReminderReader, reminderHandlers } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
@@ -675,6 +676,14 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const serveIntegrationInventory = integrationInventoryHttp(token, () => uiDrive.home, () => {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return { catalog: loadedIntegrations.catalog(), reviewedScreens: loadedIntegrations.reviewedScreens(server.port) }
+  })
+  const serveReportOutline = reportOutlineHttp(token, () => {
+    const home = uiDrive.home
+    const execution = owner.captureExecution()
+    if (!server || !home || execution?.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath) return null
+    return { home, dataRoot: dataRootPath, epoch: execution.epoch,
+      snapshot: () => ({ reports: execution.app.snapshot.reports, completedJobReports: execution.app.snapshot.completedJobReports }),
+      state: () => runtimeDocument(execution.app.runtime) }
   })
   const lookAgain = () => void signIn.refresh().catch((error: unknown) => log(`Could not ask Pi about models: ${error instanceof Error ? error.message : String(error)}`))
 
@@ -1582,6 +1591,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveUiDrive(request, response) ||
       serveAgentInventory(request, response) ||
       serveIntegrationInventory(request, response) ||
+      serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||
       canvases.serve(request, response),
