@@ -34,13 +34,13 @@ function localReports(root) {
   return saved.reports;
 }
 
-function visibleHistory(history, reports, limit) {
+function visibleHistory(history, reports, limit, fullReports) {
   reports.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
   history.reports = reports.slice(0, limit).map(report => ({
     ...report,
-    title: report.title.slice(0, 512),
-    body: report.body.slice(0, 32768),
-    truncated: report.body.length > 32768,
+    title: fullReports ? report.title : report.title.slice(0, 512),
+    body: fullReports ? report.body : report.body.slice(0, 32768),
+    truncated: !fullReports && report.body.length > 32768,
   }));
   history.omittedReports = Math.max(0, reports.length - limit);
   return history;
@@ -48,7 +48,7 @@ function visibleHistory(history, reports, limit) {
 
 /** Local historical evidence only. Never feeds archives to a model or changes read/accounting state. */
 // As many as the imported file may hold, so the Reports tab shows every imported report a page at a time.
-export function loadImportedHistory(requestedRoot, { limit = 10000 } = {}) {
+export function loadImportedHistory(requestedRoot, { limit = 10000, fullReports = false } = {}) {
   if (!Number.isInteger(limit) || limit < 0 || limit > 10000) throw Error('History limit must be between 0 and 10000.');
   const root = assertRuntimeAdmission(requestedRoot);
   const history = {
@@ -67,7 +67,7 @@ export function loadImportedHistory(requestedRoot, { limit = 10000 } = {}) {
   };
   const indexPath = join(root, 'imported/sessions/index.json');
   const reports = localReports(root);
-  if (!existsSync(indexPath)) return visibleHistory(history, reports, limit);
+  if (!existsSync(indexPath)) return visibleHistory(history, reports, limit, fullReports);
   // `hobkin import` copies the imported history but not the migration record that listed it.
   const record = migrationRecord(requestedRoot);
   const statesFolder = join(root, 'imported/states');
@@ -129,5 +129,5 @@ export function loadImportedHistory(requestedRoot, { limit = 10000 } = {}) {
       else history.cost.usd += usd;
     }
   }
-  return visibleHistory(history, reports, limit);
+  return visibleHistory(history, reports, limit, fullReports);
 }

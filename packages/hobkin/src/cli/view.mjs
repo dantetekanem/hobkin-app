@@ -143,25 +143,39 @@ export function savePresentationState(requestedRoot, messageIds) {
   return saved;
 }
 
+function savedDashboard(root) {
+  const file = join(root, 'runtime/view.json');
+  if (!existsSync(file)) return {};
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.size > 16777216) throw Error('Saved dashboard must be a bounded regular file.');
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  if (saved.version !== 1) throw Error('Unsupported saved dashboard.');
+  return saved;
+}
+
+function reportInventory(root, saved, history, withBodies = false) {
+  const deleted = deletedReportIds(root);
+  return [...new Map([...(saved.reports ?? []), ...history.reports]
+    .filter(report => report.id !== 'patterns-offer' && !deleted.has(report.id))
+    .map(report => [report.id, withBodies ? { ...report, body: readReport(root, report.id, report.body) } : report])).values()]
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** The same visible report IDs as the local view, without opening each report's private Markdown file. */
+export function readLocalReportInventory(requestedRoot) {
+  const root = resolveDataRoot(requestedRoot);
+  loadConfig(root);
+  return reportInventory(root, savedDashboard(root), loadImportedHistory(root, { fullReports: true }));
+}
+
 /** Finite, read-only snapshot. A saved run is not evidence of a live process. */
 export function readLocalView(requestedRoot) {
   const root = resolveDataRoot(requestedRoot);
   const config = loadConfig(root);
   const loaded = loadSchedules(root);
   const history = loadImportedHistory(root);
-  const file = join(root, 'runtime/view.json');
-  let saved = {};
-  if (existsSync(file)) {
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 16777216) throw Error('Saved dashboard must be a bounded regular file.');
-    saved = JSON.parse(readFileSync(file, 'utf8'));
-    if (saved.version !== 1) throw Error('Unsupported saved dashboard.');
-  }
-  const deleted = deletedReportIds(root);
-  const reports = [...new Map([...(saved.reports ?? []), ...history.reports]
-    .filter(report => report.id !== 'patterns-offer' && !deleted.has(report.id))
-    .map(report => [report.id, { ...report, body: readReport(root, report.id, report.body) }])).values()]
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const saved = savedDashboard(root);
+  const reports = reportInventory(root, saved, history, true);
   const presentation = readPresentationState(root);
   const performanceRuns = Array.isArray(saved.telemetry?.runs) ? saved.telemetry.runs : saved.runs ?? [];
   return {
