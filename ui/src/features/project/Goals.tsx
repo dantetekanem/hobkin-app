@@ -96,7 +96,7 @@ function NewGoal({ slug, live }: { slug: string; live: boolean }) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-2 rounded-2xl bg-background px-3.5 py-3">
+    <form data-ui-drive-hold={words.length || busy ? 'draft' : undefined} onSubmit={onSubmit} className="flex flex-col gap-2 rounded-2xl bg-background px-3.5 py-3">
       <textarea
         value={words}
         onChange={(event) => setWords(event.target.value)}
@@ -186,7 +186,7 @@ function GoalLine({ slug, row, live }: { slug: string; row: GoalRow; live: boole
       </div>
       {row.progress === null ? null : <TasksBar progress={row.progress} />}
       {removing ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div data-ui-drive-hold="confirmation" className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 text-[12.5px] leading-snug">Remove this goal? Its tasks that wait are dropped, and finished work stays.</span>
           <Button
             variant="destructive"

@@ -160,3 +160,81 @@ test('ref is stale on an owner replacement even if the screen label remains the 
   g.advanceWith(() => g.update({ owner: {} }))
   expect(await g.drive.run({ kind: 'open', screen: 'reports' })).toMatchObject({ ok: false, error: { code: 'stale' } })
 })
+
+test('a pending shell operation cannot resume under an old entitlement after manual input or a transient modal', async () => {
+  for (const interrupt of ['manual', 'nested dialog', 'hidden'] as const) {
+    let obs: UiDriveObservation = { screen: 'home', visible: true, owner: {}, focus: null, overlay: null, selection: null, controls: [] }
+    let userIntent = 0, attempts = 0, changed = () => {}
+    const drive = createUiDrive({
+      observe: () => obs, currentScreen: () => 'home', takeover: () => userIntent,
+      subscribeView: () => () => {}, navigate: () => {},
+      watchObservation: listener => { changed = listener; return () => {} },
+      shell: () => () => ++attempts > 1,
+      wait: async () => {
+        if (interrupt === 'manual') userIntent++
+        const previous = obs
+        obs = { ...obs, visible: interrupt !== 'hidden', overlay: interrupt === 'nested dialog' ? 'dialog' : null }
+        changed()
+        obs = previous
+        changed()
+      },
+    })
+    try {
+      expect(await drive.run({ kind: 'shell', op: 'spotlight' })).toMatchObject({ ok: false, error: { code: interrupt === 'manual' ? 'stale' : 'unavailable' } })
+      expect(attempts).toBe(1)
+    } finally { drive.dispose() }
+  }
+})
+
+test('entity openers require a current live row AND matching rendered selection, never a route or previous render alone', async () => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  if (!prior) Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '' } })
+  const { mountedShell } = await import('../src/app/shell-window.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { useView } = await import('../src/app/view-store.ts')
+  const { useRoutines, routinesHost } = await import('../src/features/routines/store.ts')
+  const routineCommand = routinesHost.run
+  let routineCommands = 0
+  routinesHost.run = async () => { routineCommands++; throw new Error('Detail navigation must never invoke routine commands') }
+  const beforeHost = hostStore.getState(), beforeView = useView.getState()
+  const shell = mountedShell({} as Document, (_): _ is HTMLElement => false, () => false)
+  const obs: UiDriveObservation = { screen:'home', routeKey:'home', owner:{}, visible:true, focus:null, overlay:null, selection:null, controls:[] }
+  try {
+    hostStore.setState({ home:'fixture', link:'open', owner:{ state:'live', limits:{ images:4, imageBytes:1024 } } })
+    hostStore.setState({ snapshotReady:true,
+      messages:[{ id:'d1', role:'notice', content:'Fixture', digest:{items:[{id:'line',content:'Entry'}]} }],
+      proofs:{runs:[{ id:'p1', spec:'spec', tool:'fixture', workers:1, started:'', outcome:'holds', steps:[], stats:{queue:0, depth:0, distinct:1, generated:1}, rules:[], actions:[] }]},
+      work:{enabled:false, folder:null, autoPick:false, held:null, forecast:null, agents:0, agentsAllowed:1, maxAgents:1, queue:[], queued:0, finished:[],
+        projects:[{slug:'slug', name:'Test', state:'chosen', priority:'P2', prMode:'off', level:'casual', paused:false, open:0, prs:0, branches:0, left:0, unmerged:0, nextLookAt:null, lookError:null}]},
+      snapshot:{ connection:'connected', schedules:['first','second'].map(id => ({ id, title:'Twin routine', enabled:false, cadence:'daily', at:'12:00', timezone:'UTC', harness:'pi', model:null, effort:'medium', cwd:'', context:[], path:'', prompt:'' })), reports:[{id:'r1', title:'Report', outcome:'completed',body:'Test'}] },
+    })
+    for (const [target, screen, id] of [['project','project','slug'], ['proof','proof','p1'], ['digest','digest','d1'], ['report','reports','r1'], ['routine','routines','second']] as const) {
+      useView.setState({screen:'home', trail:[]})
+      expect(shell.shell({kind:'shell', op:'open-target', target, id:'missing'}, obs)).toBeUndefined()
+      expect(useView.getState().screen).toBe('home')
+      const schedules = hostStore.getState().snapshot.schedules, runs = hostStore.getState().snapshot.runs
+      const routineState = useRoutines.getState().data
+      const landed = shell.shell({kind:'shell', op:'open-target', target, id}, obs)
+      expect(typeof landed).toBe('function')
+      if (target === 'routine') {
+        expect(useRoutines.getState().openId).toBe('second')
+        expect(useRoutines.getState().data).toBe(routineState)
+        expect(hostStore.getState().snapshot.schedules).toBe(schedules)
+        expect(hostStore.getState().snapshot.runs).toBe(runs)
+        expect(routineCommands).toBe(0)
+      }
+      expect(landed!({...obs, screen})).toBe(false)
+      expect(landed!({...obs, screen, selection:`${screen}:another`})).toBe(false)
+      expect(landed!({...obs, screen, selection:`${screen}:${id}`})).toBe(true)
+      hostStore.setState({link:'lost'})
+      expect(landed!({...obs, screen, selection:`${screen}:${id}`})).toBe(false)
+      expect(shell.shell({kind:'shell',op:'open-target',target,id},obs)).toBeUndefined()
+      hostStore.setState({link:'open'})
+    }
+  } finally {
+    routinesHost.run = routineCommand
+    hostStore.setState(beforeHost, true)
+    useView.setState(beforeView, true)
+    if (!prior) Reflect.deleteProperty(globalThis, 'location')
+  }
+})

@@ -9,6 +9,7 @@ import { DEV_UI_ORIGIN } from '../../host/src/access.ts'
 import { afterTest, hostFor, temporaryDirectory } from '../../host/test/support.ts'
 import { HostConnection, type SocketLike } from '../src/lib/host/connection.ts'
 import { applyHostMessage, applyLink, initialHostState, isLive } from '../src/lib/host/state.ts'
+import { spotlightFields, type SpotlightPort } from '../src/app/shell-spotlight.ts'
 import type { UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
@@ -20,8 +21,8 @@ function mountedPage() {
     dataset: Record<string, string>; selectors: Map<string, Node>; attrs: Map<string, string>
     disabled: boolean; isConnected: boolean; parentElement: null; firstElementChild: Node | null
     ownerDocument: EventTarget; querySelector(s: string): Node | null; querySelectorAll(s: string): (Node | undefined)[]
-    getAttribute(s: string): string | null; hasAttribute(s: string): boolean; matches(): boolean; closest(): null
-    contains(other: unknown): boolean; getBoundingClientRect(): object; getClientRects(): object[]
+    getAttribute(s: string): string | null; hasAttribute(s: string): boolean; matches(s: string): boolean; closest(s: string): Node | null
+    focus(): void; contains(other: unknown): boolean; getBoundingClientRect(): object; getClientRects(): object[]
   }
   const page = new EventTarget()
   const window = new EventTarget()
@@ -42,6 +43,7 @@ function mountedPage() {
       hasAttribute: (s: string) => attrs.has(s),
       matches: () => false,
       closest: () => null,
+      focus: () => { document.activeElement = node; changed() },
       contains: (other: unknown) => node === other || node.firstElementChild === other,
       getBoundingClientRect: () => { hit = node; return rect },
       getClientRects: () => [rect],
@@ -53,8 +55,30 @@ function mountedPage() {
   let content = element()
   const nav = element()
   const work = element()
-  for (const label of ['Home', 'Reports', 'Routines', 'Action Items', 'Work']) nav.selectors.set(`button[aria-label="${label}"]`, label === 'Work' ? work : element())
+  for (const id of ['home','reports','routines','actions','work']) nav.selectors.set(`button[data-ui-drive-tab="${id}"]`, id === 'work' ? work : element())
   main.selectors.set('[data-screen-menu] nav[aria-label="Screens"]', nav)
+  const dock = element()
+  const twins = ['run-one','run-two'].map(id => element({agentRow:id}))
+  dock.querySelectorAll = key => key === '[role="option"][data-agent-row]' ? twins : []
+  const panel = element(), field = element(), list = Object.assign(element(), {scrollHeight:40, clientHeight:20, scrollTop:0})
+  const rows = [element({spotlightKey:'screen:work'}),element({spotlightKey:'tip:fixture'}),element({spotlightKey:'workflow:effect'})]
+  panel.selectors.set('input[role="combobox"]', field)
+  panel.selectors.set('[role="listbox"][aria-label="Found"]', list)
+  panel.selectors.set('[role="listbox"]', list)
+  panel.querySelectorAll = key => key.includes('[data-spotlight-key]') ? rows : []
+  let showPanel = false
+  const spot = (open: boolean, close: () => void) => {
+    showPanel = open
+    if (open) {
+      const port: SpotlightPort = {text:'', rows:[{key:'screen:work',title:'Work',destination:{screen:'work'}},{key:'tip:fixture',title:'Tip title',tip:'Read here'},{key:'workflow:effect',title:'Run something'}],
+        close, filter: text => { port.text = text; changed() }, point: key => { port.chosen = key; changed() }}
+      spotlightFields.set(field, port)
+    } else spotlightFields.delete(field)
+    changed()
+  }
+  const chat = element()
+  chat.closest = selector => selector === '[data-chat-side]' ? chat : null
+  dock.closest = selector => selector === '[data-agents-dock]' ? dock : null
   const body = element()
   const dialog = element()
   let showDialog = false
@@ -62,10 +86,10 @@ function mountedPage() {
   const document = Object.assign(page, {
     defaultView: window, visibilityState: 'visible', body, documentElement: body, activeElement: body,
     getElementById: () => null, hasFocus: () => true, elementFromPoint: () => hit,
-    querySelector: (s: string) => s === '[data-active-canvas-screen]' ? main : null,
-    querySelectorAll: (s: string) => s.includes('[role="dialog"]') && showDialog ? [dialog] : [],
+    querySelector: (s: string) => s === '[data-active-canvas-screen]' ? main : s === '[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]' ? chat : s === '[data-chat-side] [data-agents-dock]' ? dock : s === '[data-spotlight][role="dialog"]' && showPanel ? panel : null,
+    querySelectorAll: (s: string) => s.includes('[role="dialog"]') ? [...(showPanel ? [panel] : []), ...(showDialog ? [dialog] : [])] : [],
   })
-  const mount = (screen: string) => {
+  const mount = (screen: string, mountedId?: string) => {
     mounted = screen
     content.isConnected = false
     section.isConnected = false
@@ -73,10 +97,18 @@ function mountedPage() {
     section = element({ canvasScreen: screen })
     content = element()
     const selection = element()
-    selection.attrs.set('data-ui-drive-selection', 'private-fixture-entity')
+    if (screen.startsWith('agent:')) {
+      const id = screen.slice(6), input = element({ agentInput: id })
+      input.attrs.set('data-agent-input', id)
+      input.closest = selector => selector === '[data-agent-input]' ? input : null
+      input.matches = selector => selector.startsWith('input, textarea,')
+      section.selectors.set('[data-agent-input]', input)
+      content.selectors.set('[data-ui-drive-shown-agent], [data-agent-pane]', element({ uiDriveShownAgent: id }))
+    } else selection.attrs.set('data-ui-drive-selection', mountedId ?? 'private-fixture-entity')
     content.firstElementChild = selection
     section.selectors.set(':scope > [data-ui-drive-content]', content)
-    section.contains = other => other === selection
+    section.contains = other => other === section || other === selection
+    content.closest = selector => selector === '[data-canvas-screen]' ? section : null
     main.selectors.set('[data-canvas-screen]', section)
     document.activeElement = selection
     changed()
@@ -89,7 +121,7 @@ function mountedPage() {
     disconnect() { watchers.delete(this.callback) }
   }
   return {
-    document: document as unknown as Document, Observer, mount, mounted: () => mounted,
+    document: document as unknown as Document, Observer, mount, spot, mounted: () => mounted,
     enableWork: (enabled: boolean) => { work.disabled = !enabled; changed() },
     workRole: (role: string | null) => { if (role === null) work.attrs.delete('role'); else work.attrs.set('role', role); changed() },
     hide: (hidden: boolean) => { document.visibilityState = hidden ? 'hidden' : 'visible'; page.dispatchEvent(new Event('visibilitychange')) },
@@ -129,7 +161,7 @@ function activateMigration(home: string) {
 
 interface Receipt { ok: true; home: string; windowId: string; view: UiDriveView }
 
-test('CLI reports the mounted Work journey, not the requested route or a cached receipt', { timeout: 30000 }, async t => {
+test('CLI reports mounted Work, exact agent and routine journeys, and scoped Spotlight results, not a requested route or cached receipt', { timeout: 60000 }, async t => {
   const temp = temporaryDirectory(t)
   const home = join(temp, 'chosen home')
   mkdirSync(home)
@@ -157,16 +189,21 @@ test('CLI reports the mounted Work journey, not the requested route or a cached 
     if (priorObserver) Object.defineProperty(globalThis, 'MutationObserver', priorObserver)
     else Reflect.deleteProperty(globalThis, 'MutationObserver')
   })
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { useRoutines } = await import('../src/features/routines/store.ts')
+  const oldHost = hostStore.getState()
+  afterTest(t, () => hostStore.setState(oldHost, true))
   let takeover = false
   let workRoutes = 0
-  const stopRender = useView.subscribe(({ screen }, prev) => {
-    if (screen === prev.screen) return
+  const stopRender = useView.subscribe(({ screen, openAgent, spotlight }, prev) => {
+    if (spotlight !== prev.spotlight) page.spot(spotlight, useView.getState().closeSpotlight)
+    if (screen === prev.screen && openAgent === prev.openAgent) return
     if (screen === 'work') {
       workRoutes++
       if (takeover) { queueMicrotask(() => useView.getState().openMenuScreen('routines')); return }
     }
     // A route intent is not a mount. Commit a separate document owner after the store update.
-    queueMicrotask(() => page.mount(screen))
+    queueMicrotask(() => page.mount(screen === 'agent' ? `agent:${openAgent}` : screen, screen === 'routines' ? useRoutines.getState().openId ?? undefined : undefined))
   })
   afterTest(t, stopRender)
   const connect = async () => {
@@ -187,6 +224,10 @@ test('CLI reports the mounted Work journey, not the requested route or a cached 
     connection.start()
     const timer = setTimeout(() => ready(), 5000)
     try { await live; assert.ok(liveOwner(), `scripted host is live: ${state.link} / ${JSON.stringify(state.owner)}`) } finally { clearTimeout(timer) }
+    // The fixture renderer presents two local rows with the same label; no agent/job is launched.
+    hostStore.setState(state, true)
+    const schedules = ['first','second'].map(id => ({id,title:'Twin routine', enabled:false, cadence:'daily', at:'12:00', timezone:'UTC', harness:'pi', model:null, effort:'medium', cwd:'', context:[], path:'', prompt:''}))
+    hostStore.setState({...state, snapshot:{...state.snapshot, schedules, runs:['run-one','run-two'].map(id => ({id,title:'Twin',state:'running'}))}}, true)
     return async () => {
       const closed = new Promise<void>(resolve => socket!.addEventListener('close', () => resolve(), { once: true }))
       connection.stop()
@@ -296,6 +337,65 @@ test('CLI reports the mounted Work journey, not the requested route or a cached 
   await failure('unavailable', 'ui', 'read')
   page.hide(false); page.dialog(false)
   await success('open', 'home')
+  for (const [pane, observed] of [['chat','chat'], ['dock','agents'], ['canvas','screen']] as const) assert.equal((await success('ui', 'focus', pane)).view.focus, observed)
+  const menus = (await success('menu','list')).view.menus!
+  assert.deepEqual(menus.map(row => row.id), ['screens','dock'])
+  const oldTab = (await success('menu','open','screens')).view.controls![0]!.ref
+  const rows = (await success('menu','open','dock')).view.controls!
+  assert.deepEqual(rows.map(c => c.label), ['Twin','Twin'])
+  assert.equal((await success('menu','close')).view.surface, undefined)
+  await failure('stale','menu','choose',rows[1]!.ref)
+  const second = (await success('menu','open','dock')).view.controls![1]!
+  await failure('stale','menu','choose',oldTab)
+  const picked = await success('menu','choose',second.ref)
+  assert.equal(picked.view.screen,'agent')
+  assert.equal(page.mounted(),'agent:run-two')
+  assert.equal(useView.getState().openAgent,'run-two')
+  assert.equal((await success('ui', 'focus', 'agent')).view.focus, 'agent-chat')
+  assert.deepEqual((await success('ui','trail')).view.trail!.map(stop => stop.screen),['home','agent'])
+  assert.equal((await success('ui','back')).view.screen,'home')
+  await failure('stale','menu','choose',rows[0]!.ref)
+  await failure('unavailable','open','agent','missing')
+  const exact = await success('open','agent','run-one')
+  assert.equal(exact.view.selection,'run-one')
+  assert.equal(page.mounted(),'agent:run-one')
+  await success('ui','leave')
+  const previousSource = hostStore.getState()
+  hostStore.setState({link:'lost'})
+  await failure('unavailable','open','agent','run-one')
+  hostStore.setState(previousSource,true)
+  const inventory = hostStore.getState().snapshot
+  assert.equal((await success('open','routine','second')).view.selection, 'second')
+  assert.equal(useRoutines.getState().openId, 'second')
+  assert.equal(hostStore.getState().snapshot, inventory, 'the local detail opener never mutates schedules or starts any run')
+  await failure('unavailable','open','routine','absent')
+  await success('open','home')
+  const spot = (await success('ui','search','fixture')).view
+  assert.equal(spot.surface,'spotlight')
+  assert.ok(spot.controls!.every(c => !c.label.includes('Run something')))
+  const scroller = spot.controls!.find(c => c.role === 'listbox')!
+  await failure('unavailable', 'ui', 'scroll', scroller.ref, 'up')
+  await success('ui', 'scroll', scroller.ref, 'down')
+  await failure('unavailable', 'ui', 'scroll', scroller.ref, 'down')
+  const tip = spot.controls!.find(c => c.label.startsWith('Tip:'))!
+  assert.equal(tip.disabled,true)
+  await failure('unavailable','menu','choose',tip.ref)
+  const filter = spot.controls!.find(c => c.role === 'combobox')!
+  const afterType = (await success('ui','type',filter.ref,'work')).view
+  await failure('stale','ui','press','Escape','--within',filter.ref)
+  const result = afterType.controls!.find(c => c.label === 'Work')!
+  const hovered = (await success('ui','hover',result.ref)).view
+  const currentFilter = hovered.controls!.find(c => c.role === 'combobox')!
+  page.dialog(true)
+  assert.deepEqual((await success('ui','read')).view.controls,[])
+  await failure('stale','ui','press','Escape','--within',currentFilter.ref)
+  page.dialog(false)
+  const reopened = (await success('ui','read')).view.controls!
+  await success('ui','press','Escape','--within',reopened.find(c => c.role === 'combobox')!.ref)
+  assert.equal(page.mounted(),'home')
+  const found = (await success('ui','search','work')).view.controls!.find(c => c.label === 'Work')!
+  assert.equal((await success('ui','choose',found.ref,'open')).view.screen,'work')
+  await success('open','home')
   takeover = true
   await failure('stale', 'open', 'work')
   assert.equal((await success('ui', 'state')).view.screen, 'routines')

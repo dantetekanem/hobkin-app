@@ -1,7 +1,9 @@
 import type { UiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
+import { hostStore } from '@/lib/host/client.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { useVoice } from '@/features/voice/store.ts'
+import { mountedShell } from './shell-window.ts'
 import { createUiDrive, type UiDriveObservation } from './ui-drive.ts'
 import { useView } from './view-store.ts'
 
@@ -45,13 +47,16 @@ function protectedOverlay(page: Document): string | null {
   if (useTour.getState().open) return 'tour'
   if (useVoice.getState().open) return 'voice'
   const view = useView.getState()
-  if (view.spotlight) return 'spotlight'
   if (view.veil) return 'veil'
-  const dialog = [...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')].some(element =>
-    element.matches('dialog[open]') || drawn(element) || (element.getClientRects().length > 0 && element.hasAttribute('data-starting-style')))
-  if (dialog || page.getElementById('root')?.hasAttribute('data-base-ui-inert')) return 'dialog'
-  const menus = [...page.querySelectorAll('[role="menu"], [role="listbox"]')].some(element => !element.closest('[data-agents-dock]') && drawn(element))
-  if (menus || page.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return 'menu'
+  const spotlight = page.querySelector('[data-spotlight][role="dialog"]')
+  const dialogs = [...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')]
+  // A second dialog/list owns its own controls, even when its portal sits inside Spotlight.
+  if (dialogs.some(element => element !== spotlight && (element.matches('dialog[open]') || drawn(element) || (element.getClientRects().length > 0 && element.hasAttribute('data-starting-style')))) || page.getElementById('root')?.hasAttribute('data-base-ui-inert')) return 'dialog'
+  const list = spotlight?.querySelector('[role="listbox"][aria-label="Found"]')
+  const menus = [...page.querySelectorAll('[role="menu"], [role="listbox"]')].some(element => element !== list && !element.matches('[data-agents-dock]') && drawn(element))
+  if (menus || (page.activeElement?.matches('[role="combobox"][aria-expanded="true"]') && page.activeElement !== spotlight?.querySelector('input[role="combobox"]'))) return 'menu'
+  if (view.spotlight) return 'spotlight'
+  if (spotlight?.isConnected) return 'closing-spotlight'
   return null
 }
 
@@ -77,7 +82,11 @@ function observe(page: Document): UiDriveObservation {
   const section = key && main ? [...main.querySelectorAll<HTMLElement>('[data-canvas-screen]')].find(element => element.dataset.canvasScreen === key) : undefined
   const content = section?.querySelector<HTMLElement>(':scope > [data-ui-drive-content]')
   const visible = page.visibilityState === 'visible' && Boolean(main?.isConnected)
-  const overlay = visible ? protectedOverlay(page) : null
+  // Draft/confirmation owners publish only a boolean marker, never their inputs. The feature can also have
+  // its own detail keyboard handler without using role=dialog (Integrations / Skills).
+  const hold = content?.querySelector('[data-ui-drive-hold], [data-detail]')
+  const native = visible && [...page.querySelectorAll('[data-canvas-browser-area]')].some(drawn)
+  const overlay = !visible ? null : native ? 'native-browser' : hold ? 'detail' : protectedOverlay(page)
   const owner = visible && drawn(content) ? content : null
   const controls: UiDriveObservation['controls'] = []
   const add = (scope: ParentNode | null | undefined, selector: string, key: Screen, label: string) => {
@@ -91,12 +100,14 @@ function observe(page: Document): UiDriveObservation {
   }
   if (owner && !overlay && screen !== 'connect') {
     const nav = main?.querySelector('[data-screen-menu] nav[aria-label="Screens"]')
-    for (const [id, label] of TABS) add(nav, `button[aria-label="${label}"]`, id, label)
+    for (const [id, label] of TABS) add(nav, `button[data-ui-drive-tab="${id}"]`, id, label)
     add(page.querySelector('[data-chat-side]'), 'button[aria-label="Settings"]', 'settings', 'Settings')
     if (screen === 'settings') add(owner, 'button[data-opens="integrations"]', 'integrations', 'Integrations')
   }
   const selected = owner?.firstElementChild?.getAttribute('data-ui-drive-selection') ?? null
-  const selection = selected ? `${screen}:${selected}` : (key?.startsWith('agent:') || key?.startsWith('project:')) && owner ? key : null
+  const agent = screen === 'agent' && key?.startsWith('agent:') ? key.slice(6) : null
+  const showingAgent = agent && [...(owner?.querySelectorAll<HTMLElement>('[data-ui-drive-shown-agent], [data-agent-pane]') ?? [])].some(node => (node.dataset.uiDriveShownAgent ?? node.dataset.agentPane) === agent && drawn(node))
+  const selection = selected ? `${screen}:${selected}` : showingAgent ? `agent:${agent}` : null
   // Command-I is a built-in app destination even while its Settings link is not drawn. Only offer the shortcut
   // while the real screen navigation is present and there is no overlay, sign-in screen or obscured canvas.
   const shortcuts: Screen[] = controls.some(control => control.key !== 'settings' && !control.disabled) ? ['integrations'] : []
@@ -106,8 +117,11 @@ function observe(page: Document): UiDriveObservation {
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
 export function createMountedUiDrive(page: Document = document) {
+  const shell = mountedShell(page, drawn, reachable)
+  let takeover = 0
   return createUiDrive({
-    observe: () => observe(page),
+    observe: () => shell.inspect(observe(page)),
+    shell: shell.shell, takeover: () => takeover,
     currentScreen: () => screenOf(useView.getState().screen),
     currentRoute: () => {
       const { screen, openAgent, project } = useView.getState()
@@ -121,22 +135,30 @@ export function createMountedUiDrive(page: Document = document) {
       else view.openMenuScreen(screen)
     },
     watchObservation: (changed) => {
-      const listeners = [useSetup.subscribe(changed), useTour.subscribe(changed), useVoice.subscribe(changed)]
+      const listeners = [useSetup.subscribe(changed), useTour.subscribe(changed), useVoice.subscribe(changed), hostStore.subscribe((next, prev) => {
+        if (next.link !== prev.link || next.epoch !== prev.epoch || next.snapshotReady !== prev.snapshotReady || next.snapshot.connection !== prev.snapshot.connection ||
+            next.snapshot.runs !== prev.snapshot.runs || next.snapshot.hobkins !== prev.snapshot.hobkins || next.work?.projects !== prev.work?.projects ||
+            next.snapshot.reports !== prev.snapshot.reports || next.snapshot.schedules !== prev.snapshot.schedules) changed()
+      })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-active-canvas-screen', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-active-canvas-screen', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'inert', 'hidden', 'disabled', 'role', 'open'] })
       const events = ['focusin', 'focusout', 'visibilitychange'] as const
       events.forEach(event => page.addEventListener(event, changed))
+      const intentEvents = ['pointerdown','keydown','input'] as const
+      const userIntent = () => { takeover++; shell.reset(); changed() }
+      intentEvents.forEach(event => page.addEventListener(event, userIntent, true))
       const win = page.defaultView
       win?.addEventListener('focus', changed)
-      win?.addEventListener('blur', changed)
+      win?.addEventListener('blur', userIntent)
       win?.addEventListener('resize', changed)
       return () => {
         observer.disconnect()
         listeners.forEach(stop => stop())
         events.forEach(event => page.removeEventListener(event, changed))
         win?.removeEventListener('focus', changed)
-        win?.removeEventListener('blur', changed)
+        win?.removeEventListener('blur', userIntent)
+        intentEvents.forEach(event => page.removeEventListener(event, userIntent, true))
         win?.removeEventListener('resize', changed)
       }
     },

@@ -2,32 +2,93 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
-export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the live Hobkin window state\n  ui read [--within REF] [--json] [--home directory]  inspect visible controls without focusing the window\n  ui click REF [--json] [--home directory]  activate a visible reviewed navigation-only ref (not arbitrary clicks)\n  open ${screens.join('|')} [--json] [--home directory]  navigate the live window and report its acknowledged destination\n`;
+const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
+const targets = ['mind', 'world', 'spotlight', 'shortcuts', ...entityTargets];
+const panes = ['chat', 'dock', 'canvas', 'agent'];
+const keys = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'];
+const directions = ['up', 'down', 'left', 'right'];
+const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag'];
+const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll'];
+const uiOps = ['state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
+const menuOps = ['list', 'open', 'choose', 'close'];
+export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the live Hobkin window state
+  ui read [--within REF] [--json] [--home directory]  inspect visible controls without focusing the window
+  ui click REF [--json] [--home directory]  activate a visible reviewed navigation-only ref (not arbitrary clicks)
+  open ${screens.join('|')} [--json] [--home directory]  navigate the live window and report its acknowledged destination
+  menu list | open ID | choose REF | close  inspect and use reviewed window menus
+  ui back | trail | leave  traverse window history or leave the current surface
+  ui focus ${panes.join('|')}  focus a supported pane
+  open spotlight | ui search TEXT  open or search the Spotlight surface
+  open TARGET [ID]  named app destinations only; availability is checked in the window
+    Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
+  ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
+    Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
+    Forward history, drag, other gesture values/keys/directions, and unimplemented named destinations return unavailable.
+  Window commands accept --json and --home directory. Protected actions require a human in the window.
+`;
 const timeoutMs = 8000;
 const opaqueRef = value => typeof value === 'string' && value.length >= 1 && value.length <= 256 && !/[^\x21-\x7e]/.test(value);
 const semanticId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const printable = (value, min, max) => typeof value === 'string' && value.length >= min && value.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
   const words = [...args];
-  if (words.length === 1 && ['help', '--help', '-h'].includes(words[0])) return { help: true };
+  const help = ['help', '--help', '-h'];
+  if (words.length === 1 && help.includes(words[0])) return { help: true };
   const operation = words.shift();
-  if (words.length === 1 && ['--help', '-h'].includes(words[0]) && (command === 'open' ? screens.includes(operation) : ['state', 'read', 'click'].includes(operation))) return { help: true };
-  const invalid = () => { throw Error('Invalid UI command. Run hobkin ui --help or hobkin open --help.'); };
-  const action = command === 'open' ? { kind: 'open', screen: operation } : { kind: operation };
-  if (command === 'open' ? !screens.includes(operation) : !['state', 'read', 'click'].includes(operation)) invalid();
-  if (action.kind === 'click') {
-    const ref = words.shift();
-    if (!opaqueRef(ref) || ref === '--json' || ref === '--home' || ref === '--help' || ref === '-h') invalid();
-    action.ref = ref;
+  const valid = command === 'open' ? [...screens, ...targets] : command === 'menu' ? menuOps : uiOps;
+  const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
+  if (!valid.includes(operation)) invalid('unknown or missing operation');
+  if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
+  const take = (check, hint) => {
+    const value = words.shift();
+    if (typeof value !== 'string' || value.startsWith('--') || value === '-h' || !check(value)) invalid(hint);
+    return value;
+  };
+  const takeRef = () => take(opaqueRef, 'expected a visible control REF');
+  const takeId = () => take(value => semanticId.test(value), 'expected a stable ID');
+  const shell = (op, fields = {}) => ({ kind: 'shell', op, ...fields });
+  let action;
+  if (command === 'open') {
+    if (screens.includes(operation)) action = { kind: 'open', screen: operation };
+    else if (operation === 'spotlight') action = shell('spotlight');
+    else action = shell('open-target', { target: operation, ...(entityTargets.includes(operation) ? { id: takeId() } : {}) });
+  } else if (command === 'menu') {
+    action = shell(`menu-${operation}`, operation === 'open' ? { id: takeId() } : operation === 'choose' ? { ref: takeRef() } : {});
+  } else {
+    switch (operation) {
+      case 'state': case 'read': action = { kind: operation }; break;
+      case 'click': action = { kind: 'click', ref: takeRef() }; break;
+      case 'focus': action = shell(operation, { pane: take(value => panes.includes(value), `expected pane ${panes.join('|')}`) }); break;
+      case 'search': action = shell(operation, { text: take(value => printable(value, 0, 256), 'expected one search TEXT (maximum 256 characters)') }); break;
+      case 'choose': action = shell(operation, { ref: takeRef(), value: take(value => printable(value, 1, 128), 'expected a choice VALUE (maximum 128 characters)') }); break;
+      case 'type': action = shell(operation, { ref: takeRef(), text: take(value => printable(value, 1, 4096), 'expected TEXT (maximum 4096 characters)') }); break;
+      case 'press': {
+        const key = take(value => keys.includes(value), 'expected a reviewed key name');
+        if (words.shift() !== '--within') invalid('press requires --within REF');
+        action = shell(operation, { ref: takeRef(), key });
+        break;
+      }
+      case 'scroll': action = shell(operation, { ref: takeRef(), direction: take(value => directions.includes(value), `expected direction ${directions.join('|')}`) }); break;
+      case 'hover': action = shell(operation, { ref: takeRef() }); break;
+      case 'drag': {
+        const from = takeRef(), to = takeRef();
+        if (from === to) invalid('drag requires distinct FROM and TO refs');
+        action = shell(operation, { from, to });
+        break;
+      }
+      default: action = shell(operation);
+    }
   }
   let json = false;
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
-    else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within') && opaqueRef(words[0])) action.within = words.shift();
-    else invalid();
+    else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
+    else invalid('unexpected or duplicate argument');
   }
+  if (Buffer.byteLength(JSON.stringify({ v: 1, action })) > 4096) invalid('request is too large');
   return { action, json };
 }
 
@@ -43,7 +104,7 @@ async function hostAddress(root) {
 }
 
 /** Project only the expected receipt fields. Never put arbitrary server properties or error messages in shell output. */
-function receipt(body, token, controlsRequired = false, strict = false) {
+function receipt(body, token, controlsRequired = false) {
   const invalid = () => { throw Error('Invalid UI receipt from Hobkin host.'); };
   const text = value => {
     if (typeof value !== 'string' || value.includes(token) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) invalid();
@@ -52,29 +113,93 @@ function receipt(body, token, controlsRequired = false, strict = false) {
   const id = value => { if (!semanticId.test(text(value))) invalid(); return value; };
   const ref = value => { if (!opaqueRef(text(value))) invalid(); return value; };
   const nullable = value => value === null ? null : id(value);
-  const label = value => { if (!text(value).length || value.length > 128) invalid(); return value; };
+  const label = value => { if (!text(value).trim() || value.length > 128) invalid(); return value; };
   const boolean = value => { if (typeof value !== 'boolean') invalid(); return value; };
-  if (body?.ok !== true || !body.view || !Number.isSafeInteger(body.view.revision) || body.view.revision < 0) invalid();
-  const { view } = body;
-  const keys = (record, ...allowed) => Object.keys(record).length === allowed.length && allowed.every(key => Object.hasOwn(record, key));
+  const shape = (record, required, optional = []) => {
+    if (!record || typeof record !== 'object' || Array.isArray(record) || !required.every(key => Object.hasOwn(record, key)) || !Object.keys(record).every(key => required.includes(key) || optional.includes(key))) invalid();
+  };
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
-  if (strict && (!keys(body, 'ok', 'windowId', 'home', 'view') || (!keys(view, ...fields) && !keys(view, ...fields, 'controls')))) invalid();
+  shape(body, ['ok', 'windowId', 'home', 'view']);
+  const { view } = body;
+  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect']);
+  if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
   const result = { ok: true, windowId: id(body.windowId), home: text(body.home), view: {
     screen: id(view.screen), revision: view.revision, visible: boolean(view.visible), focus: nullable(view.focus), overlay: nullable(view.overlay), selection: nullable(view.selection),
   } };
+  if (Object.hasOwn(view, 'effect')) {
+    if (!effects.includes(view.effect)) invalid();
+    result.view.effect = view.effect;
+  }
+  if (Object.hasOwn(view, 'surface')) {
+    if (!['menu', 'spotlight', 'shortcuts'].includes(view.surface) || (view.surface === 'menu' ? view.overlay !== null && view.overlay !== 'menu' : view.surface !== view.overlay) || !view.visible) invalid();
+    result.view.surface = view.surface;
+  }
+  if (Object.hasOwn(view, 'menu')) {
+    if (view.surface !== 'menu') invalid();
+    result.view.menu = id(view.menu);
+  }
+  if (view.surface === 'menu' && !view.menu) invalid();
+  if (Object.hasOwn(view, 'menus')) {
+    if (view.overlay !== null || !Array.isArray(view.menus) || view.menus.length > 64) invalid();
+    const ids = new Set();
+    result.view.menus = view.menus.map(menu => {
+      shape(menu, ['id', 'label']);
+      const checked = { id: id(menu.id), label: label(menu.label) };
+      if (ids.has(checked.id)) invalid();
+      ids.add(checked.id);
+      return checked;
+    });
+  }
+  if (Object.hasOwn(view, 'trail')) {
+    if (!Array.isArray(view.trail) || view.trail.length > 6 || (view.overlay && !view.surface)) invalid();
+    result.view.trail = view.trail.map(place => {
+      shape(place, ['screen', 'selection']);
+      return { screen: id(place.screen), selection: nullable(place.selection) };
+    });
+    const current = result.view.trail.at(-1);
+    if (!current || current.screen !== view.screen || current.selection !== view.selection) invalid();
+  }
   if (controlsRequired && !Object.hasOwn(view, 'controls')) invalid();
   if (Object.hasOwn(view, 'controls')) {
-    if (!Array.isArray(view.controls) || view.controls.length > 128) invalid();
+    if (!Array.isArray(view.controls) || view.controls.length > 128 || (view.controls.length && view.overlay && !view.surface)) invalid();
     const refs = new Set();
     result.view.controls = view.controls.map(control => {
-      if (!control || typeof control !== 'object') invalid();
+      shape(control, ['ref', 'role', 'label', 'disabled'], ['gestures']);
       const checked = { ref: ref(control.ref), role: id(control.role), label: label(control.label), disabled: boolean(control.disabled) };
-      if (strict && (!keys(control, 'ref', 'role', 'label', 'disabled') || refs.has(checked.ref) || !checked.label.trim())) invalid();
+      if (refs.has(checked.ref)) invalid();
       refs.add(checked.ref);
+      if (Object.hasOwn(control, 'gestures')) {
+        if (!Array.isArray(control.gestures) || control.gestures.length > gestures.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every(gesture => gestures.includes(gesture))) invalid();
+        checked.gestures = [...control.gestures];
+      }
       return checked;
     });
   }
   return result;
+}
+
+function acknowledgeShell(action, view) {
+  const invalid = () => { throw Error(`UI request did not acknowledge ${action.op}.`); };
+  if (!view.visible || (view.overlay && !view.surface) || (effects.includes(action.op) ? view.effect !== action.op : view.effect !== undefined)) invalid();
+  switch (action.op) {
+    case 'menu-list': if (!view.menus || view.overlay !== null) invalid(); break;
+    case 'menu-open': if (view.surface !== 'menu' || view.menu !== action.id || !view.controls) invalid(); break;
+    case 'menu-close': if (view.overlay !== null || view.surface === 'menu') invalid(); break;
+    case 'spotlight': case 'search': case 'type': case 'hover':
+      if (view.surface !== 'spotlight' || !view.controls) invalid(); break;
+    case 'focus': if (view.overlay || !({ chat: ['chat'], dock: ['agents'], canvas: ['canvas', 'screen'], agent: ['agent-chat'] })[action.pane].includes(view.focus)) invalid(); break;
+    case 'trail': if (!view.trail?.length || view.overlay !== null) invalid(); break;
+    case 'open-target': {
+      const screen = action.target === 'canvas' && action.id !== 'main' ? 'agent' : ({ report: 'reports', routine: 'routines', integration: 'integrations' }[action.target] ?? action.target);
+      if (action.target === 'shortcuts' ? view.surface !== 'shortcuts' || !view.controls : view.overlay !== null || view.screen !== screen || (action.id !== undefined && view.selection !== action.id)) invalid();
+      break;
+    }
+    case 'back': case 'leave': case 'menu-choose': if (view.overlay !== null) invalid(); break;
+    case 'choose': if (view.overlay !== null || action.value !== 'open') invalid(); break;
+    case 'press': if (view.overlay !== null || action.key !== 'Escape') invalid(); break;
+    case 'scroll': if (view.surface !== 'spotlight' || !view.controls || !['up', 'down'].includes(action.direction)) invalid(); break;
+    default: invalid(); // No generic success merely because the window returned a view.
+  }
 }
 
 export async function runUiDrive(root, { action, json }) {
@@ -103,20 +228,27 @@ export async function runUiDrive(root, { action, json }) {
     if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
     throw Error('Invalid UI receipt from Hobkin host.');
   }
-  if (body?.ok === false && typeof body.error?.message === 'string' && failures.has(body.error.code)) throw Error(`UI request failed (${body.error.code}).`);
+  if (body?.ok === false && typeof body.error?.message === 'string' && failures.has(body.error.code)) throw Error(`UI request failed (${body.error.code}).${body.error.code === 'stale' ? ' Inspect the current window state again; no retry was made.' : body.error.code === 'unavailable' ? ' This destination or operation is not available in the current window.' : ''}`);
   if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
-  const result = receipt(body, token, action.kind === 'read', action.kind === 'click');
+  const result = receipt(body, token, action.kind === 'read');
   if (result.home !== canonicalHome) throw Error('UI receipt belongs to a different home.');
   if (action.kind === 'open' && result.view.screen !== action.screen) throw Error('UI request did not acknowledge the requested screen.');
   if (action.kind === 'open' && !result.view.visible) throw Error('UI requested screen is not visible.');
+  if (action.kind !== 'shell' && result.view.effect !== undefined) throw Error('Invalid UI receipt from Hobkin host.');
+  if (action.kind === 'open' && result.view.overlay !== null) throw Error('UI requested screen is covered by an overlay.');
   if (action.kind === 'click') {
     if (!result.view.visible) throw Error('UI click destination is not visible.');
     if (result.view.overlay !== null) throw Error('UI click destination is covered by an overlay.');
     if (!screens.includes(result.view.screen)) throw Error('Invalid UI click destination.');
   }
+  if (action.kind === 'shell') acknowledgeShell(action, result.view);
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
-  for (const control of view.controls ?? []) lines.push(`${control.ref}  ${control.role}  ${control.label}${control.disabled ? ' (disabled)' : ''}`);
+  if (view.effect) lines.push(`Observed: ${view.effect}`);
+  if (view.menu) lines.push(`Menu: ${view.menu}`);
+  for (const menu of view.menus ?? []) lines.push(`Menu ${menu.id}  ${menu.label}`);
+  for (const place of view.trail ?? []) lines.push(`Trail: ${place.screen}${place.selection ? ` (${place.selection})` : ''}`);
+  for (const control of view.controls ?? []) lines.push(`${control.ref}  ${control.role}  ${control.label}${control.disabled ? ' (disabled)' : ''}${control.gestures?.length ? ` [${control.gestures.join(', ')}]` : ''}`);
   return `${lines.join('\n')}\n`;
 }

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { WebSocket } from 'ws'
-import type { UiDriveRequest, UiDriveView } from '#shared/protocol/ui-drive.ts'
+import { isUiDriveAction, isUiDriveView, type UiDriveRequest, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 import { APP_ORIGIN, createToken, DEV_UI_ORIGIN } from '../src/access.ts'
 import { writeHostFile, type HostAddress } from '../src/host-file.ts'
 import { listen } from '../src/server.ts'
@@ -123,6 +123,120 @@ test('origin, credentials, copied host addresses, oversized bodies and unknown o
   }
   assert.equal((await f.post('x'.repeat(65_536))).status, 413)
   assert.equal(sent, 0)
+})
+
+test('shell action grammar is closed, exact and bounded', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  let sent = 0
+  socket.on('message', () => { sent++ })
+  const shell = (op: string, fields = {}) => ({ kind: 'shell', op, ...fields })
+  for (const action of [
+    shell('menu-list'), shell('menu-open', { id: 'screen-menu' }), shell('menu-choose', { ref: 'r1' }), shell('menu-close'),
+    shell('back'), shell('forward'), shell('trail'), shell('leave'), shell('spotlight'), shell('focus', { pane: 'dock' }),
+    shell('search', { text: '' }), shell('search', { text: 'x'.repeat(256) }),
+    shell('open-target', { target: 'agent', id: 'agent.123' }), shell('open-target', { target: 'work' }),
+    shell('choose', { ref: 'r1', value: 'open' }), shell('type', { ref: 'r1', text: 'search text' }),
+    shell('press', { ref: 'r1', key: 'Escape' }), shell('scroll', { ref: 'r1', direction: 'down' }),
+    shell('hover', { ref: 'r1' }), shell('drag', { from: 'r1', to: 'r2' }),
+  ]) assert.equal(isUiDriveAction(action), true, JSON.stringify(action))
+  for (const action of [
+    shell('exec', { command: 'anything' }), shell('menu-list', { id: 'unexpected' }), shell('menu-open', { id: 'x'.repeat(129) }),
+    shell('open-target', { target: 'agent' }), shell('open-target', { target: 'work', id: 'unrelated' }), shell('open-target', { target: 'https://example.invalid' }),
+    shell('open-target', { target: 'agent', id: 'a/b' }), shell('focus', { pane: 'global' }), shell('press', { key: 'Escape' }),
+    shell('press', { ref: 'r', key: 'Meta+Q' }), shell('type', { ref: 'r', text: 'a\nb' }),
+    shell('type', { ref: 'r', text: '\u0000' }), shell('search', { text: 'x'.repeat(257) }),
+    shell('hover', { selector: '#some-id' }), shell('choose', { ref: 'r', value: 'x'.repeat(129) }),
+    shell('scroll', { ref: 'r', direction: '100px' }), shell('drag', { from: 'r', to: 'r' }),
+  ]) {
+    assert.equal(isUiDriveAction(action), false, JSON.stringify(action))
+    assert.equal((await f.post({ v: 1, action })).result.error.code, 'invalid')
+  }
+  assert.equal(sent, 0)
+})
+
+test('shell projections validate only reviewed visible surfaces and exact observed destinations', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const shell = (op: string, fields = {}) => ({ kind: 'shell', op, ...fields })
+  const controls = [{ ref: 'r1', role: 'button', label: 'Home', disabled: false, gestures: ['choose'] }]
+  const menu = { ...view, surface: 'menu', menu: 'screens', controls }
+  const spotlight = { ...view, surface: 'spotlight', overlay: 'spotlight', controls }
+  const trail = [{ screen: 'work', selection: null }]
+  const run = async (action: object, observed: object, code?: string) => {
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action })
+    const request = await next
+    assert.deepEqual(request.action, action)
+    answer(socket, request.id, { ok: true, view: observed })
+    const { result } = await pending
+    if (code) assert.equal(result.error?.code, code, JSON.stringify({ action, observed, result }))
+    else assert.deepEqual(result.view, observed, JSON.stringify({ action, result }))
+  }
+  await run(shell('menu-list'), { ...view, menus: [{ id: 'screens', label: 'Screens' }] })
+  await run(shell('menu-list'), view, 'invalid')
+  await run(shell('menu-open', { id: 'screens' }), menu)
+  await run(shell('menu-open', { id: 'dock' }), menu, 'stale')
+  await run(shell('menu-open', { id: 'screens' }), { ...menu, overlay: 'approval' }, 'invalid')
+  await run({ kind: 'read' }, spotlight)
+  await run({ kind: 'read' }, { ...view, overlay: 'approval', controls }, 'unavailable')
+  await run(shell('search', { text: 'home' }), { ...spotlight, effect: 'search' })
+  await run(shell('search', { text: 'home' }), spotlight, 'stale')
+  await run(shell('type', { ref: 'r1', text: 'home' }), { ...spotlight, effect: 'type' })
+  await run(shell('choose', { ref: 'r1', value: 'open' }), { ...view, effect: 'choose' })
+  let unsupportedSent = 0
+  const countUnsupported = () => { unsupportedSent++ }
+  socket.on('message', countUnsupported)
+  for (const action of [shell('choose', { ref: 'r1', value: 'approve' }), shell('press', { ref: 'r1', key: 'Enter' }), shell('scroll', { ref: 'r1', direction: 'left' }), shell('forward'), shell('drag', { from: 'r1', to: 'r2' }), shell('open-target', { target: 'review', id: 'review-id' }), shell('open-target', { target: 'shortcuts' }), shell('menu-open', { id: 'unknown-menu' })]) {
+    assert.equal((await f.post({ v: 1, action })).result.error.code, 'unavailable')
+  }
+  socket.off('message', countUnsupported)
+  assert.equal(unsupportedSent, 0)
+  await run(shell('menu-choose', { ref: 'r1' }), { ...view, effect: 'menu-choose', overlay: 'approval' }, 'unavailable')
+  await run(shell('menu-close'), { ...view, effect: 'menu-close' })
+  await run(shell('trail'), { ...view, trail })
+  await run(shell('trail'), { ...view, trail: [{ screen: 'home', selection: null }] }, 'invalid')
+  await run(shell('focus', { pane: 'dock' }), { ...view, focus: 'agents' })
+  await run(shell('focus', { pane: 'dock' }), { ...view, focus: 'chat' }, 'stale')
+  await run(shell('open-target', { target: 'report', id: 'exact-id' }), { ...view, screen: 'reports', selection: 'exact-id' })
+  await run(shell('open-target', { target: 'report', id: 'exact-id' }), { ...view, screen: 'reports', selection: 'sample' }, 'stale')
+  await run(shell('open-target', { target: 'agent', id: 'exact-id' }), { ...view, screen: 'work', selection: 'exact-id' }, 'stale')
+  await run(shell('open-target', { target: 'agent', id: 'exact-id' }), { ...view, visible: false, screen: 'agent', selection: 'exact-id' }, 'unavailable')
+  await run(shell('menu-open', { id: 'screens' }), { ...menu, revision: 2 }, 'stale')
+  for (const malformed of [
+    { ...menu, menu: undefined }, { ...menu, controls: [{ ...controls[0], gestures: ['click', 'click'] }] },
+    { ...menu, menu: 'unknown-menu' }, { ...spotlight, menu: 'screens' }, { ...spotlight, menus: [] }, { ...view, effect: 'send' },
+    { ...view, menus: [{ id: 'screens', label: 'Screens', value: 'private' }] }, { ...view, trail: [{ ...trail[0], value: 'private' }] },
+  ]) assert.equal(isUiDriveView(malformed), false)
+})
+
+test('opening a routine target attests only its exact visible selection on the routines screen', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const action = { kind: 'shell', op: 'open-target', target: 'routine', id: 'routine.123' }
+  const observe = async (observed: object, code?: string, changeOwner?: boolean) => {
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action })
+    const request = await next
+    assert.deepEqual(request.action, action)
+    if (changeOwner) f.changeOwner('next-owner')
+    answer(socket, request.id, { ok: true, view: { ...view, ...observed } })
+    const response = await pending
+    if (changeOwner) f.changeOwner('first-owner')
+    if (code) assert.equal(response.result.error?.code, code)
+    return response
+  }
+
+  const opened = await observe({ screen: 'routines', selection: 'routine.123' })
+  assert.equal(opened.status, 200)
+  assert.equal(opened.result.ok, true)
+  assert.equal(opened.result.view.screen, 'routines')
+  assert.equal(opened.result.view.selection, 'routine.123')
+  assert.equal((await observe({ screen: 'routines', selection: 'routine.other' }, 'stale')).result.error.code, 'stale')
+  assert.equal((await observe({ screen: 'routine', selection: 'routine.123' }, 'stale')).result.error.code, 'stale')
+  assert.equal((await observe({ screen: 'routines', selection: 'routine.123', overlay: 'dialog' }, 'unavailable')).result.error.code, 'unavailable')
+  assert.equal((await observe({ screen: 'routines', selection: 'routine.123', visible: false }, 'unavailable')).result.error.code, 'unavailable')
+  assert.equal((await observe({ screen: 'routines', selection: 'routine.123' }, 'stale', true)).result.error.code, 'stale')
 })
 
 test('a configured workspace alias cannot switch the host to a different home, even before the first request', async t => {

@@ -1,7 +1,8 @@
-import { isUiDriveScreen, type UiDriveAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
+import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
-type Control = { key: string; owner: object; role: string; label: string; disabled: boolean }
+export type Control = { key: string; owner: object; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[] }
+export type ShellLanding = (observed: UiDriveObservation) => boolean
 /** A synchronous observation of the mounted window, not a prediction from its routing store. */
 export interface UiDriveObservation {
   screen: string
@@ -13,6 +14,13 @@ export interface UiDriveObservation {
   overlay: string | null
   /** Internal identity only; the drive replaces it with an opaque selection token. */
   selection: string | null
+  surface?: UiDriveView['surface']
+  menu?: string
+  menus?: UiDriveView['menus']
+  trail?: {screen: string; about?: string}[]
+  /** Only local component state, never projected. */
+  filter?: string
+  pointed?: string
   controls: Control[]
   /** A destination available via a named app navigation shortcut, rather than a rendered button. */
   shortcuts?: readonly Screen[]
@@ -25,6 +33,8 @@ interface WindowPort {
   navigate(screen: Screen): void
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
+  shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
+  takeover?(): number
   wait(): Promise<void>
   now?: () => number
 }
@@ -32,10 +42,10 @@ interface WindowPort {
 export type UiDriveResult = { ok: true; view: UiDriveView } | { ok: false; error: { code: string; message: string } }
 const fail = (code: string, message: string): UiDriveResult => ({ ok: false, error: { code, message } })
 const sameControl = (a: Control, b: Control) =>
-  a.owner === b.owner && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label
+  a.owner === b.owner && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.gestures?.join() === b.gestures?.join()
 const same = (a: UiDriveObservation, b: UiDriveObservation) =>
   a.owner === b.owner && a.screen === b.screen && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
-  a.selection === b.selection && a.controls.length === b.controls.length && a.controls.every((control, index) => sameControl(control, b.controls[index]!))
+  a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection && a.controls.length === b.controls.length && a.controls.every((control, index) => sameControl(control, b.controls[index]!))
 
 /** One drive per authenticated window epoch. Disposal revokes every ref and pending navigation. */
 export function createUiDrive(port: WindowPort) {
@@ -49,10 +59,15 @@ export function createUiDrive(port: WindowPort) {
   let routeChanges = 0
   let disposed = false
   let busy = false
+  let interruption = 0
   const refs = new Map<string, Control>()
   const revoke = () => { revision++; refs.clear() }
+  let intent = port.takeover?.()
   const capture = () => {
+    const nextIntent = port.takeover?.()
+    if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
+    if (busy && (!next.visible || (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight'))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -78,8 +93,9 @@ export function createUiDrive(port: WindowPort) {
   const viewOf = (observation: UiDriveObservation): UiDriveView => ({
     screen: observation.screen, revision, visible: observation.visible, focus: observation.focus,
     overlay: observation.overlay, selection: observation.selection === null ? null : `${epoch}:selection:${selectionNumber}`,
+    ...(observation.surface ? {surface: observation.surface} : {}), ...(observation.menu ? {menu: observation.menu} : {}),
   })
-  const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && !observation.overlay
+  const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && (!observation.overlay || observation.surface === 'spotlight')
   const stale = () => fail('stale', 'The window or its view has changed.')
   const unavailable = () => fail('unavailable', 'The screen or navigation is not currently available.')
   const now = port.now ?? Date.now
@@ -89,20 +105,60 @@ export function createUiDrive(port: WindowPort) {
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     const before = capture()
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
+    const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}) })
+    const read = (observation: UiDriveObservation): Extract<UiDriveResult, {ok: true}> => {
+      const controls = canRead(observation) ? observation.controls.slice(0,128).map((control, index) => {
+        const ref = `${epoch}:${revision}:${index}`
+        refs.set(ref, { ...control })
+        return project(control, ref)
+      }) : []
+      return { ok: true, view: { ...viewOf(observation), controls } }
+    }
     if (action.kind === 'read') {
-      const view = viewOf(before)
       if (action.within !== undefined) {
         const control = refs.get(action.within)
         if (!control || !canRead(before)) return stale()
-        return { ok: true, view: { ...view, controls: [{ ref: action.within, role: control.role, label: control.label, disabled: control.disabled }] } }
+        return { ok: true, view: { ...viewOf(before), controls: [project(control, action.within)] } }
       }
       if (!before.visible || (!before.owner && !before.overlay)) return unavailable()
-      const controls = canRead(before) ? before.controls.map((control, index) => {
-        const ref = `${epoch}:${revision}:${index}`
-        refs.set(ref, { ...control })
-        return { ref, role: control.role, label: control.label, disabled: control.disabled }
-      }) : []
-      return { ok: true, view: { ...view, controls } }
+      return read(before)
+    }
+    if (action.kind === 'shell') {
+      const ref = 'ref' in action ? action.ref : 'from' in action ? action.from : undefined
+      const issued = ref !== undefined ? refs.get(ref) : undefined
+      if (ref !== undefined && (!issued || !canRead(before) || !before.controls.some(c => sameControl(c, issued)))) return stale()
+      if (!canRead(before) || issued?.disabled || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
+      if (action.op === 'menu-list') return before.overlay || !before.menus ? unavailable() : { ok: true, view: { ...viewOf(before), menus: before.menus } }
+      if (action.op === 'trail') {
+        const places = before.trail
+        if (before.overlay || !places) return unavailable()
+        const view = viewOf(before)
+        const trail = places.map((stop, i) => ({ screen: stop.screen, selection: i === places.length - 1 ? view.selection : stop.about ? `${epoch}:${revision}:place:${i}` : null }))
+        return { ok: true, view: { ...view, trail } }
+      }
+      busy = true
+      const routeAt = routeChanges, intent = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
+      try {
+        const landed = port.shell?.(action, before, issued)
+        if (!landed) return unavailable()
+        const expectedRoute = currentRoute()
+        do {
+          if (disposed || signal?.aborted || routeChanges > routeAt + 1 || currentRoute() !== expectedRoute || intent !== port.takeover?.()) return stale()
+          const after = capture()
+          if (interruption !== safeAt) return unavailable()
+          if (after.owner && (after.routeKey === undefined || after.routeKey === expectedRoute) && landed(after)) {
+            const result = read(after)
+            const effect = effectOf(action.op)
+            // Only this ID-bearing operation may return an identifier, and only the caller's ID,
+            // after the semantic handler has verified its exact live row and committed selection.
+            return { ok: true, view: { ...result.view, ...(effect ? { effect } : {}),
+              ...(action.op === 'open-target' && action.id !== undefined ? { selection: action.id } : {}),
+            } }
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested shell state was not observed in time.')
+      } finally { busy = false }
     }
     let screen: Screen
     if (action.kind === 'click') {
@@ -110,19 +166,19 @@ export function createUiDrive(port: WindowPort) {
       // still entitled in this synchronous observation may resolve to a named destination.
       const issued = refs.get(action.ref)
       if (!issued || !canRead(before) || !before.controls.some(control => sameControl(control, issued))) return stale()
-      if (issued.disabled || issued.role !== 'button' || !isUiDriveScreen(issued.key)) return unavailable()
+      if (before.surface || issued.disabled || issued.role !== 'button' || !isUiDriveScreen(issued.key)) return unavailable()
       screen = issued.key
     } else screen = action.screen
-    if (!canRead(before) || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
+    if (before.surface || !canRead(before) || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
     if (before.screen === screen) return { ok: true, view: viewOf(before) }
     if (!before.controls.some(control => control.key === screen && !control.disabled) && !before.shortcuts?.includes(screen)) return unavailable()
     busy = true
-    const routeAt = routeChanges
+    const routeAt = routeChanges, intent = port.takeover?.()
     const deadline = now() + 2500
     try {
       port.navigate(screen)
       do {
-        if (disposed || signal?.aborted || routeChanges > routeAt + 1 || port.currentScreen() !== screen) return stale()
+        if (disposed || signal?.aborted || routeChanges > routeAt + 1 || intent !== port.takeover?.() || port.currentScreen() !== screen) return stale()
         const after = capture()
         if (!after.visible || after.overlay) return unavailable()
         if (after.screen === before.screen && after.owner !== null && after.owner !== before.owner) return stale()
@@ -135,4 +191,12 @@ export function createUiDrive(port: WindowPort) {
     }
   }
   return { run, dispose }
+}
+
+function effectOf(op: UiDriveShellAction['op']) {
+  switch (op) {
+    case 'menu-choose': case 'choose': case 'search': case 'back': case 'leave': case 'menu-close':
+    case 'type': case 'press': case 'hover': case 'scroll': return op
+    default: return undefined
+  }
 }

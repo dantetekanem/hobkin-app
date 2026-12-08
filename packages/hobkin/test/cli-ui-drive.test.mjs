@@ -225,3 +225,119 @@ test('a timeout aborts a single request and service refusal is not retried', { t
   assert.match(refused.stderr, /Could not reach/);
   assert.equal(requests.length, 1);
 });
+
+test('public shell grammar rejects unknown verbs, bad IDs, arbitrary input and invalid operands before HTTP', { timeout: 15000 }, async t => {
+  const { run, requests } = fixture(t);
+  for (const args of [
+    ['menu', '--help'], ['menu', 'open', '--help'], ['ui', 'press', '--help'], ['open', 'spotlight', '--help'],
+  ]) assert.equal((await run(...args)).status, 0, args.join(' '));
+  for (const args of [
+    ['menu'], ['menu', 'open'], ['menu', 'open', '#selector'], ['menu', 'choose', '--json'], ['menu', 'list', 'extra'], ['menu', 'close', '--json', '--json'],
+    ['ui', 'focus', 'window'], ['ui', 'search'], ['ui', 'search', 'a'.repeat(257)], ['ui', 'search', 'two', 'words'], ['ui', 'search', 'text\n'],
+    ['ui', 'press', 'Enter'], ['ui', 'press', 'Command+Enter', '--within', 'ref'], ['ui', 'press', 'Enter', '--within', '--json'],
+    ['ui', 'choose', 'ref', 'a'.repeat(129)], ['ui', 'type', 'ref', 'a'.repeat(4097)], ['ui', 'scroll', 'ref', 'auto'], ['ui', 'drag', 'same', 'same'],
+    ['ui', 'hover', 'invalid ref'], ['open', 'project'], ['open', 'agent', 'x/y'], ['open', 'world', 'extra'], ['open', 'https://example.test'], ['open', 'host.action'],
+  ]) {
+    const result = await run(...args);
+    assert.notEqual(result.status, 0, args.join(' '));
+    assert.match(result.stderr, /--help/);
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('public shell verbs use only versioned bounded payloads; unsupported and stale operations are not retried', { timeout: 15000 }, async t => {
+  const { run, requests } = fixture(t, () => Response.json({ ok: false, error: { code: 'stale', message: token } }));
+  const cases = [
+    [['menu', 'list'], { op: 'menu-list' }], [['menu', 'open', 'screens'], { op: 'menu-open', id: 'screens' }],
+    [['menu', 'choose', 'route-ref'], { op: 'menu-choose', ref: 'route-ref' }], [['menu', 'close'], { op: 'menu-close' }],
+    ...['back', 'forward', 'trail', 'leave'].map(op => [['ui', op], { op }]),
+    [['ui', 'focus', 'dock'], { op: 'focus', pane: 'dock' }], [['ui', 'search', 'filters only'], { op: 'search', text: 'filters only' }],
+    [['open', 'spotlight'], { op: 'spotlight' }], [['open', 'world'], { op: 'open-target', target: 'world' }],
+    [['open', 'agent', 'stable-id'], { op: 'open-target', target: 'agent', id: 'stable-id' }],
+    [['ui', 'choose', 'ref', 'open'], { op: 'choose', ref: 'ref', value: 'open' }], [['ui', 'type', 'ref', 'query'], { op: 'type', ref: 'ref', text: 'query' }],
+    [['ui', 'press', 'Escape', '--within', 'ref'], { op: 'press', ref: 'ref', key: 'Escape' }],
+    [['ui', 'scroll', 'ref', 'down'], { op: 'scroll', ref: 'ref', direction: 'down' }], [['ui', 'hover', 'ref'], { op: 'hover', ref: 'ref' }],
+    [['ui', 'drag', 'ref', 'other'], { op: 'drag', from: 'ref', to: 'other' }],
+  ];
+  for (const [args] of cases) {
+    const result = await run(...args, '--json');
+    assert.notEqual(result.status, 0, args.join(' '));
+    assert.match(result.stderr, /stale/);
+    assert.doesNotMatch(result.stderr, /fixture-secret-token/);
+    assert.equal(result.stdout, '');
+  }
+  assert.deepEqual(requests.map(request => request.body), cases.map(([, action]) => ({ v: 1, action: { kind: 'shell', ...action } })));
+});
+
+test('public shell receipts must contain the observed scoped menu, destination or focus; human and JSON output show only projected fields', async t => {
+  let observed = { ...view, menus: [{ id: 'screens', label: 'Screens' }] };
+  const { root, run } = fixture(t, (_req, _body, root) => Response.json({ ok: true, windowId: 'fixture-window', home: root, view: observed }));
+  assert.match((await run('menu', 'list')).stdout, /Menu screens  Screens/);
+  observed = { ...view, surface: 'menu', menu: 'screens', controls: [{ ref: 'route-ref', role: 'button', label: 'Work', disabled: false, gestures: ['choose'] }] };
+  const opened = await run('menu', 'open', 'screens', '--json');
+  assert.equal(opened.status, 0, opened.stderr);
+  assert.deepEqual(JSON.parse(opened.stdout), { ok: true, windowId: 'fixture-window', home: root, view: observed });
+  assert.match((await run('menu', 'open', 'screens')).stdout, /route-ref.*Work.*\[choose\]/);
+  assert.notEqual((await run('menu', 'open', 'agents')).status, 0);
+  observed = { ...view, focus: 'agents' };
+  assert.equal((await run('ui', 'focus', 'dock')).status, 0);
+  assert.notEqual((await run('ui', 'focus', 'agent')).status, 0);
+  observed = { ...view, screen: 'world' };
+  assert.equal((await run('open', 'world')).status, 0);
+  assert.notEqual((await run('open', 'mind')).status, 0);
+  observed = { ...view, trail: [{ screen: 'work', selection: null }, { screen: 'home', selection: null }] };
+  assert.match((await run('ui', 'trail')).stdout, /Trail: work\nTrail: home/);
+  observed = { ...view, overlay: 'spotlight', surface: 'spotlight', controls: [{ ...view.controls[0], gestures: ['hover'] }] };
+  assert.equal((await run('open', 'spotlight')).status, 0);
+  observed = { ...observed, controls: [{ ...view.controls[0], gestures: ['execute'] }] };
+  assert.notEqual((await run('open', 'spotlight')).status, 0);
+  observed = { ...view, menus: [{ id: 'screens', label: token }] };
+  const leaked = await run('menu', 'list');
+  assert.notEqual(leaked.status, 0);
+  assert.doesNotMatch(leaked.stdout + leaked.stderr, /fixture-secret-token/);
+});
+
+
+test('shell effect receipts bind the actual operation, scoped post-effect state and exact requested entity', async t => {
+  let observed = { ...view, screen: 'agent', selection: 'different-id' };
+  const { run, requests } = fixture(t, (_req, _body, root) => Response.json({ ok: true, windowId: 'fixture-window', home: root, view: observed }));
+  const check = async (success, ...args) => {
+    const before = requests.length;
+    const result = await run(...args, '--json');
+    assert.equal(requests.length, before + 1);
+    if (success) assert.equal(result.status, 0, result.stderr);
+    else { assert.notEqual(result.status, 0, args.join(' ')); assert.equal(result.stdout, ''); }
+  };
+  await check(false, 'open', 'agent', 'wanted-id');
+  observed.selection = 'wanted-id';
+  await check(true, 'open', 'agent', 'wanted-id');
+  observed = { ...view, overlay: 'spotlight', surface: 'spotlight' };
+  await check(false, 'ui', 'search', 'private query');
+  observed.effect = 'type';
+  await check(false, 'ui', 'search', 'private query');
+  observed.effect = 'search';
+  await check(true, 'ui', 'search', 'private query');
+  observed.effect = 'type';
+  await check(true, 'ui', 'type', 'ref', 'private query');
+  observed = { ...view, effect: 'type' };
+  await check(false, 'ui', 'type', 'ref', 'private query');
+  observed = { ...view, screen: 'work', effect: 'menu-choose' };
+  await check(true, 'menu', 'choose', 'route-ref');
+  observed.effect = 'back';
+  await check(false, 'menu', 'choose', 'route-ref');
+  await check(true, 'ui', 'back');
+  observed = { ...view, effect: 'press' };
+  await check(true, 'ui', 'press', 'Escape', '--within', 'ref');
+  await check(false, 'ui', 'press', 'Enter', '--within', 'ref');
+  observed = { ...view, effect: 'choose' };
+  await check(false, 'ui', 'choose', 'ref', 'delete');
+  await check(true, 'ui', 'choose', 'ref', 'open');
+  observed = { ...view, trail: [{ screen: 'home', selection: null }] };
+  await check(false, 'ui', 'forward');
+  await check(false, 'ui', 'drag', 'ref', 'other');
+  observed = { ...view, effect: 'hover', surface: 'spotlight', overlay: 'spotlight' };
+  await check(true, 'ui', 'hover', 'ref');
+  observed.effect = 'scroll';
+  await check(true, 'ui', 'scroll', 'ref', 'down');
+  await check(false, 'ui', 'scroll', 'ref', 'left');
+});

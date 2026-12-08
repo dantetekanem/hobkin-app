@@ -155,6 +155,7 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
                     <button
                       type="button"
                       aria-current={active ? 'page' : undefined}
+                      data-ui-drive-tab={!tab.integration ? tab.id : undefined}
                       aria-label={tab.label}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
@@ -526,6 +527,7 @@ const AgentItem = memo(function AgentItem({ agent, index, at, moved, known, stil
       transition={agentEntry(still)}
       type="button"
       data-menu-agent
+      data-ui-drive-agent={agent.id}
       aria-current={active ? 'page' : undefined}
       aria-label={labelOf(agent)}
       title={agent.title}
@@ -647,6 +649,7 @@ function GridMember({ agent, named, open, toward, known, still, layoutDependency
       transition={agentEntry(still)}
       type="button"
       data-menu-grid-agent={agent.id}
+      data-ui-drive-agent={agent.id}
       aria-label={labelOf(agent)}
       title={agent.title}
       onMouseDown={(event) => event.preventDefault()}

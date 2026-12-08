@@ -37,7 +37,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while (['ui', 'open', 'ludicrous', 'integrations', 'settings', 'agents'].includes(options.command) && values.length) {
+  while (['ui', 'open', 'menu', 'ludicrous', 'integrations', 'settings', 'agents'].includes(options.command) && values.length) {
     const flag = values.shift();
     if (flag === '--within' && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -136,7 +136,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(UI_DRIVE_HELP);
     return 0;
   }
-  if (options.command === 'ui' || options.command === 'open') {
+  if (options.command === 'ui' || options.command === 'open' || options.command === 'menu') {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;

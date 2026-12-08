@@ -6,6 +6,7 @@ import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { spotlightFields } from './shell-spotlight.ts'
 import { focusHome } from './focus-home.ts'
 import { useSpotlightTargets, type SpotlightTarget } from './spotlight-entries.ts'
 import { searchSpotlight, type SpotlightKind } from './spotlight-search.ts'
@@ -87,6 +88,21 @@ function Panel() {
     target.go()
   }
 
+  const filter = (value: string) => {
+    setText(value)
+    setChosenId(null)
+    list.current?.scrollTo({ top: 0 })
+  }
+  useLayoutEffect(() => {
+    const owner = field.current
+    if (!owner || !present) return
+    spotlightFields.set(owner, { text, chosen: rows[chosen]?.id,
+      rows: rows.map(row => ({ key: row.id, title: row.title, destination: row.drive === 'tip' ? undefined : row.drive, tip: row.drive === 'tip' ? row.detail : undefined })),
+      filter, point: setChosenId, close,
+    })
+    return () => { spotlightFields.delete(owner) }
+  })
+
   const move = (delta: 1 | -1) => {
     if (rows.length === 0) return
     setChosenId(rows[(chosen + delta + rows.length) % rows.length]!.id)
@@ -153,12 +169,7 @@ function Panel() {
               autoComplete="off"
               spellCheck={false}
               value={text}
-              onChange={(event) => {
-                setText(event.target.value)
-                // A new search starts on its best match.
-                setChosenId(null)
-                list.current?.scrollTo({ top: 0 })
-              }}
+              onChange={(event) => filter(event.target.value)}
               placeholder="Search screens, reports, tips, agents and more"
               className="min-w-0 flex-1 bg-transparent font-heading text-[17px] tracking-[-0.01em] outline-none select-text placeholder:text-muted-foreground"
             />
@@ -227,6 +238,7 @@ function Row({ id, target, chosen, still, onPoint, onChoose }: RowProps) {
       id={id}
       role="option"
       aria-selected={chosen}
+      data-spotlight-key={target.id}
       data-chosen={chosen}
       // The pointer and the arrows share one choice. A click keeps the keyboard in the field.
       onPointerMove={() => {

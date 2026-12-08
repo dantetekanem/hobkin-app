@@ -195,6 +195,7 @@ function OnePage() {
   return (
     // In the split the page's gutter is the chat's, and it travels there with the split (`pageGutter`).
     <motion.div
+      data-ui-drive-shown-agent={shown ?? undefined}
       className="relative flex h-full flex-col"
       onKeyDown={split ? undefined : upToAgents}
       initial={false}

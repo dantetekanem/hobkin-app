@@ -39,6 +39,8 @@ import { useView } from './view-store.ts'
 export type SpotlightMark = { icon: LucideIcon } | { hood: { hue: number; mood: Mood; asking: boolean } }
 
 export interface SpotlightTarget extends SpotlightEntry {
+  /** Built-in navigation only. Contributions cannot register CLI handlers. */
+  drive?: { screen: string; id?: string } | 'tip'
   mark: SpotlightMark
   /** The keys that open it from anywhere, shown at the end of its row. */
   keys?: string
@@ -185,6 +187,7 @@ function screenTargets(outOfMenu: readonly string[]): SpotlightTarget[] {
     const at = menu.indexOf(id)
     return {
       id: `screen:${id}`,
+      drive: [...PLACES_BEFORE, 'settings', 'integrations'].includes(id) ? { screen: id } : undefined,
       kind: 'screen',
       title: screen.label,
       detail: line,
@@ -221,6 +224,7 @@ const NERD_STATS_TARGET: SpotlightTarget = {
 function agentTarget(agent: RunningAgent): SpotlightTarget {
   return {
     id: `agent:${agent.id}`,
+    drive: { screen: 'agent', id: agent.id },
     kind: 'agent',
     title: agent.title,
     detail: agent.asks ?? `${agent.project} · ${agent.doing}`,
@@ -237,6 +241,7 @@ function agentTarget(agent: RunningAgent): SpotlightTarget {
 function projectTarget(project: WorkProject): SpotlightTarget {
   return {
     id: `project:${project.slug}`,
+    drive: { screen: 'project', id: project.slug },
     kind: 'project',
     title: project.name,
     detail: project.slug === project.name ? 'Project' : `Project · ${project.slug}`,
@@ -253,6 +258,7 @@ function reportTarget(report: Report, now: number): SpotlightTarget {
   const at = timeOf(report.at)
   return {
     id: `report:${report.id}`,
+    drive: { screen: 'reports', id: report.id },
     kind: 'report',
     title: report.title,
     detail: at === null ? sourceOf(report) : `${sourceOf(report)} · ${waited(at, now)} ago`,
@@ -269,6 +275,7 @@ function reportTarget(report: Report, now: number): SpotlightTarget {
 function routineTarget(routine: Routine): SpotlightTarget {
   return {
     id: `routine:${routine.id}`,
+    drive: { screen: 'routines', id: routine.id },
     kind: 'routine',
     title: routine.title,
     detail: routine.enabled ? howOften(routine) : `${howOften(routine)} · off`,
@@ -326,7 +333,7 @@ function usePartTargets(): SpotlightTarget[] {
 
 /** Untimed reference in existing search. Tips explain; selecting one never runs the feature. */
 const TIP_REFERENCE: SpotlightTarget[] = Object.entries(lessons).map(([id, lesson]) => ({
-  id: `tip:${id}`, kind: 'tip', title: lesson.title, detail: lesson.text,
+  id: `tip:${id}`, kind: 'tip', drive: 'tip', title: lesson.title, detail: lesson.text,
   keywords: ['tip', ...id.split('-')], mark: { icon: FileText }, go: () => {},
 }))
 
@@ -354,7 +361,7 @@ export function useSpotlightTargets(): SpotlightTarget[] {
       ...newestFirst(reports).map((report) => reportTarget(report, now)),
       ...routines.map(routineTarget),
       ...rows.map((row) => actionTarget(row, now)),
-      ...fromParts,
+      ...fromParts.map(entry => ({ ...entry, drive: undefined })),
       ...workflows.filter(pressable).map(workflowTarget),
     ]
   }, [outOfMenu, agents, projects, reports, routines, rows, fromParts, workflows, reviewedScreens])

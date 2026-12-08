@@ -48,7 +48,7 @@ export function ProofScreen({ layout: given }: ProofScreenProps = {}) {
   }, [])
 
   return (
-    <div ref={root} className={SCREEN_SCROLLER}>
+    <div ref={root} data-ui-drive-selection={shown.live ? shown.run?.id : undefined} className={SCREEN_SCROLLER}>
       <div ref={frame} tabIndex={-1} className={`${layout === 'side' ? WIDE_COLUMN : SCREEN_COLUMN} @container flex flex-col gap-5 pb-20 outline-none`}>
         {shown.run ? (
           <PageRun run={shown.run} now={shown.now} live={shown.live} complete={shown.complete} layout={layout} frame={frame} />

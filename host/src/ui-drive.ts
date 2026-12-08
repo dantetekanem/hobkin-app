@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
-import { isUiDriveScreen, isUiDriveView, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveView } from '#shared/protocol/ui-drive.ts'
+import { isUiDriveScreen, isUiDriveView, UI_DRIVE_MENUS, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const errors = {
   'no-window': 'No connected Hobkin window supports this request.',
@@ -37,6 +37,54 @@ interface Pending {
 
 const bytesOf = (data: RawData | string) => typeof data === 'string' ? Buffer.byteLength(data) : Array.isArray(data) ? data.reduce((n, b) => n + b.byteLength, 0) : data.byteLength
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const deferredTarget = (target: string) => ['canvas', 'review', 'integration', 'shortcuts'].includes(target)
+/** The grammar reserves some operations for future reviewed handlers; do not dispatch them. */
+function unsupportedShell(action: UiDriveShellAction): boolean {
+  switch (action.op) {
+    case 'forward': case 'drag': return true
+    case 'choose': return action.value !== 'open'
+    case 'press': return action.key !== 'Escape'
+    case 'scroll': return action.direction !== 'up' && action.direction !== 'down'
+    case 'open-target': return deferredTarget(action.target)
+    case 'menu-open': return !UI_DRIVE_MENUS.some(id => id === action.id)
+    default: return false
+  }
+}
+
+/** Explicit acknowledgments: a rendered target is not permission to invoke a host command. */
+function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDriveError | undefined {
+  if (view.effect !== undefined && view.effect !== action.op) return 'invalid'
+  switch (action.op) {
+    case 'menu-list': return view.menus && !view.overlay ? undefined : 'invalid'
+    case 'menu-open': return view.surface === 'menu' && view.menu === action.id && view.controls ? undefined : 'stale'
+    case 'menu-close': return view.effect === action.op && !view.overlay && view.surface !== 'menu' ? undefined : 'stale'
+    case 'trail': return view.trail && !view.overlay ? undefined : 'invalid'
+    case 'back': case 'leave': return view.effect === action.op && !view.overlay ? undefined : 'unavailable'
+    case 'forward': return 'unavailable' // no forward trail in the current window
+    case 'focus': {
+      if (view.overlay) return 'unavailable'
+      const panes: Record<typeof action.pane, string[]> = { chat: ['chat'], dock: ['agents'], agent: ['agent-chat'], canvas: ['canvas', 'screen'] }
+      return view.focus && panes[action.pane].includes(view.focus) ? undefined : 'stale'
+    }
+    case 'spotlight': return view.surface === 'spotlight' && view.controls ? undefined : 'stale'
+    case 'search': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'stale'
+    case 'menu-choose': return view.effect === action.op && !view.overlay ? undefined : 'stale'
+    case 'choose': return view.effect === action.op && action.value === 'open' && !view.overlay ? undefined : 'unavailable'
+    case 'type': case 'hover': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
+    case 'scroll': return view.effect === action.op && (action.direction === 'up' || action.direction === 'down') && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
+    case 'press': return view.effect === action.op && action.key === 'Escape' && !view.overlay ? undefined : 'unavailable'
+    case 'open-target': {
+      if (action.target === 'spotlight') return view.surface === action.target && view.controls ? undefined : 'stale'
+      if (view.overlay || deferredTarget(action.target)) return 'unavailable'
+      const target = action.target
+      const screen = target === 'report' ? 'reports' : target === 'routine' ? 'routines' : target
+      const selectionMatches = target === 'routine' ? view.selection === action.id : action.id === undefined || view.selection === action.id
+      return view.screen === screen && selectionMatches ? undefined : 'stale'
+    }
+    case 'drag': return 'unavailable'
+  }
+}
 
 /** One private, non-replayed request; never use the state/broadcast channel for a window action. */
 export class UiDrive {
@@ -82,6 +130,7 @@ export class UiDrive {
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
+    if (action.kind === 'shell' && unsupportedShell(action)) return uiDriveFailure('unavailable')
     let target: [WebSocket, WindowSeat] | null = null
     for (const entry of this.seats) {
       if (entry[0].readyState !== entry[0].OPEN) continue
@@ -131,7 +180,18 @@ export class UiDrive {
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
     const { action } = call.request
     if (!view.visible && action.kind !== 'state') return fail('unavailable')
-    if (view.overlay && (action.kind === 'open' || action.kind === 'click' || (action.kind === 'read' && view.controls?.length))) return fail('unavailable')
+    // A named, reviewed surface has its own controls, never those of the covered page. Other overlays
+    // cannot attest a mutation or publish controls/trail; state may still tell the caller one is open.
+    if (view.visible) {
+      if (view.surface === 'shortcuts') return fail('unavailable') // not yet reviewed
+      if ((view.overlay || view.surface) && (action.kind === 'open' || action.kind === 'click')) return fail('unavailable')
+      if (view.overlay && (view.trail || (!view.surface && (view.controls?.length || action.kind === 'shell')))) return fail('unavailable')
+    }
+    if (action.kind !== 'shell' && view.effect !== undefined) return fail('invalid')
+    if (view.visible && action.kind === 'shell') {
+      const code = shellReceiptError(action, view)
+      if (code) return fail(code)
+    }
     if (action.kind === 'click' && !isUiDriveScreen(view.screen)) return fail('invalid')
     if (action.kind === 'read' && !view.controls) return fail('invalid')
     if (view.revision < seat.revision || (action.kind === 'open' && view.screen !== action.screen)) return fail('stale')
