@@ -107,6 +107,8 @@ import { Canvases, canvasHandlers } from './canvases.ts'
 import * as widgetStore from 'hobkin/src/cli/widgets.mjs'
 import { HomeWidgets, widgetHandlers } from './home-widgets.ts'
 import { Nudges } from './nudge.ts'
+import { UiDrive } from './ui-drive.ts'
+import { uiDriveHttp } from './ui-drive-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
 import { reportHandlers } from './reports.ts'
@@ -658,6 +660,12 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const sync = new StateSync(facts())
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
+  const uiDrive = new UiDrive({ root, captureEpoch: () => {
+    if (owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath) return null
+    const execution = owner.captureExecution()
+    return execution?.home === root ? execution.epoch : null
+  } })
+  const serveUiDrive = uiDriveHttp(token, uiDrive)
   const lookAgain = () => void signIn.refresh().catch((error: unknown) => log(`Could not ask Pi about models: ${error instanceof Error ? error.message : String(error)}`))
 
   const limits = () => {
@@ -1463,6 +1471,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       const { jobs } = message as { jobs?: unknown }
       if (!watchedJobs(jobs)) return socket.close(CLOSE.badMessage, 'Bad watch')
       windows.watch(socket, jobs)
+    } else if (message?.type === 'ui-receipt') {
+      uiDrive.receipt(socket, message, data)
     } else if (message?.type === 'shown') {
       // How soon a reply's first words showed in the window, kept as facts in hobkin's event log. One not kept is
       // dropped with the connection left open, and a write problem never reaches the window.
@@ -1559,6 +1569,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     origins: options.origins ?? [APP_ORIGIN, ...(dev ? [DEV_UI_ORIGIN] : [])],
     dev,
     serve: (request, response) =>
+      serveUiDrive(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||
       canvases.serve(request, response),
@@ -1576,6 +1587,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       startEvidence()
       for (const turn of turns.catchUp()) send(socket, turn)
       if (questions.current()) send(socket, { type: 'ask', question: questions.current() })
+      uiDrive.open(socket, request.url)
       socket.on('message', (data) => void receive(socket, data))
       // With nobody connected, nobody is there. hobkin then keeps its questions for later.
       socket.on('close', () => {
@@ -1589,6 +1601,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
   })
   writeHostFile(root, { pid: process.pid, port: server.port, token })
+  uiDrive.pinHome()
   openWhenReady()
   lookAgain()
   loadedIntegrations.start()
@@ -1664,6 +1677,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     url: socketUrl(server.port),
     close: () => {
       closing ??= (async () => {
+        uiDrive.close()
         questions.close()
         signIn.cancel()
         options.programSignIns?.close()

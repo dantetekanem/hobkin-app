@@ -17,6 +17,7 @@ import type { SignInState } from './signin.ts'
 import type { WireSnapshot } from './snapshot.ts'
 import type { ShownMessage } from './timings.ts'
 import type { TurnEvent } from './turn.ts'
+import type { UiDriveReceipt, UiDriveRequest } from './ui-drive.ts'
 import type { WorkState } from './work.ts'
 
 /** JSON messages over one WebSocket. See _specs/000-product/architecture.md, "Protocol between UI and host". */
@@ -183,8 +184,8 @@ export interface AgentRequestFailedMessage {
   type: 'agent-request-failed'
 }
 
-export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage | AgentRequestFailedMessage
-export type ClientMessage = CommandMessage | PresenceMessage | ShownMessage | WatchMessage
+export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage | AgentRequestFailedMessage | UiDriveRequest
+export type ClientMessage = CommandMessage | PresenceMessage | ShownMessage | WatchMessage | UiDriveReceipt
 
 /** Close codes the host uses. 4000 to 4999 are free for applications. */
 export const CLOSE = {

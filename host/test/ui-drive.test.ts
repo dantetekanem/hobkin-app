@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { WebSocket } from 'ws'
+import type { UiDriveRequest, UiDriveView } from '#shared/protocol/ui-drive.ts'
+import { APP_ORIGIN, createToken, DEV_UI_ORIGIN } from '../src/access.ts'
+import { writeHostFile, type HostAddress } from '../src/host-file.ts'
+import { listen } from '../src/server.ts'
+import { UiDrive } from '../src/ui-drive.ts'
+import { uiDriveHttp } from '../src/ui-drive-http.ts'
+
+const view: UiDriveView = { screen: 'work', revision: 3, visible: true, focus: 'stage', overlay: null, selection: null }
+const open = { v: 1, action: { kind: 'open', screen: 'work' } }
+
+/** Real HTTP, socket admission and host-file credentials. No runtime, plugins or desktop are started. */
+async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'ui-drive-')))
+  const home = join(temp, 'chosen home')
+  mkdirSync(home)
+  const root = join(temp, 'workspace-alias')
+  symlinkSync(home, root)
+  let epoch: string | null = 'first-owner'
+  const drive = new UiDrive({ root, captureEpoch: () => epoch, timeoutMs })
+  const token = createToken()
+  const server = await listen({ port: 0, token, origins: [APP_ORIGIN], dev: false, serve: uiDriveHttp(token, drive, inputTimeoutMs), onConnection: (socket, request) => {
+    drive.open(socket, request.url)
+    socket.on('message', data => drive.receipt(socket, JSON.parse(String(data)), data))
+  } })
+  writeHostFile(root, { pid: process.pid, token, port: server.port })
+  drive.pinHome()
+  const address = JSON.parse(readFileSync(join(root, 'client', 'host.json'), 'utf8')) as HostAddress
+  const sockets: WebSocket[] = []
+  t.after(async () => {
+    drive.close()
+    for (const socket of sockets) socket.terminate()
+    await server.close()
+    rmSync(temp, { recursive: true, force: true })
+  })
+  const window = async (path = '/?ui=1', origin: string = APP_ORIGIN) => {
+    const url = new URL(path, `ws://127.0.0.1:${address.port}`)
+    url.searchParams.set('token', address.token)
+    const socket = new WebSocket(url, { origin })
+    sockets.push(socket)
+    await once(socket, 'open')
+    return socket
+  }
+  const post = async (body: unknown = open, headers: Record<string, string> = {}, selected = root) => {
+    const target = JSON.parse(readFileSync(join(selected, 'client', 'host.json'), 'utf8')) as HostAddress
+    const response = await fetch(`http://127.0.0.1:${target.port}/ui/run`, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${target.token}`, 'x-hobkin-home': encodeURIComponent(realpathSync(selected)), ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body), signal: AbortSignal.timeout(2500),
+    })
+    assert.equal(response.headers.get('access-control-allow-origin'), null)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return { status: response.status, result: await response.json() }
+  }
+  return { home, root, address, window, post, changeOwner: (next: string | null) => { epoch = next } }
+}
+
+async function requested(socket: WebSocket) {
+  const [bytes] = await once(socket, 'message', { signal: AbortSignal.timeout(1500) })
+  const request = JSON.parse(String(bytes)) as UiDriveRequest
+  assert.deepEqual(Object.keys(request).sort(), ['action', 'home', 'id', 'type', 'windowId'])
+  assert.equal(request.type, 'ui-request')
+  return request
+}
+
+const answer = (socket: WebSocket, id: string, receipt: object = { ok: true, view }) => socket.send(JSON.stringify({ type: 'ui-receipt', id, ...receipt }))
+
+test('only the admitted, opted-in regular window receives the request; success needs its matching receipt', async t => {
+  const f = await fixture(t)
+  await assert.rejects(f.window('/?ui=1', 'https://elsewhere.invalid'), /403/)
+  const others = await Promise.all(['/', '/voice?ui=1', '/browser?ui=1', '/?ui=0', '/?ui=1&ui=1'].map(path => f.window(path)))
+  let overheard = 0
+  for (const other of others) other.on('message', () => { overheard++ })
+  assert.equal((await f.post()).result.error.code, 'no-window')
+  const socket = await f.window()
+  const next = requested(socket)
+  const opened = f.post()
+  const request = await next
+  assert.deepEqual(request.action, open.action)
+  assert.equal(request.home, f.root, 'the WS request uses the home in hello, including its spelling')
+  answer(others[0]!, request.id, { ok: true, view: { ...view, revision: 20 } })
+  answer(socket, 'expired-id', { ok: true, view: { ...view, revision: 80 } })
+  assert.equal((await f.post()).result.error.code, 'unavailable', 'a second action is not queued')
+  answer(socket, request.id)
+  assert.deepEqual(await opened, { status: 200, result: { ok: true, home: f.home, windowId: request.windowId, view } })
+  assert.equal(overheard, 0)
+})
+
+test('origin, credentials, copied host addresses, oversized bodies and unknown operations fail before dispatch', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  let sent = 0
+  socket.on('message', () => { sent++ })
+  const copied = join(f.root, '..', 'copied-workspace')
+  mkdirSync(join(copied, 'client'), { recursive: true })
+  copyFileSync(join(f.home, 'client', 'host.json'), join(copied, 'client', 'host.json'))
+  assert.equal((await f.post(open, {}, copied)).result.error.code, 'stale')
+  for (const [headers, status] of [
+    [{ authorization: 'Bearer fixture-foreign-token' }, 401], [{ origin: APP_ORIGIN }, 403], [{ origin: 'null' }, 403],
+    [{ 'x-hobkin-home': '' }, 409], [{ 'x-hobkin-home': encodeURIComponent(`${f.home}-foreign`) }, 409],
+  ] as const) {
+    const result = await f.post(open, headers as Record<string, string>)
+    assert.equal(result.status, status)
+    assert.equal(result.result.ok, false)
+    assert.ok(!JSON.stringify(result.result).includes(f.home))
+  }
+  for (const body of ['not json', null, { v: 2, action: { kind: 'state' } }, { ...open, home: f.root },
+    ...[{ kind: 'state', name: 'command' }, { kind: 'click', ref: 'a' }, { kind: 'open', screen: 'private-info' },
+      { kind: 'read', within: 'secret\n\t' }, { kind: 'read', within: 'r'.repeat(257) }].map(action => ({ v: 1, action }))]) {
+    const { status, result } = await f.post(body)
+    assert.equal(status, 400)
+    assert.equal(result.error.code, 'invalid')
+    assert.ok(!JSON.stringify(result).includes('private-info'))
+  }
+  assert.equal((await f.post('x'.repeat(65_536))).status, 413)
+  assert.equal(sent, 0)
+})
+
+test('a configured workspace alias cannot switch the host to a different home, even before the first request', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const replacement = join(f.home, '..', 'replacement')
+  mkdirSync(join(replacement, 'client'), { recursive: true })
+  copyFileSync(join(f.home, 'client', 'host.json'), join(replacement, 'client', 'host.json'))
+  const alias = join(replacement, '..', 'new-alias')
+  symlinkSync(replacement, alias)
+  renameSync(alias, f.root)
+  let sent = 0
+  socket.on('message', data => { sent++; answer(socket, JSON.parse(String(data)).id) })
+  assert.equal((await f.post()).result.error?.code, 'stale')
+  assert.equal(sent, 0)
+})
+
+test('read relays an opaque ref identically; wrong screen, hidden and malformed receipts cannot attest a view', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const ref = 'r/[]?&=@%'.padEnd(256, '!')
+  const next = requested(socket)
+  const reading = f.post({ v: 1, action: { kind: 'read', within: ref } })
+  const request = await next
+  assert.deepEqual(request.action, { kind: 'read', within: ref })
+  const controls = [{ ref, role: 'button', label: 'Work', disabled: false }]
+  answer(socket, request.id, { ok: true, view: { ...view, controls } })
+  assert.deepEqual((await reading).result.view.controls, controls)
+  for (const [reply, code] of [
+    [{ ok: true, view: { ...view, screen: 'home' } }, 'stale'], [{ ok: true, view: { ...view, visible: false } }, 'unavailable'],
+    [{ ok: true, view: { ...view, overlay: 'dialog' } }, 'unavailable'],
+    [{ ok: true, view: { ...view, revision: 2 } }, 'stale'], [{ ok: true, view: { ...view, revision: -1 } }, 'invalid'],
+    [{ ok: true, view: { ...view, secret: 'secret-text' } }, 'invalid'], [{ ok: true, view: { ...view, controls: [{ ...controls[0], label: f.address.token }] } }, 'invalid'],
+    [{ ok: true, view: { ...view, controls: [{ ...controls[0], value: 'secret-text' }] } }, 'invalid'],
+    [{ ok: true, view: { ...view, controls: Array(129).fill(controls[0]) } }, 'invalid'],
+    [{ ok: false, error: { code: 'stale', message: 'secret-text' } }, 'stale'],
+    [{ ok: false, error: { code: 'secret-text', message: 'secret-text' } }, 'invalid'],
+  ] as const) {
+    const next = requested(socket)
+    const pending = f.post()
+    answer(socket, (await next).id, reply)
+    const { result } = await pending
+    assert.equal(result.error.code, code)
+    assert.ok(!JSON.stringify(result).includes('secret-text'))
+  }
+})
+
+test('hidden state carries no refs, focus, overlay or selection; a hidden read cannot succeed', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const hidden = { ...view, visible: false, focus: 'chat', overlay: 'dialog', selection: 'hidden-id', controls: [{ ref: 'r1', role: 'button', label: 'Private label', disabled: false }] }
+  for (const kind of ['state', 'read']) {
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action: { kind } })
+    answer(socket, (await next).id, { ok: true, view: hidden })
+    const { result } = await pending
+    if (kind === 'read') assert.equal(result.error.code, 'unavailable')
+    else assert.deepEqual(result.view, { screen: 'work', revision: 3, visible: false, focus: null, overlay: null, selection: null })
+  }
+})
+
+test('an incomplete HTTP body times out without dispatching or retaining a window operation', async t => {
+  const f = await fixture(t, 5000, 50)
+  const socket = await f.window()
+  let delivered = 0
+  socket.on('message', () => { delivered++ })
+  const partial = httpRequest(`http://127.0.0.1:${f.address.port}/ui/run`, { method: 'POST', headers: {
+    'content-type': 'application/json', authorization: `Bearer ${f.address.token}`, 'x-hobkin-home': encodeURIComponent(f.home),
+  } })
+  const receiving = once(partial, 'response', { signal: AbortSignal.timeout(1500) })
+  partial.write('{"v":1,')
+  try {
+    const [response] = await receiving
+    assert.equal(response.statusCode, 408)
+    response.resume()
+    assert.equal(delivered, 0)
+  } finally { partial.destroy() }
+})
+
+test('size is enforced on chunked bodies and on the raw receipt, not just its parsed view', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const chunked = httpRequest(`http://127.0.0.1:${f.address.port}/ui/run`, { method: 'POST', headers: {
+    'content-type': 'application/json', authorization: `Bearer ${f.address.token}`, 'x-hobkin-home': encodeURIComponent(f.home),
+  } })
+  const received = once(chunked, 'response', { signal: AbortSignal.timeout(1500) })
+  chunked.write(' '.repeat(3000))
+  chunked.end(' '.repeat(3000))
+  const [tooLarge] = await received
+  assert.equal(tooLarge.statusCode, 413)
+  tooLarge.resume()
+  const next = requested(socket)
+  const pending = f.post()
+  const { id } = await next
+  socket.send(' '.repeat(65_536) + JSON.stringify({ type: 'ui-receipt', id, ok: true, view }))
+  assert.equal((await pending).result.error.code, 'invalid')
+})
+
+test('loss of live owner, change of epoch and a second window invalidate receipts instead of choosing a fallback', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  f.changeOwner(null)
+  assert.equal((await f.post()).result.error.code, 'unavailable')
+  f.changeOwner('first-owner')
+  const next = requested(socket)
+  const pending = f.post()
+  const request = await next
+  f.changeOwner('next-owner')
+  answer(socket, request.id)
+  assert.equal((await pending).result.error.code, 'stale')
+  const other = await f.window()
+  assert.equal((await f.post()).result.error.code, 'ambiguous-window')
+  const closed = once(socket, 'close')
+  socket.close()
+  await closed
+  const another = requested(other)
+  const navigation = f.post()
+  await another
+  const replacement = await f.window()
+  let replayed = 0
+  replacement.on('message', () => { replayed++ })
+  assert.equal((await navigation).result.error.code, 'stale')
+  assert.equal(replayed, 0)
+})
+
+test('a timed-out or disconnected request is never re-sent to this or a replacement socket', async t => {
+  const f = await fixture(t, 100)
+  const socket = await f.window()
+  const next = requested(socket)
+  const pending = f.post()
+  const request = await next
+  assert.equal((await pending).result.error.code, 'timeout')
+  assert.equal((await f.post()).result.error.code, 'unavailable', 'the first operation may still be running in that window')
+  answer(socket, request.id) // late, releases the seat but cannot satisfy any other request
+  const again = requested(socket)
+  const followup = f.post()
+  const fresh = await again
+  assert.notEqual(fresh.id, request.id)
+  answer(socket, request.id)
+  socket.close()
+  assert.equal((await followup).result.error.code, 'stale')
+  const replacement = await f.window()
+  const prompted = requested(replacement)
+  const inspect = f.post({ v: 1, action: { kind: 'state' } })
+  const only = await prompted
+  assert.deepEqual(only.action, { kind: 'state' })
+  assert.notEqual(only.windowId, fresh.windowId)
+  answer(replacement, only.id)
+  assert.equal((await inspect).result.ok, true)
+})
+
+test('the scripted app host routes a CLI open to its opted-in regular window and returns the observed view', async t => {
+  const { hostFor, afterTest, Client } = await import('./support.ts')
+  const host = await hostFor(t, { integrationFolder: [], keychain: false, scripted: { reply: () => ({ text: 'Fixture' }) } })
+  const address = JSON.parse(readFileSync(join(host.root, 'client', 'host.json'), 'utf8')) as HostAddress
+  const observer = await Client.connect(host)
+  afterTest(t, () => observer.close())
+  await observer.live()
+  const run = () => fetch(`http://127.0.0.1:${address.port}/ui/run`, { method: 'POST', body: JSON.stringify(open), signal: AbortSignal.timeout(2500),
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${address.token}`, 'x-hobkin-home': encodeURIComponent(realpathSync(host.root)) },
+  }).then(response => response.json())
+  assert.equal((await run()).error.code, 'no-window', 'an ordinary connection without ui=1 is not an action target')
+  const window = new WebSocket(`${host.url}/?token=${address.token}&ui=1`, { origin: DEV_UI_ORIGIN })
+  afterTest(t, () => window.close())
+  let windowId: string | undefined
+  window.on('message', bytes => {
+    const message = JSON.parse(String(bytes))
+    if (message.type !== 'ui-request') return
+    assert.deepEqual(message.action, open.action)
+    windowId = message.windowId
+    answer(window, message.id)
+  })
+  await once(window, 'open')
+  assert.deepEqual(await run(), { ok: true, home: realpathSync(host.root), windowId, view })
+  assert.ok(windowId)
+  assert.ok(!observer.received.some(message => message.type === 'ui-request'))
+})
