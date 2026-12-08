@@ -2,12 +2,18 @@ import { join } from 'node:path';
 import { CHECK_USAGE, parseCheckArgs, runCheck, stopProof } from './check.mjs';
 import { runFolder } from './record.mjs';
 import { setupProof } from './setup.mjs';
+import { LIST_USAGE, SHOW_USAGE, runInspectCommand } from './inspect-command.mjs';
 
-const USAGE = `${CHECK_USAGE}\n       hobkin proof stop <id>\n       hobkin proof setup`;
+const USAGE = `${CHECK_USAGE}\n       hobkin proof stop <id>\n       hobkin proof setup\n       ${LIST_USAGE}\n       ${SHOW_USAGE}`;
 
-/** `hobkin proof check | stop | setup`. A check prints its run in a line of JSON and exits 0 only when it holds. */
+/** A check exits 0 only when it holds; list and show inspect saved results without checking a model. */
 export async function runProofCommand(home, args, output, { signals = process } = {}) {
   const [command, ...rest] = args;
+  if (args.length === 0 || (rest.length === 0 && ['help', '--help', '-h'].includes(command))) {
+    output.write(`${USAGE}\n\nlist and show inspect local proof records without starting or stopping a check.\n`);
+    return 0;
+  }
+  if (command === 'list' || command === 'show') return runInspectCommand(home, command, rest, output);
   if (command === 'check') {
     const options = parseCheckArgs(rest);
     const controller = new AbortController();

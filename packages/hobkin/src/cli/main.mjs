@@ -133,6 +133,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  integrations list [--active] [--json]  list full integrations from the running host, including which are active\n');
     output.write('  settings list [--json] | get KEY [--json] | revision [--json]  inspect saved window preferences without changing them\n');
     output.write('  settings set KEY VALUE --if-version REV [--json]  save one supported visual preference without claiming the window applied it\n');
+    output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
     output.write(UI_DRIVE_HELP);
     return 0;
   }
@@ -322,7 +323,9 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   }
   if (options.command === 'proof') {
     const { runProofCommand } = await import('./proof/commands.mjs');
-    return runProofCommand(resolveDataRoot(options.root), options.args, output, { signals: dependencies.signals });
+    const [verb] = options.args;
+    const inspect = !verb || ['list', 'show', 'help', '--help', '-h'].includes(verb);
+    return runProofCommand(inspect ? options.root : resolveDataRoot(options.root), options.args, output, { signals: dependencies.signals });
   }
   if (options.command === 'work') {
     const { printWorkCommand } = await import('./work/commands.mjs');
