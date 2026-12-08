@@ -119,6 +119,7 @@ import { reportOutlineHttp } from './report-outline-http.ts'
 import { ReminderReader, reminderHandlers } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
+import { ludicrousPlanHttp } from './ludicrous-plan-http.ts'
 import { poolHandlers } from './pool.ts'
 import { proofToolsHandlers } from './setup-proof.ts'
 import { setupNeedsHandlers } from './setup-needs.ts'
@@ -682,6 +683,12 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const serveIntegrationInventory = integrationInventoryHttp(token, () => uiDrive.home, () => {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return { catalog: loadedIntegrations.catalog(), reviewedScreens: loadedIntegrations.reviewedScreens(server.port) }
+  })
+  const serveLudicrousPlan = ludicrousPlanHttp(token, () => {
+    const home = uiDrive.home
+    const execution = owner.captureExecution()
+    if (!server || !home || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath) return null
+    return { home, epoch: execution.epoch, state: ludicrous.publishedFor(execution.app.ludicrous) }
   })
   const serveReportOutline = reportOutlineHttp(token, () => {
     const home = uiDrive.home
@@ -1598,6 +1605,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
       serveIntegrationInventory(request, response) ||
+      serveLudicrousPlan(request, response) ||
       serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||

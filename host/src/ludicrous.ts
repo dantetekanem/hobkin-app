@@ -32,6 +32,7 @@ export class LudicrousKeeper {
   /** The run and the tiers as last read, or undefined before a running hobkin was read. */
   state: LudicrousState | undefined = undefined
   private json = ''
+  private producer: LudicrousConductor | undefined
   private last = -Infinity
   private timer: NodeJS.Timeout | null = null
   private readonly poll: NodeJS.Timeout
@@ -57,6 +58,12 @@ export class LudicrousKeeper {
     this.timer.unref()
   }
 
+  /** Returns the cached frame only for the concrete conductor that produced it. */
+  publishedFor(conductor: LudicrousConductor | null | undefined): LudicrousState | undefined {
+    if (this.closed || !conductor || conductor !== this.producer) return undefined
+    return this.state
+  }
+
   /** Reads the conductor's view now, and tells the host only when it changed. */
   read(): LudicrousState | undefined {
     const conductor = this.options.conductor()
@@ -69,6 +76,7 @@ export class LudicrousKeeper {
       return this.state
     }
     const json = JSON.stringify(view)
+    this.producer = conductor
     if (json !== this.json) {
       this.json = json
       this.state = view

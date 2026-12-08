@@ -147,10 +147,74 @@ test('status and project checks follow a verified migration through canonical ho
   assert.equal(JSON.parse(cli(alias, 'check', 'outer-only', '--json')).clean, false);
 });
 
+test('plan show reads only the exact authenticated host receipt and labels planner defaults', async t => {
+  const { root, base } = setup(t);
+  const alias = join(base, 'alias');
+  symlinkSync(root, alias);
+  const token = 'fixture-secret-token';
+  mkdirSync(join(root, 'client'));
+  writeFileSync(join(root, 'client', 'host.json'), JSON.stringify({ port: 12345, token }));
+  const areas = [{ id: 'one', name: 'First area', summary: null, depends: [] }, { id: 'two', name: 'Second area', summary: 'Visible summary', depends: ['one'] }];
+  const questions = [{ id: 'q1', question: 'Which choice?', options: [{ id: 'a', label: 'Choice A' }, { id: 'b', label: 'Choice B' }], pick: 'b', why: 'Planner rationale' }];
+  const run = { id: 'r1', slug: 'harbor', name: 'Published title', phase: 'plan-ready', tier: 30, planned: true, plan: { areas, questions } };
+  const receipt = { ok: true, home: realpathSync(root), run };
+  const requests = [];
+  let response = receipt;
+  let status = 200;
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return Response.json(response, { status });
+  };
+  assert.deepEqual(await inspect(alias, 'plan', 'show', 'r1'), { source: 'live-published-plan', liveVerified: true, approvalVerified: false, run });
+  assert.equal(requests.length, 1);
+  const [{ url, options }] = requests;
+  assert.equal(url, 'http://127.0.0.1:12345/ludicrous/plan/show');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.redirect, 'manual');
+  assert.deepEqual(options.headers, { authorization: `Bearer ${token}`, 'x-hobkin-home': encodeURIComponent(realpathSync(root)), 'content-type': 'application/json' });
+  assert.deepEqual(JSON.parse(options.body), { run: 'r1' });
+  const text = await runLudicrousInspect(alias, ['plan', 'show', 'r1']);
+  assert.match(text, /Published title/);
+  assert.match(text, /depends on: one/);
+  assert.match(text, /Choice B \(planner recommendation\)/);
+  assert.match(text, /approval not verified/);
+  assert.ok(!text.includes(token) && !text.includes(root));
+  response = { ...receipt, run: { ...run, phase: 'stopped' } };
+  assert.equal((await inspect(root, 'plan', 'show', 'r1')).run.phase, 'stopped');
+  const malformed = [
+    { ...receipt, home: base },
+    { ...receipt, run: { ...run, id: 'r2' } },
+    { ...receipt, run: { ...run, phase: 'building' } },
+    { ...receipt, run: { ...run, name: '\u001b[31mspoof' } },
+    { ...receipt, run: { ...run, name: token } },
+    { ...receipt, run: { ...run, command: 'private' } },
+    { ...receipt, run: { ...run, plan: { areas, questions: [{ ...questions[0], pick: 'missing' }] } } },
+  ];
+  const unavailable = /Published plan unavailable from the selected live Hobkin host for that exact run/;
+  for (const bad of malformed) {
+    response = bad;
+    await assert.rejects(inspect(root, 'plan', 'show', 'r1'), unavailable);
+  }
+  for (const refused of [302, 401, 404, 503]) {
+    status = refused;
+    response = { error: `${token} ${root} private shell error` };
+    await assert.rejects(inspect(root, 'plan', 'show', 'r1'), unavailable);
+  }
+  const before = requests.length;
+  rmSync(join(root, 'client', 'host.json'));
+  mkdirSync(join(root, 'ludicrous', 'r1'), { recursive: true });
+  writeFileSync(join(root, 'ludicrous', 'r1', 'run.json'), JSON.stringify(run));
+  await assert.rejects(inspect(root, 'plan', 'show', 'r1'), unavailable);
+  assert.equal(requests.length, before);
+});
+
 test('invalid operations and unexpected arguments are rejected', async t => {
   const { root } = setup(t);
   assert.match(cli(root, 'help'), /Ludicrous mode \(read only\)/);
-  for (const args of [['plan'], ['check'], ['status', 'other'], ['tiers', '--json', '--json']]) {
+  assert.match(cli(root, 'help'), /ludicrous plan show RUN \[--json\]/);
+  for (const args of [['plan'], ['plan', 'show'], ['plan', 'approve', 'r1'], ['plan', 'show', '-'], ['plan', 'show', '../r1'], ['plan', 'show', 'r1\n'], ['plan', 'show', 'r1'.repeat(129)], ['plan', 'show', 'r1', 'r2'], ['plan', 'show', 'r1', '--json', '--json'], ['check'], ['status', 'other'], ['tiers', '--json', '--json']]) {
     await assert.rejects(runLudicrousInspect(root, args));
   }
 });
