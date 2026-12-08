@@ -109,6 +109,7 @@ import { HomeWidgets, widgetHandlers } from './home-widgets.ts'
 import { Nudges } from './nudge.ts'
 import { UiDrive } from './ui-drive.ts'
 import { uiDriveHttp } from './ui-drive-http.ts'
+import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
 import { reportHandlers } from './reports.ts'
@@ -666,6 +667,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     return execution?.home === root ? execution.epoch : null
   } })
   const serveUiDrive = uiDriveHttp(token, uiDrive)
+  const serveIntegrationInventory = integrationInventoryHttp(token, () => uiDrive.home, () => {
+    if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
+    return { catalog: loadedIntegrations.catalog(), reviewedScreens: loadedIntegrations.reviewedScreens(server.port) }
+  })
   const lookAgain = () => void signIn.refresh().catch((error: unknown) => log(`Could not ask Pi about models: ${error instanceof Error ? error.message : String(error)}`))
 
   const limits = () => {
@@ -1570,6 +1575,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     dev,
     serve: (request, response) =>
       serveUiDrive(request, response) ||
+      serveIntegrationInventory(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||
       canvases.serve(request, response),
