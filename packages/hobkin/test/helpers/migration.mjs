@@ -1,5 +1,5 @@
 import { removeAfterTests } from './fixture-home.mjs';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inventoryLegacy, sha256 } from '../../src/cli/migration/inventory.mjs';
@@ -7,8 +7,9 @@ import { MigrationJournal } from '../../src/cli/migration/journal.mjs';
 import { pinSession } from '../../src/cli/migration/adoption.mjs';
 
 const at = '2026-10-26T00:00:00Z';
-export async function migrationFixture(t, { malformed = false, failpoint, mutateState = () => {}, mutateTasks = () => {}, secondState = null, references = [] } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), 'hobkin-cutover-'));
+export async function migrationFixture(t, { malformed = false, failpoint, mutateState = () => {}, mutateTasks = () => {}, secondState = null, references = [], canonicalPaths = false } = {}) {
+  const temporary = mkdtempSync(join(tmpdir(), 'hobkin-cutover-'));
+  const directory = canonicalPaths ? realpathSync(temporary) : temporary;
   const home = join(directory, 'old');
   const root = join(directory, 'new');
   const put = (path, data) => {
@@ -76,7 +77,7 @@ export async function migrationFixture(t, { malformed = false, failpoint, mutate
     opened.push(journal);
     return journal;
   };
-  removeAfterTests(directory);
+  removeAfterTests(temporary);
   t.after(async () => {
     for (const journal of opened) await journal.close();
   });
