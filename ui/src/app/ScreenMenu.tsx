@@ -1,6 +1,6 @@
 import { Check, Compass, Download, ExternalLink, Flame, MessageSquarePlus, Presentation, Puzzle, RotateCw, Target, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, type Transition } from 'motion/react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { useWorkUi } from '@/features/work/store.ts'
@@ -16,6 +16,7 @@ import { askHobkin } from '@/features/home/Widgets.tsx'
 import { DOT, TILE, ToneDot } from '@/features/home/parts.tsx'
 import { useSettings } from '@/features/settings/store.ts'
 import { hasCard, menuIndicatorFor, type MenuIcon, type MenuIndicator, type MenuTone } from '@/integration/menu-indicator.ts'
+import { CommittedMenuIndicator, type MenuIndicatorSource } from '@/integration/committed-menu-indicator.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { ease, spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -114,14 +115,28 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const hostedWorkOn = useHost((state) => state.work?.enabled === true)
   const sampleWorkOn = useWorkUi((state) => state.sample.enabled)
   const workOn = live ? hostedWorkOn : sampleWorkOn
-  useHost(state => state.reviewedScreens)
-  useHost(state => state.integrationCatalog)
+  // Work's own pages keep Work's tab marked.
+  const onWorkPage = screen === 'world' || screen === 'yolo' || screen === 'ludicrous' || screen === 'project' || screen === 'proof'
+  const reviewedScreens = useHost(state => state.reviewedScreens)
+  const integrationCatalog = useHost(state => state.integrationCatalog)
+  const epoch = useHost(state => state.epoch)
+  const owner = useHost(state => state.owner)
+  const link = useHost(state => state.link)
+  const snapshotReady = useHost(state => state.snapshotReady)
   // Each integration's slice, for the status its menu tab shows (`menuIndicatorFor`).
   const slices = useHost(state => state.slices)
+  const tabNodes = useRef(new Map<string, HTMLButtonElement>())
   const main = screens().filter((tab) => inMenu(tab.id, outOfMenu))
   // The badge matches the Action Items screen exactly: the same filtered rows it lists, so it never reads "2" over an
   // empty list. Only genuine decisions wait on the user, both in the count and on the screen.
   const badges: Partial<Record<ScreenId, number>> = { actions: useActionCount() }
+  const menuTabs = main.map((tab) => ({
+    tab,
+    active: tab.id === screen || (onWorkPage && tab.id === 'work'),
+    badge: badges[tab.id],
+    status: live && tab.integration ? menuIndicatorFor(slices, tab.integration, tab.id) : null,
+  }))
+  const menuSource: MenuIndicatorSource = { epoch, owner, link, snapshotReady, integrationCatalog, reviewedScreens, slices }
   const canvas = useBoard(MAIN_CANVAS)
   const split = useSplit()
   const seen = useView((view) => view.canvasSeen[MAIN_CANVAS])
@@ -129,8 +144,6 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const { second, pillOn } = menuLayout({ screen, canvasOpen: isOpen(canvas), pill: pill !== null })
   // New each time the menu draws. The second row is centered, so what the menu draws again for can move its agents.
   const drawn = {}
-  // Work's own pages keep Work's tab marked.
-  const onWorkPage = screen === 'world' || screen === 'yolo' || screen === 'ludicrous' || screen === 'project' || screen === 'proof'
 
   return (
     <motion.div
@@ -142,52 +155,58 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
     >
       <Surface>
         <nav aria-label="Screens" className={ROW}>
-          {main.map((tab, at) => {
-            const active = tab.id === screen || (onWorkPage && tab.id === 'work')
-            const badge = badges[tab.id]
-            const status = live && tab.integration ? menuIndicatorFor(slices, tab.integration, tab.id) : null
+          {menuTabs.map(({ tab, active, badge, status }, at) => {
             const Icon = status?.icon ? MENU_ICON[status.icon] : tab.icon
             const shortcut = `⌘${at + 1}`
             return (
-              <Tooltip key={tab.id}>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-current={active ? 'page' : undefined}
-                      data-ui-drive-tab={!tab.integration ? tab.id : undefined}
-                      aria-label={tab.label}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        // A page opened from the menu starts a new trail.
-                        openMenuScreen(tab.id)
-                        useView.getState().engageCanvas()
-                        requestCanvasFocus()
-                      }}
-                      className={cn(ITEM, active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
-                    />
-                  }
-                >
-                  {active ? <Marker /> : null}
-                  <Icon className={cn('relative size-3.5', status?.tone ? TONE_TEXT[status.tone] : tab.id === 'work' && workOn && 'text-sun-fg')} aria-hidden="true" />
-                  {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
-                  {status ? <StatusChip status={status} /> : null}
-                  {badge ? (
-                    <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
-                      {badge}
-                    </span>
-                  ) : null}
-                </TooltipTrigger>
-                {/* The first row leads Command with a number's walk (`walkScreens`), so the tab at this place opens with this number.
-                    A tab that shows its name gets the shortcut alone; Home is only an icon, so it gets its name too. */}
-                {status && (status.title || hasCard(status)) ? (
-                  <StatusCard label={tab.label} shortcut={shortcut} status={status} />
-                ) : (
-                  <TooltipContent side="bottom">
-                    {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
-                  </TooltipContent>
-                )}
-              </Tooltip>
+              <Fragment key={tab.id}>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        ref={(node: HTMLButtonElement | null) => {
+                          if (node) tabNodes.current.set(tab.id, node)
+                          else tabNodes.current.delete(tab.id)
+                        }}
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        data-ui-drive-tab={!tab.integration ? tab.id : undefined}
+                        data-ui-drive-integration-tab={tab.integration ? tab.id : undefined}
+                        data-ui-drive-integration={tab.integration}
+                        aria-label={tab.label}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          // A page opened from the menu starts a new trail.
+                          openMenuScreen(tab.id)
+                          useView.getState().engageCanvas()
+                          requestCanvasFocus()
+                        }}
+                        className={cn(ITEM, active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
+                      />
+                    }
+                  >
+                    {active ? <Marker /> : null}
+                    <Icon className={cn('relative size-3.5', status?.tone ? TONE_TEXT[status.tone] : tab.id === 'work' && workOn && 'text-sun-fg')} aria-hidden="true" />
+                    {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
+                    {status ? <StatusChip status={status} /> : null}
+                    {badge ? (
+                      <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+                        {badge}
+                      </span>
+                    ) : null}
+                  </TooltipTrigger>
+                  {/* The first row leads Command with a number's walk (`walkScreens`), so the tab at this place opens with this number.
+                      A tab that shows its name gets the shortcut alone; Home is only an icon, so it gets its name too. */}
+                  {status && (status.title || hasCard(status)) ? (
+                    <StatusCard label={tab.label} shortcut={shortcut} status={status} />
+                  ) : (
+                    <TooltipContent side="bottom">
+                      {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+                {live && tab.integration ? <CommittedMenuIndicator id={tab.integration} screen={tab.id} nodes={tabNodes} indicator={status} source={menuSource} /> : null}
+              </Fragment>
             )
           })}
         </nav>

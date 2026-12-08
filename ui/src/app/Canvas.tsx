@@ -36,7 +36,8 @@ import { ScreenBoundary } from './ScreenBoundary.tsx'
 import { PAGE_TOP } from './screen-layout.ts'
 import { ScreenMenu } from './ScreenMenu.tsx'
 import { useStill } from './still.ts'
-import { partScreen } from '@/integration/screens.ts'
+import { partScreen, type PartScreen } from '@/integration/screens.ts'
+import { mountedIntegrationContent } from './integration-window.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { type CoreScreenId, type ScreenId } from './screens.ts'
 import { canvasGrowth, DIVIDER_WIDTH, pageInsetMove, useView, type ScreenMotion } from './view-store.ts'
@@ -128,9 +129,15 @@ const arrive: Variants = {
 }
 
 /** Mount inside Suspense, once the destination's scroller exists. */
-function ScreenContent({ screen, variants, resumed, children }: { screen: ScreenId; variants: Variants; resumed?: boolean; children: ReactNode }) {
+function ScreenContent({ screen, variants, resumed, integration, children }: { screen: ScreenId; variants: Variants; resumed?: boolean; integration?: PartScreen; children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null)
   useKeptPlace(screen, content)
+  useLayoutEffect(() => {
+    const node = content.current
+    if (!node || !integration) return
+    mountedIntegrationContent.set(node, integration)
+    return () => { mountedIntegrationContent.delete(node) }
+  }, [integration])
   return <motion.div ref={content} data-ui-drive-content={screen} className="h-full" variants={variants} initial={resumed ? false : 'enter'} animate="center">{children}</motion.div>
 }
 
@@ -197,7 +204,9 @@ export function Canvas() {
   const enteringAgent = screen === 'agent' && !needsModel
   const travelOf: Travel = { ...motionOf, still, agent: enteringAgent }
   // Every agent has the same page, a durable hobkin's and a run's (034-durable-hobkins).
-  const page = SCREEN_VIEWS[screen as CoreScreenId] ?? partScreen(screen)?.component
+  const builtin = SCREEN_VIEWS[screen as CoreScreenId]
+  const integration = builtin ? undefined : partScreen(screen)
+  const page = builtin ?? integration?.component
   // Another window can pause a page we are on, or the trail can return to one that stopped.
   // Keep the route and its keyboard shortcuts in agreement with the fallback we draw.
   useLayoutEffect(() => {
@@ -286,7 +295,7 @@ export function Canvas() {
           >
             <ScreenBoundary of={key}>
               <Suspense fallback={null}>
-                <ScreenContent screen={screen} variants={enteringAgent ? { enter: {}, center: { transition: agentEntry(still) } } : arrive} resumed={motionOf.resumed}>
+                <ScreenContent screen={screen} variants={enteringAgent ? { enter: {}, center: { transition: agentEntry(still) } } : arrive} resumed={motionOf.resumed} integration={needsModel || NOT_WIRED.has(screen) ? undefined : integration}>
                   {hasHost && !needsModel && NOT_WIRED.has(screen) ? <NotWiredYet screen={screen} /> : <View />}
                 </ScreenContent>
               </Suspense>

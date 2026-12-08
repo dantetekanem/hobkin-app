@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { shallow } from 'zustand/vanilla/shallow'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { useActionItems } from '@/features/actions/store.ts'
@@ -6,7 +6,8 @@ import { useNow } from '@/features/chat/use-now.ts'
 import { useReports } from '@/features/reports/store.ts'
 import { useRoutines } from '@/features/routines/store.ts'
 import { usePartChanges } from '@/integration/use-part-changes.ts'
-import { useAgents, useHostKept } from '@/lib/host/hooks.ts'
+import { commitHomeBatch } from '@/integration/observed-capabilities.ts'
+import { useAgents, useHost, useHostKept } from '@/lib/host/hooks.ts'
 import { keepSame } from '@/lib/host/keep-same.ts'
 import { initialHostState, type HostState } from '@/lib/host/state.ts'
 import { useDismissals } from './dismissals.ts'
@@ -81,11 +82,14 @@ export function useHomeModel(): HomeModel {
   const dismissed = useDismissals((state) => state.ids)
   // What an integration's part keeps of its own, such as a pull request the user ignored, read again as it changes.
   const partsChanged = usePartChanges()
-  const parts = useMemo(
-    () => homeParts(gatherHomeInput(now, homeHost(fields), reports, actions, routines, dismissed, NO_AGENTS)),
+  const epoch = useHost(state => state.epoch)
+  const input = useMemo(
+    () => gatherHomeInput(now, homeHost(fields), reports, actions, routines, dismissed, NO_AGENTS),
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the parts read their own state; the count says it changed.
-    [now, fields, reports, actions, routines, dismissed, partsChanged],
+    [now, fields, reports, actions, routines, dismissed, partsChanged, epoch],
   )
+  const parts = useMemo(() => homeParts(input), [input])
+  useLayoutEffect(() => commitHomeBatch(input.contributions, { epoch, integrationCatalog: fields.integrationCatalog, slices: fields.slices }), [input, epoch, fields.integrationCatalog, fields.slices])
   const held = useRef<HomeModel | null>(null)
   return useMemo(() => {
     held.current = keepSame(held.current, withAgents(parts, agents))

@@ -28,6 +28,8 @@ import type { WorkApp } from './work.ts'
 export interface IntegrationModule {
   /** The folder's name, which the manifest's id must equal. */
   folder: string
+  /** Loaded from a reviewed external folder, even when it contributes no window. */
+  external?: boolean
   window?: ReviewedWindow
   manifest: IntegrationManifest
   host?: HostPartFactory
@@ -107,10 +109,15 @@ function manifestProblem(manifest: unknown): string | null {
 /** Whether a folder holds an integration: not hidden, and a folder. */
 const isFolder = (path: string, name: string): boolean => !name.startsWith('.') && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
+interface Discovered extends IntegrationModule {
+  /** Kept separate from invocation: consent can expire while the host module is being imported. */
+  loadHost?: () => Promise<HostPartFactory>
+}
+
 /** Discovers manifests. A host module, including its top-level code, is only imported when the integration runs. */
-async function modulesIn(folder: string, log: (line: string) => void, reviewed?: ReviewedFolder): Promise<IntegrationModule[]> {
+async function modulesIn(folder: string, log: (line: string) => void, reviewed?: ReviewedFolder): Promise<Discovered[]> {
   if (!existsSync(folder)) return []
-  const found: IntegrationModule[] = []
+  const found: Discovered[] = []
   for (const name of readdirSync(folder).sort()) {
     const path = join(folder, name)
     if (!isFolder(path, name)) continue
@@ -128,13 +135,13 @@ async function modulesIn(folder: string, log: (line: string) => void, reviewed?:
         }
       }
       const hostFile = join(path, 'host.ts')
-      const host: HostPartFactory | undefined = existsSync(hostFile) ? async (context) => {
+      const loadHost = existsSync(hostFile) ? async () => {
         const factory = ((await import(pathToFileURL(hostFile).href)) as { default?: unknown }).default
         if (typeof factory !== 'function') throw Error('host.ts has no default export that is a function')
-        return (factory as HostPartFactory)(context)
+        return factory as HostPartFactory
       } : undefined
       const workflows = join(path, 'workflows')
-      found.push({ folder: name, manifest, window, ...(host ? { host } : {}), ...(isFolder(workflows, 'workflows') ? { workflows } : {}) })
+      found.push({ folder: name, manifest, external: !!reviewed, window, ...(loadHost ? { loadHost } : {}), ...(isFolder(workflows, 'workflows') ? { workflows } : {}) })
     } catch (error) {
       log(`The integration ${name} is left out: ${message(error)}`)
     }
@@ -144,7 +151,12 @@ async function modulesIn(folder: string, log: (line: string) => void, reviewed?:
 
 const isRefusal = (error: unknown): boolean => error instanceof Unavailable || (error instanceof Error && error.constructor.name === 'Unavailable')
 
-interface Installed extends IntegrationModule { active?: Running }
+interface Installed extends Discovered {
+  active?: Running
+  /** Plain declarations captured at admission; inspection never asks a module for them again. */
+  declaredScreens: string[]
+  declaredCommands: { id: string; runs: 'host' | 'view' }[]
+}
 
 interface Running {
   lifetime: AbortController
@@ -246,7 +258,11 @@ export class IntegrationHost {
         checkIntegration(manifest)
         if (host.installed.has(folder)) throw Error(`the app already has an integration named ${folder}`)
         for (const { id } of manifest.screens) if (screens.has(id)) throw Error(`${id} is a screen the app already has.`)
-        const entry: Installed = { ...module }
+        const entry: Installed = {
+          ...module,
+          declaredScreens: Array.from(manifest.screens, ({ id }) => id),
+          declaredCommands: Object.entries(manifest.commands).map(([id, { runs }]) => ({ id, runs })),
+        }
         if (!host.pauses.has(folder)) await host.activate(entry, false)
         host.installed.set(folder, entry)
         for (const { id } of manifest.screens) screens.add(id)
@@ -261,29 +277,47 @@ export class IntegrationHost {
     return [...this.installed.values()].map(({ manifest: { id, name, line }, active }) => ({ id, name, line, running: !!active }))
   }
 
-  private checkOwner(): void {
+  /** Installed declarations, the saved pause, and only this host's active handlers. A view handler is unknown here. */
+  inventoryDetails() {
+    return [...this.installed].map(([id, { active, external, declaredScreens, declaredCommands, workflows }]) => ({
+      id, paused: this.pauses.has(id), external: !!external,
+      declaredScreens: [...declaredScreens],
+      commands: declaredCommands.map(({ id, runs }) => ({
+        id, runs, available: !active ? false : runs === 'view' ? null : Object.hasOwn(active.handlers, id),
+      })),
+      workflowFolder: !!workflows,
+    }))
+  }
+
+  private checkOwner(guard?: () => void): void {
+    guard?.()
     if (this.closed) throw new Unavailable('The integration host is closed.')
     if (this.options.canChangeRunning?.() === false) throw new Unavailable('Open this home before changing its integrations.')
   }
 
+  private publishChange(): void {
+    if (!this.closed) this.options.changed()
+  }
+
   /** Serialize user changes (including async factories/cleanup). A failed change never prevents retrying. */
-  setRunning(id: string, running: boolean): Promise<void> {
+  setRunning(id: string, running: boolean, guard?: () => void): Promise<void> {
     const change = this.transition.then(async () => {
-      this.checkOwner()
+      this.checkOwner(guard)
       const entry = this.installed.get(id)
       if (!entry) throw new Unavailable(`There is no installed integration named ${id}.`)
       if (running === !!entry.active) return
       if (running) {
-        await this.activate(entry, true)
+        await this.activate(entry, true, guard)
       } else if (entry.active) {
         this.pauses.set(id, true)
         const { part, log, lifetime } = entry.active
         delete entry.active
         unregisterIntegration(entry.manifest)
         lifetime.abort()
-        await this.closePart(part, log)
+        // A guard checks the previous state: publish its commit now, not to a different owner after async teardown.
+        try { if (guard) this.publishChange() } finally { await this.closePart(part, log) }
       }
-      if (!this.closed) this.options.changed()
+      if (!guard) this.publishChange()
     })
     this.transition = change.catch(() => {})
     return change
@@ -293,8 +327,8 @@ export class IntegrationHost {
     try { await part.close?.() } catch (error) { log(`close failed: ${message(error)}`) }
   }
 
-  private async activate(entry: Installed, resume: boolean): Promise<void> {
-    const { manifest, host, workflows, window } = entry
+  private async activate(entry: Installed, resume: boolean, guard?: () => void): Promise<void> {
+    const { manifest, host, loadHost, workflows, window } = entry
     const { id } = manifest
     const options = this.options
     const log = (line: string) => options.log?.(`${id}: ${line}`)
@@ -329,7 +363,11 @@ export class IntegrationHost {
           return askWithin(options.ask!, { ...question, signal })
         } } : {}),
       }
-      part = host ? await host(context) : {}
+      guard?.()
+      const factory = loadHost ? await loadHost() : host
+      if (loadHost && resume) this.checkOwner(guard)
+      part = factory ? await factory(context) : {}
+      guard?.() // A factory may resolve after the request that started it is no longer current.
       if (!part || typeof part !== 'object') throw Error('host.ts did not give a part')
       const stray = Object.keys(part.handlers ?? {}).find((name) => !Object.hasOwn(manifest.commands, name))
       if (stray) throw Error(`host.ts handles ${stray}, which its manifest does not have`)
@@ -341,9 +379,9 @@ export class IntegrationHost {
       // A command may have captured its handlers before awaiting a hook; never invoke a since-closed part.
       const handlers = Object.fromEntries(Object.entries(part.handlers ?? {}).map(([name, handler]) => [name, (args: never) => { checkRunning(); return handler(args) }]))
       if (resume) {
-        this.checkOwner()
+        this.checkOwner(guard)
         if (this.serving) await part.start?.()
-        this.checkOwner()
+        this.checkOwner(guard) // No await between this check and registration, persistence and entry.active.
       }
       registerIntegration(manifest)
       try { if (resume) this.pauses.set(id, false) } catch (error) { unregisterIntegration(manifest); throw error }
@@ -353,6 +391,7 @@ export class IntegrationHost {
       if (part) await this.closePart(part, log)
       throw error
     }
+    if (guard) this.publishChange() // Same turn as the commit; do not recheck a guard against the new active state.
   }
 
   /** The ids of the integrations that loaded, in order. */

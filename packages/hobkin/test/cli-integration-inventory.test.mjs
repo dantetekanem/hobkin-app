@@ -42,7 +42,12 @@ test('CLI lists full catalog and active subset from authenticated production HTT
   let live = true;
   let catalog = [ { id: 'a', name: 'Alpha', running: true, line: token }, { id: 'b', name: 'Beta', running: false } ];
   const requests = [];
-  const serve = integrationInventoryHttp(token, () => root, () => live ? { catalog, reviewedScreens: [{ id: 'a-review', integration: 'a', url: token }] } : null);
+  const serve = integrationInventoryHttp(token, () => root, () => live ? {
+    catalog, epoch: 'fixture-owner',
+    reviewedScreens: catalog.some(row => row.id === 'a' && row.running) ? [{ id: 'a-review', integration: 'a', url: token }] : [],
+    details: catalog.map(({ id, running }) => ({ id, paused: !running, external: false,
+      declaredScreens: id === 'a' ? ['a-review'] : [], commands: [], workflowFolder: false })),
+  } : null);
   const server = createServer((req, res) => { requests.push(req.url); if (!serve(req, res)) res.writeHead(404).end(); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -58,7 +63,7 @@ test('CLI lists full catalog and active subset from authenticated production HTT
   });
   const all = await run('integrations', 'list', '--json', '--home', alias);
   assert.equal(all.status, 0, all.err);
-  const expected = [{ id: 'a', name: 'Alpha', running: true, screens: ['a-review'] }, { id: 'b', name: 'Beta', running: false, screens: [] }];
+  const expected = [{ id: 'a', name: 'Alpha', running: true, state: 'running', screens: ['a-review'] }, { id: 'b', name: 'Beta', running: false, state: 'paused', screens: [] }];
   assert.deepEqual(JSON.parse(all.out), expected);
   const active = await run('integrations', 'list', '--active', '--json');
   assert.equal(active.status, 0, active.err);

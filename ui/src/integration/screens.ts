@@ -15,6 +15,8 @@ export interface PartScreen {
   keywords: readonly string[]
   icon: LucideIcon
   component: ComponentType
+  /** Only a host-reviewed iframe (not a bundled component) has this URL. */
+  reviewedUrl?: string
 }
 
 /** The longest draft a reviewed screen may put in the composer. */
@@ -56,6 +58,7 @@ function ReviewedFrame({ screen }: { screen: ReviewedScreen }) {
   }, [])
   return createElement('iframe', {
     ref: frame, onLoad: showAppearance, title: screen.label, src: screen.url, sandbox: 'allow-scripts',
+    'data-ui-drive-reviewed-frame': '',
     referrerPolicy: 'no-referrer', className: 'block h-full w-full border-0 pt-(--page-top)',
   })
 }
@@ -81,7 +84,7 @@ export function partScreens(): readonly PartScreen[] {
     const key = JSON.stringify([screen.url, screen.label])
     const component = held?.frames.get(key) ?? (() => createElement(ReviewedFrame, { screen }))
     frames.set(key, component)
-    screens.push({ ...screen, icon: Puzzle, component })
+    screens.push({ ...screen, icon: Puzzle, component, reviewedUrl: screen.url })
   }
   held = { parts, reviewed, catalog, frames, screens }
   return screens

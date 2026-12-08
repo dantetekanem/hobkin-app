@@ -374,3 +374,49 @@ test('public richer reader projects static state and rejects nested covered rows
     assert.doesNotMatch(rejected.stderr, /fixture-secret-token/);
   }
 });
+
+test('integration wire CLI binds screen, pin and bounded capability observations to named requests', async t => {
+  const route = { id: 'fixture', screen: 'fixture.one' };
+  const landed = { ...view, screen: 'integration-screen', selection: `integration-screen:${route.screen}`, integrationRoute: route };
+  let observed = landed;
+  const { root, run, requests } = fixture(t, (_req, _body, root) => Response.json({ ok: true, windowId: 'w', home: root, view: observed }));
+  for (const args of [['report', 'one', '--screen', 'x'], ['integration', route.id, '--screen'], ['integration', route.id, '--screen', '#node'], ['integration', route.id, '--screen', 'a', '--screen', 'b']]) assert.notEqual((await run('open', ...args)).status, 0);
+  assert.equal(requests.length, 0);
+  const open = await run('open', 'integration', route.id, '--screen', route.screen, '--json');
+  assert.equal(open.status, 0, open.stderr);
+  assert.deepEqual(JSON.parse(open.stdout).view.integrationRoute, route);
+  assert.deepEqual(requests.at(-1).body.action, { kind: 'shell', op: 'open-target', target: 'integration', ...route });
+  assert.equal((await run('open', 'integration', route.id, '--json')).status, 0);
+  observed = { ...landed, selection: route.id };
+  assert.notEqual((await run('open', 'integration', route.id, '--json')).status, 0);
+  observed = { ...landed, integrationRoute: { ...route, id: 'other' } };
+  assert.notEqual((await run('open', 'integration', route.id, '--json')).status, 0);
+  observed = { ...view, effect: 'integration-menu', integrationMenu: { ...route, visible: true } };
+  const pin = await run('integrations', 'menu', 'show', route.id, '--screen', route.screen, '--json');
+  assert.equal(pin.status, 0, pin.stderr);
+  assert.deepEqual(JSON.parse(pin.stdout).view.integrationMenu, observed.integrationMenu);
+  assert.notEqual((await run('integrations', 'menu', 'hide', route.id, '--screen', route.screen, '--json')).status, 0);
+  const { runUiDrive } = await import('../src/cli/ui-drive.mjs');
+  const inspect = () => runUiDrive(root, { action: { kind: 'shell', op: 'integration-capabilities', id: route.id, epoch: 'first-owner' }, json: true });
+  const { controls: _controls, ...base } = view;
+  const capabilities = { integration: route.id, screens: [{ id: route.screen, pinned: false, rendered: false, kind: 'bundled' }], home: [{ kind: 'tile', ref: 0 }], spotlight: null };
+  observed = { ...base, integrationCapabilities: capabilities };
+  assert.deepEqual(JSON.parse(await inspect()).view.integrationCapabilities, capabilities);
+  assert.notEqual((await run('ui', 'state', '--json')).status, 0);
+  const spotCaps = { integration: route.id, scope: 'spotlight', screens: [], home: null, spotlight: [{ kind: 'tip', ref: 0 }] };
+  const spot = { screen: 'spotlight', visible: true, revision: 4, selection: null, focus: null, surface: 'spotlight', overlay: 'spotlight', overlayStack: ['spotlight'], integrationCapabilities: spotCaps };
+  observed = spot;
+  assert.deepEqual(JSON.parse(await inspect()).view, spot);
+  for (const forged of [{ ...spot, controls: [] }, { ...spot, screen: 'home' }, { ...spot, overlayStack: undefined }, { ...spot, integrationCapabilities: { ...spotCaps, home: [] } }]) {
+    observed = forged;
+    await assert.rejects(inspect(), /receipt|acknowledge/i);
+  }
+  for (const malformed of [{ ...capabilities, integration: 'other' }, { ...capabilities, screens: [capabilities.screens[0], capabilities.screens[0]] }, { ...capabilities, home: [{ kind: 'card', ref: 0, text: token }] }, { ...capabilities, home: [{ kind: 'unreviewed', ref: 0 }] }]) {
+    observed = { ...base, integrationCapabilities: malformed };
+    await assert.rejects(inspect(), /receipt|acknowledge/i);
+  }
+  for (const cover of [{ visible: false }, { overlayStack: ['dialog'] }, { surface: 'menu', menu: 'screens' }]) {
+    observed = { ...base, integrationCapabilities: capabilities, ...cover };
+    await assert.rejects(inspect(), /receipt|acknowledge/i);
+  }
+});

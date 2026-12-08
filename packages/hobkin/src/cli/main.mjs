@@ -132,7 +132,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  reports saved-run REPORT_ID [--json]  inspect a saved job’s steps without printing its private transcript; requires the running host\n');
     output.write('  ludicrous status | tiers | check PROJECT | plan show RUN [--json]  inspect state, tiers, a folder or the running host’s published plan; never starts or approves work\n');
     output.write('  agents list [--kind main|durable|job] [--json]  list agents by stable identity from the running host without waking them\n');
-    output.write('  integrations list [--active] [--json]  list full integrations from the running host, including which are active\n');
+    output.write((await import('./integration-inventory.mjs')).INTEGRATION_INVENTORY_HELP);
     output.write('  settings list [--json] | get KEY [--json] | revision [--json]  inspect saved window preferences without changing them\n');
     output.write('  settings set KEY VALUE --if-version REV [--json]  save one supported visual preference without claiming the window applied it\n');
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');

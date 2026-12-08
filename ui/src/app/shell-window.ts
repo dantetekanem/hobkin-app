@@ -10,6 +10,12 @@ import { worldAvailable } from '@/features/work/world-projects.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { requestCanvasFocus } from './focus.ts'
+import { changeIntegrationMenu, integrationDestination, openIntegration, shownIntegration } from './integration-window.ts'
+import { useSettings } from '@/features/settings/store.ts'
+import { windowParts } from '@/integration/registry.ts'
+import { partScreens } from '@/integration/screens.ts'
+import { currentContributionObservations, observedIntegrationCapabilities, type ObservedIndicator } from '@/integration/observed-capabilities.ts'
+import { currentMenuIndicator, isCurrentMenuTab } from '@/integration/committed-menu-indicator.ts'
 import { spotlightFields, type Destination } from './shell-spotlight.ts'
 import { shownTrail, stopOf } from './trail.ts'
 import type { Control, ShellLanding, UiDriveObservation } from './ui-drive.ts'
@@ -20,6 +26,15 @@ const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '
 const source = () => {
   const host = hostStore.getState()
   return isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected' ? host : null
+}
+const catalogIsCurrent = (before: ReturnType<typeof source>, parts: ReturnType<typeof windowParts>) => {
+  const current = source()
+  return !!before && !!current && current.epoch === before.epoch && current.owner === before.owner && current.integrationCatalog === before.integrationCatalog && current.reviewedScreens === before.reviewedScreens && windowParts() === parts
+}
+const driveDestination = (id: string, screen?: string) => {
+  const destination = integrationDestination(id, screen)
+  // These reserved route identities aren't all entries in the regular screen-menu catalog.
+  return destination && destination.id !== 'connect' && !destination.id.startsWith('agent:') && !destination.id.startsWith('project:') ? destination : undefined
 }
 const known = ({ screen, id }: Destination) => {
   if (id === undefined) return isUiDriveScreen(screen) || screen === 'mind' || screen === 'world'
@@ -117,6 +132,8 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       }
       return {...obs, owner: root, surface: 'spotlight', filter: port.text, pointed: port.chosen, controls}
     }
+    const integration = !obs.overlayStack?.length && shownIntegration(obs, drawn)
+    if (integration) obs = {...obs, selection: `integration-screen:${integration.id}`, integrationRoute: {id: integration.integration, screen: integration.id}}
     const menus = [{ id: 'screens', label: 'Screens' }, { id: 'agents', label: 'Agents' }, { id: 'dock', label: 'Agents dock' }].filter(row => drawn(rowOf(row.id)))
     const trail = shownTrail(useView.getState()).map(stop => ({screen: stop.screen === useView.getState().screen ? obs.screen : stop.screen, about: stop.about}))
     if (lens && (lens.owner !== obs.owner || rowOf(lens.id) !== lens.row || !drawn(lens.row))) reset()
@@ -138,6 +155,57 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       }
     }
     return {...obs, menus, trail, menu:lens.id, surface:'menu', controls}
+  }
+  function integrationCapabilities(id: string, observed: UiDriveObservation) {
+    const host = source()
+    if (!host || !observed.visible || !observed.owner || observed.routeKey !== main()?.dataset.activeCanvasScreen) return
+    const spot = observed.overlay === 'spotlight' && observed.surface === 'spotlight' && observed.overlayStack?.length === 1 && observed.overlayStack[0] === 'spotlight' ? spotlight() : null
+    if (!spot && (observed.overlay || observed.overlayStack?.length || observed.surface)) return
+    const entries = host.integrationCatalog?.filter(entry => entry.id === id)
+    if (entries?.length !== 1 || !entries[0]?.running) return
+    const registrations = windowParts()
+    const parts = registrations.filter(part => part.manifest.id === id)
+    if (parts.length > 1) return
+    const registration = parts[0] ?? entries[0]
+    const generation = observed.owner
+    const contributions = currentContributionObservations(id, generation)
+    if (spot) {
+      if (spot.root !== observed.owner || !contributions.spotlight || source() !== host || windowParts() !== registrations) return
+      const projected = observedIntegrationCapabilities(id, {registration, generation}, {integration:id, running:true, registration, generation, screens:[], spotlight:contributions.spotlight})
+      return projected && {...projected, scope:'spotlight' as const}
+    }
+    const nav = rowOf('screens')
+    if (!drawn(nav)) return
+    const preferences = useSettings.getState().screensOutOfMenu
+    const tabs = [...nav.querySelectorAll<HTMLElement>('button[data-ui-drive-integration-tab]')]
+    const admitted = partScreens().filter(screen => screen.integration === id)
+    const evidence: Parameters<typeof observedIntegrationCapabilities>[2] = {integration: id, running: true, registration, generation, screens: [], ...(observed.screen === 'home' ? {home:contributions.home} : {})}
+    const screens = []
+    const indicators = new Map<string, ObservedIndicator | null>()
+    for (const screen of admitted) {
+      if (!driveDestination(id, screen.id)) return
+      const matches = tabs.filter(tab => tab.dataset.uiDriveIntegrationTab === screen.id)
+      if (matches.length > 1 || matches.some(tab => tab.dataset.uiDriveIntegration !== id)) return
+      const tab = matches[0]
+      if (tab && !isCurrentMenuTab(id, screen.id, tab, nav)) return
+      const pinned = !preferences.includes(screen.id)
+      // An outgoing tab cannot certify an unpinned state before the shell removes it.
+      if (!pinned && tab) return
+      const rendered = pinned && drawn(tab)
+      if (rendered) {
+        const indicator = currentMenuIndicator(id, screen.id, tab, nav)
+        if ((indicator?.rows.length ?? 0) > 32) return
+        if (indicator !== undefined) indicators.set(screen.id, indicator)
+      }
+      screens.push({id: screen.id, pinned, rendered, kind: screen.reviewedUrl ? 'reviewed' as const : 'bundled' as const})
+    }
+    if (tabs.some(tab => tab.dataset.uiDriveIntegration === id && !admitted.some(screen => screen.id === tab.dataset.uiDriveIntegrationTab))) return
+    if (source() !== host || windowParts() !== registrations || rowOf('screens') !== nav || useSettings.getState().screensOutOfMenu !== preferences) return
+    const projected = observedIntegrationCapabilities(id, {registration, generation}, {...evidence, screens})
+    return projected && {...projected, screens:projected.screens.map(screen => {
+      const indicator = indicators.get(screen.id)
+      return indicator === undefined ? screen : {...screen, indicator}
+    })}
   }
   function shell(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined {
     const view = useView.getState()
@@ -194,7 +262,25 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       }
       return
     }
+    if (action.op === 'integration-menu') {
+      const host = source(), parts = windowParts(), nav = rowOf('screens')
+      if (!host || !driveDestination(action.id, action.screen)) return
+      const exactTab = () => {
+        if (!drawn(nav) || rowOf('screens') !== nav) return false
+        const matches = [...nav.querySelectorAll<HTMLElement>('button[data-ui-drive-integration-tab]')].filter(tab => tab.dataset.uiDriveIntegrationTab === action.screen)
+        return matches.length <= 1 && matches.every(tab => tab.dataset.uiDriveIntegration === action.id && isCurrentMenuTab(action.id, action.screen, tab, nav))
+      }
+      if (!exactTab()) return
+      const landed = changeIntegrationMenu(action.id, action.screen, action.visible, before, () => rowOf('screens'), drawn)
+      return landed && (observed => catalogIsCurrent(host, parts) && exactTab() && landed(observed))
+    }
     if (action.op === 'open-target') {
+      if (action.target === 'integration') {
+        const host = source(), parts = windowParts()
+        if (!host || !driveDestination(action.id, action.screen)) return
+        const landed = openIntegration(action.id, action.screen, drawn)
+        return landed && (observed => catalogIsCurrent(host, parts) && landed(observed))
+      }
       if (isUiDriveScreen(action.target) && !before.controls.some(c => !c.disabled && c.key === action.target) && !before.shortcuts?.some(s => s === action.target)) return
       if (action.target === 'world' && (!worldAvailable(source()?.work?.projects) || before.screen !== 'work' || !usable((before.owner as HTMLElement).querySelector('button[data-opens="world"]')))) return
       if (action.target === 'mind' && !source()) return
@@ -229,6 +315,6 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     return
   }
-  return { inspect, shell, reset }
+  return { inspect, shell, reset, integrationCapabilities }
 }
 const viewActiveSpotlight = () => useView.getState().spotlight

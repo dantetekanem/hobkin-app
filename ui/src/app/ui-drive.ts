@@ -18,6 +18,8 @@ export interface UiDriveObservation {
   selectedTab?: UiDriveView['selectedTab']
   /** Internal exact ID; ordinary projection uses its opaque selection token. */
   selectedEntity?: UiDriveView['selectedEntity']
+  /** Private mounted-route evidence; disclosed only after the integration open predicate lands. */
+  integrationRoute?: {id: string; screen: string}
   controlStates?: UiDriveView['controlStates']
   focusedControl?: UiDriveView['focusedControl']
   surface?: UiDriveView['surface']
@@ -40,6 +42,7 @@ interface WindowPort {
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
+  integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
   takeover?(): number
   wait(): Promise<void>
   now?: () => number
@@ -53,6 +56,7 @@ const same = (a: UiDriveObservation, b: UiDriveObservation) =>
   a.owner === b.owner && a.screen === b.screen && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
   a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection &&
   a.selectedEntity?.kind === b.selectedEntity?.kind && a.selectedEntity?.id === b.selectedEntity?.id && a.selectedTab === b.selectedTab && a.focusedControl === b.focusedControl &&
+  a.integrationRoute?.id === b.integrationRoute?.id && a.integrationRoute?.screen === b.integrationRoute?.screen &&
   JSON.stringify(a.overlayStack) === JSON.stringify(b.overlayStack) && JSON.stringify(a.controlStates) === JSON.stringify(b.controlStates) &&
   a.controls.length === b.controls.length && a.controls.every((control, index) => sameControl(control, b.controls[index]!))
 
@@ -116,6 +120,10 @@ export function createUiDrive(port: WindowPort) {
     }
   }
   const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && (!protectedView(observation) || (observation.surface === 'spotlight' && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === 'spotlight'))))
+  const currentWindow = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && observation.screen !== 'connect' && observation.screen === port.currentScreen() && observation.routeKey === currentRoute()
+  const canIntegrate = (observation: UiDriveObservation) => currentWindow(observation) && !protectedView(observation) && !observation.surface
+  const soleSpotlight = (observation: UiDriveObservation) => observation.overlay === 'spotlight' && observation.surface === 'spotlight' && observation.overlayStack?.length === 1 && observation.overlayStack[0] === 'spotlight'
+  const canInspectIntegration = (observation: UiDriveObservation) => canIntegrate(observation) || (currentWindow(observation) && soleSpotlight(observation))
   const stale = () => fail('stale', 'The window or its view has changed.')
   const unavailable = () => fail('unavailable', 'The screen or navigation is not currently available.')
   const now = port.now ?? Date.now
@@ -148,6 +156,28 @@ export function createUiDrive(port: WindowPort) {
       const issued = ref !== undefined ? refs.get(ref) : undefined
       if (ref !== undefined && (!issued || !canRead(before) || !before.controls.some(c => sameControl(c, issued)))) return stale()
       if (!canRead(before) || issued?.disabled || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
+      const integrationOpen = action.op === 'open-target' && action.target === 'integration'
+      const integrationAction = integrationOpen || action.op === 'integration-menu' || action.op === 'integration-capabilities'
+      if (integrationAction && action.op !== 'integration-capabilities' && !canIntegrate(before)) return unavailable()
+      if (action.op === 'integration-capabilities') {
+        if (!canInspectIntegration(before)) return unavailable()
+        // A read-only observation never runs the shell handler, changes routes, or issues refs.
+        const intentAt = port.takeover?.(), routeAt = routeChanges
+        const capability = port.integrationCapabilities?.(action.id, before)
+        const after = capture()
+        if (disposed || signal?.aborted || routeChanges !== routeAt || intentAt !== port.takeover?.()) return stale()
+        if (!capability || !canInspectIntegration(after) || !same(before, after) || capability.integration !== action.id) return unavailable()
+        const checked = port.integrationCapabilities?.(action.id, after)
+        if (disposed || signal?.aborted || routeChanges !== routeAt || intentAt !== port.takeover?.()) return stale()
+        if (!checked || JSON.stringify(capability) !== JSON.stringify(checked)) return unavailable()
+        if (soleSpotlight(after)) {
+          if (checked.scope !== 'spotlight' || checked.spotlight === null || checked.home !== null || checked.screens.length) return unavailable()
+          return { ok: true, view: { screen:'spotlight', revision, visible:true, overlay:'spotlight', overlayStack:['spotlight'], surface:'spotlight', focus:null, selection:null, integrationCapabilities:checked } }
+        }
+        if (checked.scope !== undefined || checked.spotlight !== null || (after.screen !== 'home' && checked.home !== null)) return unavailable()
+        const {screen, visible, focus, overlay, selection, overlayStack} = viewOf(after)
+        return { ok: true, view: {screen, revision, visible, focus, overlay, selection, ...(overlayStack ? {overlayStack} : {}), integrationCapabilities:checked} }
+      }
       if (action.op === 'menu-list') return protectedView(before) || !before.menus ? unavailable() : { ok: true, view: { ...viewOf(before), menus: before.menus } }
       if (action.op === 'trail') {
         const places = before.trail
@@ -166,11 +196,22 @@ export function createUiDrive(port: WindowPort) {
           if (disposed || signal?.aborted || routeChanges > routeAt + 1 || currentRoute() !== expectedRoute || intent !== port.takeover?.()) return stale()
           const after = capture()
           if (interruption !== safeAt) return unavailable()
+          if (integrationAction && (!after.visible || protectedView(after) || after.surface)) return unavailable()
           if (after.owner && (after.routeKey === undefined || after.routeKey === expectedRoute) && landed(after)) {
+            if (integrationAction && !canIntegrate(after)) return unavailable()
+            if (integrationOpen && action.op === 'open-target') {
+              const receipt = after.integrationRoute
+              if (!receipt || after.screen !== 'integration-screen' || receipt.id !== action.id || (action.screen !== undefined && action.screen !== receipt.screen) || after.routeKey !== receipt.screen || after.selection !== `integration-screen:${receipt.screen}`) return unavailable()
+              return { ok: true, view: { ...viewOf(after), selection: after.selection, integrationRoute: receipt } }
+            }
+            if (action.op === 'integration-menu') {
+              if (after.owner !== before.owner || after.routeKey !== before.routeKey || routeChanges !== routeAt) return stale()
+              return { ok: true, view: { ...viewOf(after), integrationMenu: {id: action.id, screen: action.screen, visible: action.visible}, effect: 'integration-menu' } }
+            }
             const result = read(after)
             const effect = effectOf(action.op)
-            // Only this ID-bearing operation may return an identifier, and only the caller's ID,
-            // after the semantic handler has verified its exact live row and committed selection.
+            // Other ID-bearing destinations return the caller's ID only after the semantic
+            // handler has verified its exact live row and committed selection.
             return { ok: true, view: { ...result.view, ...(effect ? { effect } : {}),
               ...(action.op === 'open-target' && action.id !== undefined && !protectedView(after) ? { selection: action.id, selectedEntity: {kind: action.target, id: action.id} } : {}),
             } }

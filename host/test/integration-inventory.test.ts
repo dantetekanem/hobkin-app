@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hostFor, temporaryDirectory } from './support.ts'
+import { Type } from 'typebox'
+import { ReviewedWindow } from '../src/reviewed-window.ts'
+import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 const cli = fileURLToPath(import.meta.resolve('hobkin/src/cli/main.mjs'))
 
@@ -23,7 +25,7 @@ function fixture(folder: string, id: string, marker: string) {
         args: { type: 'object', properties: {}, additionalProperties: false },
       },
     },
-    screens: [],
+    screens: id === 'inventory-paused' ? [{ id, label: 'Paused screen', line: '', keywords: [] }] : [],
   }
   writeFileSync(join(directory, 'integration.ts'), `export default ${JSON.stringify(manifest)}\n`)
   writeFileSync(join(directory, 'host.ts'), [
@@ -73,17 +75,56 @@ test('the public integrations CLI reads the actual scripted host registry withou
     keychain: false,
     scripted: { reply: () => ({ text: 'Fixture' }) },
   })
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  await client.live()
+  const get = (path: string, headers = {}) => fetch(`http://127.0.0.1:${host.port}/integrations/${path}`, {
+    headers: { authorization: `Bearer ${host.token}`, 'x-hobkin-home': encodeURIComponent(realpathSync(host.root)), ...headers },
+  })
+  const activeDetails = await get(`show/${activeId}`)
+  assert.equal(activeDetails.status, 200)
+  const activeBody = await activeDetails.json()
+  assert.equal(typeof activeBody.epoch, 'string')
+  assert.deepEqual(activeBody.integration.commands, [{ id: `${activeId}.probe`, runs: 'host', available: true }])
+  assert.deepEqual(activeBody.integration.contributions, { menu: null, status: null, home: null, search: null })
+  assert.deepEqual(activeBody.integration.declaredScreens, [])
+  const hostOnly = await runCli(host.root, 'integrations', 'capabilities', activeId, '--json')
+  assert.equal(hostOnly.status, 0, hostOnly.err)
+  const hostOnlyDetail = JSON.parse(hostOnly.out)
+  assert.equal(hostOnlyDetail.ownerEpoch, activeBody.epoch)
+  assert.deepEqual(hostOnlyDetail.commands, activeBody.integration.commands)
+  assert.deepEqual(hostOnlyDetail.contributions, { menu: null, status: null, home: null, search: null })
+  assert.equal(activeBody.integration.registered, true)
+  assert.equal(activeBody.integration.installed, true)
+  const pausedDetails = await get(`capabilities/${pausedId}`)
+  assert.equal(pausedDetails.status, 200)
+  const pausedBody = await pausedDetails.json()
+  assert.equal(pausedBody.epoch, activeBody.epoch)
+  assert.deepEqual(pausedBody.integration.commands, [{ id: `${pausedId}.probe`, runs: 'host', available: false }])
+  assert.deepEqual(pausedBody.integration.screens, [])
+  assert.deepEqual(pausedBody.integration.declaredScreens, [pausedId])
+  assert.equal(pausedBody.integration.registered, false)
+  assert.equal(pausedBody.integration.state, 'paused')
+  assert.deepEqual(pausedBody.integration.workflows, { declared: false, available: [] })
+  assert.equal((await get('show/removed-fixture')).status, 404)
+  assert.equal((await get(`show/${activeId}`, { authorization: 'Bearer wrong' })).status, 401)
+  assert.equal((await get(`show/${activeId}`, { origin: 'null' })).status, 403)
+  assert.equal((await get(`show/${activeId}`, { 'x-hobkin-home': 'other' })).status, 409)
+
   const all = await runCli(host.root, 'integrations', 'list', '--json')
   assert.equal(all.status, 0, all.err)
   const expected = [
-    { id: activeId, name: `Fixture ${activeId}`, running: true, screens: [] },
-    { id: pausedId, name: `Fixture ${pausedId}`, running: false, screens: [] },
+    { id: activeId, name: `Fixture ${activeId}`, running: true, screens: [], state: 'running' },
+    { id: pausedId, name: `Fixture ${pausedId}`, running: false, screens: [], state: 'paused' },
   ]
   assert.deepEqual(JSON.parse(all.out), expected)
 
   const active = await runCli(host.root, 'integrations', 'list', '--active', '--json')
   assert.equal(active.status, 0, active.err)
   assert.deepEqual(JSON.parse(active.out), [expected[0]])
+  const paused = await runCli(host.root, 'integrations', 'list', '--paused', '--json')
+  assert.equal(paused.status, 0, paused.err)
+  assert.deepEqual(JSON.parse(paused.out), [expected[1]])
   const human = await runCli(host.root, 'integrations', 'list')
   assert.equal(human.status, 0, human.err)
   assert.match(human.out, new RegExp(`${activeId}.*running`))
@@ -108,15 +149,88 @@ test('the public integrations CLI reads the actual scripted host registry withou
     keychain: false,
     scripted: { reply: () => ({ text: 'Fixture' }) },
   })
+  const idleClient = await Client.connect(idleHost)
+  afterTest(t, () => idleClient.close())
+  await idleClient.live()
   const emptyActive = await runCli(idleHost.root, 'integrations', 'list', '--active')
   assert.equal(emptyActive.status, 0, emptyActive.err)
-  assert.equal(emptyActive.out, 'No active integrations.\n')
+  assert.match(emptyActive.out, /^Live host: .*\(owner epoch .+\)\nNo active integrations\.\n$/)
   const idleRows = await runCli(idleHost.root, 'integrations', 'list', '--json')
   assert.equal(idleRows.status, 0, idleRows.err)
   assert.deepEqual(JSON.parse(idleRows.out), [
-    { id: idleOne, name: `Fixture ${idleOne}`, running: false, screens: [] },
-    { id: idleTwo, name: `Fixture ${idleTwo}`, running: false, screens: [] },
+    { id: idleOne, name: `Fixture ${idleOne}`, running: false, screens: [], state: 'paused' },
+    { id: idleTwo, name: `Fixture ${idleTwo}`, running: false, screens: [], state: 'paused' },
   ])
   assert.equal(existsSync(idleOneMarker), false)
   assert.equal(existsSync(idleTwoMarker), false)
+})
+
+test('reviewed screen inventory attests descriptors but never serves the iframe capability or plugin contents', { timeout: 30_000 }, async t => {
+  const folder = temporaryDirectory(t)
+  const marker = join(folder, 'events')
+  mkdirSync(join(folder, 'reviewed-window'))
+  writeFileSync(join(folder, 'reviewed-window', 'window.js'), '/* fixture-only script */')
+  const window = new ReviewedWindow(folder)
+  const workflows = join(folder, 'workflows')
+  mkdirSync(workflows)
+  writeFileSync(join(workflows, 'practice.md'), '---\n{"title":"Practice","on":["press"]}\n---\nFixture-only prompt')
+  writeFileSync(join(workflows, 'invalid.md'), 'Invalid workflow; must not be published as available')
+  const id = 'inventory-external'
+  const screen = { id: `${id}-study`, label: 'Study', line: '', keywords: [] }
+  const manifest = {
+    id, name: 'Reviewed fixture', line: 'not exposed', screens: [screen],
+    commands: {
+      [`${id}.probe`]: { description: 'private description', runs: 'host' as const, args: Type.Object({}) },
+      [`${id}.missing`]: { description: 'no handler', runs: 'host' as const, args: Type.Object({}) },
+    },
+  }
+  // A disposable reviewed module with the same descriptor that the loader hands the host. No external projects or window code run.
+  const module = {
+    folder: id, manifest, window, workflows, external: true,
+    host: () => {
+      writeFileSync(marker, 'activated')
+      return { handlers: { [`${id}.probe`]: () => writeFileSync(marker, 'CALLED') }, state: () => ({ fixtureSecret: 'never part of inventory' }) }
+    },
+  }
+  const host = await hostFor(t, { integrationFolder: [module], keychain: false, scripted: { reply: () => ({ text: 'Fixture' }) } })
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  await client.live()
+  await client.until(({ snapshot }) => Array.isArray(snapshot.schedules) && snapshot.schedules.some(row => row?.id === `${id}/practice`))
+  const response = await fetch(`http://127.0.0.1:${host.port}/integrations/capabilities/${id}`, {
+    headers: { authorization: `Bearer ${host.token}`, 'x-hobkin-home': encodeURIComponent(realpathSync(host.root)) },
+  })
+  assert.equal(response.status, 200)
+  const raw = await response.text()
+  assert.ok(!raw.includes(window.path))
+  assert.ok(!raw.includes('fixtureSecret'))
+  assert.ok(!raw.includes('private description'))
+  assert.ok(!raw.includes('Fixture-only prompt'))
+  assert.ok(!raw.includes(workflows))
+  const reviewedReceipt = JSON.parse(raw)
+  const detail = reviewedReceipt.integration
+  assert.equal(detail.external, true)
+  assert.deepEqual(detail.declaredScreens, [screen.id])
+  assert.deepEqual(detail.screens, [screen.id])
+  assert.deepEqual(detail.workflows, { declared: true, available: [`${id}/practice`] })
+  assert.deepEqual(detail.commands, [
+    { id: `${id}.probe`, runs: 'host', available: true },
+    { id: `${id}.missing`, runs: 'host', available: false },
+  ])
+  assert.equal(readFileSync(marker, 'utf8'), 'activated')
+
+  // Removed from the next admitted registry: a prior live receipt and surviving files do not resurrect it.
+  await host.close()
+  const replacement = await hostFor(t, { root: host.root, integrationFolder: [], keychain: false, scripted: { reply: () => ({ text: 'Fixture' }) } })
+  const replacementClient = await Client.connect(replacement)
+  afterTest(t, () => replacementClient.close())
+  await replacementClient.live()
+  const readReplacement = (path: string) => fetch(`http://127.0.0.1:${replacement.port}/integrations/${path}`, {
+    headers: { authorization: `Bearer ${replacement.token}`, 'x-hobkin-home': encodeURIComponent(realpathSync(replacement.root)) },
+  })
+  const current = await (await readReplacement('list')).json()
+  assert.notEqual(current.epoch, reviewedReceipt.epoch)
+  assert.deepEqual(current.integrations, [])
+  assert.equal((await readReplacement(`show/${id}`)).status, 404)
+  assert.equal(readFileSync(marker, 'utf8'), 'activated')
 })

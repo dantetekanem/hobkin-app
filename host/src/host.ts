@@ -112,6 +112,8 @@ import { uiDriveHttp } from './ui-drive-http.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { agentInventoryHttp } from './agent-inventory-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
+import { IntegrationControl, confirmIntegrationChange } from './integration-control.ts'
+import { integrationControlHttp } from './integration-control-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
 import { reportHandlers } from './reports.ts'
@@ -665,11 +667,15 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const sync = new StateSync(facts())
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
-  const uiDrive = new UiDrive({ root, captureEpoch: () => {
-    if (owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath) return null
-    const execution = owner.captureExecution()
-    return execution?.home === root ? execution.epoch : null
-  } })
+  const uiDrive = new UiDrive({ root,
+    integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),
+    captureEpoch: () => {
+      if (owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath) return null
+      try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
+      const execution = owner.captureExecution()
+      return execution?.home === root ? execution.epoch : null
+    },
+  })
   const serveUiDrive = uiDriveHttp(token, uiDrive)
   const serveUiPreferences = uiPreferencesHttp(token, () => {
     const home = uiDrive.home
@@ -680,10 +686,30 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return owner.snapshot
   })
+  const integrationSeat = () => {
+    const home = uiDrive.home
+    const seat = owner.captureExecution()
+    if (!server || !home || !seat || seat.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || seat.app.runtime.directory !== dataRootPath) return null
+    try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
+    const impactSource = { epoch: seat.epoch, details: loadedIntegrations.inventoryDetails(),
+      reviewedScreens: loadedIntegrations.reviewedScreens(server.port),
+      workflowRows: Array.isArray(owner.snapshot?.schedules) ? owner.snapshot.schedules : undefined }
+    return { home, epoch: seat.epoch, catalog: loadedIntegrations.catalog(), impactSource }
+  }
   const serveIntegrationInventory = integrationInventoryHttp(token, () => uiDrive.home, () => {
-    if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
-    return { catalog: loadedIntegrations.catalog(), reviewedScreens: loadedIntegrations.reviewedScreens(server.port) }
+    const seat = integrationSeat()
+    return seat && { catalog: seat.catalog, ...seat.impactSource }
   })
+  const serveIntegrationControl = integrationControlHttp(token, integrationSeat, new IntegrationControl({
+    capture: integrationSeat,
+    confirm: desktop && real && live && process.platform === 'darwin'
+      ? confirmIntegrationChange
+      : async () => { throw new Unavailable('Open the Mac app to confirm this integration change.') },
+    setRunning: async (id, running, guard) => {
+      await loadedIntegrations.setRunning(id, running, guard)
+      replyAudio.clear(id)
+    },
+  }))
   const serveLudicrousPlan = ludicrousPlanHttp(token, () => {
     const home = uiDrive.home
     const execution = owner.captureExecution()
@@ -1605,6 +1631,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
       serveIntegrationInventory(request, response) ||
+      serveIntegrationControl(request, response) ||
       serveLudicrousPlan(request, response) ||
       serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||

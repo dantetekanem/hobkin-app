@@ -148,7 +148,7 @@ export function createMountedUiDrive(page: Document = document) {
   let takeover = 0
   return createUiDrive({
     observe: () => shell.inspect(observe(page)),
-    shell: shell.shell, takeover: () => takeover,
+    shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,
     currentScreen: () => screenOf(useView.getState().screen),
     currentRoute: () => {
       const { screen, openAgent, project } = useView.getState()
@@ -165,11 +165,12 @@ export function createMountedUiDrive(page: Document = document) {
       const listeners = [useSetup.subscribe(changed), useTour.subscribe(changed), useVoice.subscribe(changed), hostStore.subscribe((next, prev) => {
         if (next.link !== prev.link || next.epoch !== prev.epoch || next.snapshotReady !== prev.snapshotReady || next.snapshot.connection !== prev.snapshot.connection ||
             next.snapshot.runs !== prev.snapshot.runs || next.snapshot.hobkins !== prev.snapshot.hobkins || next.work?.projects !== prev.work?.projects ||
-            next.snapshot.reports !== prev.snapshot.reports || next.snapshot.schedules !== prev.snapshot.schedules) changed()
+            next.snapshot.reports !== prev.snapshot.reports || next.snapshot.schedules !== prev.snapshot.schedules ||
+            next.integrationCatalog !== prev.integrationCatalog || next.reviewedScreens !== prev.reviewedScreens || next.slices !== prev.slices) changed()
       })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-active-canvas-screen', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-active-canvas-screen', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
       const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend'] as const
       events.forEach(event => page.addEventListener(event, changed))
       const intentEvents = ['pointerdown','keydown','input'] as const

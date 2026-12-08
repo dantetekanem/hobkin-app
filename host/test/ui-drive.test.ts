@@ -24,7 +24,8 @@ async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) 
   const root = join(temp, 'workspace-alias')
   symlinkSync(home, root)
   let epoch: string | null = 'first-owner'
-  const drive = new UiDrive({ root, captureEpoch: () => epoch, timeoutMs })
+  const integrations = new Set(['fixture'])
+  const drive = new UiDrive({ root, captureEpoch: () => epoch, integrationActive: id => integrations.has(id), timeoutMs })
   const token = createToken()
   const server = await listen({ port: 0, token, origins: [APP_ORIGIN], dev: false, serve: uiDriveHttp(token, drive, inputTimeoutMs), onConnection: (socket, request) => {
     drive.open(socket, request.url)
@@ -58,7 +59,7 @@ async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) 
     assert.equal(response.headers.get('cache-control'), 'no-store')
     return { status: response.status, result: await response.json() }
   }
-  return { home, root, address, window, post, changeOwner: (next: string | null) => { epoch = next } }
+  return { home, root, address, window, post, integrations, changeOwner: (next: string | null) => { epoch = next } }
 }
 
 async function requested(socket: WebSocket) {
@@ -478,4 +479,86 @@ test('richer observed state is closed; nested protected stacks never expose unde
   assert.equal(covered.ok, false)
   assert.equal((await observe({ ...view, overlayStack: ['dialog'], controls: [{ ref: 'r1', role: 'button', label: 'Underlying', disabled: false }] })).ok, false)
   assert.deepEqual((await observe({ ...view, overlay: 'dialog', selection: 'legacy-secret' })).view, { ...view, overlay: 'dialog' })
+})
+
+test('a paused integration cannot receive window commands or attest a receipt after it stops', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const route = { id: 'fixture', screen: 'fixture.one' }
+  let dispatched = 0
+  socket.on('message', bytes => {
+    const request = JSON.parse(String(bytes))
+    dispatched++
+    f.integrations.delete(route.id)
+    answer(socket, request.id, { ok: true, view: { ...view, screen: 'integration-screen', selection: 'integration-screen:fixture.one', integrationRoute: route } })
+  })
+  const open = { kind: 'shell', op: 'open-target', target: 'integration', ...route }
+  assert.equal((await f.post({ v: 1, action: open })).result.error?.code, 'stale')
+  assert.equal(dispatched, 1)
+  for (const action of [open, { kind: 'shell', op: 'integration-menu', ...route, visible: false }, { kind: 'shell', op: 'integration-capabilities', id: 'fixture', epoch: 'first-owner' }]) {
+    assert.equal((await f.post({ v: 1, action })).result.error?.code, 'stale')
+  }
+  assert.equal(dispatched, 1)
+})
+
+test('integration wire accepts only named, current matching observations from the rendering window', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const route = { id: 'fixture', screen: 'fixture.one' }
+  const open = { kind: 'shell', op: 'open-target', target: 'integration', ...route }
+  const menu = { kind: 'shell', op: 'integration-menu', ...route, visible: false }
+  const inspect = { kind: 'shell', op: 'integration-capabilities', id: route.id, epoch: 'first-owner' }
+  const landed = { ...view, screen: 'integration-screen', selection: `integration-screen:${route.screen}`, integrationRoute: route }
+  const pinned = { ...view, effect: 'integration-menu', integrationMenu: { ...route, visible: false } }
+  const screen = { id: route.screen, kind: 'reviewed', rendered: true, pinned: true, handoff: 'human', indicator: { tone: 'ok', icon: null, badge: true, progress: false, rows: [{ kind: 'read', tone: null }], footerAsk: false } }
+  const capabilities = { integration: route.id, screens: [screen], home: null, spotlight: null }
+  const observed = { ...view, integrationCapabilities: capabilities }
+  assert.equal((await f.post({ v: 1, action: { ...inspect, epoch: 'previous-owner' } })).result.error.code, 'stale')
+  for (const bad of [{ ...open, target: 'report' }, { ...open, id: 'not/an/id' }, { ...menu, visible: 1 }, { ...inspect, screen: route.screen }, { ...inspect, command: 'arbitrary' }]) {
+    assert.equal((await f.post({ v: 1, action: bad })).result.error.code, 'invalid')
+  }
+  const run = async (action: object, observation: object, ok: boolean) => {
+    assert.ok(isUiDriveAction(action), JSON.stringify(action))
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action })
+    const req = await next
+    assert.deepEqual(req.action, action)
+    answer(socket, req.id, { ok: true, view: observation })
+    const { result } = await pending
+    assert.equal(result.ok, ok, JSON.stringify({ action, observation, result }))
+    if (ok) assert.deepEqual(result.view, observation)
+    else assert.equal(result.view, undefined)
+  }
+  await run(open, landed, true)
+  await run({ kind: 'shell', op: 'open-target', target: 'integration', id: route.id }, landed, true)
+  for (const forged of [{ ...landed, screen: 'integrations' }, { ...landed, selection: route.id }, { ...landed, integrationRoute: { ...route, id: 'other' } }, { ...landed, integrationRoute: { ...route, screen: 'other' } }, { ...landed, integrationRoute: undefined }, { ...landed, revision: 1 }]) await run(open, forged, false)
+  await run(menu, pinned, true)
+  for (const forged of [{ ...pinned, effect: undefined }, { ...pinned, integrationMenu: { ...route, visible: true } }, { ...pinned, integrationMenu: { ...route, id: 'other', visible: false } }, { ...pinned, integrationMenu: { ...route, screen: 'other', visible: false } }]) await run(menu, forged, false)
+  await run(inspect, observed, true)
+  await run(inspect, { ...observed, screen: 'home', integrationCapabilities: { ...capabilities, home: [] } }, true)
+  await run(inspect, { ...observed, screen: 'work', integrationCapabilities: { ...capabilities, home: [] } }, false)
+  const spotlight = { ...view, screen: 'spotlight', overlay: 'spotlight', surface: 'spotlight', overlayStack: ['spotlight'], focus: null, integrationCapabilities: { integration: route.id, scope: 'spotlight', screens: [], home: null, spotlight: [{ kind: 'tip', ref: 0 }] } }
+  await run(inspect, spotlight, true)
+  for (const forged of [{ ...spotlight, overlayStack: [] }, { ...spotlight, overlayStack: ['spotlight', 'dialog'] }, { ...spotlight, controls: [] }, { ...spotlight, focus: 'stage' }, { ...spotlight, screen: 'home' }, { ...spotlight, integrationCapabilities: { ...spotlight.integrationCapabilities, screens: [screen] } }, { ...spotlight, integrationCapabilities: { ...spotlight.integrationCapabilities, spotlight: null } }]) await run(inspect, forged, false)
+  await run(menu, { ...pinned, surface: 'spotlight', overlay: 'spotlight', overlayStack: ['spotlight'] }, false)
+  for (const malformed of [
+    { ...capabilities, screens: Array.from({ length: 65 }, (_, n) => ({ ...screen, id: `s${n}` })) },
+    { ...capabilities, screens: [{ ...screen, pinned: false }] },
+    { ...capabilities, screens: [{ ...screen, handoff: undefined }] },
+    { ...capabilities, screens: [{ ...screen, indicator: { ...screen.indicator, rows: Array(33).fill({ kind: 'read', tone: null }) } }] },
+    { ...capabilities, home: [{ kind: 'card', ref: 1 }, { kind: 'need', ref: 1 }] },
+    { ...capabilities, home: [{ kind: 'tile', ref: 128 }] },
+  ]) await run(inspect, { ...view, screen: 'home', integrationCapabilities: malformed }, false)
+  for (const forged of [{ ...capabilities, integration: 'other' }, { ...capabilities, screens: [screen, screen] }, { ...capabilities, screens: [{ ...screen, rendered: false }] }, { ...capabilities, home: [{ kind: 'card', ref: 0, text: 'private' }] }, { ...capabilities, home: Array(129).fill({ kind: 'card', ref: 0 }) }, { ...capabilities, spotlight: [{ kind: 'tip', ref: 1 }, { kind: 'setting', ref: 1 }] }, { ...capabilities, screens: [{ ...screen, indicator: { ...screen.indicator, prompt: 'private' } }] }]) await run(inspect, { ...view, integrationCapabilities: forged }, false)
+  for (const [action, receipt] of [[open, landed], [menu, pinned], [inspect, observed]] as const) {
+    for (const cover of [{ visible: false }, { overlay: 'approval' }, { overlayStack: ['voice', 'dialog'] }, { surface: 'menu', menu: 'screens' }]) await run(action, { ...receipt, ...cover }, false)
+  }
+  await run({ kind: 'state' }, observed, false)
+  await run({ kind: 'state' }, pinned, false)
+  const next = requested(socket)
+  const pending = f.post({ v: 1, action: inspect })
+  const request = await next
+  f.changeOwner('next-owner')
+  answer(socket, request.id, { ok: true, view: observed })
+  assert.equal((await pending).result.error.code, 'stale')
 })

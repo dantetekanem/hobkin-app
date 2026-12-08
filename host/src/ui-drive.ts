@@ -38,7 +38,7 @@ interface Pending {
 const bytesOf = (data: RawData | string) => typeof data === 'string' ? Buffer.byteLength(data) : Array.isArray(data) ? data.reduce((n, b) => n + b.byteLength, 0) : data.byteLength
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const deferredTarget = (target: string) => ['canvas', 'review', 'integration', 'shortcuts'].includes(target)
+const deferredTarget = (target: string) => ['canvas', 'review', 'shortcuts'].includes(target)
 /** The grammar reserves some operations for future reviewed handlers; do not dispatch them. */
 function unsupportedShell(action: UiDriveShellAction): boolean {
   switch (action.op) {
@@ -74,7 +74,16 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
     case 'type': case 'hover': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
     case 'scroll': return view.effect === action.op && (action.direction === 'up' || action.direction === 'down') && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
     case 'press': return view.effect === action.op && action.key === 'Escape' && !view.overlay ? undefined : 'unavailable'
+    case 'integration-capabilities': return view.integrationCapabilities?.integration === action.id ? undefined : 'stale'
+    case 'integration-menu': {
+      const menu = view.integrationMenu
+      return view.effect === action.op && menu?.id === action.id && menu.screen === action.screen && menu.visible === action.visible ? undefined : 'stale'
+    }
     case 'open-target': {
+      if (action.target === 'integration') {
+        const route = view.integrationRoute
+        return route?.id === action.id && (action.screen === undefined || route.screen === action.screen) && view.screen === 'integration-screen' && view.selection === `integration-screen:${route.screen}` ? undefined : 'stale'
+      }
       if (action.target === 'spotlight') return view.surface === action.target && view.controls ? undefined : 'stale'
       if (view.overlay || deferredTarget(action.target)) return 'unavailable'
       const target = action.target
@@ -90,17 +99,25 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
 export class UiDrive {
   private readonly root: string
   private readonly captureEpoch: () => string | null
+  private readonly integrationActive?: (id: string) => boolean
   private readonly timeoutMs: number
   private canonical: string | null = null
   private readonly seats = new Map<WebSocket, WindowSeat>()
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, integrationActive, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; integrationActive?: (id: string) => boolean; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
+    this.integrationActive = integrationActive
     this.timeoutMs = timeoutMs
     this.pinHome()
+  }
+
+  /** A window may still show a part after it has stopped in the host. Check on both sides of the round trip. */
+  private currentIntegration(action: UiDriveAction): boolean {
+    if (action.kind !== 'shell' || !(action.op === 'integration-capabilities' || action.op === 'integration-menu' || (action.op === 'open-target' && action.target === 'integration'))) return true
+    try { return this.integrationActive?.(action.id) === true } catch { return false }
   }
 
   /** A new home need not exist until host.json is written. Pin it at startup, never on a CLI request. */
@@ -143,7 +160,7 @@ export class UiDrive {
     const epoch = this.captureEpoch()
     if (!epoch) return uiDriveFailure('unavailable')
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
-    if (seat.epoch !== epoch) return uiDriveFailure('stale')
+    if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
@@ -165,7 +182,9 @@ export class UiDrive {
     if (!call || call.socket !== socket || call.request.id !== message.id) return // late or already settled
     const fail = (code: UiDriveError) => this.finish(call, uiDriveFailure(code))
     if (performance.now() >= call.expires || Date.now() >= call.request.expiresAt) return fail('timeout')
-    if (socket.readyState !== socket.OPEN || seat.epoch !== this.captureEpoch() || this.home !== call.canonicalHome) return fail('stale')
+    const { action } = call.request
+    const epoch = this.captureEpoch()
+    if (socket.readyState !== socket.OPEN || seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || this.home !== call.canonicalHome || !this.currentIntegration(action)) return fail('stale')
     if (bytesOf(raw) > 64 * 1024 || Object.keys(message).length !== 4) return fail('invalid')
     if (message.ok === false) {
       const { error } = message
@@ -178,7 +197,13 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
-    const { action } = call.request
+    // A window may publish integration evidence only in answer to that exact named request.
+    const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
+    const pin = action.kind === 'shell' && action.op === 'integration-menu'
+    const inspect = action.kind === 'shell' && action.op === 'integration-capabilities'
+    if ((view.integrationRoute && !namedOpen) || (view.integrationMenu && !pin) || (view.integrationCapabilities && !inspect)) return fail('invalid')
+    const spotScope = inspect && view.integrationCapabilities?.scope === 'spotlight' // exact sole surface checked by isUiDriveView
+    if ((namedOpen || pin || (inspect && !spotScope)) && (view.overlay || view.overlayStack?.length || view.surface || view.screen === 'unavailable' || view.screen === 'connect')) return fail('unavailable')
     if (!view.visible && action.kind !== 'state') return fail('unavailable')
     // A named, reviewed surface has its own controls, never those of the covered page. Other overlays
     // cannot attest a mutation or publish controls/trail; state may still tell the caller one is open.

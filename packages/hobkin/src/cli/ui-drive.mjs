@@ -13,7 +13,7 @@ const panes = ['chat', 'dock', 'canvas', 'agent'];
 const keys = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'];
 const directions = ['up', 'down', 'left', 'right'];
 const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag'];
-const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll'];
+const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
 export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the live Hobkin window state
@@ -26,6 +26,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open spotlight | ui search TEXT  open or search the Spotlight surface
   open TARGET [ID]  named app destinations only; availability is checked in the window
     Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
+  open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
     Forward history, drag, other gesture values/keys/directions, and unimplemented named destinations return unavailable.
@@ -33,6 +34,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
 `;
 const timeoutMs = 8000;
 const opaqueRef = value => typeof value === 'string' && value.length >= 1 && value.length <= 256 && !/[^\x21-\x7e]/.test(value);
+const integrationId = /^[a-z][a-z0-9-]{0,31}$/;
 const semanticId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const printable = (value, min, max) => typeof value === 'string' && value.length >= min && value.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
@@ -57,6 +59,7 @@ export function parseUiDrive(command, args) {
   let action;
   if (command === 'open') {
     if (screens.includes(operation)) action = { kind: 'open', screen: operation };
+    else if (operation === 'integration') action = shell('open-target', { target: operation, id: take(value => integrationId.test(value), 'expected an integration ID') });
     else if (operation === 'spotlight') action = shell('spotlight');
     else action = shell('open-target', { target: operation, ...(entityTargets.includes(operation) ? { id: takeId() } : {}) });
   } else if (command === 'menu') {
@@ -90,6 +93,7 @@ export function parseUiDrive(command, args) {
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
+    else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
     else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
     else invalid('unexpected or duplicate argument');
   }
@@ -109,7 +113,8 @@ async function hostAddress(root) {
 }
 
 /** Project only the expected receipt fields. Never put arbitrary server properties or error messages in shell output. */
-function receipt(body, token, controlsRequired = false) {
+function receipt(body, token, action) {
+  const controlsRequired = action.kind === 'read';
   const invalid = () => { throw Error('Invalid UI receipt from Hobkin host.'); };
   const text = value => {
     if (typeof value !== 'string' || value.includes(token) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) invalid();
@@ -126,15 +131,77 @@ function receipt(body, token, controlsRequired = false) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
-  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates']);
+  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
+  const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration';
+  const pin = action.kind === 'shell' && action.op === 'integration-menu';
+  const inspect = action.kind === 'shell' && action.op === 'integration-capabilities';
+  if ((Object.hasOwn(view, 'integrationRoute') && !namedOpen) || (Object.hasOwn(view, 'integrationMenu') && !pin) || (Object.hasOwn(view, 'integrationCapabilities') && !inspect)) invalid();
+  const ownerId = value => { if (!integrationId.test(id(value))) invalid(); return value; };
+  let route;
+  if (Object.hasOwn(view, 'integrationRoute')) {
+    shape(view.integrationRoute, ['id', 'screen']);
+    route = { id: ownerId(view.integrationRoute.id), screen: id(view.integrationRoute.screen) };
+  }
+  const selection = route && view.selection === `integration-screen:${route.screen}` ? text(view.selection) : nullable(view.selection);
   const result = { ok: true, windowId: id(body.windowId), home: text(body.home), view: {
-    screen: id(view.screen), revision: view.revision, visible: boolean(view.visible), focus: nullable(view.focus), overlay: nullable(view.overlay), selection: nullable(view.selection),
+    screen: id(view.screen), revision: view.revision, visible: boolean(view.visible), focus: nullable(view.focus), overlay: nullable(view.overlay), selection, ...(route ? { integrationRoute: route } : {}),
   } };
   const enumId = (values, value) => {
     if (!values.includes(id(value))) invalid();
     return value;
   };
+  if (Object.hasOwn(view, 'integrationMenu')) {
+    const menu = view.integrationMenu;
+    shape(menu, ['id', 'screen', 'visible']);
+    result.view.integrationMenu = { id: ownerId(menu.id), screen: id(menu.screen), visible: boolean(menu.visible) };
+  }
+  if (Object.hasOwn(view, 'integrationCapabilities')) {
+    const c = view.integrationCapabilities;
+    shape(c, ['integration', 'screens', 'home', 'spotlight'], ['scope']);
+    const spot = Object.hasOwn(c, 'scope');
+    if (spot) {
+      shape(view, [...fields, 'integrationCapabilities', 'overlayStack', 'surface']);
+      if (c.scope !== 'spotlight' || view.screen !== 'spotlight' || view.overlay !== 'spotlight' || view.surface !== 'spotlight' || !Array.isArray(view.overlayStack) || view.overlayStack.length !== 1 || view.overlayStack[0] !== 'spotlight' || view.focus !== null || view.selection !== null || c.home !== null || !Array.isArray(c.screens) || c.screens.length || c.spotlight === null) invalid();
+    } else {
+      shape(view, [...fields, 'integrationCapabilities'], ['overlayStack']);
+      if (view.overlay !== null || (view.overlayStack !== undefined && (!Array.isArray(view.overlayStack) || view.overlayStack.length)) || c.spotlight !== null || (c.home !== null && view.screen !== 'home')) invalid();
+    }
+    const bounded = (rows, max) => { if (!Array.isArray(rows) || rows.length > max) invalid(); return rows; };
+    const unique = (seen, key) => { if (seen.has(key)) invalid(); seen.add(key); return key; };
+    const tone = value => value === null ? null : enumId(['ok', 'warn', 'bad', 'quiet'], value);
+    const ids = new Set();
+    const screens = bounded(c.screens, 64).map(row => {
+      shape(row, ['id', 'kind', 'pinned', 'rendered'], ['handoff', 'indicator']);
+      const screen = { id: unique(ids, id(row.id)), kind: enumId(['bundled', 'reviewed'], row.kind), pinned: boolean(row.pinned), rendered: boolean(row.rendered) };
+      if (screen.rendered && !screen.pinned) invalid();
+      if (screen.kind === 'reviewed') screen.handoff = enumId(['human'], row.handoff);
+      else if (Object.hasOwn(row, 'handoff')) invalid();
+      if (Object.hasOwn(row, 'indicator')) {
+        if (!screen.rendered) invalid();
+        const i = row.indicator;
+        if (i === null) screen.indicator = null;
+        else {
+          shape(i, ['icon', 'tone', 'badge', 'progress', 'rows', 'footerAsk']);
+          screen.indicator = { icon: i.icon === null ? null : enumId(['target', 'compass', 'check', 'flame', 'puzzle'], i.icon), tone: tone(i.tone), badge: boolean(i.badge), progress: boolean(i.progress), footerAsk: boolean(i.footerAsk), rows: bounded(i.rows, 32).map(r => {
+            shape(r, ['kind', 'tone']);
+            return { kind: enumId(['read', 'ask'], r.kind), tone: tone(r.tone) };
+          }) };
+        }
+      }
+      return screen;
+    });
+    const contributions = (rows, kinds) => {
+      if (rows === null) return null;
+      const refs = new Set();
+      return bounded(rows, 128).map(row => {
+        shape(row, ['kind', 'ref']);
+        if (!Number.isInteger(row.ref) || row.ref < 0 || row.ref >= 128) invalid();
+        return { kind: enumId(kinds, row.kind), ref: unique(refs, row.ref) };
+      });
+    };
+    result.view.integrationCapabilities = { ...(spot ? { scope: 'spotlight' } : {}), integration: ownerId(c.integration), screens, home: contributions(c.home, ['need', 'card', 'tile']), spotlight: contributions(c.spotlight, ['screen', 'setting', 'agent', 'project', 'report', 'routine', 'action', 'pull', 'issue', 'tip']) };
+  }
   if (Object.hasOwn(view, 'overlayStack')) {
     if (!Array.isArray(view.overlayStack) || view.overlayStack.length > 16) invalid();
     result.view.overlayStack = view.overlayStack.map(kind => enumId(overlays, kind));
@@ -230,8 +297,19 @@ function acknowledgeShell(action, view) {
       if (view.surface !== 'spotlight' || !view.controls) invalid(); break;
     case 'focus': if (view.overlay || !({ chat: ['chat'], dock: ['agents'], canvas: ['canvas', 'screen'], agent: ['agent-chat'] })[action.pane].includes(view.focus)) invalid(); break;
     case 'trail': if (!view.trail?.length || view.overlay !== null) invalid(); break;
+    case 'integration-capabilities':
+      if (!view.integrationCapabilities || view.integrationCapabilities.integration !== action.id || ['connect', 'unavailable'].includes(view.screen)) invalid(); break;
+    case 'integration-menu': {
+      const menu = view.integrationMenu;
+      if (view.overlay || view.overlayStack?.length || view.surface || ['connect', 'unavailable'].includes(view.screen) || menu?.id !== action.id || menu.screen !== action.screen || menu.visible !== action.visible) invalid(); break;
+    }
     case 'open-target': {
-      const screen = action.target === 'canvas' && action.id !== 'main' ? 'agent' : ({ report: 'reports', routine: 'routines', integration: 'integrations' }[action.target] ?? action.target);
+      if (action.target === 'integration') {
+        const route = view.integrationRoute;
+        if (view.overlay || view.overlayStack?.length || view.surface || view.screen !== 'integration-screen' || route?.id !== action.id || (action.screen !== undefined && route.screen !== action.screen) || view.selection !== `integration-screen:${route.screen}`) invalid();
+        break;
+      }
+      const screen = action.target === 'canvas' && action.id !== 'main' ? 'agent' : ({ report: 'reports', routine: 'routines' }[action.target] ?? action.target);
       if (action.target === 'shortcuts' ? view.surface !== 'shortcuts' || !view.controls : view.overlay !== null || view.screen !== screen || (action.id !== undefined && view.selection !== action.id)) invalid();
       break;
     }
@@ -271,7 +349,7 @@ export async function runUiDrive(root, { action, json }) {
   }
   if (body?.ok === false && typeof body.error?.message === 'string' && failures.has(body.error.code)) throw Error(`UI request failed (${body.error.code}).${body.error.code === 'stale' ? ' Inspect the current window state again; no retry was made.' : body.error.code === 'unavailable' ? ' This destination or operation is not available in the current window.' : ''}`);
   if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
-  const result = receipt(body, token, action.kind === 'read');
+  const result = receipt(body, token, action);
   if (result.home !== canonicalHome) throw Error('UI receipt belongs to a different home.');
   if (action.kind === 'open' && result.view.screen !== action.screen) throw Error('UI request did not acknowledge the requested screen.');
   if (action.kind === 'open' && !result.view.visible) throw Error('UI requested screen is not visible.');
@@ -297,6 +375,8 @@ export async function runUiDrive(root, { action, json }) {
     if (state.selected !== undefined) words.push(state.selected ? 'selected' : 'not selected');
     lines.push(`Control ${state.id}: ${words.join(', ')}`);
   }
+  if (view.integrationRoute) lines.push(`Integration: ${view.integrationRoute.id}  Screen: ${view.integrationRoute.screen}`);
+  if (view.integrationMenu) lines.push(`Integration menu: ${view.integrationMenu.id} ${view.integrationMenu.screen} (${view.integrationMenu.visible ? 'shown' : 'hidden'})`);
   if (view.effect) lines.push(`Observed: ${view.effect}`);
   if (view.menu) lines.push(`Menu: ${view.menu}`);
   for (const menu of view.menus ?? []) lines.push(`Menu ${menu.id}  ${menu.label}`);

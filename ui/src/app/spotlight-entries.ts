@@ -1,6 +1,6 @@
 import { CalendarClock, FileText, FolderGit2, Inbox, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { lessons } from '../features/discovery/lessons.ts'
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo } from 'react'
 import type { Mood } from '@/avatar/moods.tsx'
 import { useWaitingRows } from '@/features/actions/store.ts'
 import type { WaitingRow } from '@/features/actions/items.ts'
@@ -16,6 +16,7 @@ import { useSettings } from '@/features/settings/store.ts'
 import { useWorkView } from '@/features/work/store.ts'
 import { partScreens, isPartScreen } from '@/integration/screens.ts'
 import { windowPart } from '@/integration/registry.ts'
+import { commitSpotlightBatch, observeSpotlightContribution } from '@/integration/observed-capabilities.ts'
 import { runWorkflow, useWorkflows } from '@/integration/use-workflows.ts'
 import { pressable, type WorkflowRow } from '@/integration/workflows.ts'
 import { useRunningPartSlices } from '@/integration/use-running-parts.ts'
@@ -328,7 +329,20 @@ function usePartTargets(): SpotlightTarget[] {
   const { parts, states } = useRunningPartSlices()
   const changed = usePartChanges()
   // A part can change its own data without changing its host slice.
-  return useMemo(() => parts.flatMap((part, at) => part.spotlight?.(states[at] as never) ?? []), [parts, states, changed])
+  const epoch = useHost(state => state.epoch)
+  const integrationCatalog = useHost(state => state.integrationCatalog)
+  const slices = useHost(state => state.slices)
+  const open = useView(state => state.spotlight)
+  const produced = useMemo(() => parts.flatMap((part, at) => {
+    if (!part.spotlight) return []
+    const entries = part.spotlight(states[at] as never)
+    return [{ part, entries, receipts: observeSpotlightContribution(entries) }]
+  }), [parts, states, changed, epoch])
+  useLayoutEffect(() => {
+    if (!open) return
+    return commitSpotlightBatch(produced.map(({ part, receipts }) => ({ part, receipts })), { epoch, integrationCatalog, slices })
+  }, [open, produced, epoch, integrationCatalog, slices])
+  return useMemo(() => produced.flatMap(({ entries }) => entries), [produced])
 }
 
 /** Untimed reference in existing search. Tips explain; selecting one never runs the feature. */

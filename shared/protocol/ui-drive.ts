@@ -1,3 +1,5 @@
+import { INTEGRATION_ID } from '../integration/manifest.ts'
+
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'] as const
 
@@ -11,7 +13,7 @@ export const UI_DRIVE_DIRECTIONS = ['up', 'down', 'left', 'right'] as const
 export const UI_DRIVE_GESTURES = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag'] as const
 export type UiDriveGesture = typeof UI_DRIVE_GESTURES[number]
 export type UiDriveSurface = 'menu' | 'spotlight' | 'shortcuts'
-export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll'] as const
+export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'] as const
 export type UiDriveEffect = typeof UI_DRIVE_EFFECTS[number]
 export type UiDriveShellAction =
   | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'back' | 'forward' | 'trail' | 'leave' | 'spotlight' }
@@ -20,7 +22,10 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'focus'; pane: typeof UI_DRIVE_PANES[number] }
   | { kind: 'shell'; op: 'search'; text: string }
   | { kind: 'shell'; op: 'open-target'; target: typeof UI_DRIVE_SIMPLE_TARGETS[number]; id?: never }
-  | { kind: 'shell'; op: 'open-target'; target: typeof UI_DRIVE_ID_TARGETS[number]; id: string }
+  | { kind: 'shell'; op: 'open-target'; target: Exclude<typeof UI_DRIVE_ID_TARGETS[number], 'integration'>; id: string }
+  | { kind: 'shell'; op: 'open-target'; target: 'integration'; id: string; screen?: string }
+  | { kind: 'shell'; op: 'integration-menu'; id: string; screen: string; visible: boolean }
+  | { kind: 'shell'; op: 'integration-capabilities'; id: string; epoch: string }
   | { kind: 'shell'; op: 'choose'; ref: string; value: string }
   | { kind: 'shell'; op: 'type'; ref: string; text: string }
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
@@ -58,6 +63,26 @@ export interface UiDriveControlState {
   selected?: boolean
 }
 
+const integrationIcons = ['target', 'compass', 'check', 'flame', 'puzzle'] as const
+const integrationTones = ['ok', 'warn', 'bad', 'quiet'] as const
+const homeKinds = ['need', 'card', 'tile'] as const
+const spotlightKinds = ['screen', 'setting', 'agent', 'project', 'report', 'routine', 'action', 'pull', 'issue', 'tip'] as const
+type Tone = typeof integrationTones[number] | null
+type Contributions<K extends string> = readonly { kind: K; ref: number }[] | null
+export interface UiDriveIntegrationCapabilities {
+  /** Suppressed screen/Home evidence is not an observed empty inventory. */
+  scope?: 'spotlight'
+  integration: string
+  screens: readonly {
+    id: string; pinned: boolean; rendered: boolean; kind: 'bundled' | 'reviewed'; handoff?: 'human'
+    /** Missing when unobserved; null when observed with no indicator. Never includes its text or actions. */
+    indicator?: { icon: typeof integrationIcons[number] | null; tone: Tone; badge: boolean; progress: boolean; rows: readonly { kind: 'read' | 'ask'; tone: Tone }[]; footerAsk: boolean } | null
+  }[]
+  /** Ordinals refer only to this observation; null is unobserved, not empty. */
+  home: Contributions<typeof homeKinds[number]>
+  spotlight: Contributions<typeof spotlightKinds[number]>
+}
+
 export interface UiDriveView {
   screen: string
   revision: number
@@ -68,6 +93,10 @@ export interface UiDriveView {
   controls?: UiDriveControl[]
   /** Ordered outermost to innermost; repeated kinds represent distinct nested layers. */
   overlayStack?: UiDriveOverlay[]
+  /** Private to a matching integration operation; not on ordinary reads. */
+  integrationRoute?: { id: string; screen: string }
+  integrationMenu?: { id: string; screen: string; visible: boolean }
+  integrationCapabilities?: UiDriveIntegrationCapabilities
   selectedTab?: UiDriveTab
   selectedEntity?: { kind: UiDriveEntityKind; id: string }
   focusedControl?: UiDriveObservedControl
@@ -120,6 +149,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const keys = (v: Record<string, unknown>, ...allowed: string[]) => Object.keys(v).length === allowed.length && allowed.every(key => Object.hasOwn(v, key))
 const identifier = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(v)
+const integrationId = (v: unknown): v is string => typeof v === 'string' && INTEGRATION_ID.test(v)
 const identifierOrNull = (v: unknown) => v === null || identifier(v)
 const printable = (v: unknown, min: number, max: number): v is string => typeof v === 'string' && v.length >= min && v.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v)
 const oneOf = (values: readonly string[], v: unknown) => values.some(value => value === v)
@@ -134,7 +164,11 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
     case 'menu-choose': case 'hover': return ref()
     case 'focus': return only('pane') && oneOf(UI_DRIVE_PANES, v.pane)
     case 'search': return only('text') && printable(v.text, 0, 256)
-    case 'open-target': return (only('target', 'id') && oneOf(UI_DRIVE_ID_TARGETS, v.target) && identifier(v.id)) || (only('target') && oneOf(UI_DRIVE_SIMPLE_TARGETS, v.target))
+    case 'integration-capabilities': return only('id', 'epoch') && integrationId(v.id) && identifier(v.epoch)
+    case 'integration-menu': return only('id', 'screen', 'visible') && integrationId(v.id) && identifier(v.screen) && typeof v.visible === 'boolean'
+    case 'open-target':
+      if (v.target === 'integration') return integrationId(v.id) && (only('target', 'id') || (only('target', 'id', 'screen') && identifier(v.screen)))
+      return (only('target', 'id') && oneOf(UI_DRIVE_ID_TARGETS, v.target) && identifier(v.id)) || (only('target') && oneOf(UI_DRIVE_SIMPLE_TARGETS, v.target))
     case 'choose': return ref('value') && printable(v.value, 1, 128)
     case 'type': return ref('text') && printable(v.text, 1, 4096)
     case 'press': return ref('key') && oneOf(UI_DRIVE_KEYS, v.key)
@@ -144,12 +178,74 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
   }
 }
 
+function isIntegrationIndicator(i: unknown) {
+  const tone = (v: unknown) => v === null || oneOf(integrationTones, v)
+  return i === null || (record(i) && keys(i, 'icon', 'tone', 'badge', 'progress', 'rows', 'footerAsk')
+    && (i.icon === null || oneOf(integrationIcons, i.icon)) && tone(i.tone)
+    && typeof i.badge === 'boolean' && typeof i.progress === 'boolean' && typeof i.footerAsk === 'boolean'
+    && Array.isArray(i.rows) && i.rows.length <= 32
+    && i.rows.every(row => record(row) && keys(row, 'kind', 'tone') && oneOf(['read', 'ask'], row.kind) && tone(row.tone)))
+}
+
+function isContributionList(rows: unknown, kinds: readonly string[]) {
+  if (rows === null) return true
+  if (!Array.isArray(rows) || rows.length > 128) return false
+  const refs = new Set<number>()
+  return rows.every(row => {
+    if (!record(row) || !keys(row, 'kind', 'ref') || !oneOf(kinds, row.kind) || typeof row.ref !== 'number'
+        || !Number.isInteger(row.ref) || row.ref < 0 || row.ref >= 128 || refs.has(row.ref)) return false
+    refs.add(row.ref)
+    return true
+  })
+}
+
+function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v is UiDriveIntegrationCapabilities {
+  if (!record(v) || !integrationId(v.integration) || !Array.isArray(v.screens) || v.screens.length > 64) return false
+  const fields = ['integration', 'screens', 'home', 'spotlight']
+  const base = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection', 'integrationCapabilities']
+  if (view.visible !== true) return false
+  if (v.scope === 'spotlight') {
+    // Do not publish the identity of the covered screen, its focus, controls or Home data.
+    if (!keys(v, ...fields, 'scope') || !keys(view, ...base, 'surface', 'overlayStack')
+        || view.screen !== 'spotlight' || view.surface !== 'spotlight' || view.overlay !== 'spotlight'
+        || !Array.isArray(view.overlayStack) || view.overlayStack.length !== 1 || view.overlayStack[0] !== 'spotlight'
+        || view.focus !== null || view.selection !== null || v.home !== null || v.screens.length || v.spotlight === null) return false
+  } else {
+    if (!keys(v, ...fields) || (!keys(view, ...base) && !keys(view, ...base, 'overlayStack'))
+        || view.overlay !== null || (view.overlayStack !== undefined && (!Array.isArray(view.overlayStack) || view.overlayStack.length))
+        || v.spotlight !== null || (v.home !== null && view.screen !== 'home')) return false
+  }
+  const ids = new Set<string>()
+  for (const row of v.screens) {
+    if (!record(row) || !identifier(row.id) || ids.has(row.id) || typeof row.pinned !== 'boolean' || typeof row.rendered !== 'boolean'
+        || (row.rendered && !row.pinned) || !oneOf(['bundled', 'reviewed'], row.kind)) return false
+    ids.add(row.id)
+    const fields = ['id', 'pinned', 'rendered', 'kind']
+    if (row.kind === 'reviewed') {
+      if (row.handoff !== 'human') return false
+      fields.push('handoff')
+    }
+    if (Object.hasOwn(row, 'indicator')) {
+      if (!row.rendered || !isIntegrationIndicator(row.indicator)) return false
+      fields.push('indicator')
+    }
+    if (!keys(row, ...fields)) return false
+  }
+  return isContributionList(v.home, homeKinds) && isContributionList(v.spotlight, spotlightKinds)
+}
+
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
+  const route = value.integrationRoute
+  if (Object.hasOwn(value, 'integrationRoute') && (!record(route) || !keys(route, 'id', 'screen') || !integrationId(route.id) || !identifier(route.screen))) return false
+  const namedSelection = record(route) && value.selection === `integration-screen:${route.screen}`
+  const menu = value.integrationMenu
+  if (Object.hasOwn(value, 'integrationMenu') && (!record(menu) || !keys(menu, 'id', 'screen', 'visible') || !integrationId(menu.id) || !identifier(menu.screen) || typeof menu.visible !== 'boolean')) return false
+  if (Object.hasOwn(value, 'integrationCapabilities') && !isIntegrationCapabilities(value.integrationCapabilities, value)) return false
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection']
-  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates'].includes(key)) || !identifier(value.screen)
+  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities'].includes(key)) || !identifier(value.screen)
       || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 || typeof value.visible !== 'boolean'
-      || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || !identifierOrNull(value.selection)) return false
+      || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || (!identifierOrNull(value.selection) && !namedSelection)) return false
   if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => oneOf(UI_DRIVE_OVERLAYS, kind)))) return false
   const stack = Array.isArray(value.overlayStack) ? value.overlayStack : []
   if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
