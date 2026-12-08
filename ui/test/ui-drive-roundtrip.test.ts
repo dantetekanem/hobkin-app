@@ -91,6 +91,7 @@ function mountedPage() {
   return {
     document: document as unknown as Document, Observer, mount, mounted: () => mounted,
     enableWork: (enabled: boolean) => { work.disabled = !enabled; changed() },
+    workRole: (role: string | null) => { if (role === null) work.attrs.delete('role'); else work.attrs.set('role', role); changed() },
     hide: (hidden: boolean) => { document.visibilityState = hidden ? 'hidden' : 'visible'; page.dispatchEvent(new Event('visibilitychange')) },
     dialog: (open: boolean) => { showDialog = open; changed() },
   }
@@ -238,9 +239,23 @@ test('CLI reports the mounted Work journey, not the requested route or a cached 
   assert.equal(disabled.disabled, true)
   assert.deepEqual((await success('ui', 'read', '--within', disabled.ref)).view.controls, [disabled])
   await failure('unavailable', 'open', 'work')
+  await failure('unavailable', 'ui', 'click', disabled.ref)
   assert.equal(workRoutes, 0)
+  assert.equal(page.mounted(), 'home')
   page.enableWork(true)
   await failure('stale', 'ui', 'read', '--within', disabled.ref)
+  await failure('stale', 'ui', 'click', disabled.ref)
+  assert.equal(workRoutes, 0)
+  const roleRef = (await success('ui', 'read')).view.controls!.find(control => control.label === 'Work')!.ref
+  page.workRole('checkbox')
+  await failure('stale', 'ui', 'click', roleRef)
+  assert.equal(workRoutes, 0)
+  page.workRole(null)
+  const hiddenRef = (await success('ui', 'read')).view.controls!.find(control => control.label === 'Work')!.ref
+  page.hide(true)
+  await failure('stale', 'ui', 'click', hiddenRef)
+  assert.equal(workRoutes, 0)
+  page.hide(false)
   const enabled = (await success('ui', 'read')).view.controls!.find(control => control.label === 'Work')!
   assert.equal(enabled.disabled, false)
   await assertWorkIsOff()
@@ -255,10 +270,23 @@ test('CLI reports the mounted Work journey, not the requested route or a cached 
   assert.equal(page.mounted(), 'work')
   assert.equal(workRoutes, 1)
   await failure('stale', 'ui', 'read', '--within', enabled.ref)
+  await success('open', 'home')
+  const workRef = (await success('ui', 'read')).view.controls!.find(control => control.label === 'Work')!.ref
+  const clicked = await success('ui', 'click', workRef)
+  assert.equal(clicked.windowId, state.windowId)
+  assert.equal(clicked.view.screen, 'work')
+  assert.equal(clicked.view.visible, true)
+  assert.equal(page.mounted(), 'work')
+  assert.equal(workRoutes, 2)
+  await assertWorkIsOff()
   const current = (await success('ui', 'read')).view.controls![0]!
   page.mount('work') // another mounted owner with the very same route and controls
   await failure('stale', 'ui', 'read', '--within', current.ref)
+  await failure('stale', 'ui', 'click', current.ref)
+  const homeRef = (await success('ui', 'read')).view.controls!.find(control => control.label === 'Home')!.ref
   page.dialog(true)
+  await failure('stale', 'ui', 'click', homeRef)
+  assert.equal(page.mounted(), 'work')
   assert.equal((await success('ui', 'state')).view.overlay, 'dialog')
   assert.deepEqual((await success('ui', 'read')).view.controls, [])
   await failure('unavailable', 'open', 'home')
@@ -271,12 +299,17 @@ test('CLI reports the mounted Work journey, not the requested route or a cached 
   takeover = true
   await failure('stale', 'open', 'work')
   assert.equal((await success('ui', 'state')).view.screen, 'routines')
+  const takeoverRef = (await success('ui', 'read')).view.controls!.find(control => control.label === 'Work')!.ref
+  await failure('stale', 'ui', 'click', takeoverRef)
+  assert.equal((await success('ui', 'state')).view.screen, 'routines')
+  await assertWorkIsOff()
   const oldRef = (await success('ui', 'read')).view.controls![0]!.ref
   await close()
   await failure('no-window', 'ui', 'state')
   const closeReplacement = await connect()
   assert.notEqual((await success('ui', 'state')).windowId, state.windowId)
   await failure('stale', 'ui', 'read', '--within', oldRef)
+  await failure('stale', 'ui', 'click', oldRef)
   const wrong = join(temp, 'wrong')
   mkdirSync(join(wrong, 'client'), { recursive: true })
   copyFileSync(join(home, 'client', 'host.json'), join(wrong, 'client', 'host.json'))

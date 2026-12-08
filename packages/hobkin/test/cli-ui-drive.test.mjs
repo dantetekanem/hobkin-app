@@ -74,6 +74,30 @@ test('public CLI sends only versioned UI actions to selected home; human and JSO
   assert.deepEqual(requests, [{ kind: 'state' }, { kind: 'read', within: 'view/home?1' }, ...screens.map(screen => ({ kind: 'open', screen }))].map(action => ({ url: '/ui/run', method: 'POST', authorization: `Bearer ${token}`, home: encodeURIComponent(root), body: { v: 1, action } })));
 });
 
+test('public CLI click relays only a ref and returns an acknowledged safe navigation result', async t => {
+  let observedView = { ...view, screen: 'reports' };
+  const { root, run, requests } = fixture(t, (_req, _body, root) => Response.json({ ok: true, windowId: 'fixture-window', home: root, view: observedView }));
+  const ref = 'route/ref?one'.padEnd(256, '!');
+  const clicked = await run('ui', 'click', ref, '--json', '--home', root);
+  assert.equal(clicked.status, 0, clicked.stderr);
+  assert.deepEqual(JSON.parse(clicked.stdout), { ok: true, windowId: 'fixture-window', home: root, view: observedView });
+  const human = await run('ui', 'click', 'home');
+  assert.equal(human.status, 0, human.stderr);
+  assert.match(human.stdout, /reports.*visible/i);
+  for (const malformed of [
+    { ...view, visible: false }, { ...view, overlay: 'dialog' }, { ...view, screen: 'private' }, { ...view, revision: -1 },
+    { ...view, extra: 'secret' }, { ...view, controls: [{ ref: 'a', role: 'button', label: ' ', disabled: false }] },
+    { ...view, controls: [view.controls[0], view.controls[0]] },
+  ]) {
+    observedView = malformed;
+    const result = await run('ui', 'click', 'ref', '--json');
+    assert.notEqual(result.status, 0, JSON.stringify(malformed));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /visible|overlay|receipt|destination/i);
+  }
+  assert.deepEqual(requests.map(request => request.body), [ref, 'home', ...Array(7).fill('ref')].map(ref => ({ v: 1, action: { kind: 'click', ref } })));
+});
+
 test('verified migrated homes discover the host at the outer root and send that root in the home header', async t => {
   const { root, run, requests } = fixture(t);
   const dataRoot = activateMigration(root);
@@ -86,14 +110,15 @@ test('verified migrated homes discover the host at the outer root and send that 
   }]);
 });
 
-test('help requires no host and rejects unsupported commands or operands before any HTTP request', async t => {
+test('help requires no host and rejects unsupported commands or operands before any HTTP request', { timeout: 15000 }, async t => {
   const { run, requests } = fixture(t);
-  for (const args of [['--help'], ['ui', '--help'], ['open', '--help']]) {
+  for (const args of [['--help'], ['ui', '--help'], ['ui', 'click', '--help'], ['open', '--help']]) {
     const result = await run(...args);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /ui|open/);
+    if (args[0] === 'ui') assert.match(result.stdout, /ui click REF.*navigation-only/);
   }
-  for (const args of [['ui'], ['ui', 'click', 'home'], ['ui', 'state', '--within', 'home'], ['ui', 'state', 'extra'], ['ui', 'state', '--plain'], ['ui', 'read', '--within'], ['ui', 'read', '--within', 'invalid ref'], ['ui', 'read', '--within', 'a'.repeat(257)], ['ui', 'read', '--unknown'], ['ui', 'read', '--within', 'a', '--within', 'b'], ['open', 'canvas'], ['open', 'home', 'extra'], ['open', 'home', '--title', 'x']]) {
+  for (const args of [['ui'], ['ui', 'click'], ['ui', 'click', '--json'], ['ui', 'click', 'bad\n'], ['ui', 'click', 'a'.repeat(257)], ['ui', 'click', 'ref', 'home'], ['ui', 'click', 'ref', '--within', 'another'], ['ui', 'click', 'ref', '--json', '--json'], ['ui', 'state', '--within', 'home'], ['ui', 'state', 'extra'], ['ui', 'state', '--plain'], ['ui', 'read', '--within'], ['ui', 'read', '--within', 'invalid ref'], ['ui', 'read', '--within', 'a'.repeat(257)], ['ui', 'read', '--unknown'], ['ui', 'read', '--within', 'a', '--within', 'b'], ['open', 'canvas'], ['open', 'home', 'extra'], ['open', 'home', '--title', 'x']]) {
     const result = await run(...args);
     assert.notEqual(result.status, 0, args.join(' '));
   }
@@ -190,7 +215,7 @@ test('canonical home is bound to each request; copied host files and wrong-home 
 
 test('a timeout aborts a single request and service refusal is not retried', { timeout: 15000 }, async t => {
   const { server, run, requests } = fixture(t, () => new Promise(() => {}));
-  const timeout = await run('open', 'home');
+  const timeout = await run('ui', 'click', 'route-ref');
   assert.notEqual(timeout.status, 0);
   assert.match(timeout.stderr, /timed out/);
   assert.equal(requests.length, 1);

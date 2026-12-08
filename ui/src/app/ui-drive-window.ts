@@ -83,6 +83,8 @@ function observe(page: Document): UiDriveObservation {
   const add = (scope: ParentNode | null | undefined, selector: string, key: Screen, label: string) => {
     const element = scope?.querySelector<HTMLButtonElement>(selector)
     if (!drawn(element)) return
+    const role = element.getAttribute('role')
+    if (role !== null && role !== 'button') return
     const disabled = element.disabled || element.getAttribute('aria-disabled') === 'true'
     if (!disabled && !reachable(element)) return
     controls.push({ key, owner: element, role: 'button', label, disabled })

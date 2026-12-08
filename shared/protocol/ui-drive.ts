@@ -1,8 +1,12 @@
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'] as const
 
-/** An opt-in window can attest a view or navigate. This is not a command runner or a click path. */
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] }
+/** An opt-in window can attest a view or navigate. Ref clicks only activate reviewed shell navigation. */
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string }
+
+export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
+  return screens.some(screen => screen === value)
+}
 
 export interface UiDriveControl {
   ref: string
@@ -50,7 +54,8 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
   switch (value.kind) {
     case 'state': return keys(value, 'kind')
     case 'read': return keys(value, 'kind') || (keys(value, 'kind', 'within') && isUiDriveRef(value.within))
-    case 'open': return keys(value, 'kind', 'screen') && screens.some(screen => screen === value.screen)
+    case 'open': return keys(value, 'kind', 'screen') && isUiDriveScreen(value.screen)
+    case 'click': return keys(value, 'kind', 'ref') && isUiDriveRef(value.ref)
     default: return false
   }
 }

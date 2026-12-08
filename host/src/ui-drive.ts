@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
-import { isUiDriveView, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveView } from '#shared/protocol/ui-drive.ts'
+import { isUiDriveScreen, isUiDriveView, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const errors = {
   'no-window': 'No connected Hobkin window supports this request.',
@@ -131,7 +131,8 @@ export class UiDrive {
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
     const { action } = call.request
     if (!view.visible && action.kind !== 'state') return fail('unavailable')
-    if (view.overlay && (action.kind === 'open' || (action.kind === 'read' && view.controls?.length))) return fail('unavailable')
+    if (view.overlay && (action.kind === 'open' || action.kind === 'click' || (action.kind === 'read' && view.controls?.length))) return fail('unavailable')
+    if (action.kind === 'click' && !isUiDriveScreen(view.screen)) return fail('invalid')
     if (action.kind === 'read' && !view.controls) return fail('invalid')
     if (view.revision < seat.revision || (action.kind === 'open' && view.screen !== action.screen)) return fail('stale')
     seat.revision = view.revision

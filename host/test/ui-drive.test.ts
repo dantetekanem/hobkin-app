@@ -114,7 +114,7 @@ test('origin, credentials, copied host addresses, oversized bodies and unknown o
     assert.ok(!JSON.stringify(result.result).includes(f.home))
   }
   for (const body of ['not json', null, { v: 2, action: { kind: 'state' } }, { ...open, home: f.root },
-    ...[{ kind: 'state', name: 'command' }, { kind: 'click', ref: 'a' }, { kind: 'open', screen: 'private-info' },
+    ...[{ kind: 'state', name: 'command' }, { kind: 'click' }, { kind: 'click', ref: '' }, { kind: 'click', ref: 'bad\n' }, { kind: 'click', ref: 'x'.repeat(257) }, { kind: 'click', ref: 'a', screen: 'home' }, { kind: 'open', screen: 'private-info' },
       { kind: 'read', within: 'secret\n\t' }, { kind: 'read', within: 'r'.repeat(257) }].map(action => ({ v: 1, action }))]) {
     const { status, result } = await f.post(body)
     assert.equal(status, 400)
@@ -167,6 +167,36 @@ test('read relays an opaque ref identically; wrong screen, hidden and malformed 
     const { result } = await pending
     assert.equal(result.error.code, code)
     assert.ok(!JSON.stringify(result).includes('secret-text'))
+  }
+})
+
+test('click relays an opaque ref once and only accepts a current visible unprotected shell destination', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const action = { kind: 'click', ref: 'ref/[]?&=@%'.padEnd(256, '!') }
+  for (const screen of ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations']) {
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action })
+    const request = await next
+    assert.deepEqual(request.action, action)
+    assert.equal((await f.post({ v: 1, action })).result.error.code, 'unavailable')
+    answer(socket, request.id, { ok: true, view: { ...view, screen } })
+    assert.deepEqual(await pending, { status: 200, result: { ok: true, home: f.home, windowId: request.windowId, view: { ...view, screen } } })
+  }
+  for (const [reply, code] of [
+    [{ ok: true, view: { ...view, visible: false } }, 'unavailable'],
+    [{ ok: true, view: { ...view, overlay: 'dialog' } }, 'unavailable'],
+    [{ ok: true, view: { ...view, screen: 'private-info' } }, 'invalid'],
+    [{ ok: true, view: { ...view, revision: 2 } }, 'stale'],
+    [{ ok: true, view: { ...view, revision: -1 } }, 'invalid'],
+    [{ ok: false, error: { code: 'stale', message: 'not the current ref' } }, 'stale'],
+  ] as const) {
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action })
+    answer(socket, (await next).id, reply)
+    const { result } = await pending
+    assert.equal(result.error.code, code)
+    assert.ok(!JSON.stringify(result).includes('private-info'))
   }
 })
 
@@ -251,15 +281,17 @@ test('loss of live owner, change of epoch and a second window invalidate receipt
 test('a timed-out or disconnected request is never re-sent to this or a replacement socket', async t => {
   const f = await fixture(t, 100)
   const socket = await f.window()
+  const click = { v: 1, action: { kind: 'click', ref: 'current-ref' } }
   const next = requested(socket)
-  const pending = f.post()
+  const pending = f.post(click)
   const request = await next
+  assert.deepEqual(request.action, click.action)
   assert.equal((await pending).result.error.code, 'timeout')
-  assert.equal((await f.post()).result.error.code, 'unavailable', 'the first operation may still be running in that window')
+  assert.equal((await f.post(click)).result.error.code, 'unavailable', 'the first operation may still be running in that window')
   assert.ok(request.expiresAt <= Date.now())
   answer(socket, request.id, { ok: false, error: { code: 'timeout', message: 'Expired in the window.' } }) // late refusal releases the seat
   const again = requested(socket)
-  const followup = f.post()
+  const followup = f.post(click)
   const fresh = await again
   assert.notEqual(fresh.id, request.id)
   answer(socket, request.id)

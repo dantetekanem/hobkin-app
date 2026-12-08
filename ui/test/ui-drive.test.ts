@@ -109,6 +109,47 @@ test('state does not invent a mount and read refuses the unavailable screen', as
   expect(await f.drive.run({ kind: 'read' })).toMatchObject({ ok: false, error: { code: 'unavailable' } })
 })
 
+test('click resolves only a read-issued rendered route and waits for its owner', async () => {
+  const f = fixture()
+  const read = await f.drive.run({ kind: 'read' })
+  if (!read.ok) throw new Error('Expected mounted read')
+  const ref = read.view.controls![0]!.ref
+  const forged = `${ref}x`
+  expect(await f.drive.run({ kind: 'click', ref: forged })).toMatchObject({ ok: false, error: { code: 'stale' } })
+  expect(await fixture().drive.run({ kind: 'click', ref })).toMatchObject({ ok: false, error: { code: 'stale' } })
+  expect(f.requests()).toBe(0)
+  expect(await f.drive.run({ kind: 'click', ref })).toMatchObject({ ok: true, view: { screen: 'reports', visible: true } })
+  expect(await f.drive.run({ kind: 'click', ref })).toMatchObject({ ok: false, error: { code: 'stale' } })
+  const after = await f.drive.run({ kind: 'read' })
+  if (!after.ok) throw new Error('Expected destination read')
+  expect(await f.drive.run({ kind: 'click', ref: after.view.controls![0]!.ref })).toMatchObject({ ok: true, view: { screen: 'reports' } })
+  expect(f.requests()).toBe(1)
+})
+
+test('click refuses disabled, hidden, unrendered, foreign-role and non-route controls without navigation', async () => {
+  const rejected = [
+    { key: 'reports', owner: {}, role: 'button', label: 'Reports', disabled: true },
+    { key: 'reports', owner: {}, role: 'checkbox', label: 'Reports', disabled: false },
+    { key: 'approve', owner: {}, role: 'button', label: 'Approve', disabled: false },
+  ]
+  for (const control of rejected) {
+    const f = fixture()
+    f.update({ controls: [control] })
+    const read = await f.drive.run({ kind: 'read' })
+    if (!read.ok) throw new Error('Expected mounted read')
+    expect(await f.drive.run({ kind: 'click', ref: read.view.controls![0]!.ref })).toMatchObject({ ok: false, error: { code: 'unavailable' } })
+    expect(f.requests()).toBe(0)
+  }
+  for (const patch of [{ visible: false }, { overlay: 'dialog' }, { controls: [], shortcuts: ['reports'] as const }, { owner: {} }, { routeKey: 'different' }, { controls: [{ key: 'reports', owner: {}, role: 'button', label: 'Reports', disabled: false }] }]) {
+    const f = fixture()
+    const read = await f.drive.run({ kind: 'read' })
+    if (!read.ok) throw new Error('Expected mounted read')
+    f.update(patch)
+    expect(await f.drive.run({ kind: 'click', ref: read.view.controls![0]!.ref })).toMatchObject({ ok: false, error: { code: 'stale' } })
+    expect(f.requests()).toBe(0)
+  }
+})
+
 test('ref is stale on an owner replacement even if the screen label remains the same', async () => {
   const f = fixture()
   const first = await f.drive.run({ kind: 'read' })
