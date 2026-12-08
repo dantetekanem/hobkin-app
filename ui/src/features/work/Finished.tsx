@@ -48,7 +48,7 @@ export function FinishedSection({ work, only, ...shared }: { work: Pick<WorkStat
   const tally = useMemo(() => tallyOf(entries, lowest), [entries, lowest])
 
   return (
-    <section aria-label="Finished changes" className="flex flex-col gap-3">
+    <section aria-label="Finished changes" data-work-section="finished" tabIndex={-1} className="flex flex-col gap-3">
       <SectionHeading className="pl-0" label="Finished changes" count={tally.changes}>
         <div className="ml-auto min-w-0"><FinishedOrder /></div>
       </SectionHeading>

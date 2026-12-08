@@ -298,7 +298,7 @@ export function WorkScreen() {
   const resumeTab = resumed && way === 0
 
   return (
-    <div ref={root} data-ui-drive-selection={tab === 'work' && only ? `work:${only}` : tab} onKeyDownCapture={onKeyDownCapture} onFocus={onFocus} onBlur={onBlur} className="relative h-full overflow-hidden">
+    <div ref={root} data-work-drive-root={live && work && !covered && !adding ? '' : undefined} data-ui-drive-selection={tab === 'work' && only ? `work:${only}` : tab} onKeyDownCapture={onKeyDownCapture} onFocus={onFocus} onBlur={onBlur} className="relative h-full overflow-hidden">
       <div ref={main} inert={covered} className={`${SCREEN_SCROLLER} pb-20`}>
       <div className={SCREEN_COLUMN}>
       <div className="ml-3.5 flex flex-col gap-10 [--work-rail:calc(var(--spacing)*3.5)]">
@@ -403,7 +403,7 @@ const AtWork = memo(function AtWork({
   most: number
 }) {
   return (
-    <section aria-label="At work" className="flex flex-col gap-3">
+    <section aria-label="At work" data-work-section="working" tabIndex={-1} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         {agents.some(({ asks }) => asks) ? <span className="text-[11px] font-medium text-sun-fg">{agents.filter(({ asks }) => asks).length} waiting for you</span> : null}
         {allowed !== null ? <AgentsAtOnce allowed={allowed} most={most} live={live} /> : null}

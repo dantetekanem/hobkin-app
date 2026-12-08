@@ -4,6 +4,7 @@ import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { useVoice } from '@/features/voice/store.ts'
+import { openMountedWork } from './work-window.ts'
 import { mountedShell } from './shell-window.ts'
 import { createUiDrive, type UiDriveObservation } from './ui-drive.ts'
 import { observedControls, observedEntity, observedOverlays, observedTab } from './ui-drive-observation.ts'
@@ -101,6 +102,15 @@ function observe(page: Document): UiDriveObservation {
   const top = layers?.top?.kind
   const semantic = top?.startsWith('detail-') ? 'detail' : top === 'submenu' || top === 'select' ? 'menu' : top === 'popover' || top === 'question' ? 'dialog' : top
   const overlay = legacy === 'spotlight' && overlayStack.some(kind => kind !== 'spotlight') ? 'dialog' : legacy ?? semantic ?? null
+  // Request-local Work evidence: a sole marked, painted and reachable sheet may own
+  // the window. Keep the conservative legacy overlay intact for all ordinary actions.
+  const sheet = layers?.top
+  const workSheet = screen === 'work' && visible && content && !hold && !native &&
+    !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight &&
+    overlayStack.length === 1 && sheet && (sheet.kind === 'detail-queue' || sheet.kind === 'detail-workload') &&
+    drawn(sheet.node) && reachable(sheet.node) &&
+    ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node => node !== sheet.node && !node.matches('[data-agents-dock]') && (drawn(node, true) || node.matches('dialog[open]') || (node.getClientRects().length > 0 && node.hasAttribute('data-starting-style')))) &&
+    !page.activeElement?.matches('[role="combobox"][aria-expanded="true"]') ? sheet.kind : undefined
   const owner = visible && drawn(content) ? content : null
   const nav = main?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Screens"]')
   const controls: UiDriveObservation['controls'] = []
@@ -139,7 +149,7 @@ function observe(page: Document): UiDriveObservation {
     page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
     pane === 'overlay' ? pane : null
   return { screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
-    overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
+    workSheet, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
@@ -148,6 +158,7 @@ export function createMountedUiDrive(page: Document = document) {
   let takeover = 0
   return createUiDrive({
     observe: () => shell.inspect(observe(page)),
+    openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,
     currentScreen: () => screenOf(useView.getState().screen),
     currentRoute: () => {
@@ -164,7 +175,7 @@ export function createMountedUiDrive(page: Document = document) {
     watchObservation: (changed) => {
       const listeners = [useSetup.subscribe(changed), useTour.subscribe(changed), useVoice.subscribe(changed), hostStore.subscribe((next, prev) => {
         if (next.link !== prev.link || next.epoch !== prev.epoch || next.snapshotReady !== prev.snapshotReady || next.snapshot.connection !== prev.snapshot.connection ||
-            next.snapshot.runs !== prev.snapshot.runs || next.snapshot.hobkins !== prev.snapshot.hobkins || next.work?.projects !== prev.work?.projects ||
+            next.snapshot.runs !== prev.snapshot.runs || next.snapshot.hobkins !== prev.snapshot.hobkins || next.work !== prev.work ||
             next.snapshot.reports !== prev.snapshot.reports || next.snapshot.schedules !== prev.snapshot.schedules ||
             next.integrationCatalog !== prev.integrationCatalog || next.reviewedScreens !== prev.reviewedScreens || next.slices !== prev.slices) changed()
       })]

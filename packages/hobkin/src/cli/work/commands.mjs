@@ -13,6 +13,7 @@ import { offersView } from './land-offer.mjs';
 import { assertLaunch, recordWatch } from './launches.mjs';
 import { readMachines, recordMachines, toolsFound } from './machines.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
+import { NAMED_WORK_HELP, isNamedWork, runNamedWork } from './named-commands.mjs';
 import { ownerReadiness } from './offline-owner-view.mjs';
 import { oneRead } from './one-read.mjs';
 import { fileFirstPair, setShipFirst } from './pairs.mjs';
@@ -36,18 +37,14 @@ import { openReadinessPulls, partSaid, partWords, RECORDED } from './yolo-parts.
 import { mainModels, readinessOf, recordReadiness, yoloOnProject } from './yolo.mjs';
 
 const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
-  status (default)                     on or off, pauses, tokens, limits, next
-  projects [--state state]             chosen, proposed, skipped or dropped
-  running, queue                       agents at work; the plan and its waits
-  items [project] [--state state]      state, grade, branch, PR, what is left
+  status (default), running, queue      mode, agents, plan and holds
+  projects [--state state], items [project] [--state state]
   ready [explicit], pr <project> <item>  what can land, and why not; a local PR
-  review [project item]                the last week; or request an item review
-  search <text>                        by name, path, title, summary or error
+  review [project item], search <text>  recent/requested review; find work
   attention, offers, watching, signals <project>  user steps, offers and signals
   yolo [project], proofs [land]        YOLO mode; proof work, or land it now
 Change, printing ok and message. Project: name, slug or path. Item: id start.
-  start [folder] [--auto], stop       on, only picks run; off: agents finish
-  pause, resume [project]              agents finish, none start; resume ends it
+  start [folder] [--auto], stop, pause, resume [project]  agents finish if held
   trigger <project> [look|study|item]  run it next, inside limits (was run)
   cancel <project|run id|item> [--decline]  stop it; --decline: not approved
   sync [project]                       find what merged or closed; file rebases
@@ -55,12 +52,9 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   add item <project> <title> [--brief text]  add work by hand
   skip, back <project> [look|study|item]  skip a proposal or row; put it back
   retry, ask <project> <item> [note]    tries reset; ask runs your note first
-  done, decline <project> <item>        close; or say no
-  merge <project> <item> [commit]      explicit merge locally or on its host
-  publish <project> <item> [commit] [draft]  open its approved PR
-  run-pr <project> <item> <commit>     worker: publish the tested commit
-  deploy <project>                     the user's ask: deploy what merged since
-  trust <pattern> <on|off>             the user's switch for a pattern's offers
+  done, decline, merge <project> <item> [commit]  close, say no, or merge
+  publish <project> <item> [commit] [draft], run-pr <project> <item> <commit>
+  deploy <project>, trust <pattern> <on|off>  deploy; switch pattern offers
   trouble <project> <item> [severe] [why]  a merge went wrong: files the fix
   drop <project> [item]                stop work on it; branches and PRs stay
   grade, max <project> <item> [P0..P3|auto]  its grade; max: ahead of critical
@@ -72,10 +66,9 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
 Used by agents inside a run, with JSON on stdin:
   item, signals, watch <project>       an item or finished branch; a look's find
   propose, progress, tree <project>    a project; a look's place; a test tree
-  yolo <project> [item]                its readiness; with an item, after deploy
-  deployed <project> <commit>          the live check after a Deploy now? deploy
+  yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
-`;
+${NAMED_WORK_HELP}`;
 // What the tab and an agent asking need, and a long plan would otherwise fill the status.
 const MAX_PLAN_SENT = 50;
 // No main agent hears a command's reply, so a note or a review asked here waits in the queue whatever the mode.
@@ -363,6 +356,7 @@ async function proofsCommand(root, [word, reference], { gh, proofTools }) {
 
 /** These take no lock. They only append or rewrite `mode.json`, and the owner picks that up on its next tick. */
 export async function runWorkCommand(requestedRoot, [action, ...args], input, { state, brief, gh, proofTools } = {}) {
+  if (isNamedWork([action, ...args])) return runNamedWork(requestedRoot, [action, ...args]);
   const root = resolveDataRoot(requestedRoot);
   switch (action) {
     case undefined: return workStatus(root);

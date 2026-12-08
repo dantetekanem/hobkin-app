@@ -34,7 +34,7 @@ import { readSignals } from './signals.mjs';
 import {
   answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemTree, landing, levels, nextDiscoveryAt, paths, pendingCancels,
   prFile, proposedProjects, readDiscovery, readItems, readMode, readProject, readProjects, readState, recordDiscovery, recordTokens, requestAllowance, roomToFill, runnableStates, takeHanded,
-  sessionError, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
+  nowPick, sessionError, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
 } from './store.mjs';
 import { BRANCH_PREFIX, changedPaths, commitPaths, currentBranch, defaultBranch, enterFolder, folderRefusal, gitOrNothing, headBranch, leaveFolder, prepareTree, realPlace, releaseTree } from './tree.mjs';
 import { landingTip, readUnmerged } from './unmerged.mjs';
@@ -237,10 +237,36 @@ export class WorkDirector {
     if (offerSubscriptionPause(this.root, subscription.ahead, this.now())) this.onChange();
     if (pause?.kind === 'day') this.askForAllowance(current, budget);
     // The survey may be about to retire this pick. Plan it again after the source checks, without waiting for reviews or merges.
-    if (this.checkingSources && queuedIssue(next?.item)) return;
+    if (next && this.canBegin(next)) this.begin(next, budget, current);
+  }
+
+  canBegin(next) {
+    if (this.checkingSources && queuedIssue(next?.item)) return false;
     // What a run just left on its branch is checked and landed before its item starts again: a new run would hold that branch back.
-    if (next?.lane === 'do' && this.proofItems.has(`${next.slug}:${next.item?.id}`)) return;
-    if (next && !this.runtime.workWaitsForChat) this.begin(next, budget, current);
+    if (next?.lane === 'do' && this.proofItems.has(`${next.slug}:${next.item?.id}`)) return false;
+    return !this.runtime.workWaitsForChat;
+  }
+
+  /** Exact user-confirmed admission. Do not tick or leave a deferred Start now on a recurring queue row.
+   * The normal plan and begin path still decide every stop, budget, wait and admission. */
+  startExactNow(key, guard) {
+    guard();
+    const current = readMode(this.root);
+    if (!current.enabled) return { status: 'held', reason: 'Work mode is off.' };
+    const mode = { ...current, ...nowPick(current, key) };
+    const plan = this.planWork(this.root, { mode, now: this.now(), ...this.outlook() });
+    if (plan.next?.key !== key) {
+      const reason = plan.pause?.line ?? plan.entries.find(entry => entry.key === key)?.waiting ?? 'Another Work row comes first, or this row is no longer eligible.';
+      return { status: 'held', reason };
+    }
+    if (!this.canBegin(plan.next)) return { status: 'held', reason: 'The current Work owner is waiting for source checks, proof work or Chat.' };
+    guard();
+    const previous = new Set(this.running().map(run => run.id));
+    writeMode(this.root, nowPick(current, key));
+    this.begin(plan.next, plan.budget, mode);
+    const started = this.running().filter(run => !previous.has(run.id));
+    if (started.length !== 1 || started[0].planKey !== key) throw Error('Work start admission is unconfirmed.');
+    return { status: 'started', startedId: started[0].id };
   }
 
   /**

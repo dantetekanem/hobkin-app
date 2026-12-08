@@ -1,5 +1,8 @@
 import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
+import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt, workOverlay, type OpenWorkAction, type WorkOverlay } from '#shared/protocol/ui-drive-work.ts'
+import type { WorkLanding } from './work-window.ts'
+
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
 export type Control = { key: string; owner: object; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[] }
 export type ShellLanding = (observed: UiDriveObservation) => boolean
@@ -15,6 +18,8 @@ export interface UiDriveObservation {
   /** Internal identity only; the drive replaces it with an opaque selection token. */
   selection: string | null
   overlayStack?: UiDriveView['overlayStack']
+  /** Private, independent proof of the sole currently exposed Work sheet. */
+  workSheet?: WorkOverlay
   selectedTab?: UiDriveView['selectedTab']
   /** Internal exact ID; ordinary projection uses its opaque selection token. */
   selectedEntity?: UiDriveView['selectedEntity']
@@ -41,6 +46,7 @@ interface WindowPort {
   navigate(screen: Screen): void
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
+  openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
   takeover?(): number
@@ -73,6 +79,9 @@ export function createUiDrive(port: WindowPort) {
   let disposed = false
   let busy = false
   let interruption = 0
+  let workLanding: WorkLanding | undefined
+  let working = false
+  const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
   const refs = new Map<string, Control>()
   const revoke = () => { revision++; refs.clear() }
   let intent = port.takeover?.()
@@ -80,7 +89,7 @@ export function createUiDrive(port: WindowPort) {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
-    if (busy && (!next.visible || (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight'))) interruption++
+    if (busy && (!next.visible || (working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -132,6 +141,32 @@ export function createUiDrive(port: WindowPort) {
     if (disposed || signal?.aborted) return stale()
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     const before = capture()
+    if (isUiDriveWorkAction(action)) {
+      if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()
+      busy = working = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
+      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + (before.screen === 'work' ? 0 : 1) && (currentRoute() === 'work' || routeChanges === routeAt)
+      try {
+        workLanding = port.openWork(action, before, mayAct)
+        if (!workLanding) return unavailable()
+        do {
+          if (disposed || signal?.aborted || now() >= deadline || intentAt !== port.takeover?.() || routeChanges > routeAt + (before.screen === 'work' ? 0 : 1) || currentRoute() !== 'work') return stale()
+          const after = capture()
+          if (!after.visible || interruption !== safeAt || after.surface || (protectedView(after) && !ownsWorkSheet(after))) return unavailable()
+          if (after.screen === 'work' && after.routeKey === 'work' && workLanding(after)) {
+            if (disposed || signal?.aborted || now() >= deadline || intentAt !== port.takeover?.() || interruption !== safeAt) return stale()
+            const receipt = workLanding.receipt
+            if (!matchesWorkReceipt(action, receipt)) return unavailable()
+            const overlay = workOverlay(receipt.section)
+            if (overlay ? !ownsWorkSheet(after) || workLanding.expectedOverlay !== overlay : protectedView(after) || !after.owner) return unavailable()
+            const view = {screen: 'work', revision, visible: true, focus: null, overlay, selection: null, overlayStack: overlay ? [overlay] : [], work: receipt}
+            return isUiDriveWorkView(view) ? {ok: true, view} : unavailable()
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested Work state was not observed in time.')
+      } finally { workLanding = undefined; working = busy = false }
+    }
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
     const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}) })
     const read = (observation: UiDriveObservation): Extract<UiDriveResult, {ok: true}> => {
@@ -229,7 +264,8 @@ export function createUiDrive(port: WindowPort) {
       if (!issued || !canRead(before) || !before.controls.some(control => sameControl(control, issued))) return stale()
       if (before.surface || issued.disabled || issued.role !== 'button' || !isUiDriveScreen(issued.key)) return unavailable()
       screen = issued.key
-    } else screen = action.screen
+    } else if (action.kind === 'open') screen = action.screen
+    else return unavailable()
     if (before.surface || !canRead(before) || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
     if (before.screen === screen) return { ok: true, view: viewOf(before) }
     if (!before.controls.some(control => control.key === screen && !control.disabled) && !before.shortcuts?.includes(screen)) return unavailable()

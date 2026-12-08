@@ -6,7 +6,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { cn } from '@/lib/utils.ts'
 import { QueueColumns, QueuedCount, QueueRowCard } from './Queue.tsx'
-import { sheetRows } from './queue-sheet.ts'
+import { queueSignature, sheetRows } from './queue-sheet.ts'
 import { useWorkUi } from './store.ts'
 import { useWholeQueue } from './use-whole-queue.ts'
 
@@ -72,7 +72,7 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
 
   return (
     <>
-      <header className="flex shrink-0 items-start gap-4 px-7 pt-6 pb-3">
+      <header data-work-queue-project={chosen ?? ''} data-work-queue-signature={queueSignature(work.queue, work.queued)} className="flex shrink-0 items-start gap-4 px-7 pt-6 pb-3">
         <div className="min-w-0 flex-1">
           <Dialog.Title className="font-heading text-[22px] leading-tight font-semibold tracking-[-0.02em]">Queue</Dialog.Title>
           <Dialog.Description className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 text-[13.5px] leading-relaxed text-muted-foreground">

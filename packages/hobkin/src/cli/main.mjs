@@ -13,6 +13,7 @@ import { reportReadStates } from './telemetry.mjs';
 import { inRoutineWords, whenItRuns } from './schedules.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
 import { parseUiDrive, runUiDrive, UI_DRIVE_HELP } from './ui-drive.mjs';
+import { isNamedWork } from './work/named-commands.mjs';
 
 const DAY_MS = 86400000;
 const DEFAULT_TELEMETRY_DAYS = 30;
@@ -58,12 +59,16 @@ export function parseArguments(args) {
       options.explicitRoot = true;
     } else options.args.push(flag);
   }
+  // Only the exact-selector Work forms own their flags. Leave the legacy Work parser intact.
+  let namedWork = false;
   while (values.length) {
     const flag = values.shift();
+    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]);
     if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
-    } else if ((options.command === 'reports' && reportReaderAction(options.args[0]))
+    } else if ((namedWork && flag !== '--help' && flag !== '-h')
+        || (options.command === 'reports' && reportReaderAction(options.args[0]))
         || (options.command === 'routines' && ['list', 'show', 'next'].includes(options.args[0]))) {
       options.args.push(flag);
     } else if (['--title', '--cwd'].includes(flag) && values[0] && !values[0].startsWith('-')) {

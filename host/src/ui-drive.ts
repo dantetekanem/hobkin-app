@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
+import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt } from '#shared/protocol/ui-drive-work.ts'
 import { isUiDriveScreen, isUiDriveView, UI_DRIVE_MENUS, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const errors = {
@@ -146,6 +147,7 @@ export class UiDrive {
 
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
+    if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
     if (action.kind === 'shell' && unsupportedShell(action)) return uiDriveFailure('unavailable')
     let target: [WebSocket, WindowSeat] | null = null
@@ -197,6 +199,13 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (isUiDriveWorkAction(action)) {
+      if (!isUiDriveWorkView(view) || !matchesWorkReceipt(action, view.work)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (Object.hasOwn(view, 'work')) return fail('invalid')
     // A window may publish integration evidence only in answer to that exact named request.
     const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
     const pin = action.kind === 'shell' && action.op === 'integration-menu'

@@ -1,5 +1,6 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseOpenWorkArgs, isUiDriveWorkAction, projectWorkWindowView } from './work/window-contract.mjs';
 
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
@@ -26,6 +27,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open spotlight | ui search TEXT  open or search the Spotlight surface
   open TARGET [ID]  named app destinations only; availability is checked in the window
     Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
+  open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
@@ -48,6 +50,7 @@ export function parseUiDrive(command, args) {
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
+  if (command === 'open' && operation === 'work') return parseOpenWorkArgs(words);
   const take = (check, hint) => {
     const value = words.shift();
     if (typeof value !== 'string' || value.startsWith('--') || value === '-h' || !check(value)) invalid(hint);
@@ -131,6 +134,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (isUiDriveWorkAction(action)) {
+    if (body.ok !== true) invalid();
+    return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectWorkWindowView(action, view, token)};
+  }
   shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
   const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration';
@@ -364,6 +371,7 @@ export async function runUiDrive(root, { action, json }) {
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);
   if (view.selectedTab) lines.push(`Selected tab: ${view.selectedTab}`);
   if (view.selectedEntity) lines.push(`Selected entity: ${view.selectedEntity.kind} ${view.selectedEntity.id}`);

@@ -56,12 +56,12 @@ export function StatusLine({ work, live, onTurnOn, onSheet, sheetButton }: Statu
         {text}
       </p>
       {control ? (
-        <Button variant="outline" size="sm" data-stop="" disabled={busy} focusableWhenDisabled className="shrink-0" onClick={() => act(control.act)}>
+        <Button variant="outline" size="sm" data-stop="" data-work-allowance={control.act.do === 'allowance' ? control.act.at : undefined} data-work-hold-setting={control.act.do === 'sheet' ? control.act.at : undefined} disabled={busy} focusableWhenDisabled className="shrink-0" onClick={() => act(control.act)}>
           {busy ? 'Saving…' : control.label}
         </Button>
       ) : null}
       {onSheet ? (
-        <Button ref={sheetButton} variant="ghost" size="sm" data-stop="" aria-keyshortcuts="w" className="shrink-0 text-muted-foreground" onClick={() => onSheet(null)}>
+        <Button ref={sheetButton} variant="ghost" size="sm" data-stop="" aria-keyshortcuts="w" data-work-workload="" className="shrink-0 text-muted-foreground" onClick={() => onSheet(null)}>
           <SlidersHorizontal aria-hidden="true" />
           Workload
           <Kbd>W</Kbd>

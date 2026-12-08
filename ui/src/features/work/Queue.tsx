@@ -93,7 +93,7 @@ export function QueueSection({ work, totalQueued, live, variants, turn, only, on
   const all = queueCount(work)
 
   return (
-    <section aria-label="Queue" className="@container flex flex-col gap-2">
+    <section aria-label="Queue" data-work-section="queue" tabIndex={-1} className="@container flex flex-col gap-2">
       <header className="flex flex-wrap items-baseline gap-2.5 font-heading text-[12px] leading-4">
         <h2 className="font-semibold tracking-[0.08em] uppercase">Queue</h2>
         <QueuedCount count={queued} total={totalQueued} />
@@ -114,12 +114,12 @@ export function QueueSection({ work, totalQueued, live, variants, turn, only, on
       ) : (
         <p className="text-[13.5px] text-muted-foreground">{only ? `Nothing is queued for ${only}.` : work.enabled ? 'Nothing is queued. The next look comes round by itself.' : 'Nothing is queued.'}</p>
       )}
-      {shownBefore(rows.length, all) || paused > 0 ? (
+      {shownBefore(rows.length, all) || paused > 0 || live ? (
         <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
-          <span>{rows.length} of {all} items shown</span>
-          {shownBefore(rows.length, all) ? (
-            <Button variant="ghost" size="sm" data-stop="" aria-haspopup="dialog" aria-keyshortcuts="q" onClick={onShowAll} className="text-muted-foreground">
-              Show all {all}
+          {shownBefore(rows.length, all) || paused > 0 ? <span>{rows.length} of {all} items shown</span> : null}
+          {shownBefore(rows.length, all) || live ? (
+            <Button variant="ghost" size="sm" data-stop="" data-work-queue="" aria-haspopup="dialog" aria-keyshortcuts="q" onClick={onShowAll} className="text-muted-foreground">
+              {shownBefore(rows.length, all) ? `Show all ${all}` : 'Open queue'}
               <Kbd>Q</Kbd>
             </Button>
           ) : null}
@@ -189,6 +189,7 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
         tabIndex={-1}
         role="group"
         data-sheet-row={sheet ? row.key : undefined}
+        data-work-queue-slug={sheet ? row.slug ?? '' : undefined}
         aria-label={`${row.grade ?? ''} ${row.project}: ${row.title}. ${words ?? ''}. Enter ${row.skipped ? 'puts it back' : 'runs it next'}.`}
         onKeyDown={onKeyDown}
         onClick={onClick}

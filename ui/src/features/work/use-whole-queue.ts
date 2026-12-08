@@ -9,7 +9,7 @@ import { queueSignature } from './queue-sheet.ts'
  * the answer comes, and with no host or a host that does not know the command, it has the rows the page has.
  */
 export function useWholeQueue(open: boolean, work: Pick<WorkState, 'queue' | 'queued'>, live: boolean): QueueRow[] {
-  const [whole, setWhole] = useState<QueueRow[] | null>(null)
+  const [whole, setWhole] = useState<{ signature: string; rows: QueueRow[] } | null>(null)
   const signature = queueSignature(work.queue, work.queued)
 
   useEffect(() => {
@@ -20,7 +20,7 @@ export function useWholeQueue(open: boolean, work: Pick<WorkState, 'queue' | 'qu
     let current = true
     runCommand('work.queue.all', {}).then(
       (answer) => {
-        if (current) setWhole(answer.rows)
+        if (current) setWhole({ signature, rows: answer.rows })
       },
       () => {
         // A host older than the command refuses it by name: the rows the page has are what there is.
@@ -32,5 +32,5 @@ export function useWholeQueue(open: boolean, work: Pick<WorkState, 'queue' | 'qu
     }
   }, [open, live, signature])
 
-  return whole ?? work.queue
+  return whole?.signature === signature ? whole.rows : work.queue
 }

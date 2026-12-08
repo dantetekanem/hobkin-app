@@ -310,17 +310,20 @@ export function pickNext(root, key, { by = 'user' } = {}) {
  * The user's word to start a row now: it goes ahead of every other pick, with no worker free it starts as one extra worker, and it waits out no gap
  * between starts. A pause, the budget and every stop still hold it. Its mark goes with its pick.
  */
-export function pickNow(root, key) {
-  const mode = readMode(root);
+export function nowPick(mode, key) {
   const { queueNext, queueNow, queueSkipped } = mode;
   const without = keys => keys.filter(entry => entry !== key);
   const next = [key, ...without(queueNext)];
-  return writeMode(root, {
+  return {
     queueNext: next,
     queueNow: [...new Set([...queueNow, key])],
     queueSkipped: without(queueSkipped),
     ...pickedByHobkin(mode, key, 'user', next),
-  });
+  };
+}
+
+export function pickNow(root, key) {
+  return writeMode(root, nowPick(readMode(root), key));
 }
 
 export function skipInQueue(root, key) {
@@ -384,10 +387,12 @@ export function requestAllowance(root, request, now = Date.now()) {
 }
 
 /** `answer` is true for what Hobkin proposed, a number for the user's own figure, or false to stay paused today. */
-export function answerAllowance(root, answer, now = Date.now()) {
+export function answerAllowance(root, answer, now = Date.now(), { expectedAt } = {}) {
+  const current = currentRequest(readMode(root), now);
+  if (expectedAt !== undefined && current?.at !== expectedAt) throw Error('That allowance request is no longer current.');
   if (answer === false) return writeMode(root, { allowanceRequest: null, declinedOn: localDay(now) });
 
-  const proposed = currentRequest(readMode(root), now)?.proposed;
+  const proposed = current?.proposed;
   if (answer === true && !proposed) throw Error('Nothing is waiting for a higher allowance.');
 
   const raisedTo = answer === true ? proposed : answer;

@@ -131,6 +131,10 @@ import type { ProgramSignIns } from './setup/sign-in.ts'
 import { homeEvidence, workHandlers } from './work.ts'
 import { goalHandlers } from './work-goals.ts'
 import { workQueueHandlers } from './work-queue.ts'
+import { workInspectHttp } from './work-inspect-http.ts'
+import { WorkControl, type WorkControlSeat } from './work-control.ts'
+import { workControlHttp } from './work-control-http.ts'
+import { confirmNativeChange } from './native-confirmation.ts'
 import { guideHandlers } from './work-guide.ts'
 import { localTestOf } from './local-test.ts'
 import { catchUpHandlers } from './report-catch-up.ts'
@@ -686,6 +690,26 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return owner.snapshot
   })
+  const workExecution = () => {
+    const home = uiDrive.home
+    const seat = owner.captureExecution()
+    if (!server || !home || seat?.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || seat.app.runtime.directory !== dataRootPath) return null
+    try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
+    return { home, dataRoot: dataRootPath, epoch: seat.epoch, app: seat.app }
+  }
+  const serveWorkInspect = workInspectHttp(token, workExecution)
+  const workControlSeat = (): WorkControlSeat | null => {
+    const seat = workExecution()
+    if (!seat) return null
+    const director = (seat.app as { director?: WorkControlSeat['director'] }).director
+    if (typeof director?.outlook !== 'function' || typeof director.startExactNow !== 'function') return null
+    return { home: seat.home, epoch: seat.epoch, root: seat.dataRoot, director }
+  }
+  const serveWorkControl = workControlHttp(token, workControlSeat, new WorkControl({
+    capture: workControlSeat,
+    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange
+      : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') },
+  }))
   const integrationSeat = () => {
     const home = uiDrive.home
     const seat = owner.captureExecution()
@@ -1630,6 +1654,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveUiDrive(request, response) ||
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
+      serveWorkInspect(request, response) ||
+      serveWorkControl(request, response) ||
       serveIntegrationInventory(request, response) ||
       serveIntegrationControl(request, response) ||
       serveLudicrousPlan(request, response) ||
