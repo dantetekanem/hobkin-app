@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 // Exercise the same interaction program embedded in the shell. Native input and the OS picker need a real Mac window.
 const source = readFileSync(new URL('../../../src-tauri/src/browser/interact.js', import.meta.url), 'utf8')
 
-function fixture() {
+function fixture(extraButtonCount = 0) {
   const url = 'https://example.org/form'
   let focused: ReturnType<typeof field> | null = null
   const events: string[] = []
@@ -24,10 +24,11 @@ function fixture() {
       hasAttribute: (name: string) => name in attrs,
       getClientRects: () => [1],
       getBoundingClientRect: () => ({ left: 10, top: 10, right: 60, bottom: 30, width: 50, height: 20 }),
-      scrollIntoView() {},
+      selectionStart: 0, selectionEnd: 0,
+      scrollIntoView() { events.push(`${label}:scroll`) },
       closest: () => null,
-      select() { this.value = '' },
-      focus() { focused = this; document.activeElement = this },
+      select() { this.value = ''; this.selectionStart = this.selectionEnd = 0 },
+      focus() { focused = this; document.activeElement = this; events.push(`${label}:focus`) },
       click() { events.push(`${label}:click`) },
       matches: (selector: string) => {
         if (selector === 'input[type=file]') return type === 'file'
@@ -60,11 +61,13 @@ function fixture() {
     getBoundingClientRect: () => ({ left: 10, top: 20, right: 90, bottom: 80, width: 80, height: 60 }),
   })
   const controls = [title, files, select, card, done, email, password, otp, agree, submitBtn, hiddenModal]
-  const allContext = [...controls, gameCanvas]
+  const extraButtons = Array.from({ length: extraButtonCount }, (_, i) => field(`Item ${i} ${'x'.repeat(150)}`, 'button'))
+  const allContext = [...controls, gameCanvas, ...extraButtons]
 
   const document: Record<string, unknown> = {
     title: 'Example Form',
     activeElement: null,
+    querySelector: (sel: string) => sel === '#last-section' ? { querySelectorAll: (q: string) => q === '*' ? [] : extraButtons.slice(-1) } : null,
     querySelectorAll: (sel: string) => (sel === '*' ? [] : sel.includes('canvas') ? allContext : controls),
     getElementById: (id: string) => overlays.get(id) ?? null,
     elementFromPoint: () => done,
@@ -88,7 +91,9 @@ function fixture() {
     },
     execCommand: (_: string, _ui: boolean, text: string) => {
       if (!focused) return false
-      focused.value += text
+      const start = focused.selectionStart
+      focused.value = focused.value.slice(0, start) + text + focused.value.slice(focused.selectionEnd)
+      focused.selectionStart = focused.selectionEnd = start + text.length
       return true
     },
     body: { querySelectorAll: (sel: string) => (sel === '*' ? [] : sel.includes('canvas') ? allContext : controls), innerText: 'Form body text' },
@@ -137,16 +142,37 @@ test('edit and select the controls in the last read document; only the file cont
   assert.match(fullTree, /canvas "Asteroid Game" @\(50,50\) 80x60/)
   assert.doesNotMatch(fullTree, /Hidden Close/, 'opacity:0 elements are excluded from a11y tree')
   page.run({ do: 'fill', on: 'e1', text: 'Hello' })
-  page.run({ do: 'type', on: 'title', text: ' world' }) // case-insensitive label match
+  assert.deepEqual(JSON.parse(page.run({ do: '__type_prepare', on: 'title', replace: false }) as string).point, [0.35, 0.2])
+  page.title.focus() // Simulate the native click's resulting focus and caret.
+  page.title.selectionStart = page.title.selectionEnd = 5
+  page.run({ do: '__type_start' })
+  page.run({ do: '__type_chunk', text: ' world' })
   assert.equal(page.title.value, 'Hello world')
-  // Typing without `on` appends to the currently focused field.
-  page.run({ do: 'type', text: '!' })
+  const before = [...page.events]
+  assert.equal(JSON.parse(page.run({ do: '__type_prepare', replace: false }) as string).point, null)
+  page.run({ do: '__type_start' })
+  page.run({ do: '__type_chunk', text: '!' })
   assert.equal(page.title.value, 'Hello world!')
+  assert.deepEqual(page.events.slice(before.length), ['Title:keydown', 'Title:keyup'], 'typing a character notifies key handlers without moving focus or scrolling')
   page.run({ do: 'select', on: 'Status', option: 'Ready' })
   assert.equal(page.select.selectedIndex, 1)
   assert.deepEqual(page.events.filter((e) => e.startsWith('Status:')), ['Status:input', 'Status:change'])
   assert.deepEqual(JSON.parse(page.run({ do: 'upload', on: 'Files' }) as string), [0.35, 0.2])
   assert.throws(() => page.run({ do: 'upload', on: 'Title' }), /file input/)
+})
+
+test('a default read is bounded text with stable clickable refs; a scoped read reaches omitted controls', () => {
+  const page = fixture(200)
+  const first = page.run({ do: 'read' }) as string
+  assert.ok(first.length <= 8000, `default read returned ${first.length} characters`)
+  assert.match(first, /more.*within/)
+  assert.doesNotMatch(first, /Item 199 /)
+  assert.equal(page.run({ do: 'read' }), first)
+  assert.deepEqual(JSON.parse(page.run({ do: 'click', on: 'e1' }) as string), [0.35, 0.2])
+  const narrowed = page.run({ do: 'read', within: '#last-section' }) as string
+  const lastRef = narrowed.match(/(e\d+) button "Item 199 /)?.[1]
+  assert.ok(lastRef)
+  assert.deepEqual(JSON.parse(page.run({ do: 'click', on: lastRef }) as string), [0.35, 0.2])
 })
 
 test('read masks password values and supports coordinate mouse actions and annotation overlay', () => {
@@ -222,4 +248,46 @@ test('visual cursor overlay and incremental typing work cleanly without pollutin
   assert.ok(page.events.includes('Title:keyup'))
   page.run({ do: '__visual', mode: 'clear' })
   assert.equal(page.overlays.has('__hobkin_canvas_visual_v1__'), false)
+})
+
+test('targeted typing does not focus or edit before the ordinary click and writes at the resulting selection', () => {
+  const page = fixture()
+  page.run({ do: 'read' })
+  page.title.value = 'Hello world'
+  const prep = JSON.parse(page.run({ do: '__type_prepare', on: 'Title', replace: false }) as string)
+  assert.deepEqual(prep.point, [0.35, 0.2])
+  assert.ok(!page.events.includes('Title:focus'))
+  assert.throws(() => page.run({ do: '__type_start' }), /lost focus/)
+  assert.equal(page.title.value, 'Hello world')
+  page.run({ do: '__type_prepare', on: 'Title', replace: false })
+  page.title.focus()
+  page.title.selectionStart = 6
+  page.title.selectionEnd = 11
+  page.run({ do: '__type_start' })
+  page.run({ do: '__type_chunk', text: 'there' })
+  assert.equal(page.title.value, 'Hello there')
+})
+
+test('invalid or unfocused typing is rejected without refocusing or redirecting text', () => {
+  const page = fixture()
+  page.run({ do: 'read' })
+  page.title.readOnly = true
+  assert.throws(() => page.run({ do: '__type_prepare', on: 'Title', replace: false }), /read-only/)
+  assert.deepEqual(page.events, [])
+  assert.throws(() => page.run({ do: '__type_prepare', on: 'Sign In', replace: false }), /editable|No visible control/)
+  assert.deepEqual(page.events, [])
+  page.title.readOnly = false
+  page.title.focus()
+  page.run({ do: '__type_prepare', replace: false })
+  page.run({ do: '__type_start' })
+  page.email.focus()
+  assert.throws(() => page.run({ do: '__type_chunk', text: 'x' }), /lost focus/)
+  assert.equal(page.title.value, '')
+  assert.equal(page.email.value, '')
+  page.run({ do: '__type_prepare', replace: false })
+  page.run({ do: '__type_start' })
+  page.email.isConnected = false
+  page.title.focus()
+  assert.throws(() => page.run({ do: '__type_chunk', text: 'x' }), /lost focus/)
+  assert.equal(page.title.value, '')
 })

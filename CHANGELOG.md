@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.10 — 2026-12-07
+
+- Canvas browser reads return clickable text references without taking a screenshot. The default list now fits in 8,000 characters and says when to narrow the read. The full page hierarchy and screenshots remain available on request.
+- When typing into a named field, Hobkin clicks it with the visible Canvas pointer and inserts text at the caret. If the field loses focus, typing stops instead of continuing into another field. Browser instructions now reserve `fill` for whole-field replacement and hand human-verification checks back to the user.
+
 ## 0.5.9 — 2026-12-07
 
 - Integrations can show live status on their menu tab: an icon, a health color (green good, orange close, red failing, grey nothing tracked yet), a progress bar with a short badge, and a hover card whose rows and Ask Hobkin button fill the chat composer without sending. An integration sets this by adding `menu`, or `menuByScreen` for one screen, to its state.

@@ -38,7 +38,7 @@ const stepFields = {
   do: Type.Optional(plainEnum<Verb>(VERBS, 'What to do. Leave it out only when you pass `steps`.')),
   url: Type.Optional(Type.String({ description: 'open: the address, http or https, written in full. wait: an address pattern such as **/dashboard.' })),
   on: Type.Optional(Type.String({ description: 'Target element: a ref such as e12, css: and a selector, or visible text/label.' })),
-  text: Type.Optional(Type.String({ description: 'fill/type: what to enter. wait: text that must show up on the page.' })),
+  text: Type.Optional(Type.String({ description: 'type: text to insert at the caret. fill: whole replacement value. wait: text that must show up on the page.' })),
   key: Type.Optional(Type.String({ description: 'press: a key or chord such as Enter, Tab, Escape, Command+a, or F5.' })),
   repeat: Type.Optional(Type.Integer({ description: 'press: repeat count from 1 to 30 in one fast burst.' })),
   delayMs: Type.Optional(Type.Integer({ description: 'press: milliseconds between repeated presses (default 25, max 500).' })),
@@ -77,6 +77,8 @@ const runParameters = Type.Object(
 )
 
 const RUN_DESCRIPTION = `Control Hobkin's native visible Canvas browser beside the chat (persistent cookies, full navigation, screen-reader accessibility tree, screenshots with ref labels, element & coordinate mouse/keyboard control, console logs, uploads, and secret-free 1Password Touch ID auto sign-in). Pass one step or \`steps\` to chain; run \`{ do: "help" }\` once for the full guide.
+
+Start with \`read\`: a compact text list with clickable refs, no image. Use \`within\` to narrow it or \`what: "all"\` for the page hierarchy. Request a screenshot only for visual information the text cannot convey. Follow visible controls with \`click\` (the Canvas pointer moves to the control). For ordinary text, click the field then \`type\`; reserve \`fill\` for replacing a whole value. Use \`signin\` for credentials. Stop at human verification or an automation block and hand control back to the user.
 
 Steps, by \`do\`:
 - \`open\` (\`url\`, full http/https), \`back\`, \`forward\`, \`reload\`, \`close\`

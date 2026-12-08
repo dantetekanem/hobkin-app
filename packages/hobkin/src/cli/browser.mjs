@@ -4,6 +4,10 @@ import { join } from 'node:path';
 export const USAGE = `Usage: hobkin browser [options] <command> [args]
 
 Control Hobkin's built-in native Canvas browser directly from any agent or shell.
+Start with read: compact text with clickable refs, no image. Use read --all for the tree,
+read --within <css> for a region, or screenshot when text is not enough.
+Click the visible field, then type. Use signin for credentials.
+Stop at human verification or an automation block; leave the Canvas open for the user.
 
 Global options:
   --hobkin <id>   Target a durable hobkin's canvas (auto-detected from HOBKIN_TURN)
@@ -17,8 +21,8 @@ Commands:
   dblclick <target | --xy x,y> [--mod k]  Double-click element or coordinates
   rightclick <target | --xy x,y>          Right-click element or coordinates
   hover <target | --xy x,y>               Hover over element or coordinates
-  fill <target> <text>                    Replace an input field's value
-  type <text> [--on <target>]             Type into target or currently focused field
+  type <text> [--on <target>]             Insert at the caret (target or already focused field)
+  fill <target> <text>                    Replace the whole field value
   press <key> [--hold ms] [--repeat N] [--delay ms]  Send key/chord (Enter, Command+a, ArrowLeft+Space); hold or burst
   select <target> <option>                Select a native dropdown option by label or value
   drag <from> <to> | --from x,y --to x,y  Drag element-to-element or native coordinate drag

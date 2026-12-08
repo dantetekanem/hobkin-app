@@ -402,9 +402,12 @@ struct NativeDragPlan {
 #[derive(Deserialize)]
 struct TypePreparePlan {
     instant: bool,
+    point: Option<[f64; 2]>,
+    #[serde(default)]
     nx: f64,
+    #[serde(default)]
     ny: f64,
-    #[serde(rename = "moveMs")]
+    #[serde(default, rename = "moveMs")]
     move_ms: u64,
 }
 
@@ -476,10 +479,23 @@ async fn type_realistically<R: Runtime>(
     if plan.instant {
         return super::native_input::interact(view, interaction_script(fallback_action, shown_url)?);
     }
-    if plan.move_ms > 0 {
-        let _ = sleep_ms(plan.move_ms.min(280)).await;
+    if replace {
+        if plan.move_ms > 0 {
+            let _ = sleep_ms(plan.move_ms.min(280)).await;
+        }
+        show_click_ripple(view, shown_url, plan.nx, plan.ny, false);
+    } else if let Some(point) = plan.point {
+        use super::native_input::{Pointer, PointerOptions};
+        let point_json = serde_json::to_string(&point).map_err(text)?;
+        if let Some((nx, ny)) = glide_cursor_to_point(view, shown_url, &point_json, false).await {
+            show_click_ripple(view, shown_url, nx, ny, false);
+        }
+        super::native_input::pointer(view, &point_json, shown_url.to_owned(), Pointer::Click(PointerOptions::default()))?;
     }
-    show_click_ripple(view, shown_url, plan.nx, plan.ny, false);
+    if !replace {
+        let start_script = raw_script(serde_json::json!({ "do": "__type_start" }), shown_url)?;
+        super::native_input::interact(view, start_script)?;
+    }
 
     let chars: Vec<char> = text_value.chars().collect();
     let (chunk_size, step_ms) = if chars.len() <= 60 {
@@ -499,6 +515,11 @@ async fn type_realistically<R: Runtime>(
             shown_url,
         )?;
         super::native_input::interact(view, chunk_script)?;
+    }
+
+    if !replace {
+        let finish_script = raw_script(serde_json::json!({ "do": "__type_finish" }), shown_url)?;
+        super::native_input::interact(view, finish_script)?;
     }
 
     Ok(if replace {

@@ -22,7 +22,7 @@ Never wait for later. Do not sleep in a shell, poll in a loop, keep a command op
 
 ## Browser
 
-Use Hobkin's built-in `browser_run` tool or `hobkin browser <command>` when a conversation's native Canvas is open, or use ordinary HTTP/web tools for headless background checks—never ask for `/chrome` authorization.
+Use Hobkin's built-in `browser_run` tool or `hobkin browser <command>` when a conversation's native Canvas is open, or use ordinary HTTP/web tools for headless background checks—never ask for `/chrome` authorization. In the Canvas, start with `read` for text and clickable refs. Use screenshots only when text is not enough. Click visible controls and type at the caret; reserve `fill` for replacing a whole value and `signin` for credentials. If the site asks for human verification or blocks automation, stop and report it. Do not switch tools to continue.
 
 Read public pages and the user's own projects freely. Two things need an approved plan first:
 

@@ -118,7 +118,12 @@
 
   const activeInDoc = doc => {
     let active = doc?.activeElement || null
-    while (active && active.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+    while (active) {
+      const nested = active.shadowRoot?.activeElement
+        || (active.localName === 'iframe' ? active.contentDocument?.activeElement : null)
+      if (!nested) break
+      active = nested
+    }
     return active
   }
 
@@ -662,51 +667,98 @@
     return 'ok'
   }
 
-  // ── Internal: realistic incremental typing helpers ──────────────────────────────────────────
-  if (action.do === '__type_prepare') {
-    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
-    let el
-    let offset = { x: 0, y: 0 }
-    if (!action.on) {
-      el = activeInDoc(document)
-      if (!el || el === document.body) throw Error('No focused field to type into. Pass `on` or click a field first.')
-      offset = refs.offsets.get(el) || { x: 0, y: 0 }
-    } else {
-      const entry = resolveTarget(action.on, true)
-      el = entry.el
-      offset = entry.offset
-    }
+  const validateEditable = (el, replace = false) => {
     if (el.readOnly) throw Error('That field is read-only.')
+    if (matches(el, ':disabled,[aria-disabled=true]') || el.closest?.('[inert]')) throw Error('That control is disabled.')
     const isDateLike = matches(el, 'input:is([type=date],[type=time],[type=month],[type=week],[type=datetime-local],[type=color],[type=range],[type=number])')
     const isTextLike = el.isContentEditable || matches(el, 'textarea,input:not([type]),input:is([type=text],[type=email],[type=password],[type=search],[type=tel],[type=url],[type=number])')
-    if (!isTextLike && !(action.replace && isDateLike)) {
-      throw Error('Not an editable text field.')
+    if (!isTextLike && !(replace && isDateLike)) throw Error('Not an editable text field.')
+    return isDateLike
+  }
+
+  function clearTyping() {
+    refs.typingCleanup?.()
+    refs.typingCleanup = null
+    refs.typingEl = null
+    refs.typingReady = false
+  }
+
+  function focusedTypingField() {
+    const el = refs.typingEl
+    if (!el?.isConnected || activeInDoc(document) !== el) {
+      clearTyping()
+      throw Error('The input field lost focus.')
     }
-    if (action.replace && isDateLike) {
-      return JSON.stringify({ instant: true, nx: 0.5, ny: 0.5, moveMs: 0 })
+    validateEditable(el)
+    return el
+  }
+
+  // ── Internal: incremental editing through the ordinary canvas click and current caret ──
+  if (action.do === '__type_prepare') {
+    clearTyping()
+    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+    const entry = action.on ? resolveTarget(action.on, true) : null
+    const el = entry?.el || activeInDoc(document)
+    if (!el || el === document.body) throw Error('No focused field to type into. Pass `on` or click a field first.')
+    const isDateLike = validateEditable(el, action.replace)
+    refs.typingReplace = action.replace
+
+    if (!action.replace) {
+      const point = entry ? viewportPointOf(entry) : null
+      refs.typingEl = el
+      return JSON.stringify({ instant: false, point })
     }
+
+    // Explicit fill retains its replacement path, including non-text input types.
+    if (isDateLike) return JSON.stringify({ instant: true })
+    const offset = entry?.offset || { x: 0, y: 0 }
     if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
     const nx = box && box.width > 0 ? Math.max(0, Math.min(1, (box.left + offset.x + Math.min(box.width * 0.5, 120)) / vw())) : 0.5
     const ny = box && box.height > 0 ? Math.max(0, Math.min(1, (box.top + offset.y + box.height / 2) / vh())) : 0.5
     const moveMs = moveVisualCursor(nx, ny, false)
     if (typeof el.focus === 'function') el.focus()
-    if (action.replace) setFieldValue(el, '', true)
+    setFieldValue(el, '', true)
     refs.typingEl = el
     return JSON.stringify({ instant: false, nx, ny, moveMs })
   }
 
+  if (action.do === '__type_start') {
+    const el = focusedTypingField()
+    const lostFocus = () => clearTyping()
+    el.addEventListener?.('blur', lostFocus)
+    refs.typingCleanup = () => el.removeEventListener?.('blur', lostFocus)
+    refs.typingReady = true
+    return 'ok'
+  }
+
+  if (action.do === '__type_finish') {
+    clearTyping()
+    return 'ok'
+  }
+
   if (action.do === '__type_chunk') {
+    const chunk = String(action.text ?? '')
+    if (!refs.typingReplace) {
+      const el = focusedTypingField()
+      if (!refs.typingReady) throw Error('The input field lost focus.')
+      // Only the browser's editing command may insert at the caret. Never append by
+      // assignment after a canceled or failed edit, or move the selection ourselves.
+      const key = [...chunk].length === 1 ? { key: chunk, bubbles: true, cancelable: true, composed: true } : null
+      const accepted = !key || el.dispatchEvent(new KeyboardEvent('keydown', key))
+      focusedTypingField() // A key handler can move focus or replace the field.
+      if (accepted && chunk && !(el.ownerDocument || document).execCommand?.('insertText', false, chunk)) {
+        throw Error('The field did not accept typed text.')
+      }
+      focusedTypingField()
+      if (key) el.dispatchEvent(new KeyboardEvent('keyup', key))
+      return 'ok'
+    }
     const el = (refs.typingEl && refs.typingEl.isConnected) ? refs.typingEl : activeInDoc(document)
     if (!el || el === document.body) throw Error('The input field lost focus.')
-    const chunk = String(action.text ?? '')
-    if (chunk.length === 1) {
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: chunk, bubbles: true }))
-    }
+    if (chunk.length === 1) el.dispatchEvent(new KeyboardEvent('keydown', { key: chunk, bubbles: true }))
     setFieldValue(el, chunk, false)
-    if (chunk.length === 1) {
-      el.dispatchEvent(new KeyboardEvent('keyup', { key: chunk, bubbles: true }))
-    }
+    if (chunk.length === 1) el.dispatchEvent(new KeyboardEvent('keyup', { key: chunk, bubbles: true }))
     return 'ok'
   }
 
@@ -878,16 +930,23 @@
       return `${header}\n${buildA11yTree(root, { x: 0, y: 0 }, 16000)}`
     }
     const entries = dedupeEntries(collect(root, CONTEXT_QUERY))
-    const lines = []
+    const maxChars = 8000
+    const more = count => `… and ${count} more; pass \`within\` to narrow`
+    const lines = [clean(header, 512)]
+    let chars = lines[0].length
     let count = 0
     for (const item of entries) {
       if (count >= 250) break
-      const interactive = isInteractive(item.el)
-      lines.push(describe(item.el, interactive ? ref(item.el, item.offset) : null))
+      const line = describe(item.el, isInteractive(item.el) ? ref(item.el, item.offset) : null)
+      const remaining = entries.length - count - 1
+      const reserved = remaining ? 1 + more(remaining).length : 0
+      if (chars + 1 + line.length + reserved > maxChars) break
+      lines.push(line)
+      chars += 1 + line.length
       count++
     }
-    if (entries.length > 250) lines.push(`… and ${entries.length - 250} more; pass \`within\` to narrow`)
-    return [header, ...lines].filter(Boolean).join('\n')
+    if (count < entries.length) lines.push(more(entries.length - count))
+    return lines.join('\n')
   }
 
   // ── scroll ──────────────────────────────────────────────────────────────────────────────────
@@ -933,14 +992,9 @@
 
   if (action.do === 'press') return 'Ready for keyboard input.'
 
-  if (action.do === 'type' && !action.on) {
-    const active = activeInDoc(document)
-    if (!active || active === document.body) throw Error('No focused field to type into. Pass `on` or click a field first.')
-    setFieldValue(active, action.text, false)
-    return 'Typed into the focused field.'
-  }
+  if (action.do === 'type') throw Error('Typing requires the canvas input sequence.')
 
-  const preferFields = action.do === 'fill' || action.do === 'type' || action.do === 'select'
+  const preferFields = action.do === 'fill' || action.do === 'select'
   const entry = resolveTarget(action.on, preferFields)
   const el = entry.el
 
@@ -967,14 +1021,10 @@
     return 'Selected the option.'
   }
 
-  if (action.do === 'fill' || action.do === 'type') {
-    const isDateLike = matches(el, 'input:is([type=date],[type=time],[type=month],[type=week],[type=datetime-local],[type=color],[type=range],[type=number])')
-    const isTextLike = el.isContentEditable || matches(el, 'textarea,input:not([type]),input:is([type=text],[type=email],[type=password],[type=search],[type=tel],[type=url],[type=number])')
-    if (!isTextLike && !(action.do === 'fill' && isDateLike)) {
-      throw Error('Not an editable text field.')
-    }
-    setFieldValue(el, action.text, action.do === 'fill')
-    return action.do === 'fill' ? 'Replaced the field contents.' : 'Typed into the field.'
+  if (action.do === 'fill') {
+    validateEditable(el, true)
+    setFieldValue(el, action.text, true)
+    return 'Replaced the field contents.'
   }
 
   if (action.do === 'drag') {

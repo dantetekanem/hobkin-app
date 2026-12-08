@@ -28,6 +28,8 @@ The user's own explicit ask, quoted in your brief, is the yes for every step it 
 
 For web browsing, forms, inspection, or sign-ins, drive Hobkin's built-in native Canvas browser directly via `browser_run` or `hobkin browser <command>` / `hobkin browser batch ...` (full navigation, screen-reader accessibility tree with coordinates, fast batched mouse/keyboard input, annotated screenshots, console logs, uploads, and Touch ID 1Password auto sign-in via `signin`); never ask the user to run `/chrome` or switch browsers.
 
+Start with `read` and act on its numbered refs. Use `within` to narrow long reads, `what: "all"` for the page hierarchy, and `screenshot` only when text is not enough. Follow visible links and buttons with `click`, which moves the Canvas pointer to the control. For ordinary text, click the field and `type` at the caret; use `fill` only to replace the whole value. Use `signin` for credentials. If the site asks for human verification, stop and leave the Canvas open for the user. Respect automation blocks; do not retry through another tool.
+
 Put downloads, builds, caches and databases in a folder you make with `mktemp -d`, never in hobkin's home, and stop and delete what you started there before you finish.
 
 For an explicit PR merge order, skip discretionary reviews, even queued ones. Pin the requested head, clear draft status if needed, and respect required checks and branch protections. Do not repeat passing checks. Report the verified merge or the specific blocker, not the dispatch.

@@ -7,10 +7,10 @@ Use `browser_run` (or the universal CLI `hobkin browser <command>` / `hobkin bro
 Any agent or shell can drive the same native Canvas browser without MCP overhead:
 
 ```sh
-hobkin browser open https://example.com
-hobkin browser read --all
-hobkin browser batch 'click --xy 615,500' 'press Space --repeat 5' 'wait 200' 'read'
-hobkin browser signin --submit
+hobkin browser open https://www.wikipedia.org
+hobkin browser read
+# If the search box is e3 in this read:
+hobkin browser batch 'click e3' 'type winter boots' 'read'
 ```
 
 Contiguous actions in `steps: [...]` or `hobkin browser batch` execute in **one** native IPC batch inside WebKit (no round-trip per step). Run `hobkin browser help` for all flags.
@@ -29,7 +29,7 @@ Contiguous actions in `steps: [...]` or `hobkin browser batch` execute in **one*
   - `click`, `dblclick`, `rightclick`, `hover` work by target (`on`: ref `e12`, `css:selector`, or case-insensitive visible label) **or** CSS viewport pixel coordinates (`x`, `y` from the viewport dimensions in `read`). `click` also accepts `button` (`left`/`right`/`middle`), `clicks` (`1`/`2`/`3`), and `modifiers` (`["meta"]`, `["shift"]`, etc.).
   - `drag` works by elements (`on` → `to`) or coordinates (`x`, `y` → `toX`, `toY` using native macOS mouse dragging).
   - `scroll` accepts `by` (vertical px), `dx` (horizontal px), `to` (`top`/`bottom`/target), or `x` & `y` to scroll an inner container/sidebar/modal under that point.
-  - `fill` replaces a field's value (React/Vue/controlled-input safe); `type` inserts at caret (omit `on` to type into the currently focused field); `select` picks a `<select>` option; `press` sends native keys and chords (`Enter`, `Tab`, `Escape`, `Command+a`, `F5`).
+  - For ordinary text, `click` the field, then `type` at the caret. Omit `on` if the field is already focused. Reserve `fill` for replacing the whole value, such as setting a date. `select` picks a `<select>` option; `press` sends keys and chords (`Enter`, `Tab`, `Escape`, `Command+a`, `F5`).
 - **1Password Touch ID auto sign-in (`signin`):**
   - `{ do: "signin" }` matches logins in 1Password for the live HTTPS page domain via the local `op` CLI, triggers macOS Touch ID / Apple Watch approval, and injects username, password, and TOTP straight into the page inside WebKit without ever exposing secrets to the model, transcripts, or UI state.
   - If multiple logins match, it returns only non-secret titles/usernames/IDs; retry with `item: "<title or id>"`. Pass `submit: true` only when the user asked to sign in / submit.
@@ -40,9 +40,9 @@ Contiguous actions in `steps: [...]` or `hobkin browser batch` execute in **one*
 ## The loop: open, read, act, read again
 
 1. `open` a page with a full `http` or `https` address (`http://localhost:3000`, not `localhost:3000`).
-2. `read` it to get controls with refs (`e1`, `e2`, ...) and viewport coordinates.
-3. Act (`click`, `fill`, `type`, `select`, `press`, `hover`, `scroll`, `drag`).
-4. `read` again after navigation or UI updates—old refs expire on a new document.
+2. Start with `read`: it returns text, not an image. Clickable controls have refs such as `e3 button "Search"`. The default list fits in 8,000 characters; if it cuts off, narrow it to a region (for example, `within: "main"`). Use `what: "all"` (`read --all`) for the page hierarchy. Request a `screenshot` only when the page doesn't expose what you need as text, such as a drawing.
+3. Follow visible links and buttons with `click`; it moves Hobkin's pointer before clicking. Use `hover` when you need to reveal a menu. Use `type` for ordinary text and `signin` for credentials.
+4. `read` again after navigation or UI updates—old refs expire on a new document. If a site asks for human verification, stop and leave the Canvas open for the user. Respect automation blocks; do not retry with another input method or tool.
 
 ## Naming an element
 
