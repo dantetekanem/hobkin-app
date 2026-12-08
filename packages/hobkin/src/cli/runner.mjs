@@ -442,6 +442,8 @@ export class HobkinRunner {
         if (state.runs[id].scheduleId !== scheduleId) throw Error('Request ID already belongs to another routine.');
         return { id, status: state.runs[id].status, replay: true };
       }
+      // Only the routine’s own approval runs its configured command and supplies the verifier’s receipt.
+      if (schedule.confirm) throw Error(`This routine needs its own approval in Action Items: “${schedule.confirm.question}” Answer it when it appears.`);
       const running = Object.values(state.runs).filter(run => run.kind === 'background' && run.status === 'running');
       if (running.some(run => run.scheduleId === scheduleId)) throw Error('Routine is already running.');
       if (this.scheduledJobCount(state) >= this.config.concurrency) throw Error('Background capacity is full.');

@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { HobkinRunner, dueOccurrence, nextOccurrence } from '../src/cli/runner.mjs';
 import { initialize, MOST_CONCURRENCY, validateConfig } from '../src/cli/config.mjs';
 import { scheduleDefinition } from '../src/cli/checks.mjs';
+import { ConfirmRoutines } from '../src/cli/confirm-routine.mjs';
+import { openDecisions } from '../src/cli/decisions.mjs';
+import { carryOutAnswer } from '../src/cli/answer.mjs';
 import { loadSchedules } from '../src/cli/schedules.mjs';
 import { LegacySchedules } from '../src/cli/legacy-schedules.mjs';
 import { sha256 } from '../src/cli/migration/inventory.mjs';
@@ -82,6 +85,40 @@ test('the next routine provider request includes the user’s exact focus dispos
   await runner.trigger('check', 'focus-next');
   await h.runtime.idle();
   assert.deepEqual(received.routineAlertDispositions, [{ blockId: 'block', driftId: 'drift', action: 'still', answeredAt: clock.toISOString() }]);
+});
+
+test('a manual request cannot launch verification in place of the routine confirmation', async t => {
+  const h = await fixture(t, { confirm: { question: 'Collect now?', readyCommand: 'check-ready', runCommand: 'collect' } });
+  const now = () => Date.parse('2026-01-02T10:00:00Z');
+  const commands = [], inputs = [];
+  const runner = new HobkinRunner({ ...h, config, now: () => new Date(now()),
+    onConfirmDue: (schedule, occurrence) => confirm.consider(schedule, occurrence),
+    runHarness: async ({ prompt }) => {
+      inputs.push(JSON.parse(prompt).input);
+      return { status: 'completed', text: 'Verified.' };
+    },
+  });
+  const confirm = new ConfirmRoutines({ ...h, runner, now, isUserActive: () => true, execCommand: async command => {
+    commands.push(command);
+    return { ok: true, exit: 0, stdout: command === 'collect' ? 'Collected.' : 'Ready.' };
+  } });
+  t.after(() => confirm.close());
+
+  await runner.tick();
+  await Promise.all([...confirm.tasks]);
+  const [approval] = openDecisions(h.root);
+  await assert.rejects(runner.trigger('check', 'manual-request'), /Action Items.*Collect now\?/);
+  assert.deepEqual(Object.keys(h.runtime.data.runs), []);
+  assert.deepEqual(commands, ['check-ready']);
+  assert.deepEqual(openDecisions(h.root).map(card => card.id), [approval.id]);
+
+  await carryOutAnswer(h.root, approval.id, { value: 'yes', onConfirmRoutine: (card, value) => confirm.answer(card, value) }, now());
+  await Promise.all([...confirm.tasks]);
+  await h.runtime.idle();
+  assert.deepEqual(commands, ['check-ready', 'collect']);
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].commandExecuted, true);
+  assert.equal(inputs[0].output, 'Collected.');
 });
 
 test('enabling a routine admits no slot that had already passed, only the next one', async t => {
