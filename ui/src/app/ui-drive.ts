@@ -1,7 +1,9 @@
 import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
+import { isUiDriveSettingsAction, type LiveSettingsAction, type LiveSettingsReceipt } from '#shared/protocol/ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt, workOverlay, type OpenWorkAction, type WorkOverlay } from '#shared/protocol/ui-drive-work.ts'
 import type { WorkLanding } from './work-window.ts'
+import { runSettingsDriveAction } from './settings-drive-binding.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
 export type Control = { key: string; owner: object; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[] }
@@ -49,6 +51,7 @@ interface WindowPort {
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
+  applyLiveSettings?(action: LiveSettingsAction, signal: AbortSignal): Promise<LiveSettingsReceipt>
   takeover?(): number
   wait(): Promise<void>
   now?: () => number
@@ -78,6 +81,8 @@ export function createUiDrive(port: WindowPort) {
   let routeChanges = 0
   let disposed = false
   let busy = false
+  let settingsController: AbortController | undefined
+  let watchSettings: ((next: UiDriveObservation) => void) | undefined
   let interruption = 0
   let workLanding: WorkLanding | undefined
   let working = false
@@ -96,11 +101,12 @@ export function createUiDrive(port: WindowPort) {
       selectionNumber++
     }
     previous = next
+    watchSettings?.(next)
     return next
   }
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
-    if (next !== route) { route = next; routeChanges++; revoke() }
+    if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings) capture() }
     else if (!disposed && (busy || refs.size > 0)) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
@@ -108,6 +114,7 @@ export function createUiDrive(port: WindowPort) {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    settingsController?.abort()
     refs.clear()
     stopRoute()
     stopObservation?.()
@@ -166,6 +173,42 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested Work state was not observed in time.')
       } finally { workLanding = undefined; working = busy = false }
+    }
+    if (isUiDriveSettingsAction(action)) {
+      if (!port.applyLiveSettings) return unavailable()
+      if (before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return stale()
+      busy = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption
+      const controller = settingsController = new AbortController()
+      const abort = () => controller.abort()
+      signal?.addEventListener('abort', abort, { once: true })
+      let first = true
+      const observe = () => {
+        if (first) { first = false; return before }
+        const next = capture()
+        const routeValid = action.kind === 'open-settings' && before.screen !== 'settings' ? routeChanges <= routeAt + 1 && next.screen === 'settings' : routeChanges === routeAt && next.owner === before.owner && next.routeKey === before.routeKey
+        if (disposed || signal?.aborted || !routeValid || intentAt !== port.takeover?.() || interruption !== safeAt || next.screen !== port.currentScreen() || (next.routeKey !== undefined && next.routeKey !== currentRoute())) return {...next, owner: null}
+        return next
+      }
+      // Cancel before the helper commits when a user takes over, a protected surface takes
+      // ownership, or a non-navigating request loses its mounted owner/route.
+      watchSettings = (next) => {
+        if (disposed || signal?.aborted || intentAt !== port.takeover?.() || !next.visible || protectedView(next) || next.surface ||
+          (action.kind === 'open-settings' && before.screen !== 'settings'
+            ? routeChanges > routeAt + 1 || (currentRoute() !== before.routeKey && port.currentScreen() !== 'settings')
+            : routeChanges !== routeAt || next.owner !== before.owner || next.routeKey !== before.routeKey)) controller.abort()
+      }
+      try {
+        const view = await runSettingsDriveAction(action, controller.signal, observe, () => revision, port.applyLiveSettings)
+        if (disposed || signal?.aborted || intentAt !== port.takeover?.()) return stale()
+        if (!view) return unavailable()
+        return {ok: true, view}
+      } finally {
+        signal?.removeEventListener('abort', abort)
+        settingsController = undefined
+        watchSettings = undefined
+        busy = false
+      }
     }
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
     const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}) })

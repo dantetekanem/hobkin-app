@@ -56,6 +56,8 @@ export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000
       if (!body || typeof body !== 'object' || Object.keys(body).length !== 2 || !('v' in body) || body.v !== 1 || !('action' in body) || !isUiDriveAction(body.action)) {
         refuse(400, 'invalid'); return
       }
+      // Refresh is exclusively dispatched by the host after a committed settings write.
+      if (body.action.kind === 'refresh-settings') { refuse(403, 'forbidden'); return }
       if (!response.destroyed) void drive.run(body.action, home).then(result => reply(result.ok ? 200 : statusFor[result.error.code], result), () => refuse(503, 'unavailable'))
     })
     return true

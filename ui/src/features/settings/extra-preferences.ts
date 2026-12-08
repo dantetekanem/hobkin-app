@@ -55,6 +55,17 @@ const orderOf = (v: unknown) => readReviewOrder(typeof v === 'string' ? v : null
 
 /** The durable preferences outside the main settings store. Each store still owns its own live actions. */
 export const extraPreferences = {
+  /** Project only a reviewed live preference. No launch-form, scoped compute or file reads. */
+  readNamed(key: string): unknown {
+    switch (key) {
+      case 'themeChoice': return baseTheme.getState()
+      case 'reviewOrder': return orderOf(useReviewOrder.getState().order)
+      case 'conversationWidth': return widthOf(useView.getState().conversationWidth)
+      case 'routines': return routinesOf(useRoutines.getState())
+      case 'reviewPanel': return panelPreferences.getState()
+      default: return undefined
+    }
+  },
   read(home?: string): Record<string, unknown> {
     return {
       themeChoice: baseTheme.getState(), reviewOrder: orderOf(useReviewOrder.getState().order),

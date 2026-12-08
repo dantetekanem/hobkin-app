@@ -1,3 +1,4 @@
+import { isUiDriveSettingsAction, isUiDriveSettingsView, type LiveSettingsAction, type UiDriveSettingsReceipt } from './ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, type OpenWorkAction, type WorkReceipt } from './ui-drive-work.ts'
 import { INTEGRATION_ID } from '../integration/manifest.ts'
 
@@ -32,7 +33,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | OpenWorkAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -95,6 +96,8 @@ export interface UiDriveView {
   /** Ordered outermost to innermost; repeated kinds represent distinct nested layers. */
   overlayStack?: UiDriveOverlay[]
   /** Private to a matching integration operation; not on ordinary reads. */
+  /** Request-only settings evidence. */
+  settings?: UiDriveSettingsReceipt
   work?: WorkReceipt
   integrationRoute?: { id: string; screen: string }
   integrationMenu?: { id: string; screen: string; visible: boolean }
@@ -145,7 +148,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'click': return keys(value, 'kind', 'ref') && isUiDriveRef(value.ref)
     case 'shell': return isUiDriveShellAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
-    default: return false
+    default: return isUiDriveSettingsAction(value)
   }
 }
 
@@ -240,6 +243,7 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
+  if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   const route = value.integrationRoute
   if (Object.hasOwn(value, 'integrationRoute') && (!record(route) || !keys(route, 'id', 'screen') || !integrationId(route.id) || !identifier(route.screen))) return false
   const namedSelection = record(route) && value.selection === `integration-screen:${route.screen}`

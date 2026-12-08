@@ -4,6 +4,7 @@ import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { useVoice } from '@/features/voice/store.ts'
+import { applyLiveSettings } from '@/features/settings/live-window.ts'
 import { openMountedWork } from './work-window.ts'
 import { mountedShell } from './shell-window.ts'
 import { createUiDrive, type UiDriveObservation } from './ui-drive.ts'
@@ -158,6 +159,7 @@ export function createMountedUiDrive(page: Document = document) {
   let takeover = 0
   return createUiDrive({
     observe: () => shell.inspect(observe(page)),
+    applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,
     currentScreen: () => screenOf(useView.getState().screen),

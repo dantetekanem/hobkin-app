@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fchmodSync, fsyncSync, linkSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { MAX_UI_SETTINGS_BYTES, readUiSettingsFile, uiSettingsVersion } from 'hobkin/src/cli/ui-settings-reader.mjs'
-import { isPreferenceVersion, isVisualPreference } from 'hobkin/src/cli/ui-preferences-contract.mjs'
+import { getPreferenceSchema, isPreference, isPreferenceVersion, isWritablePreference, type PreferenceValue } from 'hobkin/src/cli/ui-preferences-contract.mjs'
 import { SETTINGS_KEYS, type SettingsFile } from '#shared/protocol/ui-settings.ts'
 
 type Values = Record<string, unknown>
@@ -13,6 +13,36 @@ const onlyKeys = (value: unknown, keys: string[]): value is Values => record(val
 const select = (values: Values, known: boolean): Values => Object.fromEntries(Object.entries(values).filter(([key]) => allowed.has(key) === known))
 function publicFile(file: SettingsFile): SettingsFile {
   return { version: file.version, values: file.values === null ? null : select(file.values, true) }
+}
+
+type Change = { key: string; version: string; value: PreferenceValue } | { key: string; version: string }
+type SaveResult = { status: 'saved'; version: string } | { status: 'conflict' | 'indeterminate' | 'unavailable' }
+export type PreferenceOperation = 'set' | 'reset'
+export function isPreferenceChange(operation: PreferenceOperation, args: unknown): args is Change {
+  return onlyKeys(args, operation === 'set' ? ['key', 'version', 'value'] : ['key', 'version']) &&
+    typeof args.key === 'string' && isWritablePreference(args.key) && isPreferenceVersion(args.version) &&
+    (operation === 'reset' || isPreference(args.key, args.value))
+}
+
+/** The path comes from the fixed schema, never a path or object supplied by the caller. */
+function patch(values: Values, path: readonly string[], value: PreferenceValue | undefined): Values | null {
+  const [key, ...rest] = path
+  const present = Object.hasOwn(values, key)
+  if (rest.length) {
+    if (!present && value === undefined) return values
+    if (present && !record(values[key])) return null // Do not replace an editor's unexpected parent.
+    const parent = present ? values[key] as Values : {}
+    const next = patch(parent, rest, value)
+    return next === null ? null : next === parent ? values : { ...values, [key]: next }
+  }
+  if (present && values[key] !== null && typeof values[key] === 'object') return null // Only scalar leaves are admitted.
+  if (value === undefined) {
+    if (!present) return values
+    const next = { ...values }
+    delete next[key]
+    return next
+  }
+  return present && values[key] === value ? values : { ...values, [key]: value }
 }
 
 /** Only the admitted home's private fixed settings file. All read/compare/write steps are synchronous in the host. */
@@ -43,20 +73,32 @@ export class UiSettingsFile {
     return this.replace(previous, values)
   }
 
-  /** CLI only: change exactly one supported scalar and freshly observe the version/value after saving. */
-  setPreference(args: unknown): { status: 'saved'; version: string } | { status: 'conflict' | 'indeterminate' | 'unavailable' } {
-    if (!onlyKeys(args, ['key', 'value', 'version']) || typeof args.key !== 'string' || !isVisualPreference(args.key, args.value) || !isPreferenceVersion(args.version)) {
-      throw new Error('Unsupported or invalid visual preference.')
-    }
+  setPreference(args: unknown): SaveResult { return this.changePreference('set', args) }
+  resetPreference(args: unknown): SaveResult { return this.changePreference('reset', args) }
+
+  /** CLI only: change one named path, then freshly confirm its exact revision AND value (or absence). */
+  private changePreference(operation: PreferenceOperation, args: unknown): SaveResult {
+    if (!isPreferenceChange(operation, args)) throw new Error('Unsupported or invalid preference change.')
+    const path = getPreferenceSchema(args.key)!.path
+    const value = operation === 'set' && 'value' in args ? args.value : undefined
     let previous: SettingsFile
     try { previous = this.current() } catch { return { status: 'unavailable' } }
     if (previous.version !== args.version) return { status: 'conflict' }
+    const values = previous.values ?? {}
+    const next = patch(values, path, value)
+    if (!next) return { status: 'unavailable' }
     try {
-      const result = this.replace(previous, { ...previous.values, [args.key]: args.value })
-      if (!result.saved) return { status: 'conflict' }
+      let version = previous.version
+      if (next !== values) {
+        const result = this.replace(previous, next)
+        if (!result.saved) return { status: 'conflict' }
+        version = result.file.version
+      }
       const observed = this.current()
-      if (observed.version !== result.file.version || !observed.values || observed.values[args.key] !== args.value) return { status: 'indeterminate' }
-      return { status: 'saved', version: observed.version }
+      const confirmed = observed.values ?? {}
+      // An already-absent member (even of a missing file) needs no write or parent materialization.
+      if (observed.version !== version || patch(confirmed, path, value) !== confirmed) return { status: 'indeterminate' }
+      return { status: 'saved', version }
     } catch { return { status: 'indeterminate' } }
   }
 

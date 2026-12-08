@@ -110,6 +110,7 @@ import { Nudges } from './nudge.ts'
 import { UiDrive } from './ui-drive.ts'
 import { uiDriveHttp } from './ui-drive-http.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
+import { preferenceWindowObserver } from './ui-preferences-window.ts'
 import { agentInventoryHttp } from './agent-inventory-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { IntegrationControl, confirmIntegrationChange } from './integration-control.ts'
@@ -681,11 +682,14 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
   })
   const serveUiDrive = uiDriveHttp(token, uiDrive)
-  const serveUiPreferences = uiPreferencesHttp(token, () => {
+  const preferenceBinding = () => {
     const home = uiDrive.home
-    if (!server || !home || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
-    return { home, dataRoot: dataRootPath }
-  })
+    const execution = owner.captureExecution()
+    if (!server || !home || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath) return null
+    return { home, dataRoot: dataRootPath, epoch: execution.epoch }
+  }
+  const serveUiPreferences = uiPreferencesHttp(token, preferenceBinding,
+    preferenceWindowObserver({ binding: preferenceBinding, run: (action, home) => uiDrive.run(action, home) }))
   const serveAgentInventory = agentInventoryHttp(token, () => uiDrive.home, () => {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return owner.snapshot
@@ -1692,6 +1696,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   })
   writeHostFile(root, { pid: process.pid, port: server.port, token })
   uiDrive.pinHome()
+  serveUiPreferences.pin(uiDrive.home, dataRootPath)
   openWhenReady()
   lookAgain()
   loadedIntegrations.start()

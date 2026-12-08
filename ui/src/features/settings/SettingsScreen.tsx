@@ -70,6 +70,8 @@ export function SettingsScreen() {
   return (
     <div
       ref={root}
+      data-settings-root=""
+      tabIndex={-1}
       className={`${SCREEN_SCROLLER} pb-6`}
     >
       <div className={`grid grid-cols-6 gap-3 @max-[820px]:grid-cols-2 ${SCREEN_COLUMN}`}>
@@ -130,7 +132,7 @@ export function SettingsScreen() {
 export function Tile({ name, value, className, children }: { name: string; value: ReactNode; className?: string; children: ReactNode }) {
   return (
     <Rise className={className}>
-      <section aria-label={name} data-part="card" className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
+      <section aria-label={name} tabIndex={-1} data-part="card" className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">{name}</h2>
           <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">{value}</p>
@@ -779,7 +781,7 @@ function SoundTile() {
 
   return (
     <Rise className="col-span-3 @max-[820px]:col-span-2">
-      <section aria-label="Sound" data-part="card" className="flex h-full flex-col gap-4 rounded-3xl bg-background p-5">
+      <section aria-label="Sound" tabIndex={-1} data-part="card" className="flex h-full flex-col gap-4 rounded-3xl bg-background p-5">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="eyebrow">Sound</h2>
           <Choice label="Sound" value={sound ? 'on' : 'off'} options={SOUND_CHOICES} onChoose={value => setSound(value === 'on')} />

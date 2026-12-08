@@ -1,9 +1,13 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { isPreferenceVersion, parseVisualPreference } from './ui-preferences-contract.mjs';
-import { loadConfig } from './config.mjs';
+import { PREFERENCE_SCHEMA, PREFERENCE_SCHEMA_VERSION, PREFERENCE_UNSUPPORTED, getPreferenceSchema, isWritablePreference, isPreferenceVersion, isSavedPreference, parsePreference } from './ui-preferences-contract.mjs';
+import { feedbackEnabled, loadConfig, telemetryUploadEnabled } from './config.mjs';
+import { dailyLimit, MAX_AGENTS, readMode } from './work/store.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { readUiSettingsFile } from './ui-settings-reader.mjs';
+import { projectLaunchDefault } from './launch-defaults-projection.mjs';
+import { isLivePreferenceKey, projectSettingsWindowView } from './settings-window-client.mjs';
+import { runUiDrive } from './ui-drive.mjs';
 
 // The package is distributed independently of shared/protocol/ui-settings.ts. The contract test
 // checks the entire durable-key list against that protocol, including keys we cannot safely project.
@@ -14,32 +18,74 @@ export const WINDOW_SETTINGS_KEYS = Object.freeze([
   'themeChoice', 'reviewOrder', 'conversationWidth', 'routines', 'reviewPanel', 'newHobkin', 'lastCompute',
 ]);
 
-const choice = (...values) => value => values.includes(value) ? value : undefined;
-const clock = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-const quietHours = value => {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3
-    || typeof value.enabled !== 'boolean' || !clock(value.start) || !clock(value.end)) return undefined;
-  return { enabled: value.enabled, start: value.start, end: value.end };
-};
-const project = Object.freeze({
-  movement: choice('system', 'lively', 'still'),
-  animationIdleSeconds: value => Number.isInteger(value) && value >= 1 && value <= 300 ? value : undefined,
-  sound: value => typeof value === 'boolean' ? value : undefined,
-  soundStyle: choice('basic', 'lively'),
-  soundQuietHours: quietHours,
-  messageReveal: choice('natural', 'blocks'),
-  typeFace: choice('space-grotesk', 'inter', 'geist', 'dm-sans', 'figtree'),
-  fontSize: choice('default', 'small', 'large', 'extra-large'),
-  backgroundOpacity: value => Number.isFinite(value) && value >= 0.1 && value <= 1 ? value : undefined,
-});
-
-const HELP = `Usage: hobkin settings list [--json] | get KEY [--json] | revision [--json] | set KEY VALUE --if-version REV [--json] [--home directory]
-Reads saved preferences only, never live values or defaults. Revision is opaque (including missing).
-Set requires the running host for the selected home and saves one visual scalar only:
-  movement system|lively|still; animationIdleSeconds 1..300; messageReveal natural|blocks;
-  typeFace space-grotesk|inter|geist|dm-sans|figtree; fontSize default|small|large|extra-large;
-  backgroundOpacity 0.1..1. A saved receipt does not mean the window has refreshed.
+const HELP = `Usage: hobkin settings list [--json] | get KEY [--live] [--json] | revision [--json]
+       hobkin settings set KEY VALUE --if-version REV [--json]
+       hobkin settings reset KEY --if-version REV [--json] [--home directory]
+List publishes the typed allowlist and defaults; get reports saved values and separately identified policy/status.
+The --live option reads reviewed window preferences from the running window, not downstream runtime effects.
+Use a fresh revision from this home; it is opaque (including missing). Set/reset need the running host.
+Reset removes only the named preference, restoring its default or automatic behavior.
+A saved receipt is distinct from a window refresh acknowledgment; downstream effects remain unobserved. Local mirrors are not runtime settings.
+For runtime policy use hobkin work agents, hobkin work tokens, hobkin telemetry upload, or hobkin feedback.
 `;
+
+const own = (object, key) => Object.hasOwn(object, key);
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+function savedValue(values, key, path) {
+  if (values === null) return { status: 'unset' };
+  let value = values;
+  for (const part of path) {
+    if (!record(value)) return { status: 'invalid' };
+    if (!own(value, part)) return { status: 'unset' };
+    value = value[part];
+  }
+  return isSavedPreference(key, value) ? { status: 'saved', value } : { status: 'invalid' };
+}
+
+function canonicalStatus(data, key) {
+  try {
+    if (key === 'agents') {
+      const mode = readMode(data);
+      return Number.isSafeInteger(mode.agents) && mode.agents >= 1 && mode.agents <= MAX_AGENTS
+        ? { source: 'work mode configured limit', value: mode.agents, command: 'hobkin work agents' } : { source: 'work mode configured limit', status: 'not observed', command: 'hobkin work agents' };
+    }
+    if (key === 'dailyTokens') {
+      const mode = readMode(data);
+      const value = dailyLimit(mode);
+      return Number.isSafeInteger(value) && value > 0 && Number.isSafeInteger(mode.dailyTokens) && mode.dailyTokens > 0
+        ? { source: 'work mode configured budget', value: mode.dailyTokens, today: value, command: 'hobkin work tokens' } : { source: 'work mode configured budget', status: 'not observed', command: 'hobkin work tokens' };
+    }
+    if (key === 'usageEvents') return { source: 'telemetry upload policy', value: telemetryUploadEnabled(data), command: 'hobkin telemetry upload status', note: 'The local window fallback does not change upload consent.' };
+    if (key === 'feedback') return { source: 'feedback outbox policy', value: feedbackEnabled(data), command: 'hobkin feedback list', note: 'The window checkbox does not change outbox policy or send feedback.' };
+  } catch { return { status: 'not observed' }; }
+}
+
+function readSettings(root) {
+  try {
+    const selected = admitted(root);
+    return { ...selected, ...readUiSettingsFile(selected.data) };
+  } catch { throw Error('Cannot verify the saved window settings in this Hobkin home.'); }
+}
+
+function projectSetting(key, schema, saved) {
+  const state = savedValue(saved.values, key, schema.path);
+  const canonical = canonicalStatus(saved.data, key);
+  return {
+    key, supported: true, writable: isWritablePreference(key), schema, ...state,
+    configured: state.status === 'saved' ? { source: schema.source, value: state.value }
+      : state.status === 'unset' ? { source: 'default', value: schema.default } : { status: 'invalid' },
+    effective: { status: 'not observed' },
+    ...(canonical && { canonical }),
+  };
+}
+
+function settingText(result) {
+  if (result.source === 'launch-default') return `${result.key}: ${result.status}; saved launch default (read-only)${result.summary ? `; summary ${JSON.stringify(result.summary)}` : ''}; effective not observed. ${result.reason}`;
+  if (!result.supported) return `${result.key}: ${result.status}${result.reason ? ` (${result.reason})` : ''}`;
+  const s = result.schema;
+  const range = s.values ? s.values.join('|') : s.min !== undefined ? `${s.min}..${s.max}${s.step ? ` step ${s.step}` : ''}` : s.type === 'boolean' ? 'true|false' : s.type === 'time' ? 'HH:MM (24-hour)' : s.type;
+  return `${result.key}: ${result.status}${result.status === 'saved' ? ` ${JSON.stringify(result.value)}` : ''}; ${s.source}${result.writable ? '' : ' (read-only; use canonical command)'}; ${range}; default ${JSON.stringify(s.default)}${result.window ? `; window observed: ${result.window.status}${own(result.window, 'value') ? ` ${JSON.stringify(result.window.value)}` : ''}` : ''}; effective not observed${result.canonical ? `; ${result.canonical.source ?? 'canonical policy'}: ${Object.hasOwn(result.canonical, 'value') ? JSON.stringify(result.canonical.value) : 'not observed'} (${result.canonical.command ?? 'not available'})${result.canonical.today !== undefined ? `, today ${result.canonical.today}` : ''}${result.canonical.note ? `. ${result.canonical.note}` : ''}` : ''}`;
+}
 
 function admitted(root) {
   try {
@@ -73,16 +119,23 @@ function hostAddress(home) {
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-async function savePreference(root, key, value, version) {
+async function readWindow(home, key) {
+  const action = { kind: 'read-setting', key };
+  const result = JSON.parse(await runUiDrive(home, { action, json: true }));
+  const { settings } = projectSettingsWindowView(action, result.view);
+  return { status: settings.status, ...(settings.status === 'applied' && { value: settings.value }) };
+}
+
+async function savePreference(root, action, key, value, version) {
   const selected = admitted(root);
   const { port, token } = hostAddress(selected.home);
   const indeterminate = () => Error('Settings save indeterminate after dispatch. Read a fresh revision and inspect the saved value; no retry was attempted.');
   let response, receipt;
   try {
-    response = await fetch(`http://127.0.0.1:${port}/settings/set`, {
+    response = await fetch(`http://127.0.0.1:${port}/settings/${action}`, {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-hobkin-home': encodeURIComponent(selected.home), 'x-hobkin-data-root': encodeURIComponent(selected.data) },
-      body: JSON.stringify({ key, value, version }),
+      body: JSON.stringify(action === 'reset' ? { key, version } : { key, value, version }),
     });
     const reader = response.body?.getReader();
     if (!reader) throw Error();
@@ -97,8 +150,13 @@ async function savePreference(root, key, value, version) {
     receipt = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
   } catch { throw indeterminate(); }
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw indeterminate();
-  if (response.status === 200 && receipt.status === 'saved' && Object.keys(receipt).length === 2 && isPreferenceVersion(receipt.version) && receipt.version !== 'missing' && !receipt.version.includes(token)) {
-    return { source: 'saved window preferences', status: 'saved', key, value, version: receipt.version };
+  const windowReceipt = own(receipt, 'window') && ['applied', 'pending', 'stale', 'unavailable'].includes(receipt.window);
+  const validSavedShape = (Object.keys(receipt).length === 2 && !own(receipt, 'window')) || (Object.keys(receipt).length === 3 && windowReceipt);
+  if (response.status === 200 && receipt.status === 'saved' && validSavedShape && isPreferenceVersion(receipt.version) && (receipt.version !== 'missing' || (action === 'reset' && version === 'missing')) && !receipt.version.includes(token)) {
+    const schema = getPreferenceSchema(key);
+    return { source: 'saved window preferences', status: 'saved', action, key, ...(action === 'set' && { value }), schemaVersion: PREFERENCE_SCHEMA_VERSION, version: receipt.version,
+      preferenceSource: schema.source, ...(schema.source === 'local-mirror' && { note: 'Local fallback only; runtime policy was not changed.', canonical: schema.canonical }),
+      window: { status: windowReceipt ? receipt.window : 'not observed', ...(receipt.window === 'applied' && { version: receipt.version }) }, effective: { status: 'not observed' } };
   }
   if (Object.keys(receipt).length !== 1) throw indeterminate();
   if (response.status === 409 && receipt.status === 'conflict') throw Error('Settings version conflict: stale revision; no change made. Read a fresh revision.');
@@ -109,52 +167,45 @@ async function savePreference(root, key, value, version) {
 }
 
 export async function runWindowPreferences(root, args) {
-  if (!args.length || (args.length === 1 && ['help', '--help', '-h'].includes(args[0]))) return HELP;
+  if (!args.length || (args.length === 1 && ['help', '--help', '-h'].includes(args[0])) || (['list', 'get', 'revision', 'set', 'reset'].includes(args[0]) && ['--help', '-h'].includes(args.at(-1)))) return HELP;
   const json = args.at(-1) === '--json';
   const words = json ? args.slice(0, -1) : args;
   const jsonText = value => `${JSON.stringify(value, null, 2)}\n`;
-  if (words.length === 1 && words[0] === 'list') {
-    const settings = WINDOW_SETTINGS_KEYS.map(key => ({ key, supported: Object.hasOwn(project, key) }));
-    return json ? jsonText({ source: 'saved window preferences', settings })
-      : `Saved window preferences (not live):\n${settings.map(({ key, supported }) => `${key}\t${supported ? 'supported' : 'unsupported'}`).join('\n')}\n`;
-  }
   if (words.length === 1 && words[0] === 'revision') {
-    const { data } = admitted(root);
-    let version;
-    try { ({ version } = readUiSettingsFile(data)); }
-    catch { throw Error('Cannot verify the saved window settings in this Hobkin home.'); }
-    return json ? jsonText({ source: 'saved window preferences', version }) : `${version}\n`;
+    const { version } = readSettings(root);
+    return json ? jsonText({ source: 'saved window preferences', schemaVersion: PREFERENCE_SCHEMA_VERSION, version }) : `${version}\n`;
   }
-  if (words[0] === 'set') {
-    if (words.length !== 5 || words[3] !== '--if-version' || !isPreferenceVersion(words[4])) throw Error('Invalid settings set arguments. Use hobkin settings --help.');
-    const [, key, input, , version] = words;
-    const value = parseVisualPreference(key, input);
-    if (value === undefined) throw Error('Unsupported or invalid visual preference. Use hobkin settings --help.');
-    const result = await savePreference(root, key, value, version);
-    return json ? jsonText(result) : `${key}: saved ${JSON.stringify(value)} (version ${result.version}; window refresh not confirmed)\n`;
+  if (words[0] === 'set' || words[0] === 'reset') {
+    const [action, key] = words;
+    const i = action === 'set' ? 3 : 2;
+    if (words.length !== i + 2 || words[i] !== '--if-version' || !isPreferenceVersion(words[i + 1])) throw Error('Invalid settings mutation arguments. Use hobkin settings --help.');
+    const schema = getPreferenceSchema(key);
+    if (!schema) throw Error('Unsupported or invalid window preference. Use hobkin settings list.');
+    if (!isWritablePreference(key)) throw Error('This local Work fallback is read-only here. Use hobkin work agents or hobkin work tokens for Work policy.');
+    const value = action === 'set' ? parsePreference(key, words[2]) : undefined;
+    if (action === 'set' && value === undefined) throw Error('Unsupported or invalid window preference. Use hobkin settings list.');
+    const result = await savePreference(root, action, key, value, words[i + 1]);
+    return json ? jsonText(result) : `${key}: ${action === 'reset' ? 'reset saved' : `saved ${JSON.stringify(value)}`} (version ${result.version}; window refresh ${result.window.status}; effective value not observed)${schema.source === 'local-mirror' ? '; only local fallback changed, not runtime policy' : ''}\n`;
   }
-  if (words.length !== 2 || words[0] !== 'get') throw Error(HELP.trim());
+  if (words.length === 1 && words[0] === 'list') {
+    const saved = readSettings(root);
+    const settings = Object.entries(PREFERENCE_SCHEMA).map(([key, schema]) => projectSetting(key, schema, saved));
+    for (const key of WINDOW_SETTINGS_KEYS) {
+      if (!getPreferenceSchema(key) && !settings.some(item => item.key.startsWith(`${key}.`))) {
+        settings.push(projectLaunchDefault(key, saved.values) ?? { key, supported: false, status: 'unsupported', reason: PREFERENCE_UNSUPPORTED[key] });
+      }
+    }
+    return json ? jsonText({ source: 'saved window preferences', schemaVersion: PREFERENCE_SCHEMA_VERSION, version: saved.version, settings }) : `Saved window preferences (version ${saved.version}; schema ${PREFERENCE_SCHEMA_VERSION}):\n${settings.map(settingText).join('\n')}\n`;
+  }
+  const live = words.length === 3 && words[2] === '--live';
+  if (words[0] !== 'get' || (words.length !== 2 && !live)) throw Error(HELP.trim());
   const key = words[1];
-  if (!WINDOW_SETTINGS_KEYS.includes(key)) throw Error('Unknown durable window setting. Use hobkin settings list.');
-  let result = { source: 'saved window preferences', key, status: 'unsupported' };
-  if (Object.hasOwn(project, key)) {
-    let values;
-    try {
-      // Require an existing, admitted Hobkin home, resolving a canonical alias before migration admission.
-      const home = realpathSync(root);
-      const data = resolveDataRoot(home);
-      loadConfig(home);
-      ({ values } = readUiSettingsFile(data));
-    } catch {
-      // Do not return user-supplied paths or parser contents from the underlying errors.
-      throw Error('Cannot verify the saved window settings in this Hobkin home.');
-    }
-    if (!values || !Object.hasOwn(values, key)) result.status = 'unset';
-    else {
-      const value = project[key](values[key]);
-      if (value === undefined) result.status = 'invalid';
-      else result = { ...result, status: 'saved', value };
-    }
-  }
-  return json ? jsonText(result) : `${key} (saved window preference): ${result.status}${result.status === 'saved' ? ` ${JSON.stringify(result.value)}` : ''}\n`;
+  if (live && !isLivePreferenceKey(key)) throw Error('Unsupported live window preference. Use hobkin settings list.');
+  const schema = getPreferenceSchema(key);
+  if (!schema && !WINDOW_SETTINGS_KEYS.includes(key)) throw Error('Unknown durable window setting. Use hobkin settings list.');
+  const saved = readSettings(root);
+  const setting = schema ? projectSetting(key, schema, saved) : projectLaunchDefault(key, saved.values);
+  const result = setting ? { ...setting, version: saved.version, ...(live && { window: await readWindow(saved.home, key) }) }
+    : { key, supported: false, status: 'unsupported', reason: PREFERENCE_UNSUPPORTED[key] };
+  return json ? jsonText({ source: 'saved window preferences', schemaVersion: PREFERENCE_SCHEMA_VERSION, ...result }) : `${settingText(result)}${result.version ? ` (version ${result.version}; schema ${PREFERENCE_SCHEMA_VERSION})` : ''}\n`;
 }

@@ -54,6 +54,40 @@ export class SettingsSync {
   private applying = false
   private stopped = false
   private flight?: Promise<void>
+  private exactFlight = false
+
+  /** An explicit CLI refresh never writes, merges or adopts legacy choices. It can only
+   * certify the exact revision while no local edits or ordinary synchronization are pending. */
+  async applyVersion(expected: string, current: () => boolean, verify: (values: Values) => boolean, canHydrate: () => boolean = () => true): Promise<'applied' | 'pending' | 'stale' | 'unavailable'> {
+    if (this.stopped || !current()) return 'unavailable'
+    if (this.flight || this.migrate || this.pending.length || !canHydrate()) return 'pending'
+    let result: 'applied' | 'pending' | 'stale' | 'unavailable' = 'unavailable'
+    const flight = (async () => {
+      try {
+        const file = await this.port.read()
+        if (this.stopped || !current()) return
+        if (this.pending.length || !canHydrate()) { result = 'pending'; return }
+        if (file.version !== expected) { result = 'stale'; return }
+        this.applying = true
+        try {
+          this.port.apply(file.values ?? {})
+          this.previous = this.port.local()
+          if (!verify(file.values ?? {})) return
+          this.version = file.version
+          result = current() ? 'applied' : 'unavailable'
+        } finally { this.applying = false }
+      } catch (error) {
+        if (!this.stopped) this.port.problem(error instanceof Error ? error.message : String(error))
+      }
+    })()
+    this.exactFlight = true
+    this.flight = flight
+    try { await flight } finally {
+      if (this.flight === flight) this.flight = undefined
+      this.exactFlight = false
+    }
+    return result
+  }
 
   constructor(port: SyncPort, migrate = true, paths: unknown = []) {
     this.port = port
@@ -67,6 +101,10 @@ export class SettingsSync {
       this.pending.push({ path, value })
     }
   }
+
+  get hasPendingEdits() { return this.pending.length !== 0 }
+  /** Observation cannot trigger adoption or become another writer. */
+  get canObserve() { return !this.stopped && !this.flight && !this.hasPendingEdits && !this.migrate && this.version !== undefined }
 
   /** Call on store changes, even offline. False for unrelated actions and our own hydration. */
   changed() {
@@ -84,6 +122,10 @@ export class SettingsSync {
   stop() { this.stopped = true }
 
   refresh(): Promise<void> {
+    if (this.stopped) return Promise.resolve()
+    // The normal refresh was independently requested while a read-only CLI operation
+    // held the sync. Do not lose it, but never schedule one from the CLI operation itself.
+    if (this.exactFlight && this.flight) return this.flight.then(() => this.refresh())
     return this.flight ??= this.run().catch(error => {
       if (!this.stopped) this.port.problem(error instanceof Error ? error.message : String(error))
     }).finally(() => { this.flight = undefined })

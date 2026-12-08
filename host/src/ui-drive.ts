@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
+import { isUiDriveSettingsAction, matchesSettingsReceipt, isUiDriveSettingsView } from '#shared/protocol/ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt } from '#shared/protocol/ui-drive-work.ts'
 import { isUiDriveScreen, isUiDriveView, UI_DRIVE_MENUS, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
@@ -147,6 +148,7 @@ export class UiDrive {
 
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
+    if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
     if (action.kind === 'shell' && unsupportedShell(action)) return uiDriveFailure('unavailable')
@@ -206,6 +208,14 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'work')) return fail('invalid')
+    if (isUiDriveSettingsAction(action)) {
+      if (!isUiDriveSettingsView(view) || !matchesSettingsReceipt(action, view.settings)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      if (action.kind === 'open-settings' && view.settings.status !== 'applied') return fail(view.settings.status === 'stale' ? 'stale' : 'unavailable')
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (Object.hasOwn(view, 'settings')) return fail('invalid')
     // A window may publish integration evidence only in answer to that exact named request.
     const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
     const pin = action.kind === 'shell' && action.op === 'integration-menu'

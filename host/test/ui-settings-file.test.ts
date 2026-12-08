@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -16,7 +16,7 @@ function fixture(t: TestContext) {
 
 test('window RPC reads and saves the resolved home file', async t => {
   const { root, path } = fixture(t)
-  const host = await hostFor(t, { root })
+  const host = await hostFor(t, { root, integrationFolder: [], keychain: false, scripted: { reply: () => ({ text: 'Fixture' }) } })
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
   await client.live()
@@ -65,6 +65,57 @@ test('external edits invalidate CAS and unknown keys stay on disk but do not lea
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { unknown: oldValues.unknown })
 })
 
+test('named set/reset compare all file bytes and retain every sibling down to one leaf', t => {
+  const { path, file } = fixture(t)
+  const key = 'routines.groups.daily'
+  const disk = { routines: { view: 'week', groups: { daily: true, weekly: false, future: ['private'] }, future: { opaque: 0 } }, newHobkin: { draft: 'private' }, future: 'other' }
+  writeFileSync(path, JSON.stringify(disk), { mode: 0o600 })
+  const before = file.read({}).version
+  const changed = file.setPreference({ key, value: false, version: before })
+  const version = file.read({}).version
+  assert.deepEqual(changed, { status: 'saved', version })
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { ...disk, routines: { ...disk.routines, groups: { ...disk.routines.groups, daily: false } } })
+  assert.deepEqual(file.resetPreference({ key, version: before }), { status: 'conflict' })
+  const reset = file.resetPreference({ key, version })
+  assert.deepEqual(reset, { status: 'saved', version: file.read({}).version })
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { ...disk, routines: { ...disk.routines, groups: { weekly: false, future: ['private'] } } })
+})
+
+test('reset of an absent path needs no creation or rewrite and invalid parents are not coerced', t => {
+  const { path, file } = fixture(t)
+  const key = 'openByDefault.shell'
+  assert.deepEqual(file.resetPreference({ key, version: 'missing' }), { status: 'saved', version: 'missing' })
+  assert.equal(existsSync(path), false)
+  const bytes = '{  "future": true }'
+  writeFileSync(path, bytes, { mode: 0o600 })
+  const version = file.read({}).version, inode = lstatSync(path).ino
+  assert.deepEqual(file.resetPreference({ key, version }), { status: 'saved', version })
+  assert.equal(readFileSync(path, 'utf8'), bytes)
+  assert.equal(lstatSync(path).ino, inode)
+  for (const parent of [false, null, ['private'], { shell: { future: 'private' } }]) {
+    const raw = JSON.stringify({ openByDefault: parent })
+    writeFileSync(path, raw)
+    const version = file.read({}).version
+    assert.deepEqual(file.setPreference({ key, value: true, version }), { status: 'unavailable' })
+    assert.deepEqual(file.resetPreference({ key, version }), { status: 'unavailable' })
+    assert.equal(readFileSync(path, 'utf8'), raw)
+  }
+})
+
+test('named changes reject non-schema paths, whole objects and read-only runtime mirrors', t => {
+  const { path, file } = fixture(t)
+  const version = 'missing'
+  for (const key of ['__proto__', 'constructor', 'reviewPanel.__proto__', 'routines', 'screensOutOfMenu', 'newHobkin.engine.model', 'lastCompute', 'telemetryUpload', 'native-browser.set', 'credential', 'approval', 'agents', 'dailyTokens']) {
+    assert.throws(() => file.resetPreference({ key, version }))
+    assert.throws(() => file.setPreference({ key, version, value: key === 'agents' ? 3 : key === 'dailyTokens' ? 20_000_000 : true }))
+  }
+  for (const args of [{ key: 'sound', value: 'true', version }, { key: 'soundQuietHours', value: { enabled: true }, version }, { key: 'soundQuietHours.start', value: '24:00', version }, { key: 'sound', value: true, version, path }]) {
+    assert.throws(() => file.setPreference(args))
+  }
+  assert.throws(() => file.resetPreference({ key: 'movement', value: null, version }))
+  assert.equal(existsSync(path), false)
+})
+
 test('invalid JSON or non-object settings are never overwritten', t => {
   const { path, file } = fixture(t)
   const { version } = file.read({})
@@ -88,6 +139,8 @@ test('fixed file refuses links, directories, group/world writes and extra argume
     create()
     assert.throws(() => file.read({}))
     assert.throws(() => file.save({ version, values: {} }))
+    assert.deepEqual(file.setPreference({ key: 'movement', value: 'still', version }), { status: 'unavailable' })
+    assert.deepEqual(file.resetPreference({ key: 'movement', version }), { status: 'unavailable' })
     rmSync(path, { recursive: true })
   }
   assert.equal(readFileSync(target, 'utf8'), '{}')

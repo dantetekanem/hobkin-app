@@ -1,5 +1,6 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isUiDriveSettingsAction, projectSettingsWindowView, settingsSection } from './settings-window-client.mjs';
 import { parseOpenWorkArgs, isUiDriveWorkAction, projectWorkWindowView } from './work/window-contract.mjs';
 
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
@@ -28,6 +29,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open TARGET [ID]  named app destinations only; availability is checked in the window
     Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
+  open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
@@ -96,6 +98,7 @@ export function parseUiDrive(command, args) {
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
+    else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
     else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
     else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
     else invalid('unexpected or duplicate argument');
@@ -137,6 +140,10 @@ function receipt(body, token, action) {
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectWorkWindowView(action, view, token)};
+  }
+  if (isUiDriveSettingsAction(action)) {
+    if (body.ok !== true) invalid();
+    return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectSettingsWindowView(action, view, token)};
   }
   shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
@@ -358,6 +365,7 @@ export async function runUiDrive(root, { action, json }) {
   if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
   const result = receipt(body, token, action);
   if (result.home !== canonicalHome) throw Error('UI receipt belongs to a different home.');
+  if (action.kind === 'open-settings' && result.view.settings?.status !== 'applied') throw Error('UI request did not acknowledge opening Settings.');
   if (action.kind === 'open' && result.view.screen !== action.screen) throw Error('UI request did not acknowledge the requested screen.');
   if (action.kind === 'open' && !result.view.visible) throw Error('UI requested screen is not visible.');
   if (action.kind !== 'shell' && result.view.effect !== undefined) throw Error('Invalid UI receipt from Hobkin host.');
@@ -372,6 +380,8 @@ export async function runUiDrive(root, { action, json }) {
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
+  if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);
+  if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);
   if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);
   if (view.selectedTab) lines.push(`Selected tab: ${view.selectedTab}`);
   if (view.selectedEntity) lines.push(`Selected entity: ${view.selectedEntity.kind} ${view.selectedEntity.id}`);
