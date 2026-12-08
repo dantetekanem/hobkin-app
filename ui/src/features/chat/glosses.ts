@@ -128,11 +128,31 @@ export const remarkGlosses = (glosses: readonly Gloss[]) => () => (tree: Node) =
 }
 
 /** A box on the page, as `getClientRects` gives each line of a gloss's words. */
-interface Line {
+export interface Line {
   left: number
   top: number
   right: number
   bottom: number
+}
+
+/** A card anchor locked to one line of a gloss's words, so scrolling or layout shifts keep it on that line. */
+export interface LockedCardAnchor {
+  line: number
+  offsetX: number
+}
+
+function nearestLineIndex(lines: readonly Line[], pointer: { x: number; y: number } | null): number {
+  const away = (line: Line) => (pointer ? Math.max(line.top - pointer.y, pointer.y - line.bottom, 0) : 0)
+  let best = 0
+  let bestAway = away(lines[0]!)
+  for (let index = 1; index < lines.length; index++) {
+    const distance = away(lines[index]!)
+    if (distance < bestAway) {
+      best = index
+      bestAway = distance
+    }
+  }
+  return best
 }
 
 /**
@@ -141,8 +161,32 @@ interface Line {
  */
 export function cardAnchor(lines: readonly Line[], pointer: { x: number; y: number } | null): { x: number; y: number; width: number; height: number } | null {
   if (!lines.length) return null
-  const away = (line: Line) => (pointer ? Math.max(line.top - pointer.y, pointer.y - line.bottom, 0) : 0)
-  const line = lines.reduce((best, each) => (away(each) < away(best) ? each : best))
+  const line = lines[nearestLineIndex(lines, pointer)]!
   const x = pointer ? Math.min(Math.max(pointer.x, line.left), line.right) : (line.left + line.right) / 2
   return { x, y: line.top, width: 0, height: line.bottom - line.top }
+}
+
+/** Captures which line and horizontal offset `cardAnchor` picks when a card opens. */
+export function lockCardAnchor(lines: readonly Line[], pointer: { x: number; y: number } | null): LockedCardAnchor | null {
+  if (!lines.length) return null
+  const line = nearestLineIndex(lines, pointer)
+  const chosen = lines[line]!
+  const x = pointer ? Math.min(Math.max(pointer.x, chosen.left), chosen.right) : (chosen.left + chosen.right) / 2
+  return { line, offsetX: x - chosen.left }
+}
+
+/** Resolves a locked anchor against the words' current line boxes, or falls back to `cardAnchor`. */
+export function resolveCardAnchor(
+  lines: readonly Line[],
+  locked: LockedCardAnchor | null,
+  pointer: { x: number; y: number } | null,
+): { x: number; y: number; width: number; height: number } | null {
+  if (locked) {
+    const chosen = lines[locked.line]
+    if (chosen) {
+      const x = Math.min(Math.max(chosen.left + locked.offsetX, chosen.left), chosen.right)
+      return { x, y: chosen.top, width: 0, height: chosen.bottom - chosen.top }
+    }
+  }
+  return cardAnchor(lines, pointer)
 }

@@ -47,6 +47,7 @@ import { setupWorkHandlers } from './setup-work.ts'
 import { setupWatcherHandlers } from './setup-watchers.ts'
 import { runCommand, Unavailable, type HostHandlers } from './commands.ts'
 import { IntegrationHost, type IntegrationModule } from './integration-host.ts'
+import { ReplyAudio } from './reply-audio.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
 import { startOf, workflowHandlers } from './workflows.ts'
 import type { JobActivity } from '#shared/protocol/activity.ts'
@@ -600,6 +601,12 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // A part's one question to the Fast tier's model (093-reply-glosses). The pass is the checker's, with no tools.
     ask: ({ system, prompt, signal }) => fast({ pass: 'checker', system, prompt, signal }),
   }))
+  // Native macOS playback for gloss speech so pronunciation never depends on WKWebView Web Audio (093-reply-glosses).
+  const replyAudio = new ReplyAudio({
+    say: (by, text, lang) => loadedIntegrations.say(by, text, lang),
+    canPlay: live && process.platform === 'darwin',
+    log,
+  })
   const facts = () => ({
     owner: owner.wireState(),
     signIn: signIn.state,
@@ -961,6 +968,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     // How integrations show an agent's finished reply, and a gloss's words as speech (093-reply-glosses).
     'replies.dress': ({ text, surface, role }) => loadedIntegrations.dress({ text, surface, role: role ?? 'assistant' }),
     'replies.say': ({ by, text, lang }) => loadedIntegrations.say(by, text, lang ?? null),
+    'replies.play': ({ by, text, lang }) => replyAudio.play(by, text, lang ?? null),
+    'replies.stop': () => ({ stopped: replyAudio.stop() }),
     'usage.facts': () => usageFacts(root, options.backupsDir ?? `${root}-backups`),
     'backup.list': () => backups.state(),
     'backup.config': (change) => backups.setConfig(change),
@@ -987,6 +996,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }),
     'integrations.setRunning': async ({ id, running }) => {
       await loadedIntegrations.setRunning(id, running)
+      replyAudio.clear(id)
       return { id, running }
     },
     // Integrations changes Pi's configuration only on the user's word, through Pi's own code (023-integrations).
@@ -1434,6 +1444,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         antigravitySubagents.close()
         antigravityMcp.close()
         await keptAcp.closeAll()
+        replyAudio.close()
         loadedIntegrations.close()
         mergedPulls?.close()
         backups.close()

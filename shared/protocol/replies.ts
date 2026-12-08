@@ -58,6 +58,9 @@ export interface Spoken {
   type: string
 }
 
+/** Result of playing a gloss's speech directly on this Mac. `played: false` lets the window play it via `replies.say`. */
+export type Played = { played: true; durationMs: number } | { played: false }
+
 /**
  * The window's part of the host's state. `version` is null when no integration changes replies, so the window asks
  * nothing. It changes whenever an integration would answer differently, such as when the user changes a setting, and

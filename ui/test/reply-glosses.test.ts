@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Gloss } from '#shared/protocol/replies.ts'
 import { newestToDress as newestInChat, type DayGroup } from '../src/features/chat/conversation.ts'
-import { cardAnchor, placeGlosses, wholeAt } from '../src/features/chat/glosses.ts'
+import { cardAnchor, lockCardAnchor, placeGlosses, resolveCardAnchor, wholeAt } from '../src/features/chat/glosses.ts'
 import { newestToDress as newestOnPage, type PageRow } from '../src/features/hobkins/conversation.ts'
 import { GlossedText } from '../src/features/chat/ReplyText.ts'
 
@@ -100,4 +100,10 @@ test('the card opens just above the line under the pointer, at the pointer, and 
   assert.deepEqual(cardAnchor(lines, { x: 50, y: 70 }), { x: 50, y: 30, width: 0, height: 20 })
   assert.deepEqual(cardAnchor(lines, null), { x: 250, y: 10, width: 0, height: 20 })
   assert.equal(cardAnchor([], { x: 1, y: 1 }), null)
+
+  // Once opened on line 1, a locked anchor stays on line 1 even after scrolling moves both lines up.
+  const locked = lockCardAnchor(lines, { x: 180, y: 20 })
+  assert.deepEqual(locked, { line: 0, offsetX: 80 })
+  const scrolled = [{ left: 100, top: -25, right: 400, bottom: -5 }, { left: 0, top: 5, right: 120, bottom: 25 }]
+  assert.deepEqual(resolveCardAnchor(scrolled, locked, { x: 180, y: 20 }), { x: 180, y: -25, width: 0, height: 20 })
 })
