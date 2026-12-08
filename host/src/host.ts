@@ -123,6 +123,9 @@ import { ReminderReader, reminderHandlers } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
 import { ludicrousPlanHttp } from './ludicrous-plan-http.ts'
+import { OperatorHome } from './operator-home.ts'
+import { McpOperator } from './mcp-operator.ts'
+import { mcpOperatorHttp } from './mcp-operator-http.ts'
 import { poolHandlers } from './pool.ts'
 import { proofToolsHandlers } from './setup-proof.ts'
 import { setupNeedsHandlers } from './setup-needs.ts'
@@ -738,6 +741,18 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       replyAudio.clear(id)
     },
   }))
+  const operatorHome = new OperatorHome()
+  const operatorExecution = () => {
+    const directories = operatorHome.current(uiDrive.home, dataRootPath)
+    const execution = owner.captureExecution()
+    if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
+    return { directories, execution }
+  }
+  const mcpSeat = () => {
+    const binding = operatorExecution()
+    return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
+  }
+  const serveMcpOperator = mcpOperatorHttp(token, mcpSeat, new McpOperator({ capture: mcpSeat, read: () => integrations.operatorRead() }))
   const serveLudicrousPlan = ludicrousPlanHttp(token, () => {
     const home = uiDrive.home
     const execution = owner.captureExecution()
@@ -1662,6 +1677,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveWorkControl(request, response) ||
       serveIntegrationInventory(request, response) ||
       serveIntegrationControl(request, response) ||
+      serveMcpOperator(request, response) ||
       serveLudicrousPlan(request, response) ||
       serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||
@@ -1696,6 +1712,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   })
   writeHostFile(root, { pid: process.pid, port: server.port, token })
   uiDrive.pinHome()
+  operatorHome.pin(uiDrive.home, dataRootPath)
   serveUiPreferences.pin(uiDrive.home, dataRootPath)
   openWhenReady()
   lookAgain()

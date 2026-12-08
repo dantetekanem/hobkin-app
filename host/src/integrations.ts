@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { redactEntry, referencedNames, scrubText, writtenSecrets } from '#shared/integrations/redact.ts'
@@ -60,6 +62,32 @@ export function piAgentDirFor({ live, root, env, piAgentDir }: { live: boolean; 
   return live || env.PI_CODING_AGENT_DIR ? piAgentDir() : join(root, 'client', 'scripted-agent')
 }
 
+export type McpObservedState = 'unknown' | 'disabled' | 'login-required' | 'disconnected' | 'failed' | 'connected' | 'checking'
+export type McpObservationFreshness = 'not-checked' | 'stale' | 'cached'
+export interface McpOperatorObservation {
+  name: string
+  state: McpObservedState
+  freshness: McpObservationFreshness
+  checkedAt: string | null
+}
+
+// Only reuse a historical connection observation for the same file generation AND entry.
+// Never treat an observation as a live connection: the native manager closes after checking.
+function fileVersion(path: string): string | null {
+  try {
+    const stat = lstatSync(path, { bigint: true })
+    if (!stat.isFile()) throw Error('Not a regular configuration file')
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+const observedConfigId = (config: PiServerEntry) => createHash('sha256').update(JSON.stringify(config)).digest('hex')
+const OBSERVED: Record<PiMcpCheck['state'], McpObservedState> = {
+  connecting: 'checking', connected: 'connected', 'needs-auth': 'login-required', failed: 'failed', disconnected: 'disconnected', closed: 'disconnected',
+}
+
 const STATES: Record<PiMcpCheck['state'], ServerState> = {
   connecting: 'connecting',
   connected: 'connected',
@@ -111,6 +139,8 @@ export class Integrations {
   private looking: Promise<IntegrationsState> | null = null
   /** Each server's entry as Pi read it last. It never leaves the host. */
   private configs = new Map<string, PiServerEntry>()
+  private configFileVersion: string | null = null
+  private readonly observations = new Map<string, { config: string; file: string; state: McpObservedState; at: number }>()
   /** The check under way for each server, so a newer one or a change to the server can stop it. */
   private readonly checks = new Map<string, AbortController>()
   private closed = false
@@ -122,6 +152,31 @@ export class Integrations {
 
   get state(): IntegrationsState {
     return this.current
+  }
+
+  /** Public operator reads never call check(), write(), load the credential store, or return entry text. */
+  async operatorRead(): Promise<{ servers: McpOperatorObservation[]; omitted: boolean }> {
+    const source = await this.source()
+    if (this.closed) throw Error('Integration manager closed')
+    const before = fileVersion(source.path)
+    const loaded = source.load()
+    const after = fileVersion(source.path)
+    if (before !== after) throw Error('Configuration changed during read')
+    const names = new Map<string, number>()
+    for (const { name } of loaded.servers) names.set(name, (names.get(name) ?? 0) + 1)
+    const sensitive = loaded.servers.flatMap(({ config }) => secretsOf(config))
+    const servers = loaded.servers.flatMap(({ name, config }): McpOperatorObservation[] => {
+      // A name is a closed identifier, never free-form text or a scrubbed alias that might target another server.
+      if (!/^(?!-)[A-Za-z0-9_-]{1,120}$/.test(name) || names.get(name) !== 1 || scrubText(name, sensitive) !== name) return []
+      if (config.enabled === false) return [{ name, state: 'disabled', freshness: 'not-checked', checkedAt: null }]
+      const observed = this.observations.get(name)
+      if (!observed) return [{ name, state: 'unknown', freshness: 'not-checked', checkedAt: null }]
+      if (!after || observed.file !== after || observed.config !== observedConfigId(config)) {
+        return [{ name, state: 'unknown', freshness: 'stale', checkedAt: null }]
+      }
+      return [{ name, state: observed.state, freshness: Date.now() - observed.at > 60_000 ? 'stale' : 'cached', checkedAt: new Date(observed.at).toISOString() }]
+    })
+    return { servers, omitted: !!loaded.problems.length || servers.length !== loaded.servers.length }
   }
 
   /** Reads Pi's configuration again and looks at every server that is on. A look already under way answers this one too. */
@@ -209,8 +264,12 @@ export class Integrations {
    */
   private read(source: McpSource): boolean {
     let loaded: ReturnType<McpSource['load']>
+    const version = () => { try { return fileVersion(source.path) } catch { return null } }
+    const beforeVersion = version()
+    this.configFileVersion = null
     try {
       loaded = source.load()
+      if (beforeVersion && version() === beforeVersion) this.configFileVersion = beforeVersion
     } catch (error) {
       const message = `Could not read Pi's configuration: ${scrubText(messageOf(error))}`
       this.options.log?.(message)
@@ -245,8 +304,14 @@ export class Integrations {
     this.stopCheck(name)
     const stop = new AbortController()
     this.checks.set(name, stop)
+    const version = () => { try { return fileVersion(source.path) } catch { return null } }
+    const file = this.configFileVersion
+    const content = observedConfigId(config)
+    this.observations.delete(name)
     const show = (check: PiMcpCheck) => {
       if (stop.signal.aborted || this.closed || this.configs.get(name) !== config) return
+      if (file && version() === file) this.observations.set(name, { file, config: content, state: OBSERVED[check.state], at: Date.now() })
+      else this.observations.delete(name)
       this.replace(this.listed(name, config, STATES[check.state], check))
     }
     try {

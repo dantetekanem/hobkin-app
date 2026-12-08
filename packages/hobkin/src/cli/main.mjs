@@ -38,7 +38,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while (['ui', 'open', 'menu', 'ludicrous', 'integrations', 'settings', 'agents'].includes(options.command) && values.length) {
+  while (['ui', 'open', 'menu', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents'].includes(options.command) && values.length) {
     const flag = values.shift();
     if (flag === '--within' && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -138,6 +138,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  ludicrous status | tiers | check PROJECT | plan show RUN [--json]  inspect state, tiers, a folder or the running host’s published plan; never starts or approves work\n');
     output.write('  agents list [--kind main|durable|job] [--json]  list agents by stable identity from the running host without waking them\n');
     output.write((await import('./integration-inventory.mjs')).INTEGRATION_INVENTORY_HELP);
+    output.write((await import('./mcp-command.mjs')).MCP_HELP);
     output.write('  settings list | get KEY [--live] | revision [--json]  inspect a saved preference, or its value in the current window\n');
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
@@ -167,6 +168,11 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if (options.command === 'agents') {
     const { runAgentInventory } = await import('./agent-inventory.mjs');
     output.write(await runAgentInventory(options.root, options.args));
+    return 0;
+  }
+  if (options.command === 'mcp' || (options.command === 'integrations' && options.args[0] === 'mcp')) {
+    const { runMcpCommand } = await import('./mcp-command.mjs');
+    output.write(await runMcpCommand(options.root, options.command === 'mcp' ? options.args : options.args.slice(1)));
     return 0;
   }
   if (options.command === 'integrations') {

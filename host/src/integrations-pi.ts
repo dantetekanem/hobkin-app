@@ -58,15 +58,17 @@ function snapshot(connection: PiMcpConnection): PiMcpCheck {
  * are out of scope (023-integrations). `cwd` is where a local server starts, as for `pi mcp list`.
  */
 export async function piMcpSource({ agentDir, cwd }: { agentDir: string; cwd: string }): Promise<McpSource> {
-  const [config, runtime, storage] = (await Promise.all([
-    import(piCodingAgentFile('./extensions/mcp/config.js')),
+  const config = await import(piCodingAgentFile('./extensions/mcp/config.js')) as PiMcpConfigModule
+  const path = join(agentDir, 'mcp.json')
+  // Configuration-only readers never open the runtime or the OAuth credential store.
+  let connectionSupport: Promise<{ runtime: PiMcpRuntimeModule; credentials: unknown }> | undefined
+  const connectionRuntime = () => connectionSupport ??= Promise.all([
     import(piCodingAgentFile('./extensions/mcp/runtime.js')),
     import(piCodingAgentFile('./core/auth-storage.js')),
-  ])) as [PiMcpConfigModule, PiMcpRuntimeModule, PiAuthStorageModule]
-
-  const path = join(agentDir, 'mcp.json')
-  // Pi keeps sign-ins in mcp-auth.json beside the configuration. Named here, so a folder other than Pi's own is used whole.
-  const credentials = new runtime.McpOAuthCredentialStore(new storage.FileAuthStorageBackend(join(agentDir, 'mcp-auth.json')), agentDir)
+  ]).then(([runtime, storage]: [PiMcpRuntimeModule, PiAuthStorageModule]) => ({
+    runtime,
+    credentials: new runtime.McpOAuthCredentialStore(new storage.FileAuthStorageBackend(join(agentDir, 'mcp-auth.json')), agentDir),
+  }))
 
   return {
     path,
@@ -78,6 +80,8 @@ export async function piMcpSource({ agentDir, cwd }: { agentDir: string; cwd: st
       }
     },
     check: async (server, progress, signal) => {
+      const { runtime, credentials } = await connectionRuntime()
+      if (signal.aborted) return { state: 'disconnected', tools: [], error: null }
       let done = false
       const connection = new runtime.McpServerConnection({
         entry: { name: server.name, config: server.config, source: path, scope: 'global' },
