@@ -1918,7 +1918,13 @@ export class HobkinApplication {
     const replies = this.now() >= (this.jobsWakeAfter ?? 0) ? this.runner?.idleReplies().slice(0, JOBS_TOLD_MOST) ?? [] : [];
     if (replies.length) {
       this.waking = true;
-      return this.runtime.send(jobsBrief(replies)).then(() => this.runner.toldIdle(replies))
+      // Keep each user's note and reply whole. Jobs left out of this batch are still due on the next tick.
+      let brief = jobsBrief(replies);
+      while (replies.length > 1 && Buffer.byteLength(brief) > MAX_MESSAGE_BYTES) {
+        replies.pop();
+        brief = jobsBrief(replies);
+      }
+      return this.runtime.send(brief).then(() => this.runner.toldIdle(replies))
         .catch(error => { if (error?.message !== MAIN_BUSY) this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS; })
         .finally(() => { this.waking = false; });
     }

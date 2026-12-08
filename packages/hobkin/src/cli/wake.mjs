@@ -28,7 +28,9 @@ export const handOffBrief = jobs => brief({ handOff: jobs });
  * Jobs the agent handed out that ended a turn without saying they are done, usually to ask the user something
  * (072-jobs-live-until-done): each by its title, the folder it works in, the routine id `message_check` reaches it on, and what it said.
  */
-export const jobsBrief = jobs => brief({ jobs: jobs.map(({ title, cwd, routineId, said }) => ({ title, ...(cwd ? { cwd } : {}), routineId, said })) });
+export const jobsBrief = jobs => brief({ jobs: jobs.map(({ title, cwd, routineId, said, latestUserNote }) => ({
+  title, ...(cwd ? { cwd } : {}), routineId, ...(latestUserNote ? { latestUserNote } : {}), said,
+})) });
 
 /** Messages durable hobkins sent the agent with `hobkin tell`: who sent each, by the id to answer with, the folder it works in, and its words. */
 export const messagesBrief = messages => brief({ messages: messages.map(({ from, title, cwd, text, at }) => ({ from, title, ...(cwd ? { cwd } : {}), text, at })) });

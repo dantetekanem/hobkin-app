@@ -524,6 +524,53 @@ test("a living job's reply reaches the main agent once, and the answer reaches t
   assert.equal(wakesOf(app).length, 1, 'a turn that ends with no words tells nobody');
 });
 
+test('an idle handoff pairs the received window note with the job reply, never queued notes or parent messages', async t => {
+  const h = home(t);
+  const calls = [];
+  const app = await h.open({ runHarness: sessionCalls(calls) });
+  const { name } = await fixTotals(h);
+  const target = { scheduleId: `session.${name}`, runId: `session:${name}` };
+  void app.tickSessions();
+  await until(() => calls.length === 1);
+  const [job] = calls;
+  const receive = text => job.options.onEvent({ type: 'message_end', message: { role: 'user', content: text } });
+  const wake = async () => {
+    await app.tickWakes();
+    await app.runtime.mainWork;
+    return JSON.parse(wakesOf(app).at(-1).split('\n')[1]).jobs[0];
+  };
+  const question = 'Apply the local fix without pushing?';
+  job.options.onIdle(question);
+  await app.runner.messageCheck({ ...target, noteId: id, message: 'Yes, locally only.' });
+  job.options.onWoken();
+  receive(job.heard.at(-1));
+  await app.runner.messageCheck({ ...target, noteId: 'aaaaaaaa-1111-4222-8333-123456789abc', message: 'An unread note.' });
+  job.options.onIdle('I’ll apply the local fix.');
+  const first = await wake();
+  assert.equal(first.said, 'I’ll apply the local fix.');
+  assert.deepEqual(first.latestUserNote, { text: 'Yes, locally only.', inReplyTo: question });
+
+  await app.runner.messageCheck({ ...target, message: 'A parent message, not the user.' });
+  job.options.onWoken();
+  receive(job.heard.at(-1));
+  job.options.onIdle('Waiting for a decision.');
+  assert.equal((await wake()).latestUserNote, undefined);
+});
+
+test('large idle handoffs all reach the main agent without exceeding its message limit', async t => {
+  const h = home(t);
+  const app = await h.open();
+  for (const id of ['one', 'two', 'three', 'four', 'five']) {
+    app.runner.jobIdle({ id, title: id, scheduleId: id }, '\u0000'.repeat(4000));
+  }
+  for (let i = 0; i < 5; i++) {
+    await app.tickWakes();
+    await app.runtime.mainWork;
+  }
+  assert.deepEqual(wakesOf(app).flatMap(text => JSON.parse(text.split('\n')[1]).jobs.map(job => job.title)).sort(),
+    ['five', 'four', 'one', 'three', 'two']);
+});
+
 /** A project folder of its own, outside the home, as two projects are. */
 function project(t, name) {
   const folder = mkdtempSync(join(tmpdir(), `${name}-`));

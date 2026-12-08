@@ -171,6 +171,11 @@ async function settlesWithin(begun, ms) {
 const toolCallNames = message => (Array.isArray(message?.content) ? message.content : [])
   .filter(part => part?.type === 'toolCall' && typeof part.name === 'string').map(part => part.name);
 
+// Only a narrow, unqualified promise is worth reconsidering. This is not an authorization or task classifier.
+// Ambiguous acknowledgements, questions, conditions, stops and status reports retain their ordinary idle behavior.
+const workerPauseReason = text => /[?]|\b(?:if|unless|until|once|after|when|before|wait|waiting|blocked|unable|cannot|can['’]t|need|approval|permission|confirm|stop|pause|schedule|scheduled|later|tomorrow)\b/i.test(text);
+const workerPromise = text => /^(?:(?:ok(?:ay)?|approved|sure|understood|got it|yes)[.!,:]\s*)?(?:I(?:['’]ll| will)|I am going to|I['’]m going to)\s+(?:now\s+)?(?:implement|fix|check|inspect|read|review|investigate|write|update|change|test|verify|run|build|create|do|start|proceed|look into|work on|keep\b[^.!?\n]{1,100}\b(?:small|local|scoped|focused))\b/i.test(text.trim());
+
 export function buildInvocation(request, root) {
   const maxPromptBytes = promptByteLimit();
   if (request.harness !== 'pi') throw Error('Execution requires an explicit Pi binding.');
@@ -608,6 +613,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // A code Work item may recover once, in this session, if its first report came without any tool execution.
   let executedTool = false;
   let retriedUnstartedWork = false;
+  // Unlike code Work above, a living job may have many turns, each with its own tool activity. One review is
+  // allowed in a chain of turns before returning idle; a real wake can start a new chain.
+  let workerToolAttempt = false, reviewedWorkerTurn = false, workerInputPending = false;
   // The agent began in this turn, and what extensions told the user since its latest run began, or before any: their
   // notices and the last widget one set in words. A turn an extension's command answered ends with those words when the
   // command starts no agent, and so does one whose extension stopped its own run (080-autoresearch).
@@ -696,8 +704,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
         await child.request('prompt', { message: piWaitNote(piWaits, canWait) });
         return;
       }
+      const finishedTurn = turns;
       const facts = assistant?.stopReason === 'stop' ? await ownedScope?.join() : undefined;
       request.signal?.throwIfAborted();
+      if (untilDone && finishedTurn !== turns) return;
       if (facts) { assistant = undefined; joining = false; await child.request('prompt', { message: facts }); }
       else if (workPromptOf(request) === 'work-do' && assistant?.stopReason === 'stop' && !executedTool) {
         if (retriedUnstartedWork) throw Error(`Work item ended twice without executing a tool. ${result.text}`);
@@ -713,8 +723,19 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
           joining = false;
           await child.request('prompt', { message });
         } else { takesMessages = false; settled.resolve(); }
-      } else if (livesOn()) { idle = true; onIdle(result.text); }
-      else { takesMessages = false; settled.resolve(); }
+      } else if (livesOn()) {
+        const unchecked = assistant?.stopReason === 'stop' && !workerToolAttempt && !workerInputPending
+          && waitAsked === undefined && schedulesUntil() == null && !workerPauseReason(result.text);
+        if (unchecked && workerPromise(result.text) && !reviewedWorkerTurn) {
+          reviewedWorkerTurn = true;
+          assistant = undefined;
+          joining = false;
+          await child.request('prompt', { message: prompt('session-job-unstarted') });
+        } else {
+          idle = true;
+          onIdle(unchecked && reviewedWorkerTurn ? `No tool call was observed after a runtime turn check; the promised work was not verified. The job remains idle.\n\n${result.text}` : result.text);
+        }
+      } else { takesMessages = false; settled.resolve(); }
     } catch (error) { settled.reject(error); }
     finally { joining = false; }
   };
@@ -762,8 +783,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       assistant = record.message;
       result.text = clean(assistant.content?.filter(part => part.type === 'text').map(part => part.text).join('\n'));
       calledLast = new Set(toolCallNames(assistant));
+      if (calledLast.size) workerToolAttempt = true;
     }
+    if (record.type === 'tool_execution_start') workerToolAttempt = true;
     if (record.type === 'tool_execution_end') {
+      workerToolAttempt = true;
       executedTool = true;
       for (const agent of agentsStarted(record)) agents.add(agent);
       if (durable && !record.isError && ['spawn_agent', 'spawn_swarm_agents'].includes(record.toolName)) {
@@ -796,8 +820,13 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       agentBegan.resolve(true);
     }
     // A wait belongs to the turn that asked for it.
-    if (record.type === 'agent_start') waitAsked = undefined;
+    if (record.type === 'agent_start') {
+      waitAsked = undefined;
+      workerToolAttempt = false;
+      workerInputPending = false;
+    }
     if (record.type === 'agent_start' && idle) {
+      reviewedWorkerTurn = false;
       idle = false;
       onWoken();
     }
@@ -904,6 +933,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     onReady(async (message, images, how = 'steer') => {
       if (!takesMessages) throw Object.assign(Error('That check has finished.'), { notQueued: true });
       if (how === 'take-back') return child.request('clear_queue');
+      // A message already arriving is preferable to a synthetic review; its next agent_start owns the turn.
+      workerInputPending = true;
       if (how === 'interrupt') return interruptWith(message, images);
       const streamingBehavior = how === 'follow-up' ? 'followUp' : 'steer';
       return child.request('prompt', { message, ...(images?.length ? { images } : {}), streamingBehavior });

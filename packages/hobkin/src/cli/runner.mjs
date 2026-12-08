@@ -231,6 +231,8 @@ const LONGEST_SAID = 4000;
 export class HobkinRunner {
   pendingNotes = new Map();
   receivedNotes = new Map();
+  // Only window notes Pi actually admitted, consumed at the next idle handoff for that session job.
+  latestJobNotes = new Map();
 
   /**
    * `workflows`, when given, says which folders of workflows the host's integrations have (`workflows.mjs`,
@@ -384,7 +386,10 @@ export class HobkinRunner {
    * in goes with what it said, so the main agent never takes one project's job for another's.
    */
   jobIdle({ id, title, scheduleId, cwd }, said) {
+    const latestUserNote = this.latestJobNotes.get(id);
+    this.latestJobNotes.delete(id);
     this.idle.set(id, {
+      ...(latestUserNote ? { latestUserNote } : {}),
       title,
       ...(cwd ? { cwd } : {}),
       routineId: scheduleId,
@@ -605,6 +610,7 @@ export class HobkinRunner {
       .finally(() => {
         this.jobs.delete(request.id);
         this.idle.delete(request.id);
+        this.latestJobNotes.delete(request.id);
         this.inboxes.get(request.id)?.reject(Error('That check has finished.'));
         this.inboxes.delete(request.id);
         for (const [key, note] of this.pendingNotes) {
@@ -773,6 +779,7 @@ export class HobkinRunner {
    */
   async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = 4096 } = {}) {
     const takenAt = new Date(this.now()).getTime();
+    const idleAtSend = noteId ? this.idle.get(runId) : undefined;
     const reachable = await this.reachableRuns(durable);
     if (!scheduleId) return { running: reachable.map(run => ({ scheduleId: run.scheduleId, title: run.title })) };
 
@@ -793,7 +800,14 @@ export class HobkinRunner {
     if (noteId !== undefined) {
       if (this.pendingNotes.has(key) || this.receivedNotes.has(key)) throw notQueued('That note was already submitted.');
       if (this.pendingNotes.size >= 128) throw notQueued('Too many pending steering notes.');
-      this.pendingNotes.set(key, { runId: run.id, noteId, text, images: pictures?.length ?? 0 });
+      // Capture the question before send can wake the job. Never present a cut-off question as the terms of a yes.
+      const prior = this.idle.get(run.id) === idleAtSend ? idleAtSend?.said : undefined;
+      const userNote = current.session ? {
+        text: message,
+        ...(prior && prior.length <= 1000 ? { inReplyTo: prior } : {}),
+        ...(pictures ? { images: pictures.length } : {}),
+      } : undefined;
+      this.pendingNotes.set(key, { runId: run.id, noteId, text, images: pictures?.length ?? 0, userNote });
     }
     try {
       const sent = await send(text, pictures, queue ?? 'steer');
@@ -914,6 +928,7 @@ export class HobkinRunner {
       this.pendingNotes.delete(key);
       const at = new Date(this.now()).getTime();
       this.receivedNotes.set(key, { runId, noteId: note.noteId, at });
+      if (note.userNote) this.latestJobNotes.set(runId, note.userNote);
       if (this.receivedNotes.size > 256) this.receivedNotes.delete(this.receivedNotes.keys().next().value);
       this.keepReceipt(runId, note.noteId, at);
     }
