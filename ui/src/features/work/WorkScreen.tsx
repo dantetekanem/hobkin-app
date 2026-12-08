@@ -298,7 +298,7 @@ export function WorkScreen() {
   const resumeTab = resumed && way === 0
 
   return (
-    <div ref={root} onKeyDownCapture={onKeyDownCapture} onFocus={onFocus} onBlur={onBlur} className="relative h-full overflow-hidden">
+    <div ref={root} data-ui-drive-selection={tab === 'work' && only ? `work:${only}` : tab} onKeyDownCapture={onKeyDownCapture} onFocus={onFocus} onBlur={onBlur} className="relative h-full overflow-hidden">
       <div ref={main} inert={covered} className={`${SCREEN_SCROLLER} pb-20`}>
       <div className={SCREEN_COLUMN}>
       <div className="ml-3.5 flex flex-col gap-10 [--work-rail:calc(var(--spacing)*3.5)]">

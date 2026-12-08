@@ -251,7 +251,7 @@ export function ActionsScreen() {
   }
 
   return (
-    <div className="relative h-full">
+    <div data-ui-drive-selection={open?.id} className="relative h-full">
       <motion.div ref={root} layoutScroll inert={open !== null} className={`${SCREEN_SCROLLER} pb-16`} onKeyDownCapture={onKeyDownCapture}>
         {/* The list slides aside while an item is open, as the week does in Reports, and stays as it was. It spans the
             canvas, centered by its padding, so sliding its own width takes all of it out of view. */}

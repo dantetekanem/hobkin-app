@@ -131,7 +131,7 @@ const arrive: Variants = {
 function ScreenContent({ screen, variants, resumed, children }: { screen: ScreenId; variants: Variants; resumed?: boolean; children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null)
   useKeptPlace(screen, content)
-  return <motion.div ref={content} className="h-full" variants={variants} initial={resumed ? false : 'enter'} animate="center">{children}</motion.div>
+  return <motion.div ref={content} data-ui-drive-content={screen} className="h-full" variants={variants} initial={resumed ? false : 'enter'} animate="center">{children}</motion.div>
 }
 
 /**

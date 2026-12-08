@@ -320,7 +320,7 @@ export function ReportsScreen() {
   }
 
   return (
-    <div ref={root} className="relative h-full [contain:layout]" onKeyDownCapture={onKeyDownCapture}>
+    <div ref={root} data-ui-drive-selection={openReport?.id} className="relative h-full [contain:layout]" onKeyDownCapture={onKeyDownCapture}>
       {/* The content on the left and the list on the right, read left to right, as on every screen with a list beside it. */}
       <div className={`h-full min-h-0 ${SCREEN_PANES}`}>
         {/* The week, or the open report: cards side by side in one strip, which slides to show one or the other

@@ -167,7 +167,7 @@ export function IntegrationsScreen() {
   const notices = [...(notice ? [notice] : []), ...(pi?.error ? [pi.error] : []), ...(pi?.problems ?? []).map((problem) => `Pi skipped part of its configuration: ${problem}`)]
 
   return (
-    <div ref={root} tabIndex={-1} onKeyDown={onKeyDown} className="relative h-full outline-none">
+    <div ref={root} data-ui-drive-selection={open?.key} tabIndex={-1} onKeyDown={onKeyDown} className="relative h-full outline-none">
       <LayoutGroup id="integrations">
         <motion.div ref={scroller} layoutScroll inert={open !== null} className={`${SCREEN_SCROLLER} pb-12`}>
           {/* The screen loads on demand and may arrive after the canvas has played its entrance, so it starts its own. */}
