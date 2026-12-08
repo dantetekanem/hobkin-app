@@ -131,7 +131,8 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  ludicrous status | tiers | check PROJECT [--json]  inspect saved Ludicrous mode state, machine tiers or a project folder without starting work\n');
     output.write('  agents list [--kind main|durable|job] [--json]  list agents by stable identity from the running host without waking them\n');
     output.write('  integrations list [--active] [--json]  list full integrations from the running host, including which are active\n');
-    output.write('  settings list [--json] | get KEY [--json]  list durable window preferences or read a supported saved value without changing it\n');
+    output.write('  settings list [--json] | get KEY [--json] | revision [--json]  inspect saved window preferences without changing them\n');
+    output.write('  settings set KEY VALUE --if-version REV [--json]  save one supported visual preference without claiming the window applied it\n');
     output.write(UI_DRIVE_HELP);
     return 0;
   }

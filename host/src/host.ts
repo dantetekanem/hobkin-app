@@ -109,6 +109,7 @@ import { HomeWidgets, widgetHandlers } from './home-widgets.ts'
 import { Nudges } from './nudge.ts'
 import { UiDrive } from './ui-drive.ts'
 import { uiDriveHttp } from './ui-drive-http.ts'
+import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { agentInventoryHttp } from './agent-inventory-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { decisionHandlers } from './decisions.ts'
@@ -669,6 +670,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     return execution?.home === root ? execution.epoch : null
   } })
   const serveUiDrive = uiDriveHttp(token, uiDrive)
+  const serveUiPreferences = uiPreferencesHttp(token, () => {
+    const home = uiDrive.home
+    if (!server || !home || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
+    return { home, dataRoot: dataRootPath }
+  })
   const serveAgentInventory = agentInventoryHttp(token, () => uiDrive.home, () => {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return owner.snapshot
@@ -1589,6 +1595,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     dev,
     serve: (request, response) =>
       serveUiDrive(request, response) ||
+      serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
       serveIntegrationInventory(request, response) ||
       serveReportOutline(request, response) ||

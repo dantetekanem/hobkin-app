@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fchmodSync, fsyncSync, linkSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { MAX_UI_SETTINGS_BYTES, readUiSettingsFile, uiSettingsVersion } from 'hobkin/src/cli/ui-settings-reader.mjs'
+import { isPreferenceVersion, isVisualPreference } from 'hobkin/src/cli/ui-preferences-contract.mjs'
 import { SETTINGS_KEYS, type SettingsFile } from '#shared/protocol/ui-settings.ts'
 
 type Values = Record<string, unknown>
@@ -39,6 +40,28 @@ export class UiSettingsFile {
     if (previous.version !== args.version) return conflict(previous)
     // Replace the known settings as a whole (omission means deletion); retain all unknown editor fields.
     const values = { ...select(previous.values ?? {}, false), ...select(args.values, true) }
+    return this.replace(previous, values)
+  }
+
+  /** CLI only: change exactly one supported scalar and freshly observe the version/value after saving. */
+  setPreference(args: unknown): { status: 'saved'; version: string } | { status: 'conflict' | 'indeterminate' | 'unavailable' } {
+    if (!onlyKeys(args, ['key', 'value', 'version']) || typeof args.key !== 'string' || !isVisualPreference(args.key, args.value) || !isPreferenceVersion(args.version)) {
+      throw new Error('Unsupported or invalid visual preference.')
+    }
+    let previous: SettingsFile
+    try { previous = this.current() } catch { return { status: 'unavailable' } }
+    if (previous.version !== args.version) return { status: 'conflict' }
+    try {
+      const result = this.replace(previous, { ...previous.values, [args.key]: args.value })
+      if (!result.saved) return { status: 'conflict' }
+      const observed = this.current()
+      if (observed.version !== result.file.version || !observed.values || observed.values[args.key] !== args.value) return { status: 'indeterminate' }
+      return { status: 'saved', version: observed.version }
+    } catch { return { status: 'indeterminate' } }
+  }
+
+  private replace(previous: SettingsFile, values: Values): { saved: boolean; file: SettingsFile } {
+    const conflict = (file: SettingsFile) => ({ saved: false, file: publicFile(file) })
     const content = `${JSON.stringify(values, null, 2)}\n`
     if (Buffer.byteLength(content) > MAX_UI_SETTINGS_BYTES) throw new Error('UI settings file is too large.')
     const temporary = join(this.root, `.ui-settings-${randomUUID()}.tmp`)
