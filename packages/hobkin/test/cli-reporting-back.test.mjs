@@ -280,6 +280,46 @@ test('work the user chose that work mode cannot start goes to the main agent onc
 
 const mainSession = h => h.fake.sessions.get(h.fake.opened.at(-1));
 
+for (const outcome of ['provider failure', 'user stop', 'new reply']) {
+  test(`an idle worker handoff survives until the parent handles it: ${outcome}`, async t => {
+    const h = fixture(t);
+    let now = Date.now();
+    const app = await h.openApp({ intervalMs: 60000, now: () => now });
+    t.after(() => app.close());
+    const worker = { id: 'session:fix', title: 'Fix totals', scheduleId: 'session.fix' };
+    app.runner.jobIdle(worker, 'Which branch?');
+    const control = h.fake.controls.get(h.fake.opened.at(-1));
+    control.started = Promise.withResolvers();
+    control.gate = Promise.withResolvers();
+    const wake = app.tickWakes();
+    await control.started.promise;
+    if (outcome === 'provider failure') control.gate.reject(Error('Provider failed after admission'));
+    else if (outcome === 'user stop') await app.interrupt();
+    else {
+      // A user answered the worker directly while main was processing the older question, in the same clock tick.
+      app.runner.jobWoken(worker.id);
+      app.runner.jobIdle(worker, 'The fix passed.');
+      control.gate.resolve();
+    }
+    await wake;
+    await app.runtime.mainWork;
+    control.gate = undefined;
+    const delivered = () => mainSession(h).messages.filter(m => m.role === 'user')
+      .map(m => JSON.parse(m.content.split('\n')[1]).jobs[0].said);
+    assert.deepEqual(delivered(), ['Which branch?']);
+    await app.tickWakes();
+    await app.runtime.mainWork;
+    const expected = outcome === 'new reply' ? ['Which branch?', 'The fix passed.'] : ['Which branch?'];
+    assert.deepEqual(delivered(), expected, 'no immediate retry; a new reply can be heard');
+    now += 5 * 60000;
+    await app.tickWakes();
+    await app.runtime.mainWork;
+    await app.tickWakes();
+    await app.runtime.mainWork;
+    assert.deepEqual(delivered(), outcome === 'provider failure' ? ['Which branch?', 'Which branch?'] : expected);
+  });
+}
+
 /** One run of a command the main agent scheduled, as the scheduler posts it into the conversation. */
 function scheduledRun(h, code, task = { id: 'task_wait', name: 'Wait for the report' }, command = "test -s '/tmp/prep.report.md'") {
   return mainSession(h).sendCustomMessage({

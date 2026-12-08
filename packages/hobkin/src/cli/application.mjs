@@ -905,8 +905,8 @@ export class HobkinApplication {
       noticeIds.add(line.id);
     }
     const handedLines = handedOver.map(entry => inboxNotice(entry, this.now()));
-    // A session that found nothing new has nothing to tell Chat. It is still marked posted below, and the main agent still hears it ended.
-    const sessionsWithNews = sessionsEnded.filter(session => !saysNothingNew(session));
+    // A quiet result needs no notice. A worker that left neither an outcome nor a report has not confirmed anything.
+    const sessionsWithNews = sessionsEnded.filter(session => (!session.outcome && !session.said) || !saysNothingNew(session));
     for (const notice of [...sessionsWithNews.map(sessionNotice), ...cardActions.map(cardActionNotice), ...handedLines, ...clientLines.map(clientNotice)]) {
       if (noticeIds.has(notice.id)) continue;
       notices.push(notice);
@@ -1881,6 +1881,16 @@ export class HobkinApplication {
     }
   }
 
+  /** Admission starts a wake. A completed turn consumes it, as does an explicit stop: never undo Esc with a retry. */
+  async wakeWasHandled(id) {
+    const turn = this.runtime.mainTurn;
+    await this.runtime.mainWork;
+    if (turn?.id === id && turn.stopping) return true;
+    const state = await (this.runtime.document?.() ?? this.runtime.state());
+    const run = state.runs[id];
+    return run?.status === 'completed' || Boolean(run?.userStop || run?.mainStop);
+  }
+
   /**
    * A session the agent started with `--wake` ended, or a command it scheduled failed. Each is told once, as soon as the agent is free, and
    * nothing waits for the turn. A failure counts only from this open on, because one from before it was told by the hobkin that saw it.
@@ -1901,9 +1911,7 @@ export class HobkinApplication {
     if (sessions.length) {
       this.waking = true;
       return this.runtime.send(sessionsBrief(sessions)).then(async ({ id }) => {
-        await this.runtime.mainWork;
-        const turn = (await this.runtime.state()).runs[id];
-        if (turn?.status !== 'completed' && !turn?.userStop && !turn?.mainStop) {
+        if (!await this.wakeWasHandled(id)) {
           this.sessionsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS;
           return;
         }
@@ -1924,8 +1932,10 @@ export class HobkinApplication {
         replies.pop();
         brief = jobsBrief(replies);
       }
-      return this.runtime.send(brief).then(() => this.runner.toldIdle(replies))
-        .catch(error => { if (error?.message !== MAIN_BUSY) this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS; })
+      return this.runtime.send(brief).then(async ({ id }) => {
+        if (await this.wakeWasHandled(id)) this.runner.toldIdle(replies);
+        else this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS;
+      }).catch(error => { if (error?.message !== MAIN_BUSY) this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS; })
         .finally(() => { this.waking = false; });
     }
     // Messages durable hobkins sent the main agent with `hobkin tell`, delivered once, as soon as it is free. They leave

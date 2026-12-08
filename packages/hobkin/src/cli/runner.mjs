@@ -392,6 +392,7 @@ export class HobkinRunner {
       ...(latestUserNote ? { latestUserNote } : {}),
       title,
       ...(cwd ? { cwd } : {}),
+      id,
       routineId: scheduleId,
       since: new Date(this.now()).toISOString(),
       said: String(said ?? '').trim().slice(0, LONGEST_SAID),
@@ -407,17 +408,13 @@ export class HobkinRunner {
 
   /** What living jobs said as their turns ended that the main agent has not heard yet, oldest first. A turn that said nothing tells nobody. */
   idleReplies() {
-    const untold = [...this.idle].filter(([, idle]) => idle.said && !idle.told);
-    const replies = untold.map(([id, idle]) => ({ id, ...idle }));
-    return replies.toSorted((a, b) => a.since.localeCompare(b.since));
+    return [...this.idle.values()].filter(reply => reply.said && !reply.told)
+      .sort((a, b) => a.since.localeCompare(b.since));
   }
 
-  /** The main agent heard these replies. A job that has since ended a later turn is told that one too. */
+  /** A later turn gets a fresh reply object even within the same millisecond. Mark only those we sent. */
   toldIdle(replies) {
-    for (const { id, since } of replies) {
-      const idle = this.idle.get(id);
-      if (idle?.since === since) idle.told = true;
-    }
+    for (const reply of replies) reply.told = true;
   }
 
   serialize(operation) {
