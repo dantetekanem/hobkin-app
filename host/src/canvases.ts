@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
@@ -42,7 +42,30 @@ interface Published {
 
 const DEBOUNCE_MS = 60
 const KEYED_PATH = /^\/canvas\/([0-9a-f]{32})$/
+const KEYED_PAGE_PATH = /^\/canvas-page\/([0-9a-f]{32})$/
 const SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-modals'
+const INTERACTIVE_PAGE_CSP = "frame-ancestors 'none'; connect-src https: wss:"
+
+function wrapHtmlDocument(rawHtml: string, title?: string): string {
+  const trimmed = rawHtml.trim()
+  if (/^\s*<!doctype\s+html/i.test(trimmed) || /<html[\s>]/i.test(trimmed)) return trimmed
+  const safeTitle = (title?.trim() || 'Hobkin Page').replace(/[<>&"]/g, '')
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '  <meta charset="utf-8">',
+    '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+    '  <meta name="color-scheme" content="dark light">',
+    `  <title>${safeTitle}</title>`,
+    '  <style>body{margin:0;padding:20px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#111318;color:#f3f4f6;}</style>',
+    '</head>',
+    '<body>',
+    trimmed,
+    '</body>',
+    '</html>',
+  ].join('\n')
+}
 
 /**
  * Every hobkin's canvas as the window sees it (`035-canvas-drawings`). hobkin's store on disk is the truth, and
@@ -58,6 +81,7 @@ export class Canvases {
   private readFollowing: string | null = null
   private timer: NodeJS.Timeout | null = null
   private watching = false
+  private readonly interactivePages = new Map<string, { owner: string; body: Buffer }>()
 
   constructor(options: CanvasesOptions) {
     this.options = options
@@ -80,15 +104,49 @@ export class Canvases {
   }
 
   show(owner: string, address: string, title?: string): CanvasState {
+    this.clearInteractivePageForOwner(owner)
     return this.change((root) => this.options.store.showPage(root, owner, { url: canvasUrl(address).href, title: title?.trim() || null }))
   }
 
+  /**
+   * Serves raw HTML on a keyed host URL and opens it as a standard interactive browser page (`kind: 'page'`)
+   * so native BrowserPane & `browser_run` have full DOM/click/type control instead of a sandboxed drawing iframe.
+   */
+  showHtml(owner: string, html: string, title?: string): CanvasState {
+    this.clearInteractivePageForOwner(owner)
+    const key = randomBytes(16).toString('hex')
+    const documentHtml = wrapHtmlDocument(html, title)
+    this.interactivePages.set(key, { owner, body: Buffer.from(documentHtml, 'utf8') })
+    const url = `http://127.0.0.1:${this.options.port()}/canvas-page/${key}`
+    return this.change((root) => this.options.store.showPage(root, owner, { url, title: title?.trim() || null }))
+  }
+
+  /**
+   * Promotes an open sandboxed `drawing` canvas to a real interactive browser page (`kind: 'page'`)
+   * serving its exact HTML so `browser_run` can read, click, and interact with its controls.
+   */
+  promoteDrawing(owner: string): CanvasState | null {
+    const root = this.options.root()
+    const entry = this.options.store.readCanvases(root)[owner]
+    if (!entry?.open || entry.kind !== 'drawing') return null
+    const html = readFileSync(this.options.store.drawingFile(root, owner), 'utf8')
+    return this.showHtml(owner, html, entry.title ?? undefined)
+  }
+
   draw(owner: string, html: string, title?: string): CanvasState {
+    this.clearInteractivePageForOwner(owner)
     return this.change((root) => this.options.store.drawCanvas(root, owner, { html, title: title?.trim() || null }))
   }
 
   close(owner: string): CanvasState {
+    this.clearInteractivePageForOwner(owner)
     return this.change((root) => this.options.store.closeCanvas(root, owner))
+  }
+
+  private clearInteractivePageForOwner(owner: string): void {
+    for (const [key, entry] of this.interactivePages) {
+      if (entry.owner === owner) this.interactivePages.delete(key)
+    }
   }
 
   read(owner: string): CanvasContent {
@@ -149,7 +207,30 @@ export class Canvases {
    */
   serve(request: IncomingMessage, response: ServerResponse): boolean {
     if (request.method !== 'GET') return false
-    const key = KEYED_PATH.exec(new URL(request.url ?? '/', 'http://127.0.0.1').pathname)?.[1]
+    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    const pageKey = KEYED_PAGE_PATH.exec(pathname)?.[1]
+    if (pageKey) {
+      let matched: Buffer | null = null
+      for (const [storedKey, entry] of this.interactivePages) {
+        if (sameKey(storedKey, pageKey)) {
+          matched = entry.body
+          break
+        }
+      }
+      if (!matched) return false
+      response.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': matched.length,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+        'x-frame-options': 'DENY',
+        'content-security-policy': INTERACTIVE_PAGE_CSP,
+      })
+      response.end(matched)
+      return true
+    }
+    const key = KEYED_PATH.exec(pathname)?.[1]
     if (!key) return false
     try {
       const root = this.options.root()

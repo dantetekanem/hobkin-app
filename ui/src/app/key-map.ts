@@ -73,6 +73,7 @@ export type KeyAction =
   | { do: 'open-prompt' }
   | { do: 'toggle-nerd-stats' }
   | { do: 'toggle-mind' }
+  | { do: 'toggle-voice' }
   | { do: 'toggle-blocks' }
   | { do: 'end-agent' }
   | { do: 'separate-agent' }
@@ -141,6 +142,10 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
   // The panel is a dialog, so while it is open it closes itself on the same key.
   if (press.ctrl && press.alt && !press.meta && !press.shift && press.code === 'KeyS') {
     return context.inOverlay && context.zone !== 'canvas' ? null : { do: 'toggle-nerd-stats' }
+  }
+  // Control+Command+E toggles live Voice Mode from anywhere, including while Voice Mode itself is open.
+  if (press.ctrl && press.meta && !press.alt && !press.shift && press.code === 'KeyE') {
+    return press.repeat ? null : { do: 'toggle-voice' }
   }
   // Command+J opens hobkin's mind, its main agent at work, beside the chat, and closes it again. Matched by where J sits.
   if (press.meta && !press.ctrl && !press.alt && !press.shift && press.code === 'KeyJ') {

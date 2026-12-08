@@ -5,6 +5,7 @@ import { readEvents, recordEvent } from './events.mjs';
 import { readVersioned } from './file-version.mjs';
 import { isGuardedKind } from './outward.mjs';
 import { findAnswerRule, saveStandingRule } from './standing-rules.mjs';
+import { isGenericRebasePrompt, suppressedRebase } from './rebase-prompt-policy.mjs';
 
 /** How long a question from a routine or work mode stays on screen before it joins the Action Items tab. */
 export const QUESTION_WAIT_MS = 30000;
@@ -146,9 +147,22 @@ function foldLog(root) {
  * What is still open, oldest first, including what the user handed to the main agent. Each says when it takes its pick by itself
  * (`defaultsAt`, its deadline), or null when it waits for the user, so the window never promises a pick hobkin will not take.
  */
-export const openDecisions = root => readAll(root)
-  .filter(({ answer, retiredAt }) => answer === undefined && !retiredAt)
-  .map(decision => ({ ...decision, defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null }));
+export function openDecisions(root) {
+  const candidates = readAll(root).filter(({ answer, retiredAt }) => answer === undefined && !retiredAt);
+  const open = candidates.filter(decision => {
+    if (!isGenericRebasePrompt(decision)) return true;
+    append(root, { id: decision.id, retiredAt: new Date().toISOString(), evidence: 'Generic rebase question retired without an answer or authorization.' });
+    return false;
+  });
+  // Retire obsolete promotion questions without recording a user answer or touching autonomy levels.
+  for (const decision of open) {
+    if (decision.answerTo?.kind === 'autonomy') {
+      append(root, { id: decision.id, retiredAt: new Date().toISOString(), evidence: 'Automatic autonomy promotion questions retired.' });
+    }
+  }
+  return open.filter(({ answerTo }) => answerTo?.kind !== 'autonomy')
+    .map(decision => ({ ...decision, defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null }));
+}
 
 /** What waits on the user: open, less what they handed to the main agent, which closes it once it is done. */
 export const waitingDecisions = root => openDecisions(root).filter(({ handedAt }) => !handedAt);
@@ -173,6 +187,7 @@ export function answeredByUser(root, since = 0) {
 
 function fileRecord(root, { key = null, from, question, tldr, choices, answerTo = null, recommended = null, why = null, changed = null, links = [], reports = [], shown = false, workContext, ...card }, now) {
   assertDecision({ question, choices, recommended, ...card }, now);
+  if (isGenericRebasePrompt({ question, tldr, choices, key, kind: card.kind })) return suppressedRebase();
   if (card.learn && !ruleCouldAnswer({ ...card, answerTo, from })) {
     throw Error('`learn` needs a question a rule could answer again: from a routine or another session, one that can be undone, and not about sending, spending, deleting, the user\'s time, health, money or law.');
   }
@@ -439,6 +454,7 @@ export async function runDecideCommand(root, args, input, now = Date.now(), from
   const { key, changed, workContext: _untrustedWorkContext, ...asked } = JSON.parse(text);
   const asker = whereTo(args, from);
   assertDecision(asked, now);
+  if (isGenericRebasePrompt({ ...asked, key })) return suppressedRebase();
   const outside = asker.answerTo.kind === 'outside';
   // Another session's key stays apart from hobkin's own, so it can never reach one of hobkin's questions.
   const scope = outside ? ['outside'] : args;
@@ -456,7 +472,9 @@ export async function runDecideCommand(root, args, input, now = Date.now(), from
     recordEvent(root, 'decision_recalled', { routine: asker.answerTo.id, by: 'rule' }, now);
     return ruleAnswer(rule);
   }
-  const { id } = fileDecision(root, { ...asked, ...asker, key: scopedKey, changed }, now);
+  const filed = fileDecision(root, { ...asked, ...asker, key: scopedKey, changed }, now);
+  if (filed.suppressed) return filed;
+  const { id } = filed;
   const message = outside
     ? 'Filed in hobkin\'s Action Items. The user answers it there, and hobkin\'s main agent hears the answer, not this session, so carry on without it.'
     : 'Filed in Action Items. Carry on: the answer reaches you later.';
@@ -576,6 +594,7 @@ export async function runActionCommand(root, args, input, now = Date.now()) {
     recordEvent(root, 'action_settled', { id: open.id, routine: asker.answerTo.id }, now);
     return { ok: true, id: open.id, message: 'Closed in Action Items, with what showed it done.' };
   }
+  if (isGenericRebasePrompt({ title, detail, key: scopedKey })) return suppressedRebase();
   const earlier = open ? null : latestAnswer(root, scopedKey);
   const standing = standingAnswer(earlier, changed);
   if (standing) {
@@ -583,6 +602,8 @@ export async function runActionCommand(root, args, input, now = Date.now()) {
     recordEvent(root, 'decision_recalled', { routine: asker.answerTo.id }, now);
     return { ...standing, id: earlier.id };
   }
-  const { id } = fileActionItem(root, { title, detail, why, links, reports, ...asker, key: scopedKey, changed }, now);
+  const filed = fileActionItem(root, { title, detail, why, links, reports, ...asker, key: scopedKey, changed }, now);
+  if (filed.suppressed) return filed;
+  const { id } = filed;
   return { ok: true, id, message: open ? 'Updated in Action Items.' : 'Filed in Action Items. Carry on: the user does it from there, and the answer reaches you later.' };
 }

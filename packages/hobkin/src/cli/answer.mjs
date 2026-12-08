@@ -1,4 +1,3 @@
-import { answerPromotion } from './autonomy.mjs';
 import { noteForCheck } from './checks.mjs';
 import { CONFIRM_KIND } from './confirm-routine.mjs';
 import { answerDecision, decisionRow, findOpenDecision, handDecision, isActionItem, openDecisions } from './decisions.mjs';
@@ -44,7 +43,6 @@ function carryOutChoice(root, decision, value, now, { onConfirmRoutine } = {}) {
   }
   if (answerTo?.kind === 'pickup') return answerPickUp(root, value, answerTo.keys);
   if (answerTo?.kind === 'subscription') return answerSubscriptionPause(root, value, answerTo.until, now);
-  if (answerTo?.kind === 'autonomy') return answerPromotion(root, answerTo.taskClass, value, now);
   return null;
 }
 

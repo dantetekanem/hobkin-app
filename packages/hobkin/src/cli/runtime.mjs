@@ -156,6 +156,7 @@ export class HobkinRuntime {
     const directory = join(root, 'runtime');
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     runtime.release = await lockHome(directory, {
+      claudeSessionPins: options?.claudeSessionPins,
       onCompromised: error => {
         runtime.fault = error;
         void runtime.close().catch(() => {});

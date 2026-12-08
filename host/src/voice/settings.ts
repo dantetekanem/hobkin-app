@@ -1,0 +1,131 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import {
+  isVoiceName,
+  isVoiceThinkingLevel,
+  sanitizeVoicePersonality,
+  VOICE_NAME_DEFAULT,
+  VOICE_THINKING_DEFAULT,
+  type VoiceConfigChange,
+  type VoiceConfigView,
+  type VoiceKeySource,
+  type VoiceName,
+  type VoiceThinkingLevel,
+} from '#shared/protocol/voice.ts'
+
+export interface StoredVoiceConfig {
+  /** Undefined until the user explicitly toggles Voice Mode in Settings. */
+  enabled?: boolean
+  voice: VoiceName
+  thinking: VoiceThinkingLevel
+  personality?: string
+  apiKey?: string
+  opRef?: string
+}
+
+function keyHintOf(apiKey: string | undefined): string | null {
+  const trimmed = apiKey?.trim()
+  if (!trimmed || trimmed.length < 8) return null
+  return `…${trimmed.slice(-4)}`
+}
+
+/**
+ * Owner-only (`0600`) host persistence for Voice Mode settings in `<dataRoot>/voice.json`.
+ * Never echoes stored API keys back to the UI—only masked hints and source metadata.
+ */
+export class VoiceSettingsFile {
+  private readonly rootOf: () => string
+
+  constructor(root: string | (() => string)) {
+    this.rootOf = typeof root === 'function' ? root : () => root
+  }
+
+  get path(): string {
+    return join(this.rootOf(), 'voice.json')
+  }
+
+  readRaw(): StoredVoiceConfig {
+    const file = this.path
+    if (!existsSync(file)) {
+      return { voice: VOICE_NAME_DEFAULT, thinking: VOICE_THINKING_DEFAULT }
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+      const apiKey = typeof parsed.apiKey === 'string' && parsed.apiKey.trim() ? parsed.apiKey.trim() : undefined
+      const opRef = typeof parsed.opRef === 'string' && parsed.opRef.trim() ? parsed.opRef.trim() : undefined
+      const personality = sanitizeVoicePersonality(parsed.personality) || undefined
+      return {
+        ...(typeof parsed.enabled === 'boolean' ? { enabled: parsed.enabled } : {}),
+        voice: isVoiceName(parsed.voice) ? parsed.voice : VOICE_NAME_DEFAULT,
+        thinking: isVoiceThinkingLevel(parsed.thinking) ? parsed.thinking : VOICE_THINKING_DEFAULT,
+        ...(personality ? { personality } : {}),
+        ...(apiKey ? { apiKey } : {}),
+        ...(opRef ? { opRef } : {}),
+      }
+    } catch {
+      return { voice: VOICE_NAME_DEFAULT, thinking: VOICE_THINKING_DEFAULT }
+    }
+  }
+
+  readView(detectedSource: VoiceKeySource | null): VoiceConfigView {
+    const raw = this.readRaw()
+    // Default ON if the user already has a key configured (e.g. ~/.zshrc or env), OFF on a brand-new setup until enabled.
+    const enabled = raw.enabled ?? detectedSource !== null
+    return {
+      enabled,
+      voice: raw.voice,
+      thinking: raw.thinking,
+      personality: raw.personality ?? '',
+      hasStoredKey: Boolean(raw.apiKey),
+      keyHint: keyHintOf(raw.apiKey),
+      detectedSource,
+      opRef: raw.opRef ?? '',
+    }
+  }
+
+  save(change: VoiceConfigChange, detectSource: () => VoiceKeySource | null): VoiceConfigView {
+    const current = this.readRaw()
+    const next: StoredVoiceConfig = { ...current }
+
+    if (typeof change.enabled === 'boolean') next.enabled = change.enabled
+    if (isVoiceName(change.voice)) next.voice = change.voice
+    if (isVoiceThinkingLevel(change.thinking)) next.thinking = change.thinking
+    if (typeof change.personality === 'string') {
+      const sanitized = sanitizeVoicePersonality(change.personality)
+      if (sanitized) next.personality = sanitized
+      else delete next.personality
+    }
+
+    if (change.apiKey === null) {
+      delete next.apiKey
+    } else if (typeof change.apiKey === 'string') {
+      const trimmed = change.apiKey.trim()
+      if (trimmed) {
+        next.apiKey = trimmed
+        // Auto-enable when the user saves an API key for the first time unless explicitly disabled.
+        if (next.enabled === undefined) next.enabled = true
+      } else {
+        delete next.apiKey
+      }
+    }
+
+    if (typeof change.opRef === 'string') {
+      const trimmed = change.opRef.trim()
+      if (trimmed) next.opRef = trimmed
+      else delete next.opRef
+    }
+
+    const file = this.path
+    mkdirSync(dirname(file), { recursive: true })
+    const temp = `${file}.tmp.${process.pid}`
+    writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+    try {
+      chmodSync(temp, 0o600)
+    } catch {
+      // Ignore chmod errors on platforms that do not enforce POSIX modes.
+    }
+    renameSync(temp, file)
+
+    return this.readView(detectSource())
+  }
+}

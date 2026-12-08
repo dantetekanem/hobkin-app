@@ -119,6 +119,22 @@ test('only a sidebar session gets its writing directions beside the existing Cla
   ])
 })
 
+test('a pinned request requires its own running session record and never falls back', async () => {
+  const request = { ...session, harness: 'claude' }
+  const record = { id: 'session:one', scheduleId: 'session.one', status: 'running', kind: 'background', harness: 'claude',
+    session: { name: 'one', selection: { engine: 'claude', model: 'fable', effort: 'xhigh' } } }
+  for (const bad of [{}, { ...record, status: 'completed' }, { ...record, harness: 'pi' }, { ...record, id: 'session:two' },
+    { ...record, session: { ...record.session, selection: { ...record.session.selection, effort: 'typo' } } }]) {
+    const host = router(CLAUDE_CODE_DEFAULTS, { s1: bad })
+    await assert.rejects(host.run(request), /No admitted session/)
+    assert.deepEqual(host.calls, [])
+  }
+  const missing = router(CLAUDE_CODE_DEFAULTS, { s1: record }, null)
+  const failed = await missing.run(request) as { status: string; error: string; model?: unknown }
+  assert.match(failed.error, /not installed/)
+  assert.deepEqual([failed.status, failed.model, missing.calls.length], ['failed', undefined, 0])
+})
+
 test('Claude Code missing fails the run with a reason instead of moving it to Pi', async () => {
   const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs, null)
   const result = (await run(work, {})) as { status: string; error: string; harness: string }

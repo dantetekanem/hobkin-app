@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { supportsClaudeSessionPins } from './home-lock.mjs';
 import { taskClassIn } from './autonomy.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { recordSessionStart } from './session-log.mjs';
-import { assertTier } from './tiers.mjs';
+import { assertTier, claudeLevels, claudeModels, sessionSelection } from './tiers.mjs';
 
 const MAX_TITLE_LENGTH = 20;
 // Two or three is a job. More than that is a batch the user should see as a list first, and 26 sessions once started from a guess.
@@ -76,11 +77,26 @@ function assertNotABurst(root, now) {
   throw Error(`${started} sessions started in the last 30 minutes. When the user's own words in chat asked for the work these sessions do, that ask is their yes: pass --approved and do not ask again. Otherwise show the user the exact list of what the next ones will do, ask with ask_question, and pass --approved only once they say yes to that list.`);
 }
 
+export const PIN_HOST_NEEDED = 'This home needs a host with per-job Claude Code support. Activate the updated host before dispatching.';
+
+/** Read-only discovery for the same home the command would dispatch to. */
+export function sessionHelp(root) {
+  return `Usage: hobkin session --tier fast|mid|high|max [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  --wake  give the main chat a turn with the job's report
+  --keep  start a durable conversation instead of a one-off job (no --wake)
+  --machine name|any [--needs tool,...] [--revision rev]  send a tier job to a paired worker
+  --engine claude --model ${claudeModels.join('|')} --effort ${claudeLevels.join('|')}
+    Pin one local job; all three flags are required. No --keep or --machine. Host permissions and global tiers stay unchanged.
+  ${supportsClaudeSessionPins(join(root, 'runtime')) ? 'This host supports pinned jobs. Claude Code installation and account access are not verified here.' : PIN_HOST_NEEDED}
+`;
+}
+
 /** The running hobkin starts the session as a job of its own. The request is renamed into place, so it is never read half written. */
 function requestJob(root, request) {
   const folder = join(root, 'runtime', 'session-requests');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const file = join(folder, `${request.name}.json`);
+  // An older host taking over after the capability check ignores .pin; it can never run it as a tier job.
+  const file = join(folder, `${request.name}.${request.selection ? 'pin' : 'json'}`);
   writeFileSync(`${file}.tmp`, JSON.stringify(request), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }
@@ -94,13 +110,16 @@ function requestJob(root, request) {
  * user's compute pool instead (`pool/sessions.mjs`, 085-compute-pool): a paired one by name, or `any`, with the tools
  * it `needs` there and, with `revision`, the checkout's code at that commit. Without it nothing here changes.
  */
-export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, now = Date.now(), env = process.env, machine, needs, revision }) {
+export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, selection, now = Date.now(), env = process.env, machine, needs, revision }) {
   if (!brief.trim()) throw Error('A session needs a brief: pipe in what to do, what is known and what finished looks like.');
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
   const pooled = machine !== undefined;
   if (pooled && keep) throw Error('--keep starts a durable hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
   if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
+  const pin = selection === undefined ? undefined : sessionSelection(selection);
+  if (pin && (keep || pooled)) throw Error('A per-job engine is for local jobs only; it cannot go with --keep or --machine.');
+  if (pin && !supportsClaudeSessionPins(join(root, 'runtime'))) throw Error(PIN_HOST_NEEDED);
   if (!approved) assertNotABurst(root, now);
   const taskClass = taskClassIn(brief);
   const name = sessionName(title);
@@ -110,10 +129,10 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   const pool = pooled ? await import('./pool/sessions.mjs') : null;
   const checked = pooled ? await pool.checkPoolSession({ cwd: folder, machine, needs, revision, brief }) : null;
   const file = saveBrief(root, name, brief, keep ? carryingOn() : pooled ? pool.poolFinishing() : finishing(report), { lessons: !pooled });
-  recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass }, now);
+  recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass, selection: pin }, now);
   if (pooled) return pool.startPoolSession({ root, name, title, report, brief: file, cwd: folder, tier, machine, needs, checked, now });
   requestJob(root, {
-    name, title, cwd: folder, wake,
+    name, title, cwd: folder, wake, ...(pin ? { selection: pin } : {}),
     ...(!keep && fromMain(root, env) ? { fromSidebar: true } : {}),
     ...(keep ? { keep } : {}), ...(tier ? { tier } : {}),
   });

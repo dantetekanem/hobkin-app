@@ -24,9 +24,9 @@ function append(folder, event) {
  * the same job again when the user stops it and asks for it back, and the task class its brief named, which its end counts in
  * (`autonomy.mjs`).
  */
-export const recordSessionStart = (root, { name, title, report, brief, cwd, wake, taskClass, tier }, now = Date.now()) => append(folderOf(root), {
+export const recordSessionStart = (root, { name, title, report, brief, cwd, wake, taskClass, tier, selection }, now = Date.now()) => append(folderOf(root), {
   name, title, report, ...(brief ? { brief } : {}), ...(cwd ? { cwd } : {}), ...(wake ? { wake } : {}), ...(taskClass ? { taskClass } : {}),
-  ...(tier ? { tier } : {}), startedAt: new Date(now).toISOString(),
+  ...(tier ? { tier } : {}), ...(selection ? { selection } : {}), startedAt: new Date(now).toISOString(),
 });
 
 /** Written when a session's job ends (`session-jobs.mjs`). A session's report sits beside this log. */
@@ -166,7 +166,7 @@ const stopped = ({ runId, reason }, title, reported) => [
 ].join(' ');
 
 // A failed session is told with its outcome, its brief and its tier, so its starter can start it again from the same brief.
-const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, endedAt, userStop, outcome, tier }) => ({
+const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, endedAt, userStop, outcome, tier, selection }) => ({
   ...(reportRef ? { reportRef } : {}),
   name,
   title: title ?? name,
@@ -175,6 +175,7 @@ const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, end
   said: userStop ? stopped(userStop, title ?? name, Boolean(said)) : said || 'It stopped without a report.',
   ...(userStop ? { stopRunId: userStop.runId, ...(brief ? { brief } : {}) } : {}),
   ...(outcome === 'failed' ? { outcome, ...(brief ? { brief } : {}), ...(tier ? { tier } : {}) } : {}),
+  ...(selection ? { selection } : {}),
   report: said ? report : null,
 });
 

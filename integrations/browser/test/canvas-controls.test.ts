@@ -68,7 +68,7 @@ function fixture(extraButtonCount = 0) {
     title: 'Example Form',
     activeElement: null,
     querySelector: (sel: string) => sel === '#last-section' ? { querySelectorAll: (q: string) => q === '*' ? [] : extraButtons.slice(-1) } : null,
-    querySelectorAll: (sel: string) => (sel === '*' ? [] : sel.includes('canvas') ? allContext : controls),
+    querySelectorAll: (sel: string) => (sel === '*' ? [] : sel === 'canvas' ? [gameCanvas] : sel.includes('canvas') ? allContext : controls),
     getElementById: (id: string) => overlays.get(id) ?? null,
     elementFromPoint: () => done,
     createElement: (tag: string) => {
@@ -96,7 +96,7 @@ function fixture(extraButtonCount = 0) {
       focused.selectionStart = focused.selectionEnd = start + text.length
       return true
     },
-    body: { querySelectorAll: (sel: string) => (sel === '*' ? [] : sel.includes('canvas') ? allContext : controls), innerText: 'Form body text' },
+    body: { querySelectorAll: (sel: string) => (sel === '*' ? [] : sel === 'canvas' ? [gameCanvas] : sel.includes('canvas') ? allContext : controls), innerText: 'Form body text' },
   }
   const act = runInNewContext(`(${source})`, {
     document,
@@ -290,4 +290,13 @@ test('invalid or unfocused typing is rejected without refocusing or redirecting 
   page.title.focus()
   assert.throws(() => page.run({ do: '__type_chunk', text: 'x' }), /lost focus/)
   assert.equal(page.title.value, '')
+})
+
+test('css clicks on un-interactive elements are rejected with clickable control candidates', () => {
+  const page = fixture()
+  page.run({ do: 'read' })
+  assert.throws(
+    () => page.run({ do: 'click', on: 'css:canvas' }),
+    /not interactive[\s\S]*e1 text "Title"/,
+  )
 })

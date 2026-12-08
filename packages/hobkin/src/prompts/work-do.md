@@ -172,6 +172,7 @@ When `work.item.kind` is `pr-fix`, the job is to make that branch ready to merge
 
 - If the brief asks for a description or proof, run the branch's proof, write the description to `work.item.prFile`, pipe `{ "id": "<work.item.ships>", "proof": "..." }` to `work.commands.item`, and change no code.
 - Otherwise rebase `work.item.branch` onto the default branch, resolving conflicts so both sides' intent survives. If CI is failing, change only what it takes to pass. If a rebase will not come together, run `git rebase --abort` before you end, so the branch goes back as it was, and say why in your `summary`.
+- Do not file a generic question about whether to rebase, how to finish it, or whether to run checks and update the rebased PR. Carry through the work that is already authorized. Where checks or publication are not authorized, keep the result local and report its status without asking for a generic decision. Report concrete unresolved conflicts or failed checks separately; do not infer new permission.
 - Run the branch's proof and the project's tests again.
 - Update the description at `work.item.prFile`, so it still tells the truth about the branch.
 - If the branch has an open PR and `work.landing` is not `off`, start from what the PR holds, and force-push it with `--force-with-lease` when you finish. That branch may be force-pushed, and only that branch. Anything else stays local.

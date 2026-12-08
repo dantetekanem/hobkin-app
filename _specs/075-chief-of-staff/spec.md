@@ -52,7 +52,7 @@ hobkin runs the user's day the way a good chief of staff does, through the routi
   4. act and report in the digest
   5. act and log
 
-  A new class starts at "recommend". After about 5 clean runs, hobkin asks once to move the class down a level. It moves the class back up at once after an override or an undo. Only the user's yes lowers a level.
+  A new class starts at "recommend". Clean streaks are recorded for telemetry, but never trigger requests to move the class down a level. Legacy open promotion questions are retired without an answer or a level change. It moves the class back up at once after an override or an undo. Only the user's yes lowers a level.
 - Some actions stay at "recommend" or above unless the user has a standing rule: sending anything in the user's name, spending, deleting, committing the user's time to other people, anything irreversible, and anything about health, money or law. Code enforces this at the tool level, not only the prompt. Neither "continue" nor a stored prompt counts as consent.
 - The user's choices on 2026-11-26 are the first rows. Branch work on code is "act and report". An investigating agent on `mid` or higher fixes what it found in its own folder before reporting. Merging, pushing and deploying keep their current rules.
 - hobkin checks delegated work itself, with tests, diffs and live sources. It measures the user's review minutes instead of trusting how fast things feel (notes §5).
@@ -130,13 +130,13 @@ Phase 3: the day, inside the routines.
 
 Phase 4: delegation.
 
-- [ ] S16 (A8). The autonomy ledger for each task class: runs, checks passed, overrides and review minutes, with the five levels and the promotion question. The ledger and `hobkin telemetry autonomy` are built. Recording outcomes waits for the work/ files another session is editing.
+- [ ] S16 (A8). The autonomy ledger for each task class: runs, checks passed, overrides and review minutes, with the five levels and no automatic promotion questions. The ledger and `hobkin telemetry autonomy` are built. Recording outcomes waits for the work/ files another session is editing.
 - [ ] S17 (A9). The tool-level guard for outward actions, with standing rules and a log of refusals. Stage one is built: it watches and blocks nothing, and `hobkin telemetry outward` shows it. Loading it into runs waits for `harnesses.mjs`, and patches are ready.
 - [ ] S18 (A8). Briefs with an intent, a done criterion, the sources, what not to touch, a budget, how the work will be checked and when to escalate. A mission stops after a set number of failures and says so. The results' next steps go back onto the desk, and what the class level allows starts at once.
 
 Phase 5: learning and dreaming.
 
-- [x] S19 (A11). The weekly review gains the days that were too full, autonomy moves to approve, routines to stop and the decision-load view.
+- [x] S19 (A11). The weekly review gains the days that were too full, autonomy outcome metrics, routines to stop and the decision-load view.
 - [ ] S20 (A7). Memory: record which memories are used, rank the index by source, use and recency within its budget, and run a nightly dream pass. The pass supersedes contradicted facts instead of deleting them, folds duplicates, and reports in one Chat line with Undo. Built so far: memory use is recorded, and `hobkin telemetry memory` shows it.
 - [ ] S21 (A1, A2). Goals and commitments become memories that the brief and the desk rank by.
 

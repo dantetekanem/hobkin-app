@@ -7,12 +7,18 @@ use std::ptr;
 // AppKit device-independent modifier flags, minus Caps Lock (which need not be turned off to send).
 const MODIFIERS: usize = 0xff_0000 & !(1 << 16);
 const CONTROL: usize = 1 << 18;
+const COMMAND: usize = 1 << 20;
 const RETURN: u16 = 36;
 const X: u16 = 7;
 const W: u16 = 13;
+const E: u16 = 14;
 
 fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
     matches!(code, X | W) && flags & MODIFIERS == CONTROL && same_window
+}
+
+fn is_voice_key(code: u16, flags: usize, same_window: bool) -> bool {
+    code == E && flags & MODIFIERS == (CONTROL | COMMAND) && same_window
 }
 
 #[cfg(test)]
@@ -28,6 +34,17 @@ mod tests {
             assert!(!is_agent_key(code, CONTROL | (1 << 17), true)); // Shift
         }
         assert!(!is_agent_key(RETURN, CONTROL, true));
+    }
+
+    #[test]
+    fn voice_toggle_requires_control_command_e_in_the_main_window() {
+        assert!(is_voice_key(E, CONTROL | COMMAND, true));
+        assert!(is_voice_key(E, CONTROL | COMMAND | (1 << 16), true)); // Caps Lock
+        assert!(!is_voice_key(E, CONTROL | COMMAND, false));
+        assert!(!is_voice_key(E, CONTROL, true));
+        assert!(!is_voice_key(E, COMMAND, true));
+        assert!(!is_voice_key(E, CONTROL | COMMAND | (1 << 17), true)); // Shift
+        assert!(!is_voice_key(X, CONTROL | COMMAND, true));
     }
 }
 
@@ -50,7 +67,10 @@ pub unsafe fn install(view: &AnyObject) {
             };
             let code: u16 = msg_send![key, keyCode];
             let flags: usize = msg_send![key, modifierFlags];
-            if !matches!(code, RETURN | X | W) || flags & MODIFIERS != CONTROL {
+            let masked = flags & MODIFIERS;
+            let voice_chord = code == E && masked == (CONTROL | COMMAND);
+            let control_chord = matches!(code, RETURN | X | W) && masked == CONTROL;
+            if !voice_chord && !control_chord {
                 return event;
             }
             let Some(view) = view.load() else {
@@ -60,6 +80,19 @@ pub unsafe fn install(view: &AnyObject) {
             let Some(window) = window.as_ref() else {
                 return event;
             };
+            if voice_chord {
+                let main_window: *const AnyObject = msg_send![&*view, window];
+                if is_voice_key(code, flags, ptr::eq(main_window, window)) {
+                    let receiver = crate::VOICE_TOGGLE_KEY.lock().unwrap().clone();
+                    if let Some(receiver) = receiver {
+                        let repeat: bool = msg_send![key, isARepeat];
+                        if repeat || receiver.send(()).is_ok() {
+                            return ptr::null_mut();
+                        }
+                    }
+                }
+                return event;
+            }
             if code != RETURN {
                 let main_window: *const AnyObject = msg_send![&*view, window];
                 if is_agent_key(code, flags, ptr::eq(main_window, window)) {

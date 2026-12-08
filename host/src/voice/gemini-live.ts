@@ -1,0 +1,309 @@
+import { WebSocket, type RawData } from 'ws'
+import { VOICE_INPUT_RATE, voicePresetOf, type VoiceName } from '#shared/protocol/voice.ts'
+import { redactSecret } from './credentials.ts'
+import type { GeminiFunctionDeclaration } from './tools.ts'
+
+export const GEMINI_LIVE_WS_BASE =
+  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+
+export interface GeminiToolCall {
+  id: string
+  name: string
+  args: Record<string, unknown>
+}
+
+export interface GeminiLiveCallbacks {
+  onSetupComplete: () => void
+  onAudio: (pcm24k: Buffer) => void
+  onInputTranscript: (text: string) => void
+  onOutputTranscript: (text: string) => void
+  onInterrupted: () => void
+  onTurnComplete: () => void
+  onToolCalls: (calls: readonly GeminiToolCall[]) => void
+  onToolCallCancelled: (ids: readonly string[]) => void
+  onError: (message: string) => void
+  onClose: (code: number, reason: string) => void
+}
+
+export interface GeminiLiveSocketLike {
+  readonly readyState: number
+  send(data: string): void
+  close(code?: number, reason?: string): void
+  on(event: 'open', listener: () => void): unknown
+  on(event: 'message', listener: (data: RawData) => void): unknown
+  on(event: 'error', listener: (error: Error) => void): unknown
+  on(event: 'close', listener: (code: number, reason: Buffer) => void): unknown
+}
+
+export interface GeminiLiveOptions {
+  apiKey: string
+  model: string
+  voice: VoiceName
+  systemInstruction: string
+  tools: readonly GeminiFunctionDeclaration[]
+  callbacks: GeminiLiveCallbacks
+  createSocket?: (url: string) => GeminiLiveSocketLike
+  connectTimeoutMs?: number
+}
+
+interface GeminiServerPayload {
+  setupComplete?: Record<string, unknown>
+  serverContent?: {
+    interrupted?: boolean
+    turnComplete?: boolean
+    generationComplete?: boolean
+    inputTranscription?: { text?: string }
+    outputTranscription?: { text?: string }
+    modelTurn?: {
+      parts?: Array<{
+        text?: string
+        inlineData?: { mimeType?: string; data?: string }
+      }>
+    }
+  }
+  toolCall?: {
+    functionCalls?: Array<{ id?: string; name?: string; args?: Record<string, unknown> }>
+  }
+  toolCallCancellation?: {
+    ids?: string[]
+  }
+  goAway?: { timeLeft?: string }
+  error?: { message?: string }
+}
+
+const WS_OPEN = 1
+const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
+
+/**
+ * Stateful WebSocket client for Google's Gemini Live API (`BidiGenerateContent`).
+ * Handles setup handshake, PCM16 audio streaming, pause stream-end signals,
+ * transcriptions, barge-in interruptions, and function calling.
+ */
+export class GeminiLiveClient {
+  private readonly socket: GeminiLiveSocketLike
+  private readonly apiKey: string
+  private readonly callbacks: GeminiLiveCallbacks
+  private setupComplete = false
+  private closed = false
+  private connectTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(options: GeminiLiveOptions) {
+    this.apiKey = options.apiKey
+    this.callbacks = options.callbacks
+    const url = `${GEMINI_LIVE_WS_BASE}?key=${encodeURIComponent(options.apiKey)}`
+    const create = options.createSocket ?? ((targetUrl: string) => new WebSocket(targetUrl))
+    this.socket = create(url)
+
+    const timeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+    this.connectTimer = setTimeout(() => {
+      if (!this.setupComplete && !this.closed) {
+        this.callbacks.onError('Gemini Live timed out while opening the voice session.')
+        this.close(4000, 'Setup timeout')
+      }
+    }, timeoutMs)
+    this.connectTimer.unref?.()
+
+    this.socket.on('open', () => {
+      if (this.closed) return
+      const modelPath = options.model.startsWith('models/') ? options.model : `models/${options.model}`
+      const preset = voicePresetOf(options.voice)
+      // Note: omit thinkingConfig on gemini-4-live — passing thinkingLevel >= LOW causes Google's
+      // Live server to suppress toolCall delivery. Deeper reasoning runs via Hobkin's companion brain tool.
+      this.sendJson({
+        setup: {
+          model: modelPath,
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: preset.geminiVoice,
+                },
+              },
+            },
+          },
+          realtimeInputConfig: {
+            automaticActivityDetection: {
+              disabled: false,
+              startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+              endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+              prefixPaddingMs: 120,
+              silenceDurationMs: 450,
+            },
+            activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
+          },
+          systemInstruction: {
+            parts: [{ text: options.systemInstruction }],
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          ...(options.tools.length > 0 ? { tools: [{ functionDeclarations: options.tools }] } : {}),
+        },
+      })
+    })
+
+    this.socket.on('message', (data) => {
+      if (this.closed) return
+      this.handleMessage(data)
+    })
+
+    this.socket.on('error', (error) => {
+      if (this.closed) return
+      this.clearTimer()
+      this.callbacks.onError(redactSecret(error.message || 'Gemini Live connection error.', this.apiKey))
+    })
+
+    this.socket.on('close', (code, reasonBuf) => {
+      if (this.closed) return
+      this.closed = true
+      this.clearTimer()
+      const reason = redactSecret(reasonBuf ? reasonBuf.toString('utf8') : '', this.apiKey)
+      this.callbacks.onClose(code, reason)
+    })
+  }
+
+  get isReady(): boolean {
+    return this.setupComplete && !this.closed && this.socket.readyState === WS_OPEN
+  }
+
+  sendAudioPcm16(pcm16: Buffer | Uint8Array): void {
+    if (!this.isReady || pcm16.byteLength === 0) return
+    const data = Buffer.isBuffer(pcm16) ? pcm16.toString('base64') : Buffer.from(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength).toString('base64')
+    this.sendJson({
+      realtimeInput: {
+        audio: {
+          mimeType: `audio/pcm;rate=${VOICE_INPUT_RATE}`,
+          data,
+        },
+      },
+    })
+  }
+
+  sendAudioStreamEnd(): void {
+    if (!this.isReady) return
+    this.sendJson({
+      realtimeInput: {
+        audioStreamEnd: true,
+      },
+    })
+  }
+
+  sendUserText(text: string): void {
+    if (!this.isReady || !text.trim()) return
+    this.sendJson({
+      clientContent: {
+        turns: [{ role: 'user', parts: [{ text: text.trim() }] }],
+        turnComplete: true,
+      },
+    })
+  }
+
+  sendToolResponses(responses: ReadonlyArray<{ id: string; name: string; response: Record<string, unknown> }>): void {
+    if (!this.isReady || responses.length === 0) return
+    this.sendJson({
+      toolResponse: {
+        functionResponses: responses.map(({ id, name, response }) => ({ id, name, response })),
+      },
+    })
+  }
+
+  close(code = 1000, reason = 'Voice mode closed'): void {
+    if (this.closed) return
+    this.closed = true
+    this.clearTimer()
+    try {
+      this.socket.close(code, reason)
+    } catch {
+      // Socket already closing or closed.
+    }
+  }
+
+  private clearTimer(): void {
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer)
+      this.connectTimer = null
+    }
+  }
+
+  private sendJson(payload: Record<string, unknown>): void {
+    if (this.closed || this.socket.readyState !== WS_OPEN) return
+    try {
+      this.socket.send(JSON.stringify(payload))
+    } catch (error) {
+      this.callbacks.onError(redactSecret(error instanceof Error ? error.message : String(error), this.apiKey))
+    }
+  }
+
+  private handleMessage(raw: RawData): void {
+    const text =
+      typeof raw === 'string'
+        ? raw
+        : Buffer.isBuffer(raw)
+          ? raw.toString('utf8')
+          : Array.isArray(raw)
+            ? Buffer.concat(raw).toString('utf8')
+            : Buffer.from(raw).toString('utf8')
+
+    let payload: GeminiServerPayload
+    try {
+      payload = JSON.parse(text) as GeminiServerPayload
+    } catch {
+      return
+    }
+
+    if (payload.error?.message) {
+      this.callbacks.onError(redactSecret(payload.error.message, this.apiKey))
+      return
+    }
+
+    if (payload.setupComplete !== undefined) {
+      this.setupComplete = true
+      this.clearTimer()
+      this.callbacks.onSetupComplete()
+      return
+    }
+
+    if (payload.toolCallCancellation?.ids?.length) {
+      this.callbacks.onToolCallCancelled(payload.toolCallCancellation.ids)
+    }
+
+    if (payload.toolCall?.functionCalls?.length) {
+      const calls: GeminiToolCall[] = []
+      for (const call of payload.toolCall.functionCalls) {
+        if (call.id && call.name) {
+          calls.push({ id: call.id, name: call.name, args: call.args ?? {} })
+        }
+      }
+      if (calls.length > 0) this.callbacks.onToolCalls(calls)
+    }
+
+    const content = payload.serverContent
+    if (!content) return
+
+    if (content.interrupted) {
+      this.callbacks.onInterrupted()
+    }
+
+    if (content.inputTranscription?.text) {
+      this.callbacks.onInputTranscript(content.inputTranscription.text)
+    }
+
+    if (content.outputTranscription?.text) {
+      this.callbacks.onOutputTranscript(content.outputTranscription.text)
+    }
+
+    if (content.modelTurn?.parts?.length) {
+      for (const part of content.modelTurn.parts) {
+        const mime = part.inlineData?.mimeType?.toLowerCase() ?? ''
+        const data = part.inlineData?.data
+        if (data && mime.startsWith('audio/pcm')) {
+          this.callbacks.onAudio(Buffer.from(data, 'base64'))
+        }
+      }
+    }
+
+    if (content.turnComplete) {
+      this.callbacks.onTurnComplete()
+    }
+  }
+}

@@ -21,6 +21,7 @@ import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '../protocol/directions.ts'
 import { MEMORY_KINDS, MEMORY_NAME, type MemoryForgot, type MemoryList, type MemoryNowChanged, type MemorySaved, type MemoryUndone } from '../protocol/memory.ts'
 import type { SettingsFile } from '../protocol/ui-settings.ts'
+import { VOICE_NAMES, VOICE_PERSONALITY_MAX_CHARS, VOICE_THINKING_LEVELS, type VoiceConfigView } from '../protocol/voice.ts'
 import type { FileContent } from '../protocol/files.ts'
 import { LONGEST_DRESSED, LONGEST_GLOSS, REPLY_ROLES, REPLY_SURFACES, type Dressing, type Played, type Spoken } from '../protocol/replies.ts'
 import type { KeyHelp, ModelsState, ModelsUpdate } from '../protocol/models.ts'
@@ -629,6 +630,26 @@ export const COMMANDS = {
     description: 'Save window preferences only if the version read still matches the file.',
     runs: 'host',
     args: Type.Object({ version: words(128), values: Type.Record(Type.String(), Type.Unknown()) }, { additionalProperties: false }),
+  },
+  'voice.read': {
+    description: 'Read Voice Mode settings and masked credential status from voice.json without returning raw secrets.',
+    runs: 'host',
+    args: nothing,
+  },
+  'voice.save': {
+    description: 'Save Voice Mode settings (enable switch, voice, companion brain, personality, optional Gemini API key or 1Password reference) into owner-only voice.json.',
+    runs: 'host',
+    args: Type.Object(
+      {
+        enabled: Type.Optional(Type.Boolean()),
+        voice: Type.Optional(oneOf(VOICE_NAMES)),
+        thinking: Type.Optional(oneOf(VOICE_THINKING_LEVELS)),
+        personality: Type.Optional(Type.String({ maxLength: VOICE_PERSONALITY_MAX_CHARS })),
+        apiKey: Type.Optional(Type.Union([Type.String({ maxLength: 512 }), Type.Null()])),
+        opRef: Type.Optional(Type.String({ maxLength: 256 })),
+      },
+      { additionalProperties: false },
+    ),
   },
   // hobkin's directions, edited in Settings (020-settings). hobkin's agents write the file themselves, so these are the window's alone.
   'directions.read': {
@@ -2185,6 +2206,8 @@ export interface CommandResults {
   'profile.set': UserProfile
   'settings.read': SettingsFile & { path: string }
   'settings.save': { saved: boolean; file: SettingsFile }
+  'voice.read': VoiceConfigView
+  'voice.save': VoiceConfigView
   'directions.read': DirectionsFile
   'directions.save': DirectionsSaved
   'setup.pi': PiSetup

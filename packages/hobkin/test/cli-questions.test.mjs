@@ -20,6 +20,19 @@ const question = {
   ],
 };
 
+test('generic rebase question is stopped before display and records no answer', async () => {
+  const result = await createQuestionTool(() => { throw Error('Must not display'); }).execute('q', { ...question, question: 'Should I rebase this branch?' });
+  assert.equal(result.details.status, 'suppressed');
+  assert.equal(result.details.answer, undefined);
+  const mixed = await createQuestionTool(async request => {
+    assert.equal(request.question, question.question);
+    assert.equal(request.steps, undefined);
+    return 'keep';
+  }).execute('q', { questions: [{ ...question, header: 'Rebase', question: 'Should we rebase this branch?' }, { ...question, header: 'Schedule' }] });
+  assert.equal(mixed.details.answer.value, 'keep');
+  assert.deepEqual(mixed.details.suppressed, ['Should we rebase this branch?']);
+});
+
 test('question tool validates choices and returns only the exact selected answer or explicit non-answer', async () => {
   const execute = ask => createQuestionTool(ask).execute('q', question);
   assert.deepEqual((await execute(async () => 'keep')).details, { status: 'answered', answer: question.choices[0] });

@@ -6,7 +6,8 @@ import { readDirections } from './directions.mjs';
 import { MESSAGE_MAX, TITLE_MAX } from './hobkins.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { cutOffReport, endSessionJob, recordSessionEnd } from './session-log.mjs';
-import { tierNames } from './tiers.mjs';
+import { PIN_HOST_NEEDED } from './session.mjs';
+import { sessionSelection, tierNames } from './tiers.mjs';
 import { resumeNote, WAITING } from './run-waits.mjs';
 import { SCHEDULES_GONE } from './agent-schedules.mjs';
 import { readMemory } from './memory.mjs';
@@ -20,27 +21,42 @@ const NAME = /^hobkin-[a-z0-9-]{1,20}-[0-9a-f]{4}$/;
  * hold up is dropped. A kept session is a durable hobkin, which takes none of the `capacity` places jobs share, so it is
  * taken whatever is left of them.
  */
-export function takeSessionRequests(root, capacity = Infinity) {
+export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins = false) {
   const folder = join(root, 'runtime', 'session-requests');
   if (!existsSync(folder)) return [];
   const handoffs = join(root, 'runtime', 'handoffs');
   let places = capacity;
-  return readdirSync(folder).filter(file => file.endsWith('.json')).sort().flatMap(file => {
+  return readdirSync(folder).filter(file => file.endsWith('.json') || file.endsWith('.pin')).sort().flatMap(file => {
+    const pinned = file.endsWith('.pin');
     let request = null;
     try {
       request = JSON.parse(readFileSync(join(folder, file), 'utf8'));
     } catch {
       // A request that cannot be read is dropped with the rest of what does not hold up.
     }
-    const keep = request?.keep === true;
+    const keep = !pinned && request?.keep === true;
     if (!keep && places-- <= 0) return [];
     rmSync(join(folder, file), { force: true });
     const { name, title, cwd, wake, tier } = request ?? {};
     const brief = join(handoffs, `${name}.md`);
-    if (!NAME.test(name ?? '') || file !== `${name}.json` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
+    if (!NAME.test(name ?? '') || file !== `${name}.${pinned ? 'pin' : 'json'}` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
       || !existsSync(cwd) || !statSync(cwd).isDirectory() || !existsSync(brief)) return [];
+    const report = join(handoffs, `${name}.report.md`);
+    let selection;
+    if (pinned || request.selection !== undefined) {
+      try {
+        if (!pinned || request.keep || request.machine !== undefined) throw Error('Invalid local pinned session request.');
+        if (!claudeSessionPins) throw Error(PIN_HOST_NEEDED);
+        selection = sessionSelection(request.selection);
+      } catch (error) {
+        writeFileSync(report, error.message, { mode: 0o600 });
+        recordSessionEnd({ name, report, outcome: 'failed' });
+        return [];
+      }
+    }
     return [{
-      name, title: title.slice(0, 200) || name, cwd, brief, report: join(handoffs, `${name}.report.md`), wake: wake === true,
+      name, title: title.slice(0, 200) || name, cwd, brief, report, wake: wake === true,
+      ...(selection ? { selection } : {}),
       ...(request.fromSidebar === true ? { fromSidebar: true } : {}),
       ...(keep ? { keep } : {}), ...(tierNames.includes(tier) ? { tier } : {}),
     }];
@@ -84,7 +100,7 @@ function runSessionJob({ root, runner }, request, session, { prompt, waits, resu
     const run = await runner.runHarness({
       id: request.harnessId,
       env: { HOBKIN_CANVAS_RUN: request.id },
-      harness: 'pi',
+      harness: request.harness,
       cwd: request.cwd,
       model: request.model,
       effort: request.effort,
@@ -133,13 +149,12 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
     kind: 'background',
     scheduleId: `session.${name}`,
     title,
-    harness: 'pi',
-    model,
-    effort,
+    // The pin is launch intent, not a model or effort observed by the native adapter.
+    ...(session.selection ? { harness: 'claude' } : { harness: 'pi', model, effort }),
     ...(tier ? { tier } : {}),
     cwd,
     harnessId: randomUUID(),
-    session: { name, title, cwd, brief, report, wake, ...(session.fromSidebar ? { fromSidebar: true } : {}) },
+    session: { name, title, cwd, brief, report, wake, ...(session.selection ? { selection: session.selection } : {}), ...(session.fromSidebar ? { fromSidebar: true } : {}) },
   };
   // The right-now list and the index of shared memories, as a routine's request carries them, when there are any (057-shared-memory).
   const prompt = () => {
@@ -165,7 +180,7 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
  */
 export function resumeSessionJob({ root, runner, now }, run, woken) {
   const { id, kind, scheduleId, title, model, effort, tier, cwd, harnessId, session, wait } = run;
-  const request = { id, kind, scheduleId, title, harness: 'pi', model, effort, ...(tier ? { tier } : {}), cwd, harnessId, session };
+  const request = { id, kind, scheduleId, title, harness: session.selection ? 'claude' : 'pi', model, effort, ...(tier ? { tier } : {}), cwd, harnessId, session };
   return runSessionJob({ root, runner }, request, session, {
     prompt: () => woken?.() ?? (wait.schedules ? SCHEDULES_GONE : resumeNote(wait, now)),
     waits: wait.waits,

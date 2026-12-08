@@ -30,6 +30,9 @@ import './away.ts'
 import { TiersLightbox } from '@/features/tiers/TiersLightbox.tsx'
 import { NewHobkin } from '@/features/hobkins/NewHobkin.tsx'
 import { NerdStatsPanel } from '@/features/settings/NerdStats.tsx'
+import { useSplit } from '@/features/canvas-panel/use-board.ts'
+import { VoiceOverlay } from '@/features/voice/VoiceOverlay.tsx'
+import { useVoice } from '@/features/voice/store.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { UpdateNotice } from '@/features/update/UpdateNotice.tsx'
 
@@ -42,6 +45,8 @@ const FirstRunSetup = lazyScreen(() => import('@/features/onboarding/FirstRunSet
  */
 export function Frame() {
   const conversationWidth = useView((view) => view.conversationWidth)
+  const split = useSplit()
+  const voiceOpen = useVoice((state) => state.open)
   const noPet = useSettings(state => state.pet === 'none')
   const movement = useSettings((state) => state.movement)
   const typeFace = useSettings((state) => state.typeFace)
@@ -69,7 +74,13 @@ export function Frame() {
     <MotionConfig reducedMotion={movement === 'still' ? 'always' : movement === 'lively' ? 'never' : 'user'}>
     {/* No background of its own: the page paints the one faded background, so the window's opacity is exactly the setting. */}
     <div className="flex h-full text-foreground">
-      <div ref={chatSide} data-chat-side data-no-pet={noPet || undefined} className="relative flex h-full shrink-0 flex-col" style={{ width: conversationWidth }}>
+      <div
+        ref={chatSide}
+        data-chat-side
+        data-no-pet={noPet || undefined}
+        className={`relative flex h-full shrink-0 flex-col${voiceOpen && !split ? ' z-40' : ''}`}
+        style={{ width: conversationWidth }}
+      >
         <ChatBoundary>
           <ChatHeader />
           <section aria-label="Conversation" className="relative flex min-h-0 flex-1 flex-col">
@@ -81,6 +92,7 @@ export function Frame() {
             <ChatVeil />
           </section>
           <ChatDim side={chatSide} />
+          {!split ? <VoiceOverlay topInset /> : null}
         </ChatBoundary>
       </div>
       <Canvas />

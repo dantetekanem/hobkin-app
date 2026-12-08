@@ -56,8 +56,17 @@ export function validateTiers(tiers) {
 }
 
 // These are Claude Code aliases, not dated model ids. The CLI is shipped without the client's shared/ sources.
-const claudeModels = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
-const claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const claudeModels = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
+export const claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** The explicit local job binding is data only; permissions and the executable always come from the host. */
+export function sessionSelection(choice) {
+  if (!object(choice) || Object.keys(choice).some(key => !['engine', 'model', 'effort'].includes(key))
+    || choice.engine !== 'claude') throw Error('For a per-job selection use --engine claude with --model and --effort.');
+  if (!claudeModels.includes(choice.model)) throw Error(`--model must be one of ${claudeModels.join(', ')} for Claude Code.`);
+  if (!claudeLevels.includes(choice.effort)) throw Error(`--effort must be one of ${claudeLevels.join(', ')} for Claude Code.`);
+  return { engine: 'claude', model: choice.model, effort: choice.effort };
+}
+
 export const slotRoles = ['read', 'write'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 

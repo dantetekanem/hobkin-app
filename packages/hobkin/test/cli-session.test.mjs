@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { main, parseArguments } from '../src/cli/main.mjs';
+import { takeSessionRequests } from '../src/cli/session-jobs.mjs';
+import { sessionsToWake } from '../src/cli/session-log.mjs';
 import { readBrief, startSession } from '../src/cli/session.mjs';
 
 const dataFolder = t => {
@@ -142,6 +144,35 @@ test('the command asks for a tier by name, with what each is for, so every job i
   });
   assert.equal(await run(['--tier', 'mid']), 0);
   assert.equal(requestsIn(root)[0].tier, 'mid');
+});
+
+test('unsupported or incomplete per-job choices fail before any brief or request is written', async t => {
+  const root = dataFolder(t);
+  const pin = ['--engine', 'claude', '--model', 'fable', '--effort', 'xhigh'];
+  const run = flags => main(['session', '--tier', 'high', '--home', root, ...flags], { write() {} }, { env: {}, input: Readable.from(['Go.']) });
+  for (const [flags, reason] of [
+    [['--engine', 'pi', ...pin.slice(2)], /engine.*claude/i],
+    [['--model', 'fable'], /--engine/], [pin.slice(0, 4), /--effort/],
+    [['--engine', 'claude', '--model', 'other', '--effort', 'xhigh'], /model.*fable/],
+    [[...pin.slice(0, 5), 'unsupported'], /effort.*xhigh/],
+    [[...pin, '--keep'], /--keep/], [[...pin, '--machine', 'any'], /--machine/],
+    [pin, /host.*(activate|restart|reload)/i],
+  ]) await assert.rejects(run(flags), reason);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('a malformed queued pin cannot spend a tier slot or turn itself into a kept session', async t => {
+  const root = dataFolder(t);
+  const started = await startSession({ root, brief: 'Go.', cwd: root, tier: 'high', wake: true });
+  const file = join(root, 'runtime', 'session-requests', started.name);
+  const queued = JSON.parse(readFileSync(`${file}.json`, 'utf8'));
+  writeFileSync(`${file}.json`, JSON.stringify({ ...queued, keep: true, selection: { engine: 'claude', model: 'fable', effort: 'xhigh' } }));
+  renameSync(`${file}.json`, `${file}.pin`);
+  assert.deepEqual(takeSessionRequests(root, 0, true), []);
+  assert.deepEqual(readdirSync(join(root, 'runtime', 'session-requests')), [`${started.name}.pin`]);
+  assert.deepEqual(takeSessionRequests(root, 1, true), []);
+  assert.match(readFileSync(started.report, 'utf8'), /Invalid local pinned session/);
+  assert.equal(sessionsToWake(root)[0].outcome, 'failed');
 });
 
 test('a session needs a brief, since nobody is there to give it one', async () => {

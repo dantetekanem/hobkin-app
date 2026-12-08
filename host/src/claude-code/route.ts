@@ -2,7 +2,7 @@ import { CLAUDE_MODELS, type ClaudeAgentKind, type ClaudeCodeSettings, type Clau
 import { ANTIGRAVITY_MODEL_PATTERN, type AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, type HobkinAntigravityEffort, type HobkinClaudeEffort } from '#shared/protocol/hobkins.ts'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
-import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
+import { CLAUDE_LEVELS, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
 import { withAntigravityDirections } from '../antigravity/directions.ts'
 import { scheduleDirections, withSharedPi } from './directions.ts'
@@ -15,6 +15,10 @@ export interface RunFacts {
   id?: string
   scheduleId?: string | null
   title?: string
+  status?: string
+  harness?: string
+  kind?: string
+  session?: { name?: string; selection?: { engine?: unknown; model?: unknown; effort?: unknown } }
   /** The tier the run was given, when its record names one, as a delegated job's does. */
   tier?: unknown
   /** What a Work run works on: its project, lane and item. */
@@ -34,6 +38,7 @@ export interface AntigravityLaunch {
 
 /** What a run on Claude Code needs from the host besides the request. */
 export interface ClaudeLaunch {
+  pinned?: boolean
   runId?: string
   durable?: boolean
   claude: string
@@ -100,17 +105,17 @@ const NOT_INSTALLED = 'Claude Code is not installed on this Mac, so this agent d
 const ANTIGRAVITY_NOT_INSTALLED = 'Antigravity CLI is not installed on this Mac, so this agent did not start. Install it, or turn off agents on Antigravity in Settings.'
 
 /** A run that cannot start because there is no `claude`, ended failed with the reason. */
-const notInstalled = (request: Record<string, unknown>, settings: ClaudeCodeSettings) => ({
+const notInstalled = (request: Record<string, unknown>, settings: ClaudeCodeSettings, pinned = false) => ({
   id: request.id,
   harness: 'claude',
   status: 'failed',
   text: '',
   cost: null,
-  model: `claude-code/${settings.model}`,
+  ...(pinned ? {} : { model: `claude-code/${settings.model}` }),
   effort: request.effort,
   sessionId: null,
   freshSession: true,
-  error: NOT_INSTALLED,
+  error: pinned ? 'Claude Code is not installed on this Mac. The pinned session did not start.' : NOT_INSTALLED,
 })
 
 /** A run that cannot start because there is no `agy`, ended failed with the reason. */
@@ -128,6 +133,17 @@ const antigravityNotInstalled = (request: Record<string, unknown>, settings: Ant
 })
 
 const oneOf = <Word extends string>(words: readonly Word[], value: unknown): Word | null => (words.includes(value as Word) ? (value as Word) : null)
+
+/** Read the pin from the admitted local job, never from a prompt, environment or a durable turn. */
+function pinnedChoice(run: RunFacts | undefined) {
+  const name = run?.session?.name
+  const choice = run?.session?.selection
+  const model = oneOf(CLAUDE_MODELS, choice?.model)
+  const effort = oneOf(CLAUDE_LEVELS, choice?.effort)
+  if (!name || run?.status !== 'running' || run.kind !== 'background' || run.harness !== 'claude' || run.id !== `session:${name}` || run.scheduleId !== `session.${name}`
+    || choice?.engine !== 'claude' || !model || !effort) throw Error('No admitted session with a valid Claude Code selection; no agent started.')
+  return { model, effort }
+}
 
 /** hobkin's data root, which it gives every run it starts as `metricsRoot`. */
 const rootOf = (options: unknown): string | undefined => {
@@ -303,13 +319,15 @@ export function routeHarness(route: HarnessRoute): Harness {
     const agyTiers = agySettings?.tiers ?? {}
     const someTierOnAgy = Object.keys(agyTiers).length > 0
 
-    if (!claudeSettings.enabled && !someTierOnClaude && !agySettings?.enabled && !someTierOnAgy) {
+    const pinned = request.harness === 'claude' && request.purpose === undefined
+    if (!pinned && !claudeSettings.enabled && !someTierOnClaude && !agySettings?.enabled && !someTierOnAgy) {
       return route.pi(request, options)
     }
 
     const purpose = request.purpose as string | undefined
     if (isUpkeep(purpose)) return route.pi(request, options)
     const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
+    const pin = pinned ? pinnedChoice(run) : null
     const kind = kindOf(purpose, run)
     if (!kind) return route.pi(request, options)
 
@@ -321,7 +339,8 @@ export function routeHarness(route: HarnessRoute): Harness {
     const agyKindOn = Boolean(agySettings?.enabled && agySettings.kinds[kind])
 
     const target: 'claude' | 'antigravity' | null =
-      tierOnAgy ? 'antigravity'
+      pin ? 'claude'
+      : tierOnAgy ? 'antigravity'
       : tierOnClaude ? 'claude'
       : agyKindOn ? 'antigravity'
       : claudeKindOn ? 'claude'
@@ -353,11 +372,12 @@ export function routeHarness(route: HarnessRoute): Harness {
       })
     }
 
-    const chosen = tierOnClaude ? { ...claudeSettings, model: tierOnClaude.model, effort: tierOnClaude.effort } : claudeSettings
+    const binding = pin ?? tierOnClaude
+    const chosen = binding ? { ...claudeSettings, model: binding.model, effort: binding.effort } : claudeSettings
 
     const claude = route.findClaude()
     // The user chose Claude Code for these agents, so a missing one is a failure to fix, not a reason to spend Pi instead.
-    if (!claude) return notInstalled(request, chosen)
+    if (!claude) return notInstalled(request, chosen, pinned)
     // Of these, only a run started with `hobkin session` keeps schedules; Work runs and routines do not (056).
     const commands = chosen.permissions === 'all'
     const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
@@ -367,6 +387,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       ...(run?.id ? { runId: run.id } : {}),
       claude,
       settings: chosen,
+      ...(pinned ? { pinned: true } : {}),
       title: run?.title?.trim() || 'An agent',
       ...(kind === 'sessions' ? { chrome: true } : {}),
       ...withScheduling({ directions: writing ? `${directions}\n\n${writing}` : directions, ...runEnvironment(request) }, scheduling, { durable: false, commands }),

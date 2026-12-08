@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
-import { fileDecision, openDecisions } from './decisions.mjs';
 import { isGuardedKind } from './outward.mjs';
 
 /**
@@ -34,20 +33,8 @@ export const autonomyPath = root => join(root, 'runtime', 'autonomy.json');
 /** The five levels, from the one the user watches most to the one they watch least. */
 export const LEVELS = ['draft', 'recommend', 'deadline', 'report', 'log'];
 
-/** What a class at each level does, said to the user: `does` in a choice, `ask` in the question. */
-const LEVEL_WORDS = {
-  draft: { does: 'drafts and leaves the rest to you', ask: 'draft and leave the rest to you' },
-  recommend: { does: 'recommends and waits for your yes', ask: 'recommend and wait for your yes' },
-  deadline: { does: 'acts at a deadline unless you object', ask: 'act at a deadline unless you object' },
-  report: { does: 'acts and reports in the digest', ask: 'act and report in the digest' },
-  log: { does: 'acts and logs', ask: 'act and log' },
-};
-
 /** Where a class starts when nothing set it: hobkin recommends and the user decides. */
 const STARTING_LEVEL = 'recommend';
-
-/** Clean runs in a row before hobkin asks, once, to let the class do more alone. */
-export const PROMOTION_STREAK = 5;
 
 /** Review times kept one by one, for the median. The sum and the count keep every one. */
 const RECENT_REVIEWS = 25;
@@ -194,44 +181,6 @@ function nextLevel(taskClass, level) {
   return next && capped(taskClass, next) === next ? next : null;
 }
 
-const isDue = (taskClass, row) => row.cleanStreak >= PROMOTION_STREAK && nextLevel(taskClass, row.level) !== null;
-
-const plural = (number, word) => `${number} ${word}${number === 1 ? '' : 's'}`;
-
-/**
- * The question for a class that is due, as a plain `hobkin decide` card. Its `kind` only labels it: it keeps no rule, because a yes moves
- * this class one level once and must never answer a later promotion.
- */
-function promotionCard(taskClass, row) {
-  const next = nextLevel(taskClass, row.level);
-  const reviewed = median(row.reviewMinutes.recent);
-  const reasons = [`${row.cleanStreak} clean runs in a row since its last change, none overridden or undone.`];
-  if (reviewed !== null) reasons.push(`Your review took a median of ${plural(Math.round(reviewed), 'minute')}.`);
-  const why = reasons.join(' ');
-  return {
-    key: `autonomy:${taskClass}:${next}`,
-    taskClass,
-    question: `${taskClass} ran clean ${row.cleanStreak} times in a row. Should it ${LEVEL_WORDS[next].ask} from now on?`,
-    choices: [
-      { value: 'yes', label: `Yes, it ${LEVEL_WORDS[next].does}` },
-      { value: 'no', label: `No, it still ${LEVEL_WORDS[row.level].does}` },
-    ],
-    recommended: 'yes',
-    why,
-    kind: 'autonomy',
-  };
-}
-
-/**
- * The one question to file once a class has run clean `PROMOTION_STREAK` times in a row, or null. Asking changes nothing: only the user's
- * yes does, through `promote`, and their no through `declinePromotion`. The card's `key` keeps it one question while it is open.
- */
-export function promotionDue(root, taskClass) {
-  assertTaskClass(taskClass);
-  const row = rowOf(taskClass, readLedger(root)[taskClass]);
-  return isDue(taskClass, row) ? promotionCard(taskClass, row) : null;
-}
-
 /** The user's yes: the class moves one level further from draft, and its clean streak starts again. */
 export function promote(root, taskClass, now = Date.now()) {
   return change(root, taskClass, row => {
@@ -242,7 +191,7 @@ export function promote(root, taskClass, now = Date.now()) {
   });
 }
 
-/** The user's no: the level stays, and the streak starts again, so hobkin asks again only after another full streak. */
+/** The user's no: the level stays, and the streak starts again. */
 export function declinePromotion(root, taskClass) {
   return change(root, taskClass, row => {
     row.cleanStreak = 0;
@@ -264,53 +213,28 @@ export function taskClassIn(brief) {
   return named;
 }
 
-const isAskingFor = taskClass => ({ answerTo }) => answerTo?.kind === 'autonomy' && answerTo.taskClass === taskClass;
-
-/** Files the promotion question when the class is due and none is open for it, whatever level that one would move the class to. */
-function askToPromote(root, taskClass, now) {
-  const card = promotionDue(root, taskClass);
-  if (!card || openDecisions(root).some(isAskingFor(taskClass))) return null;
-  return fileDecision(root, { ...card, from: 'hobkin', answerTo: { kind: 'autonomy', taskClass } }, now);
-}
-
 /**
- * One outcome, as `recordOutcome` takes it, from the places work ends: a merge, the user's no, a branch sent back, an undo or a session's end.
- * After a clean one, the promotion question is filed once it is due. It never throws: the work it records has already happened, and a ledger
+ * Records one outcome without asking to change the class's autonomy. It never throws: the work has already happened, and a ledger
  * that cannot take it costs only the record. Gives the class's row, or null when nothing was recorded.
  */
 export function noteOutcome(root, taskClass, outcome, now = Date.now()) {
-  let row;
   try {
-    row = recordOutcome(root, taskClass, outcome, now);
+    return recordOutcome(root, taskClass, outcome, now);
   } catch {
     return null;
   }
-  try {
-    if (outcome.clean === true) askToPromote(root, taskClass, now);
-  } catch {
-    // A question that cannot be filed now is asked after the next clean run, since the streak still stands.
-  }
-  return row;
 }
 
-/** The user's answer to a promotion question (`answer.mjs`): yes moves the class one level further from draft, and no keeps it where it is. */
-export function answerPromotion(root, taskClass, value, now = Date.now()) {
-  const promoted = value === 'yes';
-  const { level } = promoted ? promote(root, taskClass, now) : declinePromotion(root, taskClass);
-  return { ok: true, message: `${taskClass} ${promoted ? 'now' : 'still'} ${LEVEL_WORDS[level].does}.` };
-}
-
-const classView = (taskClass, row) => ({
+const classView = row => ({
   level: row.level,
   cleanStreak: row.cleanStreak,
   overrides: row.overrides,
   undos: row.undos,
   medianReviewMinutes: median(row.reviewMinutes.recent),
-  promotionDue: isDue(taskClass, row),
 });
 
-/** `hobkin telemetry autonomy`: each class's level, clean streak, overrides, undos, median review minutes and whether a promotion is due. */
+/** `hobkin telemetry autonomy`: each class's level, clean streak, overrides, undos and median review minutes. */
 export function autonomyView(root) {
-  const classes = Object.entries(readAutonomy(root)).map(([taskClass, row]) => [taskClass, classView(taskClass, row)]);
+  const classes = Object.entries(readAutonomy(root)).map(([taskClass, row]) => [taskClass, classView(row)]);
   return { classes: Object.fromEntries(classes) };
 }

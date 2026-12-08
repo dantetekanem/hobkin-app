@@ -48,6 +48,9 @@ import { setupWatcherHandlers } from './setup-watchers.ts'
 import { runCommand, Unavailable, type HostHandlers } from './commands.ts'
 import { IntegrationHost, type IntegrationModule } from './integration-host.ts'
 import { ReplyAudio } from './reply-audio.ts'
+import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
+import { GeminiKeyStore } from './voice/credentials.ts'
+import { VoiceSettingsFile } from './voice/settings.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
 import { startOf, workflowHandlers } from './workflows.ts'
 import type { JobActivity } from '#shared/protocol/activity.ts'
@@ -316,6 +319,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const onAgentRequestFailure = () => broadcast({ type: 'agent-request-failed' })
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
+  let voiceBridge: VoiceBridge | null = null
   const publish = () => {
     // A part may notify from its factory. The first full state collects that change once startup is complete.
     if (!server) return
@@ -325,6 +329,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (integrationHost?.hearsToolCalls()) toolCalls.activity(jobActivityOf(owner.snapshot))
     // Observe finished work; only YOLO candidates and opted-in pull requests enter the review queue.
     reviews.watch(toPrepare(now.work, integrationHost?.pulls() ?? null, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
+    // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
+    if (voiceBridge?.isActive) voiceBridge.observeHostState(owner.snapshot as ObservedHostSnapshot)
   }
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
 
@@ -687,6 +693,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     busy: () => (owner.snapshot && busy() ? 'hobkin is answering or something is running. Restore once it is quiet.' : null),
   })
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
+  const voiceSettings = new VoiceSettingsFile(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
+  const voiceKeys = new GeminiKeyStore({
+    readStoredKey: () => voiceSettings.readRaw().apiKey ?? null,
+    readStoredOpRef: () => voiceSettings.readRaw().opRef ?? null,
+  })
   const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
@@ -917,6 +928,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       return { ...file.read(args), path: file.path }
     },
     'settings.save': args => new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root)).save(args),
+    'voice.read': () => voiceSettings.readView(voiceKeys.detectSource()),
+    'voice.save': (change) => {
+      voiceKeys.clear()
+      return voiceSettings.save(change, () => voiceKeys.detectSource())
+    },
     // Pi on this Mac. Nothing installs unless the caller hands the installers in: only the entry does (main.ts).
     ...piSetupHandlers({
       live,
@@ -1200,6 +1216,210 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...options.simulation,
   }
 
+  const voiceBridgeInstance = (voiceBridge = new VoiceBridge({
+    log,
+    keys: voiceKeys,
+    settings: voiceSettings,
+    seat: {
+      dataRoot: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
+      userName: () => (typeof owner.snapshot?.userName === 'string' ? owner.snapshot.userName : null),
+      listHobkins: async () => {
+        const snapshotHobkins = owner.snapshot?.hobkins
+        if (Array.isArray(snapshotHobkins)) {
+          return snapshotHobkins.map((h) => ({
+            id: h.id,
+            title: h.title,
+            state: h.state,
+            cwd: h.cwd,
+            turns: h.turns,
+            last: h.last,
+            engine: h.engine,
+          }))
+        }
+        const listed = await handlers['hobkin.list']!({})
+        return listed.hobkins.map((h) => ({ id: h.id, title: h.title, state: h.state }))
+      },
+      readHobkin: async (id) => {
+        const { hobkin: item, turns } = await handlers['hobkin.read']!({ id })
+        return {
+          hobkin: { id: item.id, title: item.title, state: item.state, cwd: item.cwd, turns: item.turns, run: item.run },
+          turns: turns.map((t) => ({
+            n: t.n,
+            status: t.status,
+            prompt: t.asked,
+            ...(t.reply ? { answer: t.reply } : {}),
+            ...(t.error ? { error: t.error } : {}),
+          })),
+        }
+      },
+      startHobkin: async ({ cwd, text, title, tier, engine }) => {
+        const started = await handlers['hobkin.start']!({
+          cwd,
+          text,
+          ...(title ? { title } : {}),
+          engine: engine ?? { kind: 'tier', tier },
+        })
+        return { id: started.id, ...(title ? { title } : {}), ...(started.run ? { run: started.run } : {}) }
+      },
+      sayHobkin: async (id, text) => handlers['hobkin.say']!({ id, text }),
+      endHobkin: async (id) => handlers['hobkin.end']!({ id }),
+      listRuns: () => {
+        const listed = handlers['agent.list']!({}) as { agents?: Array<{ id: string; title?: string; status?: string; kind?: string; project?: string }> }
+        return Array.isArray(listed?.agents) ? listed.agents : []
+      },
+      stopRun: async (runId) => handlers['agent.stop']!({ run: runId, how: 'for-now' }),
+      sayRun: async (runId, text) => handlers['agent.say']!({ run: runId, text }),
+      browserRun: async (action, canvasOwner = 'main', callerSignal) => {
+        const targetOwner = canvasOwner || 'main'
+        const agent = targetOwner === 'main' ? '#main' : `hobkin:${targetOwner}:0`
+        const runtime = integrationHost?.runtimeOption()
+        if (runtime) {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 15_000)
+          timer.unref()
+          const onAbort = () => controller.abort()
+          callerSignal?.addEventListener('abort', onAbort, { once: true })
+          try {
+            const result = await runtime.callTool('browser_run', action, { agent, id: randomUUID() }, controller.signal)
+            canvases.refresh()
+            return { ok: !result.failed, text: result.text }
+          } finally {
+            clearTimeout(timer)
+            callerSignal?.removeEventListener('abort', onAbort)
+          }
+        }
+        // Fallback if browser integration isn't mounted yet: write directly to canvas store for open/close.
+        if (action.do === 'open' && action.url) {
+          canvasStore.showPage(owner.app?.runtime.directory ?? resolveDataRoot(root), targetOwner, { url: action.url })
+          canvases.refresh()
+          return { ok: true, text: 'Requested this page in your canvas.' }
+        }
+        if (action.do === 'close') {
+          canvasStore.closeCanvas(owner.app?.runtime.directory ?? resolveDataRoot(root), targetOwner)
+          canvases.refresh()
+          return { ok: true, text: 'Closed your canvas.' }
+        }
+        return { ok: false, text: 'Canvas browser is not ready.' }
+      },
+      getCanvasState: (canvasOwner = 'main') => {
+        const state = canvases.state(canvasOwner || 'main')
+        return {
+          open: state.open,
+          ...(state.open ? { kind: state.kind, url: state.url, title: state.title } : {}),
+        }
+      },
+      showHtml: ({ html, title, owner: canvasOwner }) => {
+        const state = canvases.showHtml(canvasOwner || 'main', html, title)
+        return {
+          open: state.open,
+          ...(state.open ? { kind: state.kind, url: state.url, title: state.title } : {}),
+        }
+      },
+      promoteDrawing: (canvasOwner = 'main') => {
+        const state = canvases.promoteDrawing(canvasOwner || 'main')
+        if (!state) return null
+        return {
+          open: state.open,
+          ...(state.open ? { kind: state.kind, url: state.url, title: state.title } : {}),
+        }
+      },
+      closeCanvas: (canvasOwner = 'main') => {
+        canvases.close(canvasOwner || 'main')
+      },
+      openExternalUrl: (url) => {
+        ;(options.openSystem ?? (() => {}))(openableUrl(url).href)
+      },
+      listMemories: async () => {
+        const listed = await handlers['memory.list']!({})
+        return listed.memories.map((m) => ({
+          name: m.name,
+          kind: m.kind ?? 'note',
+          description: m.description ?? '',
+          ...(m.text ? { text: m.text } : {}),
+        }))
+      },
+      saveMemory: async ({ name, kind, description, text }) => {
+        const saved = await handlers['memory.save']!({
+          name,
+          kind: kind as 'user' | 'preference' | 'date' | 'decision' | 'pointer' | 'project',
+          description,
+          text,
+        })
+        return { saved: saved.saved, ...('message' in saved && saved.message ? { message: saved.message } : {}) }
+      },
+      listReportsAndActions: () => {
+        const snap = owner.snapshot as {
+          reports?: Array<{ id?: string; title?: string; read?: boolean }>
+          decisions?: Array<{ id?: string; question?: string; title?: string }>
+          schedules?: Array<{ id?: string; name?: string; enabled?: boolean }>
+        } | null
+        return {
+          reports: Array.isArray(snap?.reports)
+            ? snap.reports.filter((r) => typeof r.id === 'string').map((r) => ({ id: r.id!, title: r.title ?? r.id!, read: Boolean(r.read) }))
+            : [],
+          decisions: Array.isArray(snap?.decisions)
+            ? snap.decisions.filter((d) => typeof d.id === 'string').map((d) => ({ id: d.id!, question: d.question, title: d.title }))
+            : [],
+          routines: Array.isArray(snap?.schedules)
+            ? snap.schedules.filter((s) => typeof s.id === 'string').map((s) => ({ id: s.id!, name: s.name, enabled: s.enabled }))
+            : [],
+        }
+      },
+      askCompanion: async ({ depth, system, prompt, signal }) => {
+        const runner = depth === 'smart' ? quick : fast
+        const answer = await runner({
+          pass: depth === 'smart' ? 'review' : 'brief',
+          system,
+          prompt,
+          signal: signal ?? AbortSignal.timeout(30_000),
+        })
+        if (!answer || !answer.trim()) throw new Error('Companion model returned no answer.')
+        return answer
+      },
+      listReviews: async () => handlers['review.list']!({}),
+      prepareReview: async (id) => handlers['review.prepare']!({ id }),
+      reviewMap: async (id) => handlers['review.map']!({ id }),
+      reviewCode: async (id, node) => handlers['review.code']!({ id, node }),
+      reviewShow: async ({ id, step, node }) => handlers['review.show']!({ id, ...(step !== undefined ? { step } : { node }) }),
+      reviewShowCode: async ({ id, node, side, startLine, endLine }) =>
+        handlers['review.show-code']!({
+          id,
+          node,
+          ...(side ? { side } : {}),
+          ...(startLine !== undefined ? { startLine } : {}),
+          ...(endLine !== undefined ? { endLine } : {}),
+        }),
+      reviewNote: async ({ id, intent, text, step, node, wire }) =>
+        handlers['review.note']!({
+          id,
+          intent,
+          text,
+          ...(step !== undefined ? { step } : {}),
+          ...(node ? { node } : {}),
+          ...(wire ? { wire } : {}),
+        }),
+      reviewDiscuss: async ({ id, text }) => handlers['review.discuss']!({ id, ...(text ? { text } : {}) }),
+      reviewPreview: async ({ id, verdict, summary, head }) =>
+        handlers['review.preview']!({ id, verdict, summary, ...(head ? { head } : {}) }),
+      reviewVerdict: async ({ id, verdict, summary, confirm, head }) =>
+        handlers['review.verdict']!({ id, verdict, summary, confirm, ...(head ? { head } : {}) }),
+      recentChat: () => {
+        const raw = owner.snapshot?.messages
+        if (!Array.isArray(raw)) return []
+        return raw
+          .filter((m): m is { role: 'user' | 'assistant'; text: string } => {
+            const entry = m as { role?: unknown; text?: unknown }
+            return (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string' && entry.text.trim().length > 0
+          })
+          .slice(-10)
+          .map((m) => ({ role: m.role, text: m.text }))
+      },
+      openScreen: (screen) => {
+        nudge.open(screen as Parameters<typeof nudge.open>[0])
+      },
+    },
+  }))
+
   const hello = (): HelloMessage => ({
     type: 'hello',
     protocol: PROTOCOL_VERSION,
@@ -1343,6 +1563,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||
       canvases.serve(request, response),
     onConnection: (socket, request) => {
+      const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
+      if (pathname === '/voice') {
+        voiceBridgeInstance.handleConnection(socket)
+        return
+      }
       owner.reconnectStartup()
       send(socket, hello())
       // A reset must not replay a positive observation that aged while the host slept.
@@ -1407,6 +1632,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // waits unseen behind a host left running: only while nothing runs, only once the files have settled, and only when
   // the app keeps it, since the app then starts the next one. The window stays open and connects again.
   const busy = () => {
+    if (voiceBridgeInstance.isActive) return true
     const snapshot = owner.snapshot
     if (checkingCheckout || !snapshot || snapshot.busy || user.typing) return true
     // Any run hobkin has going or waiting, whatever it is: an agent's work, a routine, a check.
@@ -1445,6 +1671,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         antigravityMcp.close()
         await keptAcp.closeAll()
         replyAudio.close()
+        voiceBridgeInstance.close()
         loadedIntegrations.close()
         mergedPulls?.close()
         backups.close()

@@ -418,7 +418,7 @@ export class HobkinApplication {
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
    */
-  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
+  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
@@ -464,7 +464,9 @@ export class HobkinApplication {
       now: () => new Date(app.now()).getTime(),
       onChange: () => app.requestRefresh(),
     });
+    app.claudeSessionPins = claudeSessionPins === true;
     app.runtime = await HobkinRuntime.open(root, app.config, {
+      claudeSessionPins: app.claudeSessionPins,
       ownedLifecycle: ownedLifecycle ?? createOwnedLifecycle({
         onChange: () => app.requestRefresh(),
         onEvent: (identity, event) => {
@@ -1989,7 +1991,7 @@ export class HobkinApplication {
         track(resumeSessionJob({ root, runner: this.runner, now: this.now() }, run, this.scheduleWakeFor(run.id)));
         capacity--;
       }
-      const requests = takeSessionRequests(root, capacity);
+      const requests = takeSessionRequests(root, capacity, this.claudeSessionPins);
       let config = this.config;
       try {
         if (requests.length) config = loadConfig(root);

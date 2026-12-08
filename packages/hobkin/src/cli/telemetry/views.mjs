@@ -265,7 +265,7 @@ export const TELEMETRY_VIEWS = {
   interruptions: { line: 'Chat notices per day by source and tone, how many were digests and how many came outside them, how many came in each local hour, and what the desk held, let through and digested by level', view: interruptions },
   presence: { line: 'when the user was first on each day, each return after 15 minutes or more away, and the minutes on in each local hour', view: presence },
   memory: { line: 'which shared memories agents recalled or had in their index, and the ones nobody used', view: memory },
-  autonomy: { line: 'each task class\'s level, clean streak, overrides, undos, median review minutes and whether a promotion is due, from the local ledger', view: (_events, { root }) => autonomyView(root) },
+  autonomy: { line: 'each task class\'s level, clean streak, overrides, undos, and median review minutes, from the local ledger', view: (_events, { root }) => autonomyView(root) },
   outward: { line: 'outward calls agents made per day by kind, verdict and run, and the kinds a guard would have blocked. Nothing is blocked yet', view: outward },
 };
 

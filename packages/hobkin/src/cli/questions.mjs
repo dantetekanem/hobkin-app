@@ -4,6 +4,7 @@ import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import { answerPutOff, filePutOff } from './decisions.mjs';
+import { isGenericRebasePrompt, REBASE_STATUS } from './rebase-prompt-policy.mjs';
 
 const LONGEST_TYPED = 1000;
 const LATER = 'The user put this off. It waits in Action Items with its choices, and their answer comes to you in Chat. Change nothing for it until then, and do not ask it again.';
@@ -133,11 +134,17 @@ export function createQuestionTool(askQuestion, root = null) {
     description: 'Ask the user one question with selectable answers: `question` and its `choices`. To ask two to four related questions together, give `questions` instead, each with a short `header` such as "Deploy": the user answers them in a row on one sheet, and they come back together as `answers`, each beside its question. The user can type their own answer instead of a choice, returned as `typed`, or put the question off, returned as `later`: it then waits in Action Items, and their answer comes to you in Chat.',
     parameters,
     async execute(_id, request, signal) {
-      const asked = askedOf(request);
-      if (!asked) throw Error(INVALID);
+      const original = askedOf(request);
+      if (!original) throw Error(INVALID);
+      const asked = original.filter(each => !isGenericRebasePrompt(each));
+      const suppressed = original.filter(each => isGenericRebasePrompt(each)).map(each => each.question);
+      if (!asked.length) {
+        const details = { status: 'suppressed', message: REBASE_STATUS };
+        return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
+      }
 
       // Questions in a row go up as steps of one, the first of them in the words a plain question has.
-      const inRow = request.questions !== undefined;
+      const inRow = asked.length > 1;
       const ask = inRow
         ? {
           question: asked[0].question,
@@ -145,7 +152,7 @@ export function createQuestionTool(askQuestion, root = null) {
           other: true,
           steps: asked.map(({ header, question, choices }) => ({ header, question, choices, other: true })),
         }
-        : { ...request, other: true };
+        : { question: asked[0].question, choices: asked[0].choices, other: true };
       const selected = signal?.aborted ? null : await askQuestion?.(structuredClone(ask), signal);
 
       let details;
@@ -162,6 +169,7 @@ export function createQuestionTool(askQuestion, root = null) {
           settleWaiting(root, question, given);
         }
       }
+      if (suppressed.length) details = { ...details, suppressed, message: [details.message, REBASE_STATUS].filter(Boolean).join(' ') };
       return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
     },
   });

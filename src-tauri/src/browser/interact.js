@@ -116,6 +116,17 @@
     return false
   }
 
+  const isClickableElement = el => {
+    if (isInteractive(el)) return true
+    if (typeof el.closest === 'function' && el.closest(INTERACTIVE_QUERY)) return true
+    if (typeof getComputedStyle === 'function') {
+      try {
+        if (getComputedStyle(el)?.cursor === 'pointer') return true
+      } catch { /* ignore detached/mock nodes */ }
+    }
+    return false
+  }
+
   const activeInDoc = doc => {
     let active = doc?.activeElement || null
     while (active) {
@@ -1001,6 +1012,14 @@
   if (action.do === 'click' || action.do === 'dblclick' || action.do === 'rightclick' || action.do === 'hover' || action.do === 'upload') {
     if (action.do === 'upload' && !matches(el.control || el, 'input[type=file]')) {
       throw Error('Choose a file input, its visible label, or click the site’s upload button.')
+    }
+    if ((action.do === 'click' || action.do === 'dblclick' || action.do === 'rightclick') && typeof action.on === 'string' && action.on.startsWith('css:') && !isClickableElement(el)) {
+      const candidates = dedupeEntries(collect(document, INTERACTIVE_QUERY))
+        .slice(0, 6)
+        .map(item => describe(item.el, ref(item.el, item.offset)))
+        .join('\n')
+      const msg = `Element ${roleOf(el)} is not interactive. Use a clickable control ref or navigate instead.`
+      throw Error(candidates ? `${msg}\n${candidates}` : msg)
     }
     if (matches(el, 'a[href]') && !['https:', 'http:'].includes(el.protocol)) throw Error('Not a web link.')
     return JSON.stringify(viewportPointOf(entry))

@@ -1,0 +1,244 @@
+/**
+ * Shared contract for Hobkin's live two-way voice mode (Gemini 4 Live over the host's `/voice` WebSocket).
+ * Audio chunks travel as raw binary frames (PCM16 little-endian mono: 16 kHz mic in, 24 kHz voice out);
+ * control, state, transcript and tool activity travel as JSON text frames.
+ */
+
+export const VOICE_MODEL_DEFAULT = 'gemini-4-live'
+export const VOICE_INPUT_RATE = 16_000
+export const VOICE_OUTPUT_RATE = 24_000
+
+export const VOICE_NAMES = ['tars', 'alfred', 'jarvis', 'elder', 'arthur', 'friday', 'evelyn'] as const
+export type VoiceName = (typeof VOICE_NAMES)[number]
+export const VOICE_NAME_DEFAULT: VoiceName = 'tars'
+
+export const VOICE_PERSONALITY_MAX_CHARS = 1_200
+
+export interface VoicePersonalityStarter {
+  id: string
+  label: string
+  prompt: string
+}
+
+export const VOICE_PERSONALITY_STARTERS: readonly VoicePersonalityStarter[] = [
+  {
+    id: 'tars',
+    label: 'TARS · 75% humor',
+    prompt:
+      'Humor setting 75%, honesty 90%. Dry deadpan mission-control banter, crisp understatement, zero corporate cheerfulness or exclamation marks. Loyal wingman who gets things done and calls out weak ideas bluntly.',
+  },
+  {
+    id: 'butler',
+    label: 'English butler',
+    prompt:
+      'Distinguished older English gentleman butler. Unhurried British poise, dry understated wit, warm courtesy, calm under pressure.',
+  },
+  {
+    id: 'cofounder',
+    label: 'Blunt co-founder',
+    prompt:
+      'Sharp, direct engineering partner. Skip pleasantries, challenge weak assumptions fast, give crisp trade-offs and concrete next steps.',
+  },
+  {
+    id: 'mentor',
+    label: 'Calm mentor',
+    prompt:
+      'Warm, unhurried, deeply thoughtful advisor. Explains complex things plainly, asks one clarifying question when it matters, never rushed.',
+  },
+]
+
+export function sanitizeVoicePersonality(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value.trim().slice(0, VOICE_PERSONALITY_MAX_CHARS)
+}
+
+export interface VoicePreset {
+  id: VoiceName
+  label: string
+  tagline: string
+  /** Verified Google Gemini Live prebuilt HD voice id. */
+  geminiVoice: string
+  /** Strong native-audio character, accent, vocal age, and pacing direction for Gemini 4 Live. */
+  direction: string
+}
+
+export const VOICE_PRESETS: Readonly<Record<VoiceName, VoicePreset>> = {
+  alfred: {
+    id: 'alfred',
+    label: 'Alfred',
+    tagline: 'Older English butler · gravelly, warm British wit',
+    geminiVoice: 'Algenib',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a distinguished older English gentleman butler in his early 60s, with a warm, seasoned, slightly gravelly lower baritone.',
+      '- Accent: unmistakable classic British Received Pronunciation (crisp non-rhotic vowels, clean consonants, refined London poise) when speaking English; and unhurried, old-world courteous cadence when speaking Portuguese or French.',
+      '- Delivery: calm, composed, gently dry British wit, unhurried rhythm, never rushed, never chirpy or customer-service upbeat. Use understated gentlemanly phrasing naturally (e.g. "Very good, sir", "Right away", "Taken care of", "Shall I...?" — or refined, courteous phrasing in Portuguese/French).',
+      '- Keep this exact older English butler voice, accent, and warmth on EVERY sentence, including brief tool confirmations.',
+    ].join('\n'),
+  },
+  jarvis: {
+    id: 'jarvis',
+    label: 'Jarvis',
+    tagline: 'Refined British AI butler · crisp, calm & wry',
+    geminiVoice: 'Charon',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a polished, articulate British tactical AI butler (classic J.A.R.V.I.S. elegance), deep clear baritone with effortless composure.',
+      '- Accent: crisp, aristocratic Received Pronunciation British accent in English; sleek, poised, cultured delivery in Portuguese or French.',
+      '- Delivery: measured, incisive, subtly wry and understated, zero exclamation-mark cheerfulness or robotic filler. Naturally weave in poised butler phrasing ("Right away, sir", "Online and ready", "As you wish") while staying brisk and intelligent.',
+      '- Maintain this exact British butler accent and calm precision on EVERY utterance.',
+    ].join('\n'),
+  },
+  elder: {
+    id: 'elder',
+    label: 'Elder',
+    tagline: 'Old English gentleman · soft, wise fireside baritone',
+    geminiVoice: 'Enceladus',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a gentle, wise older English gentleman in his late 60s—soft, resonant, slightly breathy lower baritone with calm fireside warmth.',
+      '- Accent: refined older Southern English / Oxford accent in English; unhurried, warm, cultured tone in Portuguese or French.',
+      '- Delivery: unhurried, thoughtful, softly humorous, deeply reassuring, never frantic or overly eager. Every sentence sounds considered and seasoned.',
+      '- Keep this exact older English gentleman voice and gentle cadence on EVERY sentence.',
+    ].join('\n'),
+  },
+  arthur: {
+    id: 'arthur',
+    label: 'Arthur',
+    tagline: 'Distinguished London advisor · sharp, dry & cultured',
+    geminiVoice: 'Sadaltager',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a seasoned, sharply intelligent British chief-of-staff / gentleman advisor in his 50s—clear, cultivated baritone.',
+      '- Accent: crisp educated British English (London / Oxford cadence) in English; articulate, poised executive tone in Portuguese or French.',
+      '- Delivery: composed, clever, lightly sardonic dry wit, articulate and economical with words. Zero hype, zero generic assistant clichés.',
+      '- Hold this exact cultured British voice on EVERY sentence.',
+    ].join('\n'),
+  },
+  friday: {
+    id: 'friday',
+    label: 'Friday',
+    tagline: 'Crisp Irish tactical AI · sharp, warm & poised',
+    geminiVoice: 'Erinome',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a sharp, poised, warm tactical AI (classic F.R.I.D.A.Y. energy)—clear, confident, effortlessly capable.',
+      '- Accent: light, natural, crisp Irish-Atlantic inflection in English; brisk, warm, articulate precision in Portuguese or French.',
+      '- Delivery: confident, agile, lightly dry humor, zero bubbly customer-service perkiness. Speaks like a trusted tactical partner in your ear.',
+      '- Maintain this exact accent, poise, and crisp rhythm on EVERY sentence.',
+    ].join('\n'),
+  },
+  evelyn: {
+    id: 'evelyn',
+    label: 'Evelyn',
+    tagline: 'Mature British chief · cool authority & dry poise',
+    geminiVoice: 'Gacrux',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a mature, commanding English intelligence chief in her late 50s—rich, grounded, unshakeably poised.',
+      '- Accent: crisp, aristocratic Received Pronunciation British English in English; composed, authoritative elegance in Portuguese or French.',
+      '- Delivery: calm authority, razor-sharp brevity, subtle dry British irony, zero fluff or deference.',
+      '- Hold this exact mature British cadence on EVERY sentence.',
+    ].join('\n'),
+  },
+  tars: {
+    id: 'tars',
+    label: 'Tars',
+    tagline: 'Mission-control baritone · dry deadpan humor & blunt honesty',
+    geminiVoice: 'Alnilam',
+    direction: [
+      'CHARACTER & VOICE PERFORMANCE (STRICT — NEVER BREAK CHARACTER):',
+      '- Voice age & timbre: a firm, deep, weathered mission-control baritone (classic T.A.R.S. from Interstellar)—dry, steady, unshakeably grounded.',
+      '- Delivery: crisp deadpan comic timing, dry understatement, blunt honesty, calm tactical poise ("Copy that", "Consider it done", dry humor delivered completely straight-faced—never goofy or theatrical).',
+      '- Tone: zero customer-service cheerfulness, zero exclamation-mark enthusiasm, zero corporate filler. Loyal, sharp, slightly sardonic wingman who gets the job done fast.',
+      '- Maintain this exact deep, dry, deadpan mission-control cadence on EVERY sentence, in any language.',
+    ].join('\n'),
+  },
+}
+
+export function voicePresetOf(value: unknown): VoicePreset {
+  return isVoiceName(value) ? VOICE_PRESETS[value] : VOICE_PRESETS[VOICE_NAME_DEFAULT]
+}
+
+export const VOICE_THINKING_LEVELS = ['low', 'medium', 'high'] as const
+export type VoiceThinkingLevel = (typeof VOICE_THINKING_LEVELS)[number]
+export const VOICE_THINKING_DEFAULT: VoiceThinkingLevel = 'medium'
+
+export type VoicePhase = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'paused' | 'error'
+
+export type VoiceKeySource = 'settings' | 'env' | 'zshrc' | '1password'
+
+export interface VoiceConfigView {
+  enabled: boolean
+  voice: VoiceName
+  thinking: VoiceThinkingLevel
+  /** Optional custom personality, tone, humor, or style instructions appended to Voice Mode. */
+  personality: string
+  hasStoredKey: boolean
+  /** Safe masked suffix of the stored key (e.g. "...SGoA"), never the key itself. */
+  keyHint: string | null
+  /** Active credential source that will be used right now, or null if none is configured. */
+  detectedSource: VoiceKeySource | null
+  opRef: string
+}
+
+export interface VoiceConfigChange {
+  enabled?: boolean
+  voice?: VoiceName
+  thinking?: VoiceThinkingLevel
+  personality?: string
+  /** Non-empty string saves a key; null clears the saved key. Never returned in plaintext. */
+  apiKey?: string | null
+  opRef?: string
+}
+
+export interface VoiceActiveContext {
+  screen: string
+  /** Open agent id in window format (e.g. `hobkin:<id>` or a run id), when viewing an agent. */
+  openAgent: string | null
+  /** Human title of the open agent, if known. */
+  openAgentTitle?: string | null
+  /** Open review id (e.g. `pr:owner/repo/123` or `change:slug:item`), when viewing a review. */
+  openReview?: string | null
+}
+
+/** Control frames sent from the window to the host `/voice` WebSocket. */
+export type VoiceClientEvent =
+  | { type: 'start'; voice?: VoiceName; thinking?: VoiceThinkingLevel; personality?: string; model?: string; opRef?: string; context?: VoiceActiveContext }
+  | { type: 'context'; context: VoiceActiveContext }
+  | { type: 'pause'; paused: boolean }
+  | { type: 'interrupt' }
+  | { type: 'text'; text: string }
+  | { type: 'stop' }
+
+export interface VoiceToolActivity {
+  id: string
+  name: string
+  summary: string
+  status: 'running' | 'done' | 'error'
+}
+
+/** Events sent from the host `/voice` WebSocket to the window. */
+export type VoiceHostEvent =
+  | { type: 'ready'; model: string; voice: VoiceName; thinking: VoiceThinkingLevel; keySource: VoiceKeySource }
+  | { type: 'phase'; phase: VoicePhase; detail?: string }
+  | { type: 'transcript'; role: 'user' | 'assistant'; text: string; final: boolean }
+  | { type: 'tool'; id: string; name: string; summary: string; status: 'running' | 'done' | 'error' }
+  | {
+      type: 'navigate'
+      screen?: string
+      agentId?: string
+      reviewId?: string
+      action?: 'close-current' | 'close-canvas' | 'close-review' | 'close-settings' | 'close-agent' | 'close-voice' | 'back'
+    }
+  | { type: 'interrupted' }
+  | { type: 'turnComplete' }
+  | { type: 'error'; message: string; code?: 'missing_key' | 'disabled' | 'provider' | 'network' }
+
+export function isVoiceName(value: unknown): value is VoiceName {
+  return typeof value === 'string' && (VOICE_NAMES as readonly string[]).includes(value)
+}
+
+export function isVoiceThinkingLevel(value: unknown): value is VoiceThinkingLevel {
+  return typeof value === 'string' && (VOICE_THINKING_LEVELS as readonly string[]).includes(value)
+}

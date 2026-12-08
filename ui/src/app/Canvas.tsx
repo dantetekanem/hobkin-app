@@ -24,6 +24,8 @@ import { useSplit, useSplitSizes } from '@/features/canvas-panel/use-board.ts'
 import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useCanvasPlace } from '@/features/canvas-panel/use-place.ts'
 import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
+import { VoiceOverlay } from '@/features/voice/VoiceOverlay.tsx'
+import { useVoice } from '@/features/voice/store.ts'
 import { NotWiredYet } from './NotWiredYet.tsx'
 import { AgentDragLayer } from './AgentDragLayer.tsx'
 import { Divider } from './Divider.tsx'
@@ -210,7 +212,9 @@ export function Canvas() {
   const splitting = split !== null || besideReview
   const sizes = useSplitSizes()
   const trail = useView((view) => view.trail)
-  const grow = canvasGrowth({ screen, canvasEngaged: engaged, conversationWidth, trail, split: splitting })
+  const voiceOpen = useVoice((state) => state.open)
+  // Keep a Review side-by-side beside Voice Mode instead of sliding under the left voice pane.
+  const grow = canvasGrowth({ screen, canvasEngaged: engaged && !voiceOpen, conversationWidth, trail, split: splitting })
   // The main canvas moves the view, unless the right side covers the chat right then.
   useCanvasPlace({ covered: grow > 0, split: split ? { owner: split.owner, revision: split.canvas.revision } : null })
   const growth = useGrowth(splitting, enteringAgent, still, motionOf)
@@ -278,7 +282,7 @@ export function Canvas() {
             data-canvas-screen={key}
             // An agent's page narrows to the chat's place while a durable hobkin's canvas is open beside it.
             style={section === 'agent' ? { marginRight: pageInset } : undefined}
-            className="col-start-1 row-start-1 min-h-0 min-w-0 rounded-l-[26px] outline-none will-change-transform"
+            className="relative col-start-1 row-start-1 min-h-0 min-w-0 overflow-hidden rounded-l-[26px] outline-none will-change-transform"
           >
             <ScreenBoundary of={key}>
               <Suspense fallback={null}>
@@ -287,6 +291,7 @@ export function Canvas() {
                 </ScreenContent>
               </Suspense>
             </ScreenBoundary>
+            {split && section === 'agent' ? <VoiceOverlay topInset /> : null}
           </motion.section>
         </AnimatePresence>
         {/* An agent dragged onto an agent's page: where letting go lands (091-agents-in-a-grid). */}

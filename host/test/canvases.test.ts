@@ -259,3 +259,35 @@ test('hobkin draws, reads, saves and closes through the client tool', async (t) 
   assert.equal(existsSync(store.drawingFile(root, 'main')), true)
   await assert.rejects(tool.execute('1', { action: 'run', name: 'canvas.draw', args: { html: '<p/>', hobkin: 'zz' } }), Error)
 })
+
+test('showHtml and promoteDrawing serve raw HTML as interactive browser pages at keyed URLs', async (t) => {
+  const { canvases } = setup(t)
+  const base = await serving(t, canvases)
+
+  // Raw HTML fragment wraps cleanly and opens as kind="page" (real browser pane), not a drawing iframe.
+  const page = canvases.showHtml('main', '<button>Play</button>', 'Tic-Tac-Toe')
+  assert.equal(page.open, true)
+  assert.equal(page.kind, 'page')
+  assert.match(page.url ?? '', /\/canvas-page\/[0-9a-f]{32}$/)
+  const pageUrl = `${base}${new URL(page.url!).pathname}`
+  const res = await fetch(pageUrl)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('x-frame-options'), 'DENY')
+  const html = await res.text()
+  assert.match(html, /<!doctype html>/i)
+  assert.match(html, /<button>Play<\/button>/)
+
+  // Closing removes the keyed page immediately.
+  canvases.close('main')
+  assert.equal((await fetch(pageUrl)).status, 404)
+
+  // Promoting a drawing canvas serves its exact HTML as an interactive browser page.
+  canvases.draw(DURABLE, '<!doctype html><html><body><button>X</button></body></html>', 'Game')
+  assert.equal(canvases.state(DURABLE).kind, 'drawing')
+  const promoted = canvases.promoteDrawing(DURABLE)
+  assert.equal(promoted?.open, true)
+  assert.equal(promoted?.kind, 'page')
+  const promotedRes = await fetch(`${base}${new URL(promoted!.url!).pathname}`)
+  assert.equal(promotedRes.status, 200)
+  assert.match(await promotedRes.text(), /<button>X<\/button>/)
+})

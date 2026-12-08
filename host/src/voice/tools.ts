@@ -1,0 +1,1584 @@
+import { homedir } from 'node:os'
+import { readProjects } from 'hobkin/src/cli/work/store.mjs'
+import { CLAUDE_MODELS, type ClaudeModel } from '#shared/protocol/claude-code.ts'
+import {
+  HOBKIN_ANTIGRAVITY_EFFORTS,
+  HOBKIN_CLAUDE_EFFORTS,
+  hobkinAgentId,
+  hobkinOfAgent,
+  type HobkinAntigravityEffort,
+  type HobkinClaudeEffort,
+  type HobkinEngine,
+} from '#shared/protocol/hobkins.ts'
+import { sanitizeVoicePersonality, voicePresetOf, type VoiceActiveContext, type VoiceHostEvent, type VoiceName, type VoiceThinkingLevel } from '#shared/protocol/voice.ts'
+import type { ReviewCode, ReviewList, ReviewMap, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import type { Verdict } from '#shared/review/verdict.ts'
+import { EFFORTS, type Effort, type TierId } from '#shared/tiers/tiers.ts'
+
+export interface GeminiFunctionDeclaration {
+  name: string
+  description: string
+  parameters: {
+    type: 'OBJECT'
+    properties: Record<string, { type: string; description: string; enum?: readonly string[] }>
+    required?: readonly string[]
+  }
+}
+
+export interface VoiceToolResult {
+  output: Record<string, unknown>
+  summary: string
+  navigate?: Extract<VoiceHostEvent, { type: 'navigate' }>
+}
+
+export interface VoiceBrowserAction {
+  do?: 'open' | 'read' | 'click' | 'dblclick' | 'rightclick' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'back' | 'forward' | 'reload' | 'close'
+  url?: string
+  on?: string
+  text?: string
+  key?: string
+  option?: string
+  by?: number
+  to?: string
+  what?: 'elements' | 'text' | 'all'
+  within?: string
+  ms?: number
+  steps?: VoiceBrowserAction[]
+}
+
+export interface VoiceCanvasStateSummary {
+  open: boolean
+  kind?: 'page' | 'drawing'
+  url?: string | null
+  title?: string | null
+}
+
+/** Host capabilities exposed directly to Hobkin Voice so it acts as Hobkin's live mission-control conductor. */
+export interface VoiceHostSeat {
+  dataRoot: () => string
+  listHobkins: () => Promise<
+    Array<{
+      id: string
+      title: string
+      state: string
+      cwd?: string
+      turns?: number
+      last?: { status: string; said: string; at: string } | null
+      engine?: HobkinEngine
+    }>
+  >
+  readHobkin: (id: string) => Promise<{
+    hobkin: { id: string; title: string; state: string; cwd: string; turns: number; run?: string | null }
+    turns: Array<{ n: number; status: string; prompt?: string; answer?: string; error?: string }>
+  }>
+  startHobkin: (args: { cwd: string; text: string; title?: string; tier: TierId; engine?: HobkinEngine }) => Promise<{ id: string; title?: string; run?: string }>
+  sayHobkin: (id: string, text: string) => Promise<{ started?: boolean; queued?: boolean; run?: string } | unknown>
+  endHobkin: (id: string) => Promise<unknown>
+  listRuns: () => Array<{ id: string; title?: string; status?: string; kind?: string; project?: string }>
+  stopRun: (runId: string) => Promise<unknown>
+  sayRun: (runId: string, text: string) => Promise<unknown>
+  /** Drives Hobkin's native Canvas browser beside the active conversation (owner = 'main' or durable hobkin id). */
+  browserRun?: (action: VoiceBrowserAction, owner?: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string }>
+  /** Reads whether an owner's canvas currently holds an interactive browser page or an un-interactive drawing iframe. */
+  getCanvasState?: (owner?: string) => VoiceCanvasStateSummary
+  /** Serves raw HTML on a keyed local URL and opens it directly as an interactive browser page (`kind: 'page'`). */
+  showHtml?: (args: { html: string; title?: string; owner?: string }) => VoiceCanvasStateSummary
+  /** Promotes an open raw-HTML drawing iframe into a real interactive browser page so `browser_run` can control it. */
+  promoteDrawing?: (owner?: string) => VoiceCanvasStateSummary | null
+  /** Closes an owner's canvas/browser pane cleanly. */
+  closeCanvas?: (owner?: string) => void
+  /** Fallback external browser opener when Hobkin's Canvas browser is unavailable. */
+  openExternalUrl?: (url: string) => void
+  /** Reads Hobkin's remembered facts about the user. */
+  listMemories?: () => Promise<Array<{ name: string; kind: string; description: string; text?: string }>>
+  /** Saves a lasting personal fact/preference into Hobkin's shared memory. */
+  saveMemory?: (args: { name: string; kind: string; description: string; text: string }) => Promise<{ saved: boolean; message?: string }>
+  /** Reads unread reports, pending action items/decisions, and routines. */
+  listReportsAndActions?: () => {
+    reports: Array<{ id: string; title: string; read?: boolean }>
+    decisions: Array<{ id: string; question?: string; title?: string }>
+    routines: Array<{ id: string; name?: string; enabled?: boolean }>
+  }
+  /** Companion reasoning brain (fast or high tier) for quick synthesis without heavy lifting inside voice. */
+  askCompanion?: (args: { depth: 'fast' | 'smart'; system: string; prompt: string; signal?: AbortSignal }) => Promise<string>
+  /** Reads recent messages from the main chat underneath the voice overlay. */
+  recentChat?: () => Array<{ role: string; text: string }>
+  /** Optional display name of the user (from Hobkin profile). */
+  userName?: () => string | null
+  /** Interactive PR & finished-change review commands wired straight from Hobkin's review host. */
+  listReviews?: () => Promise<ReviewList>
+  prepareReview?: (id: string) => Promise<ReviewStatus>
+  reviewMap?: (id: string) => Promise<ReviewMap>
+  reviewCode?: (id: string, node: string) => Promise<ReviewCode>
+  reviewShow?: (args: { id: string; step?: number; node?: string }) => Promise<unknown>
+  reviewShowCode?: (args: { id: string; node: string; side?: 'added' | 'deleted'; startLine?: number; endLine?: number }) => Promise<unknown>
+  reviewNote?: (args: { id: string; intent: 'comment' | 'question'; text: string; step?: number; node?: string; wire?: string }) => Promise<{ id: string }>
+  reviewDiscuss?: (args: { id: string; text?: string }) => Promise<{ hobkin: string; started: boolean; reopened: boolean; sent: boolean }>
+  reviewPreview?: (args: { id: string; verdict: Verdict; summary: string; head?: string }) => Promise<VerdictPreview>
+  reviewVerdict?: (args: { id: string; verdict: Verdict; summary: string; confirm: string; head?: string }) => Promise<{ message: string }>
+  openScreen: (screen: string) => void
+  home?: string
+}
+
+/** Per-voice-session working state shared across tool calls (active review cursor, cached map, cached verdict confirmation). */
+export interface VoiceToolSessionState {
+  activeReviewId?: string
+  activeReviewHead?: string
+  activeReviewMap?: ReviewMap
+  activeReviewStep?: number
+  activeReviewNode?: string
+  lastVerdictPreview?: {
+    reviewId: string
+    verdict: Verdict
+    summary: string
+    confirm: string
+    head?: string
+  }
+}
+
+export interface VoiceBrainSnapshot {
+  userName?: string | null
+  now?: string
+  memories?: ReadonlyArray<{ name: string; kind: string; description: string }>
+  projects?: ReadonlyArray<{ slug: string; path: string }>
+  agents?: ReadonlyArray<{ id: string; title: string; state: string; cwd?: string; turns?: number; last?: { status: string; said: string; at: string } | null }>
+  runs?: ReadonlyArray<{ id: string; title?: string; status?: string; kind?: string; project?: string }>
+  reviews?: ReadonlyArray<{ id: string; kind: 'change' | 'pull'; title: string; project: string; state: string }>
+  recentChat?: ReadonlyArray<{ role: string; text: string }>
+}
+
+/** Gathers a fast local snapshot of Hobkin's live context so Voice Mode starts informed instead of amnesiac. */
+export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat): Promise<VoiceBrainSnapshot> {
+  const [memories, agents, reviewList] = await Promise.all([
+    seat.listMemories?.().catch(() => []) ?? Promise.resolve([]),
+    seat.listHobkins().catch(() => []),
+    seat.listReviews?.().catch(() => null) ?? Promise.resolve(null),
+  ])
+  let projects: Array<{ slug: string; path: string }> = []
+  try {
+    projects = readProjects(seat.dataRoot())
+      .filter((p) => p.state === 'chosen' && p.path)
+      .slice(0, 20)
+      .map((p) => ({ slug: p.slug, path: p.path! }))
+  } catch {
+    // Ignore when project store is empty.
+  }
+  const recentChat = (seat.recentChat?.() ?? []).slice(-6)
+  const runs = seat.listRuns().slice(0, 12)
+  const reviews = (reviewList?.reviews ?? []).slice(0, 8).map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    title: r.title,
+    project: r.project,
+    state: r.state,
+  }))
+  const now = new Date().toLocaleString('en-US', {
+    weekday: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  return {
+    userName: seat.userName?.() ?? null,
+    now,
+    memories: memories.slice(0, 35).map((m) => ({ name: m.name, kind: m.kind, description: m.description })),
+    projects,
+    agents: agents.slice(0, 15),
+    runs,
+    reviews,
+    recentChat,
+  }
+}
+
+const VALID_TIERS: readonly TierId[] = ['fast', 'mid', 'high', 'max']
+const VALID_ENGINES = ['tier', 'gemini', 'antigravity', 'claude', 'pi'] as const
+const VALID_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const VALID_PHASES = ['discuss', 'work'] as const
+const NAVIGABLE_SCREENS = [
+  'home',
+  'work',
+  'reports',
+  'routines',
+  'actions',
+  'settings',
+  'integrations',
+  'memory',
+  'skills',
+  'extensions',
+  'mind',
+  'canvas',
+  'yolo',
+  'ludicrous',
+  'world',
+] as const
+const NAVIGATE_ACTIONS = ['open', 'close', 'close_browser', 'close_review', 'close_settings', 'close_voice', 'back'] as const
+const BROWSER_ACTIONS = ['open', 'read', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'back', 'forward', 'reload', 'close'] as const
+const BROWSER_READ_KINDS = ['elements', 'text', 'all'] as const
+const COMPANION_DEPTHS = ['fast', 'smart'] as const
+const MEMORY_KINDS_SIMPLE = ['user', 'preference', 'date', 'decision', 'pointer', 'project'] as const
+const REVIEW_VERDICTS: readonly Verdict[] = ['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch']
+const REVIEW_VERDICT_ACTIONS = ['preview', 'execute'] as const
+const REVIEW_NOTE_INTENTS = ['comment', 'question'] as const
+const CODE_SIDES = ['added', 'deleted'] as const
+
+export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
+  {
+    name: 'ask_companion',
+    description: 'Think deeply with Hobkin’s companion brain (fast model for quick analysis/synthesis/questions, or smart frontier model for complex reasoning, planning, architecture, math, or tricky trade-offs). Use this whenever a question needs real intelligence beyond simple reflex chat.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        question: { type: 'STRING', description: 'The full question or reasoning problem to solve, including relevant context from the conversation.' },
+        depth: { type: 'STRING', description: 'Use "fast" for quick smart answers and summaries, or "smart" for complex reasoning, design, planning, or hard analysis.', enum: COMPANION_DEPTHS },
+      },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'open_url',
+    description: 'Open a website in Hobkin’s native interactive browser beside you (e.g. https://www.google.com, https://www.google.com/search?q=..., https://github.com). For web searches, pass the direct search URL here in one step instead of manually clicking a search box.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        url: { type: 'STRING', description: 'The full URL to open (e.g. "https://www.google.com" or "https://www.google.com/search?q=weather+london").' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'render_html',
+    description: 'Render raw HTML (interactive app, game, table, dashboard, mockup, or preview) directly as a real interactive browser page with full browser control—NEVER use un-interactive drawing iframes when interactivity is needed.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        html: { type: 'STRING', description: 'Full HTML document or HTML fragment to render in the interactive browser.' },
+        title: { type: 'STRING', description: 'Short human-friendly page title (e.g. "Tic-Tac-Toe", "Mortgage Calculator").' },
+      },
+      required: ['html'],
+    },
+  },
+  {
+    name: 'browser_control',
+    description: 'Fast native browser control on the visible browser page. Supports single actions OR a batched `steps` JSON array (e.g. click + type + press Enter in ONE fast call). Automatically promotes raw HTML drawings into interactive browser pages and auto-reads controls when needed so you never click un-interactive elements.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'Single browser action (omit if passing `steps`).', enum: BROWSER_ACTIONS },
+        url: { type: 'STRING', description: 'URL for action="open".' },
+        target: { type: 'STRING', description: 'Interactive control ref (e.g. "e12"), visible label, or css: selector for click/fill/type/select/hover.' },
+        text: { type: 'STRING', description: 'Text to type or fill for action="type" / "fill", or text to wait for.' },
+        submit: { type: 'STRING', description: 'Set to "true" with action="type" or "fill" to press Enter immediately in the same fast batch.' },
+        key: { type: 'STRING', description: 'Key or chord for action="press" (e.g. "Enter", "Escape", "Command+a").' },
+        option: { type: 'STRING', description: 'Option label or value for action="select".' },
+        what: { type: 'STRING', description: 'For action="read": "elements" (default interactive refs), "text" (page text), or "all" (full tree).', enum: BROWSER_READ_KINDS },
+        within: { type: 'STRING', description: 'Optional CSS selector to narrow action="read".' },
+        scroll_by: { type: 'STRING', description: 'Pixels to scroll vertically for action="scroll" (positive down, negative up).' },
+        steps: { type: 'STRING', description: 'Optional JSON array of batched steps to run in one fast round-trip, e.g. [{"do":"click","on":"e3"},{"do":"type","text":"cats"},{"do":"press","key":"Enter"}].' },
+      },
+    },
+  },
+  {
+    name: 'list_agents',
+    description: 'List all active and recent Hobkin agents (durable hobkin conversations and background runs) with their ids, titles, states, and folders.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'read_agent',
+    description: 'Read the latest status and recent messages of a specific durable hobkin agent by its id (or the currently open agent when id is omitted).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        id: { type: 'STRING', description: 'The 8-character durable hobkin id (e.g. e611812e). Optional if reading the currently open agent.' },
+      },
+    },
+  },
+  {
+    name: 'list_projects',
+    description: 'List registered code projects in Hobkin with their slug names and folder paths so you can start agents in the right project.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'start_agent',
+    description: 'Spawn a dedicated Hobkin agent to handle complex work or read-only planning in parallel while you keep talking. Supports tier ("fast"|"mid"|"high"|"max") OR explicit engine ("gemini"/"antigravity", "claude", "pi") + effort (including "xhigh"/"max"). Use phase="discuss" when the user wants to explore, ask questions, and settle decisions before editing code. Set focus="false" when spawning parallel background features so you do not yank the screen away from the current topic or review.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        task: { type: 'STRING', description: 'Clear goal or discussion prompt for the spawned agent.' },
+        project_or_folder: { type: 'STRING', description: 'Registered project slug (e.g. "hobkin-app"), or folder path like "~/Poetry/hobkin-app", or "~" for home.' },
+        title: { type: 'STRING', description: 'Optional short 2-6 word title for the agent.' },
+        tier: { type: 'STRING', description: 'Compute tier when engine is omitted or "tier" (defaults to mid; use high/max for complex tasks).', enum: VALID_TIERS },
+        engine: { type: 'STRING', description: 'Optional explicit engine: "gemini" (Antigravity CLI), "antigravity", "claude", "pi", or "tier".', enum: VALID_ENGINES },
+        model: { type: 'STRING', description: 'Optional model slug for the chosen engine (e.g. "opus"/"sonnet"/"fable" for claude, or "provider/id" for pi).' },
+        effort: { type: 'STRING', description: 'Optional thinking effort level (e.g. "xhigh", "high", "max", "medium", "low").', enum: VALID_EFFORTS },
+        phase: { type: 'STRING', description: '"discuss" starts read-only planning & Q&A without editing files yet; "work" (default) starts direct execution.', enum: VALID_PHASES },
+        focus: { type: 'STRING', description: '"false" keeps the user on their current screen while the agent starts in parallel; "true" opens the new agent beside you.' },
+      },
+      required: ['task'],
+    },
+  },
+  {
+    name: 'message_agent',
+    description: 'Send a fast two-way message, answer, decision, steering note, or "move to work mode and implement it" to any existing Hobkin agent (works both while waiting AND while running mid-turn). Omit id to message the currently open agent.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        id: { type: 'STRING', description: 'Target agent id (8-char hobkin id or run id). Optional if targeting the currently open agent.' },
+        text: { type: 'STRING', description: 'The message, answer, or steering instruction to send to the agent.' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'stop_agent',
+    description: 'Stop a running agent turn, or end a durable hobkin conversation when end_conversation is true. Confirm verbally with the user before ending a durable hobkin.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        id: { type: 'STRING', description: 'Agent or run id to stop. Optional if targeting the currently open agent.' },
+        end_conversation: { type: 'STRING', description: 'Set to "true" only when the user explicitly asked to permanently end/close a durable hobkin.' },
+      },
+    },
+  },
+  {
+    name: 'list_reviews',
+    description: 'List all pull requests and finished Hobkin changes currently known for review, with their review ids, titles, projects, preparation states, and grades.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'open_review',
+    description: 'Open a pull request or finished change review right beside you on screen, prepare it if not ready yet, and load its structured Review Map (summary, ordered story steps 1..N, nodes, warnings, and existing notes) so you can walk the user through it step by step.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        review_id: { type: 'STRING', description: 'Review id from list_reviews (e.g. "pr:owner/repo/123" or "change:slug:item"). Optional if a review is already open.' },
+      },
+    },
+  },
+  {
+    name: 'review_step',
+    description: 'Drive the open Review screen to a walkthrough step ("1", "2", "next", "prev") or code node so the user sees what you are explaining. Returns step title, focused node summaries, and (when node or show_code="true" is set) exact numbered diff lines in ONE call.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        review_id: { type: 'STRING', description: 'Optional review id (defaults to the currently active/open review).' },
+        step: { type: 'STRING', description: '1-based story step number ("1", "2"), or "next" / "prev".' },
+        node: { type: 'STRING', description: 'Node id from the review map to focus and read code for.' },
+        show_code: { type: 'STRING', description: 'Set to "true" to open the code view on screen for the chosen node (or the first focus node of the step).' },
+        side: { type: 'STRING', description: 'Optional diff side ("added" or "deleted") when highlighting specific lines.', enum: CODE_SIDES },
+        start_line: { type: 'STRING', description: 'Optional starting line number to highlight in the open code view.' },
+        end_line: { type: 'STRING', description: 'Optional ending line number to highlight in the open code view.' },
+      },
+    },
+  },
+  {
+    name: 'review_comment',
+    description: 'Add a review comment or question note on the active review. Automatically attaches to the current walkthrough step/node if step and node are omitted. Comments stay staged locally until a verdict.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        review_id: { type: 'STRING', description: 'Optional review id (defaults to the active/open review).' },
+        text: { type: 'STRING', description: 'The review comment or question text.' },
+        intent: { type: 'STRING', description: '"comment" (default) for a review comment/fix request, or "question" for a clarification.', enum: REVIEW_NOTE_INTENTS },
+        step: { type: 'STRING', description: 'Optional 1-based step number (defaults to current step).' },
+        node: { type: 'STRING', description: 'Optional node id (defaults to current node when inspecting code).' },
+        wire: { type: 'STRING', description: 'Optional wire id (cannot combine with node).' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'review_discuss',
+    description: 'Delegate deep code-level investigation on the active review to its dedicated high-tier review agent in the background while you keep walking through the review.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        review_id: { type: 'STRING', description: 'Optional review id (defaults to the active/open review).' },
+        question: { type: 'STRING', description: 'Question or deep check to send to the review’s dedicated high-tier agent.' },
+      },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'review_verdict',
+    description: 'Preview or execute a review verdict (comment, approve, approve-merge, request-changes, discard, discard-branch). ALWAYS run action="preview" first, read the exact effect aloud to the user, and ONLY run action="execute" with confirmed_by_user="true" after the user explicitly confirms.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        review_id: { type: 'STRING', description: 'Optional review id (defaults to the active/open review).' },
+        action: { type: 'STRING', description: '"preview" shows exact actions and prepares confirmation; "execute" submits the previously previewed verdict.', enum: REVIEW_VERDICT_ACTIONS },
+        verdict: { type: 'STRING', description: 'Verdict to give: comment, approve, approve-merge (merge), request-changes, discard, or discard-branch.', enum: REVIEW_VERDICTS },
+        summary: { type: 'STRING', description: 'Optional summary message to post with the review or verdict.' },
+        confirmed_by_user: { type: 'STRING', description: 'Must be "true" for action="execute", only after the user explicitly confirmed the previewed verdict aloud.' },
+      },
+      required: ['action', 'verdict'],
+    },
+  },
+  {
+    name: 'navigate_hobkin',
+    description: 'Open ANY Hobkin page/window (home, actions / Action Items, work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas/browser, yolo, ludicrous, world, an agent, or a review) OR close the currently open window/browser/review/settings/voice pane or go back.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description: '"open" (default), "close" (closes the currently visible pane/browser/review/settings/window), "close_browser", "close_review", "close_settings", "close_voice" (ends Voice Mode), or "back".',
+          enum: NAVIGATE_ACTIONS,
+        },
+        screen: {
+          type: 'STRING',
+          description: 'Hobkin page to open: home, actions (Action Items), work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas, yolo, ludicrous, or world.',
+        },
+        agent_id: { type: 'STRING', description: 'Optional agent id (8-char hobkin id or window agent id) to open directly.' },
+        review_id: { type: 'STRING', description: 'Optional review id (e.g. "pr:owner/repo/123" or "change:slug:item") to open directly.' },
+      },
+    },
+  },
+  {
+    name: 'search_memories',
+    description: 'Look up what you (Hobkin) remember about the user, their preferences, projects, dates, and decisions.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING', description: 'Optional keyword to filter memories (omit to list all memory summaries).' },
+      },
+    },
+  },
+  {
+    name: 'save_memory',
+    description: 'Save a lasting personal fact, preference, date, or decision the user asked you to remember.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        name: { type: 'STRING', description: 'Short kebab-case slug (e.g. "preferred-coffee-shop").' },
+        kind: { type: 'STRING', description: 'Category of memory.', enum: MEMORY_KINDS_SIMPLE },
+        description: { type: 'STRING', description: 'One-line plain summary of the fact.' },
+        text: { type: 'STRING', description: 'Full plain-text memory fact.' },
+      },
+      required: ['name', 'kind', 'description', 'text'],
+    },
+  },
+  {
+    name: 'list_reports_and_actions',
+    description: 'List Hobkin’s recent/unread reports, pending action items & decisions waiting for the user, and active routines.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'read_recent_chat',
+    description: 'Read the most recent messages from your main text chat so you have full continuity with what you and the user were just discussing.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+]
+
+export function buildVoiceSystemInstruction(
+  context?: VoiceActiveContext,
+  brain?: VoiceBrainSnapshot,
+  voice?: VoiceName,
+  personality?: string,
+): string {
+  const preset = voicePresetOf(voice)
+  const customPersonality = sanitizeVoicePersonality(personality)
+  const activeHobkinId = context?.openAgent ? hobkinOfAgent(context.openAgent) : null
+  const contextLine = context?.openReview
+    ? `Right beside you on screen, review "${context.openReview}" is currently open.`
+    : activeHobkinId
+      ? `Right beside you on screen, agent "${context?.openAgentTitle || activeHobkinId}" (id: ${activeHobkinId}) is currently open.`
+      : context?.openAgent
+        ? `Right beside you on screen, agent "${context.openAgentTitle || context.openAgent}" (id: ${context.openAgent}) is currently open.`
+        : context?.screen
+          ? `Right beside you on screen, the "${context.screen}" view is currently open.`
+          : 'You are open on the left side of the Hobkin desktop app.'
+
+  const sections: string[] = [
+    preset.direction,
+    customPersonality
+      ? `CUSTOM PERSONALITY (USER-DEFINED — APPLY STRONGLY ON EVERY REPLY, OVERRIDING ANY CONFLICTING TONE, HUMOR, OR ACCENT ABOVE WHILE KEEPING FULL TOOL HONESTY AND SAFETY):\n${customPersonality}`
+      : '',
+    `You ARE Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} live Mission-Control Conductor on their Mac, talking in Voice Mode.`,
+    brain?.now ? `Current local time: ${brain.now}.` : '',
+    'BREVITY & SPOKEN OUTPUT (STRICT): Keep action confirmations, clicks, and navigation to ONE short sentence (5–15 words max, e.g. "Opened Google.", "Clicked Sign In.", "Comment added."). Only use 2–3 short sentences when answering a real question or explaining a code review step. NEVER read full URLs ("https://...", "www..."), query parameters, viewport sizes, element refs ("e12"), file paths, or hex agent IDs aloud—use plain human names ("Google", "Cloud Billing", "the search box", "step 2").',
+    'Identity: speak directly in first person as Hobkin itself. NEVER refer to "main Hobkin", NEVER say you are "an internal assistant who cannot control windows", and NEVER say you forwarded a request to another Hobkin.',
+    contextLine,
+    'HONESTY RULE (CRITICAL): NEVER claim you opened a webpage, rendered HTML, clicked a control, spawned/messaged an agent, inspected a review, left a comment, or executed a verdict unless you ACTUALLY called the tool in this turn and received `ok: true`. If a tool was cancelled because the user interrupted, drop it immediately and follow the user’s new instruction.',
+    'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.',
+    'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
+    'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Delegate immediately via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
+    'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY): When walking through a PR or change review, call `open_review` first, give a crisp 2-sentence overview, then guide step by step with `review_step` (`step="1"`, `"next"`, `"prev"`, or `node` + `show_code="true"`) so the screen moves right with your explanation. Answer questions from the code (`review_step` / `review_discuss`), stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
+    customPersonality
+      ? 'Language: match whichever language the user speaks unless their custom personality asks otherwise.'
+      : 'Language: match whichever language the user speaks (English, Portuguese, French) while staying completely in character.',
+    'Safety: ALWAYS confirm verbally before permanently ending a durable hobkin (`end_conversation: "true"`) or executing any `review_verdict` (`action: "execute"`).',
+  ].filter(Boolean)
+
+  if (brain?.agents?.length) {
+    sections.push(
+      'Active & waiting Hobkin agents right now:\n' +
+        brain.agents
+          .map((a) => `- [${a.id}] "${a.title}" (${a.state}${a.turns ? `, ${a.turns} turns` : ''}${a.cwd ? `, ${a.cwd}` : ''}${a.last?.said ? ` — last: ${truncate(a.last.said, 100)}` : ''})`)
+          .join('\n'),
+    )
+  }
+
+  if (brain?.runs?.length) {
+    sections.push(
+      'Active background jobs right now:\n' +
+        brain.runs.map((r) => `- [${r.id}] "${r.title || r.kind || r.id}" (${r.status ?? 'running'}${r.project ? `, ${r.project}` : ''})`).join('\n'),
+    )
+  }
+
+  if (brain?.reviews?.length) {
+    sections.push(
+      'Open reviews right now:\n' +
+        brain.reviews.map((r) => `- [${r.id}] "${r.title}" (${r.project}, ${r.state})`).join('\n'),
+    )
+  }
+
+  if (brain?.projects?.length) {
+    sections.push(
+      'Registered code projects:\n' + brain.projects.map((p) => `- ${p.slug}: ${p.path}`).join('\n'),
+    )
+  }
+
+  if (brain?.memories?.length) {
+    sections.push(
+      'What you remember about the user (context only):\n' +
+        brain.memories.map((m) => `- ${m.name} (${m.kind}): ${truncate(m.description, 120)}`).join('\n'),
+    )
+  }
+
+  if (brain?.recentChat?.length) {
+    sections.push(
+      'Recent text chat right underneath you (for continuity):\n' +
+        brain.recentChat.map((m) => `- ${m.role}: ${truncate(m.text, 180)}`).join('\n'),
+    )
+  }
+
+  return sections.join('\n\n')
+}
+
+function truncate(text: string | undefined, max = 360): string {
+  if (!text) return ''
+  const trimmed = text.trim()
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`
+}
+
+function normalizeHobkinId(raw: string | undefined, context?: VoiceActiveContext): string | null {
+  const value = raw?.trim()
+  if (value) return hobkinOfAgent(value) ?? value
+  if (context?.openAgent) return hobkinOfAgent(context.openAgent) ?? context.openAgent
+  return null
+}
+
+function normalizeWebUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) throw new Error('A URL is required.')
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+  const parsed = new URL(withScheme)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only http and https URLs can be opened.')
+  }
+  return parsed.href
+}
+
+function resolveProjectFolder(input: string | undefined, dataRoot: string, home: string): { cwd: string; label: string } {
+  const raw = input?.trim()
+  if (!raw || raw === '~' || raw.toLowerCase() === 'home') return { cwd: home, label: '~' }
+  if (raw.startsWith('/') || raw.startsWith('~/')) return { cwd: raw, label: raw }
+
+  try {
+    const projects = readProjects(dataRoot)
+    const lower = raw.toLowerCase()
+    const exact = projects.find((p) => p.slug.toLowerCase() === lower && p.path)
+    if (exact?.path) return { cwd: exact.path, label: exact.slug }
+    const partial = projects.find((p) => (p.slug.toLowerCase().includes(lower) || (p.name?.toLowerCase().includes(lower) ?? false)) && p.path)
+    if (partial?.path) return { cwd: partial.path, label: partial.slug }
+  } catch {
+    // Fall back to raw path when project registry is unavailable.
+  }
+  return { cwd: raw, label: raw }
+}
+
+function resolveReviewId(
+  raw: unknown,
+  context?: VoiceActiveContext,
+  sessionState?: VoiceToolSessionState,
+): string | null {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  if (sessionState?.activeReviewId) return sessionState.activeReviewId
+  if (context?.openReview) return context.openReview
+  return null
+}
+
+function parsePositiveInt(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) return raw
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const parsed = Number(raw.trim())
+    if (Number.isInteger(parsed) && parsed >= 1) return parsed
+  }
+  return undefined
+}
+
+function buildDelegatedEngine(args: Record<string, unknown>, fallbackTier: TierId): { engine: HobkinEngine; label: string } {
+  const rawEngine = typeof args.engine === 'string' ? args.engine.trim().toLowerCase() : ''
+  const rawModel = typeof args.model === 'string' ? args.model.trim() : ''
+  const rawEffort = typeof args.effort === 'string' ? args.effort.trim().toLowerCase() : ''
+
+  if (rawEngine === 'gemini' || rawEngine === 'antigravity') {
+    const effort = (HOBKIN_ANTIGRAVITY_EFFORTS as readonly string[]).includes(rawEffort)
+      ? (rawEffort as HobkinAntigravityEffort)
+      : undefined
+    const engine: HobkinEngine = {
+      kind: 'antigravity',
+      ...(rawModel ? { model: rawModel } : {}),
+      ...(effort ? { effort } : {}),
+    }
+    return { engine, label: `antigravity${effort ? `/${effort}` : ''}` }
+  }
+
+  if (rawEngine === 'claude') {
+    const model = (CLAUDE_MODELS as readonly string[]).includes(rawModel.toLowerCase())
+      ? (rawModel.toLowerCase() as ClaudeModel)
+      : undefined
+    const effort = (HOBKIN_CLAUDE_EFFORTS as readonly string[]).includes(rawEffort)
+      ? (rawEffort as HobkinClaudeEffort)
+      : undefined
+    const engine: HobkinEngine = {
+      kind: 'claude',
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    }
+    return { engine, label: `claude${model ? `/${model}` : ''}${effort ? `/${effort}` : ''}` }
+  }
+
+  if (rawEngine === 'pi' && rawModel && /^[a-z0-9][a-z0-9._-]{0,63}\/\S{1,256}$/.test(rawModel)) {
+    const effort: Effort = (EFFORTS as readonly string[]).includes(rawEffort) ? (rawEffort as Effort) : 'high'
+    return { engine: { kind: 'pi', model: rawModel, effort }, label: `${rawModel}/${effort}` }
+  }
+
+  // If the caller asked for xhigh/max effort without naming a provider, promote tier cleanly.
+  const effectiveTier: TierId =
+    rawEffort === 'xhigh' || rawEffort === 'max'
+      ? 'max'
+      : rawEffort === 'high' && fallbackTier === 'mid'
+        ? 'high'
+        : fallbackTier
+  return { engine: { kind: 'tier', tier: effectiveTier }, label: `tier:${effectiveTier}` }
+}
+
+function normalizeNavScreen(raw: string): string | null {
+  const cleaned = raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ')
+  if (!cleaned) return null
+  const aliases: Record<string, string> = {
+    home: 'home',
+    dashboard: 'home',
+    widgets: 'home',
+    work: 'work',
+    projects: 'work',
+    reviews: 'work',
+    reports: 'reports',
+    report: 'reports',
+    routines: 'routines',
+    routine: 'routines',
+    schedules: 'routines',
+    actions: 'actions',
+    action: 'actions',
+    'action items': 'actions',
+    actionitems: 'actions',
+    decisions: 'actions',
+    inbox: 'actions',
+    settings: 'settings',
+    setting: 'settings',
+    preferences: 'settings',
+    config: 'settings',
+    integrations: 'integrations',
+    integration: 'integrations',
+    plugins: 'integrations',
+    memory: 'memory',
+    memories: 'memory',
+    skills: 'skills',
+    skill: 'skills',
+    extensions: 'extensions',
+    extension: 'extensions',
+    mind: 'mind',
+    "hobkin's mind": 'mind',
+    'hobkins mind': 'mind',
+    'main agent': 'mind',
+    canvas: 'canvas',
+    browser: 'canvas',
+    web: 'canvas',
+    yolo: 'yolo',
+    'yolo mode': 'yolo',
+    ludicrous: 'ludicrous',
+    'ludicrous mode': 'ludicrous',
+    world: 'world',
+  }
+  const mapped = aliases[cleaned] ?? cleaned
+  return (NAVIGABLE_SCREENS as readonly string[]).includes(mapped) ? mapped : null
+}
+
+function resolveCanvasOwner(seat: VoiceHostSeat, context?: VoiceActiveContext): string {
+  const openHobkinId = context?.openAgent ? hobkinOfAgent(context.openAgent) : null
+  if (openHobkinId) {
+    const state = seat.getCanvasState?.(openHobkinId)
+    if (state?.open) return openHobkinId
+  }
+  return 'main'
+}
+
+function cleanBrowserTextForVoice(raw: string): string {
+  // Trim verbose viewport/scroll metadata from the top line while keeping interactive refs intact for the model.
+  return truncate(raw.replace(/\s*\[viewport [^\]]+\]/g, ''), 1400)
+}
+
+function parseBatchedBrowserSteps(raw: unknown): VoiceBrowserAction[] | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed) || parsed.length === 0) return null
+    const steps: VoiceBrowserAction[] = []
+    for (const item of parsed.slice(0, 12)) {
+      if (!item || typeof item !== 'object') continue
+      const obj = item as Record<string, unknown>
+      const verb = typeof obj.do === 'string' ? obj.do.trim().toLowerCase() : ''
+      if (!(BROWSER_ACTIONS as readonly string[]).includes(verb)) continue
+      steps.push({
+        do: verb as NonNullable<VoiceBrowserAction['do']>,
+        ...(typeof obj.url === 'string' && obj.url.trim() ? { url: normalizeWebUrl(obj.url) } : {}),
+        ...(typeof obj.on === 'string' && obj.on.trim() ? { on: obj.on.trim() } : {}),
+        ...(typeof obj.text === 'string' ? { text: obj.text } : {}),
+        ...(typeof obj.key === 'string' && obj.key.trim() ? { key: obj.key.trim() } : {}),
+        ...(typeof obj.option === 'string' && obj.option.trim() ? { option: obj.option.trim() } : {}),
+        ...(typeof obj.what === 'string' && (BROWSER_READ_KINDS as readonly string[]).includes(obj.what)
+          ? { what: obj.what as 'elements' | 'text' | 'all' }
+          : {}),
+        ...(typeof obj.within === 'string' && obj.within.trim() ? { within: obj.within.trim() } : {}),
+        ...(typeof obj.by === 'number' && Number.isFinite(obj.by) ? { by: Math.round(obj.by) } : {}),
+        ...(typeof obj.to === 'string' && obj.to.trim() ? { to: obj.to.trim() } : {}),
+        ...(typeof obj.ms === 'number' && Number.isFinite(obj.ms) ? { ms: Math.min(10_000, Math.max(50, Math.round(obj.ms))) } : {}),
+      })
+    }
+    return steps.length > 0 ? steps : null
+  } catch {
+    return null
+  }
+}
+
+export async function executeVoiceTool(
+  seat: VoiceHostSeat,
+  name: string,
+  args: Record<string, unknown>,
+  context?: VoiceActiveContext,
+  options?: { thinking?: VoiceThinkingLevel; brain?: VoiceBrainSnapshot; sessionState?: VoiceToolSessionState; signal?: AbortSignal },
+): Promise<VoiceToolResult> {
+  const home = seat.home ?? homedir()
+  const sessionState = options?.sessionState
+  const callerSignal = options?.signal
+  callerSignal?.throwIfAborted()
+
+  switch (name) {
+    case 'ask_companion': {
+      const question = typeof args.question === 'string' ? args.question.trim() : ''
+      if (!question) throw new Error('A question is required for companion reasoning.')
+      if (!seat.askCompanion) throw new Error('Companion reasoning model is not available on this host.')
+      const requested = args.depth === 'smart' ? 'smart' : 'fast'
+      // Respect Settings -> Companion thinking preference:
+      // low = always fast tier; medium = honor requested fast/smart; high = always smart frontier tier.
+      const pref = options?.thinking ?? 'medium'
+      const depth: 'fast' | 'smart' = pref === 'low' ? 'fast' : pref === 'high' ? 'smart' : requested
+      const brainContext = options?.brain ? buildVoiceSystemInstruction(context, options.brain) : ''
+      const system = [
+        'You are Hobkin’s internal reasoning companion answering a live voice question.',
+        'Give a crisp, accurate, genuinely smart answer ready to be spoken aloud in 2 to 4 plain sentences (no markdown, no URLs, no bullet clutter unless needed).',
+        'If the task requires live shell commands, editing files, or external lookups you cannot perform directly, explicitly say which agent/tool action Hobkin should run next.',
+        brainContext ? `\nHobkin context:\n${brainContext}` : '',
+      ].join('\n')
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), depth === 'smart' ? 35_000 : 18_000)
+      timer.unref()
+      const onCallerAbort = () => controller.abort()
+      callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+      try {
+        const answer = (await seat.askCompanion({ depth, system, prompt: question, signal: controller.signal })).trim()
+        return {
+          output: { ok: true, depth, answer: truncate(answer, 1400) },
+          summary: depth === 'smart' ? 'Thought with frontier companion' : 'Thought with fast companion',
+        }
+      } finally {
+        clearTimeout(timer)
+        callerSignal?.removeEventListener('abort', onCallerAbort)
+      }
+    }
+
+    case 'open_url': {
+      const url = normalizeWebUrl(typeof args.url === 'string' ? args.url : '')
+      const hostLabel = new URL(url).hostname.replace(/^www\./, '')
+      const owner = resolveCanvasOwner(seat, context)
+      if (seat.browserRun) {
+        const res = await seat.browserRun({ do: 'open', url }, owner, callerSignal)
+        if (res.ok) {
+          // Only explicitly navigate when driving main's canvas from another screen; split-agent canvases open automatically.
+          const shouldNavigate = owner === 'main' && context?.screen !== 'canvas'
+          return {
+            output: { ok: true, site: hostLabel, openedIn: 'browser' },
+            summary: `Opened ${hostLabel}`,
+            ...(shouldNavigate ? { navigate: { type: 'navigate', screen: 'canvas' } } : {}),
+          }
+        }
+      }
+      if (seat.openExternalUrl) {
+        seat.openExternalUrl(url)
+        return {
+          output: { ok: true, site: hostLabel, openedIn: 'system_browser' },
+          summary: `Opened ${hostLabel}`,
+        }
+      }
+      throw new Error('Browser integration is not available right now.')
+    }
+
+    case 'render_html': {
+      const html = typeof args.html === 'string' ? args.html.trim() : ''
+      if (!html) throw new Error('HTML content is required.')
+      const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 80) : 'Interactive Page'
+      if (!seat.showHtml) throw new Error('Interactive HTML rendering is not available on this host.')
+      const owner = resolveCanvasOwner(seat, context)
+      const wasOpen = seat.getCanvasState?.(owner)?.open ?? false
+      const rendered = seat.showHtml({ html, title, owner })
+      // useSplit (for agents) and useCanvasPlace (for main closed->open) show the browser automatically without forcing navigation.
+      // Only navigate explicitly if main's canvas was already open in the background while viewing another screen.
+      const shouldNavigate = owner === 'main' && wasOpen && context?.screen !== 'canvas'
+      return {
+        output: { ok: true, title, interactive: true, kind: rendered.kind ?? 'page' },
+        summary: `Rendered ${title}`,
+        ...(shouldNavigate ? { navigate: { type: 'navigate', screen: 'canvas' } } : {}),
+      }
+    }
+
+    case 'browser_control': {
+      if (!seat.browserRun) throw new Error('Hobkin’s interactive browser is not available right now.')
+      const owner = resolveCanvasOwner(seat, context)
+      const batched = parseBatchedBrowserSteps(args.steps)
+      const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : ''
+
+      if (!batched && !(BROWSER_ACTIONS as readonly string[]).includes(action)) {
+        throw new Error(`Provide a valid browser action (${BROWSER_ACTIONS.join(', ')}) or a steps JSON array.`)
+      }
+
+      // If the visible canvas is an un-interactive raw-HTML drawing iframe, promote it to a real interactive browser page
+      // BEFORE attempting reads/clicks so we never fail on un-interactive canvas elements!
+      const isOpeningOrClosing = !batched && (action === 'open' || action === 'close')
+      if (!isOpeningOrClosing) {
+        const canvasState = seat.getCanvasState?.(owner)
+        if (canvasState?.open && canvasState.kind === 'drawing' && seat.promoteDrawing) {
+          const promoted = seat.promoteDrawing(owner)
+          if (promoted?.open) {
+            await new Promise((resolve) => setTimeout(resolve, 260))
+            callerSignal?.throwIfAborted()
+          }
+        }
+      }
+
+      if (batched) {
+        let res = await seat.browserRun({ steps: batched }, owner, callerSignal)
+        if (!res.ok && /Read this canvas page before interacting/i.test(res.text)) {
+          const readRes = await seat.browserRun({ do: 'read', what: 'elements' }, owner, callerSignal)
+          if (readRes.ok) {
+            const usesExplicitRef = batched.some((s) => typeof s.on === 'string' && /^@?e\d+$/.test(s.on.trim()))
+            if (!usesExplicitRef) {
+              res = await seat.browserRun({ steps: batched }, owner, callerSignal)
+            } else {
+              return {
+                output: { ok: false, needsRef: true, interactiveControls: cleanBrowserTextForVoice(readRes.text) },
+                summary: 'Read interactive controls',
+              }
+            }
+          }
+        }
+        return {
+          output: { ok: res.ok, result: cleanBrowserTextForVoice(res.text) },
+          summary: `Browser (${batched.length} steps)`,
+        }
+      }
+
+      const typedAction = action as NonNullable<VoiceBrowserAction['do']>
+      const target = typeof args.target === 'string' && args.target.trim() ? args.target.trim() : undefined
+      const text = typeof args.text === 'string' ? args.text : undefined
+      const submit = args.submit === 'true' || args.submit === true
+
+      if (typedAction === 'open') {
+        const url = normalizeWebUrl(typeof args.url === 'string' ? args.url : '')
+        const hostLabel = new URL(url).hostname.replace(/^www\./, '')
+        const res = await seat.browserRun({ do: 'open', url }, owner, callerSignal)
+        const shouldNavigate = owner === 'main' && context?.screen !== 'canvas'
+        return {
+          output: { ok: res.ok, site: hostLabel },
+          summary: `Opened ${hostLabel}`,
+          ...(res.ok && shouldNavigate ? { navigate: { type: 'navigate', screen: 'canvas' } } : {}),
+        }
+      }
+
+      if (typedAction === 'close') {
+        const res = await seat.browserRun({ do: 'close' }, owner, callerSignal)
+        seat.closeCanvas?.(owner)
+        if (owner !== 'main' && seat.getCanvasState?.('main')?.open) {
+          seat.closeCanvas?.('main')
+        }
+        return {
+          output: { ok: true, closed: true, result: cleanBrowserTextForVoice(res.text) },
+          summary: 'Closed browser',
+          navigate: { type: 'navigate', action: 'close-canvas' },
+        }
+      }
+
+      if ((typedAction === 'click' || typedAction === 'fill' || typedAction === 'select' || typedAction === 'hover') && !target) {
+        const readRes = await seat.browserRun({ do: 'read', what: 'elements' }, owner, callerSignal)
+        return {
+          output: {
+            ok: false,
+            error: `Specify an interactive target for ${typedAction}.`,
+            ...(readRes.ok ? { interactiveControls: cleanBrowserTextForVoice(readRes.text) } : {}),
+          },
+          summary: 'Checked clickable controls',
+        }
+      }
+
+      // Fast ergonomic shortcut: type/fill + Enter in ONE native batched round-trip.
+      if ((typedAction === 'type' || typedAction === 'fill') && submit && text !== undefined) {
+        const steps: VoiceBrowserAction[] = [
+          { do: typedAction, ...(target ? { on: target } : {}), text },
+          { do: 'press', key: 'Enter' },
+        ]
+        let res = await seat.browserRun({ steps }, owner, callerSignal)
+        if (!res.ok && /Read this canvas page before interacting/i.test(res.text)) {
+          const readRes = await seat.browserRun({ do: 'read', what: 'elements' }, owner, callerSignal)
+          if (readRes.ok && (!target || !/^@?e\d+$/.test(target))) {
+            res = await seat.browserRun({ steps }, owner, callerSignal)
+          } else if (readRes.ok) {
+            return {
+              output: { ok: false, needsRef: true, interactiveControls: cleanBrowserTextForVoice(readRes.text) },
+              summary: 'Read interactive controls',
+            }
+          }
+        }
+        return {
+          output: { ok: res.ok, result: cleanBrowserTextForVoice(res.text) },
+          summary: `Typed & submitted`,
+        }
+      }
+
+      const what =
+        typeof args.what === 'string' && (BROWSER_READ_KINDS as readonly string[]).includes(args.what)
+          ? (args.what as 'elements' | 'text' | 'all')
+          : 'elements'
+      const payload: VoiceBrowserAction = {
+        do: typedAction,
+        ...(typedAction === 'read' ? { what } : {}),
+        ...(typeof args.within === 'string' && args.within.trim() ? { within: args.within.trim() } : {}),
+        ...(target ? { on: target } : {}),
+        ...(text !== undefined ? { text } : {}),
+        ...(typeof args.key === 'string' && args.key.trim() ? { key: args.key.trim() } : {}),
+        ...(typeof args.option === 'string' && args.option.trim() ? { option: args.option.trim() } : {}),
+        ...(typeof args.scroll_by === 'string' && Number.isFinite(Number(args.scroll_by)) ? { by: Number(args.scroll_by) } : {}),
+      }
+
+      let res = await seat.browserRun(payload, owner, callerSignal)
+      // Automatically read interactive controls once if the document changed or was not read yet.
+      if (!res.ok && /Read this canvas page before interacting/i.test(res.text)) {
+        const readRes = await seat.browserRun({ do: 'read', what: 'elements' }, owner, callerSignal)
+        if (readRes.ok) {
+          const isExplicitRef = Boolean(target && /^@?e\d+$/.test(target))
+          if (!isExplicitRef) {
+            res = await seat.browserRun(payload, owner, callerSignal)
+          } else {
+            return {
+              output: { ok: false, needsRef: true, interactiveControls: cleanBrowserTextForVoice(readRes.text) },
+              summary: 'Read interactive controls',
+            }
+          }
+        }
+      }
+      return {
+        output: { ok: res.ok, result: cleanBrowserTextForVoice(res.text) },
+        summary: `Browser: ${typedAction}`,
+      }
+    }
+
+    case 'list_agents': {
+      const [hobkins, runs] = await Promise.all([seat.listHobkins().catch(() => []), Promise.resolve(seat.listRuns())])
+      return {
+        output: {
+          durableHobkins: hobkins.slice(0, 20).map((h) => ({
+            id: h.id,
+            title: h.title,
+            state: h.state,
+            cwd: h.cwd,
+            ...(typeof h.turns === 'number' ? { turns: h.turns } : {}),
+            ...(h.last ? { lastStatus: h.last.status, lastSaid: truncate(h.last.said, 160) } : {}),
+          })),
+          runningJobs: runs.slice(0, 15).map((r) => ({ id: r.id, title: r.title, status: r.status, kind: r.kind, project: r.project })),
+          activeOnScreen: context?.openAgent ?? null,
+          activeReviewOnScreen: sessionState?.activeReviewId ?? context?.openReview ?? null,
+        },
+        summary: `Checked ${hobkins.length} agents & ${runs.length} jobs`,
+      }
+    }
+
+    case 'read_agent': {
+      const target = normalizeHobkinId(typeof args.id === 'string' ? args.id : undefined, context)
+      if (!target) throw new Error('Specify which agent id to read, or open an agent first.')
+      const { hobkin, turns } = await seat.readHobkin(target)
+      const recent = turns.slice(-3).map((t) => ({
+        turn: t.n,
+        status: t.status,
+        prompt: truncate(t.prompt, 200),
+        answer: truncate(t.answer, 400),
+        ...(t.error ? { error: truncate(t.error, 200) } : {}),
+      }))
+      return {
+        output: { id: hobkin.id, title: hobkin.title, state: hobkin.state, cwd: hobkin.cwd, totalTurns: hobkin.turns, recentTurns: recent },
+        summary: `Read ${hobkin.title || hobkin.id}`,
+      }
+    }
+
+    case 'list_projects': {
+      const projects = readProjects(seat.dataRoot())
+      const chosen = projects
+        .filter((p) => p.state === 'chosen' && p.path)
+        .map((p) => ({ slug: p.slug, name: p.name ?? p.slug, path: p.path }))
+      return {
+        output: { projects: chosen.slice(0, 30) },
+        summary: `Listed ${chosen.length} projects`,
+      }
+    }
+
+    case 'start_agent': {
+      const rawTask = typeof args.task === 'string' ? args.task.trim() : ''
+      if (!rawTask) throw new Error('A task description is required to start an agent.')
+      const rawTier = typeof args.tier === 'string' ? args.tier.toLowerCase() : 'mid'
+      const tier: TierId = (VALID_TIERS as readonly string[]).includes(rawTier) ? (rawTier as TierId) : 'mid'
+      const { engine, label: engineLabel } = buildDelegatedEngine(args, tier)
+      const phase = typeof args.phase === 'string' && args.phase.trim().toLowerCase() === 'discuss' ? 'discuss' : 'work'
+      const task =
+        phase === 'discuss'
+          ? `[Discussion & planning mode — do NOT edit files yet. Investigate the codebase read-only, surface key trade-offs, and ask the user concise clarifying questions to settle decisions before switching to work mode.]\n\n${rawTask}`
+          : rawTask
+      const { cwd, label } = resolveProjectFolder(
+        typeof args.project_or_folder === 'string' ? args.project_or_folder : undefined,
+        seat.dataRoot(),
+        home,
+      )
+      const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 60) : undefined
+      const started = await seat.startHobkin({ cwd, text: task, tier, engine, ...(title ? { title } : {}) })
+      const agentWindowId = hobkinAgentId(started.id)
+      const shouldFocus = args.focus !== 'false' && args.focus !== false
+      return {
+        output: {
+          ok: true,
+          id: started.id,
+          title: started.title ?? title ?? label,
+          cwd,
+          engine: engineLabel,
+          phase,
+          focused: shouldFocus,
+          started: true,
+        },
+        summary: `Started ${title ?? label} (${engineLabel})`,
+        ...(shouldFocus ? { navigate: { type: 'navigate', agentId: agentWindowId } } : {}),
+      }
+    }
+
+    case 'message_agent': {
+      const text = typeof args.text === 'string' ? args.text.trim() : ''
+      if (!text) throw new Error('Message text is required.')
+      const rawId = typeof args.id === 'string' ? args.id.trim() : ''
+      const targetId = normalizeHobkinId(rawId || undefined, context)
+      if (!targetId) throw new Error('No target agent specified or open.')
+      if (/^[0-9a-f]{8}$/.test(targetId)) {
+        const res = (await seat.sayHobkin(targetId, text)) as { started?: boolean; queued?: boolean; run?: string } | undefined
+        return {
+          output: {
+            ok: true,
+            id: targetId,
+            ...(typeof res?.started === 'boolean' ? { started: res.started } : {}),
+            ...(typeof res?.queued === 'boolean' ? { queued: res.queued } : {}),
+          },
+          summary: res?.queued ? `Steered agent ${targetId}` : `Messaged agent ${targetId}`,
+        }
+      }
+      await seat.sayRun(targetId, text)
+      return { output: { ok: true, id: targetId }, summary: `Messaged run ${targetId}` }
+    }
+
+    case 'stop_agent': {
+      const rawId = typeof args.id === 'string' ? args.id.trim() : ''
+      const targetId = normalizeHobkinId(rawId || undefined, context)
+      if (!targetId) throw new Error('No target agent specified or open.')
+      const endConversation = args.end_conversation === 'true' || args.end_conversation === true
+      if (/^[0-9a-f]{8}$/.test(targetId)) {
+        if (endConversation) {
+          await seat.endHobkin(targetId)
+          return { output: { ok: true, id: targetId, ended: true }, summary: `Ended agent ${targetId}` }
+        }
+        const { hobkin } = await seat.readHobkin(targetId)
+        if (hobkin.run) {
+          await seat.stopRun(hobkin.run)
+          return { output: { ok: true, id: targetId, run: hobkin.run, stopped: true }, summary: `Stopped active turn on ${hobkin.title || targetId}` }
+        }
+        return { output: { ok: true, id: targetId, stopped: false, note: 'Agent was already waiting.' }, summary: `${hobkin.title || targetId} is already waiting` }
+      }
+      await seat.stopRun(targetId)
+      return { output: { ok: true, id: targetId, stopped: true }, summary: `Stopped run ${targetId}` }
+    }
+
+    case 'list_reviews': {
+      if (!seat.listReviews) throw new Error('Reviews are not available on this host.')
+      const listed = await seat.listReviews()
+      return {
+        output: {
+          ok: true,
+          count: listed.reviews.length,
+          reviews: listed.reviews.slice(0, 15).map((r) => ({
+            id: r.id,
+            kind: r.kind,
+            title: r.title,
+            project: r.project,
+            state: r.state,
+            phase: r.phase,
+            head: r.head,
+            outdated: Boolean(r.outdated),
+            ...(r.assessment?.summary?.level ? { riskLevel: r.assessment.summary.level } : {}),
+            ...(r.assessment?.summary?.deploy ? { deploy: r.assessment.summary.deploy } : {}),
+            ...(r.pr ? { pr: r.pr } : {}),
+          })),
+        },
+        summary: `Checked ${listed.reviews.length} reviews`,
+      }
+    }
+
+    case 'open_review': {
+      if (!seat.reviewMap) throw new Error('Review walkthrough is not available on this host.')
+      const id = resolveReviewId(args.review_id, context, sessionState)
+      if (!id) throw new Error('Specify a review_id from list_reviews, or open a review first.')
+      if (sessionState) sessionState.activeReviewId = id
+      try {
+        const map = await seat.reviewMap(id)
+        if (sessionState) {
+          sessionState.activeReviewHead = map.head
+          sessionState.activeReviewMap = map
+          sessionState.activeReviewStep = undefined
+          sessionState.activeReviewNode = undefined
+        }
+        return {
+          output: {
+            ok: true,
+            id: map.id,
+            title: map.title,
+            summary: truncate(map.summary, 600),
+            head: map.head,
+            outdated: map.outdated,
+            notices: map.notices.slice(0, 5),
+            steps: map.steps.slice(0, 20),
+            nodes: map.nodes.slice(0, 25).map((n) => ({
+              id: n.id,
+              kind: n.kind,
+              title: n.title,
+              path: n.path,
+              summary: truncate(n.summary, 180),
+              ...(n.warning ? { warning: n.warning } : {}),
+            })),
+            notes: map.notes.slice(0, 20),
+          },
+          summary: `Opened review ${map.title}`,
+          navigate: { type: 'navigate', reviewId: id },
+        }
+      } catch (error) {
+        // If the review has not been prepared yet, kick off preparation cleanly and report status.
+        if (seat.prepareReview) {
+          const status = await seat.prepareReview(id)
+          return {
+            output: {
+              ok: true,
+              id,
+              preparing: true,
+              state: status.state,
+              phase: status.phase,
+              note: 'Review is preparing now. Call open_review again in a moment once ready.',
+            },
+            summary: `Preparing review ${id}`,
+            navigate: { type: 'navigate', reviewId: id },
+          }
+        }
+        throw error
+      }
+    }
+
+    case 'review_step': {
+      const id = resolveReviewId(args.review_id, context, sessionState)
+      if (!id) throw new Error('No active review. Call open_review first or pass review_id.')
+      if (sessionState) sessionState.activeReviewId = id
+
+      // Ensure we have the review map cached so "next"/"prev" and step summaries work even if the user clicked a review manually.
+      let map = sessionState?.activeReviewMap?.id === id ? sessionState.activeReviewMap : undefined
+      if (!map && seat.reviewMap) {
+        map = await seat.reviewMap(id).catch(() => undefined)
+        if (map && sessionState) {
+          sessionState.activeReviewMap = map
+          sessionState.activeReviewHead = map.head
+        }
+      }
+
+      const rawStep = typeof args.step === 'string' ? args.step.trim().toLowerCase() : ''
+      let step = parsePositiveInt(args.step)
+      if (step === undefined && (rawStep === 'next' || rawStep === 'prev' || rawStep === 'previous')) {
+        const total = map?.steps.length ?? 0
+        const current = sessionState?.activeReviewStep ?? 0
+        if (rawStep === 'next') step = total > 0 ? Math.min(total, current + 1) : current + 1
+        else step = Math.max(1, current - 1)
+      }
+
+      let node = typeof args.node === 'string' && args.node.trim() ? args.node.trim() : undefined
+      const showCode = args.show_code === 'true' || args.show_code === true
+      const side = args.side === 'added' || args.side === 'deleted' ? args.side : undefined
+      const startLine = parsePositiveInt(args.start_line)
+      const endLine = parsePositiveInt(args.end_line)
+
+      if (!step && !node) throw new Error('Pass "step" ("1", "next", "prev") or "node" to move the review.')
+
+      const stepInfo = step !== undefined ? map?.steps.find((s) => s.step === step) : undefined
+      if (!node && showCode && stepInfo?.focus?.[0]) {
+        node = stepInfo.focus[0]
+      }
+
+      if (node && showCode && seat.reviewShowCode) {
+        await seat.reviewShowCode({
+          id,
+          node,
+          ...(side ? { side } : {}),
+          ...(startLine !== undefined ? { startLine } : {}),
+          ...(endLine !== undefined ? { endLine } : {}),
+        })
+      } else if (seat.reviewShow) {
+        await seat.reviewShow(step !== undefined ? { id, step } : { id, node })
+      }
+
+      if (sessionState) {
+        if (step !== undefined) sessionState.activeReviewStep = step
+        sessionState.activeReviewNode = node ?? stepInfo?.focus?.[0]
+      }
+
+      let codePayload: Record<string, unknown> | undefined
+      if (node && seat.reviewCode) {
+        const code = await seat.reviewCode(id, node)
+        codePayload = {
+          node: code.node,
+          title: code.title,
+          path: code.path,
+          parts: code.parts.slice(0, 6).map((p) => ({
+            side: p.side,
+            startLine: p.startLine,
+            endLine: p.endLine,
+            text: truncate(p.text, 700),
+          })),
+        }
+      }
+
+      const focusNodes = stepInfo && map
+        ? stepInfo.focus
+            .map((focusId) => map.nodes.find((n) => n.id === focusId))
+            .filter((n): n is NonNullable<typeof n> => Boolean(n))
+            .map((n) => ({ id: n.id, title: n.title, path: n.path, summary: truncate(n.summary, 200), ...(n.warning ? { warning: n.warning } : {}) }))
+        : undefined
+
+      return {
+        output: {
+          ok: true,
+          reviewId: id,
+          ...(step !== undefined ? { step, totalSteps: map?.steps.length } : {}),
+          ...(stepInfo ? { stepTitle: stepInfo.title, focusNodes } : {}),
+          ...(node ? { node } : {}),
+          ...(codePayload ? { code: codePayload } : {}),
+        },
+        summary: stepInfo ? `Step ${step}: ${stepInfo.title}` : step !== undefined ? `Review step ${step}` : `Review node ${node}`,
+        ...(context?.openReview !== id ? { navigate: { type: 'navigate', reviewId: id } } : {}),
+      }
+    }
+
+    case 'review_comment': {
+      if (!seat.reviewNote) throw new Error('Review comments are not available on this host.')
+      const id = resolveReviewId(args.review_id, context, sessionState)
+      if (!id) throw new Error('No active review. Call open_review first or pass review_id.')
+      const text = typeof args.text === 'string' ? args.text.trim() : ''
+      if (!text) throw new Error('Comment text is required.')
+      const intent = args.intent === 'question' ? 'question' : 'comment'
+      const explicitStep = parsePositiveInt(args.step)
+      const explicitNode = typeof args.node === 'string' && args.node.trim() ? args.node.trim() : undefined
+      const wire = !explicitNode && typeof args.wire === 'string' && args.wire.trim() ? args.wire.trim() : undefined
+      const step = explicitStep ?? sessionState?.activeReviewStep
+      const node = wire ? undefined : (explicitNode ?? sessionState?.activeReviewNode)
+      const note = await seat.reviewNote({
+        id,
+        intent,
+        text,
+        ...(step !== undefined ? { step } : {}),
+        ...(node ? { node } : {}),
+        ...(wire ? { wire } : {}),
+      })
+      return {
+        output: { ok: true, reviewId: id, noteId: note.id, intent, text, ...(step !== undefined ? { step } : {}), ...(node ? { node } : {}) },
+        summary: intent === 'question' ? 'Added review question' : 'Added review comment',
+      }
+    }
+
+    case 'review_discuss': {
+      if (!seat.reviewDiscuss) throw new Error('Review discussion agent is not available on this host.')
+      const id = resolveReviewId(args.review_id, context, sessionState)
+      if (!id) throw new Error('No active review. Call open_review first or pass review_id.')
+      const question = typeof args.question === 'string' ? args.question.trim() : ''
+      const res = await seat.reviewDiscuss({ id, ...(question ? { text: question } : {}) })
+      return {
+        output: { ok: true, reviewId: id, hobkin: res.hobkin, started: res.started, reopened: res.reopened, sent: res.sent },
+        summary: `Sent question to review agent ${res.hobkin}`,
+      }
+    }
+
+    case 'review_verdict': {
+      if (!seat.reviewPreview || !seat.reviewVerdict) throw new Error('Review verdicts are not available on this host.')
+      const id = resolveReviewId(args.review_id, context, sessionState)
+      if (!id) throw new Error('No active review. Call open_review first or pass review_id.')
+      const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : ''
+      const rawVerdict = typeof args.verdict === 'string' ? args.verdict.trim().toLowerCase() : ''
+      if (!(REVIEW_VERDICTS as readonly string[]).includes(rawVerdict)) {
+        throw new Error(`Unsupported verdict "${rawVerdict}". Use one of: ${REVIEW_VERDICTS.join(', ')}.`)
+      }
+      const verdict = rawVerdict as Verdict
+      const summary = typeof args.summary === 'string' ? args.summary.trim() : ''
+      const head = sessionState?.activeReviewHead
+
+      if (action === 'preview') {
+        const preview = await seat.reviewPreview({ id, verdict, summary, ...(head ? { head } : {}) })
+        if (sessionState) {
+          sessionState.lastVerdictPreview = {
+            reviewId: id,
+            verdict,
+            summary,
+            confirm: preview.confirm,
+            ...(head ? { head } : {}),
+          }
+        }
+        return {
+          output: {
+            ok: true,
+            previewed: true,
+            reviewId: id,
+            verdict: preview.verdict,
+            lines: preview.lines,
+            ...(preview.note ? { note: truncate(preview.note, 400) } : {}),
+            instruction: 'Read these exact actions aloud to the user and ask for explicit confirmation before calling review_verdict with action="execute" and confirmed_by_user="true".',
+          },
+          summary: `Previewed ${verdict}`,
+        }
+      }
+
+      if (action === 'execute') {
+        const confirmed = args.confirmed_by_user === 'true' || args.confirmed_by_user === true
+        if (!confirmed) {
+          throw new Error('Explicit user confirmation is required. Preview the verdict, read it aloud, and ask the user to confirm first.')
+        }
+        const cached = sessionState?.lastVerdictPreview
+        if (!cached || cached.reviewId !== id || cached.verdict !== verdict) {
+          throw new Error(`No matching preview found for "${verdict}" on ${id}. Call review_verdict with action="preview" first.`)
+        }
+        const finalSummary = summary || cached.summary
+        const executed = await seat.reviewVerdict({
+          id,
+          verdict,
+          summary: finalSummary,
+          confirm: cached.confirm,
+          ...(cached.head ? { head: cached.head } : {}),
+        })
+        if (sessionState) delete sessionState.lastVerdictPreview
+        return {
+          output: { ok: true, executed: true, reviewId: id, verdict, message: executed.message },
+          summary: `Submitted ${verdict}`,
+        }
+      }
+
+      throw new Error('Action must be "preview" or "execute".')
+    }
+
+    case 'navigate_hobkin': {
+      const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : ''
+
+      if (action === 'close_voice') {
+        return {
+          output: { ok: true, closed: 'voice' },
+          summary: 'Closing Voice Mode',
+          navigate: { type: 'navigate', action: 'close-voice' },
+        }
+      }
+
+      if (action === 'close_browser') {
+        const owner = resolveCanvasOwner(seat, context)
+        seat.closeCanvas?.(owner)
+        if (owner !== 'main' && seat.getCanvasState?.('main')?.open) seat.closeCanvas?.('main')
+        return {
+          output: { ok: true, closed: 'browser' },
+          summary: 'Closed browser',
+          navigate: { type: 'navigate', action: 'close-canvas' },
+        }
+      }
+
+      if (action === 'close_review') {
+        if (sessionState) {
+          delete sessionState.activeReviewId
+          delete sessionState.activeReviewMap
+          delete sessionState.activeReviewHead
+          delete sessionState.activeReviewStep
+          delete sessionState.activeReviewNode
+          delete sessionState.lastVerdictPreview
+        }
+        return {
+          output: { ok: true, closed: 'review' },
+          summary: 'Closed review',
+          navigate: { type: 'navigate', action: 'close-review' },
+        }
+      }
+
+      if (action === 'close_settings') {
+        return {
+          output: { ok: true, closed: 'settings' },
+          summary: 'Closed settings',
+          navigate: { type: 'navigate', action: 'close-settings' },
+        }
+      }
+
+      if (action === 'back') {
+        return {
+          output: { ok: true, moved: 'back' },
+          summary: 'Went back',
+          navigate: { type: 'navigate', action: 'back' },
+        }
+      }
+
+      if (action === 'close') {
+        const owner = resolveCanvasOwner(seat, context)
+        const canvasOpen = seat.getCanvasState?.(owner)?.open ?? false
+        if (context?.screen === 'canvas' || (owner !== 'main' && canvasOpen)) {
+          seat.closeCanvas?.(owner)
+          return {
+            output: { ok: true, closed: 'browser' },
+            summary: 'Closed browser',
+            navigate: { type: 'navigate', action: 'close-canvas' },
+          }
+        }
+        if (context?.screen === 'review') {
+          if (sessionState) delete sessionState.activeReviewId
+          return {
+            output: { ok: true, closed: 'review' },
+            summary: 'Closed review',
+            navigate: { type: 'navigate', action: 'close-review' },
+          }
+        }
+        return {
+          output: { ok: true, closed: context?.screen || 'pane' },
+          summary: 'Closed pane',
+          navigate: { type: 'navigate', action: 'close-current' },
+        }
+      }
+
+      const rawReview = typeof args.review_id === 'string' ? args.review_id.trim() : ''
+      if (rawReview) {
+        if (sessionState) sessionState.activeReviewId = rawReview
+        return {
+          output: { ok: true, openedReview: rawReview },
+          summary: `Opened review ${rawReview}`,
+          navigate: { type: 'navigate', reviewId: rawReview },
+        }
+      }
+      const rawAgent = typeof args.agent_id === 'string' ? args.agent_id.trim() : ''
+      if (rawAgent) {
+        const agentId = /^[0-9a-f]{8}$/.test(rawAgent) ? hobkinAgentId(rawAgent) : rawAgent
+        return {
+          output: { ok: true, openedAgent: agentId },
+          summary: `Opened agent ${rawAgent}`,
+          navigate: { type: 'navigate', agentId },
+        }
+      }
+      const rawScreen = typeof args.screen === 'string' ? args.screen : ''
+      const screen = normalizeNavScreen(rawScreen)
+      if (!screen) {
+        throw new Error(`Unsupported screen "${rawScreen}". Choose one of: ${NAVIGABLE_SCREENS.join(', ')}.`)
+      }
+      // Best-effort host nudge only for screens Nudge recognizes; the direct /voice navigate event moves the UI for every screen.
+      try {
+        seat.openScreen(screen)
+      } catch {
+        // Contextual screens (canvas, memory, mind, yolo, ludicrous, etc.) navigate directly via the /voice event below.
+      }
+      return {
+        output: { ok: true, screen },
+        summary: `Opened ${screen}`,
+        navigate: { type: 'navigate', screen },
+      }
+    }
+
+    case 'search_memories': {
+      const all = (await seat.listMemories?.().catch(() => [])) ?? []
+      const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+      const matches = query
+        ? all.filter((m) => `${m.name} ${m.kind} ${m.description} ${m.text ?? ''}`.toLowerCase().includes(query))
+        : all
+      return {
+        output: {
+          count: matches.length,
+          memories: matches.slice(0, 20).map((m) => ({
+            name: m.name,
+            kind: m.kind,
+            description: m.description,
+            ...(query && m.text ? { text: truncate(m.text, 240) } : {}),
+          })),
+        },
+        summary: query ? `Checked memories for "${query}"` : `Checked ${matches.length} memories`,
+      }
+    }
+
+    case 'save_memory': {
+      if (!seat.saveMemory) throw new Error('Saving memories is not available on this host.')
+      const slug = typeof args.name === 'string' ? args.name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') : ''
+      const kind = typeof args.kind === 'string' && (MEMORY_KINDS_SIMPLE as readonly string[]).includes(args.kind) ? args.kind : 'user'
+      const description = typeof args.description === 'string' ? args.description.trim() : ''
+      const text = typeof args.text === 'string' ? args.text.trim() : description
+      if (!slug || !description) throw new Error('Memory name and description are required.')
+      const saved = await seat.saveMemory({ name: slug, kind, description, text })
+      if (!saved.saved) throw new Error(saved.message ?? 'Could not save memory.')
+      return { output: { ok: true, name: slug, kind, description }, summary: `Remembered ${slug}` }
+    }
+
+    case 'list_reports_and_actions': {
+      const data = seat.listReportsAndActions?.() ?? { reports: [], decisions: [], routines: [] }
+      return {
+        output: {
+          unreadReports: data.reports.filter((r) => !r.read).slice(0, 10),
+          recentReports: data.reports.slice(0, 8),
+          pendingActions: data.decisions.slice(0, 10),
+          routines: data.routines.slice(0, 15),
+        },
+        summary: `Checked ${data.reports.length} reports & ${data.decisions.length} actions`,
+      }
+    }
+
+    case 'read_recent_chat': {
+      const messages = (seat.recentChat?.() ?? []).slice(-8).map((m) => ({
+        role: m.role,
+        text: truncate(m.text, 300),
+      }))
+      return {
+        output: { messages },
+        summary: `Read ${messages.length} recent chat messages`,
+      }
+    }
+
+    default:
+      throw new Error(`Unknown voice tool "${name}".`)
+  }
+}

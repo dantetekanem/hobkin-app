@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { openCheck } from '../src/cli/checks.mjs';
 import { buildContext } from '../src/cli/context.mjs';
 import {
-  answerDecision, answeredByUser, decisionRow, fileDecision, findDecision, handDecision, markShown, openDecisions, runDecideCommand, tickDecisionDefaults,
+  answerDecision, answeredByUser, decisionRow, fileDecision, findDecision, handDecision, markShown, openDecisions, recordedDecision, runActionCommand, runDecideCommand, tickDecisionDefaults,
 } from '../src/cli/decisions.mjs';
 import { readEvents } from '../src/cli/events.mjs';
 import { inboxToTell } from '../src/cli/inbox.mjs';
@@ -21,6 +21,28 @@ function home(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+test('generic rebase questions are not filed or answered, but actual conflict choices survive', async t => {
+  const root = home(t);
+  for (const question of ['Should I rebase this branch?', 'How should I finish the rebase of PR #152?', 'Update GitHub PR #122 to the tested rebase at e1af12e?']) {
+    const result = await runDecideCommand(root, ['work', 'project', 'item'], Readable.from([JSON.stringify({ question, choices: yesNo })]));
+    assert.equal(result.suppressed, true);
+    assert.equal(result.answer, undefined);
+    assert.equal(result.id, undefined);
+  }
+  assert.equal(openDecisions(root).length, 0);
+  assert.equal(readEvents(root).some(event => event.type === 'decision_filed'), false);
+  const conflict = fileDecision(root, { question: 'During the rebase, keep the old tax rate or the new tax rate?', choices: [{ value: 'old', label: 'Old tax rate' }, { value: 'new', label: 'New tax rate' }] });
+  assert.equal(openDecisions(root)[0].id, conflict.id);
+  const legacy = { id: 'old-rebase', question: 'Should Hobkin run the full non-browser checks and update only PR #155 if they pass?', tldr: 'The rebase onto main is local.', choices: [{ value: 'local', label: 'Keep the rebase local' }, { value: 'publish', label: 'Run tests and publish' }], key: 'work:project:pr-155-publish-rebase' };
+  appendFileSync(join(root, 'decisions.jsonl'), JSON.stringify(legacy) + '\n');
+  assert.deepEqual(openDecisions(root).map(({ id }) => id), [conflict.id]);
+  const retired = recordedDecision(root, legacy.id);
+  assert.ok(retired.retiredAt);
+  assert.equal(retired.answer, undefined);
+  assert.equal((await runActionCommand(root, ['routine', 'test'], Readable.from([JSON.stringify({ title: 'Should we rebase this branch?' })]))).suppressed, true);
+  assert.equal(openDecisions(root).length, 1);
+});
 
 test('a decision waits, oldest first, until it is answered', t => {
   const root = home(t);

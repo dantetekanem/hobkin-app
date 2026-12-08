@@ -1,0 +1,570 @@
+import { AnimatePresence, motion, type Transition } from 'motion/react'
+import { Check, Loader2, Mic, MicOff, Pause, Play, RefreshCw, SlidersHorizontal, Square, VolumeX, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  VOICE_NAMES,
+  VOICE_PERSONALITY_MAX_CHARS,
+  VOICE_PERSONALITY_STARTERS,
+  VOICE_PRESETS,
+  VOICE_THINKING_LEVELS,
+  voicePresetOf,
+  type VoicePhase,
+} from '#shared/protocol/voice.ts'
+import { stillVariants, useStill } from '@/app/still.ts'
+import { useView } from '@/app/view-store.ts'
+import { Kbd } from '@/components/ui/kbd.tsx'
+import { cn } from '@/lib/utils.ts'
+import { VoiceOrb } from './VoiceOrb.tsx'
+import { sampleVoiceAudioLevels, useVoice } from './store.ts'
+
+/** Frosted flurry glass blur and translucent tint, descending gracefully over the left conversation pane. */
+const FROST_BLUR = 'blur(30px) saturate(160%)'
+const FROST_TINT = 0.68
+const EASE_GLIDE = [0.22, 1, 0.36, 1] as const
+
+const frostArrive: Transition = { duration: 0.72, ease: EASE_GLIDE }
+const frostLeave: Transition = { duration: 0.44, ease: EASE_GLIDE }
+const sheetArrive: Transition = { type: 'spring', duration: 0.9, bounce: 0.06 }
+const sheetLeave: Transition = { duration: 0.42, ease: EASE_GLIDE }
+const orbArrive: Transition = { type: 'spring', duration: 0.96, bounce: 0.1, delay: 0.1 }
+const dockArrive: Transition = { duration: 0.62, ease: EASE_GLIDE, delay: 0.18 }
+
+function phaseLabel(phase: VoicePhase, detail: string | null): string {
+  if (detail && (phase === 'connecting' || phase === 'paused')) return detail
+  switch (phase) {
+    case 'connecting': return 'Connecting…'
+    case 'listening': return 'Listening'
+    case 'thinking': return 'Working…'
+    case 'speaking': return 'Speaking'
+    case 'paused': return 'Paused'
+    case 'error': return 'Voice unavailable'
+    default: return ''
+  }
+}
+
+function ambientWashClass(phase: VoicePhase): string {
+  switch (phase) {
+    case 'thinking':
+      return 'from-[rgba(130,118,255,0.20)] via-[rgba(70,190,255,0.08)] to-transparent'
+    case 'speaking':
+      return 'from-[rgba(117,250,204,0.22)] via-[rgba(155,175,255,0.10)] to-transparent'
+    case 'paused':
+      return 'from-[rgba(150,185,220,0.10)] via-transparent to-transparent'
+    case 'error':
+      return 'from-[rgba(255,105,120,0.14)] via-transparent to-transparent'
+    default:
+      return 'from-[rgba(117,250,204,0.16)] via-[rgba(130,210,255,0.08)] to-transparent'
+  }
+}
+
+export interface VoiceOverlayProps {
+  /** Extra top padding when mounted under the window's macOS traffic lights. */
+  topInset?: boolean
+}
+
+/**
+ * Translucent flurry-blurred hover screen that descends smoothly above the active conversation,
+ * centering the refractive WebGL2 orb with two-way voice controls, live transcript, and tool chips.
+ */
+export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
+  const still = useStill()
+  const open = useVoice((s) => s.open)
+  const phase = useVoice((s) => s.phase)
+  const statusDetail = useVoice((s) => s.statusDetail)
+  const paused = useVoice((s) => s.paused)
+  const error = useVoice((s) => s.error)
+  const errorCode = useVoice((s) => s.errorCode)
+  const keySource = useVoice((s) => s.keySource)
+  const model = useVoice((s) => s.model)
+  const voice = useVoice((s) => s.voice)
+  const thinking = useVoice((s) => s.thinking)
+  const personality = useVoice((s) => s.personality)
+  const opRef = useVoice((s) => s.opRef)
+  const transcript = useVoice((s) => s.transcript)
+  const tools = useVoice((s) => s.tools)
+  const settingsOpen = useVoice((s) => s.settingsOpen)
+  const togglePause = useVoice((s) => s.togglePause)
+  const interrupt = useVoice((s) => s.interrupt)
+  const end = useVoice((s) => s.end)
+  const retry = useVoice((s) => s.retry)
+  const setVoice = useVoice((s) => s.setVoice)
+  const setThinking = useVoice((s) => s.setThinking)
+  const setPersonality = useVoice((s) => s.setPersonality)
+  const setOpRef = useVoice((s) => s.setOpRef)
+  const setSettingsOpen = useVoice((s) => s.setSettingsOpen)
+
+  const [personalityDraft, setPersonalityDraft] = useState(personality)
+  const transcriptRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    setPersonalityDraft(personality)
+  }, [personality])
+
+  useEffect(() => {
+    const el = transcriptRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [transcript])
+
+  // Local keyboard conveniences while the voice hover screen is open: Space pauses/resumes, Escape ends.
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      const inField = Boolean(target && (target.isContentEditable || target.matches('input, textarea, select')))
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (useVoice.getState().settingsOpen) setSettingsOpen(false)
+        else end()
+        return
+      }
+      if (event.code === 'Space' && !inField) {
+        event.preventDefault()
+        event.stopPropagation()
+        togglePause()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, end, togglePause, setSettingsOpen])
+
+  const handleOrbClick = () => {
+    if (phase === 'speaking' || phase === 'thinking') interrupt()
+    else if (phase === 'error') void retry()
+    else togglePause()
+  }
+
+  return (
+    <AnimatePresence>
+      {open ? (
+        <motion.div
+          key="voice-overlay"
+          role="dialog"
+          aria-label="Hobkin Voice Mode"
+          data-voice-overlay
+          className="select-none-chrome absolute inset-0 z-40 flex flex-col overflow-hidden"
+          initial="away"
+          animate="here"
+          exit="away"
+          variants={{ away: { transition: frostLeave }, here: { transition: frostArrive } }}
+        >
+          {/* Layer 1: Progressive flurry frost blur (animated independently so backdrop never pops). */}
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            variants={{
+              away: { backdropFilter: 'blur(0px) saturate(100%)', transition: frostLeave },
+              here: { backdropFilter: FROST_BLUR, transition: frostArrive },
+            }}
+          />
+
+          {/* Layer 2: Translucent glass tint + subtle ambient aurora wash reacting to phase. */}
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-background"
+            variants={{ away: { opacity: 0, transition: frostLeave }, here: { opacity: FROST_TINT, transition: frostArrive } }}
+          />
+          <motion.div
+            aria-hidden="true"
+            className={cn('pointer-events-none absolute inset-0 bg-radial transition-colors duration-500', ambientWashClass(phase))}
+            variants={{ away: { opacity: 0, transition: frostLeave }, here: { opacity: 1, transition: frostArrive } }}
+          />
+
+          {/* Layer 3: Hover glass sheet descending gracefully from above. */}
+          <motion.div
+            className={cn(
+              'relative flex min-h-0 flex-1 flex-col justify-between px-4 pb-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]',
+              topInset ? 'pt-12' : 'pt-4',
+            )}
+            variants={stillVariants(
+              {
+                away: { opacity: 0, transform: 'translateY(-84px) scale(0.965)', transition: sheetLeave },
+                here: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: sheetArrive },
+              },
+              still,
+            )}
+          >
+            {/* Top floating status strip */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 rounded-full border border-border/60 bg-surface/65 px-2.5 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur-md">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 rounded-full transition-colors duration-300',
+                    phase === 'listening' && 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]',
+                    phase === 'speaking' && 'bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.95)]',
+                    phase === 'thinking' && 'bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.9)]',
+                    phase === 'connecting' && 'bg-amber-300 animate-pulse',
+                    phase === 'paused' && 'bg-muted-foreground/60',
+                    phase === 'error' && 'bg-rose-400',
+                  )}
+                />
+                <span className="text-foreground/90">{model}</span>
+                <span className="opacity-75">· {voicePresetOf(voice).label}</span>
+                {keySource ? <span className="opacity-65">· {keySource === '1password' ? '1P' : keySource}</span> : null}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(!settingsOpen)}
+                  aria-label="Voice settings"
+                  aria-pressed={settingsOpen}
+                  className={cn(
+                    'grid size-7 place-items-center rounded-full border border-transparent text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface/80 hover:text-foreground active:scale-[0.96]',
+                    settingsOpen && 'border-border/60 bg-surface/80 text-foreground',
+                  )}
+                >
+                  <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={end}
+                  aria-label="Close voice mode"
+                  className="grid size-7 place-items-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-surface/80 hover:text-foreground active:scale-[0.96]"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* Optional inline settings drawer */}
+            <AnimatePresence>
+              {settingsOpen ? (
+                <motion.div
+                  key="voice-settings"
+                  initial={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-8px) scale(0.98)' }}
+                  animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: { duration: 0.18, ease: [0.23, 1, 0.32, 1] } }}
+                  exit={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-6px) scale(0.98)', transition: { duration: 0.14 } }}
+                  className="mt-2 max-h-[64%] overflow-y-auto rounded-2xl border border-border/70 bg-surface/90 p-3 text-xs shadow-lg backdrop-blur-xl"
+                >
+                  <div className="flex flex-col gap-2.5">
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">Companion brain</div>
+                      <div className="flex flex-wrap gap-1">
+                        {VOICE_THINKING_LEVELS.map((level) => (
+                          <button
+                            key={level}
+                            type="button"
+                            onClick={() => {
+                              setThinking(level)
+                              if (phase !== 'error') void retry()
+                            }}
+                            className={cn(
+                              'rounded-full border px-2.5 py-0.5 text-[11px] capitalize transition-colors',
+                              thinking === level
+                                ? 'border-emerald-400/50 bg-emerald-400/15 text-foreground'
+                                : 'border-border/50 bg-background/40 text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {level}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                        Voice <span className="opacity-70">· {voicePresetOf(voice).tagline}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {VOICE_NAMES.map((candidate) => {
+                          const preset = VOICE_PRESETS[candidate]
+                          return (
+                            <button
+                              key={candidate}
+                              type="button"
+                              title={preset.tagline}
+                              onClick={() => {
+                                setVoice(candidate)
+                                if (phase !== 'error') void retry()
+                              }}
+                              className={cn(
+                                'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                                voice === candidate
+                                  ? 'border-emerald-400/50 bg-emerald-400/15 text-foreground'
+                                  : 'border-border/50 bg-background/40 text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {preset.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+                        <label htmlFor="hobkin-voice-personality" className="text-[11px] font-medium text-muted-foreground">
+                          Personality <span className="opacity-65">(optional)</span>
+                        </label>
+                        <div className="flex flex-wrap gap-1">
+                          {VOICE_PERSONALITY_STARTERS.map((starter) => (
+                            <button
+                              key={starter.id}
+                              type="button"
+                              onClick={() => setPersonalityDraft(starter.prompt)}
+                              className="rounded-full border border-border/50 bg-background/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              {starter.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <textarea
+                        id="hobkin-voice-personality"
+                        rows={2}
+                        maxLength={VOICE_PERSONALITY_MAX_CHARS}
+                        value={personalityDraft}
+                        onChange={(event) => setPersonalityDraft(event.target.value)}
+                        placeholder="e.g. Humor setting 75%, dry deadpan banter, blunt honesty…"
+                        className="w-full resize-y rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5 text-[12px] text-foreground placeholder:text-muted-foreground/60 focus:border-emerald-400/60 focus:outline-none"
+                      />
+                      <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                        {personalityDraft.trim() || personality ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPersonalityDraft('')
+                              setPersonality('')
+                              setSettingsOpen(false)
+                              if (phase !== 'error') void retry()
+                            }}
+                            className="rounded-lg border border-border/60 bg-background/40 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                          >
+                            Clear
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={personalityDraft.trim() === personality}
+                          onClick={() => {
+                            setPersonality(personalityDraft)
+                            setSettingsOpen(false)
+                            if (phase !== 'error') void retry()
+                          }}
+                          className="rounded-lg border border-emerald-400/45 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-emerald-400/25 disabled:opacity-45"
+                        >
+                          Apply & reconnect
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="hobkin-voice-op-ref" className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                        1Password item or <code className="text-[10px]">op://</code> ref <span className="opacity-65">(optional — blank uses ~/.zshrc)</span>
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          id="hobkin-voice-op-ref"
+                          type="text"
+                          value={opRef}
+                          onChange={(event) => setOpRef(event.target.value)}
+                          placeholder="e.g. Gemini API or op://Private/Gemini API/credential"
+                          className="min-w-0 flex-1 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5 text-[12px] text-foreground placeholder:text-muted-foreground/60 focus:border-emerald-400/60 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSettingsOpen(false)
+                            void retry()
+                          }}
+                          className="rounded-lg border border-border/70 bg-surface-2 px-2.5 py-1.5 text-[11px] font-medium text-foreground hover:bg-surface"
+                        >
+                          Reconnect
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+
+            {/* Centerpiece: Refractive WebGL2 Orb + live status + tool pills */}
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 py-2">
+              <motion.div
+                className="relative flex items-center justify-center"
+                variants={stillVariants(
+                  {
+                    away: { opacity: 0, transform: 'translateY(-22px) scale(0.92)', transition: sheetLeave },
+                    here: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: orbArrive },
+                  },
+                  still,
+                )}
+              >
+                <VoiceOrb
+                  phase={phase}
+                  sampleLevels={sampleVoiceAudioLevels}
+                  onClick={handleOrbClick}
+                  size={312}
+                  className="cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400/70"
+                />
+              </motion.div>
+
+              <div className="flex flex-col items-center gap-1.5 text-center">
+                <p role="status" aria-live="polite" className="text-[13px] font-medium tracking-wide text-foreground/90">
+                  {phaseLabel(phase, statusDetail)}
+                </p>
+
+                {/* Live agent control activity chips */}
+                {tools.length > 0 ? (
+                  <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2">
+                    {tools.map((tool) => (
+                      <span
+                        key={tool.id}
+                        className={cn(
+                          'inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-full border px-2.5 py-0.5 text-[11px] backdrop-blur-md',
+                          tool.status === 'running' && 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
+                          tool.status === 'done' && 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200',
+                          tool.status === 'error' && 'border-rose-400/40 bg-rose-500/15 text-rose-200',
+                        )}
+                      >
+                        {tool.status === 'running' ? (
+                          <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+                        ) : tool.status === 'done' ? (
+                          <Check className="size-3 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <X className="size-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">{tool.summary}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Error & inline credential recovery */}
+              {phase === 'error' && error ? (
+                <div className="mt-1 w-full max-w-[340px] rounded-2xl border border-rose-400/35 bg-surface/85 p-3 text-left text-[12px] text-foreground shadow-lg backdrop-blur-xl">
+                  <p className="leading-snug text-rose-200/95">{error}</p>
+                  {errorCode === 'missing_key' ? (
+                    <div className="mt-2.5 flex flex-col gap-2">
+                      <input
+                        type="text"
+                        value={opRef}
+                        onChange={(event) => setOpRef(event.target.value)}
+                        placeholder="1Password item or op://… (or use ~/.zshrc)"
+                        className="w-full rounded-lg border border-border/70 bg-background/70 px-2.5 py-1.5 text-[12px] text-foreground placeholder:text-muted-foreground/60 focus:border-emerald-400/60 focus:outline-none"
+                      />
+                    </div>
+                  ) : null}
+                  <div className="mt-2.5 flex items-center justify-end gap-2">
+                    {errorCode === 'missing_key' || errorCode === 'disabled' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          end()
+                          useView.getState().openScreen('settings')
+                        }}
+                        className="rounded-full border border-border/70 bg-surface-2 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-surface"
+                      >
+                        Open Settings
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => void retry()}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-400/15 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-emerald-400/25"
+                    >
+                      <RefreshCw className="size-3" aria-hidden="true" />
+                      Try again
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Airy fading live transcript */}
+              {transcript.length > 0 && phase !== 'error' ? (
+                <div
+                  ref={transcriptRef}
+                  className="mt-1 max-h-24 w-full max-w-[360px] overflow-y-auto px-2 text-center text-[12px] leading-relaxed [mask-image:linear-gradient(to_bottom,transparent,black_24%,black)]"
+                >
+                  {transcript.slice(-4).map((line) => (
+                    <p
+                      key={line.id}
+                      className={cn(
+                        'py-0.5',
+                        line.role === 'user' ? 'text-muted-foreground' : 'text-foreground/90',
+                      )}
+                    >
+                      {line.text}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Bottom floating frosted control dock */}
+            <motion.div
+              className="flex flex-col items-center gap-2"
+              variants={stillVariants(
+                {
+                  away: { opacity: 0, transform: 'translateY(14px)', transition: sheetLeave },
+                  here: { opacity: 1, transform: 'translateY(0px)', transition: dockArrive },
+                },
+                still,
+              )}
+            >
+              <div className="flex items-center gap-2 rounded-full border border-border/65 bg-surface/75 px-2.5 py-1.5 shadow-lg backdrop-blur-xl">
+                <button
+                  type="button"
+                  onClick={togglePause}
+                  disabled={phase === 'connecting' || phase === 'error'}
+                  aria-label={paused ? 'Resume microphone' : 'Pause microphone'}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.97] disabled:opacity-45',
+                    paused
+                      ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
+                      : 'bg-surface-2/85 text-foreground hover:bg-surface-2',
+                  )}
+                >
+                  {paused ? (
+                    <>
+                      <Play className="size-3.5" aria-hidden="true" />
+                      Resume
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="size-3.5" aria-hidden="true" />
+                      Pause
+                    </>
+                  )}
+                </button>
+
+                {phase === 'speaking' || phase === 'thinking' ? (
+                  <button
+                    type="button"
+                    onClick={interrupt}
+                    aria-label={phase === 'thinking' ? 'Cancel current command' : 'Interrupt speaking'}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-surface-2/85 px-3 py-1.5 text-[12px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-surface-2 active:scale-[0.97]"
+                  >
+                    <VolumeX className="size-3.5" aria-hidden="true" />
+                    {phase === 'thinking' ? 'Cancel' : 'Interrupt'}
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={end}
+                  aria-label="End voice mode"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/18 px-3.5 py-1.5 text-[12px] font-medium text-rose-200 transition-[background-color,transform] duration-150 ease-out hover:bg-rose-500/28 active:scale-[0.97]"
+                >
+                  <Square className="size-3 fill-current" aria-hidden="true" />
+                  End
+                </button>
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] text-muted-foreground/75">
+                <span className="inline-flex items-center gap-1">
+                  {paused ? <MicOff className="size-3" aria-hidden="true" /> : <Mic className="size-3" aria-hidden="true" />}
+                  <Kbd>Space</Kbd> {paused ? 'resume' : 'pause'}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Kbd>⌃⌘E</Kbd> or <Kbd>Esc</Kbd> end
+                </span>
+              </div>
+            </motion.div>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  )
+}

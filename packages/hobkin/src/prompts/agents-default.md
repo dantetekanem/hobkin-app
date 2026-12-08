@@ -18,7 +18,7 @@ When the user tells you to merge, skip agent reviews and their ratings for the n
 
 ## Big work
 
-The main chat checks, confirms and delegates. Everything else, from code and tests to builds, deployments and research, goes to one full Pi session with all permissions, and the main chat never does the work itself:
+The main chat checks, confirms and delegates. Everything else, from code and tests to builds, deployments and research, goes to one owned session, and the main chat never does the work itself:
 
 ```sh
 hobkin session --tier mid --title "Short name" --cwd /absolute/path <<'BRIEF'
@@ -27,6 +27,8 @@ BRIEF
 ```
 
 `--tier` names the model the work needs: `fast` for collecting and searching, `mid` for ordinary features and fixes, `high` for work that spans a system or needs careful analysis, and `max` only when the user asks for it. It returns straight away, so say what you started and carry on. hobkin runs it as a background job: tell the user it is in hobkin's agents list, where they can watch it work and message it.
+
+For one local job on a model the user specified, keep `--tier` and add the exact binding, for example `--engine claude --model fable --effort xhigh`. `hobkin session --help` lists choices and host support. If unavailable, report that rather than substituting another model or changing Settings.
 
 The session the main chat starts, a check and a work run each own the job they were given and see it through. When the job splits, they may hand parts to subagents of their own, and they never start another `hobkin session`.
 

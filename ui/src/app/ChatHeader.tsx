@@ -1,10 +1,12 @@
-import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
+import { useEffect } from 'react'
+import { AudioLines, Brain, History, Moon, Settings2, Sun } from 'lucide-react'
 import { Mark } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
-import { useConnection } from '@/lib/host/index.ts'
+import { useConnection, useHasHost } from '@/lib/host/index.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
+import { useVoice } from '@/features/voice/store.ts'
 import { Spotlight } from './Spotlight.tsx'
 import { originOf, toggleTheme, useTheme } from './theme.ts'
 import { useView } from './view-store.ts'
@@ -28,6 +30,14 @@ export function ChatHeader() {
   const toggleSettings = useView((view) => view.toggleSettings)
   const settingsOpen = useView((view) => view.screen === 'settings')
   const mindOpen = useView((view) => view.screen === 'mind')
+  const hasHost = useHasHost()
+  const voiceEnabled = useVoice((state) => state.enabled)
+  const voiceOpen = useVoice((state) => state.open)
+  const toggleVoice = useVoice((state) => state.toggle)
+  const loadVoiceConfig = useVoice((state) => state.loadConfig)
+  useEffect(() => {
+    if (hasHost) void loadVoiceConfig()
+  }, [hasHost, loadVoiceConfig])
   // The dot says how the window is linked to hobkin: live, looking, or not at all. Away from live it says so in a word.
   const connection = useConnection()
   const said = connection.detail ? `${connection.label}. ${connection.detail}` : connection.label
@@ -53,6 +63,27 @@ export function ChatHeader() {
         ) : null}
       </div>
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      {voiceEnabled ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={toggleVoice}
+                aria-label="Voice mode"
+                aria-pressed={voiceOpen}
+                className={round(voiceOpen)}
+              />
+            }
+          >
+            <AudioLines className="size-4" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>
+            Voice mode <Kbd>⌃⌘E</Kbd>
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
       {/* Hobkin's mind: the main agent at work, on the canvas beside the chat. */}
       <Tooltip>
         <TooltipTrigger

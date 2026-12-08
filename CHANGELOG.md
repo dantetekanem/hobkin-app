@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.12 — 2026-12-08
+
+- Added opt-in two-way **Voice Mode** (`⌃⌘E`) powered by Gemini 4 Live with a frosted hover sheet and refractive WebGL2 orb over the left conversation pane, Settings → Voice mode setup (owner-only `~/.hobkin/voice.json`, `~/.zshrc`, or optional 1Password Touch ID), seven curated Gemini voices (defaulting to Tars), and a custom Personality field.
+- Voice Mode acts as a live Mission-Control Conductor: it delegates complex tasks to parallel agents (`tier`, `gemini`/`antigravity`, `claude`, `pi`, `xhigh`, and read-only discussion mode), delivers proactive agent completions only during quiet pauses while strictly prioritizing your live speech, supports instant barge-in with in-flight command cancellation, opens and closes Hobkin pages and windows, renders raw HTML directly as interactive browser pages, and walks through PR/change reviews step by step with comments and confirmed verdicts.
+- Native Canvas browser controls now reject `css:` clicks on un-interactive elements with clickable ref suggestions, and Hobkin can serve raw HTML or promote drawing canvases straight into interactive browser pages.
+- Preserved pinned session engines across Claude Code and Antigravity runs, retired automatic autonomy-level promotion prompts in favor of telemetry-only clean streaks, and suppressed generic routine rebase prompts as status instead of blocking decisions.
+
 ## 0.5.11 — 2026-12-07
 
 - The sidebar and agent dividers show a hand when you can grab them. Dragging a divider resizes the panes without selecting text or opening the Comment/Copy menu. Text inside the panes remains selectable.

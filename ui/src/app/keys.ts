@@ -8,6 +8,7 @@ import { promptPress, talkBoxOf, useAgentPrompt } from '@/features/chat/prompt-t
 import { agentGroups } from '@/features/hobkins/list.ts'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
+import { useVoice } from '@/features/voice/store.ts'
 import { useNerdStats } from '@/features/settings/nerd-stats-store.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { pressEndOf } from '@/features/work/end-agent.ts'
@@ -202,6 +203,9 @@ function perform(action: KeyAction): boolean {
     case 'toggle-mind':
       toggleMind()
       return true
+    case 'toggle-voice':
+      useVoice.getState().toggle()
+      return true
     case 'toggle-blocks':
       useBlocks.getState().toggleAll()
       return true
@@ -275,6 +279,19 @@ export function useFrameKeys(): void {
       void invoke('agent_end_key', { receiver: null }).catch(() => {})
     }
   }, [agent])
+  useEffect(() => {
+    if (!inMacWindow()) return
+    const receiver = new Channel<void>()
+    receiver.onmessage = () => {
+      useVoice.getState().toggle()
+    }
+    // Older shells fall back to the DOM listener in key-map.ts; a rebuilt shell routes Ctrl+Cmd+E even past a focused child browser.
+    void invoke('voice_toggle_key', { receiver }).catch(() => {})
+    return () => {
+      receiver.onmessage = () => {}
+      void invoke('voice_toggle_key', { receiver: null }).catch(() => {})
+    }
+  }, [])
   useEffect(() => {
     // A reload restores an agent too; startup focus must not look like a request to leave it.
     if (useView.getState().screen === 'agent') requestCanvasFocus()

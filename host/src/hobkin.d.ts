@@ -173,6 +173,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     runHarness?: (request: HarnessRequest, options?: unknown) => Promise<unknown>
     /** Whether the harness given takes a request to start a durable hobkin's process ahead of its turn. hobkin's own does. */
     harnessWarms?: boolean
+    /** This host understands pinned local job requests at the native Claude adapter. */
+    claudeSessionPins?: boolean
     sessionDependencies?: unknown
     askQuestion?: (request: QuestionRequest, signal?: AbortSignal) => Promise<QuestionAnswer>
     showDone?: (row?: unknown) => void

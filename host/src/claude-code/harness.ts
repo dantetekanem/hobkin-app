@@ -77,6 +77,8 @@ export interface ClaudeHarnessOptions {
 type Signal = 'SIGTERM' | 'SIGKILL'
 
 export interface ClaudeRunSetup {
+  /** A pinned job records only the binding acknowledged by its own Claude process. */
+  pinned?: boolean
   onBinding?: ReportBinding
   /** The claude program. */
   claude: string
@@ -123,7 +125,7 @@ export interface ClaudeHarnessResult {
   status: 'completed' | 'failed' | 'interrupted'
   text: string
   cost: { usd: number; kind: 'estimate'; cumulative: true; sessionId: string } | null
-  model: string
+  model?: string
   effort: string | undefined
   sessionId: string | null
   freshSession: true
@@ -372,8 +374,7 @@ export async function runClaudeHarness(request: ClaudeHarnessRequest, options: C
     runId: request.id,
     purpose: request.purpose,
     scheduleId: request.scheduleId,
-    model: settings.model === 'default' ? null : settings.model,
-    effort: levelOf(settings.effort, request) ?? null,
+    ...(setup.pinned ? {} : { model: settings.model === 'default' ? null : settings.model, effort: levelOf(settings.effort, request) ?? null }),
     turn: options.turn,
   })
   return timed(await runTurn(request, options, setup, timing), timing, options.metricsRoot)
@@ -387,8 +388,8 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
     status: 'failed',
     text: '',
     cost: null,
-    model: `claude-code/${settings.model}`,
-    effort: request.effort,
+    ...(setup.pinned ? {} : { model: `claude-code/${settings.model}` }),
+    effort: setup.pinned ? undefined : request.effort,
     sessionId: null,
     freshSession: true,
   }
@@ -582,6 +583,10 @@ async function runClaudeProcess(
     // Only identifiers cross into the window. A launch flag is not a runtime effort reading.
     reportedModel = typeof value === 'string' && /^[\w-][\w.:\[\]-]{0,159}$/.test(value) ? value : null
     const level = typeof effort === 'string' && EFFORTS.get(effort) === effort ? effort : acknowledgedEffort
+    if (setup.pinned) {
+      result.model = reportedModel ? `claude-code/${reportedModel}` : undefined
+      result.effort = level ?? undefined
+    }
     setup.onBinding?.(reportedModel, level)
   }
   const changeBinding: ClaudeChild['changeBinding'] = async ({ model, effort }) => {
@@ -594,7 +599,7 @@ async function runClaudeProcess(
       await askClaude({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } })
       holds.effort = effort
       acknowledgedEffort = effort
-      setup.onBinding?.(reportedModel, effort)
+      reportModel(reportedModel, effort)
     }
     return { model: `claude-code/${holds.model}`, effort: holds.effort }
   }
@@ -728,7 +733,7 @@ async function runClaudeProcess(
   emit(rest.events)
 
   result.sessionId = stream.sessionId
-  if (stream.model) result.model = `claude-code/${stream.model}`
+  if (!setup.pinned && stream.model) result.model = `claude-code/${stream.model}`
   if (stream.sessionId) result.tokens = stream.tokens
   const context = stream.context
   if (context) result.context = reading(context)

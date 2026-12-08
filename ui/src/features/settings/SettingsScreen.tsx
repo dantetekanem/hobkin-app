@@ -55,6 +55,7 @@ import { defaultToolColor, TOOL_COLORS, toolColorKey, validToolName } from './to
 import { usageSwitch, useUsageUpload } from './usage-upload.ts'
 import { readWorkingVerbs, verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
 import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
+import { VoiceTile } from './VoiceTile.tsx'
 
 /**
  * Settings, as hobkin's desk: each setting is a small living scene, and the scene is the control.
@@ -101,6 +102,7 @@ export function SettingsScreen() {
         <PetTile />
         <MovementTile />
         <SoundTile />
+        <VoiceTile />
         <MessageRevealTile />
         <WorkingVerbsTile />
         <Keys />

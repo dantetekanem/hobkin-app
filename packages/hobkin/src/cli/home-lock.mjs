@@ -42,8 +42,19 @@ export function lockHolderGone(directory) {
   }
 }
 
+/** Only the host holding this home's current lock can advertise support. A stale receipt after close is not enough. */
+export function supportsClaudeSessionPins(directory) {
+  try {
+    const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
+    return holder.claudeSessionPins === true && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
+      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid);
+  } catch {
+    return false;
+  }
+}
+
 /** Takes the lock on `directory` and returns its release, or fails with `LOCKED` while another process holds it. */
-export async function lockHome(directory, { onCompromised }) {
+export async function lockHome(directory, { onCompromised, claudeSessionPins = false }) {
   const take = () => lockfile.lock(directory, { retries: 0, stale: STALE_MS, update: UPDATE_MS, onCompromised }).catch(error => {
     throw error.code === 'ELOCKED' ? Error(LOCKED) : error;
   });
@@ -60,7 +71,7 @@ export async function lockHome(directory, { onCompromised }) {
     release = await take();
   }
   try {
-    writeFileSync(holderPath(directory), `${JSON.stringify({ pid: process.pid, lock: lockNow(directory) })}\n`, { mode: 0o600 });
+    writeFileSync(holderPath(directory), `${JSON.stringify({ pid: process.pid, lock: lockNow(directory), ...(claudeSessionPins === true ? { claudeSessionPins } : {}) })}\n`, { mode: 0o600 });
   } catch {
     // Without it, a holder that is killed keeps the home shut for the 5 minutes, as before.
   }
