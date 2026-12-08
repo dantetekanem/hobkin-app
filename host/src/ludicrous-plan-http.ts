@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { LudicrousRun, LudicrousState } from '#shared/protocol/ludicrous.ts'
+import type { LudicrousPlan, LudicrousRun, LudicrousState } from '#shared/protocol/ludicrous.ts'
 
 /** A currently installed live owner's already published screen view. No planner or refresh callback. */
 export interface LudicrousPlanSeat {
@@ -16,13 +16,12 @@ const id = (value: string, pattern = idPattern) => typeof value === 'string' && 
 const unique = (values: string[]) => new Set(values).size === values.length
 
 /** Copy every nested public field explicitly. The plan file's checks, commands and extensions aren't a CLI surface. */
-function project(run: LudicrousRun) {
-  const { plan, phase } = run
+export function projectPublishedPlan(plan: LudicrousPlan, title = ''): LudicrousPlan | null {
   // Bound aggregate text before constructing or serializing an oversized receipt.
   let textLength = 0
   const words = (value: string) => typeof value === 'string' && value.length <= 16384 && (textLength += value.length) <= 1024 * 1024 && !controls.test(value.replace(/[\n\t]/g, ''))
   const optionalWords = (value: string | null) => value === null || words(value)
-  if (run.planned !== true || !plan || (phase !== 'plan-ready' && phase !== 'stopped') || !id(run.id) || !id(run.slug) || !words(run.name) || ![30, 50, 100].includes(run.tier)) return null
+  if (!words(title)) return null
   if (!Array.isArray(plan.areas) || !plan.areas.length || plan.areas.length > 24 || !Array.isArray(plan.questions) || plan.questions.length > 128) return null
   const areas = plan.areas.map(({ id: area, name, depends, summary }) => {
     if (!id(area, areaPattern) || !words(name) || !Array.isArray(depends) || depends.length > 24 || !depends.every(each => id(each, areaPattern)) || !optionalWords(summary)) throw Error('invalid plan')
@@ -41,7 +40,14 @@ function project(run: LudicrousRun) {
     return { id: question, question: text, options: choices, pick, why }
   })
   if (!unique(questions.map(question => question.id))) return null
-  return { id: run.id, slug: run.slug, name: run.name, phase, planned: true, tier: run.tier, plan: { areas, questions } }
+  return { areas, questions }
+}
+
+function project(run: LudicrousRun) {
+  const { phase } = run
+  if (run.planned !== true || !run.plan || (phase !== 'plan-ready' && phase !== 'stopped') || !id(run.id) || !id(run.slug) || typeof run.name !== 'string' || ![30, 50, 100].includes(run.tier)) return null
+  const plan = projectPublishedPlan(run.plan, run.name)
+  return plan && { id: run.id, slug: run.slug, name: run.name, phase, planned: true, tier: run.tier, plan }
 }
 
 /** Fixed, authenticated, loopback-only read; never dispatches a command. */

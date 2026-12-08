@@ -125,9 +125,17 @@ test('a project with no remote keeps its branch here, and its hold lets go once 
   assert.deepEqual(await releaseHolds(root, { gh: prOn('OPEN') }), ['harbor']);
 });
 
-test('no hobkin command an agent can run starts or stops a run', async t => {
-  const { root } = home(t);
+test('public Ludicrous commands cannot start or stop a run without a live confirming host', async t => {
+  const { root, folder } = home(t);
   await assert.rejects(runWorkCommand(root, ['ludicrous', 'plan']), /Usage: hobkin work/);
-  const help = execFileSync(process.execPath, [MAIN, 'help'], { encoding: 'utf8' });
-  assert.doesNotMatch(help, /ludicrous/i);
+  const options = { encoding: 'utf8', env: { ...process.env, HOBKIN_TURN: '', HOBKIN_HOME: root }, stdio: ['ignore', 'pipe', 'pipe'] };
+  const help = execFileSync(process.execPath, [MAIN, 'help'], options);
+  assert.match(help, /Starting planners and approving a build are separate confirmed actions/);
+  const idea = join(root, 'idea.txt');
+  writeFileSync(idea, 'Fixture');
+  const command = (...args) => execFileSync(process.execPath, [MAIN, 'ludicrous', ...args, '--home', root], options);
+  assert.throws(() => command('plan', 'harbor', '--tier', '30', '--idea-file', idea), /host|running/i);
+  assert.throws(() => command('stop', 'fixture-run'), /host|running/i);
+  assert.equal(readRun(root), null);
+  assert.equal(git(folder, 'branch', '--show-current'), 'main');
 });

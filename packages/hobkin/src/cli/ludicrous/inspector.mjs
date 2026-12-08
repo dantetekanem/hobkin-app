@@ -6,13 +6,14 @@ import { isGoal, readProject } from '../work/store.mjs';
 import { machineTiers, measureComputer, PHASES, readRun, TIERS } from './run.mjs';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { readPublishedPlan, formatPublishedPlan, validPlanRunId } from './plan-view-client.mjs';
+import { LUDICROUS_CONTROL_HELP, runLudicrousControl } from './control-commands.mjs';
 
-export const LUDICROUS_INSPECT_HELP = `Ludicrous mode (read only)
+export const LUDICROUS_INSPECT_HELP = `Ludicrous mode (read only) — inspections
   ludicrous status [--json]       show the selected home's saved run; not live activity
   ludicrous tiers [--json]        measure local agent tiers without optional MCP servers
   ludicrous check PROJECT [--json]  check a registered project's Git working folder without changing it
   ludicrous plan show RUN [--json]  read an already-published plan from the selected live host
-Creating plans, approval, starting and stopping are not available here.\n`;
+\nLudicrous mode (controls)\n${LUDICROUS_CONTROL_HELP}`;
 
 const execute = promisify(execFile);
 const slugPattern = /^[a-z0-9][a-z0-9-]{0,59}$/;
@@ -127,12 +128,13 @@ function format(command, result) {
 export async function runLudicrousInspect(root, args) {
   const [command, ...rest] = args;
   if (!command || (['help', '--help', '-h'].includes(command) && rest.length === 0)) return LUDICROUS_INSPECT_HELP;
-  if (command === 'plan') {
+  if (command === 'plan' && rest[0] === 'show') {
     const [operation, run, ...flags] = rest;
     if (operation !== 'show' || !validPlanRunId(run) || (flags.length && (flags.length !== 1 || flags[0] !== '--json'))) throw Error(LUDICROUS_INSPECT_HELP);
     const result = await readPublishedPlan(root, run);
     return flags.length ? `${JSON.stringify(result, null, 2)}\n` : formatPublishedPlan(result);
   }
+  if (['preflight', 'plan', 'answers', 'go', 'resume', 'stop', 'follow'].includes(command)) return await runLudicrousControl(root, args);
   if (!['status', 'tiers', 'check'].includes(command)) throw Error(`Unknown Ludicrous mode inspection command.\n${LUDICROUS_INSPECT_HELP}`);
   const json = rest.includes('--json');
   const operands = rest.filter(arg => arg !== '--json');

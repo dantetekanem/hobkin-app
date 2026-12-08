@@ -5,7 +5,8 @@ import { atomicJson } from '../config.mjs';
 import { requestCancel, submitJob } from '../pool/coordinator.mjs';
 import { isEnded, patchFile, readJob, writePrivate } from '../pool/jobs.mjs';
 import { poolMachines } from '../pool/machines.mjs';
-import { MOST_BRIEF_BYTES, SHA256, UUID, newJobId, sha256 } from '../pool/protocol.mjs';
+import { MACHINE_NAME, MOST_BRIEF_BYTES, SHA256, UUID, newJobId, sha256 } from '../pool/protocol.mjs';
+import { assertControlRun } from './control-checkout.mjs';
 import { fingerprint } from '../pool/profile-wire.mjs';
 import { projectOf } from '../pool/source.mjs';
 import { readJson, readProject } from '../work/store.mjs';
@@ -48,8 +49,9 @@ function checkout(root, run) {
   return project.key;
 }
 
-function allowedMachine(root, selected, project, { available = false } = {}) {
-  const machine = poolMachines(root)[selected?.name];
+function allowedMachine(root, selected, { available = false } = {}) {
+  const machines = poolMachines(root);
+  const machine = Object.hasOwn(machines, selected?.name) && machines[selected.name];
   check(machine && !machine.revokedAt && UUID.test(selected.workerId ?? '') && machine.workerId === selected.workerId
     && typeof selected.pairedAt === 'string' && machine.pairedAt === selected.pairedAt && SHA256.test(selected.pairingId ?? '')
     && machine.pairingId === selected.pairingId, 'The displayed packet worker is no longer the same approved pairing.');
@@ -58,22 +60,37 @@ function allowedMachine(root, selected, project, { available = false } = {}) {
   return fingerprint(machine.link);
 }
 
-export function grantPacketWorker(root, runId, selected) {
+/** Advisory only: a named worker must resolve to a single available packet pairing, without contacting it or granting any job. */
+export function packetDestination(root, name) {
+  check(typeof name === 'string' && MACHINE_NAME.test(name), 'Unknown packet worker.');
+  const machines = poolMachines(root), machine = Object.hasOwn(machines, name) && machines[name];
+  check(machine?.name === name, 'Unknown packet worker.');
+  const { workerId, pairedAt, pairingId } = machine;
+  const target = { name, workerId, pairedAt, pairingId };
+  return { target, endpointId: allowedMachine(root, target, { available: true }) };
+}
+
+export function inspectPacketGrant(root, runId, selected) {
   const run = readRun(root);
   check(run?.id === runId && run.planned && ['plan-ready', 'stopped'].includes(run.phase), 'Go needs the exact ready or stopped run displayed in the window.');
   check(!active(root, run).length, 'Another packet attempt still has an unknown outcome.');
   const plan = readPlan(run.folder);
   check(plan && !plan.mcpServers?.length, 'This plan cannot use the file-only external packet profile.');
   const project = checkout(root, run);
-  const endpointId = allowedMachine(root, selected, project, { available: true });
+  const endpointId = allowedMachine(root, selected, { available: true });
   const { name, workerId, pairedAt, pairingId } = selected;
-  return { id: randomUUID(), runId, project, branch: run.branch, name, workerId, pairedAt, pairingId, endpointId };
+  return { runId, project, branch: run.branch, name, workerId, pairedAt, pairingId, endpointId };
 }
 
-function assertGrant(root, run) {
+export function grantPacketWorker(root, runId, selected) {
+  return { id: randomUUID(), ...inspectPacketGrant(root, runId, selected) };
+}
+
+export function assertGrant(root, run) {
+  assertControlRun(root, run);
   const grant = run.workerGrant;
   check(run.approved && grant?.runId === run.id && grant.branch === run.branch && grant.project === checkout(root, run), 'The packet grant no longer matches the run.');
-  check(allowedMachine(root, grant, grant.project) === grant.endpointId, 'The approved worker endpoint changed.');
+  check(allowedMachine(root, grant) === grant.endpointId, 'The approved worker endpoint changed.');
   return grant;
 }
 

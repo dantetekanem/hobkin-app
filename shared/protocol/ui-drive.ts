@@ -1,5 +1,6 @@
 import { isUiDriveSettingsAction, isUiDriveSettingsView, type LiveSettingsAction, type UiDriveSettingsReceipt } from './ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, type OpenWorkAction, type WorkReceipt } from './ui-drive-work.ts'
+import { isUiDriveLudicrousAction, isUiDriveLudicrousView, type OpenLudicrousAction, type LudicrousReceipt } from './ui-drive-ludicrous.ts'
 import { INTEGRATION_ID } from '../integration/manifest.ts'
 
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
@@ -33,7 +34,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -99,6 +100,7 @@ export interface UiDriveView {
   /** Request-only settings evidence. */
   settings?: UiDriveSettingsReceipt
   work?: WorkReceipt
+  ludicrous?: LudicrousReceipt
   integrationRoute?: { id: string; screen: string }
   integrationMenu?: { id: string; screen: string; visible: boolean }
   integrationCapabilities?: UiDriveIntegrationCapabilities
@@ -147,6 +149,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'open': return keys(value, 'kind', 'screen') && isUiDriveScreen(value.screen)
     case 'click': return keys(value, 'kind', 'ref') && isUiDriveRef(value.ref)
     case 'shell': return isUiDriveShellAction(value)
+    case 'open-ludicrous': return isUiDriveLudicrousAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
     default: return isUiDriveSettingsAction(value)
   }
@@ -244,6 +247,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
+  if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)
   const route = value.integrationRoute
   if (Object.hasOwn(value, 'integrationRoute') && (!record(route) || !keys(route, 'id', 'screen') || !integrationId(route.id) || !identifier(route.screen))) return false
   const namedSelection = record(route) && value.selection === `integration-screen:${route.screen}`

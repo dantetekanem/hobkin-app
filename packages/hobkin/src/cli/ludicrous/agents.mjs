@@ -64,8 +64,9 @@ async function ages(pids) {
  * says which run it is; its age does. A group whose leader went and whose number came back to another program started at another time,
  * and is left alone.
  */
-export async function groupsLeft(recorded, { now = Date.now() } = {}) {
-  const running = await ages(recorded.map(agent => agent.pid).filter(Boolean));
+export async function groupsLeft(recorded, { now = Date.now(), runId, directory } = {}) {
+  const ours = directory ? new Set(await marked(runId, { directory })) : null;
+  const running = await ages(recorded.map(agent => agent.pid).filter(pid => pid && (!ours || ours.has(pid))));
   const stillOurs = ({ pid, startedAt }) => {
     const age = running.get(pid);
     if (age === undefined || !startedAt) return false;
@@ -78,17 +79,21 @@ export async function groupsLeft(recorded, { now = Date.now() } = {}) {
  * The processes whose environment carries this run's mark. It reads every process's environment in memory and keeps only the pids, so
  * nothing of another program's environment is ever written down.
  */
-export async function marked(runId, { self = process.pid } = {}) {
-  const needle = ` ${MARK}=${runId}`;
-  return (await table('pid=,command=', { environment: true }))
-    .filter(line => line.includes(needle))
+export async function marked(runId, { self = process.pid, directory, rows = () => table('pid=,command=', { environment: true }) } = {}) {
+  // A run id is only unique *within* its home, and may prefix a later run id. Match full environment values, not substrings.
+  const field = (line, key, value) => {
+    const needle = ` ${key}=${value}`, index = line.indexOf(needle);
+    return index !== -1 && /^(?:$|\s+[A-Za-z_][A-Za-z0-9_]*=)/.test(line.slice(index + needle.length));
+  };
+  return (await rows())
+    .filter(line => field(line, MARK, runId) && (!directory || field(line, 'LUDICROUS_RUN', directory)))
     .map(line => Number(line.trim().split(/\s+/, 1)[0]))
     .filter(pid => pid !== self);
 }
 
 /** Kills each marked process that is still running, after its group went. Answers how many it found. */
-export async function sweep(runId, { kill = pid => process.kill(pid, 'SIGKILL') } = {}) {
-  const left = await marked(runId);
+export async function sweep(runId, { kill = pid => process.kill(pid, 'SIGKILL'), directory } = {}) {
+  const left = await marked(runId, { directory });
   for (const pid of left) {
     try {
       kill(pid);

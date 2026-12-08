@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
+import { test } from 'node:test'
+import { createServer } from 'node:http'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { WebSocket } from 'ws'
+import { isUiDriveAction, isUiDriveView, type UiDriveAction } from '#shared/protocol/ui-drive.ts'
+import { parseUiDrive, runUiDrive } from '../../packages/hobkin/src/cli/ui-drive.mjs'
+import { UiDrive } from '../src/ui-drive.ts'
+
+const common = {revision:3, visible:true, focus:null, selection:null, overlay:null}
+const matrix = [
+  {args:['settings','--section','movement','--json'], view:{...common, screen:'settings', focus:'screen', settings:{kind:'open-settings',status:'applied',section:'movement'}}},
+  {args:['work','--project','alpha','--section','queue','--item','item:alpha:123','--json'], view:{...common, screen:'work', overlay:'detail-queue', overlayStack:['detail-queue'], work:{tab:'work',section:'queue',project:'alpha',item:'item:alpha:123'}}},
+  {args:['ludicrous','--source','run','--project','alpha','--run','run-one','--phase','plan-ready','--json'], view:{...common, screen:'ludicrous', overlayStack:[], ludicrous:{source:'run',project:'alpha',run:'run-one',phase:'plan-ready'}}},
+]
+const ordinary: UiDriveAction[] = [{kind:'state'},{kind:'read'},{kind:'open',screen:'work'},{kind:'click',ref:'fixture'},{kind:'shell',op:'trail'}]
+
+test('Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(),'ui-receipt-families-')))
+  t.after(() => rmSync(home,{recursive:true,force:true}))
+  mkdirSync(join(home,'client'))
+  let returned:unknown
+  const server = createServer((req,res) => { req.resume(); res.setHeader('content-type','application/json'); res.end(JSON.stringify({ok:true, windowId:'fixture-window',home,view:returned})) })
+  t.after(() => server.close())
+  server.listen(0,'127.0.0.1'); await once(server,'listening')
+  writeFileSync(join(home,'client','host.json'),JSON.stringify({port:(server.address() as {port:number}).port,token:'fixture-token'}))
+  const drive = new UiDrive({root:home,captureEpoch:()=> 'fixture'})
+  t.after(()=>drive.close())
+  let id=''
+  const socket = Object.assign(new EventEmitter(),{OPEN:1,readyState:1,send:(text:string)=>{id=JSON.parse(text).id}}) as unknown as WebSocket
+  drive.open(socket,'/?ui=1')
+  const run = (action:UiDriveAction, view:unknown) => {
+    const pending=drive.run(action,drive.home!)
+    const message={type:'ui-receipt',id,ok:true,view}
+    drive.receipt(socket,message,JSON.stringify(message))
+    return pending
+  }
+  for (const entry of matrix) {
+    const parsed=parseUiDrive('open',entry.args)
+    assert.ok('action' in parsed && isUiDriveAction(parsed.action))
+    assert.ok(isUiDriveView(entry.view))
+    for (const candidate of matrix) {
+      returned=candidate.view
+      const result=await run(parsed.action,returned)
+      if(entry===candidate) {
+        assert.ok(result.ok)
+        assert.deepEqual(JSON.parse(await runUiDrive(home,parsed)).view,returned)
+      } else {
+        assert.equal(result.ok,false)
+        await assert.rejects(runUiDrive(home,parsed),/Invalid UI/)
+        const conflicting: unknown = {...candidate.view,...entry.view}
+        assert.equal(isUiDriveView(conflicting),false)
+        assert.equal((await run(parsed.action,conflicting)).ok,false)
+        returned=conflicting
+        await assert.rejects(runUiDrive(home,parsed),/Invalid UI/)
+      }
+    }
+    returned=entry.view
+    for(const action of ordinary) {
+      assert.equal((await run(action,returned)).ok,false)
+      await assert.rejects(runUiDrive(home,{action,json:true}),/Invalid UI/)
+    }
+  }
+})

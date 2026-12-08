@@ -123,6 +123,8 @@ import { ReminderReader, reminderHandlers } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
 import { ludicrousPlanHttp } from './ludicrous-plan-http.ts'
+import { hasLudicrousOperations, LudicrousOperations } from './ludicrous-operations.ts'
+import { ludicrousOperationsHttp } from './ludicrous-operations-http.ts'
 import { OperatorHome } from './operator-home.ts'
 import { McpOperator } from './mcp-operator.ts'
 import { mcpOperatorHttp } from './mcp-operator-http.ts'
@@ -753,6 +755,18 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
   }
   const serveMcpOperator = mcpOperatorHttp(token, mcpSeat, new McpOperator({ capture: mcpSeat, read: () => integrations.operatorRead() }))
+  const ludicrousSeat = () => {
+    const binding = operatorExecution()
+    if (!binding) return null
+    const { directories, execution } = binding
+    const conductor = execution.app.ludicrous
+    if (!hasLudicrousOperations(conductor)) return null
+    return { home: directories.home, root: directories.dataRoot, epoch: execution.epoch, conductor, state: ludicrous.publishedFor(conductor) }
+  }
+  const serveLudicrousOperations = ludicrousOperationsHttp(token, ludicrousSeat, new LudicrousOperations({
+    capture: ludicrousSeat,
+    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+  }))
   const serveLudicrousPlan = ludicrousPlanHttp(token, () => {
     const home = uiDrive.home
     const execution = owner.captureExecution()
@@ -1679,6 +1693,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveIntegrationControl(request, response) ||
       serveMcpOperator(request, response) ||
       serveLudicrousPlan(request, response) ||
+      serveLudicrousOperations(request, response) ||
       serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||

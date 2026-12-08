@@ -5,11 +5,13 @@ import { atomicJson } from '../config.mjs';
 import { nameOf } from '../work/names.mjs';
 import { holdForLudicrous, isGoal, readJson, readProject, readProjects } from '../work/store.mjs';
 import { defaultBranch, gitOrNothing, gitWithin } from '../work/tree.mjs';
+import { controlGit, projectCheckout, requireClean, runFields } from './control-checkout.mjs';
+import { answersChangePlan, ROUND_OF } from './planning.mjs';
 
 /**
  * Ludicrous mode (076): one run at a time builds a whole project with a full tier of agents. This file holds the run's record in hobkin's
  * home (`ludicrous/<run>/run.json`), its phases, the machine tier and the hold that keeps Work off the project. The conductor
- * (`conductor.mjs`) starts and stops the agents, and only the window calls any of it.
+ * (`conductor.mjs`) starts and stops the agents. The window and the pinned native confirmation path enter the same transitions.
  */
 
 /** How many Ludicrous agents run at once. A compute setting: the plan and the quality are the same at each, only the time and the load differ. */
@@ -50,7 +52,7 @@ export function writeRun(root, run) {
 /** A change to the run, written at once, so a restart finds the run as it stood. */
 export const changeRun = (root, run, change) => writeRun(root, { ...run, ...change });
 
-export const underWay = run => UNDER_WAY.includes(run?.phase);
+export const underWay = run => run?.stopPending === true || UNDER_WAY.includes(run?.phase);
 
 /** How long the run has built, stopped stretches left out. */
 export const buildingMs = (run, now = Date.now()) => (run.builtMs ?? 0) + (run.buildingSince ? Math.max(0, now - Date.parse(run.buildingSince)) : 0);
@@ -112,8 +114,12 @@ const DIRTY = 'This folder has uncommitted changes. Ludicrous works in it on its
 export async function folderState(root, slug) {
   const project = readProject(root, slug);
   if (!project?.path || !existsSync(project.path)) return { clean: false, reason: `${project ? nameOf(project) : slug} has no folder on this computer.` };
-  const changes = await gitOrNothing(project.path, 'status', '--porcelain', '--untracked-files=normal');
-  return changes ? { clean: false, reason: DIRTY } : { clean: true, reason: null };
+  try {
+    requireClean(projectCheckout(root, slug));
+    return { clean: true, reason: null };
+  } catch (error) {
+    return { clean: false, reason: error.code === 'dirty' ? DIRTY : 'Git could not verify a clean working tree in the registered project folder.' };
+  }
 }
 
 // A branch an earlier run left keeps its name, so a new run takes the next free one.
@@ -131,6 +137,10 @@ function runIdOf(root, now, slug) {
   return id;
 }
 
+export function checkPlanDisk({ freeDiskMb }) {
+  if (!Number.isFinite(freeDiskMb) || freeDiskMb < MIN_FREE_DISK_MB) throw Error(`Ludicrous needs ${gb(MIN_FREE_DISK_MB)} of free disk for its checks and its work, and this computer has ${gb(freeDiskMb)}.`);
+}
+
 function assertProject(project, slug) {
   if (!project || project.state !== 'chosen') throw Error(`${slug} is not a project Work has.`);
   if (isGoal(project)) throw Error(`${nameOf(project)} is a goal, and Ludicrous builds code.`);
@@ -141,7 +151,7 @@ function assertProject(project, slug) {
  * branch, `ludicrous/<slug>`, made from the default branch here and checked out in that folder. Work stops starting anything there.
  * A run stopped while it planned plans again on the same project from the round files it wrote. One on another project is left as it is.
  */
-export async function planRun(root, { slug, idea, tier }, { now = Date.now(), measure = measureComputer } = {}) {
+export async function planRun(root, { slug, idea, tier }, { now = Date.now(), measure = measureComputer, authorize } = {}) {
   const current = readRun(root);
   if (underWay(current)) throw Error(`Ludicrous is already working on ${current.name}. One run goes at a time.`);
   const project = readProject(root, slug);
@@ -149,30 +159,37 @@ export async function planRun(root, { slug, idea, tier }, { now = Date.now(), me
   const words = String(idea ?? '').trim();
   if (!words) throw Error('Write what you want first.');
   if (!TIERS.includes(tier)) throw Error(`The machine tier is ${TIERS.join(', ')} agents.`);
-  const { clean, reason } = await folderState(root, slug);
-  if (!clean) throw Error(reason);
-  const { freeDiskMb } = measure({ folder: project.path });
-  if (freeDiskMb < MIN_FREE_DISK_MB) throw Error(`Ludicrous needs ${gb(MIN_FREE_DISK_MB)} of free disk for its checks and its work, and this computer has ${gb(freeDiskMb)}.`);
-
-  // The same project after a stop in planning: the same run, its branch and its round files.
-  if (current?.phase === 'stopped' && !current.planned && current.slug === slug) {
-    await git(project.path, 'switch', '-q', current.branch);
-    return changeRun(root, current, { idea: words, tier, phase: 'planning', step: 'drafts', round: 1, stoppedAt: null, lines: [] });
+  if (!authorize) {
+    const { clean, reason } = await folderState(root, slug);
+    if (!clean) throw Error(reason);
   }
-  if (current?.phase === 'stopped' && !current.planned) holdForLudicrous(root, current.slug, null);
+  checkPlanDisk(measure({ folder: project.path }));
 
-  const folder = project.path;
-  const base = await defaultBranch(folder);
-  const baseCommit = await git(folder, 'rev-parse', '--verify', `${base}^{commit}`);
-  const branch = await freeBranch(folder, `ludicrous/${slug}`);
-  await git(folder, 'switch', '-q', '-c', branch, baseCommit);
-  const remote = (await gitOrNothing(folder, 'remote', 'get-url', 'origin')) || null;
+  // The private callback proves the preview again *here*. Its pinned values, not another default/ref/worker lookup, drive the mutation.
+  const exact = authorize?.();
+  if (current?.phase === 'stopped' && !current.planned && current.slug === slug) {
+    if (!exact) await git(project.path, 'switch', '-q', current.branch);
+    const run = { ...current, idea: words, tier, phase: 'planning', step: 'drafts', round: 1, stoppedAt: null, lines: [] };
+    if (exact) run.control = { ...exact.control, fields: runFields(run) };
+    holdForLudicrous(root, slug, run.id);
+    return writeRun(root, run);
+  }
+  if (!exact && current?.phase === 'stopped' && !current.planned) holdForLudicrous(root, current.slug, null);
+
+  const folder = exact?.folder ?? project.path;
+  const base = exact?.base ?? await defaultBranch(folder);
+  const baseCommit = exact?.baseCommit ?? await git(folder, 'rev-parse', '--verify', `${base}^{commit}`);
+  const branch = exact?.branch ?? await freeBranch(folder, `ludicrous/${slug}`);
+  if (exact) controlGit(folder, 'switch', '--no-overwrite-ignore', '-q', '-c', branch, baseCommit);
+  else await git(folder, 'switch', '-q', '-c', branch, baseCommit);
+  const remote = exact ? exact.remote : (await gitOrNothing(folder, 'remote', 'get-url', 'origin')) || null;
   const run = {
     id: runIdOf(root, now, slug), slug, name: nameOf(project), folder, remote, base, baseCommit, branch, idea: words, tier,
     phase: 'planning', step: 'drafts', round: 1, planned: false, approved: false, answers: {},
     startedAt: iso(now), buildingSince: null, builtMs: 0, waitingUntil: null, stoppedAt: null, doneAt: null,
     spawned: 0, tokens: 0, pr: null, lines: remote ? [] : ['This project has no remote, so its branch stays on this computer and no pull request opens.'],
   };
+  if (exact) run.control = { ...exact.control, fields: runFields(run) };
   holdForLudicrous(root, slug, run.id);
   writeRun(root, run);
   atomicJson(currentFile(root), { run: run.id });
@@ -183,14 +200,16 @@ export async function planRun(root, { slug, idea, tier }, { now = Date.now(), me
  * Go Ludicrous: the user's approval of the plan, and after a stop the word to carry on. Its answers to the planners' questions stand in for
  * their picks. Only the window says it, and it is the user's word for this run alone (076, Building).
  */
-export function approveRun(root, { answers = {}, workerGrant = null } = {}, now = Date.now()) {
+export function approveRun(root, { answers = {}, workerGrant = null, control } = {}, now = Date.now()) {
   const run = readRun(root);
   if (!run) throw Error('Plan a run first, with Let\'s plan this.');
   const resumes = run.phase === 'stopped' && run.planned;
-  if (run.phase !== 'plan-ready' && !resumes) throw Error(`Go Ludicrous waits for a plan, and this run is ${run.phase}.`);
-  return changeRun(root, run, {
-    approved: true, workerGrant, answers: { ...run.answers, ...answers }, phase: 'building', buildingSince: iso(now), stoppedAt: null, waitingUntil: null,
-  });
+  if (run.planned !== true || run.stopPending || (run.phase !== 'plan-ready' && !resumes)) throw Error(`Go Ludicrous waits for a plan, and this run is ${run.phase}.`);
+  const next = { ...run, approved: true, workerGrant, answers: { ...run.answers, ...answers }, phase: 'building', buildingSince: iso(now), stoppedAt: null, waitingUntil: null };
+  // Persist the approved choices *and* the required answer round in the same transition. A restart cannot skip it.
+  if (answersChangePlan(run.folder, next.answers)) Object.assign(next, { phase: 'planning', step: 'answers', round: ROUND_OF.answers, buildingSince: null });
+  if (control) next.control = { ...control, fields: runFields(next) };
+  return writeRun(root, next);
 }
 
 const prState = async (gh, run) => {

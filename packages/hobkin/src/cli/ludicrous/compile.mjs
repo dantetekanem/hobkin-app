@@ -120,18 +120,24 @@ const titleOf = run => {
  * Pushes the branch and opens its one pull request, as a draft after a stop, or updates the one that is open. A project with no remote
  * keeps its branch here. Done marks a draft ready for review. Nothing merges.
  */
-export async function publishRun(run, { body, ready, gh = defaultGh }) {
+export async function publishRun(run, { body, ready, gh = defaultGh, authorize = () => {} }) {
+  authorize();
   if (!run.remote) return { pr: null, line: 'This project has no remote, so its branch stays on this computer and no pull request opened.' };
   await exec('git', ['-C', run.folder, 'push', '-q', 'origin', `refs/heads/${run.branch}:refs/heads/${run.branch}`], { timeout: PUSH_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     .catch(error => {
       throw Error(`The branch was not pushed: ${String(error.stderr || error.message).trim().split('\n')[0]}`);
     });
+  authorize();
   const bodyFile = join(run.folder, '.git', 'LUDICROUS_PR_BODY');
   writeFileSync(bodyFile, body);
   const open = JSON.parse(await gh(['pr', 'list', '--head', run.branch, '--state', 'open', '--json', 'url,isDraft'], run.folder) || '[]')[0];
+  authorize();
   if (open) {
     await gh(['pr', 'edit', open.url, '--body-file', bodyFile], run.folder);
-    if (ready && open.isDraft) await gh(['pr', 'ready', open.url], run.folder);
+    if (ready && open.isDraft) {
+      authorize();
+      await gh(['pr', 'ready', open.url], run.folder);
+    }
     return { pr: { url: open.url, draft: ready ? false : open.isDraft }, line: `Updated its pull request, ${open.url}.` };
   }
   const created = await gh(['pr', 'create', '--head', run.branch, '--base', run.base, '--title', titleOf(run), '--body-file', bodyFile, ...(ready ? [] : ['--draft'])], run.folder);

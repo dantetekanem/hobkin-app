@@ -2,6 +2,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isUiDriveSettingsAction, projectSettingsWindowView, settingsSection } from './settings-window-client.mjs';
 import { parseOpenWorkArgs, isUiDriveWorkAction, projectWorkWindowView } from './work/window-contract.mjs';
+import { parseOpenLudicrousArgs, isUiDriveLudicrousAction, projectLudicrousWindowView } from './ludicrous/window-contract.mjs';
 
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
@@ -30,6 +31,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
     Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
+  open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
@@ -48,11 +50,12 @@ export function parseUiDrive(command, args) {
   const help = ['help', '--help', '-h'];
   if (words.length === 1 && help.includes(words[0])) return { help: true };
   const operation = words.shift();
-  const valid = command === 'open' ? [...screens, ...targets] : command === 'menu' ? menuOps : uiOps;
+  const valid = command === 'open' ? [...screens, ...targets, 'ludicrous'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
   if (command === 'open' && operation === 'work') return parseOpenWorkArgs(words);
+  if (command === 'open' && operation === 'ludicrous') return parseOpenLudicrousArgs(words);
   const take = (check, hint) => {
     const value = words.shift();
     if (typeof value !== 'string' || value.startsWith('--') || value === '-h' || !check(value)) invalid(hint);
@@ -144,6 +147,10 @@ function receipt(body, token, action) {
   if (isUiDriveSettingsAction(action)) {
     if (body.ok !== true) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectSettingsWindowView(action, view, token)};
+  }
+  if (isUiDriveLudicrousAction(action)) {
+    if (body.ok !== true) invalid();
+    return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectLudicrousWindowView(action, view, token)};
   }
   shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();

@@ -5,13 +5,14 @@ import { atomicJson } from '../config.mjs';
 import { ludicrousInvocation } from '../harnesses.mjs';
 import { piEnvironment } from '../launcher.mjs';
 import { holdAwake } from '../stay-awake.mjs';
-import { tierBinding } from '../tiers.mjs';
+import { commitControl, controlBinding, previewControl } from './control.mjs';
+import { assertControlRun, need, runFields } from './control-checkout.mjs';
 import { readSubscription, usageLimitIn } from '../work/usage.mjs';
 import { paths, readJson } from '../work/store.mjs';
 import { gitOrNothing } from '../work/tree.mjs';
 import { areasNow, readPlan } from './areas.mjs';
 import { groupsLeft, killGroup, lastError, MARK, startProcess, sweep, tokensSince } from './agents.mjs';
-import { answersChangePlan, PLANNERS, planningTasks, planView, ROUND_OF } from './planning.mjs';
+import { PLANNERS, planningTasks, planView, ROUND_OF } from './planning.mjs';
 import { factsOf, fileReport, foldTrails, plainReport, publishRun, reportFile } from './compile.mjs';
 import { systemPrompt, taskPrompt } from './prompts.mjs';
 import { saveUnfinished } from './stop.mjs';
@@ -211,18 +212,20 @@ export class LudicrousConductor {
 
     const directory = this.directory(run);
     const recorded = readJson(agentsFile(directory), []);
-    if (recorded.length) {
+    if (recorded.length || run.stopPending) {
       await this.killLeftovers(run, recorded);
       this.backToQueue(run, recorded);
       atomicJson(agentsFile(directory), []);
+      if (run.stopPending) changeRun(this.root, run, { stopPending: false });
     }
 
     if (run.phase === 'building' && run.buildingSince) this.leaveOutDowntime(run);
   }
 
   async killLeftovers(run, recorded) {
-    for (const group of await this.left(recorded)) this.kill(group);
-    await this.sweepRun(run.id);
+    const identity = { runId: run.id, directory: this.directory(run) };
+    for (const group of await this.left(recorded, identity)) this.kill(group);
+    await this.sweepRun(run.id, identity);
   }
 
   /** The time hobkin was not running is not time the run built: it built until its last minute in the history. */
@@ -251,7 +254,7 @@ export class LudicrousConductor {
     await Promise.race([allExited, timeUp]);
     clearTimeout(timer);
 
-    if (run) await this.sweepRun(run.id);
+    if (run) await this.sweepRun(run.id, { directory: this.directory(run) });
     return agents.map(({ record }) => record);
   }
 
@@ -289,8 +292,21 @@ export class LudicrousConductor {
 
   // The window's commands. Each one changes the run and lets the next tick act on it.
 
+  // Private native API. The returned pin is an object capability, never a serialized selector.
+  previewControl(asked) { return this.ordered(() => previewControl(this, asked)); }
+  commitControl(pin, assertOwner) { return this.ordered(() => commitControl(this, pin, assertOwner)); }
+
+  // A window command on a run carrying a guarded grant preserves its identity too. This is inside ordered(), not a nested enqueue.
+  async windowControl(asked, workerMachine) {
+    const { pin, display } = previewControl(this, asked);
+    if (workerMachine) need(['name', 'workerId', 'pairedAt', 'pairingId'].every(k => workerMachine[k] === display.workerMachine?.[k]));
+    await commitControl(this, pin, () => {});
+    return this.run;
+  }
+
   plan(asked) {
     return this.ordered(async () => {
+      if (this.run?.control && this.run.slug === asked.slug && this.run.phase === 'stopped' && !this.run.planned) return this.windowControl({ action: 'plan', ...asked });
       const run = await planRun(this.root, asked, { now: this.now(), measure: this.measure });
       this.onChange();
       return run;
@@ -301,20 +317,21 @@ export class LudicrousConductor {
   go({ answers = {}, workerMachine } = {}) {
     return this.ordered(() => {
       if (workerMachine) throw Error('External workers require Go with an explicit run and compute grant.');
-      if (this.run?.workerGrant && packetWorkers(this.root, this.run).length) throw Error('A remote packet still has an unresolved outcome.');
+      const run = this.run;
+      if (run?.workerGrant && packetWorkers(this.root, run).length) throw Error('A remote packet still has an unresolved outcome.');
+      if (run?.control) return this.windowControl({ action: run.phase === 'stopped' ? 'resume' : 'go', runId: run.id, answers });
       return this.approve(answers, null);
     });
   }
 
   goOnCompute({ runId, workerMachine, answers = {} }) {
-    return this.ordered(() => this.approve(answers, grantPacketWorker(this.root, runId, workerMachine)));
+    return this.ordered(() => this.run?.control
+      ? this.windowControl({ action: this.run.phase === 'stopped' ? 'resume' : 'go', runId, answers, machine: workerMachine?.name }, workerMachine)
+      : this.approve(answers, grantPacketWorker(this.root, runId, workerMachine)));
   }
 
-  approve(answers, workerGrant) {
-    let run = approveRun(this.root, { answers, workerGrant }, this.now());
-    if (answersChangePlan(run.folder, run.answers)) {
-      run = changeRun(this.root, run, { phase: 'planning', step: 'answers', round: ROUND_OF.answers, buildingSince: null });
-    }
+  approve(answers, workerGrant, control) {
+    const run = approveRun(this.root, { answers, workerGrant, control }, this.now());
     this.onChange();
     return run;
   }
@@ -323,42 +340,34 @@ export class LudicrousConductor {
    * Stop (A9): every agent killed at once, its whole process group, then anything left with the run's mark, such as a dev server. A run
    * stopped while it planned compiles nothing. After building, the compile keeps what the agents finished and puts it in the pull request.
    */
-  stop() { return this.ordered(() => this.stopRun()); }
+  stop() { return this.ordered(() => this.run?.control ? this.windowControl({ action: 'stop', runId: this.run.id }) : this.stopRun()); }
 
-  async stopRun() {
+  async stopRun(control) {
     const asked = this.run;
     if (!asked || !['planning', 'plan-ready', 'building', 'waiting'].includes(asked.phase)) throw Error('Ludicrous has nothing running to stop.');
 
-    if (asked.workerGrant && asked.planned) {
-      // Invalidate dispatch/landing before the first await. A restart here resumes cancelling the SAME pool jobs.
-      changeRun(this.root, asked, { phase: 'compiling', compile: { reason: 'stop', step: 'save', killed: [], saved: [] },
-        stoppedAt: iso(this.now()), builtMs: buildingMs(asked, this.now()), buildingSince: null, waitingUntil: null, probing: false });
-      await this.followPackets(this.run);
-    }
-    const killed = await this.killAll(asked);
+    // A plan (even a ready one) is NOT approval to spend on a compiler, push, or open a PR. Missing legacy approval is not yes.
+    // Persist cancellation, including local workers' patch identities, before the first await. Recovery may finish this stop, not relaunch.
+    const compiling = asked.planned === true && asked.approved === true;
+    const killed = this.running('worker').filter(agent => agent.packet).map(({ packet, area }) => ({ packet, area }));
+    const stopped = changeRun(this.root, asked, {
+      ...(control ? { control: { ...control, fields: runFields(asked) } } : {}), stopPending: true,
+      phase: compiling ? 'compiling' : 'stopped', step: null, compile: compiling ? { reason: 'stop', step: 'save', killed, saved: [] } : null,
+      stoppedAt: iso(this.now()), builtMs: buildingMs(asked, this.now()), buildingSince: null, waitingUntil: null, probing: false,
+    });
+    if (compiling && asked.workerGrant) await this.followPackets(stopped);
+    await this.killAll(asked);
     this.live.clear();
     this.ended = [];
     this.writeAgents(asked);
     this.letGoAwake();
     this.plannerTries.clear();
 
-    const run = readRun(this.root, asked.id);
-    const now = this.now();
-    const stopped = {
-      stoppedAt: iso(now),
-      builtMs: buildingMs(run, now),
-      buildingSince: null,
-      waitingUntil: null,
-      probing: false,
-    };
-    if (run.planned) {
-      const workers = killed.filter(agent => agent.role === 'worker' && agent.packet).map(({ packet, area }) => ({ packet, area }));
-      changeRun(this.root, run, { ...stopped, phase: 'compiling', compile: { reason: 'stop', step: 'save', killed: workers, saved: [] } });
-    } else {
-      changeRun(this.root, run, { ...stopped, phase: 'stopped', step: null });
-    }
+    const run = this.run;
+    need(run?.id === asked.id && run.stopPending);
+    const result = changeRun(this.root, run, { stopPending: false });
     this.onChange();
-    return this.run;
+    return result;
   }
 
   /** Records an agent's end, for the next tick to act on, so everything that changes the run happens in a tick, in order. */
@@ -402,12 +411,18 @@ export class LudicrousConductor {
     const log = join(directory, 'logs', `${id}.log`);
 
     const { launcher, ...config } = this.settings();
-    const { model, effort } = tierBinding(config, tier ?? roleTier);
+    const { model, effort } = controlBinding(run, { ...config, launcher }, tier ?? roleTier);
     const { mcp, hideMcp } = this.mcpFor(planIn(run.folder));
     const invocation = ludicrousInvocation({ prompt, system: systemPrompt(system), model, effort, sessionFile: session, root: this.root, skills: [skill(own)], mcp, hideMcp, launcher });
     // What the agent reads first is the branch as it is now: `land` refuses to write over anything that changed after it.
     const read = (await branchHead(run)) || run.baseCommit;
     const env = this.environmentFor(run, { id, role, area, read, launcher });
+    if (run.control) {
+      const current = this.run;
+      need(current?.id === run.id && current.control?.generation === run.control.generation && current.phase === run.phase && !current.stopPending);
+      assertControlRun(this.root, current);
+      controlBinding(current, this.settings(), tier ?? roleTier);
+    }
     const child = this.start({ ...invocation, cwd: run.folder, env, log });
 
     const record = {
@@ -475,7 +490,10 @@ export class LudicrousConductor {
   async runTick() {
     if (!this.run) return;
     try {
-      await this.settleEnded(this.run);
+      const current = this.run;
+      if (current.stopPending) return; // stopRun or native restart recovery owns all following effects
+      assertControlRun(this.root, current);
+      await this.settleEnded(current);
       await this.followPackets(this.run);
       const run = this.run;
       if (run.workerGrant && ['planning', 'building'].includes(run.phase)) assertPacketCheckout(this.root, run);
@@ -641,7 +659,7 @@ export class LudicrousConductor {
     });
     const tier = PACKET_TIERS.includes(packet.tier) ? packet.tier : 'mid';
     if (run.workerGrant) {
-      const record = reservePacket(this.root, run, packet, { ...tierBinding(this.settings(), tier), tier, prompt, now: this.now() });
+      const record = reservePacket(this.root, run, packet, { ...controlBinding(run, this.settings(), tier), tier, prompt, now: this.now() });
       this.lastStartAt = this.now();
       return record;
     }
@@ -707,7 +725,16 @@ export class LudicrousConductor {
     fileReport(this.root, run, body, this.now());
 
     const asked = { body, ready: done, ...(this.gh ? { gh: this.gh } : {}) };
-    const published = await publishRun(run, asked).catch(error => ({ pr: run.pr, line: error.message }));
+    const authorize = () => {
+      if (!run.control) return;
+      const current = this.run;
+      need(current?.id === run.id && current.control?.generation === run.control.generation && current.phase === 'compiling' && !current.stopPending);
+      assertControlRun(this.root, current);
+    };
+    const published = await publishRun(run, { ...asked, authorize }).catch(error => {
+      if (error.code === 'stale') throw error; // not a completed publish; do not claim the run finished
+      return { pr: run.pr, line: error.message };
+    });
     changeRun(this.root, readRun(this.root, run.id), {
       phase: done ? 'done' : 'stopped',
       doneAt: done ? iso(this.now()) : null,

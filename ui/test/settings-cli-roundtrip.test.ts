@@ -14,8 +14,21 @@ import { mountedPage } from './mounted-page-fixture.ts'
 
 const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const isolatedProcess = 'HOBKIN_SETTINGS_CLI_ROUNDTRIP_ISOLATED'
 
 test('public settings journey: committed section, live store read, exact save and reset without policy changes', { timeout: 60000 }, async t => {
+  // client.ts captures the window's singleton on first import. A prior test file may have loaded it
+  // with its own store, so run this real-socket scenario in a clean module graph, not against a mock.
+  if (process.env[isolatedProcess] !== '1') {
+    const child = await new Promise<{ code: number; out: string; err: string }>(resolve => {
+      execFile(process.execPath, ['test', fileURLToPath(import.meta.url)], {
+        timeout: 30_000,
+        env: { ...process.env, [isolatedProcess]: '1' },
+      }, (error, out, err) => resolve({ code: error ? 1 : 0, out, err }))
+    })
+    assert.equal(child.code, 0, `${child.out}\n${child.err}`)
+    return
+  }
   const temp = temporaryDirectory(t), home = join(temp, 'home')
   for (const [key, value] of Object.entries({ HOME: temp, HOBKIN_HOME: home })) {
     const prior = process.env[key]; process.env[key] = value

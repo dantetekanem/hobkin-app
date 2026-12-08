@@ -136,6 +136,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  routines list | show ID | next [--days 7] [--json]  inspect native routines, upcoming occurrences and published report IDs without running them\n');
     output.write('  reports saved-run REPORT_ID [--json]  inspect a saved job’s steps without printing its private transcript; requires the running host\n');
     output.write('  ludicrous status | tiers | check PROJECT | plan show RUN [--json]  inspect state, tiers, a folder or the running host’s published plan; never starts or approves work\n');
+    output.write('  ludicrous preflight | plan | answers | go | resume | stop | follow  use ludicrous --help for exact arguments. Starting planners and approving a build are separate confirmed actions.\n');
     output.write('  agents list [--kind main|durable|job] [--json]  list agents by stable identity from the running host without waking them\n');
     output.write((await import('./integration-inventory.mjs')).INTEGRATION_INVENTORY_HELP);
     output.write((await import('./mcp-command.mjs')).MCP_HELP);

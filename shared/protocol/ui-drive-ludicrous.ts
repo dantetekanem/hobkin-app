@@ -1,0 +1,1 @@
+export { LUDICROUS_PHASES, isLudicrousResult, isUiDriveLudicrousAction, isLudicrousReceipt, matchesLudicrousReceipt, isUiDriveLudicrousView, projectLudicrousWindowView, type LudicrousDestination, type LudicrousReceipt, type OpenLudicrousAction, type UiDriveLudicrousView } from 'hobkin/src/cli/ludicrous/window-contract.mjs'

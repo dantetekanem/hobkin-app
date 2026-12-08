@@ -1,3 +1,5 @@
+import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt, type OpenLudicrousAction } from '#shared/protocol/ui-drive-ludicrous.ts'
+import type { LudicrousLanding } from './ludicrous-window.ts'
 import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 import { isUiDriveSettingsAction, type LiveSettingsAction, type LiveSettingsReceipt } from '#shared/protocol/ui-drive-settings.ts'
@@ -49,6 +51,7 @@ interface WindowPort {
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
+  openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
   applyLiveSettings?(action: LiveSettingsAction, signal: AbortSignal): Promise<LiveSettingsReceipt>
@@ -87,6 +90,7 @@ export function createUiDrive(port: WindowPort) {
   let workLanding: WorkLanding | undefined
   let working = false
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
+  let ludicrousNavigation = false
   const refs = new Map<string, Control>()
   const revoke = () => { revision++; refs.clear() }
   let intent = port.takeover?.()
@@ -94,7 +98,7 @@ export function createUiDrive(port: WindowPort) {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
-    if (busy && (!next.visible || (working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (ludicrousNavigation ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -209,6 +213,33 @@ export function createUiDrive(port: WindowPort) {
         watchSettings = undefined
         busy = false
       }
+    }
+    if (isUiDriveLudicrousAction(action)) {
+      if (!canIntegrate(before) || !port.openLudicrous) return unavailable()
+      busy = ludicrousNavigation = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
+      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + (before.screen === 'ludicrous' ? 0 : 1) && (currentRoute() === 'ludicrous' || routeChanges === routeAt)
+      try {
+        const landing = port.openLudicrous(action, before, mayAct)
+        if (!landing) return unavailable()
+        let owner: object | null = null
+        do {
+          if (!mayAct() || currentRoute() !== 'ludicrous') return stale()
+          const after = capture()
+          if (!mayAct() || !after.visible || protectedView(after) || after.surface) return unavailable()
+          if (after.screen === 'ludicrous' && after.routeKey === 'ludicrous' && after.owner) {
+            if (owner && owner !== after.owner) return stale()
+            owner = after.owner
+            if (landing(after)) {
+              if (!mayAct() || !matchesLudicrousReceipt(action, landing.receipt)) return unavailable()
+              const view = {screen: 'ludicrous', revision, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], ludicrous: landing.receipt}
+              return isUiDriveLudicrousView(view) ? {ok: true, view} : unavailable()
+            }
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested Ludicrous window was not observed in time.')
+      } finally { ludicrousNavigation = busy = false }
     }
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
     const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}) })

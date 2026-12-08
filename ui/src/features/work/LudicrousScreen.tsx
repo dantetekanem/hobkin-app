@@ -120,14 +120,21 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
   })
   const stop = () => send(() => runCommand('work.ludicrous.stop', {}))
   const picked = projects.find((project) => project.slug === slug) ?? null
+  const finalResult = run && (run.phase === 'done' || run.phase === 'stopped') ? run.pr : null
 
   return (
-    <div ref={root} className={SCREEN_SCROLLER}>
+    <div ref={root} className={SCREEN_SCROLLER} data-ludicrous-drive-root="" data-ludicrous-run={run?.id ?? ''} data-ludicrous-phase={run?.phase ?? ''} data-ludicrous-run-project={run?.slug ?? ''} data-ludicrous-draft-project={slug ?? ''}>
       <div className={`${SCREEN_COLUMN} flex flex-col gap-6 pb-20`}>
         <header className="flex items-center justify-between gap-4">
           <h1 className="eyebrow">Ludicrous mode</h1>
-          {run ? <span className="rounded-full bg-background px-3 py-1 font-mono text-[11px] text-muted-foreground">{run.name}</span> : null}
+          {run ? <span data-ludicrous-run-summary="" className="rounded-full bg-background px-3 py-1 font-mono text-[11px] text-muted-foreground">{run.name} · {run.slug} · {run.phase}</span> : null}
         </header>
+        {finalResult ? (
+          <p className="text-[12.5px]">
+            Pull request: <a data-ludicrous-result={String(finalResult.draft)} href={finalResult.url} className="underline underline-offset-2">{finalResult.url}</a>
+            {finalResult.draft ? ' (draft)' : ''}
+          </p>
+        ) : null}
         <RunPath path={pathOf(run)} />
         {controls.box ? (
           <>
@@ -165,7 +172,7 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
               <p aria-live="polite" className="mt-1 text-[13.5px] text-muted-foreground">
                 {phaseLine(run)}
               </p>
-              {run.pr ? (
+              {run.pr && !finalResult ? (
                 <p className="mt-1 text-[12.5px]">
                   Pull request: <a href={run.pr.url} className="underline underline-offset-2">{run.pr.url}</a>
                   {run.pr.draft ? ' (draft)' : ''}
@@ -262,6 +269,7 @@ function ProjectField({ projects, slug, onPick, onNew, newRef, live }: {
       <span className="eyebrow">Project</span>
       <div className="flex flex-wrap items-center gap-2">
         <select
+          data-ludicrous-project=""
           aria-label="A project Work has"
           value={slug ?? ''}
           onChange={(event) => onPick(event.target.value || null)}

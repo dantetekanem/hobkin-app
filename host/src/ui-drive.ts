@@ -1,3 +1,4 @@
+import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt } from '#shared/protocol/ui-drive-ludicrous.ts'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
@@ -150,6 +151,7 @@ export class UiDrive {
     if (this.closed) return uiDriveFailure('unavailable')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
     if (action.kind === 'shell' && unsupportedShell(action)) return uiDriveFailure('unavailable')
     let target: [WebSocket, WindowSeat] | null = null
@@ -216,6 +218,13 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'settings')) return fail('invalid')
+    if (isUiDriveLudicrousAction(action)) {
+      if (!isUiDriveLudicrousView(view) || !matchesLudicrousReceipt(action, view.ludicrous)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (Object.hasOwn(view, 'ludicrous')) return fail('invalid')
     // A window may publish integration evidence only in answer to that exact named request.
     const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
     const pin = action.kind === 'shell' && action.op === 'integration-menu'
