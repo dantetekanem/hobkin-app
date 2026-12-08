@@ -59,6 +59,7 @@ export function TryItSheet({ open, change, live, onClose }: TryItSheetProps) {
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-[240ms] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup
+          data-ui-drive-overlay="dialog"
           finalFocus={() => rowOf(change.key)}
           className={cn(
             'scroll-quiet fixed top-[8vh] left-1/2 z-50 flex max-h-[84vh] w-[min(760px,calc(100vw-48px))] -translate-x-1/2 flex-col overflow-y-auto rounded-[28px] bg-background shadow-float outline-none',

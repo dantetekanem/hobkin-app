@@ -132,6 +132,7 @@ function Panel() {
       aria-modal="true"
       aria-label="Search"
       data-spotlight
+      data-ui-drive-overlay="spotlight"
       // While it leaves, it takes no clicks and no keyboard.
       inert={!present}
       className="select-none-chrome fixed inset-0 z-50"

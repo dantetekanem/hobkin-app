@@ -106,6 +106,7 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
       <motion.div
         ref={panel}
         role="region"
+        data-ui-drive-overlay="detail-decided"
         aria-label={`${list.heading}, ${list.range}`}
         onKeyDown={onKeyDown}
         className="scroll-quiet absolute inset-y-0 right-0 z-10 flex w-[min(560px,100%)] flex-col overflow-y-auto bg-popover px-5 pt-[78px] pb-10 shadow-float"

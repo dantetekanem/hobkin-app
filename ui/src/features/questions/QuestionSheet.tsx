@@ -274,6 +274,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
       role="dialog"
       aria-modal="true"
       data-ask-sheet=""
+      data-ui-drive-overlay="question"
       aria-label={question.question}
       className="fixed inset-0 z-50"
       initial="away"

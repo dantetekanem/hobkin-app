@@ -441,7 +441,7 @@ function AgentNavigator({ agents, open, owner, hue, name, keys, onOpen, classNam
         <Popover.Portal container={side ?? undefined} className={cn('pointer-events-none inset-0 z-[60] @container', side ? 'absolute' : 'fixed')}>
           <Popover.Positioner anchor={strip} side="top" collisionBoundary={side ?? undefined}
             collisionAvoidance={{ side: 'none', align: 'shift' }} collisionPadding={8}>
-            <Popover.Popup aria-label="Agent navigation" initialFocus={body} finalFocus={() => from.current?.isConnected ? from.current : false}
+            <Popover.Popup data-ui-drive-overlay="popover" aria-label="Agent navigation" initialFocus={body} finalFocus={() => from.current?.isConnected ? from.current : false}
               className="pointer-events-auto flex h-(--available-height) max-h-[95dvh] w-[95cqw] flex-col overflow-hidden rounded-[22px] bg-popover text-[12.5px] text-popover-foreground shadow-panel ring-1 ring-foreground/10 outline-none">
               {chosen && <>
                 <button type="button" onClick={closeNavigator} className="self-start px-4 py-2 text-muted-foreground hover:text-foreground">↑ {name}</button>

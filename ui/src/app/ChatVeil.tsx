@@ -60,6 +60,7 @@ export function ChatVeil() {
           role="dialog"
           aria-label="Earlier conversations"
           data-chat-veil
+          data-ui-drive-overlay="veil"
           className="select-none-chrome absolute inset-0 z-10"
           initial="away"
           animate="here"

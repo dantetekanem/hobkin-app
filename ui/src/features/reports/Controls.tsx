@@ -29,6 +29,7 @@ export function KindChoice({ kind, counts, onChoose }: { kind: KindFilter; count
             role="radio"
             aria-checked={selected}
             data-kind={option.value}
+            data-ui-drive-control={`reports-kind-${option.value}`}
             data-stop={selected ? '' : undefined}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChoose(option.value)}

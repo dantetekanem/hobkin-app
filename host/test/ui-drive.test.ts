@@ -447,3 +447,35 @@ test('the scripted app host routes a CLI open to its opted-in regular window and
   assert.ok(windowId)
   assert.ok(!observer.received.some(message => message.type === 'ui-request'))
 })
+
+test('richer observed state is closed; nested protected stacks never expose underlying rows', async t => {
+  const f = await fixture(t)
+  const socket = await f.window()
+  const rich = { ...view, selectedTab: 'reviews', selectedEntity: { kind: 'report', id: 'fixture-id' }, overlayStack: [], controlStates: [{ id: 'reports-kind-all', enabled: true, checked: 'mixed', expanded: false }], focusedControl: 'reports-kind-all' }
+  const observe = async (observed: object) => {
+    const next = requested(socket)
+    const pending = f.post({ v: 1, action: { kind: 'state' } })
+    answer(socket, (await next).id, { ok: true, view: observed })
+    return (await pending).result
+  }
+  assert.equal(isUiDriveView(rich), true)
+  assert.deepEqual((await observe(rich)).view, rich)
+  for (const malformed of [
+    { ...rich, selectedTab: 'private' }, { ...rich, selectedEntity: { kind: 'private', id: 'foo' } },
+    { ...rich, selectedEntity: { kind: 'report', id: 'a/b' } },
+    { ...rich, overlayStack: Array(17).fill('dialog') }, { ...rich, overlayStack: ['private'] },
+    { ...rich, controlStates: [{ id: 'private', enabled: true }] },
+    { ...rich, controlStates: [{ id: 'reports-kind-all', enabled: true, checked: 'yes' }] },
+    { ...rich, controlStates: [...rich.controlStates, ...rich.controlStates] },
+  ]) assert.equal(isUiDriveView(malformed), false, JSON.stringify(malformed))
+  const nested = { ...view, overlay: 'dialog', overlayStack: ['spotlight', 'dialog', 'submenu'] }
+  assert.deepEqual((await observe(nested)).view, nested)
+  const blocked = await observe({ ...nested, surface: 'spotlight', controls: [{ ref: 'r1', role: 'button', label: 'Underlying', disabled: false }] })
+  assert.equal(blocked.ok, false)
+  const hidden = await observe({ ...rich, visible: false })
+  assert.deepEqual(hidden.view, { ...view, visible: false, focus: null })
+  const covered = await observe({ ...rich, ...nested, selection: 'fixture-id' })
+  assert.equal(covered.ok, false)
+  assert.equal((await observe({ ...view, overlayStack: ['dialog'], controls: [{ ref: 'r1', role: 'button', label: 'Underlying', disabled: false }] })).ok, false)
+  assert.deepEqual((await observe({ ...view, overlay: 'dialog', selection: 'legacy-secret' })).view, { ...view, overlay: 'dialog' })
+})

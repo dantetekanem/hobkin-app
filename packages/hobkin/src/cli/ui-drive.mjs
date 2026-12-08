@@ -4,6 +4,11 @@ import { join } from 'node:path';
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
 const targets = ['mind', 'world', 'spotlight', 'shortcuts', ...entityTargets];
+// Keep these read-only enums in lockstep with the closed shared v1 protocol.
+const overlays = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'];
+const observedTabs = [...screens, 'reviews', 'numbers'];
+const entityKinds = [...entityTargets, 'action'];
+const observedControls = ['reports-kind-all', 'reports-kind-scheduled', 'reports-kind-done', 'report-full'];
 const panes = ['chat', 'dock', 'canvas', 'agent'];
 const keys = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'];
 const directions = ['up', 'down', 'left', 'right'];
@@ -121,11 +126,44 @@ function receipt(body, token, controlsRequired = false) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
-  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect']);
+  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
   const result = { ok: true, windowId: id(body.windowId), home: text(body.home), view: {
     screen: id(view.screen), revision: view.revision, visible: boolean(view.visible), focus: nullable(view.focus), overlay: nullable(view.overlay), selection: nullable(view.selection),
   } };
+  const enumId = (values, value) => {
+    if (!values.includes(id(value))) invalid();
+    return value;
+  };
+  if (Object.hasOwn(view, 'overlayStack')) {
+    if (!Array.isArray(view.overlayStack) || view.overlayStack.length > 16) invalid();
+    result.view.overlayStack = view.overlayStack.map(kind => enumId(overlays, kind));
+    if (view.overlayStack.length && view.surface !== undefined && (view.overlayStack.length !== 1 || view.overlayStack[0] !== view.surface)) invalid();
+  }
+  if (Object.hasOwn(view, 'selectedTab')) result.view.selectedTab = enumId(observedTabs, view.selectedTab);
+  if (Object.hasOwn(view, 'selectedEntity')) {
+    shape(view.selectedEntity, ['kind', 'id']);
+    result.view.selectedEntity = { kind: enumId(entityKinds, view.selectedEntity.kind), id: id(view.selectedEntity.id) };
+  }
+  if (Object.hasOwn(view, 'controlStates')) {
+    if (!Array.isArray(view.controlStates) || view.controlStates.length > observedControls.length) invalid();
+    const ids = new Set();
+    result.view.controlStates = view.controlStates.map(state => {
+      shape(state, ['id', 'enabled'], ['checked', 'expanded', 'selected']);
+      const checked = { id: enumId(observedControls, state.id), enabled: boolean(state.enabled) };
+      if (ids.has(checked.id)) invalid();
+      ids.add(checked.id);
+      if (Object.hasOwn(state, 'checked')) checked.checked = state.checked === 'mixed' ? text(state.checked) : boolean(state.checked);
+      for (const field of ['expanded', 'selected']) if (Object.hasOwn(state, field)) checked[field] = boolean(state[field]);
+      return checked;
+    });
+  }
+  if (Object.hasOwn(view, 'focusedControl')) {
+    result.view.focusedControl = enumId(observedControls, view.focusedControl);
+    if (!result.view.controlStates?.some(state => state.id === view.focusedControl)) invalid();
+  }
+  const covered = Boolean(view.overlay || view.overlayStack?.length);
+  if (view.visible && covered && (view.selectedTab !== undefined || view.selectedEntity !== undefined || view.focusedControl !== undefined || view.controlStates?.length || (view.overlayStack !== undefined && view.selection !== null) || view.menus || view.trail || (!view.surface && view.controls?.length))) invalid();
   if (Object.hasOwn(view, 'effect')) {
     if (!effects.includes(view.effect)) invalid();
     result.view.effect = view.effect;
@@ -175,12 +213,15 @@ function receipt(body, token, controlsRequired = false) {
       return checked;
     });
   }
+  if (covered) result.view.selection = null;
+  if (!result.view.visible) result.view = { screen: result.view.screen, revision: result.view.revision, visible: false, focus: null, overlay: null, selection: null, ...(controlsRequired && Object.hasOwn(view, 'controls') ? { controls: [] } : {}) };
   return result;
 }
 
 function acknowledgeShell(action, view) {
   const invalid = () => { throw Error(`UI request did not acknowledge ${action.op}.`); };
-  if (!view.visible || (view.overlay && !view.surface) || (effects.includes(action.op) ? view.effect !== action.op : view.effect !== undefined)) invalid();
+  if (!view.visible || ((view.overlay || view.overlayStack?.length) && !view.surface) || (effects.includes(action.op) ? view.effect !== action.op : view.effect !== undefined)) invalid();
+  if (view.overlayStack?.length && view.surface === 'menu' && action.op !== 'menu-open') invalid();
   switch (action.op) {
     case 'menu-list': if (!view.menus || view.overlay !== null) invalid(); break;
     case 'menu-open': if (view.surface !== 'menu' || view.menu !== action.id || !view.controls) invalid(); break;
@@ -235,16 +276,27 @@ export async function runUiDrive(root, { action, json }) {
   if (action.kind === 'open' && result.view.screen !== action.screen) throw Error('UI request did not acknowledge the requested screen.');
   if (action.kind === 'open' && !result.view.visible) throw Error('UI requested screen is not visible.');
   if (action.kind !== 'shell' && result.view.effect !== undefined) throw Error('Invalid UI receipt from Hobkin host.');
-  if (action.kind === 'open' && result.view.overlay !== null) throw Error('UI requested screen is covered by an overlay.');
+  if (action.kind === 'open' && (result.view.overlay !== null || result.view.overlayStack?.length || result.view.surface)) throw Error('UI requested screen is covered by an overlay.');
   if (action.kind === 'click') {
     if (!result.view.visible) throw Error('UI click destination is not visible.');
-    if (result.view.overlay !== null) throw Error('UI click destination is covered by an overlay.');
+    if (result.view.overlay !== null || result.view.overlayStack?.length || result.view.surface) throw Error('UI click destination is covered by an overlay.');
     if (!screens.includes(result.view.screen)) throw Error('Invalid UI click destination.');
   }
   if (action.kind === 'shell') acknowledgeShell(action, result.view);
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);
+  if (view.selectedTab) lines.push(`Selected tab: ${view.selectedTab}`);
+  if (view.selectedEntity) lines.push(`Selected entity: ${view.selectedEntity.kind} ${view.selectedEntity.id}`);
+  if (view.focusedControl) lines.push(`Focused control: ${view.focusedControl}`);
+  for (const state of view.controlStates ?? []) {
+    const words = [state.enabled ? 'enabled' : 'disabled'];
+    if (state.checked !== undefined) words.push(state.checked === 'mixed' ? 'mixed' : state.checked ? 'checked' : 'unchecked');
+    if (state.expanded !== undefined) words.push(state.expanded ? 'expanded' : 'collapsed');
+    if (state.selected !== undefined) words.push(state.selected ? 'selected' : 'not selected');
+    lines.push(`Control ${state.id}: ${words.join(', ')}`);
+  }
   if (view.effect) lines.push(`Observed: ${view.effect}`);
   if (view.menu) lines.push(`Menu: ${view.menu}`);
   for (const menu of view.menus ?? []) lines.push(`Menu ${menu.id}  ${menu.label}`);

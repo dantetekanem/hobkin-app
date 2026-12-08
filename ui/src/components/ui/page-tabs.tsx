@@ -42,6 +42,7 @@ export function PageTabStrip<Value extends string>({ id, label, tabs, value, onC
             type="button"
             role="tab"
             aria-selected={selected}
+            data-ui-drive-tab={id === 'work' && (tab.value === 'work' || tab.value === 'reviews' || tab.value === 'numbers') ? tab.value : undefined}
             aria-controls={`${id}-panel-${tab.value}`}
             tabIndex={selected ? 0 : -1}
             data-stop={selected ? '' : undefined}

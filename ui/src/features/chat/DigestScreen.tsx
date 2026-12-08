@@ -41,7 +41,7 @@ export function DigestScreen() {
   const digest = useMemo(() => message && readDigest(message), [message])
   const at = timeOf(message?.at)
   return (
-    <article data-ui-drive-selection={digest ? message?.id : undefined} aria-label="Digest" className={`${SCREEN_SCROLLER} pb-8`}>
+    <article data-ui-drive-selection={digest ? message?.id : undefined} data-ui-drive-entity-kind="digest" data-ui-drive-entity-id={digest ? message?.id : undefined} aria-label="Digest" className={`${SCREEN_SCROLLER} pb-8`}>
       <div className={SCREEN_COLUMN}>
         {at !== null && <time className="eyebrow" dateTime={new Date(at).toISOString()}>{when.format(at)}</time>}
         <h1 className="mt-2 font-heading text-2xl font-semibold text-foreground">{digest?.point ?? 'Digest unavailable'}</h1>

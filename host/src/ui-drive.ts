@@ -183,9 +183,14 @@ export class UiDrive {
     // A named, reviewed surface has its own controls, never those of the covered page. Other overlays
     // cannot attest a mutation or publish controls/trail; state may still tell the caller one is open.
     if (view.visible) {
+      const covered = Boolean(view.overlay || view.overlayStack?.length)
+      // The scalar overlay is the v1 protection guard. A nested stack is an independent guard,
+      // so a forgotten scalar cannot expose a covered screen or attest a shell action.
+      if (covered && (view.selectedTab !== undefined || view.selectedEntity !== undefined || view.focusedControl !== undefined || view.controlStates?.length)) return fail('unavailable')
+      if (covered && ((view.overlayStack !== undefined && view.selection !== null) || view.menus || view.trail || (!view.surface && (view.controls?.length || action.kind === 'shell')))) return fail('unavailable')
       if (view.surface === 'shortcuts') return fail('unavailable') // not yet reviewed
-      if ((view.overlay || view.surface) && (action.kind === 'open' || action.kind === 'click')) return fail('unavailable')
-      if (view.overlay && (view.trail || (!view.surface && (view.controls?.length || action.kind === 'shell')))) return fail('unavailable')
+      if ((covered || view.surface) && (action.kind === 'open' || action.kind === 'click')) return fail('unavailable')
+      if (view.overlayStack?.length && action.kind === 'shell' && view.surface === 'menu' && action.op !== 'menu-open') return fail('unavailable')
     }
     if (action.kind !== 'shell' && view.effect !== undefined) return fail('invalid')
     if (view.visible && action.kind === 'shell') {
@@ -196,7 +201,7 @@ export class UiDrive {
     if (action.kind === 'read' && !view.controls) return fail('invalid')
     if (view.revision < seat.revision || (action.kind === 'open' && view.screen !== action.screen)) return fail('stale')
     seat.revision = view.revision
-    const observed = view.visible ? view : { screen: view.screen, revision: view.revision, visible: false, focus: null, overlay: null, selection: null }
+    const observed = view.visible ? { ...view, selection: view.overlay || view.overlayStack?.length ? null : view.selection } : { screen: view.screen, revision: view.revision, visible: false, focus: null, overlay: null, selection: null }
     this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view: observed })
   }
 

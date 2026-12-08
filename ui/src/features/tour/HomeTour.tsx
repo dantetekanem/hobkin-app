@@ -163,6 +163,7 @@ function TourLayer() {
       role="dialog"
       aria-modal="true"
       aria-label="A tour of hobkin"
+      data-ui-drive-overlay="tour"
       tabIndex={-1}
       onKeyDownCapture={onKeyDownCapture}
       className="fixed inset-0 z-[45] overflow-hidden text-foreground outline-none"

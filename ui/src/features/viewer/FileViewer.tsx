@@ -52,6 +52,7 @@ export function FileViewer() {
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
+          data-ui-drive-overlay="dialog"
           aria-label="File"
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-72px)] min-h-[200px] w-[min(900px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] bg-background shadow-float outline-none',

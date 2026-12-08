@@ -19,7 +19,8 @@ const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', impo
 function mountedPage() {
   interface Node {
     dataset: Record<string, string>; selectors: Map<string, Node>; attrs: Map<string, string>
-    disabled: boolean; isConnected: boolean; parentElement: null; firstElementChild: Node | null
+    disabled: boolean; isConnected: boolean; parentElement: Node | null; firstElementChild: Node | null
+    checked?: boolean; indeterminate?: boolean; textContent?: string
     ownerDocument: EventTarget; querySelector(s: string): Node | null; querySelectorAll(s: string): (Node | undefined)[]
     getAttribute(s: string): string | null; hasAttribute(s: string): boolean; matches(s: string): boolean; closest(s: string): Node | null
     focus(): void; contains(other: unknown): boolean; getBoundingClientRect(): object; getClientRects(): object[]
@@ -31,20 +32,28 @@ function mountedPage() {
   const rect = { top: 0, left: 0, bottom: 20, right: 20 }
   let mounted = 'home'
   let hit: Node
+  let focusCalls = 0
+  let marked: Node[] = []
+  let overlays: Node[] = []
+  const byMarker = (nodes: Node[], selector: string) => nodes.filter(node => node.matches(selector))
   function element(dataset: Record<string, string> = {}): Node {
     const selectors = new Map<string, Node>()
     const attrs = new Map<string, string>()
     const node = {
-      dataset, selectors, attrs, disabled: false, isConnected: true, parentElement: null, firstElementChild: null as Node | null,
+      dataset, selectors, attrs, disabled: false, isConnected: true, parentElement: null as Node | null, firstElementChild: null as Node | null,
       ownerDocument: page,
       querySelector: (s: string) => selectors.get(s) ?? null,
       querySelectorAll: (s: string) => selectors.has(s) ? [selectors.get(s)] : [],
-      getAttribute: (s: string) => attrs.get(s) ?? null,
-      hasAttribute: (s: string) => attrs.has(s),
-      matches: () => false,
-      closest: () => null,
-      focus: () => { document.activeElement = node; changed() },
-      contains: (other: unknown) => node === other || node.firstElementChild === other,
+      getAttribute: (s: string) => attrs.get(s) ?? (s.startsWith('data-') ? dataset[s.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())] ?? null : null),
+      hasAttribute: (s: string) => node.getAttribute(s) !== null,
+      matches: (selector: string) => selector.split(',').some(part => {
+        const attributes = [...part.matchAll(/\[([\w-]+)(?:="([^"]+)")?\]/g)]
+        if (attributes.length === 0) return part.trim() === ':disabled' && node.disabled
+        return attributes.every(([, name, value]) => value === undefined ? node.hasAttribute(name!) : node.getAttribute(name!) === value)
+      }),
+      closest: (selector: string): Node | null => node.matches(selector) ? node : node.parentElement?.closest(selector) ?? null,
+      focus: () => { focusCalls++; document.activeElement = node; changed() },
+      contains: (other: unknown) => node === other || node.firstElementChild === other || (other !== null && typeof other === 'object' && 'parentElement' in other && other.parentElement === node),
       getBoundingClientRect: () => { hit = node; return rect },
       getClientRects: () => [rect],
     }
@@ -55,7 +64,13 @@ function mountedPage() {
   let content = element()
   const nav = element()
   const work = element()
-  for (const id of ['home','reports','routines','actions','work']) nav.selectors.set(`button[data-ui-drive-tab="${id}"]`, id === 'work' ? work : element())
+  const tabs = ['home','reports','routines','actions','work'].map(id => {
+    const tab = id === 'work' ? work : element()
+    tab.dataset.uiDriveTab = id
+    nav.selectors.set(`button[data-ui-drive-tab="${id}"]`, tab)
+    return tab
+  })
+  nav.querySelectorAll = s => byMarker(tabs, s)
   main.selectors.set('[data-screen-menu] nav[aria-label="Screens"]', nav)
   const dock = element()
   const twins = ['run-one','run-two'].map(id => element({agentRow:id}))
@@ -87,16 +102,27 @@ function mountedPage() {
     defaultView: window, visibilityState: 'visible', body, documentElement: body, activeElement: body,
     getElementById: () => null, hasFocus: () => true, elementFromPoint: () => hit,
     querySelector: (s: string) => s === '[data-active-canvas-screen]' ? main : s === '[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]' ? chat : s === '[data-chat-side] [data-agents-dock]' ? dock : s === '[data-spotlight][role="dialog"]' && showPanel ? panel : null,
-    querySelectorAll: (s: string) => s.includes('[role="dialog"]') ? [...(showPanel ? [panel] : []), ...(showDialog ? [dialog] : [])] : [],
+    querySelectorAll: (s: string) => [...(s.includes('[role="dialog"]') ? [...(showPanel ? [panel] : []), ...(showDialog ? [dialog] : [])] : []), ...byMarker([...overlays, ...marked], s)],
   })
   const mount = (screen: string, mountedId?: string) => {
     mounted = screen
     content.isConnected = false
     section.isConnected = false
     main.dataset.activeCanvasScreen = screen
+    for (const tab of tabs) {
+      if (tab.dataset.uiDriveTab === screen) tab.attrs.set('aria-current', 'page')
+      else tab.attrs.delete('aria-current')
+    }
     section = element({ canvasScreen: screen })
     content = element()
+    marked = []
     const selection = element()
+    selection.parentElement = content
+    content.parentElement = section
+    const contentQuery = content.querySelectorAll
+    content.querySelectorAll = s => [...contentQuery(s), ...byMarker([selection, ...marked], s)]
+    const contentOne = content.querySelector
+    content.querySelector = s => contentOne(s) ?? byMarker([selection, ...marked], s)[0] ?? null
     if (screen.startsWith('agent:')) {
       const id = screen.slice(6), input = element({ agentInput: id })
       input.attrs.set('data-agent-input', id)
@@ -104,7 +130,12 @@ function mountedPage() {
       input.matches = selector => selector.startsWith('input, textarea,')
       section.selectors.set('[data-agent-input]', input)
       content.selectors.set('[data-ui-drive-shown-agent], [data-agent-pane]', element({ uiDriveShownAgent: id }))
-    } else selection.attrs.set('data-ui-drive-selection', mountedId ?? 'private-fixture-entity')
+    } else {
+      selection.attrs.set('data-ui-drive-selection', mountedId ?? 'private-fixture-entity')
+      if (screen === 'routines' && mountedId) {
+        Object.assign(selection.dataset, { uiDriveEntityKind: 'routine', uiDriveEntityId: mountedId })
+      }
+    }
     content.firstElementChild = selection
     section.selectors.set(':scope > [data-ui-drive-content]', content)
     section.contains = other => other === section || other === selection
@@ -126,6 +157,30 @@ function mountedPage() {
     workRole: (role: string | null) => { if (role === null) work.attrs.delete('role'); else work.attrs.set('role', role); changed() },
     hide: (hidden: boolean) => { document.visibilityState = hidden ? 'hidden' : 'visible'; page.dispatchEvent(new Event('visibilitychange')) },
     dialog: (open: boolean) => { showDialog = open; changed() },
+    mark: (id: string, role: string, attrs: Record<string, string>, tab = false) => {
+      const control = element(tab ? { uiDriveTab: id } : { uiDriveControl: id })
+      control.parentElement = content
+      control.attrs.set('role', role)
+      for (const [name, value] of Object.entries(attrs)) control.attrs.set(name, value)
+      control.textContent = 'private-fixture-control-text'
+      marked.push(control)
+      changed()
+      return control
+    },
+    manualState: (element: Node, name: string, value: string) => { element.attrs.set(name, value); changed() },
+    overlayStack: (...kinds: string[]) => {
+      overlays.forEach(node => { node.isConnected = false })
+      overlays = kinds.map(kind => {
+        const root = element({ uiDriveOverlay: kind })
+        root.attrs.set('role', kind === 'dialog' ? 'dialog' : 'menu')
+        root.attrs.set('data-open', '')
+        root.textContent = 'private-fixture-overlay-text'
+        return root
+      })
+      changed()
+    },
+    focusCalls: () => focusCalls,
+    activeElement: () => document.activeElement,
   }
 }
 
@@ -161,7 +216,7 @@ function activateMigration(home: string) {
 
 interface Receipt { ok: true; home: string; windowId: string; view: UiDriveView }
 
-test('CLI reports mounted Work, exact agent and routine journeys, and scoped Spotlight results, not a requested route or cached receipt', { timeout: 60000 }, async t => {
+test('CLI attests mounted Work, exact agent and routine journeys, nested surface state and scoped Spotlight, not a requested route or cached receipt', { timeout: 60000 }, async t => {
   const temp = temporaryDirectory(t)
   const home = join(temp, 'chosen home')
   mkdirSync(home)
@@ -243,7 +298,7 @@ test('CLI reports mounted Work, exact agent and routine journeys, and scoped Spo
   const success = async (...args: string[]): Promise<Receipt> => {
     const result = await run(...args, '--json')
     assert.equal(result.status, 0, result.stderr)
-    assert.ok(!result.stdout.includes(address.token) && !result.stdout.includes('private-fixture-entity'))
+    assert.ok(!result.stdout.includes(address.token) && !result.stdout.includes('private-fixture-entity') && !result.stdout.includes('private-fixture-control-text') && !result.stdout.includes('private-fixture-overlay-text'))
     return JSON.parse(result.stdout)
   }
   const failure = async (code: string, ...args: string[]) => {
@@ -265,6 +320,7 @@ test('CLI reports mounted Work, exact agent and routine journeys, and scoped Spo
   assert.ok(!existsSync(join(data, 'client', 'host.json')), 'the host address lives at the outer selected root')
   const state = await success('ui', 'state', '--home', home)
   assert.equal(state.home, home)
+  assert.equal(state.view.selectedEntity, undefined)
   assert.equal((await success('ui', 'state')).windowId, state.windowId, 'the configured alias reaches the same live window')
   await failure('not running', 'ui', 'state', '--home', data)
   mkdirSync(join(data, 'client'), { recursive: true })
@@ -309,6 +365,45 @@ test('CLI reports mounted Work, exact agent and routine journeys, and scoped Spo
   assert.ok(opened.view.selection)
   assert.notEqual(opened.view.selection, state.view.selection)
   assert.equal(page.mounted(), 'work')
+  const workTab = page.mark('work', 'tab', { 'aria-selected': 'true' }, true)
+  const reviewsTab = page.mark('reviews', 'tab', { 'aria-selected': 'false' }, true)
+  const initialTab = (await success('ui', 'read')).view
+  assert.equal(initialTab.selectedTab, 'work')
+  const unchangedFocus = page.activeElement(), readFocusCalls = page.focusCalls(), unchangedStore = useView.getState()
+  assert.deepEqual((await success('ui', 'read')).view, initialTab)
+  assert.equal(page.activeElement(), unchangedFocus)
+  assert.equal(page.focusCalls(), readFocusCalls)
+  assert.equal(useView.getState(), unchangedStore)
+  const behindTab = initialTab.controls!.find(control => control.label === 'Home')!.ref
+  page.manualState(workTab, 'aria-selected', 'false')
+  page.manualState(reviewsTab, 'aria-selected', 'true')
+  assert.equal((await success('ui', 'state')).view.selectedTab, 'reviews')
+  await failure('stale', 'ui', 'read', '--within', behindTab)
+  const behindOverlay = (await success('ui', 'read')).view.controls![0]!.ref
+  page.overlayStack('menu', 'submenu', 'dialog', 'dialog')
+  const layers = (await success('ui', 'read')).view
+  assert.deepEqual(layers.overlayStack, ['menu', 'submenu', 'dialog', 'dialog'])
+  assert.equal(layers.overlay, 'dialog')
+  assert.equal(layers.selectedTab, undefined)
+  assert.equal(layers.selection, null)
+  assert.deepEqual(layers.controls, [])
+  assert.equal(layers.controlStates?.length ?? 0, 0)
+  await failure('stale', 'ui', 'read', '--within', behindOverlay)
+  page.overlayStack('menu', 'submenu', 'dialog')
+  assert.deepEqual((await success('ui', 'state')).view.overlayStack, ['menu', 'submenu', 'dialog'])
+  page.overlayStack('menu', 'submenu')
+  assert.deepEqual((await success('ui', 'state')).view.overlayStack, ['menu', 'submenu'])
+  page.overlayStack('menu')
+  assert.deepEqual((await success('ui', 'state')).view.overlayStack, ['menu'])
+  page.overlayStack()
+  assert.equal((await success('ui', 'state')).view.selectedTab, 'reviews')
+  const offlineSource = hostStore.getState()
+  hostStore.setState({ link: 'lost' })
+  const offline = (await success('ui', 'state')).view
+  assert.equal(offline.selectedTab, undefined)
+  assert.equal(offline.controlStates?.length ?? 0, 0)
+  hostStore.setState(offlineSource, true)
+  assert.equal((await success('ui', 'state')).view.selectedTab, 'reviews')
   assert.equal(workRoutes, 1)
   await failure('stale', 'ui', 'read', '--within', enabled.ref)
   await success('open', 'home')
@@ -365,10 +460,69 @@ test('CLI reports mounted Work, exact agent and routine journeys, and scoped Spo
   await failure('unavailable','open','agent','run-one')
   hostStore.setState(previousSource,true)
   const inventory = hostStore.getState().snapshot
-  assert.equal((await success('open','routine','second')).view.selection, 'second')
+  const routine = (await success('open','routine','second')).view
+  assert.equal(routine.selection, 'second')
+  assert.deepEqual(routine.selectedEntity, { kind: 'routine', id: 'second' })
+  const observedRoutine = (await success('ui','state')).view
+  assert.notEqual(observedRoutine.selection, 'second')
+  assert.match(observedRoutine.selection!, /^.+:selection:/)
+  assert.deepEqual(observedRoutine.selectedEntity, { kind: 'routine', id: observedRoutine.selection })
+  page.overlayStack('dialog')
+  const protectedRoutine = (await success('ui','read')).view
+  assert.equal(protectedRoutine.selectedEntity, undefined)
+  assert.equal(protectedRoutine.selection, null)
+  assert.deepEqual(protectedRoutine.controls, [])
+  page.overlayStack()
+  assert.equal((await success('ui','state')).view.selectedEntity?.kind, 'routine')
   assert.equal(useRoutines.getState().openId, 'second')
   assert.equal(hostStore.getState().snapshot, inventory, 'the local detail opener never mutates schedules or starts any run')
   await failure('unavailable','open','routine','absent')
+  await success('open','reports')
+  const all = page.mark('reports-kind-all', 'radio', { 'aria-checked': 'true' })
+  const scheduled = page.mark('reports-kind-scheduled', 'radio', { 'aria-checked': 'false', 'aria-disabled': 'true' })
+  const mixed = page.mark('reports-kind-done', 'checkbox', { 'aria-checked': 'mixed' })
+  page.mark('reports-kind-all', 'radio', { 'aria-checked': 'false', hidden: '' })
+  const expansion = page.mark('report-full', 'button', { 'aria-expanded': 'false' })
+  page.mark('private-fixture-control', 'checkbox', { 'aria-checked': 'true' })
+  const reportRead = (await success('ui', 'read')).view
+  const stateOf = (view: UiDriveView, id: string) => view.controlStates?.find(row => row.id === id)
+  assert.equal(stateOf(reportRead, 'reports-kind-all')?.checked, true)
+  assert.equal(stateOf(reportRead, 'reports-kind-scheduled')?.checked, false)
+  assert.equal(stateOf(reportRead, 'reports-kind-scheduled')?.enabled, false)
+  assert.equal(stateOf(reportRead, 'reports-kind-done')?.checked, 'mixed')
+  assert.equal(stateOf(reportRead, 'report-full')?.expanded, false)
+  assert.equal(stateOf(reportRead, 'private-fixture-control'), undefined)
+  expansion.focus()
+  const focused = (await success('ui', 'read')).view
+  assert.equal(focused.focusedControl, 'report-full')
+  const countBefore = page.focusCalls()
+  assert.deepEqual((await success('ui', 'read')).view, focused)
+  assert.equal(page.focusCalls(), countBefore)
+  assert.equal(page.activeElement(), expansion)
+  assert.equal(reportRead.controlStates?.length, 4)
+  const oldReportRef = focused.controls![0]!.ref
+  page.manualState(all, 'aria-checked', 'false')
+  page.manualState(scheduled, 'aria-disabled', 'false')
+  page.manualState(scheduled, 'aria-checked', 'true')
+  page.manualState(mixed, 'aria-checked', 'false')
+  page.manualState(expansion, 'aria-expanded', 'true')
+  const revised = (await success('ui', 'read')).view
+  assert.equal(stateOf(revised, 'reports-kind-all')?.checked, false)
+  assert.equal(stateOf(revised, 'reports-kind-scheduled')?.checked, true)
+  assert.equal(stateOf(revised, 'reports-kind-scheduled')?.enabled, true)
+  assert.equal(stateOf(revised, 'reports-kind-done')?.checked, false)
+  assert.equal(stateOf(revised, 'report-full')?.expanded, true)
+  assert.ok(revised.revision > reportRead.revision)
+  await failure('stale', 'ui', 'read', '--within', oldReportRef)
+  page.hide(true)
+  const hiddenReports = (await success('ui', 'state')).view
+  assert.equal(hiddenReports.visible, false)
+  assert.equal(hiddenReports.selection, null)
+  assert.equal(hiddenReports.selectedTab, undefined)
+  assert.equal(hiddenReports.controlStates?.length ?? 0, 0)
+  await failure('unavailable', 'ui', 'read')
+  page.hide(false)
+  assert.equal(stateOf((await success('ui','read')).view, 'report-full')?.expanded, true)
   await success('open','home')
   const spot = (await success('ui','search','fixture')).view
   assert.equal(spot.surface,'spotlight')

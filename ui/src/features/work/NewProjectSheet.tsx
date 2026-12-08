@@ -71,6 +71,7 @@ export function NewProjectSheet({ open, from, live, onClose, returnTo }: NewProj
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-[240ms] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup
+          data-ui-drive-overlay="detail-new-project"
           ref={popup}
           initialFocus={() => popup.current?.querySelector<HTMLElement>('[data-new-folder]') ?? null}
           finalFocus={() => (added.current ? false : returnTo.current)}

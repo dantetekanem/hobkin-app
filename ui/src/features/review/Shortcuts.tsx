@@ -138,6 +138,7 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
         ref={sheet}
         role="dialog"
         aria-label="Review shortcuts"
+        data-ui-drive-overlay="shortcuts"
         tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === 'Escape' || (event.metaKey && (event.key === '?' || event.key === '/'))) {

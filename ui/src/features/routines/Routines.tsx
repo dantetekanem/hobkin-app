@@ -171,7 +171,7 @@ export function Routines() {
   }
 
   return (
-    <div ref={root} data-ui-drive-selection={opened?.routine.id} className="relative h-full" onKeyDown={pressOnEnter}>
+    <div ref={root} data-ui-drive-selection={opened?.routine.id} data-ui-drive-entity-kind="routine" data-ui-drive-entity-id={opened?.routine.id} className="relative h-full" onKeyDown={pressOnEnter}>
       <motion.div ref={home} layoutScroll variants={pieces} inert={!walkable} className={`${SCREEN_SCROLLER} pb-6`}>
         {/* The screen slides aside while a routine is open, as the week does in Reports, and stays as it was. It spans
             the canvas, centered by its padding, so sliding its own width takes all of it out of view. */}

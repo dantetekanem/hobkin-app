@@ -41,6 +41,23 @@ export interface UiDriveControl {
   gestures?: UiDriveGesture[]
 }
 
+/** Read-only semantic observations; none of these IDs can be dispatched as actions. */
+export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'] as const
+export type UiDriveOverlay = typeof UI_DRIVE_OVERLAYS[number]
+export const UI_DRIVE_TABS = [...screens, 'reviews', 'numbers'] as const
+export type UiDriveTab = typeof UI_DRIVE_TABS[number]
+export const UI_DRIVE_ENTITY_KINDS = [...UI_DRIVE_ID_TARGETS, 'action'] as const
+export type UiDriveEntityKind = typeof UI_DRIVE_ENTITY_KINDS[number]
+export const UI_DRIVE_OBSERVED_CONTROLS = ['reports-kind-all', 'reports-kind-scheduled', 'reports-kind-done', 'report-full'] as const
+export type UiDriveObservedControl = typeof UI_DRIVE_OBSERVED_CONTROLS[number]
+export interface UiDriveControlState {
+  id: UiDriveObservedControl
+  enabled: boolean
+  checked?: boolean | 'mixed'
+  expanded?: boolean
+  selected?: boolean
+}
+
 export interface UiDriveView {
   screen: string
   revision: number
@@ -49,6 +66,12 @@ export interface UiDriveView {
   overlay: string | null
   selection: string | null
   controls?: UiDriveControl[]
+  /** Ordered outermost to innermost; repeated kinds represent distinct nested layers. */
+  overlayStack?: UiDriveOverlay[]
+  selectedTab?: UiDriveTab
+  selectedEntity?: { kind: UiDriveEntityKind; id: string }
+  focusedControl?: UiDriveObservedControl
+  controlStates?: UiDriveControlState[]
   /** Only named, reviewed overlays. Controls belong to this surface, never the screen behind it. */
   surface?: UiDriveSurface
   /** Set only on a successful observed action of this kind, not on subsequent reads. */
@@ -124,9 +147,25 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection']
-  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect'].includes(key)) || !identifier(value.screen)
+  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates'].includes(key)) || !identifier(value.screen)
       || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 || typeof value.visible !== 'boolean'
       || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || !identifierOrNull(value.selection)) return false
+  if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => oneOf(UI_DRIVE_OVERLAYS, kind)))) return false
+  const stack = Array.isArray(value.overlayStack) ? value.overlayStack : []
+  if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
+  if (Object.hasOwn(value, 'selectedTab') && !oneOf(UI_DRIVE_TABS, value.selectedTab)) return false
+  if (Object.hasOwn(value, 'selectedEntity') && (!record(value.selectedEntity) || !keys(value.selectedEntity, 'kind', 'id') || !oneOf(UI_DRIVE_ENTITY_KINDS, value.selectedEntity.kind) || !identifier(value.selectedEntity.id))) return false
+  if (Object.hasOwn(value, 'controlStates')) {
+    if (!Array.isArray(value.controlStates) || value.controlStates.length > UI_DRIVE_OBSERVED_CONTROLS.length) return false
+    const ids = new Set<unknown>()
+    for (const state of value.controlStates) {
+      if (!record(state) || !Object.hasOwn(state, 'id') || !Object.hasOwn(state, 'enabled') || !oneOf(UI_DRIVE_OBSERVED_CONTROLS, state.id) || ids.has(state.id) || typeof state.enabled !== 'boolean' || Object.keys(state).some(key => !['id', 'enabled', 'checked', 'expanded', 'selected'].includes(key))) return false
+      if (Object.hasOwn(state, 'checked') && typeof state.checked !== 'boolean' && state.checked !== 'mixed') return false
+      for (const key of ['expanded', 'selected']) if (Object.hasOwn(state, key) && typeof state[key] !== 'boolean') return false
+      ids.add(state.id)
+    }
+  }
+  if (Object.hasOwn(value, 'focusedControl') && (!oneOf(UI_DRIVE_OBSERVED_CONTROLS, value.focusedControl) || !Array.isArray(value.controlStates) || !value.controlStates.some(state => state.id === value.focusedControl))) return false
   if (Object.hasOwn(value, 'effect') && !oneOf(UI_DRIVE_EFFECTS, value.effect)) return false
   if (Object.hasOwn(value, 'surface')) {
     if (!oneOf(surfaces, value.surface) || (value.surface !== value.overlay && !(value.surface === 'menu' && value.overlay === null))) return false

@@ -927,6 +927,7 @@ export function Storyteller() {
         role="dialog"
         aria-modal="true"
         aria-label="Set up hobkin"
+        data-ui-drive-overlay="setup"
         tabIndex={-1}
         onKeyDownCapture={onKeyDownCapture}
         onClick={onClick}

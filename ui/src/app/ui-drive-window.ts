@@ -1,10 +1,12 @@
 import type { UiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
 import { hostStore } from '@/lib/host/client.ts'
+import { isLive } from '@/lib/host/state.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { mountedShell } from './shell-window.ts'
 import { createUiDrive, type UiDriveObservation } from './ui-drive.ts'
+import { observedControls, observedEntity, observedOverlays, observedTab } from './ui-drive-observation.ts'
 import { useView } from './view-store.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
@@ -17,14 +19,17 @@ const screenOf = (key: string) => {
 }
 
 /** No DOM text, arbitrary ARIA labels, user input or embedded document access. Only fixed shell-owned selectors. */
-function drawn(element: Element | null | undefined): element is HTMLElement {
+function drawn(element: Element | null | undefined, coveredOverlay = false): element is HTMLElement {
   if (!element?.isConnected || !element.ownerDocument.defaultView || element.getClientRects().length === 0) return false
   const { defaultView: win } = element.ownerDocument
   const bounds = element.getBoundingClientRect()
   let left = Math.max(bounds.left, 0), right = Math.min(bounds.right, win.innerWidth)
   let top = Math.max(bounds.top, 0), bottom = Math.min(bounds.bottom, win.innerHeight)
   for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
-    if (ancestor.matches('[hidden], [aria-hidden="true"], [inert], [data-base-ui-inert], [data-ending-style]')) return false
+    if (ancestor.matches('[hidden], [data-ending-style]')) return false
+    // Base UI marks lower layers as inert while its portal is on top. They are still painted;
+    // allow them ONLY for recording the stack, never for reading controls or selections.
+    if ((!coveredOverlay || !ancestor.hasAttribute('data-base-ui-inert')) && ancestor.matches('[aria-hidden="true"], [inert], [data-base-ui-inert]')) return false
     const style = win.getComputedStyle(ancestor)
     if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false
     if (ancestor !== element && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
@@ -36,10 +41,12 @@ function drawn(element: Element | null | undefined): element is HTMLElement {
   return right > left && bottom > top
 }
 
-function reachable(element: HTMLElement): boolean {
+function reachable(element: HTMLElement, disabledPresentation = false): boolean {
   const bounds = element.getBoundingClientRect()
   const hit = element.ownerDocument.elementFromPoint((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2)
-  return hit !== null && element.contains(hit)
+  // The reviewed disabled Button class has pointer-events:none. A hit on its direct
+  // ancestor may still certify that it is displayed, never that it is actionable.
+  return hit !== null && (element.contains(hit) || (disabledPresentation && hit === element.parentElement))
 }
 
 function protectedOverlay(page: Document): string | null {
@@ -85,9 +92,17 @@ function observe(page: Document): UiDriveObservation {
   // Draft/confirmation owners publish only a boolean marker, never their inputs. The feature can also have
   // its own detail keyboard handler without using role=dialog (Integrations / Skills).
   const hold = content?.querySelector('[data-ui-drive-hold], [data-detail]')
-  const native = visible && [...page.querySelectorAll('[data-canvas-browser-area]')].some(drawn)
-  const overlay = !visible ? null : native ? 'native-browser' : hold ? 'detail' : protectedOverlay(page)
+  const native = visible && [...page.querySelectorAll('[data-canvas-browser-area]')].some(node => drawn(node))
+  const layers = visible ? observedOverlays(page, node => drawn(node, true)) : undefined
+  const overlayStack = layers?.stack ?? []
+  const legacy = !visible ? null : native ? 'native-browser' : hold ? 'detail' : protectedOverlay(page)
+  // Preserve conservative legacy blockers (including unmounted draft owners). A newly
+  // observed layer may block more actions but can never unlock an existing protected owner.
+  const top = layers?.top?.kind
+  const semantic = top?.startsWith('detail-') ? 'detail' : top === 'submenu' || top === 'select' ? 'menu' : top === 'popover' || top === 'question' ? 'dialog' : top
+  const overlay = legacy === 'spotlight' && overlayStack.some(kind => kind !== 'spotlight') ? 'dialog' : legacy ?? semantic ?? null
   const owner = visible && drawn(content) ? content : null
+  const nav = main?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Screens"]')
   const controls: UiDriveObservation['controls'] = []
   const add = (scope: ParentNode | null | undefined, selector: string, key: Screen, label: string) => {
     const element = scope?.querySelector<HTMLButtonElement>(selector)
@@ -99,20 +114,32 @@ function observe(page: Document): UiDriveObservation {
     controls.push({ key, owner: element, role: 'button', label, disabled })
   }
   if (owner && !overlay && screen !== 'connect') {
-    const nav = main?.querySelector('[data-screen-menu] nav[aria-label="Screens"]')
     for (const [id, label] of TABS) add(nav, `button[data-ui-drive-tab="${id}"]`, id, label)
     add(page.querySelector('[data-chat-side]'), 'button[aria-label="Settings"]', 'settings', 'Settings')
     if (screen === 'settings') add(owner, 'button[data-opens="integrations"]', 'integrations', 'Integrations')
   }
-  const selected = owner?.firstElementChild?.getAttribute('data-ui-drive-selection') ?? null
+  const selectedRoot = owner?.firstElementChild
+  const selected = drawn(selectedRoot) ? selectedRoot.getAttribute('data-ui-drive-selection') : null
   const agent = screen === 'agent' && key?.startsWith('agent:') ? key.slice(6) : null
   const showingAgent = agent && [...(owner?.querySelectorAll<HTMLElement>('[data-ui-drive-shown-agent], [data-agent-pane]') ?? [])].some(node => (node.dataset.uiDriveShownAgent ?? node.dataset.agentPane) === agent && drawn(node))
   const selection = selected ? `${screen}:${selected}` : showingAgent ? `agent:${agent}` : null
+  const host = hostStore.getState()
+  const canObserve = Boolean(owner && !overlay && !overlayStack.length && screen !== 'connect' && isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected')
+  const states = owner && canObserve && screen === 'reports' ? observedControls(owner, drawn, reachable, page.hasFocus() ? page.activeElement : null) : undefined
+  const selectedTab = owner && canObserve ? observedTab(nav, owner, screen, drawn, reachable) : undefined
+  const selectedEntity = owner && canObserve ? observedEntity(owner, screen, selection, drawn) ?? (showingAgent && agent ? {kind: 'agent' as const, id: agent} : undefined) : undefined
   // Command-I is a built-in app destination even while its Settings link is not drawn. Only offer the shortcut
   // while the real screen navigation is present and there is no overlay, sign-in screen or obscured canvas.
   const shortcuts: Screen[] = controls.some(control => control.key !== 'settings' && !control.disabled) ? ['integrations'] : []
   // The main's data key may change before Suspense has committed its actual destination.
-  return { screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus: visible ? focusedPane(page, section, overlay) : null, overlay, selection, controls, shortcuts }
+  const pane = visible ? focusedPane(page, section, overlay) : null
+  // An overlay may prevent the current background focus from being actionable. Only
+  // attest the top reviewed overlay's focus (or the legacy role-based overlay fallback).
+  const focus = !overlay ? pane : layers?.top ?
+    page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
+    pane === 'overlay' ? pane : null
+  return { screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
+    overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
@@ -142,8 +169,8 @@ export function createMountedUiDrive(page: Document = document) {
       })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-active-canvas-screen', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'inert', 'hidden', 'disabled', 'role', 'open'] })
-      const events = ['focusin', 'focusout', 'visibilitychange'] as const
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-active-canvas-screen', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend'] as const
       events.forEach(event => page.addEventListener(event, changed))
       const intentEvents = ['pointerdown','keydown','input'] as const
       const userIntent = () => { takeover++; shell.reset(); changed() }

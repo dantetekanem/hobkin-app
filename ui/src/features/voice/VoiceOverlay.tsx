@@ -143,6 +143,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
           role="dialog"
           aria-label="Hobkin Voice Mode"
           data-voice-overlay
+          data-ui-drive-overlay="voice"
           className="select-none-chrome absolute inset-0 z-40 flex flex-col overflow-hidden"
           initial="away"
           animate="here"

@@ -14,6 +14,12 @@ export interface UiDriveObservation {
   overlay: string | null
   /** Internal identity only; the drive replaces it with an opaque selection token. */
   selection: string | null
+  overlayStack?: UiDriveView['overlayStack']
+  selectedTab?: UiDriveView['selectedTab']
+  /** Internal exact ID; ordinary projection uses its opaque selection token. */
+  selectedEntity?: UiDriveView['selectedEntity']
+  controlStates?: UiDriveView['controlStates']
+  focusedControl?: UiDriveView['focusedControl']
   surface?: UiDriveView['surface']
   menu?: string
   menus?: UiDriveView['menus']
@@ -45,7 +51,10 @@ const sameControl = (a: Control, b: Control) =>
   a.owner === b.owner && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.gestures?.join() === b.gestures?.join()
 const same = (a: UiDriveObservation, b: UiDriveObservation) =>
   a.owner === b.owner && a.screen === b.screen && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
-  a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection && a.controls.length === b.controls.length && a.controls.every((control, index) => sameControl(control, b.controls[index]!))
+  a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection &&
+  a.selectedEntity?.kind === b.selectedEntity?.kind && a.selectedEntity?.id === b.selectedEntity?.id && a.selectedTab === b.selectedTab && a.focusedControl === b.focusedControl &&
+  JSON.stringify(a.overlayStack) === JSON.stringify(b.overlayStack) && JSON.stringify(a.controlStates) === JSON.stringify(b.controlStates) &&
+  a.controls.length === b.controls.length && a.controls.every((control, index) => sameControl(control, b.controls[index]!))
 
 /** One drive per authenticated window epoch. Disposal revokes every ref and pending navigation. */
 export function createUiDrive(port: WindowPort) {
@@ -67,7 +76,7 @@ export function createUiDrive(port: WindowPort) {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
-    if (busy && (!next.visible || (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight'))) interruption++
+    if (busy && (!next.visible || (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight'))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -90,12 +99,23 @@ export function createUiDrive(port: WindowPort) {
     stopRoute()
     stopObservation?.()
   }
-  const viewOf = (observation: UiDriveObservation): UiDriveView => ({
-    screen: observation.screen, revision, visible: observation.visible, focus: observation.focus,
-    overlay: observation.overlay, selection: observation.selection === null ? null : `${epoch}:selection:${selectionNumber}`,
-    ...(observation.surface ? {surface: observation.surface} : {}), ...(observation.menu ? {menu: observation.menu} : {}),
-  })
-  const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && (!observation.overlay || observation.surface === 'spotlight')
+  const protectedView = (observation: UiDriveObservation) => Boolean(observation.overlay || observation.overlayStack?.length)
+  const viewOf = (observation: UiDriveObservation): UiDriveView => {
+    const exposed = observation.visible && observation.owner !== null && !protectedView(observation)
+    const selection = exposed && observation.selection !== null ? `${epoch}:selection:${selectionNumber}` : null
+    const surface = observation.surface && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === observation.surface)) ? observation.surface : undefined
+    return {
+      screen: observation.screen, revision, visible: observation.visible, focus: observation.visible ? observation.focus : null,
+      overlay: observation.overlay, selection,
+      ...(observation.visible && observation.overlayStack ? {overlayStack: observation.overlayStack} : {}),
+      ...(exposed && observation.selectedTab ? {selectedTab: observation.selectedTab} : {}),
+      ...(exposed && selection && observation.selectedEntity ? {selectedEntity: {kind: observation.selectedEntity.kind, id: selection}} : {}),
+      ...(exposed && observation.controlStates ? {controlStates: observation.controlStates} : {}),
+      ...(exposed && observation.focusedControl ? {focusedControl: observation.focusedControl} : {}),
+      ...(surface ? {surface} : {}), ...(surface === 'menu' && observation.menu ? {menu: observation.menu} : {}),
+    }
+  }
+  const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && (!protectedView(observation) || (observation.surface === 'spotlight' && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === 'spotlight'))))
   const stale = () => fail('stale', 'The window or its view has changed.')
   const unavailable = () => fail('unavailable', 'The screen or navigation is not currently available.')
   const now = port.now ?? Date.now
@@ -128,10 +148,10 @@ export function createUiDrive(port: WindowPort) {
       const issued = ref !== undefined ? refs.get(ref) : undefined
       if (ref !== undefined && (!issued || !canRead(before) || !before.controls.some(c => sameControl(c, issued)))) return stale()
       if (!canRead(before) || issued?.disabled || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
-      if (action.op === 'menu-list') return before.overlay || !before.menus ? unavailable() : { ok: true, view: { ...viewOf(before), menus: before.menus } }
+      if (action.op === 'menu-list') return protectedView(before) || !before.menus ? unavailable() : { ok: true, view: { ...viewOf(before), menus: before.menus } }
       if (action.op === 'trail') {
         const places = before.trail
-        if (before.overlay || !places) return unavailable()
+        if (protectedView(before) || !places) return unavailable()
         const view = viewOf(before)
         const trail = places.map((stop, i) => ({ screen: stop.screen, selection: i === places.length - 1 ? view.selection : stop.about ? `${epoch}:${revision}:place:${i}` : null }))
         return { ok: true, view: { ...view, trail } }
@@ -152,7 +172,7 @@ export function createUiDrive(port: WindowPort) {
             // Only this ID-bearing operation may return an identifier, and only the caller's ID,
             // after the semantic handler has verified its exact live row and committed selection.
             return { ok: true, view: { ...result.view, ...(effect ? { effect } : {}),
-              ...(action.op === 'open-target' && action.id !== undefined ? { selection: action.id } : {}),
+              ...(action.op === 'open-target' && action.id !== undefined && !protectedView(after) ? { selection: action.id, selectedEntity: {kind: action.target, id: action.id} } : {}),
             } }
           }
           await port.wait()
@@ -180,7 +200,7 @@ export function createUiDrive(port: WindowPort) {
       do {
         if (disposed || signal?.aborted || routeChanges > routeAt + 1 || intent !== port.takeover?.() || port.currentScreen() !== screen) return stale()
         const after = capture()
-        if (!after.visible || after.overlay) return unavailable()
+        if (!after.visible || protectedView(after)) return unavailable()
         if (after.screen === before.screen && after.owner !== null && after.owner !== before.owner) return stale()
         if (after.screen === screen && after.owner !== null && (after.routeKey === undefined || after.routeKey === currentRoute())) return { ok: true, view: viewOf(after) }
         await port.wait()

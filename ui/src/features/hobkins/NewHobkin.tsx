@@ -99,6 +99,7 @@ export function NewHobkin() {
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
+          data-ui-drive-overlay="dialog"
           ref={popup}
           initialFocus={() => openingFocus(first.current, popup.current?.querySelector('form') ?? popup.current)}
           finalFocus={() => started.current === null}

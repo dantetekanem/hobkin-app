@@ -73,6 +73,7 @@ export function WorkloadSheet({ open, at, work, live, onClose, returnTo }: Workl
       <Dialog.Portal>
         <Dialog.Backdrop className={cn('fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-[240ms] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0')} />
         <Dialog.Popup
+          data-ui-drive-overlay="detail-workload"
           ref={popup}
           initialFocus={initialFocus}
           finalFocus={returnTo}

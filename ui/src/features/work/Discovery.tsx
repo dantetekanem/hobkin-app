@@ -47,6 +47,7 @@ export function Discovery({ work, live, variants, onClose }: { work: WorkState; 
     <motion.div
       ref={panel}
       data-discovery=""
+      data-ui-drive-overlay="detail-discover"
       role="region"
       aria-label="Discover projects"
       onKeyDown={onKeyDown}

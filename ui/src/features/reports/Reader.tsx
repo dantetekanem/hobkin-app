@@ -189,7 +189,7 @@ function ShortFirst({ short, links, children }: { short: string; links: ReturnTy
       <section aria-label="The short version" className="mt-5 text-[16px] leading-relaxed">
         <ReportMarkdown text={short} />
       </section>
-      <Button variant="outline" size="sm" className="mt-4" aria-expanded={open} aria-controls={fullId} onClick={() => setOpen((was) => !was)}>
+      <Button variant="outline" size="sm" className="mt-4" data-ui-drive-control="report-full" aria-expanded={open} aria-controls={fullId} onClick={() => setOpen((was) => !was)}>
         <ChevronDown aria-hidden="true" className={cn('transition-transform duration-[160ms] ease-out', open && 'rotate-180')} />
         {open ? 'Hide the full report' : 'Show the full report'}
       </Button>
