@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync, symlinkSync, copyFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const entry = fileURLToPath(new URL('../src/cli/main.mjs', import.meta.url));
+const token = 'fixture-secret-token';
+const view = { screen: 'home', revision: 1, visible: true, focus: 'chat', overlay: null, selection: null, controls: [{ ref: 'home', role: 'button', label: 'Home', disabled: false }] };
+const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
+
+function fixture(t, handler) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-ui-drive-')));
+  mkdirSync(join(root, 'client'));
+  const requests = [];
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    const body = await req.json();
+    requests.push({ url: new URL(req.url).pathname, method: req.method, authorization: req.headers.get('authorization'), home: req.headers.get('x-hobkin-home'), body });
+    return handler ? handler(req, body, root) : Response.json({ ok: true, windowId: 'fixture-window', home: root, view: { ...view, screen: body.action.screen ?? view.screen } });
+  } });
+  t.after(() => { server.stop(true); rmSync(root, { recursive: true, force: true }); });
+  const hostFile = join(root, 'client', 'host.json');
+  const configure = address => writeFileSync(hostFile, JSON.stringify(address));
+  configure({ port: server.port, token });
+  const run = (...args) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entry, ...args], { cwd: root, env: { ...process.env, HOME: root, HOBKIN_HOME: root, HOBKIN_TURN: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', status => resolve({ status, stdout, stderr }));
+  });
+  return { root, run, requests, configure, hostFile, server };
+}
+
+function activateMigration(root) {
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  const fingerprint = 'a'.repeat(64);
+  const dataRoot = join(root, 'migration', id, 'data');
+  mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
+  const controlRoot = join(root, 'control');
+  mkdirSync(controlRoot, { mode: 0o700 });
+  const migration = { id, destination: root, fingerprint };
+  const shutdownReceipt = 'fixture-shutdown-receipt';
+  writeFileSync(join(controlRoot, 'fence.json'), JSON.stringify({ version: 1, ...migration }), { mode: 0o600 });
+  const validation = { errors: [], ownership: { shutdownReceipt }, artifacts: [], legacyFence: { controlRoot, migration } };
+  const validationId = createHash('sha256').update(JSON.stringify(validation)).digest('hex');
+  const active = { version: 2, directory: `migration/${id}/data`, migrationId: id, fingerprint, validationId };
+  writeFileSync(join(root, 'active.json'), JSON.stringify(active), { mode: 0o600 });
+  writeFileSync(join(root, 'migration', 'journal.json'), JSON.stringify({
+    version: 1, phase: 'verified', id, activation: active, manifest: { fingerprint },
+    validation: { ...validation, id: validationId }, fence: { validationId, shutdownReceipt },
+  }), { mode: 0o600 });
+  return dataRoot;
+}
+
+test('public CLI sends only versioned UI actions to selected home; human and JSON formats', async t => {
+  const { run, root, requests } = fixture(t);
+  const observed = await run('ui', 'state', '--json', '--home', root);
+  assert.equal(observed.status, 0, observed.stderr);
+  assert.deepEqual(JSON.parse(observed.stdout), { ok: true, windowId: 'fixture-window', home: root, view });
+  const reading = await run('ui', 'read', '--within', 'view/home?1');
+  assert.equal(reading.status, 0, reading.stderr);
+  assert.match(reading.stdout, /home/i);
+  assert.match(reading.stdout, /Home/);
+  for (const screen of screens) {
+    const opened = await run('open', screen, '--json');
+    assert.equal(opened.status, 0, opened.stderr);
+    assert.equal(JSON.parse(opened.stdout).view.screen, screen);
+  }
+  assert.deepEqual(requests, [{ kind: 'state' }, { kind: 'read', within: 'view/home?1' }, ...screens.map(screen => ({ kind: 'open', screen }))].map(action => ({ url: '/ui/run', method: 'POST', authorization: `Bearer ${token}`, home: encodeURIComponent(root), body: { v: 1, action } })));
+});
+
+test('verified migrated homes discover the host at the outer root and send that root in the home header', async t => {
+  const { root, run, requests } = fixture(t);
+  const dataRoot = activateMigration(root);
+  assert.notEqual(dataRoot, root);
+  const opened = await run('open', 'home', '--json', '--home', root);
+  assert.equal(opened.status, 0, opened.stderr);
+  assert.equal(JSON.parse(opened.stdout).home, root);
+  assert.deepEqual(requests.map(request => ({ home: request.home, body: request.body })), [{
+    home: encodeURIComponent(root), body: { v: 1, action: { kind: 'open', screen: 'home' } },
+  }]);
+});
+
+test('help requires no host and rejects unsupported commands or operands before any HTTP request', async t => {
+  const { run, requests } = fixture(t);
+  for (const args of [['--help'], ['ui', '--help'], ['open', '--help']]) {
+    const result = await run(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /ui|open/);
+  }
+  for (const args of [['ui'], ['ui', 'click', 'home'], ['ui', 'state', '--within', 'home'], ['ui', 'state', 'extra'], ['ui', 'state', '--plain'], ['ui', 'read', '--within'], ['ui', 'read', '--within', 'invalid ref'], ['ui', 'read', '--within', 'a'.repeat(257)], ['ui', 'read', '--unknown'], ['ui', 'read', '--within', 'a', '--within', 'b'], ['open', 'canvas'], ['open', 'home', 'extra'], ['open', 'home', '--title', 'x']]) {
+    const result = await run(...args);
+    assert.notEqual(result.status, 0, args.join(' '));
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('open requires a visible matching receipt; state and read may report a hidden view', async t => {
+  let observedView = { ...view, visible: false, controls: [] };
+  const { root, run } = fixture(t, (_req, _body, root) => Response.json({ ok: true, windowId: 'fixture-window', home: root, view: observedView }));
+
+  const hiddenOpen = await run('open', 'home', '--json');
+  assert.notEqual(hiddenOpen.status, 0);
+  assert.match(hiddenOpen.stderr, /visible/i);
+
+  observedView = { ...view, screen: 'reports' };
+  const wrongScreen = await run('open', 'home', '--json');
+  assert.notEqual(wrongScreen.status, 0);
+  assert.match(wrongScreen.stderr, /requested screen/i);
+
+  observedView = { screen: view.screen, revision: view.revision, visible: false, focus: view.focus, overlay: view.overlay, selection: view.selection };
+  const state = await run('ui', 'state', '--json');
+  assert.equal(state.status, 0, state.stderr);
+  assert.equal(JSON.parse(state.stdout).view.visible, false);
+
+  const missingControls = await run('ui', 'read', '--json');
+  assert.notEqual(missingControls.status, 0);
+  assert.match(missingControls.stderr, /invalid UI receipt/i);
+
+  observedView = { ...view, visible: false, controls: [] };
+  const read = await run('ui', 'read', '--json');
+  assert.equal(read.status, 0, read.stderr);
+  assert.deepEqual(JSON.parse(read.stdout).view.controls, []);
+  assert.equal(JSON.parse(read.stdout).view.visible, false);
+});
+
+test('missing or malformed host record fails safely without requesting or disclosing credentials', async t => {
+  const { run, hostFile, configure, requests } = fixture(t);
+  rmSync(hostFile);
+  for (const address of [null, { port: 0, token }, { port: 65536, token }, { port: 4, token: 'bad\r\nsecret' }, { port: 4, token: '' }]) {
+    if (address) configure(address);
+    const result = await run('ui', 'state', '--json');
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.stderr + result.stdout, /fixture-secret-token|bad[\r\n]+secret/);
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('remote failures and malformed replies are not echoed; redirects are not followed', async t => {
+  let answer = Response.json({ ok: false, error: { code: 'no-window', message: token } });
+  const { run, requests } = fixture(t, () => answer);
+  for (const [response, expected] of [
+    [answer, /no-window/],
+    [new Response(token, { status: 401 }), /auth/i],
+    [new Response(token, { status: 503 }), /503/],
+    [new Response(token), /invalid|malformed/i],
+    [Response.json({ ok: true, windowId: 'w', home: 'h', view: { ...view, revision: -1 } }), /invalid|malformed/i],
+    [Response.json({ ok: true, windowId: 'w', home: 'h', view: { ...view, controls: [{ ref: 'home', role: 'button', label: token, disabled: false }] } }), /invalid|malformed/i],
+    [Response.json({ ok: true, windowId: 'w', home: 'h', view: { ...view, controls: [{ ref: 'home', role: 'button', label: 'Home', disabled: 'no' }] } }), /invalid|malformed/i],
+    [new Response(null, { status: 307, headers: { location: '/elsewhere' } }), /redirect/i],
+  ]) {
+    answer = response;
+    const result = await run('open', 'home', '--json');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr + result.stdout, expected);
+    assert.doesNotMatch(result.stderr + result.stdout, /fixture-secret-token/);
+  }
+  assert.equal(requests.length, 8);
+  assert.ok(requests.every(request => request.url === '/ui/run'));
+});
+
+
+test('canonical home is bound to each request; copied host files and wrong-home receipts fail closed', async t => {
+  const { root, run, requests } = fixture(t, (req, _body, root) => {
+    if (req.headers.get('x-hobkin-home') !== encodeURIComponent(root)) return Response.json({ ok: false, error: { code: 'invalid', message: root } });
+    return Response.json({ ok: true, windowId: 'w', home: wrongReceipt ? '/another-home' : root, view });
+  });
+  let wrongReceipt = false;
+  const copied = join(root, 'copied');
+  const alias = join(root, 'alias');
+  mkdirSync(copied);
+  mkdirSync(join(copied, 'client'));
+  copyFileSync(join(root, 'client', 'host.json'), join(copied, 'client', 'host.json'));
+  symlinkSync(root, alias);
+  assert.equal((await run('ui', 'state', '--home', alias)).status, 0);
+  const mismatch = await run('ui', 'state', '--home', copied);
+  assert.notEqual(mismatch.status, 0);
+  assert.doesNotMatch(mismatch.stderr, new RegExp(root));
+  wrongReceipt = true;
+  const wrong = await run('ui', 'state');
+  assert.notEqual(wrong.status, 0);
+  assert.doesNotMatch(wrong.stderr, /another-home/);
+  assert.deepEqual(requests.map(request => request.home), [root, copied, root].map(encodeURIComponent));
+});
+
+test('a timeout aborts a single request and service refusal is not retried', { timeout: 15000 }, async t => {
+  const { server, run, requests } = fixture(t, () => new Promise(() => {}));
+  const timeout = await run('open', 'home');
+  assert.notEqual(timeout.status, 0);
+  assert.match(timeout.stderr, /timed out/);
+  assert.equal(requests.length, 1);
+  server.stop(true);
+  const refused = await run('ui', 'state');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /Could not reach/);
+  assert.equal(requests.length, 1);
+});
