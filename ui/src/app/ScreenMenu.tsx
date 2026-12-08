@@ -1,17 +1,21 @@
-import { Download, ExternalLink, Presentation, RotateCw, X, type LucideIcon } from 'lucide-react'
+import { Check, Compass, Download, ExternalLink, Flame, MessageSquarePlus, Presentation, Puzzle, RotateCw, Target, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { useWorkUi } from '@/features/work/store.ts'
 import { AgentHood } from '@/components/Mark.tsx'
+import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useActionCount } from '@/features/actions/store.ts'
 import { useShellBrowser } from '@/features/canvas-panel/BrowserPane.tsx'
 import { canOpenInBrowser, closeCanvas, openInBrowser, reloadCanvas, saveCanvas } from '@/features/canvas-panel/controls.ts'
 import { canSave, isOpen, labelFor, mainPill } from '@/features/canvas-panel/rules.ts'
 import { useBoard, useSplit } from '@/features/canvas-panel/use-board.ts'
+import { askHobkin } from '@/features/home/Widgets.tsx'
+import { DOT, TILE, ToneDot } from '@/features/home/parts.tsx'
 import { useSettings } from '@/features/settings/store.ts'
+import { hasCard, menuIndicatorFor, type MenuIcon, type MenuIndicator, type MenuTone } from '@/integration/menu-indicator.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { ease, spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -29,6 +33,9 @@ import { Trail } from './Trail.tsx'
 import { useView } from './view-store.ts'
 
 const ROW = 'relative flex items-center gap-0.5'
+/** The icons an integration's menu status may name, and its health as the app's status colors. */
+const MENU_ICON: Record<MenuIcon, LucideIcon> = { target: Target, compass: Compass, check: Check, flame: Flame, puzzle: Puzzle }
+const TONE_TEXT: Record<MenuTone, string> = { ok: 'text-ok-fg', warn: 'text-warn-fg', bad: 'text-bad-fg', quiet: 'text-muted-foreground' }
 const ITEM =
   'relative flex h-8 items-center gap-1.5 rounded-full px-3 font-heading text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap outline-offset-0 transition-colors duration-[160ms] ease-[ease]'
 
@@ -109,6 +116,8 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const workOn = live ? hostedWorkOn : sampleWorkOn
   useHost(state => state.reviewedScreens)
   useHost(state => state.integrationCatalog)
+  // Each integration's slice, for the status its menu tab shows (`menuIndicatorFor`).
+  const slices = useHost(state => state.slices)
   const main = screens().filter((tab) => inMenu(tab.id, outOfMenu))
   // The badge matches the Action Items screen exactly: the same filtered rows it lists, so it never reads "2" over an
   // empty list. Only genuine decisions wait on the user, both in the count and on the screen.
@@ -136,6 +145,9 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
           {main.map((tab, at) => {
             const active = tab.id === screen || (onWorkPage && tab.id === 'work')
             const badge = badges[tab.id]
+            const status = live && tab.integration ? menuIndicatorFor(slices, tab.integration, tab.id) : null
+            const Icon = status?.icon ? MENU_ICON[status.icon] : tab.icon
+            const shortcut = `⌘${at + 1}`
             return (
               <Tooltip key={tab.id}>
                 <TooltipTrigger
@@ -156,8 +168,9 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
                   }
                 >
                   {active ? <Marker /> : null}
-                  <tab.icon className={cn('relative size-3.5', tab.id === 'work' && workOn && 'text-sun-fg')} aria-hidden="true" />
+                  <Icon className={cn('relative size-3.5', status?.tone ? TONE_TEXT[status.tone] : tab.id === 'work' && workOn && 'text-sun-fg')} aria-hidden="true" />
                   {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
+                  {status ? <StatusChip status={status} /> : null}
                   {badge ? (
                     <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
                       {badge}
@@ -166,9 +179,13 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
                 </TooltipTrigger>
                 {/* The first row leads Command with a number's walk (`walkScreens`), so the tab at this place opens with this number.
                     A tab that shows its name gets the shortcut alone; Home is only an icon, so it gets its name too. */}
-                <TooltipContent side="bottom">
-                  {tab.id === 'home' ? `${tab.label} ` : ''}⌘{at + 1}
-                </TooltipContent>
+                {status && (status.title || hasCard(status)) ? (
+                  <StatusCard label={tab.label} shortcut={shortcut} status={status} />
+                ) : (
+                  <TooltipContent side="bottom">
+                    {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
+                  </TooltipContent>
+                )}
               </Tooltip>
             )
           })}
@@ -184,6 +201,72 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
       </Surface>
       <Trail pill={pillOn === 'trail' && isOpen(canvas) ? canvas : null} dot={pill?.dot ?? false} />
     </motion.div>
+  )
+}
+
+/** An integration's live progress beside its tab's name: a thin bar and a short badge, tinted by its health. */
+function StatusChip({ status }: { status: MenuIndicator }) {
+  if (status.badge === undefined && status.progress === undefined) return null
+  const tone = status.tone ?? 'quiet'
+  return (
+    <span className={cn('relative flex h-4 items-center gap-1 rounded-full px-1.5', TILE[tone])}>
+      {status.progress === undefined ? null : (
+        <span aria-hidden="true" className="h-1 w-6 overflow-hidden rounded-full bg-current/20">
+          <span className={cn('block h-full rounded-full', DOT[tone])} style={{ width: `${Math.round(status.progress * 100)}%` }} />
+        </span>
+      )}
+      {status.badge === undefined ? null : <span className="font-mono text-[10px] font-semibold tabular-nums">{status.badge}</span>}
+    </span>
+  )
+}
+
+/**
+ * The hover card of a tab whose integration says more: its title and shortcut, its rows, and an ask. An ask fills the
+ * composer and goes there; nothing is sent.
+ */
+function StatusCard({ label, shortcut, status }: { label: string; shortcut: string; status: MenuIndicator }) {
+  return (
+    <TooltipContent side="bottom" className="w-72 max-w-72 flex-col items-stretch gap-0 p-0">
+      <div className="flex items-center justify-between gap-3 px-3 pt-2.5 pb-2">
+        <span className="min-w-0 truncate font-heading text-[13px] font-medium text-foreground">{status.title ?? label}</span>
+        <Kbd className="shrink-0 bg-muted text-muted-foreground">{shortcut}</Kbd>
+      </div>
+      {status.items?.length ? (
+        <ul className="flex flex-col border-t border-border py-1">
+          {status.items.map((item, at) => {
+            const body = (
+              <>
+                {item.tone ? <ToneDot tone={item.tone} /> : <span aria-hidden="true" className="size-2 shrink-0" />}
+                <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+                {item.value === undefined ? null : <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{item.value}</span>}
+              </>
+            )
+            const row = 'flex w-full items-center gap-2 px-3 py-1.5 text-[13px]'
+            return (
+              <li key={`${at}-${item.label}`}>
+                {item.ask ? (
+                  <button type="button" onClick={() => askHobkin(item.ask ?? '')} className={cn(row, 'rounded-sm hover:bg-surface-2')}>{body}</button>
+                ) : (
+                  <div className={row}>{body}</div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+      {status.ask ? (
+        <div className="border-t border-border px-1.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => askHobkin(status.ask?.prompt ?? '')}
+            className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-[13px] font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground [&_svg]:size-3.5"
+          >
+            <MessageSquarePlus aria-hidden="true" />
+            {status.ask.label}
+          </button>
+        </div>
+      ) : null}
+    </TooltipContent>
   )
 }
 

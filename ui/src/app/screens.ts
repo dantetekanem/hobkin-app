@@ -47,6 +47,8 @@ export interface ScreenDefinition {
   label: string
   icon: LucideIcon
   contextual?: boolean
+  /** The integration an integration's screen belongs to. */
+  integration?: string
 }
 
 let held: { parts: readonly unknown[]; list: readonly ScreenDefinition[] } | null = null
@@ -58,7 +60,7 @@ let held: { parts: readonly unknown[]; list: readonly ScreenDefinition[] } | nul
 export function screens(): readonly ScreenDefinition[] {
   const own = partScreens()
   if (held?.parts === own) return held.list
-  const list = [...BEFORE_INTEGRATIONS, ...own.map(({ id, label, icon }) => ({ id, label, icon })), ...AFTER_INTEGRATIONS] as const
+  const list = [...BEFORE_INTEGRATIONS, ...own.map(({ id, label, icon, integration }) => ({ id, label, icon, integration })), ...AFTER_INTEGRATIONS] as const
   held = { parts: own, list }
   return list
 }

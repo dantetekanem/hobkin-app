@@ -26,3 +26,17 @@ test('a reviewed external screen opens from Settings → Integrations', () => {
   open()
   assert.equal(useView.getState().screen, 'workbook')
 })
+
+test('a reviewed screen drafts in the composer only from its own frame, with a trimmed, capped hobkin:ask', async () => {
+  const { askFromFrame } = await import('../src/integration/screens.ts')
+  const own = {} as MessageEventSource
+  const other = {} as MessageEventSource
+  assert.equal(askFromFrame({ source: own, data: { type: 'hobkin:ask', text: '  Plan my week  ' } }, own), 'Plan my week')
+  assert.equal(askFromFrame({ source: own, data: { type: 'hobkin:ask', text: 'x'.repeat(1500) } }, own)?.length, 1000)
+  assert.equal(askFromFrame({ source: other, data: { type: 'hobkin:ask', text: 'Plan' } }, own), null)
+  assert.equal(askFromFrame({ source: null, data: { type: 'hobkin:ask', text: 'Plan' } }, own), null)
+  assert.equal(askFromFrame({ source: own, data: { type: 'hobkin:send', text: 'Plan' } }, own), null)
+  assert.equal(askFromFrame({ source: own, data: { type: 'hobkin:ask', text: 4 } }, own), null)
+  assert.equal(askFromFrame({ source: own, data: { type: 'hobkin:ask', text: '   ' } }, own), null)
+  assert.equal(askFromFrame({ source: own, data: 'hobkin:ask' }, own), null)
+})

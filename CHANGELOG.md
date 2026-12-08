@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.9 — 2026-12-07
+
+- Integrations can show live status on their menu tab: an icon, a health color (green good, orange close, red failing, grey nothing tracked yet), a progress bar with a short badge, and a hover card whose rows and Ask Hobkin button fill the chat composer without sending. An integration sets this by adding `menu`, or `menuByScreen` for one screen, to its state.
+- A reviewed integration's sandboxed screen can post `{ type: 'hobkin:ask', text }` to draft a prompt in the chat composer. Only its own frame is heard, the text is capped at 1,000 characters, and nothing is sent.
+
 ## 0.5.8 — 2026-12-07
 
 - Waking your Mac no longer triggers an offline warning. Hobkin checks the connection when an agent reports a failed request and shows the warning only if neither of its two test sites responds. It retries automatically, then offers Retry if the connection is still down.

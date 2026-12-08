@@ -17,14 +17,42 @@ export interface PartScreen {
   component: ComponentType
 }
 
+/** The longest draft a reviewed screen may put in the composer. */
+const ASK_LIMIT = 1000
+
+/**
+ * The words a reviewed screen asks to draft in the composer: only from its own iframe's window, only a
+ * `{ type: 'hobkin:ask', text }` message, trimmed and capped. Anything else gives null.
+ */
+export function askFromFrame(event: Pick<MessageEvent, 'source' | 'data'>, own: MessageEventSource): string | null {
+  if (event.source !== own) return null
+  const data: unknown = event.data
+  if (typeof data !== 'object' || data === null) return null
+  const { type, text } = data as { type?: unknown; text?: unknown }
+  if (type !== 'hobkin:ask' || typeof text !== 'string') return null
+  const trimmed = text.trim().slice(0, ASK_LIMIT)
+  return trimmed || null
+}
+
 function ReviewedFrame({ screen }: { screen: ReviewedScreen }) {
   const frame = useRef<HTMLIFrameElement>(null)
-  // An opaque sandbox needs '*'. Send only display values, to this iframe; never listen for guest commands here.
+  // An opaque sandbox needs '*'. Send only display values, to this iframe. The one thing heard back is a draft for the
+  // composer (`askFromFrame`), never a command.
   const showAppearance = () => frame.current?.contentWindow?.postMessage(readScreenAppearance(document.documentElement), '*')
   useEffect(() => {
     const observer = new MutationObserver(showAppearance)
     observer.observe(document.documentElement, { attributes: true, attributeFilter: appearanceAttributes })
-    return () => observer.disconnect()
+    const listen = (event: MessageEvent) => {
+      const own = frame.current?.contentWindow
+      const text = own ? askFromFrame(event, own) : null
+      // Dynamic, because Widgets reaches back to this module through the chat and view stores.
+      if (text) void import('../features/home/Widgets.tsx').then(({ askHobkin }) => askHobkin(text))
+    }
+    window.addEventListener('message', listen)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('message', listen)
+    }
   }, [])
   return createElement('iframe', {
     ref: frame, onLoad: showAppearance, title: screen.label, src: screen.url, sandbox: 'allow-scripts',
