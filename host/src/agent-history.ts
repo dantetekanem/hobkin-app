@@ -3,7 +3,7 @@ import { hobkinAgentId, type HobkinSummary, type HobkinTurn, type KeptNote } fro
 
 /** The persisted conversation records, including agents no longer in the live agents list. */
 export interface AgentHistoryState {
-  hobkins?: Record<string, Pick<HobkinSummary, 'id' | 'title' | 'engine' | 'createdAt'>>
+  hobkins?: Record<string, Pick<HobkinSummary, 'id' | 'title' | 'engine' | 'createdAt'> & { titleBy?: 'user' | 'agent' | 'message' | 'none' }>
   runs: Record<string, {
     hobkin?: { id: string; turn: number; asked: string; from?: HobkinTurn['from'] }
     startedAt?: string
@@ -27,13 +27,13 @@ function* messages(run: Run): Generator<HistoryMessage> {
 }
 
 /** List without retaining message bodies; only collect a transcript when a particular agent is opened. */
-export function agentHistory(state: AgentHistoryState, selected?: { id: string; limit: number }) {
+export function agentHistory(state: AgentHistoryState, selected?: { id: string; limit: number }, discovery = false) {
   const entries = new Map<string, HistoryEntry>()
   const transcript: HistoryMessage[] = []
   for (const agent of Object.values(state.hobkins ?? {})) {
     const id = hobkinAgentId(agent.id)
     if (!selected || id === selected.id) entries.set(agent.id, {
-      id, source: agent.engine.kind === 'claude' ? 'claude' : agent.engine.kind === 'antigravity' ? 'antigravity' : 'agent', title: agent.title,
+      id, source: agent.engine.kind === 'claude' ? 'claude' : agent.engine.kind === 'antigravity' ? 'antigravity' : 'agent', title: discovery && agent.titleBy !== 'user' && agent.titleBy !== 'agent' ? 'Untitled conversation' : agent.title,
       at: Date.parse(agent.createdAt), current: false, cut: false, messages: 0,
     })
   }

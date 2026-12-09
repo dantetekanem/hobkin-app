@@ -162,19 +162,23 @@ export class History {
   }
 
   /** The title a conversation shows: Pi's name, else a made one, else its first line. A made one is asked for when it is missing. */
-  private titled(id: string, { title, named, words }: { title: string; named: boolean; words: string[] }): string {
-    if (named || !this.titles || !words.length) return title
-    const made = this.titles.get(id, words)
+  private titled(id: string, { title, named, words }: { title: string; named: boolean; words: string[] }, discovery = false): string {
+    if (named) return title
+    const made = words.length && this.titles?.get(id, words)
     if (made) return made
-    this.titles.want(id, words)
+    if (discovery) return 'Untitled conversation'
+    if (words.length) this.titles?.want(id, words)
     return title
   }
 
-  async list(): Promise<{ conversations: HistoryEntry[]; titling?: number }> {
+  async list(discovery = false): Promise<{ conversations: HistoryEntry[]; titling?: number }> {
     const current = this.current()
     const state = await this.agents?.()
-    const conversations: HistoryEntry[] = state ? agentHistory(state).conversations : []
-    for (const found of await this.files()) {
+    if (discovery && (!state || !state.runs)) throw new Unavailable('Conversation history is unavailable.')
+    const conversations: HistoryEntry[] = state ? agentHistory(state, undefined, discovery).conversations : []
+    const files = await this.files(discovery)
+    if (discovery && current && !files.some(found => found.file === resolve(current))) throw new Unavailable('Current conversation is unavailable.')
+    for (const found of files) {
       const stamp = `${found.size} ${found.changed}`
       let kept = this.listed.get(found.file)
       if (kept?.stamp !== stamp) {
@@ -183,11 +187,11 @@ export class History {
         this.listed.set(found.file, kept)
       }
       if (kept.read) {
-        const { named, words, ...entry } = kept.read
-        conversations.push({ source: 'main', id: found.id, ...entry, title: this.titled(found.id, kept.read), current: !!current && resolve(current) === found.file })
+        const entry = kept.read
+        conversations.push({ source: 'main', id: found.id, at: entry.at, cut: entry.cut, messages: entry.messages, title: this.titled(found.id, kept.read, discovery), current: !!current && resolve(current) === found.file })
       }
     }
-    return { conversations: conversations.sort((a, b) => b.at - a.at), ...(this.titles ? { titling: this.titles.pending() } : {}) }
+    return { conversations: conversations.sort((a, b) => b.at - a.at), ...(!discovery && this.titles ? { titling: this.titles.pending() } : {}) }
   }
 
   async open(id: string): Promise<HistoryConversation> {
@@ -220,12 +224,25 @@ export class History {
   }
 
   /** The main conversation files, newest first. A link is never followed out of the folder. */
-  private async files(): Promise<Found[]> {
+  private async files(discovery = false): Promise<Found[]> {
     const folder = this.folder()
     const found: Found[] = []
+    if (discovery) {
+      const stat = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (stat && !stat.isDirectory()) throw new Unavailable('Conversation folder is unavailable.')
+    }
     // A home with no conversation yet has no folder.
-    for (const id of (await readdir(folder).catch(() => [])).filter((name) => MAIN.test(name))) {
-      const stat = await lstat(join(folder, id)).catch(() => null)
+    for (const id of (await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (discovery && error.code !== 'ENOENT') throw error
+      return []
+    })).filter((name) => MAIN.test(name))) {
+      const stat = await lstat(join(folder, id)).catch((error: NodeJS.ErrnoException) => {
+        if (discovery) throw error
+        return null
+      })
       if (stat?.isFile()) found.push({ id, file: join(folder, id), size: stat.size, changed: stat.mtimeMs })
     }
     return found.sort((a, b) => b.changed - a.changed).slice(0, this.limits.files)

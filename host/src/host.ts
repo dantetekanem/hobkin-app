@@ -112,6 +112,7 @@ import { uiDriveHttp } from './ui-drive-http.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { preferenceWindowObserver } from './ui-preferences-window.ts'
 import { agentInventoryHttp } from './agent-inventory-http.ts'
+import { historyDiscoveryHttp } from './history-discovery-http.ts'
 import { agentOperatorSeat } from './agent-operator-seat.ts'
 import { agentLifecycleHttp } from './agent-lifecycle-http.ts'
 import { agentLaunchHttp } from './agent-launch-http.ts'
@@ -756,6 +757,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
     return { directories, execution }
   }
+  const serveHistoryDiscovery = historyDiscoveryHttp(token, () => {
+    const binding = operatorExecution()
+    return binding && { ...binding.directories, epoch: binding.execution.epoch }
+  }, history)
   const serveIntegrationCollections = integrationCollectionsHttp(token, () => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch, integrations: loadedIntegrations }
@@ -1704,6 +1709,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveUiDrive(request, response) ||
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
+      serveHistoryDiscovery(request, response) ||
       serveWorkInspect(request, response) ||
       serveWorkControl(request, response) ||
       serveAgentLaunch(request, response) ||
