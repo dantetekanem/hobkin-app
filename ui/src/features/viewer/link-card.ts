@@ -140,7 +140,7 @@ export function drawnCard(href: string, words: string, card: Card): ReactElement
     card.note ? createElement('span', { className: NOTE }, card.note) : null,
   )
 
-  return createElement('a', { href, target: '_blank', rel: 'noopener noreferrer', title: href, className: CARD, 'data-link-card': '' }, picture, text)
+  return createElement('a', { href, target: '_blank', rel: 'noopener noreferrer', title: href, className: CARD, 'data-link-card': '', 'data-ui-native-address': '' }, picture, text)
 }
 
 /**
@@ -171,7 +171,7 @@ export function LinkCard({ href, words = '' }: LinkCardProps): ReactElement {
   }, [href, looked])
 
   if (card) return drawnCard(href, words, card)
-  return createElement('a', { ref: link, href, target: '_blank', rel: 'noopener noreferrer', className: WORDS_LINK }, words || 'image')
+  return createElement('a', { ref: link, href, target: '_blank', rel: 'noopener noreferrer', 'data-ui-native-address': '', className: WORDS_LINK }, words || 'image')
 }
 
 /** Whether a Markdown paragraph holds only pictures of web addresses, which then draw side by side as a row of cards. */

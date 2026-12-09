@@ -1,3 +1,4 @@
+import { bindNativeDestination } from '../viewer/native-link.ts'
 import { motion, type Variants } from 'motion/react'
 import { Bot, ChevronRight, Inbox, Newspaper, PauseCircle } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -74,11 +75,13 @@ function barVariants(still: boolean): Variants {
 }
 
 /** A line that opens what it names, reachable by native Tab on Home too. */
-function LinkRow({ lead, label, detail, onOpen }: { lead: ReactNode; label: string; detail: string; onOpen: (from: HTMLElement) => void }) {
+function LinkRow({ lead, label, detail, onOpen, agentId }: { lead: ReactNode; label: string; detail: string; onOpen: (from: HTMLElement) => void; agentId?: string }) {
   return (
     <li>
       <button
         type="button"
+        data-ui-native-destination={agentId ? 'agent' : undefined}
+        ref={node => {if (node && agentId) bindNativeDestination(node,{kind:'agent',id:agentId,open:onOpen})}}
         onClick={(event) => onOpen(event.currentTarget)}
         className="group flex w-full cursor-default items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-surface-2/60"
       >
@@ -292,7 +295,7 @@ export function Overview({
                 onOpen={() => openScreen('actions')}
               />
               {agents.slice(0, MOST_AGENTS).map((agent) => (
-                <LinkRow key={agent.id} lead={<Bot className="size-4" />} label={agent.title} detail={agent.doing} onOpen={() => openAgentCanvas(agent.id)} />
+                <LinkRow key={agent.id} agentId={agent.id} lead={<Bot className="size-4" />} label={agent.title} detail={agent.doing} onOpen={() => openAgentCanvas(agent.id)} />
               ))}
               {held.map(({ routine, hold }) => (
                 <LinkRow

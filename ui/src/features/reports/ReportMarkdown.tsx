@@ -4,6 +4,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkGfm from 'remark-gfm'
 import { CARD_ROW, LinkCard, cardName, onlyWebPictures, rehypeCardLines } from '../viewer/link-card.ts'
 import { localPathOf, rehypeCodePaths, remarkFilePaths } from '../viewer/paths.ts'
+import { bindNativeDestination } from '../viewer/native-link.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
 import { foldsOf, type ReportPart } from './folds.ts'
@@ -46,7 +47,7 @@ export function ReportLinkStrip({ links, className = '' }: { links: readonly Rep
   return (
     <div data-report-link-strip="" className={`flex flex-wrap items-center gap-2 ${className}`.trim()}>
       {links.map((item) => (
-        <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" title={item.href} data-report-link-chip="" className={LINK_CHIP}>
+        <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" title={item.href} data-report-link-chip="" data-ui-native-address="" className={LINK_CHIP}>
           <span className="min-w-0 truncate font-medium">{item.label}</span>
           {item.label !== item.host ? (
             <span className="shrink-0 text-[12px] text-muted-foreground">{item.host}</span>
@@ -74,18 +75,20 @@ function Link({ node: _node, href, children, ...props }: ComponentProps<'a'> & {
   if (id === null) {
     if (isWebHref(href)) {
       return (
-        <a {...props} href={href} target="_blank" rel="noopener noreferrer" className={WEB_LINK}>
+        <a {...props} href={href} target="_blank" rel="noopener noreferrer" data-ui-native-address="" className={WEB_LINK}>
           {children}
           <ExternalLink className="ml-0.5 inline size-3 shrink-0 align-[-0.12em] opacity-75" aria-hidden="true" />
         </a>
       )
     }
-    return <a {...props} href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{children}</a>
+    return <a {...props} href={href} target="_blank" rel="noopener noreferrer" data-ui-native-address="" className={LINK}>{children}</a>
   }
   return (
     <a
       {...props}
       href={href}
+      data-ui-native-destination={openReport ? 'report' : undefined}
+      ref={node => { if (node && openReport) bindNativeDestination(node, {kind:'report',id,open:() => openReport(id)}) }}
       onClick={(event) => {
         event.preventDefault()
         openReport?.(id)
@@ -138,7 +141,7 @@ const components: Components = {
     if (file) return <ShownFile path={file} words={alt} />
     if (typeof src === 'string' && cardName(src)) return <LinkCard href={src} words={alt} />
     return (
-      <a href={typeof src === 'string' ? src : undefined} target="_blank" rel="noopener noreferrer" className={LINK}>
+      <a href={typeof src === 'string' ? src : undefined} target="_blank" rel="noopener noreferrer" data-ui-native-address="" className={LINK}>
         {alt || 'image'}
       </a>
     )

@@ -1,3 +1,4 @@
+import { isFileWindowAction, matchesFileWindow, matchesLinkWindow } from 'hobkin/src/cli/file-window-contract.mjs'
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from '#shared/protocol/ui-drive-collection.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt } from '#shared/protocol/ui-drive-ludicrous.ts'
 import { canApplyLayout, isUiDriveLayoutAction, isUiDriveLayoutView, matchesLayoutChange, type LayoutReceipt } from '#shared/protocol/ui-drive-layout.ts'
@@ -172,6 +173,7 @@ export class UiDrive {
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-file' && !isFileWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
@@ -240,6 +242,12 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (action.kind === 'open-file' || Object.hasOwn(view,'file') || Object.hasOwn(view,'link')) {
+      if (!(matchesFileWindow(action, view) || matchesLinkWindow(action, view))) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'open-report') {
       if (!isUiDriveReportView(view) || !matchesReportReceipt(action, view.report)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

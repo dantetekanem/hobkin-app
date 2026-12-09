@@ -33,6 +33,7 @@ const IMAGE_NAME = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i
 export function FileViewer() {
   const open = useViewer((state) => state.open)
   const path = useViewer((state) => state.path)
+  const generation = useViewer((state) => state.generation)
   const closeViewer = useViewer((state) => state.closeViewer)
   const still = useStill()
   const wasOpen = useRef(false)
@@ -53,6 +54,8 @@ export function FileViewer() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
           data-ui-drive-overlay="dialog"
+          data-ui-file-viewer={path ?? undefined}
+          data-ui-file-generation={generation}
           aria-label="File"
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-72px)] min-h-[200px] w-[min(900px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] bg-background shadow-float outline-none',
@@ -62,7 +65,7 @@ export function FileViewer() {
             !still && 'data-[starting-style]:translate-y-[12%] data-[starting-style]:scale-[0.92] data-[ending-style]:scale-[0.97]',
           )}
         >
-          {path !== null ? <Sheet path={path} still={still} /> : null}
+          {path !== null ? <Sheet key={generation} path={path} still={still} /> : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -122,7 +125,7 @@ function Sheet({ path, still }: { path: string; still: boolean }) {
         transition={{ transform: spring.rise, opacity: tween.enter, delay: 0.08 }}
         key={contentKey}
       >
-        {pictured ? <Picture state={state} /> : <Body state={state} />}
+        {pictured ? <Picture state={state} /> : <div data-ui-file-status={state.status === 'ready' ? 'text' : state.status}><Body state={state} /></div>}
       </motion.div>
     </>
   )
@@ -151,7 +154,7 @@ function Picture({ state }: { state: FileState }) {
 
   return (
     <>
-      <div className="relative min-h-0 flex-1">
+      <div data-ui-file-status={state.status === 'refused' ? 'refused' : drawn === 'broken' ? 'broken' : file && drawn ? 'image' : 'loading'} className="relative min-h-0 flex-1">
         {file && drawn !== 'broken' ? (
           <img
             src={file.url}

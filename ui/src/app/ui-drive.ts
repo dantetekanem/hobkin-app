@@ -1,3 +1,4 @@
+import type { mountedFiles } from './file-window.ts'
 import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
 import type { CollectionStep } from './collection-window.ts'
 import { isUiDriveLayoutAction, isUiDriveLayoutView } from '#shared/protocol/ui-drive-layout.ts'
@@ -53,6 +54,7 @@ export interface UiDriveObservation {
 }
 
 interface WindowPort {
+  files?: ReturnType<typeof mountedFiles>
   observe(): UiDriveObservation
   currentScreen(): string
   currentRoute?(): string
@@ -366,6 +368,34 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested Ludicrous window was not observed in time.')
       } finally { ludicrousNavigation = busy = false }
+    }
+    const fileClick = action.kind === 'click' ? refs.get(action.ref) : undefined
+    const fileBack = action.kind === 'shell' && ['back','leave'].includes(action.op) && port.files?.owns(before)
+    if (action.kind === 'open-file' || (fileClick?.role === 'file-link' || fileClick?.role === 'native-link') || fileBack) {
+      if (!port.files) return unavailable()
+      if (!fileBack && (!currentWindow(before) || protectedView(before) || before.surface)) return unavailable()
+      if (fileClick && (!before.controls.some(control => sameControl(control, fileClick)) || fileClick.disabled)) return stale()
+      busy = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), deadline = now() + 3500
+      const routeAllowance = fileClick?.role === 'native-link' && fileClick.key.startsWith('agent:') ? 1 : 0
+      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && routeChanges <= routeAt + routeAllowance && intentAt === port.takeover?.() && (wireReady?.() ?? true)
+      try {
+        if (!mayAct()) return stale()
+        const landed = fileBack ? port.files.close(before,mayAct) : action.kind === 'open-file' ? port.files.open(before,action.path,null,undefined,mayAct,action.system) : action.kind === 'click' && fileClick ? port.files.open(before,null,action.ref,fileClick,mayAct) : undefined
+        if (!landed) return unavailable()
+        do {
+          const next = capture()
+          if (!mayAct()) return stale()
+          const landing = landed(next)
+          if (landing === 'unavailable') return unavailable()
+          if (landing !== 'pending') {
+            const {screen, visible, focus, overlay} = viewOf(next)
+            return mayAct() ? {ok:true,view:{screen,revision,visible,focus,overlay,selection:null,...landing}} : stale()
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout','The requested file view did not render in time.')
+      } finally { busy = false }
     }
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
     const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}) })

@@ -1,3 +1,4 @@
+import { isFileWindowAction, isFileWindowView, isLinkWindowView, type FileWindowAction, type FileWindowReceipt, type LinkWindowReceipt } from 'hobkin/src/cli/file-window-contract.mjs'
 import { isCollectionAction, isCollectionView, type CollectionDestination, type OpenCollectionAction } from './ui-drive-collection.ts'
 import { isUiDriveSettingsAction, isUiDriveSettingsView, type LiveSettingsAction, type UiDriveSettingsReceipt } from './ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, type OpenWorkAction, type WorkReceipt } from './ui-drive-work.ts'
@@ -37,7 +38,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | OpenCollectionAction | LayoutAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | OpenCollectionAction | LayoutAction | FileWindowAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -102,6 +103,8 @@ export interface UiDriveView {
   /** Private to a matching integration operation; not on ordinary reads. */
   /** Request-only settings evidence. */
   settings?: UiDriveSettingsReceipt
+  file?: FileWindowReceipt
+  link?: LinkWindowReceipt
   report?: ReportReceipt
   collection?: CollectionDestination
   work?: WorkReceipt
@@ -151,6 +154,7 @@ export function isUiDriveRef(value: unknown): value is string {
 export function isUiDriveAction(value: unknown): value is UiDriveAction {
   if (!record(value)) return false
   switch (value.kind) {
+    case 'open-file': return isFileWindowAction(value)
     case 'state': return keys(value, 'kind')
     case 'read': return keys(value, 'kind') || (keys(value, 'kind', 'within') && isUiDriveRef(value.within))
     case 'open': return keys(value, 'kind', 'screen') && isUiDriveScreen(value.screen)
@@ -255,6 +259,8 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
+  if (Object.hasOwn(value, 'link')) return isLinkWindowView(value)
+  if (Object.hasOwn(value, 'file')) return isFileWindowView(value)
   if (Object.hasOwn(value, 'report')) return isUiDriveReportView(value)
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)

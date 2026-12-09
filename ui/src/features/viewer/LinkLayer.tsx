@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
+import { useView } from '@/app/view-store.ts'
+import { LinkHandoffDialog } from './LinkHandoffDialog.tsx'
 import { hostStore, runCommand } from '@/lib/host/index.ts'
 import { hasHost } from '@/lib/host/frame.ts'
-import { catchLinks } from './catch.ts'
+import { catchLinks, type LinkActions } from './catch.ts'
 import { FileViewer } from './FileViewer.tsx'
 import { useViewer } from './store.ts'
 
@@ -14,22 +16,21 @@ const inMacWindow = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__'
  * In the Mac window with a host a web or mail address opens through the host (`system.open`); in a browser tab it
  * is left to work as a link. A local file opens the viewer, or with ⌘ held its default app.
  */
+const nativeLinks: LinkActions & {openReview(id:string):void} = {
+  environment: () => ({ inMacWindow: inMacWindow(), hasHost: hasHost(hostStore.getState()) }),
+  openFile: path => useViewer.getState().openFile(path),
+  // A file the host cannot open, such as one that is not there, opens the viewer, which says why.
+  openInApp: (path, pdfInChrome) => {
+    void runCommand('file.open', pdfInChrome ? { path, pdfInChrome: true } : { path }).catch(() => {
+      if (pdfInChrome) toast.error('Could not open the PDF in a new Chrome window.')
+      else useViewer.getState().openFile(path)
+    })
+  },
+  openAddress: url => void runCommand('system.open', { url }).catch(() => {}),
+  openReview: id => useView.getState().openReviewFor(id),
+}
+
 export function LinkLayer() {
-  useEffect(
-    () =>
-      catchLinks(document, {
-        environment: () => ({ inMacWindow: inMacWindow(), hasHost: hasHost(hostStore.getState()) }),
-        openFile: (path) => useViewer.getState().openFile(path),
-        // A file the host cannot open, such as one that is not there, opens the viewer, which says why.
-        openInApp: (path, pdfInChrome) => {
-          void runCommand('file.open', pdfInChrome ? { path, pdfInChrome: true } : { path }).catch(() => {
-            if (pdfInChrome) toast.error('Could not open the PDF in a new Chrome window.')
-            else useViewer.getState().openFile(path)
-          })
-        },
-        openAddress: (url) => void runCommand('system.open', { url }).catch(() => {}),
-      }),
-    [],
-  )
-  return <FileViewer />
+  useEffect(() => catchLinks(document, nativeLinks), [])
+  return <><FileViewer /><LinkHandoffDialog actions={nativeLinks} /></>
 }

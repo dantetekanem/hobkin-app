@@ -68,6 +68,7 @@ const inline: Components = {
         className: LINK,
         title: props.title,
         'data-review-id': review,
+        'data-ui-native-review': '',
         onClick: () => useView.getState().openReviewFor(review),
       }, props.children)
     }
@@ -78,6 +79,7 @@ const inline: Components = {
       ...props,
       // Links open outside the app, and the page they open gets no handle on this window.
       target: '_blank',
+      'data-ui-native-address': '',
       rel: 'noopener noreferrer',
       className: LINK,
     })
@@ -89,7 +91,7 @@ const inline: Components = {
     const file = typeof src === 'string' ? localPathOf(src) : null
     if (file) return createElement(ShownFile, { path: file, words: alt })
     if (typeof src === 'string' && cardName(src)) return createElement(LinkCard, { href: src, words: alt })
-    return createElement('a', { href: typeof src === 'string' ? src : undefined, target: '_blank', rel: 'noopener noreferrer', className: 'underline decoration-border-strong underline-offset-2' }, alt || 'image')
+    return createElement('a', { href: typeof src === 'string' ? src : undefined, target: '_blank', 'data-ui-native-address': '', rel: 'noopener noreferrer', className: 'underline decoration-border-strong underline-offset-2' }, alt || 'image')
   },
 }
 

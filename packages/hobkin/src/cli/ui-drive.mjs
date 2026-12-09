@@ -1,3 +1,4 @@
+import { filePath, isFileWindowAction, matchesFileWindow, matchesLinkWindow } from './file-window-contract.mjs';
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from './collection-window-contract.mjs';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,6 +37,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
+  open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
@@ -60,7 +62,7 @@ export function parseUiDrive(command, args) {
     if (words.length === 1 && help.includes(words[0])) return { help: true };
     return parseLayoutArgs(command, words);
   }
-  const valid = command === 'open' ? [...screens, ...targets, 'ludicrous'] : command === 'menu' ? menuOps : uiOps;
+  const valid = command === 'open' ? [...screens, ...targets, 'ludicrous', 'file'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
@@ -76,7 +78,8 @@ export function parseUiDrive(command, args) {
   const shell = (op, fields = {}) => ({ kind: 'shell', op, ...fields });
   let action;
   if (command === 'open') {
-    if (screens.includes(operation)) action = { kind: 'open', screen: operation };
+    if (operation === 'file') action = {kind:'open-file',path:take(filePath, 'expected an exact full or ~/ visible path'),system:false};
+    else if (screens.includes(operation)) action = { kind: 'open', screen: operation };
     else if (operation === 'canvas') {
       if (words.shift() !== '--owner') invalid('canvas requires --owner main|durable:ID');
       const owner = take(value => /^(?:main(?::main)?|durable:[0-9a-f]{8})$/.test(value), 'expected main or durable:ID');
@@ -117,6 +120,7 @@ export function parseUiDrive(command, args) {
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
+    else if (flag === '--system' && action.kind === 'open-file' && !action.system) action.system = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
     else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.part = take(isReportPart, 'expected full or short');
     else if (['--saved-run', '--back', '--delete', '--undo'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
@@ -158,6 +162,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (isFileWindowAction(action) || Object.hasOwn(view ?? {}, 'file') || Object.hasOwn(view ?? {}, 'link')) {
+    if (body.ok !== true || !(matchesFileWindow(action,view) || matchesLinkWindow(action,view)) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (isUiDriveReportAction(action)) {
     if (body.ok !== true || !isUiDriveReportView(view) || !matchesReportReceipt(action, view.report) || JSON.stringify(view).includes(token)) invalid();
     return { ok: true, windowId: id(body.windowId), home: text(body.home), view };
@@ -416,15 +424,17 @@ export async function runUiDrive(root, { action, json }) {
   if (action.kind === 'open' && !result.view.visible) throw Error('UI requested screen is not visible.');
   if (action.kind !== 'shell' && result.view.effect !== undefined) throw Error('Invalid UI receipt from Hobkin host.');
   if (action.kind === 'open' && (result.view.overlay !== null || result.view.overlayStack?.length || result.view.surface)) throw Error('UI requested screen is covered by an overlay.');
-  if (action.kind === 'click') {
+  if (action.kind === 'click' && !result.view.file && !result.view.link) {
     if (!result.view.visible) throw Error('UI click destination is not visible.');
     if (result.view.overlay !== null || result.view.overlayStack?.length || result.view.surface) throw Error('UI click destination is covered by an overlay.');
     if (!screens.includes(result.view.screen)) throw Error('Invalid UI click destination.');
   }
-  if (action.kind === 'shell') acknowledgeShell(action, result.view);
+  if (action.kind === 'shell' && !result.view.file && !result.view.link) acknowledgeShell(action, result.view);
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
+  if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
