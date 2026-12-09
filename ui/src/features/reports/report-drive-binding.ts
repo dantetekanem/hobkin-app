@@ -1,4 +1,5 @@
 import type { Report } from './report.ts'
+import type { savedDrive } from './saved-drive.ts'
 import type { Inbox } from './inbox.ts'
 
 interface CommittedReportPage {
@@ -20,12 +21,12 @@ export function commitReportPage(article: HTMLElement, report: Report, short: st
 
 export const committedReportPage = (article: HTMLElement) => committed.get(article)
 
-interface CommittedSavedRun { readonly report: Report; readonly ready: boolean }
+interface CommittedSavedRun { readonly report: Report; readonly ready: boolean; readonly drive?: ReturnType<typeof savedDrive> }
 const savedRuns = new WeakMap<HTMLElement, CommittedSavedRun>()
 
-/** Saved transcript stays in the native panel; only exact report identity and readiness are exposed. */
-export function commitSavedRun(panel: HTMLElement, report: Report, ready: boolean): () => void {
-  const binding = { report, ready }
+/** Saved transcript stays in the native panel; only exact report identity, readiness and a closed metadata/control driver are bound. */
+export function commitSavedRun(panel: HTMLElement, report: Report, ready: boolean, drive?: ReturnType<typeof savedDrive>): () => void {
+  const binding = { report, ready, drive }
   savedRuns.set(panel, binding)
   return () => { if (savedRuns.get(panel) === binding) savedRuns.delete(panel) }
 }

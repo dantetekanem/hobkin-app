@@ -48,6 +48,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   canvas focus --owner main|durable:ID --pane conversation|canvas  focus an exact pane
   open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
 ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier transcript or return to the native list
+  open report ID --saved-inspect | --saved-focus REF | --saved-toggle REF  inspect and navigate the already open saved branch
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open reports --inspect | --kind all|scheduled|done | --category KEY | --title TEXT | --clear-category | --clear-title | --routine ID | --clear-routine | --more  browse native Reports; routine scope enters from the open Routine detail
   open report ID --inspect | --newer | --older | --close | --fold N | --discuss  inspect or interact with the exact current reader
@@ -163,7 +164,8 @@ export function parseUiDrive(command, args) {
       action = {kind:'report-browse',op,id:action.id,...(op === 'fold' ? {fold:Number(take(value => /^[1-9]\d{0,3}$/.test(value),'expected an ordinal from reader inspection'))} : {})};
     }
     else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.part = take(isReportPart, 'expected full or short');
-    else if (['--saved-run', '--back', '--delete', '--undo'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
+    else if (['--saved-run', '--back', '--delete', '--undo', '--saved-inspect'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
+    else if (['--saved-focus','--saved-toggle'].includes(flag) && action.kind==='open-report' && !Object.hasOwn(action,'part') && !Object.hasOwn(action,'navigation')) { action.navigation=flag.slice(2); action.ref=take(value => /^[0-9a-f-]{36}$/.test(value),'expected a saved-run inspection ref'); }
     else if (['--newest','--earlier','--skills','--schedules','--expand-all','--collapse-all'].includes(flag) && action.target === 'agent' && !Object.hasOwn(action,'detail') && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(action.id)) action.detail = {kind:flag.slice(2),id:'transcript'};
     else if (['--files-open','--files-fold'].includes(flag) && action.target === 'agent' && !Object.hasOwn(action,'detail') && /^durable:[a-f0-9]{8}$/.test(action.id)) action.detail = {kind:flag.slice(2),id:take(value => /^[1-9]\d{0,8}$/.test(value),'expected exact completed turn number')};
     else if (['--step','--step-open','--step-fold','--saved-step','--saved-open','--entry-detail','--entry-more','--child'].includes(flag) && action.target === 'agent' && !Object.hasOwn(action,'detail') && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(action.id)) action.detail = {kind:flag.slice(2),id:take(value => /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,255}$/.test(value),'expected exact retained activity identity')};
@@ -502,6 +504,7 @@ export async function runUiDrive(root, { action, json }) {
     if (!screens.includes(result.view.screen)) throw Error('Invalid UI click destination.');
   }
   if (action.kind === 'shell' && !result.view.file && !result.view.link) acknowledgeShell(action, result.view);
+  if (action.kind==='open-report' && ['saved-inspect','saved-focus','saved-toggle'].includes(action.navigation)) return `${JSON.stringify({ok:true,windowId:result.windowId,view:result.view},null,json?0:2)}\n`;
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];

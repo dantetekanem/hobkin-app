@@ -1,1 +1,1 @@
-export { isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt, type OpenReportAction, type ReportReceipt } from 'hobkin/src/cli/report-window-contract.mjs'
+export { isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt, type OpenReportAction, type SavedControl, type SavedInspection, type ReportReceipt } from 'hobkin/src/cli/report-window-contract.mjs'

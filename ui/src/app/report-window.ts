@@ -28,12 +28,13 @@ export function openMountedReport(action: OpenReportAction, before: UiDriveObser
   if (before.screen === 'integration-screen' ? !shownIntegration(before, drawn) : before.screen !== useView.getState().screen) return
   const savedShort = shortOf(report)
   if (action.part === 'short' && !savedShort) return // Never navigate or request a new short version.
-  if (action.navigation === 'back') {
+  const inspecting = action.navigation === 'saved-inspect' || action.navigation === 'saved-focus' || action.navigation === 'saved-toggle'
+  if (action.navigation === 'back' || inspecting) {
     if (before.screen !== 'reports' || before.routeKey !== 'reports' || before.selection !== `reports:${report.id}` || useReports.getState().openId !== report.id) return
   } else if (!openPublishedReport(report)) return
   const revision = useReports.getState().selectionRevision
   if (!mayAct()) return
-  if (action.navigation !== 'back') {
+  if (action.navigation !== 'back' && !inspecting) {
     useView.getState().openScreen('reports')
     if (!mayAct()) return
     useView.getState().engageCanvas()
@@ -41,6 +42,8 @@ export function openMountedReport(action: OpenReportAction, before: UiDriveObser
 
   let owner = before.routeKey === 'reports' ? before.owner : null
   let rootOwner: HTMLElement | undefined, articleOwner: HTMLElement | undefined, reopenedShort = false, toggled = false, invalid = false, openedSaved = false, backed = false
+  let proof: boolean | undefined, checking = false, inspectionDrive: NonNullable<ReturnType<typeof committedSavedRun>>['drive']
+  let pendingSaved: ReturnType<NonNullable<typeof inspectionDrive>['target']>
   let savedOwner: HTMLElement | undefined, readerOwner: HTMLElement | undefined
   const current = () => {
     const host = source(), state = useReports.getState()
@@ -89,6 +92,43 @@ export function openMountedReport(action: OpenReportAction, before: UiDriveObser
       if (!reader.contains(panel) || !present(panel) || committedSavedRun(panel)?.report !== report) return false
       if (savedOwner && savedOwner !== panel) { invalid = true; return false }
       savedOwner = panel
+      if (inspecting) {
+        const committed = committedSavedRun(panel), drive = committed?.drive
+        if (!committed?.ready || !drive || (inspectionDrive && inspectionDrive!==drive)) { invalid=true;return false }
+        inspectionDrive=drive
+        if (!checking) { checking=true;void drive.unchanged().then(value=>{proof=value;if (!value) drive.clear()});return false }
+        if (proof!==true || !current() || !mayAct()) return false
+        if (action.navigation==='saved-inspect') {
+          landing.receipt={id:report.id,part:'saved-run-inspect',inspection:drive.inspect(content)}
+          return true
+        }
+        if (action.navigation!=='saved-focus' && action.navigation!=='saved-toggle') return false
+        if (pendingSaved) {
+          if (!drive.changed(pendingSaved)) return false
+          landing.receipt={id:report.id,part:'saved-run-action',ref:action.ref}
+          return true
+        }
+        const selected=drive.target(action.ref, content)
+        if (!selected || !panel.contains(selected.node) || (action.navigation==='saved-focus')!==(selected.value.open===null) || !present(selected.node) || !current() || !mayAct()) return false
+        drive.clear()
+        if (action.navigation==='saved-focus') {
+          selected.node.focus({preventScroll:true})
+          if (page.activeElement !== selected.node) { invalid=true;return false }
+        } else {
+          if (selected.node.getAttribute('data-saved-control') !== null) {
+            if (selected.node.matches(':disabled, [aria-disabled="true"]')) return false
+            pendingSaved=selected
+            selected.node.click()
+            return false
+          }
+          const details=selected.node.parentElement
+          if (details?.tagName!=='DETAILS') return false
+          selected.node.click()
+          if ((details as HTMLDetailsElement).open === selected.value.open) { invalid=true;return false }
+        }
+        landing.receipt={id:report.id,part:'saved-run-action',ref:action.ref}
+        return true
+      }
       const back = unique(panel, 'button[data-report-drive-saved-back]')
       if (!back || back.matches(':disabled, [aria-disabled="true"]') || !present(back) || !current() || !mayAct()) return false
       if (action.navigation === 'saved-run' && openedSaved && committedSavedRun(panel)?.ready) {
@@ -101,6 +141,7 @@ export function openMountedReport(action: OpenReportAction, before: UiDriveObser
       }
       return false
     }
+    if (inspecting) return false
     if ((action.navigation === 'back' && !backed) || (action.navigation === 'saved-run' && openedSaved)) return false
 
     if (action.navigation === 'saved-run') {

@@ -9,6 +9,7 @@ import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { stampOf } from '@/features/agent-activity/stamp.ts'
 import { commitSavedRun } from './report-drive-binding.ts'
+import { savedDrive } from './saved-drive.ts'
 import type { Report } from './report.ts'
 import { publishedReport } from './store.ts'
 import { entryTime, loadSavedRun, savedRunAccepted, savedRunScope, type SavedRunState } from './saved-run.ts'
@@ -31,8 +32,8 @@ export function SavedRun({ report, onBack }: { report: Report; onBack: () => voi
   const exact = valid && report === initialReport
   const ready = exact && savedRunAccepted(state, report.id)
   useLayoutEffect(() => {
-    if (root.current && exact && publishedReport(report.id) === report) return commitSavedRun(root.current, report, ready)
-  }, [report, exact, ready])
+    if (root.current && exact && publishedReport(report.id) === report) return commitSavedRun(root.current, report, ready, ready && state.phase==='ready' ? savedDrive(root.current,state.session,()=>runCommand('agent.session',{report: report.id})) : undefined)
+  }, [report, exact, ready, state])
   useEffect(() => {
     root.current?.focus({ preventScroll: true })
     return loadSavedRun(report.id, id => runCommand('agent.session', { report: id }), setState, savedRunScope(report.id, origin, initialReport))
@@ -64,13 +65,15 @@ export function SavedRun({ report, onBack }: { report: Report; onBack: () => voi
           <p className="mb-4 break-all text-xs text-muted-foreground">Run: {state.session.run}</p>
           {state.session.skipped > 0 ? <p role="status">The final incomplete record could not be read. Its content is unavailable.</p> : null}
           {!state.session.entries.length ? <p>No entries were stored.</p> : null}
-          <ol className="flex flex-col gap-6">{state.session.entries.map((entry, index) => <li key={String(entry.id ?? index)} className="min-w-0 [content-visibility:auto] [contain-intrinsic-size:auto_120px]">
-            <StoredEntry entry={entry} codemode={codemode} />
-          </li>)}</ol>
+          <ol className="flex flex-col gap-6">{state.session.entries.map((entry, index) => <SavedEntryStep key={String(entry.id ?? index)} entry={entry} codemode={codemode} index={index} />)}</ol>
         </>}
       </div>
     </div>
   )
+}
+
+export function SavedEntryStep({ entry, codemode, index }: { entry: Record<string, unknown>; codemode: Map<object, SavedCodemode>; index: number }) {
+  return <li data-saved-step={index+1} tabIndex={-1} className="min-w-0 [content-visibility:auto] [contain-intrinsic-size:auto_120px]"><StoredEntry entry={entry} codemode={codemode} /></li>
 }
 
 function StoredEntry({ entry, codemode }: { entry: Record<string, unknown>; codemode: Map<object, SavedCodemode> }) {
@@ -81,17 +84,17 @@ function StoredEntry({ entry, codemode }: { entry: Record<string, unknown>; code
   const stamp = stampOf(entryTime(entry), Date.now())
   return <article className="flex min-w-0 flex-col gap-2">
     <h3 className="eyebrow break-all">{role}{message?.toolCallId ? ` · ${String(message.toolName ?? 'tool')} · ${String(message.toolCallId)}` : ''}{stamp ? <time dateTime={stamp.iso} title={stamp.full}> · {stamp.date ? `${stamp.date} ` : ''}{stamp.time}</time> : null}</h3>
-    {message && codemode.has(message) ? <CodemodeCall {...codemode.get(message)!} ended /> : null}
+    {message && codemode.has(message) ? <CodemodeCall {...codemode.get(message)!} ended saved /> : null}
     {parts.map((value, index) => {
       const part = object(value)
       if (part?.type === 'text' && typeof part.text === 'string') return role === 'toolResult'
-        ? <CodeText key={index} text={part.text} language={null} label="Tool output" />
+        ? <div key={index} data-saved-field="tool-output" tabIndex={-1}><CodeText text={part.text} language={null} label="Tool output" saved="tool-output" /></div>
         : <MessageText key={index} text={part.text} role={role === 'user' ? 'user' : 'assistant'} />
-      if (part?.type === 'thinking' && typeof part.thinking === 'string') return <details key={index}><summary className="cursor-pointer text-sm text-muted-foreground">Stored thinking</summary><CodeText text={part.thinking} language={null} label="Stored thinking" /></details>
-      if (part && codemode.has(part)) return <CodemodeCall key={index} {...codemode.get(part)!} ended />
-      if (part?.type === 'toolCall') return <div key={index}><p className="mb-1 break-all text-sm">{String(part.name)} · {String(part.id)}</p><CodeText text={json(part.arguments)} language="json" label="Tool parameters" /></div>
-      return <CodeText key={index} text={json(value)} language="json" label="Stored content block" />
+      if (part?.type === 'thinking' && typeof part.thinking === 'string') return <details key={index}><summary data-saved-fold="thinking" className="cursor-pointer text-sm text-muted-foreground">Stored thinking</summary><CodeText text={part.thinking} language={null} label="Stored thinking" saved="thinking" /></details>
+      if (part && codemode.has(part)) return <CodemodeCall key={index} {...codemode.get(part)!} ended saved />
+      if (part?.type === 'toolCall') return <div key={index} data-saved-field="tool-parameters" tabIndex={-1}><p className="mb-1 break-all text-sm">{String(part.name)} · {String(part.id)}</p><CodeText text={json(part.arguments)} language="json" label="Tool parameters" saved="tool-parameters" /></div>
+      return <div key={index} data-saved-field="stored-content" tabIndex={-1}><CodeText text={json(value)} language="json" label="Stored content block" saved="stored-content" /></div>
     })}
-    <details><summary className="cursor-pointer text-xs text-muted-foreground">All stored fields</summary><CodeText text={json(entry)} language="json" label="All stored entry fields" /></details>
+    <details><summary data-saved-fold="fields" className="cursor-pointer text-xs text-muted-foreground">All stored fields</summary><CodeText text={json(entry)} language="json" label="All stored entry fields" saved="fields" /></details>
   </article>
 }

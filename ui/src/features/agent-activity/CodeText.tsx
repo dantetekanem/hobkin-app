@@ -39,11 +39,11 @@ const lines = (count: number) => `${number(count)} ${count === 1 ? 'line' : 'lin
  * Opens a long box in place and closes it back to its first lines. A big one (`onMore`, with `next` lines for the next
  * press and `left` not drawn) opens a part at a time, each press drawing more, with how many are left.
  */
-export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0 }: { open: boolean; count: number; onToggle: () => void; onMore?: () => void; left?: number; next?: number }) {
+export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0, saved }: { saved?: string; open: boolean; count: number; onToggle: () => void; onMore?: () => void; left?: number; next?: number }) {
   const paged = onMore !== undefined && next > 0 && next < left
   if (!open) {
     return (
-      <button type="button" data-step-more={count} data-step-left={count} aria-expanded={false} onClick={onToggle} className={MORE}>
+      <button type="button" data-saved-control={saved && `${saved}-more`} data-step-more={count} data-step-left={count} aria-expanded={false} onClick={onToggle} className={MORE}>
         {paged ? `Show ${number(next)} more of ${lines(count)}` : `Show all ${lines(count)}`}
       </button>
     )
@@ -51,11 +51,11 @@ export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0 }
   return (
     <span className="inline-flex items-center gap-1">
       {onMore && left > 0 ? (
-        <button type="button" data-step-more={count} data-step-left={left} onClick={onMore} className={MORE}>
+        <button type="button" data-saved-control={saved && `${saved}-more`} data-step-more={count} data-step-left={left} onClick={onMore} className={MORE}>
           {next < left ? `Show ${number(next)} more · ${lines(left)} left` : `Show the last ${lines(left)}`}
         </button>
       ) : null}
-      <button type="button" aria-expanded onClick={onToggle} className={MORE}>
+      <button type="button" data-saved-control={saved && `${saved}-less`} aria-expanded onClick={onToggle} className={MORE}>
         Show less
       </button>
     </span>
@@ -68,7 +68,7 @@ export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0 }
  * `most` lines and opens in place to more, a big one two hundred lines a press. Only the lines shown are highlighted,
  * so a closed preview costs its few lines.
  */
-export function CodeText({ text, language, from, label, note, most = PREVIEW_LINES, unframed = false }: { unframed?: boolean; text: string; language: string | null; from?: number; label: string; note?: string; most?: number }) {
+export function CodeText({ text, language, from, label, note, most = PREVIEW_LINES, unframed = false, saved }: { saved?: string; unframed?: boolean; text: string; language: string | null; from?: number; label: string; note?: string; most?: number }) {
   const { open, presses, toggle, more, box } = useUnfold<HTMLDivElement>()
   const textLines = useMemo(() => linesOf(text), [text])
   const { shown: [count = 0], foldable, left, next } = previewOf([textLines.length], presses, most)
@@ -76,7 +76,7 @@ export function CodeText({ text, language, from, label, note, most = PREVIEW_LIN
   // Opened, the lines drawn are highlighted. Until they are, the first lines keep the colors they had.
   const all = useHighlighted(open && foldable ? coloredUpTo(text, count) : null, language)
   return (
-    <div ref={box} className={cn('min-w-0 overflow-hidden', !unframed && 'rounded-xl bg-code-bg text-code-text shadow-[inset_0_0_0_1px_var(--hb-border)]')}>
+    <div ref={box} data-saved-control-box={saved} data-saved-presses={saved ? presses : undefined} className={cn('min-w-0 overflow-hidden', !unframed && 'rounded-xl bg-code-bg text-code-text shadow-[inset_0_0_0_1px_var(--hb-border)]')}>
       <div role="region" aria-label={label} {...{ [BOX]: '' }} className="aa-box scroll-quiet py-1.5 font-mono text-[12px] leading-[1.6]">
         {textLines.slice(0, count).map((line, index) => {
           const source = all.lines[index] ? all : head
@@ -92,7 +92,7 @@ export function CodeText({ text, language, from, label, note, most = PREVIEW_LIN
       </div>
       {foldable || note ? (
         <div className="flex items-center gap-2 px-2 pb-1.5 text-[11px]">
-          {foldable ? <MoreButton open={open} count={textLines.length} onToggle={toggle} onMore={more} left={left} next={next} /> : null}
+          {foldable ? <MoreButton saved={saved} open={open} count={textLines.length} onToggle={toggle} onMore={more} left={left} next={next} /> : null}
           {note ? <span className="truncate opacity-50">{note}</span> : null}
         </div>
       ) : null}

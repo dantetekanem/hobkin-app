@@ -14,6 +14,7 @@ import { useView } from '../src/app/view-store.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 import { publishedReport, useReports } from '../src/features/reports/store.ts'
 import { commitReportPage, commitSavedRun } from '../src/features/reports/report-drive-binding.ts'
+import { savedDrive } from '../src/features/reports/saved-drive.ts'
 import { loadSavedRun, savedRunAccepted, savedRunScope } from '../src/features/reports/saved-run.ts'
 import type { Report } from '../src/features/reports/report.ts'
 import type { SavedJobSession } from '#shared/commands/registry.ts'
@@ -57,21 +58,30 @@ test('public CLI opens only the exact admitted saved branch and its native back 
   let visible=true, covered=false, takeover=0, painted:Report|undefined, panel:Node|undefined, readCount=0, backCount=0, releasePage=()=>{}, releasePanel=()=>{}, stopLoad=()=>{}
   let mounted:SavedJobSession|undefined
   let loadGate: Promise<void> | undefined, beginLoad: (()=>void)|undefined
-  let ownerChanged=false
-  interface Node { isConnected:boolean; getAttribute(key:string):string|null; closest():null; matches():boolean; scrollIntoView():void; querySelectorAll(selector:string):Node[]; contains(node:Node):boolean; click?():void }
+  let ownerChanged=false, focused:Node|undefined, foldClicks=0, pageClicks=0
+  const details={tagName:'DETAILS',open:false}
+  interface Node { isConnected:boolean; getAttribute(key:string):string|null; closest(selector?:string):Node|null; matches():boolean; scrollIntoView():void; querySelectorAll(selector:string):Node[]; contains(node:Node):boolean; click?():void; focus?():void; parentElement?:typeof details }
   const mark=(query:(selector:string)=>Node[]=()=>[],attrs:Record<string,string>={}):Node=>({isConnected:true,getAttribute:key=>attrs[key]??null,closest:()=>null,matches:()=>false,scrollIntoView:()=>{},querySelectorAll:query,contains:node=>node===panel})
   const full=mark(), article=mark(selector=>selector==='[data-report-drive-part="full"]'?[full]:[])
   const back=Object.assign(mark(),{click:()=>{backCount++;clearPanel()}})
   function clearPanel(){releasePanel();stopLoad();panel=undefined;mounted=undefined}
+  const step1=Object.assign(mark(()=>[],{'data-saved-step':'1'}),{focus:()=>{focused=step1}})
+  const step2=Object.assign(mark(()=>[],{'data-saved-step':'2'}),{focus:()=>{focused=step2}})
+  const fields=Object.assign(mark(()=>[],{'data-saved-fold':'fields'}),{parentElement:details,closest:(selector?:string)=>selector==='[data-saved-step]'?step1:null,click:()=>{details.open=!details.open;foldClicks++}})
+  const boxAttrs={'data-saved-control-box':'fields','data-saved-presses':'0'}
+  const pageBox=mark(()=>[],boxAttrs)
+  const pageBase={'data-saved-control':'fields-more','data-step-left':'400','aria-expanded':'false'}
+  const pageMore=Object.assign(mark(()=>[],pageBase),{closest:(selector?:string)=>selector==='[data-saved-step]'?step1:selector==='[data-saved-control-box]'?pageBox:selector==='details:not([open])'&&!details.open?fields:null,click:()=>{pageClicks++;boxAttrs['data-saved-presses']='1';pageBase['data-step-left']='200';pageBase['aria-expanded']='true'}})
   const open=Object.assign(mark(),{click:()=>{
     assert.ok(painted); const report=painted; readCount++; mounted=undefined
-    const node=panel=mark(s=>s==='button[data-report-drive-saved-back]'?[back]:[])
+    const node=panel=mark(s=>s==='button[data-report-drive-saved-back]'?[back]:s==='[data-saved-step], summary[data-saved-fold], [data-saved-field], button[data-saved-control]'?[step1,fields,pageMore,step2]:[])
+    node.contains=child=>[step1,fields,pageBox,pageMore,step2].includes(child as typeof fields)
     releasePanel=commitSavedRun(node as unknown as HTMLElement,report,false)
     beginLoad?.()
     stopLoad=loadSavedRun(report.id,async id=>{await loadGate;return client.run<SavedJobSession>('agent.session',{report:id})},next=>{
       if(panel!==node)return
       releasePanel(); mounted=next.phase==='ready'?next.session:undefined
-      releasePanel=commitSavedRun(node as unknown as HTMLElement,report,savedRunAccepted(next,report.id))
+      releasePanel=commitSavedRun(node as unknown as HTMLElement,report,savedRunAccepted(next,report.id),next.phase==='ready'?savedDrive(node as unknown as HTMLElement,next.session,()=>client.run<SavedJobSession>('agent.session',{report:report.id})):undefined)
     },savedRunScope(report.id,hostStore.getState(),report))
   }})
   const readerPage=mark(s=>s==='[data-report-drive-page]'?[article]:s==='button[data-report-drive-saved-open]'?[open]:[])
@@ -80,7 +90,7 @@ test('public CLI opens only the exact admitted saved branch and its native back 
   const readerRoot=mark(s=>s==='[data-reader]'&&painted?[reader]:s==='[data-saved-run]'&&panel?[panel]:[])
   const owner=mark(s=>s==='[data-report-drive-root]'?[readerRoot]:[])
   const newOwner=mark(s=>s==='[data-report-drive-root]'?[readerRoot]:[])
-  const page={querySelectorAll:()=>[ownerChanged?newOwner:owner]} as unknown as Document
+  const page={get activeElement(){return focused},querySelectorAll:()=>[ownerChanged?newOwner:owner]} as unknown as Document
   const drawn=(node:Element|null|undefined):node is HTMLElement=>!!node
   const render=()=>{
     const id=useReports.getState().openId, next=id?publishedReport(id):undefined
@@ -100,6 +110,7 @@ test('public CLI opens only the exact admitted saved branch and its native back 
   assert.ok(publishedReport(a.report)&&publishedReport(b.report))
   assert.equal(publishedReport(a.report)?.title,publishedReport(b.report)?.title,'equal report titles')
   const calls=modelCalls
+  const siblingRead=publishedReport(b.report)?.readState
   const run=(...args:string[])=>new Promise<{status:number|null;stdout:string;stderr:string}>((resolve,reject)=>{
     const child=spawn(process.execPath,[cli,...args,'--json',...(args.includes('--home')?[]:['--home',root])],{cwd:root,env:{HOME:root,HOBKIN_HOME:root,PATH:process.env.PATH??''},stdio:['ignore','pipe','pipe']})
     let stdout='',stderr='';child.stdout.on('data',c=>stdout+=c);child.stderr.on('data',c=>stderr+=c);child.on('error',reject);child.on('close',status=>resolve({status,stdout,stderr}))
@@ -108,9 +119,30 @@ test('public CLI opens only the exact admitted saved branch and its native back 
   const fail=async (...args:string[])=>{const r=await run('open','report',...args);assert.notEqual(r.status,0);assert.equal(r.stdout,'');assert.doesNotMatch(r.stderr,/private-window-fixture|sibling|xxxxxxxx/)}
   assert.deepEqual(await success(a.report,'--saved-run'),{id:a.report,part:'saved-run'})
   assert.equal(mounted?.run,a.run);assert.deepEqual(mounted?.entries.map(row=>row.id),['root','leaf'])
+  const inspection = await success(a.report,'--saved-inspect')
+  assert.equal(publishedReport(b.report)?.readState,siblingRead)
+  assert.equal(inspection.part,'saved-run-inspect')
+  assert.equal(inspection.inspection.steps,2)
+  const {controls}=inspection.inspection
+  assert.deepEqual(controls.map(({kind,step,open}:any)=>({kind,step,open})),[{kind:'step',step:1,open:null},{kind:'fields',step:1,open:false},{kind:'step',step:2,open:null}])
+  await fail(b.report,'--saved-inspect')
+  await fail(b.report,'--saved-focus',controls[0].ref)
+  await success(a.report,'--saved-focus',controls[2].ref);assert.equal(focused,step2)
+  await fail(a.report,'--saved-toggle',controls[1].ref);assert.equal(foldClicks,0)
+  const refreshed=await success(a.report,'--saved-inspect')
+  await success(a.report,'--saved-toggle',refreshed.inspection.controls[1].ref);assert.equal(details.open,true)
+  const expanded=await success(a.report,'--saved-inspect');assert.equal(expanded.inspection.controls[1].open,true)
+  const nested=expanded.inspection.controls.find((c:any)=>c.kind==='fields-more');assert.ok(nested);assert.equal(nested.open,false)
+  await success(a.report,'--saved-toggle',nested.ref);assert.equal(pageClicks,1)
+  await fail(a.report,'--saved-toggle',nested.ref);assert.equal(pageClicks,1)
+  covered=true;await fail(a.report,'--saved-inspect');covered=false
+  writeFileSync(job(a.session),branch(a.session,limit).replace('private-window-fixture','changed-window-fixture'))
+  await fail(a.report,'--saved-toggle',expanded.inspection.controls[1].ref);assert.equal(foldClicks,1)
+  writeFileSync(job(a.session),branch(a.session,limit))
   await fail(b.report,'--back');assert.equal(backCount,0)
   assert.deepEqual(await success(a.report,'--back'),{id:a.report,part:'full'})
   assert.equal(backCount,1);assert.equal(panel,undefined)
+  assert.equal(publishedReport(b.report)?.readState,siblingRead)
   await fail(b.report,'--saved-run');assert.equal(mounted,undefined)
   assert.equal(readCount,2)
   assert.deepEqual(await success(b.report,'--back'),{id:b.report,part:'full'})
