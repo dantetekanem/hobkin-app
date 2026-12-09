@@ -61,11 +61,15 @@ Every way to reach a model comes from Pi, the way Pi's own `/login` and `/model`
 - A19. Signing out while hobkin is open keeps hobkin open, and the slice and the sign-in state change at once. A credential given to Pi again reaches the open conversation without a restart.
 - A20. A page holding the provider list hears once of each provider that connects while it is shown, and once of the first usable model.
 - A21. Choosing a model Pi can use saves it in hobkin's `config.json`, the open conversation's next answer comes from it with no restart, and hobkin opens on it next time. A model Pi cannot use now is refused with the reason, and nothing is saved.
+- A22. A failed catalog refresh from a finished sign-in does not hide the prompt or progress of a newer sign-in.
 
 ## Proof
 
 Partial formal coverage: [ProviderObservation.tla](../tla/signin/ProviderObservation.tla) and [ProviderObservation.cfg](../tla/signin/ProviderObservation.cfg) model A20's snapshot notifications via `Observe`, `InitialSafe`, `ObservationSafe` and `QuietObservation`. The model assumes distinct provider identities and an already computed readiness flag; it checks notification safety, not authentication or callback delivery. Joint invariants with [002-host](../002-host/spec.md), onboarding and tier selection remain unproved. A17's real subscription and the rendered screen require separate evidence. Other active criteria remain outside this model; full proof coverage is not claimed.
 
+Partial display model: [SignInAttemptDisplay.tla](../tla/signin/SignInAttemptDisplay.tla) and [SignInAttemptDisplay.cfg](../tla/signin/SignInAttemptDisplay.cfg) cover A22 through `ActiveAttemptVisible`. An attempt holds the slot until its catalog refresh settles, so a stale failure cannot reach a newer prompt. The model covers two attempts, not authentication, credentials, or network timing. The history flag distinguishes catalog failures from successes.
+
+- A22. `host/test/signin-display.test.ts` › "an older catalog failure leaves the newer sign-in display visible"
 - A1. `host/test/signin.test.ts` › "reports signed out when no model is available"
 - ~~A2. `host/test/signin.test.ts` › "carries the auth url and finishes when the provider resolves"~~ Retired with A2.
 - A3. `host/test/signin.test.ts` › "a pasted redirect url resolves the manual prompt"
