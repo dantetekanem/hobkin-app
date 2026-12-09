@@ -17,7 +17,7 @@ import { sharedPiDirections } from './claude-code/directions.ts'
 import type { RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
-import { applyHostTiers, readHostTiers } from './tiers.ts'
+import { applyHostTiers, readHostTiers, readGuardedHostTiers, type GuardedHostTiers, type TierGuard } from './tiers.ts'
 import { createScriptedModel, type ScriptedOptions, type SessionTool } from './scripted.ts'
 
 /** What hobkin says when another process holds the home's lock (`src/cli/runtime.mjs`). */
@@ -687,14 +687,20 @@ export class HomeOwner {
     return readHostTiers(this.options.root, this.teamsHome)
   }
 
+  guardedTiers(): Promise<GuardedHostTiers> {
+    return readGuardedHostTiers(this.options.root, this.teamsHome)
+  }
+
   /**
    * Saves tiers through hobkin's own code, in one write or not at all, checked against the model catalog the open
    * conversation has. Nothing running changes: the next delegated job and the next review read them.
    */
-  async applyTiers(change: TiersChange): Promise<HostTiers> {
+  async applyTiers(change: TiersChange, guard: TierGuard): Promise<GuardedHostTiers>
+  async applyTiers(change: TiersChange): Promise<HostTiers>
+  async applyTiers(change: TiersChange, guard?: TierGuard): Promise<HostTiers> {
     const session = this.main
     const modelRuntime = this.app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    return applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome)
+    return guard ? applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome, guard) : applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome)
   }
 
   /**

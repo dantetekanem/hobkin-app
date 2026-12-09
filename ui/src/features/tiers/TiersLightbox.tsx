@@ -100,6 +100,7 @@ export function TiersLightbox() {
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md transition-opacity duration-[320ms] ease-[ease] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms] data-[starting-style]:opacity-0" />
         <Dialog.Popup
           data-ui-drive-overlay="dialog"
+          data-ui-tiers-picker=""
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(1080px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-clip rounded-[28px] bg-background shadow-float outline-none [--hb-see:100%]',
             // Clipped, never scrolled: overflow hidden still scrolls from script and on focus, which moved the whole lightbox.
@@ -206,18 +207,26 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
     const change = Object.keys(slotEdits).length ? { ...tierChange, slots: slotEdits } : tierChange
     const store = useTiers.getState()
     setApplying(true)
+    const completed: string[] = []
+    let attempting = 'lead'
     try {
       if (leadChanged) {
-        await selectMainModel(draft.lead.model, draft.lead.effort)
+        const selection = await selectMainModel(draft.lead.model, draft.lead.effort)
         // The lead is hobkin's now, even if the tiers are refused next, so a second Apply does not send it again.
         store.receiveTiers({ config: { ...saved, lead: draft.lead }, review: savedReview, follows, checks, slots })
+        completed.push(selection.applied ? 'lead saved and applied' : 'lead saved; live application unverified')
+        if (!selection.applied) throw Error('The main conversation did not verify the new binding.')
       }
-      if (change) store.receiveHostTiers(await applyHostTiers(change))
-      if (claudeChange) await applyClaudeTiers(claudeChange)
-      if (agyChange) await applyAntigravityTiers(agyChange)
+      attempting = 'tiers, slots and reviews'
+      if (change) { store.receiveHostTiers(await applyHostTiers(change)); completed.push(attempting) }
+      attempting = 'Claude Code tier overrides'
+      if (claudeChange) { await applyClaudeTiers(claudeChange); completed.push(attempting) }
+      attempting = 'Antigravity tier overrides'
+      if (agyChange) { await applyAntigravityTiers(agyChange); completed.push(attempting) }
       store.closeTiers()
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
+      const detail = error instanceof Error ? error.message : String(error)
+      setProblem(`${completed.length ? `Already saved: ${completed.join('; ')}. ` : ''}Could not verify ${attempting}. Other changes were not attempted. ${detail} Reopen to inspect saved routing before retrying.`)
     } finally {
       setApplying(false)
     }

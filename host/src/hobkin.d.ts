@@ -559,9 +559,17 @@ declare module 'hobkin/src/cli/settings.mjs' {
     slots: SlotReports
   }
 
+  export interface GuardedTierSettings extends TierSettings {
+    sourceVersion: string
+    teamsProjection: 'available' | 'unavailable'
+    projection?: Record<string, Record<string, { engine: 'external' | 'pi'; model: string | null; effort: string | null; profile: string | null; matches: boolean }>>
+    projectionStatus?: 'stale' | 'failed' | 'reconciled' | 'not changed'
+  }
   export function readTiers(root: string, teamsHome?: string): TierSettings
+  export function readGuardedTiers(root: string, teamsHome?: string): GuardedTierSettings
 
   /** Saves tiers, review tiers and role patches in one write. A role given null follows again. */
+  export function updateTiers(root: string, change: TiersChange, options: { modelRuntime?: unknown; teamsHome?: string; guard: (current: GuardedTierSettings) => void }): Promise<GuardedTierSettings>
   export function updateTiers(root: string, change: TiersChange, options?: { modelRuntime?: unknown; teamsHome?: string }): Promise<TierSettings>
 }
 

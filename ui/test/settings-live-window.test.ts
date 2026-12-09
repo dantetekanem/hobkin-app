@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { focusMountedSettings, mountedSettingsTarget, settingsSection } from '../src/features/settings/section-navigation.ts'
 
-function fixture() {
+function fixture(label = 'Sound') {
   let activeScreen = 'settings', mounted = true, visible = true, focusWorks = true, duplicate = false, foreground = true
   let active: HTMLElement | null = null
   const bounds = { top: 0, left: 0, right: 100, bottom: 100, height: 100 }
@@ -21,7 +21,7 @@ function fixture() {
   const target = {
     isConnected: true, ownerDocument: doc, parentElement: root,
     getClientRects: () => [bounds], getBoundingClientRect: () => bounds,
-    getAttribute: (attribute: string) => attribute === 'aria-label' ? 'Sound' : null,
+    getAttribute: (attribute: string) => attribute === 'aria-label' ? label : null,
     closest: (selector: string) => selector === '[data-settings-root]' ? root : null,
     focus: () => { if (focusWorks) active = target as unknown as HTMLElement },
   }
@@ -43,6 +43,28 @@ test('section navigation requires a closed section and the exact committed activ
   f.setScreen('settings')
   f.unmount()
   expect(focusMountedSettings(f.doc, 'sound')).toBe(false)
+})
+
+test('compute navigation targets the exact External compute section and keeps the older ID', () => {
+  const compute = fixture('External compute')
+  expect(settingsSection('compute')).toBe(true)
+  expect(settingsSection('external-compute')).toBe(true)
+  expect(mountedSettingsTarget(compute.doc, 'compute')).toBe(compute.target as unknown as HTMLElement)
+  expect(focusMountedSettings(compute.doc, 'compute')).toBe(true)
+  expect(compute.doc.activeElement).toBe(compute.target as unknown as HTMLElement)
+  expect(mountedSettingsTarget(compute.doc, 'external-compute')).toBe(compute.target as unknown as HTMLElement)
+})
+
+test('provider navigation targets only the named mounted provider section', () => {
+  const claude = fixture('Claude Code')
+  const agy = fixture('Antigravity')
+  expect(settingsSection('provider-claude-code')).toBe(true)
+  expect(settingsSection('provider-antigravity')).toBe(true)
+  expect(focusMountedSettings(claude.doc, 'provider-antigravity')).toBe(false)
+  expect(focusMountedSettings(claude.doc, 'provider-claude-code')).toBe(true)
+  expect(focusMountedSettings(agy.doc, 'provider-antigravity')).toBe(true)
+  agy.duplicate()
+  expect(focusMountedSettings(agy.doc, 'provider-antigravity')).toBe(false)
 })
 
 test('a hidden, duplicated or unfocused target cannot produce a navigation receipt', () => {

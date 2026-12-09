@@ -5,7 +5,13 @@ import { workProjectDetailHttp } from './work-project-detail-http.ts'
 import { workProjectGoalsHttp } from './work-project-goals-http.ts'
 import { routineTimingHttp, type RoutineTimingSeat } from './routine-timing-http.ts'
 import { voicePreferencesHttp } from './voice/preferences-http.ts'
-import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { lstatSync, readFileSync, statSync } from 'node:fs'
+import { modelControlsHttp } from './model-controls-http.ts'
+import { providerDefaultsHttp } from './provider-defaults-http.ts'
+import { catalogView } from 'hobkin/src/cli/model-controls.mjs'
+import { validTeamsSlotRequest, runTeamsSlotRequest } from 'hobkin/src/cli/teams-slot-control.mjs'
+import type { TierSetting } from '#shared/tiers/tiers.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
@@ -452,8 +458,26 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const antigravityMcp = new AntigravityMcpBridge(() => integrationHost?.runtimeOption() ?? null)
   // The schedules agents keep for themselves (056-agent-schedules), read without trust on their way to the window.
   const agentSchedules = new AgentScheduleReader()
-  const lookUpClaude = options.claudeStatus ?? (() => claudeStatus({ find: findClaude }))
-  const lookUpAntigravity = options.antigravityStatus ?? (() => antigravityStatus({ find: findAgy }))
+  // CLI provider reads may reuse a recent native observation, but must never start
+  // a provider process to obtain one. Tie the observation to the executable identity.
+  const executableIdentity = (find:()=>string|null) => {
+    if (!real || !live) return null
+    try { const file=find(); if(!file)return null; const stat=statSync(file,{bigint:true}); return `${file}:${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}` } catch { return null }
+  }
+  let claudeObserved: { identity:string; at:number; signedIn:boolean|null } | null = null
+  let agyObserved: { identity:string; at:number; signedIn:boolean|null; models:AntigravityStatus['models'] } | null = null
+  const lookUpClaude = async () => {
+    const identity=executableIdentity(findClaude), status=await (options.claudeStatus ?? (()=>claudeStatus({find:findClaude})))()
+    if(identity&&identity===executableIdentity(findClaude)&&status.installed)claudeObserved={identity,at:Date.now(),signedIn:status.signedIn}
+    else claudeObserved=null
+    return status
+  }
+  const lookUpAntigravity = async () => {
+    const identity=executableIdentity(findAgy), status=await (options.antigravityStatus ?? (()=>antigravityStatus({find:findAgy})))()
+    if(identity&&identity===executableIdentity(findAgy)&&status.installed)agyObserved={identity,at:Date.now(),signedIn:status.signedIn,models:status.models}
+    else agyObserved=null
+    return status
+  }
   // What the setup's review installs and signs in on a press. GitHub builds gh for a Mac's chips, and Apple's installer is a Mac's.
   const programs = programSetup({
     live,
@@ -899,6 +923,74 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const recoveryConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange
     : scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation)
   const serveDirectionsControl = directionsControlHttp(token, recoverySeat, recoveryConfirm ?? (async () => false))
+  const serveProviderDefaults = providerDefaultsHttp(token, recoverySeat, provider => {
+    const identity=executableIdentity(provider==='claude-code'?findClaude:findAgy)
+    const observed=provider==='claude-code'?claudeObserved:agyObserved
+    const fresh=observed && Date.now()-observed.at<60_000 && observed.identity===identity
+    return { installed:real&&live?Boolean(identity):null, signedIn:fresh?observed.signedIn:null,
+      ...(provider==='antigravity' && fresh && agyObserved?.signedIn===true ? {models:agyObserved.models} : {}) }
+  }, recoveryConfirm)
+  const serveModelControls = modelControlsHttp(token, recoverySeat, async (request, guard) => {
+    // Use the existing cached model observation, never models.list's refresh, for passive reads.
+    const configStamp = () => {
+      const path = join(dataRootPath, 'config.json'), stat = lstatSync(path, { bigint: true })
+      if (!stat.isFile() || stat.size > 1048576n || stat.nlink !== 1n || stat.uid !== BigInt(process.getuid!())) throw Error('stale')
+      return createHash('sha256').update(`${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:`).update(readFileSync(path)).digest('hex')
+    }
+    if (validTeamsSlotRequest(request)) return runTeamsSlotRequest(request, {
+      readTiers: () => owner.guardedTiers(),
+      ...(live ? { applyGuardedTiers: (change, version, check) => owner.applyTiers(change, { version, check: (current, expected) => { guard(); check(current, expected) } }) } : {}),
+    })
+    const stamp = configStamp()
+    const before = await owner.guardedTiers()
+    if (configStamp() !== stamp) throw Error('stale')
+    const providerOverrides = () => ({ claudeCode: claudeCode.read().tiers, antigravity: antigravity.read().tiers })
+    const observedOverrides=providerOverrides()
+    const combinedVersion=(source:string,overrides:ReturnType<typeof providerOverrides>)=>createHash('sha256').update(JSON.stringify([source,overrides])).digest('hex')
+    const version=combinedVersion(before.sourceVersion,observedOverrides)
+    const read = () => ({ savedLead: before.lead, futureTiers: before.tiers, providerOverrides: observedOverrides, activeLead: owner.snapshot?.main ?? null, version, appliesTo: 'tiers affect future jobs only; provider tier overrides take precedence; provider kind defaults may also route jobs' })
+    const catalogSource=live?'native authenticated observation':'scripted catalog; no real credential or network check'
+    if (request.kind === 'models.list') return { ...read(), ...catalogView(signIn.models, request.search), catalogSource }
+    if (request.kind === 'tiers.show') return { ...read(), catalogAvailability: signIn.models ? 'host-observed' : 'unknown', catalogSource }
+    const fixture=Boolean(scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation))
+    if (request.kind === 'models.update') {
+      guard()
+      if (!live && !fixture) return { status: 'unsupported', reason: 'Scripted host does not update real catalogs.', ...read() }
+      const updates = await signIn.updateModels()
+      return { ...catalogView(updates), added: updates.added, errors: updates.errors.map(error=>({provider:error.provider})), status: updates.errors.length ? 'partial' : 'updated', ...read(), catalogSource }
+    }
+    // Only an explicitly injected, non-real scripted confirmation fixture can exercise an
+    // inherited (model-free) tier write. Normal scripted hosts never save model choices.
+    const fixtureFollow = request.kind === 'tiers.follow' && fixture
+    if (!live && !fixtureFollow) return { ...read(), status: 'unsupported', reason: 'The scripted host saves no real model choices.' }
+    if (version !== request.version) return { ...read(), status: 'stale' }
+    if (request.model && (!signIn.models || whyNotUsable(signIn.models, request.model, request.effort))) return { ...read(), status:'unsupported', reason:'Requested model or effort is not in the authenticated host catalog.' }
+    guard()
+    if (request.kind === 'models.select') {
+      const selected = await owner.selectModel(request.model!, request.effort, () => { guard(); if (configStamp() !== stamp) throw Error('stale') })
+      return { status: selected.applied ? 'saved' : 'partial', savedLead: { model:selected.model, effort:selected.effort }, activeLead:owner.snapshot?.main ?? null, activeVerified:selected.applied }
+    }
+    if (request.tier && TIER_IDS.includes(request.tier as TierId)) {
+      const tier = request.tier as TierId
+      const setting = request.kind === 'tiers.follow' ? null : { model:request.model!, effort:request.effort! } as TierSetting
+      const saved = await owner.applyTiers({tiers:{[tier]:setting}}, {version,check:(current,expected)=>{guard();if(combinedVersion(current.sourceVersion,providerOverrides())!==expected)throw Error('stale')}})
+      // The native picker likewise saves the Pi binding, then clears any superseded
+      // provider overrides in their separate stores. This is not an atomic write.
+      const completed = ['Pi tier binding']
+      let partial = saved.projectionStatus==='failed'||saved.projectionStatus==='stale'
+      try {
+        guard()
+        if (JSON.stringify(providerOverrides())!==JSON.stringify(observedOverrides)) throw Error('Provider overrides changed.')
+        if (observedOverrides.claudeCode[tier]) { claudeCode.apply({tiers:{[tier]:null}}); completed.push('Claude Code override cleared') }
+        guard()
+        if (observedOverrides.antigravity[tier]) { antigravity.apply({tiers:{[tier]:null}}); completed.push('Antigravity override cleared') }
+      } catch { partial=true }
+      const overrides=providerOverrides()
+      if(overrides.claudeCode[tier]||overrides.antigravity[tier])partial=true
+      return { status:partial?'partial':'saved', completed, savedLead:saved.lead, futureTiers:saved.tiers, providerOverrides:overrides, version:combinedVersion(saved.sourceVersion,overrides), appliesTo:'future jobs only; provider kind defaults may also route jobs', ...(partial?{reason:'One or more native stores or effective routes could not be verified; inspect before retrying.'}:{}) }
+    }
+    throw Error('invalid')
+  }, recoveryConfirm)
   const serveReportSettings = reportSettingsHttp(token, () => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch }
@@ -1995,6 +2087,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveLudicrousOperations(request, response) ||
       serveDirectionsControl(request, response) ||
       serveBackupControl(request, response) ||
+      serveModelControls(request, response) ||
+      serveProviderDefaults(request, response) ||
       serveReportSettings(request, response) ||
       serveDreamConfig(request, response) ||
       serveReportOutline(request, response) ||

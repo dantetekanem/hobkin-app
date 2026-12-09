@@ -1,5 +1,5 @@
 import type { PreferenceValue } from './ui-preferences-contract.mjs';
-export const SETTINGS_SECTION_LABELS: Readonly<Record<'appearance' | 'models' | 'agents' | 'browser' | 'review' | 'personalization' | 'integrations' | 'sound' | 'movement' | 'voice' | 'providers' | 'privacy' | 'backup' | 'subscriptions' | 'keyboard' | 'type' | 'budget' | 'pet' | 'messages' | 'working-verbs' | 'open-by-default' | 'background-opacity' | 'dream' | 'catch-up' | 'short-reports' | 'external-compute', string>>;
+export const SETTINGS_SECTION_LABELS: Readonly<Record<'appearance' | 'models' | 'agents' | 'browser' | 'review' | 'personalization' | 'integrations' | 'sound' | 'movement' | 'voice' | 'providers' | 'provider-claude-code' | 'provider-antigravity' | 'privacy' | 'backup' | 'subscriptions' | 'keyboard' | 'type' | 'budget' | 'pet' | 'messages' | 'working-verbs' | 'open-by-default' | 'background-opacity' | 'dream' | 'catch-up' | 'short-reports' | 'compute' | 'external-compute', string>>;
 export type SettingsSection = keyof typeof SETTINGS_SECTION_LABELS;
 export const SETTINGS_SECTIONS: readonly SettingsSection[];
 export type LiveSettingsAction =

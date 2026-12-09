@@ -5,11 +5,11 @@ import { getPreferenceSchema, isPreference, isPreferenceVersion } from './ui-pre
 export const SETTINGS_SECTION_LABELS = Object.freeze({
   appearance: 'Day and night', models: 'Models', agents: 'Agents at once', browser: 'Browser',
   review: 'Reviews', personalization: 'Personalization', integrations: 'Integrations', sound: 'Sound',
-  movement: 'Movement', voice: 'Voice mode', providers: 'Agent providers', privacy: 'What leaves this Mac',
+  movement: 'Movement', voice: 'Voice mode', providers: 'Agent providers', 'provider-claude-code': 'Claude Code', 'provider-antigravity': 'Antigravity', privacy: 'What leaves this Mac',
   backup: 'Backup', subscriptions: 'Subscriptions', keyboard: 'Keys', type: 'Type', budget: 'Daily budget',
   pet: 'Pet', messages: 'Message rendering', 'working-verbs': 'Working verbs', 'open-by-default': 'Open by default',
   'background-opacity': 'Background opacity', dream: 'Dreaming', 'catch-up': 'Catch-up', 'short-reports': 'Short reports',
-  'external-compute': 'External compute',
+  compute: 'External compute', 'external-compute': 'External compute',
 });
 export const SETTINGS_SECTIONS = Object.freeze(Object.keys(SETTINGS_SECTION_LABELS));
 export const settingsSection = value => typeof value === 'string' && Object.hasOwn(SETTINGS_SECTION_LABELS, value);

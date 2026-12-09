@@ -535,6 +535,13 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'work')) return fail('invalid')
+    if (action.kind === 'tiers-window') {
+      if (view.screen !== 'tiers' || !view.visible || view.focus !== null || view.selection !== null || view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'dialog' || Object.keys(view).some(key=>!['screen','revision','visible','focus','overlay','selection','overlayStack'].includes(key))) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (view.screen === 'tiers') return fail('invalid')
     if (isUiDriveSettingsAction(action)) {
       if (!isUiDriveSettingsView(view) || !matchesSettingsReceipt(action, view.settings)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

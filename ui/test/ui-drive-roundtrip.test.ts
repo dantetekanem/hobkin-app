@@ -161,6 +161,23 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.equal(state.view.focus, 'screen')
   assert.equal(state.view.screen, 'home')
   assert.equal(state.view.visible, true)
+  // Exercise the exact Tiers picker opener on this same authenticated scripted socket.
+  const {useTiers}=await import('../src/features/tiers/store.ts')
+  const priorTiers=useTiers.getState(),priorDocument=Object.getOwnPropertyDescriptor(globalThis,'document')
+  Object.defineProperty(globalThis,'document',{configurable:true,value:page.document})
+  const stopTiers=useTiers.subscribe((next,prev)=>{
+    if(next.open===prev.open)return
+    const overlay=next.open?page.overlayStack('dialog')[0]:undefined
+    if(overlay){overlay.attrs.set('data-ui-tiers-picker','');page.changed()}else page.overlayStack()
+  })
+  try {
+    const before=readFileSync(join(data,'config.json'))
+    assert.deepEqual((await success('open','tiers')).view.overlayStack,['dialog'])
+    assert.equal(useTiers.getState().open,true)
+    await failure('unavailable','open','tiers') // cannot displace the current draft
+    useTiers.getState().closeTiers()
+    assert.deepEqual(readFileSync(join(data,'config.json')),before,'cancel/discard saves nothing')
+  } finally {stopTiers();useTiers.setState(priorTiers,true);page.overlayStack();if(priorDocument)Object.defineProperty(globalThis,'document',priorDocument);else Reflect.deleteProperty(globalThis,'document')}
   page.enableWork(false)
   const read = await success('ui', 'read')
   const disabled = read.view.controls!.find(control => control.label === 'Work')!

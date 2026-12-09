@@ -76,6 +76,7 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW
   open setup --projects [--pick PATH on|off | --cancel]  only currently offered exact child bubbles; leave Continue to the human
   open work --section workload --item autoPick  focus the existing switch; work auto on|off explicitly stores the global choice, not a Work start
   open world [--island PROJECT [--worker ID --started-at ISO]] | open project SLUG [--section SECTION | --goal GOAL [--planner]]
+  open tiers  open the native Tiers dialog; choose or cancel there, no setting saved
   open project SLUG --section waiting|merged|readiness --inspect | --follow REF --row ROW --target TARGET  inspect or focus an exact native review/PR from the already selected project; human handoff, nothing opened
   open yolo [--project SLUG] [--readiness | --rule KEY | --inspect | --follow REF] [--json]  inspect or follow a visible control without starting Work
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID] [--part summary|details|try-it|proof|review|pr] [--run ID] [--head SHA] [--order ORDER] [--days N --chart C --from D --to D --follow|--return]
@@ -145,7 +146,7 @@ export function parseUiDrive(command, args) {
   if (command==='open' && operation==='setup') return words.length===1&&help.includes(words[0])?{help:true}:parseSetupProjectArgs(words);
   if (command==='open' && operation==='project' && words.includes('--goal')) return parseOpenGoalArgs([operation,...words]);
   if (command === 'open' && ['world','project'].includes(operation)) return parseOpenProjectArgs([operation,...words]);
-  const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history', 'autoresearch'] : command === 'menu' ? menuOps : uiOps;
+  const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history', 'autoresearch', 'tiers'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
@@ -177,7 +178,8 @@ export function parseUiDrive(command, args) {
       if(!isCanvasToolbarAction(action))invalid('invalid canvas action');
     }
   } else if (command === 'open') {
-    if (operation === 'autoresearch') {
+    if (operation === 'tiers') action={kind:'tiers-window',op:'open'};
+    else if (operation === 'autoresearch') {
       const id = take(value => /^(?:durable:)?[a-f0-9]{8}$/.test(value), 'expected an exact durable ID').replace(/^durable:/,'');
       action = shell('open-target', {target:'agent',id:`durable:${id}`,detail:{kind:'autoresearch-dashboard',id:'dashboard'}});
     } else if (operation === 'file') action = {kind:'open-file',path:take(filePath, 'expected an exact full or ~/ visible path'),system:false};
@@ -281,6 +283,11 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (action.kind === 'tiers-window') {
+    shape(view, fields, ['overlayStack']);
+    if (body.ok !== true || view.screen !== 'tiers' || view.visible !== true || view.focus !== null || view.selection !== null || view.overlay !== 'dialog' || JSON.stringify(view.overlayStack) !== '["dialog"]' || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (action.kind === 'backup-window' || Object.hasOwn(view ?? {},'backupWindow')) {
     if (body.ok !== true || !matchesBackupWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};

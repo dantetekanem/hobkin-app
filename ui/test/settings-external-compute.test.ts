@@ -76,6 +76,10 @@ test('Settings lists your machines at once, adds one by its SSH address alone, a
     const studio = find(view.container, 'LI', 'worker@studio')!
     await click('Remove', studio)
     expect(calls).not.toContain('pool.remove')
+    await click('Cancel', studio)
+    expect(calls).not.toContain('pool.remove')
+    expect(find(studio, 'BUTTON', 'Confirm removal')).toBeUndefined()
+    await click('Remove', studio)
     await click('Confirm removal', studio)
     expect(calls.slice(-2)).toEqual(['pool.remove', 'pool.destinations'])
     expect(view.container.textContent).toContain('worker@mini')

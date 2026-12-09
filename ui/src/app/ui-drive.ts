@@ -128,6 +128,7 @@ interface WindowPort {
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
+  openTiers?(mayAct:()=>boolean): (()=>boolean) | undefined
   focusVoiceSettings?: typeof focusVoiceSettings
   voiceWindow?: ReturnType<typeof mountedVoiceWindow>
   browserChrome?(action: Extract<UiDriveAction,{kind:"browser-chrome"}>, before: UiDriveObservation, mayAct:()=>boolean): ReturnType<typeof mountedBrowserChrome>
@@ -345,6 +346,23 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return unavailable()
       } finally { agentChildNavigation = busy = false }
+    }
+    if (action.kind === 'tiers-window') {
+      if (!currentWindow(before) || protectedView(before) || before.surface || !port.openTiers) return unavailable()
+      busy = true
+      const routeAt=routeChanges,intent=port.takeover?.(),deadline=now()+2500
+      const mayAct=()=>!disposed&&!signal?.aborted&&now()<deadline&&routeChanges===routeAt&&intent===port.takeover?.()&&(wireReady?.()??true)
+      try {
+        const opened=port.openTiers(mayAct)
+        if (!opened) return unavailable()
+        do {
+          if (!mayAct()) return stale()
+          const after=capture()
+          if (opened() && after.visible && after.overlay==='dialog' && after.overlayStack?.length===1 && after.overlayStack[0]==='dialog') return {ok:true,view:{screen:'tiers',revision,visible:true,focus:null,overlay:'dialog',selection:null,overlayStack:['dialog']}}
+          await port.wait()
+        } while(now()<deadline)
+        return unavailable()
+      } finally { busy=false }
     }
     if (action.kind === 'voice-settings-focus') {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.focusVoiceSettings) return unavailable()

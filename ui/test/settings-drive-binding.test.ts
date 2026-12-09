@@ -24,7 +24,7 @@ describe('renderer settings drive binding', () => {
     expect(await runSettingsDriveAction(action,signal,()=>state,()=>2,apply)).toEqual({screen:'settings-preference',revision:2,visible:true,focus:null,overlay:null,selection:null,settings:{kind:'refresh-settings',key:action.key,...result}})
   })
   test('open observes actually focused settings; read exposes only a matching safe scalar', async () => {
-    const open = {kind:'open-settings',section:'sound'} as const
+    const open = {kind:'open-settings',section:'compute'} as const
     const read = {kind:'read-setting',key:'fontSize'} as const
     const signal = new AbortController().signal
     const readAs = async (value: LiveSettingsReceipt['value']) => runSettingsDriveAction(read,signal,()=>before,()=>1,async()=>({status:'applied',value}))

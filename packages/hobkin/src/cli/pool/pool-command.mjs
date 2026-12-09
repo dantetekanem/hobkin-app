@@ -9,26 +9,30 @@ import { updateWorker } from './worker-install.mjs';
  * printed.
  */
 
-const USAGE = `hobkin pool  the compute pool on this Mac, as JSON
-  list                                   the paired machines: reachable or not, tools, slots used and free
+const USAGE = `hobkin pool  manage paired workers on this Mac, as JSON
+  list                                   paired machines and last-known availability, tools, slots used and free
   pair [name] --ssh <destination> [--slots n]
-                                         pair the machine at ssh <destination>, whose worker is installed at ~/.local/bin/hobkin-worker:
-                                         it makes the pairing code over SSH, and the name is its host unless given
+                                         pair by address alone; the worker at ~/.local/bin/hobkin-worker makes the code over SSH
+                                         its host is the name unless given; pairing saves it but does not select it for jobs
   pair <name> --ssh <destination> --code <code> [--slots n] [--remote-command <line>]
-                                         pair a machine that ran hobkin worker init, reached with ssh <destination>
+                                         complete pairing with a code from a worker already initialized on the SSH destination
   pair <name> --local <worker home> --code <code> [--slots n]
                                          pair a worker home on this Mac, run as this user, to try the pool out
-  slots <name> <n>                       how many jobs the machine runs at once, shared by everyone who sends work
-  line <name> <n>                        how many more jobs the machine may hold waiting, 0 to 64; it starts each by itself
-                                         when a slot frees, also while this Mac sleeps. 0 keeps waiting jobs on this Mac
   update <name>                          install this Mac's hobkin as the machine's worker over SSH, then ask it again
-  revoke <name>                          no new job goes to the machine; jobs it has are still followed to their end
-  remove <name>                          forget the machine and ask its worker to forget this hobkin
+  slots <name> <n>                       concurrent jobs the machine accepts, shared by everyone who sends work
+  line <name> <n>                        extra jobs it may hold waiting, 0 to 64; its worker starts each as a slot frees
+                                         including while this Mac sleeps; 0 keeps waiting jobs on this Mac
+  revoke <name>                          stop new jobs going to it; jobs it has are still followed to their end
+  remove <name>                          immediately forget it here and ask its worker to forget this hobkin; refuses while jobs may run
+                                         Settings → External compute previews removal first; Cancel does not remove a machine
   refresh [name]                         ask each machine, or one, who it is and what it has now
   jobs                                   every pool job, oldest first
   job <id>                               one job: where it is, why it waits, its result and its patch file
   cancel <id>                            ask a job to stop; it stays pending until its machine confirms
   tick                                   run one turn of the pool now, as the running hobkin does every second
+
+Choose a paired machine per job with session --machine <name|any>; pairing does not send a job or guarantee live availability.
+Open the native tile with hobkin open settings --section compute. The native Remove action shows Confirm removal and Cancel.
 `;
 
 const flagsOf = (words, known) => {

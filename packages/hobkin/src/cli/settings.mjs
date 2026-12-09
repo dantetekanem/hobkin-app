@@ -1,12 +1,13 @@
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { fileVersion } from './file-version.mjs';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { loadConfig, updateConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { assertTier, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
-import { reconcileTeamsTiers, slotReports, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
+import { reconcileTeamsTiers, slotReports, teamsProjectionReports, teamsProjectionVersion, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
 
 // A tier is a scope of its own, by its name. `all` is the chat, the checks and the routines, as it always was.
 const scopes = ['main', 'background', 'routines', 'all', ...tierNames];
@@ -184,9 +185,27 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   return { scope, persisted: { status: 'complete', settings: safeSnapshot(root, scope, scheduleId), completed }, activeRuntime, unchangedScopes: scopesFor(state.targets) };
 }
 /** The tiers as a settings window shows them: the chat's own model, every tier as it runs now, and the tier of each review role. */
-export function readTiers(root, teamsHome, writeProblem) {
-  const config = loadConfig(resolveDataRoot(root));
+function tierSettings(config, teamsHome, writeProblem) {
   return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem) };
+}
+
+export function readTiers(root, teamsHome, writeProblem) {
+  return tierSettings(loadConfig(resolveDataRoot(root)), teamsHome, writeProblem);
+}
+
+/** The CLI compares the exact durable sources, not just a model label or an in-memory snapshot. */
+export function readGuardedTiers(root, teamsHome, writeProblem) {
+  root = resolveDataRoot(root);
+  const beforeConfig = fileVersion(join(root, 'config.json'));
+  const beforeTeams = teamsProjectionVersion(teamsHome);
+  const config = loadConfig(root);
+  const tiers = tierSettings(config, teamsHome, writeProblem);
+  const projection = teamsProjectionReports(config, teamsHome);
+  const afterConfig = fileVersion(join(root, 'config.json'));
+  const afterTeams = teamsProjectionVersion(teamsHome);
+  if (!beforeConfig || beforeConfig !== afterConfig || beforeTeams !== afterTeams) throw Error('stale-teams-routing');
+  const sourceVersion = createHash('sha256').update(JSON.stringify([beforeConfig, beforeTeams])).digest('hex');
+  return { ...tiers, sourceVersion, teamsProjection: beforeTeams === null ? 'unavailable' : projection.status, projection: projection.slots };
 }
 
 /**
@@ -195,7 +214,7 @@ export function readTiers(root, teamsHome, writeProblem) {
  * catalog and credentials for Pi, or Claude Code's aliases and levels, before anything is written. A child patch
  * changes only its named roles; it never replaces the model a run uses.
  */
-export async function updateTiers(root, { tiers = {}, review = {}, slots } = {}, { modelRuntime, teamsHome } = {}) {
+export async function updateTiers(root, { tiers = {}, review = {}, slots } = {}, { modelRuntime, teamsHome, guard } = {}) {
   root = resolveDataRoot(root);
   const config = loadConfig(root);
   const own = { ...config.tiers };
@@ -236,12 +255,26 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
     if (!Object.keys(next.slots).length) delete next.slots;
   }
   if (!Object.keys(own).length) delete next.tiers;
+  let projectionAtSave;
   updateConfig(root, current => {
-    if (JSON.stringify(current) !== JSON.stringify(config)) throw Error('Hobkin configuration changed; read again before changing it.');
+    if (JSON.stringify(current) !== JSON.stringify(config)) throw Error(guard ? 'stale-teams-routing' : 'Hobkin configuration changed; read again before changing it.');
+    if (guard) {
+      projectionAtSave = teamsProjectionVersion(teamsHome);
+      guard(readGuardedTiers(root, teamsHome));
+      if (slots !== undefined && projectionAtSave === null) throw Error('Teams settings are unavailable; nothing was saved.');
+    }
     return next;
   });
-  const result = teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config), rebound) : null;
-  return readTiers(root, teamsHome, result?.problem);
+  // Separate authorities: the configuration is committed. Never silently overwrite a changed Teams projection.
+  const projectionStale = guard && slots !== undefined && projectionAtSave !== teamsProjectionVersion(teamsHome);
+  const result = !projectionStale && teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config), rebound, guard ? projectionAtSave : undefined) : null;
+  if (!guard) return readTiers(root, teamsHome, result?.problem);
+  try {
+    return { ...readGuardedTiers(root, teamsHome, result?.problem), projectionStatus: projectionStale || result?.stale ? 'stale' : result?.problem ? 'failed' : result ? 'reconciled' : 'not changed' };
+  } catch {
+    // A concurrent edit after commit is not a failed preflight. Do not let the caller retry blindly.
+    throw Error('teams-routing-saved-unverified');
+  }
 }
 
 function scopesFor(targets) { return ['main', 'background', 'routines'].filter(scope => !targets[scope]); }

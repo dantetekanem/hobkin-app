@@ -1,3 +1,4 @@
+import { useTiers } from '@/features/tiers/store.ts'
 import { driveMountedBackup } from '@/features/settings/backup-window.ts'
 import { focusPreparedAutoresearch } from '@/features/hobkins/operator-launch.ts'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
@@ -282,6 +283,13 @@ export function createMountedUiDrive(page: Document = document) {
       return home?{...state,homeIdentity:JSON.stringify([home.selectedCard,home.sections.map(s=>[s.id,s.entries.map(e=>[e.id,e.title,e.actions])])])}:state
     },
     files,
+    openTiers: mayAct => {
+      const host=hostStore.getState()
+      const current=()=>mayAct() && isLive(hostStore.getState()) && hostStore.getState().home===host.home && hostStore.getState().epoch===host.epoch
+      if (typeof document==='undefined' || page!==document || !host.snapshotReady || host.snapshot.connection!=='connected' || !current() || useTiers.getState().open || page.activeElement?.matches('input, textarea, [contenteditable="true"]')) return
+      useTiers.getState().openTiers()
+      return () => current() && useTiers.getState().open && [...page.querySelectorAll('[data-ui-tiers-picker][role="dialog"]')].filter(node=>node.hasAttribute('data-ui-tiers-picker') && drawn(node,true)).length===1
+    },
     applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
     driveQuestion: (action,before,signal) => {
       const host=hostStore.getState()

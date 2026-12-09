@@ -148,7 +148,7 @@ export function Tile({ name, value, className, children }: { name: string; value
 /** One provider's controls in the shared settings card. Long option lists wrap within their column. */
 export function AgentProviderSection({ name, value, children }: { name: string; value: string; children: ReactNode }) {
   return (
-    <section aria-label={name} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4 [&_[role=radiogroup]]:max-w-full [&_[role=radiogroup]]:flex-wrap">
+    <section aria-label={name} tabIndex={-1} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4 [&_[role=radiogroup]]:max-w-full [&_[role=radiogroup]]:flex-wrap">
       <header>
         <h3 className="font-heading text-[16px] font-semibold">{name}</h3>
         <p className="text-[13px] text-muted-foreground">{value}</p>

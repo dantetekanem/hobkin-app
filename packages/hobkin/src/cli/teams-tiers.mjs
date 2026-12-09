@@ -79,6 +79,30 @@ export function slotReports(config, teamsHome, writeProblem) {
   }))]));
 }
 
+/** Projection evidence is separate from intended future child routing. Native Teams can be edited independently. */
+export function teamsProjectionReports(config, home) {
+  if (!home) return { status: 'unavailable' };
+  const current = readTeamsSettings(teamsSettingsFile(home), Object.values(teamsTiersOf).flatMap(Object.values));
+  if (current.problem) return { status: 'unavailable' };
+  const { favoriteModels = {}, externalHarnesses = {}, hobkinManagedProfiles = {} } = current.settings;
+  const wanted = teamsTiers(config);
+  const report = Object.fromEntries(tierNames.map(name => [name, Object.fromEntries(slotRoles.map(role => {
+    const slot = teamsTiersOf[name][role];
+    const favorite = favoriteAt(favoriteModels ?? {}, slot) ?? {};
+    const profile = typeof favorite.harness === 'string' ? favorite.harness : null;
+    const engine = profile ? 'external' : 'pi';
+    const model = typeof favorite.model === 'string' ? favorite.model : null;
+    const effort = typeof favorite.thinking === 'string' ? favorite.thinking : null;
+    const want = wanted[slot];
+    const managed = profile && owned(profile, externalHarnesses, hobkinManagedProfiles);
+    const matches = want.harness
+      ? Boolean(managed && isDeepStrictEqual(externalHarnesses[profile], { kind: 'claude', args: ['--model', want.model, '--effort', want.thinking] }))
+      : !profile && (want.model ? model === want.model && effort === want.thinking : model === null);
+    return [role, { engine, model: profile ? null : model, effort, profile, matches }];
+  }))]));
+  return { status: 'available', slots: report };
+}
+
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** The settings in `file`, and the file a link there points to, or the problem that leaves them alone. A missing file holds none yet. */
@@ -115,8 +139,9 @@ function readTeamsSettings(file, slots) {
 
 /** Reconcile slot-owned fields and profiles in one write. A user's harness owns its entire favorite until explicitly
  * displaced; the profile itself never changes. A tier following Pi's unnamed default leaves ordinary favorites alone. */
-export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()) {
+export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set(), expectedVersion) {
   const current = readTeamsSettings(file, Object.keys(wanted));
+  if (expectedVersion !== undefined && projectionSourceVersion(file) !== expectedVersion) return { stale: true };
   if (current.problem) return current;
 
   const { target, settings } = current;
@@ -153,6 +178,7 @@ export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()
     delete managed[name];
     changed = true;
   }
+  if (expectedVersion !== undefined && projectionSourceVersion(file) !== expectedVersion) return { stale: true };
   if (!changed) return { changed };
 
   try {
@@ -176,10 +202,28 @@ function projectionVersion(file) {
   try { return fileVersion(realpathSync(file)); } catch { return null; }
 }
 
+/** Version of the exact projection target, including a retargeted symlink. No file is created by inspection. */
+export function teamsProjectionVersion(home) {
+  return home ? projectionSourceVersion(teamsSettingsFile(home)) : null;
+}
+
+function projectionSourceVersion(file) {
+  try {
+    const target = realpathSync(file);
+    const version = fileVersion(target);
+    return version ? JSON.stringify([target, version]) : null;
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      try { if (!lstatSync(file, { throwIfNoEntry: false })) return JSON.stringify([file, 'missing']); } catch { /* inaccessible */ }
+    }
+    return null;
+  }
+}
+
 /** Both the confirming window and the tick reconcile the whole projection. A failure is a notice, not a failed
  * config save. Its key includes the file version so the next tick cannot tell the same problem twice. */
-export function reconcileTeamsTiers(root, file, wanted, previous, rebound) {
-  const result = writeTeamsTiers(file, wanted, previous, rebound);
+export function reconcileTeamsTiers(root, file, wanted, previous, rebound, expectedVersion) {
+  const result = writeTeamsTiers(file, wanted, previous, rebound, expectedVersion);
   if (result.problem) {
     const version = projectionVersion(file);
     try {
