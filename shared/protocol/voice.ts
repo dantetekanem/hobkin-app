@@ -192,6 +192,29 @@ export interface VoiceConfigChange {
   opRef?: string
 }
 
+export interface VoiceActiveReviewState {
+  /** 1-based step index currently shown on screen (`view.story` index + 1). */
+  step: number
+  /** Total visible story steps on screen (`view.story.length`). */
+  totalSteps: number
+  /** Active step id (`view.story[index].id`). */
+  stepId?: string
+  /** Underlying raw `review.story` step ids folded into this visible step. */
+  stepIds?: string[]
+  /** Ordered visible step ids on screen (`view.story.map(s => s.id)`), for exact 1:1 step indexing. */
+  stepOrder?: string[]
+  /** Focused node id on screen (detour, pointed node, or primary focus). */
+  nodeId?: string | null
+  /** All currently focused node ids on screen. */
+  focus?: string[]
+  /** Node id currently shown in the code panel, or null when closed. */
+  codeNode?: string | null
+  /** Whether the whole graph is currently framed with no active step/node focus. */
+  wholeGraph?: boolean
+  look?: 'graph' | 'code'
+  mode?: 'story' | 'roam'
+}
+
 export interface VoiceActiveContext {
   screen: string
   /** Open agent id in window format (e.g. `hobkin:<id>` or a run id), when viewing an agent. */
@@ -200,6 +223,32 @@ export interface VoiceActiveContext {
   openAgentTitle?: string | null
   /** Open review id (e.g. `pr:owner/repo/123` or `change:slug:item`), when viewing a review. */
   openReview?: string | null
+  /** Live step/node state of the currently open Review screen, updated synchronously on every move. */
+  reviewState?: VoiceActiveReviewState | null
+}
+
+/** Direct zero-latency cursor move pushed from host to ReviewScreen over `/voice`. */
+export interface VoiceReviewCursorEvent {
+  type: 'reviewCursor'
+  reviewId: string
+  /** Relative step delta (`1` = next visible step like ArrowRight, `-1` = previous like ArrowLeft). */
+  delta?: number
+  /** 1-based target visible step index on screen. */
+  step?: number
+  /** Exact target step id (`view.story` / `review.story`), resilient to folded test steps. */
+  stepId?: string
+  /** Target raw 1-based `review.story` step number, for matching against host `review.show` cursors. */
+  rawStep?: number
+  /** Target node id to focus (or reach if folded into a group). */
+  node?: string
+  /** Explicitly open (`true`) or close (`false`) the code panel. */
+  showCode?: boolean
+  /** Exact code line selection when highlighting specific diff lines. */
+  lines?: { kind: 'lines'; fileId: string; side: 'added' | 'deleted'; startLine: number; endLine: number; hash: string }
+  /** Zoom out to the whole graph (same as pressing `G`). */
+  wholeGraph?: boolean
+  /** Timestamp (ms) for deduplicating against the background 1s `review.status` poll. */
+  at?: number
 }
 
 /** Control frames sent from the window to the host `/voice` WebSocket. */
@@ -231,6 +280,7 @@ export type VoiceHostEvent =
       reviewId?: string
       action?: 'close-current' | 'close-canvas' | 'close-review' | 'close-settings' | 'close-agent' | 'close-voice' | 'back'
     }
+  | VoiceReviewCursorEvent
   | { type: 'interrupted' }
   | { type: 'turnComplete' }
   | { type: 'error'; message: string; code?: 'missing_key' | 'disabled' | 'provider' | 'network' }

@@ -19,6 +19,7 @@ import {
 } from '#shared/protocol/voice.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { useView } from '@/app/view-store.ts'
+import { applyVoiceReviewCursor, readActiveReviewState, subscribeActiveReviewState } from '@/features/review/state/live-session.ts'
 import { discoverHost } from '@/lib/host/discover.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.ts'
@@ -80,11 +81,13 @@ function activeContextNow(): VoiceActiveContext {
       openAgentTitle = snapshot.runs?.find((r) => r.id === openAgent)?.title ?? null
     }
   }
+  const openReview = view.screen === 'review' ? view.openReview : null
   return {
     screen: view.screen,
     openAgent,
     openAgentTitle,
-    openReview: view.screen === 'review' ? view.openReview : null,
+    openReview,
+    reviewState: openReview ? readActiveReviewState(openReview) : null,
   }
 }
 
@@ -128,6 +131,7 @@ export interface VoiceState {
 let activeSocket: WebSocket | null = null
 let activeAudio: VoiceAudioEngine | null = null
 let unsubscribeViewContext: (() => void) | null = null
+let unsubscribeReviewContext: (() => void) | null = null
 let sessionGeneration = 0
 let providerReady = false
 let lineCounter = 0
@@ -151,6 +155,10 @@ function cleanupTransport(): void {
   if (unsubscribeViewContext) {
     unsubscribeViewContext()
     unsubscribeViewContext = null
+  }
+  if (unsubscribeReviewContext) {
+    unsubscribeReviewContext()
+    unsubscribeReviewContext = null
   }
   if (activeSocket) {
     const sock = activeSocket
@@ -354,15 +362,18 @@ export const useVoice = create<VoiceState>((set, get) => ({
       const { voice, thinking, personality, model, opRef } = get()
       const initialContext = activeContextNow()
       let lastContextKey = JSON.stringify(initialContext)
-      unsubscribeViewContext?.()
-      unsubscribeViewContext = useView.subscribe(() => {
+      const pushContextIfChanged = () => {
         if (gen !== sessionGeneration || activeSocket !== socket) return
         const nextContext = activeContextNow()
         const key = JSON.stringify(nextContext)
         if (key === lastContextKey) return
         lastContextKey = key
         sendControl({ type: 'context', context: nextContext })
-      })
+      }
+      unsubscribeViewContext?.()
+      unsubscribeViewContext = useView.subscribe(pushContextIfChanged)
+      unsubscribeReviewContext?.()
+      unsubscribeReviewContext = subscribeActiveReviewState(pushContextIfChanged)
       sendControl({
         type: 'start',
         voice,
@@ -449,6 +460,14 @@ export const useVoice = create<VoiceState>((set, get) => ({
           } else if (message.screen) {
             view.openScreen(message.screen)
           }
+          return
+        }
+        case 'reviewCursor': {
+          const view = useView.getState()
+          if (view.screen !== 'review' || view.openReview !== message.reviewId) {
+            view.openReviewFor(message.reviewId)
+          }
+          applyVoiceReviewCursor(message)
           return
         }
         case 'interrupted':

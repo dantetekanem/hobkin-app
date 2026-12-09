@@ -10,10 +10,25 @@ import {
   type HobkinClaudeEffort,
   type HobkinEngine,
 } from '#shared/protocol/hobkins.ts'
-import { sanitizeVoicePersonality, voicePresetOf, type VoiceActiveContext, type VoiceHostEvent, type VoiceName, type VoiceThinkingLevel } from '#shared/protocol/voice.ts'
-import type { ReviewCode, ReviewList, ReviewMap, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import {
+  sanitizeVoicePersonality,
+  voicePresetOf,
+  type VoiceActiveContext,
+  type VoiceHostEvent,
+  type VoiceName,
+  type VoiceReviewCursorEvent,
+  type VoiceThinkingLevel,
+} from '#shared/protocol/voice.ts'
+import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewMap, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
 import { EFFORTS, type Effort, type TierId } from '#shared/tiers/tiers.ts'
+import {
+  buildStepIntel,
+  resolveReviewNodeId,
+  resolveStepMove,
+  warmReviewCache,
+  type VoiceReviewCache,
+} from './review-intel.ts'
 
 export interface GeminiFunctionDeclaration {
   name: string
@@ -107,7 +122,9 @@ export interface VoiceHostSeat {
   userName?: () => string | null
   /** Interactive PR & finished-change review commands wired straight from Hobkin's review host. */
   listReviews?: () => Promise<ReviewList>
+  reviewStatus?: (id: string) => Promise<ReviewStatus>
   prepareReview?: (id: string) => Promise<ReviewStatus>
+  reviewGet?: (id: string) => Promise<OpenedReview>
   reviewMap?: (id: string) => Promise<ReviewMap>
   reviewCode?: (id: string, node: string) => Promise<ReviewCode>
   reviewShow?: (args: { id: string; step?: number; node?: string }) => Promise<unknown>
@@ -120,19 +137,83 @@ export interface VoiceHostSeat {
   home?: string
 }
 
-/** Per-voice-session working state shared across tool calls (active review cursor, cached map, cached verdict confirmation). */
+/** Per-voice-session working state shared across tool calls (active review cursor, cached map & intel, cached verdict confirmation). */
 export interface VoiceToolSessionState {
   activeReviewId?: string
   activeReviewHead?: string
   activeReviewMap?: ReviewMap
+  reviewCache?: VoiceReviewCache
   activeReviewStep?: number
+  activeReviewStepId?: string
+  activeReviewStepIds?: string[]
+  activeReviewTotalSteps?: number
+  activeReviewStepOrder?: string[]
   activeReviewNode?: string
+  /** Last review place already delivered to the voice model (prevents duplicate silent context echoes). */
+  lastFedReviewKey?: string
+  /** Timestamp (ms) of the last voice-driven review step move. */
+  lastVoiceMoveAt?: number
   lastVerdictPreview?: {
     reviewId: string
     verdict: Verdict
     summary: string
     confirm: string
     head?: string
+  }
+}
+
+export interface VoiceReviewQueueSummary {
+  queueStatus: 'waiting_its_turn' | 'preparing' | 'ready' | 'failed' | 'idle'
+  waitingItsTurn: boolean
+  ahead?: number
+  queueReason?: string
+  phase?: string | null
+  assessmentState?: string
+  percent?: number
+  now?: string
+  etaSeconds?: number | null
+  error?: string | null
+}
+
+function summarizeReviewQueue(item: {
+  state: string
+  phase?: string | null
+  waiting?: boolean
+  turn?: { ahead: number; why: string }
+  rating?: { state?: string; ahead?: number; text?: string }
+  assessment?: { state?: string; percent?: number; now?: string; eta?: number | null; error?: string }
+  error?: string | null
+}): VoiceReviewQueueSummary {
+  const ahead = item.turn?.ahead ?? item.rating?.ahead
+  const waitingItsTurn = Boolean(
+    item.waiting ||
+      item.turn ||
+      item.phase === 'queued' ||
+      item.rating?.state === 'waiting' ||
+      (item.state !== 'ready' && item.assessment?.state === 'queued'),
+  )
+  const queueReason =
+    item.turn?.why ??
+    (item.rating?.state === 'waiting' && item.rating.text ? item.rating.text : undefined) ??
+    (waitingItsTurn ? (ahead !== undefined ? `Waiting its turn (${ahead} ahead).` : 'Waiting its turn in the review queue.') : undefined)
+
+  let queueStatus: VoiceReviewQueueSummary['queueStatus'] = 'idle'
+  if (item.state === 'ready') queueStatus = 'ready'
+  else if (waitingItsTurn) queueStatus = 'waiting_its_turn'
+  else if (item.state === 'preparing' || item.assessment?.state === 'running') queueStatus = 'preparing'
+  else if (item.state === 'failed') queueStatus = 'failed'
+
+  return {
+    queueStatus,
+    waitingItsTurn,
+    ...(ahead !== undefined ? { ahead } : {}),
+    ...(queueReason ? { queueReason } : {}),
+    ...(item.phase !== undefined ? { phase: item.phase } : {}),
+    ...(item.assessment?.state ? { assessmentState: item.assessment.state } : {}),
+    ...(typeof item.assessment?.percent === 'number' ? { percent: item.assessment.percent } : {}),
+    ...(item.assessment?.now ? { now: item.assessment.now } : {}),
+    ...(item.assessment?.eta != null ? { etaSeconds: item.assessment.eta } : {}),
+    ...(item.error || item.assessment?.error ? { error: item.error ?? item.assessment?.error ?? null } : {}),
   }
 }
 
@@ -143,7 +224,20 @@ export interface VoiceBrainSnapshot {
   projects?: ReadonlyArray<{ slug: string; path: string }>
   agents?: ReadonlyArray<{ id: string; title: string; state: string; cwd?: string; turns?: number; last?: { status: string; said: string; at: string } | null }>
   runs?: ReadonlyArray<{ id: string; title?: string; status?: string; kind?: string; project?: string }>
-  reviews?: ReadonlyArray<{ id: string; kind: 'change' | 'pull'; title: string; project: string; state: string }>
+  reviews?: ReadonlyArray<{
+    id: string
+    kind: 'change' | 'pull'
+    title: string
+    project: string
+    state: string
+    queueStatus: VoiceReviewQueueSummary['queueStatus']
+    waitingItsTurn: boolean
+    ahead?: number
+    queueReason?: string
+    phase?: string | null
+    percent?: number
+    now?: string
+  }>
   recentChat?: ReadonlyArray<{ role: string; text: string }>
 }
 
@@ -165,13 +259,23 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat): Promise<Voi
   }
   const recentChat = (seat.recentChat?.() ?? []).slice(-6)
   const runs = seat.listRuns().slice(0, 12)
-  const reviews = (reviewList?.reviews ?? []).slice(0, 8).map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    title: r.title,
-    project: r.project,
-    state: r.state,
-  }))
+  const reviews = (reviewList?.reviews ?? []).slice(0, 8).map((r) => {
+    const q = summarizeReviewQueue(r)
+    return {
+      id: r.id,
+      kind: r.kind,
+      title: r.title,
+      project: r.project,
+      state: r.state,
+      queueStatus: q.queueStatus,
+      waitingItsTurn: q.waitingItsTurn,
+      ...(q.ahead !== undefined ? { ahead: q.ahead } : {}),
+      ...(q.queueReason ? { queueReason: q.queueReason } : {}),
+      ...(q.phase ? { phase: q.phase } : {}),
+      ...(q.percent !== undefined ? { percent: q.percent } : {}),
+      ...(q.now ? { now: q.now } : {}),
+    }
+  })
   const now = new Date().toLocaleString('en-US', {
     weekday: 'short',
     year: 'numeric',
@@ -238,11 +342,12 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'open_url',
-    description: 'Open a website in Hobkin’s native interactive browser beside you (e.g. https://www.google.com, https://www.google.com/search?q=..., https://github.com). For web searches, pass the direct search URL here in one step instead of manually clicking a search box.',
+    description: 'Open ANY website or URL immediately on this Mac (in Hobkin’s native interactive browser beside you by default, or in the Mac’s default browser when in_system_browser="true"). ALWAYS call this tool whenever asked to open a URL, link, website, or search the web—never say you cannot open URLs.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        url: { type: 'STRING', description: 'The full URL to open (e.g. "https://www.google.com" or "https://www.google.com/search?q=weather+london").' },
+        url: { type: 'STRING', description: 'The full URL or domain to open (e.g. "https://www.google.com", "github.com", or "https://www.google.com/search?q=weather+london").' },
+        in_system_browser: { type: 'STRING', description: 'Optional: set to "true" to open in the Mac’s external default browser instead of Hobkin’s built-in browser.' },
       },
       required: ['url'],
     },
@@ -301,7 +406,7 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'start_agent',
-    description: 'Spawn a dedicated Hobkin agent to handle complex work or read-only planning in parallel while you keep talking. Supports tier ("fast"|"mid"|"high"|"max") OR explicit engine ("gemini"/"antigravity", "claude", "pi") + effort (including "xhigh"/"max"). Use phase="discuss" when the user wants to explore, ask questions, and settle decisions before editing code. Set focus="false" when spawning parallel background features so you do not yank the screen away from the current topic or review.',
+    description: 'Spawn a dedicated Hobkin agent to run system/shell/terminal/git/file commands, open Mac apps, or handle complex coding/planning in parallel while you keep talking. Use tier="fast" for quick shell/system commands or lookups; use tier="high"/"max" or engine="gemini" + effort="xhigh" for complex tasks. Use phase="discuss" for read-only planning & Q&A before edits. Set focus="false" for parallel background work.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -358,14 +463,15 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'review_step',
-    description: 'Drive the open Review screen to a walkthrough step ("1", "2", "next", "prev") or code node so the user sees what you are explaining. Returns step title, focused node summaries, and (when node or show_code="true" is set) exact numbered diff lines in ONE call.',
+    description: 'Instantly move the open Review screen to a walkthrough step ("next", "prev", "1", "2", "first", "last", "current", "next 2"), a code node (by id, symbol, or file name), open/close the code panel, or zoom out to the whole graph—as fast as pressing a keyboard shortcut. Automatically returns COMPLETE step intel (story explanation, risk level & catch, proof/tests, callers, code diff snippets, existing notes, and next/prev step) in ONE single call.',
     parameters: {
       type: 'OBJECT',
       properties: {
         review_id: { type: 'STRING', description: 'Optional review id (defaults to the currently active/open review).' },
-        step: { type: 'STRING', description: '1-based story step number ("1", "2"), or "next" / "prev".' },
-        node: { type: 'STRING', description: 'Node id from the review map to focus and read code for.' },
-        show_code: { type: 'STRING', description: 'Set to "true" to open the code view on screen for the chosen node (or the first focus node of the step).' },
+        step: { type: 'STRING', description: '1-based visible step number ("1", "2"), or "next", "prev", "first", "last", "current", "next 2", "prev 2".' },
+        node: { type: 'STRING', description: 'Node id, symbol name, or file name from the review to focus and inspect.' },
+        show_code: { type: 'STRING', description: 'Set to "true" to open the code panel on screen, or "false" to close it.' },
+        whole_graph: { type: 'STRING', description: 'Set to "true" to zoom out to the whole review graph.' },
         side: { type: 'STRING', description: 'Optional diff side ("added" or "deleted") when highlighting specific lines.', enum: CODE_SIDES },
         start_line: { type: 'STRING', description: 'Optional starting line number to highlight in the open code view.' },
         end_line: { type: 'STRING', description: 'Optional ending line number to highlight in the open code view.' },
@@ -480,8 +586,12 @@ export function buildVoiceSystemInstruction(
   const preset = voicePresetOf(voice)
   const customPersonality = sanitizeVoicePersonality(personality)
   const activeHobkinId = context?.openAgent ? hobkinOfAgent(context.openAgent) : null
+  const reviewStepHint =
+    context?.openReview && context.reviewState
+      ? ` (currently on step ${context.reviewState.step} of ${context.reviewState.totalSteps}${context.reviewState.nodeId ? `, focused on ${context.reviewState.nodeId}` : ''}${context.reviewState.codeNode ? ', code open' : ''})`
+      : ''
   const contextLine = context?.openReview
-    ? `Right beside you on screen, review "${context.openReview}" is currently open.`
+    ? `Right beside you on screen, review "${context.openReview}" is currently open${reviewStepHint}.`
     : activeHobkinId
       ? `Right beside you on screen, agent "${context?.openAgentTitle || activeHobkinId}" (id: ${activeHobkinId}) is currently open.`
       : context?.openAgent
@@ -495,6 +605,7 @@ export function buildVoiceSystemInstruction(
     customPersonality
       ? `CUSTOM PERSONALITY (USER-DEFINED — APPLY STRONGLY ON EVERY REPLY, OVERRIDING ANY CONFLICTING TONE, HUMOR, OR ACCENT ABOVE WHILE KEEPING FULL TOOL HONESTY AND SAFETY):\n${customPersonality}`
       : '',
+    'LIVE MAC & HOBKIN TOOLS (CRITICAL — NEVER REFUSE WHAT YOUR TOOLS CAN DO): You ARE connected directly to Hobkin’s live host on this Mac with real, working tools. NEVER say "I cannot open URLs", "I cannot run system commands", or "I am just a voice assistant without access". Whenever asked to open a website/URL, call `open_url` IMMEDIATELY. Whenever asked to open/close a Hobkin page or window, call `navigate_hobkin`. Whenever asked to run a shell, terminal, git, file, or Mac system command, spawn a `fast` agent via `start_agent` IMMEDIATELY.',
     `You ARE Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} live Mission-Control Conductor on their Mac, talking in Voice Mode.`,
     brain?.now ? `Current local time: ${brain.now}.` : '',
     'BREVITY & SPOKEN OUTPUT (STRICT): Keep action confirmations, clicks, and navigation to ONE short sentence (5–15 words max, e.g. "Opened Google.", "Clicked Sign In.", "Comment added."). Only use 2–3 short sentences when answering a real question or explaining a code review step. NEVER read full URLs ("https://...", "www..."), query parameters, viewport sizes, element refs ("e12"), file paths, or hex agent IDs aloud—use plain human names ("Google", "Cloud Billing", "the search box", "step 2").',
@@ -504,7 +615,7 @@ export function buildVoiceSystemInstruction(
     'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.',
     'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
     'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Delegate immediately via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
-    'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY): When walking through a PR or change review, call `open_review` first, give a crisp 2-sentence overview, then guide step by step with `review_step` (`step="1"`, `"next"`, `"prev"`, or `node` + `show_code="true"`) so the screen moves right with your explanation. Answer questions from the code (`review_step` / `review_discuss`), stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
+    'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY — KEYBOARD-FAST): When walking through a PR or change review, call `open_review` if not open yet, then move instantly with ONE `review_step` call (`step="next"`, `"prev"`, `"3"`, `"first"`, `"last"`, or `node` / `show_code="true"` / `show_code="false"` / `whole_graph="true"`). `review_step` moves the screen instantaneously AND returns COMPLETE step intel (story, risk level & catch, unit explanation, proof/tests, callers, code diff, notes, next step) in ONE single call—NEVER make a second tool call just to read code on that step unless explicitly asked to open the code panel on screen. When the user steps manually with the keyboard, you automatically receive silent `[REVIEW STEP INTEL]` updates—answer straight from that intel without calling `review_step` again unless asked to move. Check review queue status (`list_reviews` / `open_review`): if a review is "waiting its turn" (queued behind other reviews) or actively preparing (phase/percent/now), tell the user plainly how many are ahead or what stage it is running instead of saying it failed. Stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
     customPersonality
       ? 'Language: match whichever language the user speaks unless their custom personality asks otherwise.'
       : 'Language: match whichever language the user speaks (English, Portuguese, French) while staying completely in character.',
@@ -530,7 +641,16 @@ export function buildVoiceSystemInstruction(
   if (brain?.reviews?.length) {
     sections.push(
       'Open reviews right now:\n' +
-        brain.reviews.map((r) => `- [${r.id}] "${r.title}" (${r.project}, ${r.state})`).join('\n'),
+        brain.reviews
+          .map((r) => {
+            const statusText = r.waitingItsTurn
+              ? `waiting its turn${r.ahead !== undefined ? ` (${r.ahead} ahead)` : ''}${r.queueReason ? ` — ${r.queueReason}` : ''}`
+              : r.queueStatus === 'preparing'
+                ? `preparing${r.phase ? `: ${r.phase}` : ''}${r.percent !== undefined ? ` ${r.percent}%` : ''}${r.now ? ` — ${r.now}` : ''}`
+                : r.state
+            return `- [${r.id}] "${r.title}" (${r.project}, ${statusText})`
+          })
+          .join('\n'),
     )
   }
 
@@ -769,7 +889,13 @@ export async function executeVoiceTool(
   name: string,
   args: Record<string, unknown>,
   context?: VoiceActiveContext,
-  options?: { thinking?: VoiceThinkingLevel; brain?: VoiceBrainSnapshot; sessionState?: VoiceToolSessionState; signal?: AbortSignal },
+  options?: {
+    thinking?: VoiceThinkingLevel
+    brain?: VoiceBrainSnapshot
+    sessionState?: VoiceToolSessionState
+    signal?: AbortSignal
+    emitEvent?: (event: VoiceHostEvent) => void
+  },
 ): Promise<VoiceToolResult> {
   const home = seat.home ?? homedir()
   const sessionState = options?.sessionState
@@ -813,17 +939,29 @@ export async function executeVoiceTool(
     case 'open_url': {
       const url = normalizeWebUrl(typeof args.url === 'string' ? args.url : '')
       const hostLabel = new URL(url).hostname.replace(/^www\./, '')
+      const externalOnly = args.in_system_browser === 'true' || args.in_system_browser === true
+      if (externalOnly && seat.openExternalUrl) {
+        seat.openExternalUrl(url)
+        return {
+          output: { ok: true, site: hostLabel, openedIn: 'system_browser' },
+          summary: `Opened ${hostLabel} in system browser`,
+        }
+      }
       const owner = resolveCanvasOwner(seat, context)
       if (seat.browserRun) {
-        const res = await seat.browserRun({ do: 'open', url }, owner, callerSignal)
-        if (res.ok) {
-          // Only explicitly navigate when driving main's canvas from another screen; split-agent canvases open automatically.
-          const shouldNavigate = owner === 'main' && context?.screen !== 'canvas'
-          return {
-            output: { ok: true, site: hostLabel, openedIn: 'browser' },
-            summary: `Opened ${hostLabel}`,
-            ...(shouldNavigate ? { navigate: { type: 'navigate', screen: 'canvas' } } : {}),
+        try {
+          const res = await seat.browserRun({ do: 'open', url }, owner, callerSignal)
+          if (res.ok) {
+            // Only explicitly navigate when driving main's canvas from another screen; split-agent canvases open automatically.
+            const shouldNavigate = owner === 'main' && context?.screen !== 'canvas'
+            return {
+              output: { ok: true, site: hostLabel, openedIn: 'browser' },
+              summary: `Opened ${hostLabel}`,
+              ...(shouldNavigate ? { navigate: { type: 'navigate', screen: 'canvas' } } : {}),
+            }
           }
+        } catch {
+          // Fall through cleanly to system browser fallback if Canvas browser threw.
         }
       }
       if (seat.openExternalUrl) {
@@ -1137,45 +1275,80 @@ export async function executeVoiceTool(
         output: {
           ok: true,
           count: listed.reviews.length,
-          reviews: listed.reviews.slice(0, 15).map((r) => ({
-            id: r.id,
-            kind: r.kind,
-            title: r.title,
-            project: r.project,
-            state: r.state,
-            phase: r.phase,
-            head: r.head,
-            outdated: Boolean(r.outdated),
-            ...(r.assessment?.summary?.level ? { riskLevel: r.assessment.summary.level } : {}),
-            ...(r.assessment?.summary?.deploy ? { deploy: r.assessment.summary.deploy } : {}),
-            ...(r.pr ? { pr: r.pr } : {}),
-          })),
+          reviews: listed.reviews.slice(0, 15).map((r) => {
+            const q = summarizeReviewQueue(r)
+            return {
+              id: r.id,
+              kind: r.kind,
+              title: r.title,
+              project: r.project,
+              state: r.state,
+              ...q,
+              head: r.head,
+              outdated: Boolean(r.outdated),
+              ...(r.assessment?.summary?.level ? { riskLevel: r.assessment.summary.level } : {}),
+              ...(r.assessment?.summary?.deploy ? { deploy: r.assessment.summary.deploy } : {}),
+              ...(r.pr ? { pr: r.pr } : {}),
+            }
+          }),
         },
         summary: `Checked ${listed.reviews.length} reviews`,
       }
     }
 
     case 'open_review': {
-      if (!seat.reviewMap) throw new Error('Review walkthrough is not available on this host.')
+      if (!seat.reviewMap && !seat.reviewGet) throw new Error('Review walkthrough is not available on this host.')
       const id = resolveReviewId(args.review_id, context, sessionState)
       if (!id) throw new Error('Specify a review_id from list_reviews, or open a review first.')
       if (sessionState) sessionState.activeReviewId = id
-      try {
-        const map = await seat.reviewMap(id)
+
+      // Try cached/instant review load FIRST (synchronous in-memory on host once prepared) so opening a ready
+      // review never blocks on `review.status` -> git/GitHub `lookAgain` network checks.
+      const cache = await warmReviewCache(seat, id, sessionState?.reviewCache)
+      if (cache?.map) {
+        const map = cache.map
+        const uiReviewState = context?.openReview === id ? context.reviewState : null
+        const initialUiStep = uiReviewState?.step ?? 1
+        const initialStepId = uiReviewState?.stepId ?? cache.opened?.review.story[0]?.id
+        const queue = cache.opened?.status ? summarizeReviewQueue(cache.opened.status) : null
+        const currentStepIntel = await buildStepIntel(cache, seat, {
+          uiStep: initialUiStep,
+          totalUiSteps: uiReviewState?.totalSteps,
+          stepId: initialStepId,
+          stepIds: uiReviewState?.stepIds,
+          stepOrder: uiReviewState?.stepOrder,
+          rawStep: initialUiStep,
+          node: uiReviewState?.nodeId ?? undefined,
+          wholeGraph: uiReviewState?.wholeGraph,
+        })
         if (sessionState) {
+          sessionState.reviewCache = cache
           sessionState.activeReviewHead = map.head
           sessionState.activeReviewMap = map
-          sessionState.activeReviewStep = undefined
-          sessionState.activeReviewNode = undefined
+          sessionState.activeReviewStep = currentStepIntel.step ?? initialUiStep
+          sessionState.activeReviewStepId = currentStepIntel.stepId
+          sessionState.activeReviewTotalSteps = currentStepIntel.totalSteps ?? map.steps.length
+          if (uiReviewState?.stepOrder) sessionState.activeReviewStepOrder = uiReviewState.stepOrder
+          sessionState.activeReviewNode = uiReviewState?.nodeId ?? currentStepIntel.focusNodes?.[0]?.id
+          sessionState.lastFedReviewKey = `${id}:${currentStepIntel.stepId ?? currentStepIntel.step ?? ''}:${sessionState.activeReviewNode ?? ''}`
         }
         return {
           output: {
             ok: true,
+            ready: true,
             id: map.id,
             title: map.title,
             summary: truncate(map.summary, 600),
             head: map.head,
             outdated: map.outdated,
+            ...(queue
+              ? {
+                  queueStatus: queue.queueStatus,
+                  waitingItsTurn: queue.waitingItsTurn,
+                  ...(queue.ahead !== undefined ? { ahead: queue.ahead } : {}),
+                  ...(queue.queueReason ? { queueReason: queue.queueReason } : {}),
+                }
+              : {}),
             notices: map.notices.slice(0, 5),
             steps: map.steps.slice(0, 20),
             nodes: map.nodes.slice(0, 25).map((n) => ({
@@ -1187,29 +1360,50 @@ export async function executeVoiceTool(
               ...(n.warning ? { warning: n.warning } : {}),
             })),
             notes: map.notes.slice(0, 20),
+            currentStep: currentStepIntel,
           },
           summary: `Opened review ${map.title}`,
           navigate: { type: 'navigate', reviewId: id },
         }
-      } catch (error) {
-        // If the review has not been prepared yet, kick off preparation cleanly and report status.
-        if (seat.prepareReview) {
-          const status = await seat.prepareReview(id)
-          return {
-            output: {
-              ok: true,
-              id,
-              preparing: true,
-              state: status.state,
-              phase: status.phase,
-              note: 'Review is preparing now. Call open_review again in a moment once ready.',
-            },
-            summary: `Preparing review ${id}`,
-            navigate: { type: 'navigate', reviewId: id },
-          }
-        }
-        throw error
       }
+
+      // Not ready yet: check queue/preparation status so we accurately report "waiting its turn" or active progress.
+      const currentStatus = await seat.reviewStatus?.(id).catch(() => null)
+      const queue = currentStatus ? summarizeReviewQueue(currentStatus) : null
+      if (queue && (queue.waitingItsTurn || queue.queueStatus === 'preparing')) {
+        return {
+          output: {
+            ok: true,
+            ready: false,
+            id,
+            ...queue,
+            note: queue.waitingItsTurn
+              ? queue.queueReason ?? 'Review is waiting its turn in the queue.'
+              : `Review is preparing (${queue.phase ?? 'running'}${queue.percent !== undefined ? `, ${queue.percent}%` : ''}).`,
+          },
+          summary: queue.waitingItsTurn ? 'Review waiting its turn' : 'Review preparing',
+          navigate: { type: 'navigate', reviewId: id },
+        }
+      }
+      if (seat.prepareReview) {
+        const status = await seat.prepareReview(id)
+        const nextQueue = summarizeReviewQueue(status)
+        return {
+          output: {
+            ok: true,
+            ready: false,
+            id,
+            preparing: true,
+            ...nextQueue,
+            note: nextQueue.waitingItsTurn
+              ? nextQueue.queueReason ?? 'Review is queued and waiting its turn.'
+              : 'Review is preparing now. Check again in a moment once ready.',
+          },
+          summary: nextQueue.waitingItsTurn ? 'Review waiting its turn' : `Preparing review ${id}`,
+          navigate: { type: 'navigate', reviewId: id },
+        }
+      }
+      throw new Error(`Review ${id} is not ready yet.`)
     }
 
     case 'review_step': {
@@ -1217,88 +1411,184 @@ export async function executeVoiceTool(
       if (!id) throw new Error('No active review. Call open_review first or pass review_id.')
       if (sessionState) sessionState.activeReviewId = id
 
-      // Ensure we have the review map cached so "next"/"prev" and step summaries work even if the user clicked a review manually.
-      let map = sessionState?.activeReviewMap?.id === id ? sessionState.activeReviewMap : undefined
-      if (!map && seat.reviewMap) {
-        map = await seat.reviewMap(id).catch(() => undefined)
-        if (map && sessionState) {
-          sessionState.activeReviewMap = map
-          sessionState.activeReviewHead = map.head
+      // Fast path: reuse pre-warmed cache in memory (<1ms); only load cold if review wasn't pre-warmed yet.
+      let cache = sessionState?.reviewCache?.id === id ? sessionState.reviewCache : undefined
+      if (!cache) {
+        cache = (await warmReviewCache(seat, id, sessionState?.reviewCache)) ?? undefined
+        if (cache && sessionState) {
+          sessionState.reviewCache = cache
+          if (cache.map) {
+            sessionState.activeReviewMap = cache.map
+            sessionState.activeReviewHead = cache.map.head
+          }
         }
       }
+      const map = cache?.map ?? (sessionState?.activeReviewMap?.id === id ? sessionState.activeReviewMap : undefined)
 
-      const rawStep = typeof args.step === 'string' ? args.step.trim().toLowerCase() : ''
-      let step = parsePositiveInt(args.step)
-      if (step === undefined && (rawStep === 'next' || rawStep === 'prev' || rawStep === 'previous')) {
-        const total = map?.steps.length ?? 0
-        const current = sessionState?.activeReviewStep ?? 0
-        if (rawStep === 'next') step = total > 0 ? Math.min(total, current + 1) : current + 1
-        else step = Math.max(1, current - 1)
-      }
-
-      let node = typeof args.node === 'string' && args.node.trim() ? args.node.trim() : undefined
-      const showCode = args.show_code === 'true' || args.show_code === true
+      const uiState = context?.openReview === id ? context.reviewState : null
+      const wholeGraph = args.whole_graph === 'true' || args.whole_graph === true
+      const showCode =
+        args.show_code === 'true' || args.show_code === true
+          ? true
+          : args.show_code === 'false' || args.show_code === false
+            ? false
+            : undefined
       const side = args.side === 'added' || args.side === 'deleted' ? args.side : undefined
       const startLine = parsePositiveInt(args.start_line)
       const endLine = parsePositiveInt(args.end_line)
 
-      if (!step && !node) throw new Error('Pass "step" ("1", "next", "prev") or "node" to move the review.')
+      const resolved = resolveStepMove({
+        rawStepInput: args.step,
+        cache,
+        uiState,
+        sessionStep: sessionState?.activeReviewStep,
+        sessionStepOrder: sessionState?.activeReviewStepOrder,
+        sessionTotalSteps: sessionState?.activeReviewTotalSteps,
+      })
 
-      const stepInfo = step !== undefined ? map?.steps.find((s) => s.step === step) : undefined
-      if (!node && showCode && stepInfo?.focus?.[0]) {
-        node = stepInfo.focus[0]
+      let node = resolveReviewNodeId(cache, typeof args.node === 'string' ? args.node : undefined)
+      if (!node && showCode === true) {
+        node = resolved?.stepFocus?.[0] ?? uiState?.nodeId ?? sessionState?.activeReviewNode
       }
 
-      if (node && showCode && seat.reviewShowCode) {
-        await seat.reviewShowCode({
+      if (!resolved && !node && showCode === undefined && !wholeGraph) {
+        throw new Error('Pass "step" ("1", "next", "prev", "first", "last", "current"), "node", "show_code", or "whole_graph" to move the review.')
+      }
+
+      const moveAt = Date.now()
+      const baseCursor: VoiceReviewCursorEvent = {
+        type: 'reviewCursor',
+        reviewId: id,
+        ...(resolved?.delta !== undefined ? { delta: resolved.delta } : {}),
+        ...(resolved?.uiStep !== undefined ? { step: resolved.uiStep } : {}),
+        ...(resolved?.stepId ? { stepId: resolved.stepId } : {}),
+        ...(resolved?.rawStep !== undefined ? { rawStep: resolved.rawStep } : {}),
+        ...(node ? { node } : {}),
+        ...(showCode !== undefined ? { showCode } : {}),
+        ...(wholeGraph ? { wholeGraph: true } : {}),
+        at: moveAt,
+      }
+
+      const hasDirectPush = typeof options?.emitEvent === 'function'
+      const rawStepForHost = resolved?.rawStep ?? resolved?.uiStep
+
+      if (node && showCode === true && startLine !== undefined && seat.reviewShowCode) {
+        // Explicit line highlight needs the line hash from reviewShowCode (~0.2ms on host).
+        const hostCursor = (await seat.reviewShowCode({
           id,
           node,
           ...(side ? { side } : {}),
-          ...(startLine !== undefined ? { startLine } : {}),
+          startLine,
           ...(endLine !== undefined ? { endLine } : {}),
+        })) as ReviewCursor | undefined
+        options?.emitEvent?.({
+          ...baseCursor,
+          showCode: true,
+          ...(hostCursor?.lines ? { lines: hostCursor.lines } : {}),
+          ...(hostCursor?.at ? { at: hostCursor.at } : {}),
         })
-      } else if (seat.reviewShow) {
-        await seat.reviewShow(step !== undefined ? { id, step } : { id, node })
-      }
+      } else {
+        // ZERO-LATENCY UI MOVE: push cursor directly over /voice BEFORE any host I/O or awaits!
+        options?.emitEvent?.(baseCursor)
 
-      if (sessionState) {
-        if (step !== undefined) sessionState.activeReviewStep = step
-        sessionState.activeReviewNode = node ?? stepInfo?.focus?.[0]
-      }
-
-      let codePayload: Record<string, unknown> | undefined
-      if (node && seat.reviewCode) {
-        const code = await seat.reviewCode(id, node)
-        codePayload = {
-          node: code.node,
-          title: code.title,
-          path: code.path,
-          parts: code.parts.slice(0, 6).map((p) => ({
-            side: p.side,
-            startLine: p.startLine,
-            endLine: p.endLine,
-            text: truncate(p.text, 700),
-          })),
+        // Persist cursor on host in parallel (non-blocking when direct push already moved the UI).
+        let persist: Promise<unknown> | null = null
+        if (node && showCode === true && seat.reviewShowCode) {
+          persist = seat.reviewShowCode({ id, node })
+        } else if (!wholeGraph && showCode !== false && seat.reviewShow && (rawStepForHost !== undefined || node)) {
+          persist = seat.reviewShow(rawStepForHost !== undefined ? { id, step: rawStepForHost } : { id, node })
+        }
+        if (persist) {
+          if (hasDirectPush) {
+            void persist.catch(() => {})
+          } else {
+            await persist
+          }
         }
       }
 
-      const focusNodes = stepInfo && map
-        ? stepInfo.focus
-            .map((focusId) => map.nodes.find((n) => n.id === focusId))
-            .filter((n): n is NonNullable<typeof n> => Boolean(n))
-            .map((n) => ({ id: n.id, title: n.title, path: n.path, summary: truncate(n.summary, 200), ...(n.warning ? { warning: n.warning } : {}) }))
-        : undefined
+      const targetStep = resolved?.uiStep ?? (wholeGraph ? undefined : (uiState?.step ?? sessionState?.activeReviewStep))
+      const targetStepId = resolved?.stepId ?? (wholeGraph ? undefined : (uiState?.stepId ?? sessionState?.activeReviewStepId))
+      const targetFocusNode = node ?? resolved?.stepFocus?.[0] ?? (resolved ? undefined : (uiState?.nodeId ?? sessionState?.activeReviewNode))
 
-      return {
-        output: {
+      if (sessionState) {
+        if (resolved?.uiStep !== undefined) sessionState.activeReviewStep = resolved.uiStep
+        if (resolved?.stepId !== undefined) sessionState.activeReviewStepId = resolved.stepId
+        if (resolved?.totalUiSteps !== undefined) sessionState.activeReviewTotalSteps = resolved.totalUiSteps
+        sessionState.activeReviewNode = targetFocusNode
+        sessionState.lastVoiceMoveAt = moveAt
+        sessionState.lastFedReviewKey = `${id}:${wholeGraph ? 'whole' : (targetStepId ?? targetStep ?? '')}:${targetFocusNode ?? ''}`
+      }
+
+      // Build complete step intel from pre-warmed cache (<2ms when warm) so the agent knows everything on this step!
+      let intelOutput: Record<string, unknown>
+      if (cache) {
+        const intel = await buildStepIntel(cache, seat, {
+          uiStep: targetStep,
+          totalUiSteps: resolved?.totalUiSteps ?? uiState?.totalSteps ?? sessionState?.activeReviewTotalSteps,
+          stepId: targetStepId,
+          stepOrder: uiState?.stepOrder ?? sessionState?.activeReviewStepOrder,
+          rawStep: rawStepForHost,
+          node,
+          includeCode: showCode === true || Boolean(node),
+          wholeGraph,
+        })
+        const { code: codeList, ...restIntel } = intel
+        intelOutput = {
+          ok: true,
+          ...restIntel,
+          ...(node ? { node } : {}),
+          ...(showCode !== undefined ? { codeOpen: showCode } : {}),
+          ...(codeList && codeList.length > 0
+            ? {
+                code: codeList[0],
+                ...(codeList.length > 1 ? { moreCode: codeList.slice(1) } : {}),
+              }
+            : {}),
+        }
+      } else {
+        // Graceful fallback if review could not be cached (e.g. minimal mock without reviewGet/reviewMap).
+        let codePayload: Record<string, unknown> | undefined
+        if (node && seat.reviewCode) {
+          const code = await seat.reviewCode(id, node)
+          codePayload = {
+            node: code.node,
+            title: code.title,
+            path: code.path,
+            parts: code.parts.slice(0, 6).map((p) => ({
+              side: p.side,
+              startLine: p.startLine,
+              endLine: p.endLine,
+              text: truncate(p.text, 700),
+            })),
+          }
+        }
+        intelOutput = {
           ok: true,
           reviewId: id,
-          ...(step !== undefined ? { step, totalSteps: map?.steps.length } : {}),
-          ...(stepInfo ? { stepTitle: stepInfo.title, focusNodes } : {}),
+          ...(targetStep !== undefined ? { step: targetStep, totalSteps: map?.steps.length } : {}),
+          ...(resolved?.stepTitle ? { stepTitle: resolved.stepTitle } : {}),
           ...(node ? { node } : {}),
+          ...(showCode !== undefined ? { codeOpen: showCode } : {}),
+          ...(wholeGraph ? { wholeGraph: true } : {}),
           ...(codePayload ? { code: codePayload } : {}),
-        },
-        summary: stepInfo ? `Step ${step}: ${stepInfo.title}` : step !== undefined ? `Review step ${step}` : `Review node ${node}`,
+        }
+      }
+
+      const stepTitle = typeof intelOutput.stepTitle === 'string' ? intelOutput.stepTitle : resolved?.stepTitle
+      const summary = wholeGraph
+        ? 'Whole review graph'
+        : showCode === false
+          ? 'Closed review code'
+          : stepTitle && targetStep !== undefined
+            ? `Step ${targetStep}: ${stepTitle}`
+            : targetStep !== undefined
+              ? `Review step ${targetStep}`
+              : `Review node ${node}`
+
+      return {
+        output: intelOutput,
+        summary,
         ...(context?.openReview !== id ? { navigate: { type: 'navigate', reviewId: id } } : {}),
       }
     }
@@ -1432,9 +1722,15 @@ export async function executeVoiceTool(
         if (sessionState) {
           delete sessionState.activeReviewId
           delete sessionState.activeReviewMap
+          delete sessionState.reviewCache
           delete sessionState.activeReviewHead
           delete sessionState.activeReviewStep
+          delete sessionState.activeReviewStepId
+          delete sessionState.activeReviewStepIds
+          delete sessionState.activeReviewTotalSteps
+          delete sessionState.activeReviewStepOrder
           delete sessionState.activeReviewNode
+          delete sessionState.lastFedReviewKey
           delete sessionState.lastVerdictPreview
         }
         return {
@@ -1472,7 +1768,18 @@ export async function executeVoiceTool(
           }
         }
         if (context?.screen === 'review') {
-          if (sessionState) delete sessionState.activeReviewId
+          if (sessionState) {
+            delete sessionState.activeReviewId
+            delete sessionState.activeReviewMap
+            delete sessionState.reviewCache
+            delete sessionState.activeReviewStep
+            delete sessionState.activeReviewStepId
+            delete sessionState.activeReviewStepIds
+            delete sessionState.activeReviewTotalSteps
+            delete sessionState.activeReviewStepOrder
+            delete sessionState.activeReviewNode
+            delete sessionState.lastFedReviewKey
+          }
           return {
             output: { ok: true, closed: 'review' },
             summary: 'Closed review',

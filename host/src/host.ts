@@ -1586,7 +1586,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         return answer
       },
       listReviews: async () => handlers['review.list']!({}),
+      reviewStatus: async (id) => handlers['review.status']!({ id }),
       prepareReview: async (id) => handlers['review.prepare']!({ id }),
+      reviewGet: async (id) => handlers['review.get']!({ id }),
       reviewMap: async (id) => handlers['review.map']!({ id }),
       reviewCode: async (id, node) => handlers['review.code']!({ id, node }),
       reviewShow: async ({ id, step, node }) => handlers['review.show']!({ id, ...(step !== undefined ? { step } : { node }) }),

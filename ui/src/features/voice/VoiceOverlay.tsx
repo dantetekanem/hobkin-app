@@ -105,7 +105,9 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
     if (el) el.scrollTop = el.scrollHeight
   }, [transcript])
 
-  // Local keyboard conveniences while the voice hover screen is open: Space pauses/resumes, Escape ends.
+  // Local keyboard conveniences while Voice Mode is open:
+  // - Escape closes ONLY Voice Mode's own inline settings drawer (never closes Voice Mode or the open agent).
+  // - Space pauses/resumes only when focus is on body or inside the Voice Mode overlay (never while typing or scrolling a Review/Agent).
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -113,13 +115,17 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
       const target = event.target as HTMLElement | null
       const inField = Boolean(target && (target.isContentEditable || target.matches('input, textarea, select')))
       if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        if (useVoice.getState().settingsOpen) setSettingsOpen(false)
-        else end()
+        if (useVoice.getState().settingsOpen) {
+          event.preventDefault()
+          event.stopPropagation()
+          setSettingsOpen(false)
+        }
         return
       }
       if (event.code === 'Space' && !inField) {
+        const onBodyOrVoice = !target || target === document.body || Boolean(target.closest('[data-voice-overlay]'))
+        const inControl = Boolean(target?.matches('button, a, [role="button"]'))
+        if (!onBodyOrVoice || inControl) return
         event.preventDefault()
         event.stopPropagation()
         togglePause()
@@ -127,7 +133,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, end, togglePause, setSettingsOpen])
+  }, [open, togglePause, setSettingsOpen])
 
   const handleOrbClick = () => {
     if (phase === 'speaking' || phase === 'thinking') interrupt()
@@ -559,7 +565,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                   <Kbd>Space</Kbd> {paused ? 'resume' : 'pause'}
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Kbd>⌃⌘E</Kbd> or <Kbd>Esc</Kbd> end
+                  <Kbd>⌃⌘E</Kbd> end
                 </span>
               </div>
             </motion.div>

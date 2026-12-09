@@ -7,12 +7,14 @@ import {
   VOICE_NAME_DEFAULT,
   VOICE_THINKING_DEFAULT,
   type VoiceActiveContext,
+  type VoiceActiveReviewState,
   type VoiceClientEvent,
   type VoiceHostEvent,
   type VoicePhase,
 } from '#shared/protocol/voice.ts'
 import { GeminiKeyStore, MissingGeminiKeyError, redactSecret } from './credentials.ts'
 import { GeminiLiveClient, type GeminiLiveOptions, type GeminiToolCall } from './gemini-live.ts'
+import { buildStepIntel, formatSilentStepIntel, warmReviewCache } from './review-intel.ts'
 import type { VoiceSettingsFile } from './settings.ts'
 import {
   buildVoiceSystemInstruction,
@@ -33,6 +35,7 @@ const SOFT_SPEECH_RMS = 0.025
 const BARGE_IN_TOOL_RMS = 0.055
 const BARGE_IN_TOOL_FRAMES = 5
 const TOOL_BARGE_IN_GRACE_MS = 350
+const REVIEW_CONTEXT_DEBOUNCE_MS = 180
 
 function pcm16BufferRms(buf: Buffer): number {
   const samples = Math.floor(buf.byteLength / 2)
@@ -50,6 +53,7 @@ export interface ObservedHostSnapshot {
     id: string
     title?: string
     state?: string
+    origin?: string
     turns?: number
     last?: { status?: string; said?: string; at?: string } | null
   }>
@@ -59,6 +63,7 @@ export interface ObservedHostSnapshot {
     status?: string
     state?: string
     kind?: string
+    scheduleId?: string
     project?: string
   }>
 }
@@ -75,6 +80,8 @@ export interface VoiceBridgeOptions {
   userQuietMs?: number
   /** Minimum delay after a tool starts before live mic voice counts as a new overwriting command (default 350 ms). */
   toolBargeInGraceMs?: number
+  /** Debounce delay before silently feeding manual keyboard review step changes to the live model (default 180 ms). */
+  reviewContextDebounceMs?: number
 }
 
 interface ActiveSession {
@@ -95,11 +102,14 @@ interface ActiveSession {
   brain?: VoiceBrainSnapshot
   context?: VoiceActiveContext
   sessionState: VoiceToolSessionState
+  startedAt: number
   knownHobkins: Map<string, { state: string; title: string; turns: number; lastAt: string | null }>
-  knownRuns: Map<string, { status: string; title: string }>
   announcedKeys: Set<string>
   pendingUpdates: string[]
   flushTimer: ReturnType<typeof setTimeout> | null
+  pendingReviewSync: { reviewId: string; reviewState?: VoiceActiveReviewState | null; placeKey: string } | null
+  reviewSyncTimer: ReturnType<typeof setTimeout> | null
+  reviewSyncGeneration: number
   closed: boolean
 }
 
@@ -117,6 +127,7 @@ export class VoiceBridge {
   private readonly updateFlushMs: number
   private readonly userQuietMs: number
   private readonly toolBargeInGraceMs: number
+  private readonly reviewContextDebounceMs: number
   private active: ActiveSession | null = null
 
   constructor(options: VoiceBridgeOptions) {
@@ -128,6 +139,7 @@ export class VoiceBridge {
     this.updateFlushMs = options.updateFlushMs ?? UPDATE_FLUSH_QUIET_MS
     this.userQuietMs = options.userQuietMs ?? USER_SPEECH_QUIET_MS
     this.toolBargeInGraceMs = options.toolBargeInGraceMs ?? TOOL_BARGE_IN_GRACE_MS
+    this.reviewContextDebounceMs = options.reviewContextDebounceMs ?? REVIEW_CONTEXT_DEBOUNCE_MS
   }
 
   /** True while a voice session is open, so the host auto-reloader does not cut off a live call. */
@@ -157,11 +169,14 @@ export class VoiceBridge {
       userAbortedTools: new Set(),
       thinking: VOICE_THINKING_DEFAULT,
       sessionState: {},
+      startedAt: Date.now(),
       knownHobkins: new Map(),
-      knownRuns: new Map(),
       announcedKeys: new Set(),
       pendingUpdates: [],
       flushTimer: null,
+      pendingReviewSync: null,
+      reviewSyncTimer: null,
+      reviewSyncGeneration: 0,
       closed: false,
     }
     this.active = session
@@ -191,8 +206,9 @@ export class VoiceBridge {
 
   /**
    * Observes live Hobkin host state transitions while a voice session is open.
-   * Queues proactive updates whenever a background durable hobkin or job finishes,
-   * fails, or waits for user input, and delivers them only at quiet turn boundaries.
+   * Only interactive durable hobkin agents finishing a live turn queue proactive updates
+   * (delivered at quiet turn boundaries). Routines, short schedules, dream jobs, work runs,
+   * and raw `snapshot.runs` never interrupt Voice Mode.
    */
   observeHostState(snapshot: ObservedHostSnapshot | null | undefined): void {
     const session = this.active
@@ -201,16 +217,25 @@ export class VoiceBridge {
     if (Array.isArray(snapshot.hobkins)) {
       for (const h of snapshot.hobkins) {
         if (!h?.id) continue
+        // Never interrupt Voice Mode for background/dream-origin hobkins.
+        if (h.origin && h.origin !== 'user') continue
         const state = h.state ?? 'waiting'
         const title = h.title?.trim() || h.id
         const turns = typeof h.turns === 'number' ? h.turns : 0
         const lastAt = typeof h.last?.at === 'string' ? h.last.at : null
         const prev = session.knownHobkins.get(h.id)
 
+        const lastMs = lastAt ? Date.parse(lastAt) : Number.NaN
         const transitionedFromWorking = prev?.state === 'working' && state === 'waiting'
         const brandNewCompletedTurn =
           prev !== undefined && state === 'waiting' && lastAt !== null && lastAt !== prev.lastAt && turns >= prev.turns
-        const newlySpawnedAndFinished = prev === undefined && state === 'waiting' && turns > 0 && lastAt !== null
+        const newlySpawnedAndFinished =
+          prev === undefined &&
+          state === 'waiting' &&
+          turns > 0 &&
+          lastAt !== null &&
+          Number.isFinite(lastMs) &&
+          lastMs >= session.startedAt
 
         session.knownHobkins.set(h.id, { state, title, turns, lastAt })
 
@@ -219,29 +244,6 @@ export class VoiceBridge {
           if (!session.announcedKeys.has(dedupeKey)) {
             session.announcedKeys.add(dedupeKey)
             void this.enqueueHobkinFinishedUpdate(session, h.id, title, h.last?.status, h.last?.said)
-          }
-        }
-      }
-    }
-
-    if (Array.isArray(snapshot.runs)) {
-      for (const r of snapshot.runs) {
-        if (!r?.id) continue
-        const status = String(r.status ?? r.state ?? '')
-        const title = r.title?.trim() || r.kind?.trim() || r.id
-        const prev = session.knownRuns.get(r.id)
-        session.knownRuns.set(r.id, { status, title })
-
-        const wasActive = prev !== undefined && /^(running|queued|working)$/i.test(prev.status)
-        const nowDone = /^(completed|done|failed|error)$/i.test(status)
-        if (wasActive && nowDone) {
-          const dedupeKey = `run:${r.id}:${status}`
-          if (!session.announcedKeys.has(dedupeKey)) {
-            session.announcedKeys.add(dedupeKey)
-            this.queueProactiveUpdate(
-              session,
-              `Background job "${title}" (${r.id}) ${status}.`,
-            )
           }
         }
       }
@@ -407,14 +409,7 @@ export class VoiceBridge {
       case 'context':
         session.context = message.context
         if (message.context?.openReview) {
-          if (session.sessionState.activeReviewId !== message.context.openReview) {
-            session.sessionState.activeReviewId = message.context.openReview
-            delete session.sessionState.activeReviewMap
-            delete session.sessionState.activeReviewHead
-            delete session.sessionState.activeReviewStep
-            delete session.sessionState.activeReviewNode
-            delete session.sessionState.lastVerdictPreview
-          }
+          this.handleReviewContextChange(session, message.context.openReview, message.context.reviewState ?? null)
         }
         return
       case 'pause':
@@ -483,12 +478,24 @@ export class VoiceBridge {
     session.userAbortedTools.clear()
     session.sessionState = {
       ...(message.context?.openReview ? { activeReviewId: message.context.openReview } : {}),
+      ...(message.context?.reviewState
+        ? {
+            activeReviewStep: message.context.reviewState.step,
+            activeReviewStepId: message.context.reviewState.stepId,
+            activeReviewStepIds: message.context.reviewState.stepIds,
+            activeReviewTotalSteps: message.context.reviewState.totalSteps,
+            activeReviewStepOrder: message.context.reviewState.stepOrder,
+            activeReviewNode: message.context.reviewState.nodeId ?? undefined,
+          }
+        : {}),
     }
+    session.startedAt = Date.now()
     session.knownHobkins.clear()
-    session.knownRuns.clear()
     session.announcedKeys.clear()
     session.pendingUpdates.length = 0
     this.cancelUpdateFlush(session)
+    this.cancelReviewSync(session)
+    session.pendingReviewSync = null
     session.context = message.context
 
     const saved = this.settings?.readRaw()
@@ -512,8 +519,15 @@ export class VoiceBridge {
 
     let resolved: { apiKey: string; source: 'settings' | 'env' | 'zshrc' | '1password' }
     let brain: VoiceBrainSnapshot
+    let prewarmedReview: Awaited<ReturnType<typeof warmReviewCache>> = null
     try {
-      ;[resolved, brain] = await Promise.all([this.keys.resolve(opRef), gatherVoiceBrainSnapshot(this.seat)])
+      ;[resolved, brain, prewarmedReview] = await Promise.all([
+        this.keys.resolve(opRef),
+        gatherVoiceBrainSnapshot(this.seat),
+        message.context?.openReview
+          ? warmReviewCache(this.seat, message.context.openReview).catch(() => null)
+          : Promise.resolve(null),
+      ])
     } catch (error) {
       if (session.closed) return
       const msg = error instanceof Error ? error.message : String(error)
@@ -523,6 +537,13 @@ export class VoiceBridge {
       return
     }
     if (session.closed) return
+    if (prewarmedReview) {
+      session.sessionState.reviewCache = prewarmedReview
+      if (prewarmedReview.map) {
+        session.sessionState.activeReviewMap = prewarmedReview.map
+        session.sessionState.activeReviewHead = prewarmedReview.head
+      }
+    }
     session.brain = brain
     for (const a of brain.agents ?? []) {
       session.knownHobkins.set(a.id, {
@@ -531,9 +552,6 @@ export class VoiceBridge {
         turns: a.turns ?? 0,
         lastAt: a.last?.at ?? null,
       })
-    }
-    for (const r of brain.runs ?? []) {
-      session.knownRuns.set(r.id, { status: r.status ?? '', title: r.title ?? r.kind ?? r.id })
     }
 
     const systemInstruction = buildVoiceSystemInstruction(session.context, brain, voice, personality)
@@ -547,8 +565,12 @@ export class VoiceBridge {
       callbacks: {
         onSetupComplete: () => {
           if (session.closed) return
+          this.log(`Voice session ready (model=${model}, voice=${voice}, tools=${VOICE_TOOL_DECLARATIONS.length})`)
           this.sendEvent(session, { type: 'ready', model, voice, thinking, keySource: resolved.source })
           this.setPhase(session, session.paused ? 'paused' : 'listening')
+          if (session.context?.openReview) {
+            this.handleReviewContextChange(session, session.context.openReview, session.context.reviewState ?? null, true)
+          }
         },
         onAudio: (pcm24k) => {
           if (session.closed || session.paused) return
@@ -602,6 +624,7 @@ export class VoiceBridge {
           if (!session.paused && session.runningTools === 0) {
             this.setPhase(session, 'listening')
             this.scheduleUpdateFlush(session)
+            this.scheduleReviewSyncFlush(session, 0)
           }
         },
         onToolCallCancelled: (ids) => {
@@ -659,6 +682,7 @@ export class VoiceBridge {
       }
       const controller = new AbortController()
       session.activeTools.set(call.id, controller)
+      this.log(`Voice tool call: ${call.name}`)
       this.sendEvent(session, { type: 'tool', id: call.id, name: call.name, summary: labelForTool(call.name), status: 'running' })
       try {
         const result = await executeVoiceTool(this.seat, call.name, call.args, session.context, {
@@ -666,6 +690,10 @@ export class VoiceBridge {
           brain: session.brain,
           sessionState: session.sessionState,
           signal: controller.signal,
+          emitEvent: (event) => {
+            if (session.closed || session.providerCancelledTools.has(call.id) || session.userAbortedTools.has(call.id)) return
+            this.sendEvent(session, event)
+          },
         })
         if (session.closed || session.providerCancelledTools.has(call.id)) continue
         if (session.userAbortedTools.has(call.id)) {
@@ -706,12 +734,157 @@ export class VoiceBridge {
     if (!session.closed && responses.length > 0) {
       session.live?.sendToolResponses(responses)
     }
+    if (!session.closed && session.runningTools === 0 && !session.speaking) {
+      this.scheduleReviewSyncFlush(session, this.reviewContextDebounceMs)
+    }
+  }
+
+  private cancelReviewSync(session: ActiveSession): void {
+    if (session.reviewSyncTimer) {
+      clearTimeout(session.reviewSyncTimer)
+      session.reviewSyncTimer = null
+    }
+  }
+
+  /**
+   * Keeps host review state locked to what is on screen, pre-warms the review cache immediately, and
+   * silently pushes full step intel (`turnComplete: false`) to Gemini Live whenever the user navigates
+   * a review with keyboard or clicks so voice replies have instant intel with zero follow-up tool calls.
+   */
+  private handleReviewContextChange(
+    session: ActiveSession,
+    reviewId: string,
+    reviewState: VoiceActiveReviewState | null,
+    immediate = false,
+  ): void {
+    const switchedReview = session.sessionState.activeReviewId !== reviewId
+    const prevStep = switchedReview ? undefined : session.sessionState.activeReviewStep
+    if (switchedReview) {
+      session.sessionState.activeReviewId = reviewId
+      delete session.sessionState.activeReviewMap
+      delete session.sessionState.reviewCache
+      delete session.sessionState.activeReviewHead
+      delete session.sessionState.activeReviewStep
+      delete session.sessionState.activeReviewStepId
+      delete session.sessionState.activeReviewStepIds
+      delete session.sessionState.activeReviewTotalSteps
+      delete session.sessionState.activeReviewStepOrder
+      delete session.sessionState.activeReviewNode
+      delete session.sessionState.lastFedReviewKey
+      delete session.sessionState.lastVerdictPreview
+    }
+
+    if (reviewState) {
+      session.sessionState.activeReviewStep = reviewState.step
+      session.sessionState.activeReviewStepId = reviewState.stepId
+      session.sessionState.activeReviewStepIds = reviewState.stepIds
+      session.sessionState.activeReviewTotalSteps = reviewState.totalSteps
+      if (reviewState.stepOrder && reviewState.stepOrder.length > 0) {
+        session.sessionState.activeReviewStepOrder = reviewState.stepOrder
+      }
+      session.sessionState.activeReviewNode = reviewState.nodeId ?? reviewState.focus?.[0] ?? undefined
+    }
+
+    // Always pre-warm the review cache in the background the moment a review is on screen.
+    if (session.sessionState.reviewCache?.id !== reviewId && (this.seat.reviewGet || this.seat.reviewMap)) {
+      void warmReviewCache(this.seat, reviewId, session.sessionState.reviewCache)
+        .then((cache) => {
+          if (session.closed || !cache || session.sessionState.activeReviewId !== reviewId) return
+          session.sessionState.reviewCache = cache
+          if (cache.map) {
+            session.sessionState.activeReviewMap = cache.map
+            session.sessionState.activeReviewHead = cache.head
+          }
+        })
+        .catch(() => {})
+    }
+
+    const focusKey = reviewState?.nodeId ?? reviewState?.focus?.[0] ?? ''
+    const stepKey = reviewState?.wholeGraph ? 'whole' : (reviewState?.stepId ?? reviewState?.step ?? 1)
+    const placeKey = `${reviewId}:${stepKey}:${focusKey}`
+
+    // Skip echoing back a move that voice's own `review_step` / `open_review` just returned intel for.
+    if (!immediate && session.sessionState.lastFedReviewKey === placeKey) return
+    if (
+      !immediate &&
+      !switchedReview &&
+      session.sessionState.lastVoiceMoveAt &&
+      Date.now() - session.sessionState.lastVoiceMoveAt < 500 &&
+      prevStep !== undefined &&
+      reviewState?.step === prevStep
+    ) {
+      session.sessionState.lastFedReviewKey = placeKey
+      return
+    }
+
+    session.pendingReviewSync = { reviewId, reviewState, placeKey }
+    this.scheduleReviewSyncFlush(session, immediate ? 0 : this.reviewContextDebounceMs)
+  }
+
+  private scheduleReviewSyncFlush(session: ActiveSession, delayMs: number): void {
+    if (session.closed || !session.pendingReviewSync || !session.live?.isReady) return
+    if (session.speaking || session.runningTools > 0) return
+
+    this.cancelReviewSync(session)
+    const run = () => {
+      session.reviewSyncTimer = null
+      void this.flushPendingReviewSync(session)
+    }
+    if (delayMs <= 0) {
+      run()
+    } else {
+      session.reviewSyncTimer = setTimeout(run, delayMs)
+      session.reviewSyncTimer.unref?.()
+    }
+  }
+
+  private async flushPendingReviewSync(session: ActiveSession): Promise<void> {
+    if (session.closed || !session.live?.isReady || session.speaking || session.runningTools > 0) return
+    const pending = session.pendingReviewSync
+    if (!pending) return
+    session.pendingReviewSync = null
+
+    if (session.sessionState.lastFedReviewKey === pending.placeKey) return
+    const gen = ++session.reviewSyncGeneration
+
+    const cache = await warmReviewCache(this.seat, pending.reviewId, session.sessionState.reviewCache).catch(() => null)
+    if (session.closed || !cache || gen !== session.reviewSyncGeneration || !session.live?.isReady) return
+    if (session.sessionState.activeReviewId !== pending.reviewId) return
+
+    session.sessionState.reviewCache = cache
+    if (cache.map) {
+      session.sessionState.activeReviewMap = cache.map
+      session.sessionState.activeReviewHead = cache.head
+    }
+
+    const rs = pending.reviewState
+    const intel = await buildStepIntel(cache, this.seat, {
+      uiStep: rs?.step ?? 1,
+      totalUiSteps: rs?.totalSteps,
+      stepId: rs?.stepId,
+      stepIds: rs?.stepIds,
+      stepOrder: rs?.stepOrder ?? session.sessionState.activeReviewStepOrder,
+      rawStep: rs?.step ?? 1,
+      node: rs?.nodeId ?? undefined,
+      includeCode: Boolean(rs?.codeNode),
+      wholeGraph: rs?.wholeGraph,
+    })
+
+    if (session.closed || gen !== session.reviewSyncGeneration || !session.live?.isReady) return
+    if (session.speaking || session.runningTools > 0) {
+      session.pendingReviewSync = pending
+      return
+    }
+    session.sessionState.lastFedReviewKey = pending.placeKey
+    session.live.sendContextNote(formatSilentStepIntel(intel))
   }
 
   private teardown(session: ActiveSession, reason: string): void {
     if (session.closed) return
     session.closed = true
     this.cancelUpdateFlush(session)
+    this.cancelReviewSync(session)
+    session.pendingReviewSync = null
     this.abortInFlightTools(session, 'provider')
     session.activeTools.clear()
     session.live?.close(1000, reason)

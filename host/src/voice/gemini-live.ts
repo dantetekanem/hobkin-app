@@ -127,8 +127,8 @@ export class GeminiLiveClient {
               disabled: false,
               startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
               endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-              prefixPaddingMs: 120,
-              silenceDurationMs: 450,
+              prefixPaddingMs: 100,
+              silenceDurationMs: 280,
             },
             activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
           },
@@ -194,6 +194,17 @@ export class GeminiLiveClient {
       clientContent: {
         turns: [{ role: 'user', parts: [{ text: text.trim() }] }],
         turnComplete: true,
+      },
+    })
+  }
+
+  /** Injects passive screen/step context into the live session without prompting the model to speak. */
+  sendContextNote(text: string): void {
+    if (!this.isReady || !text.trim()) return
+    this.sendJson({
+      clientContent: {
+        turns: [{ role: 'user', parts: [{ text: text.trim() }] }],
+        turnComplete: false,
       },
     })
   }

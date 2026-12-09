@@ -53,6 +53,7 @@ import { sampleSource, SAMPLE_REVIEWS } from './source.ts'
 import { flushReviewMemory, reviewMemory, StageProvider, useReduced, useReviewMemory, useSession } from './state/context.tsx'
 import { memoryKey } from './state/memory.ts'
 import { followCursor, shownPlaces } from './state/cursor.ts'
+import { isDuplicateVoiceCursor, registerActiveReviewSession } from './state/live-session.ts'
 import { leaveReview } from './state/leave.ts'
 import { placeOf, resumedCamera } from './state/place.ts'
 import { LOOK_KEY } from './state/look.ts'
@@ -388,7 +389,17 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   // Read alone, so a status that says more of something else draws nothing here.
   const cursor = useStore(loader, useShallow((state) => state.preparation?.cursor))
   const place = `${(review as Review & { memoryScope?: string }).memoryScope ?? ''}:${review.id}`
-  useEffect(() => void followCursor(session, shown, place, cursor), [cursor, place, session])
+  useEffect(
+    () => registerActiveReviewSession({ reviewId: review.id, session, place, shown }),
+    [place, review.id, session],
+  )
+  useEffect(() => {
+    if (cursor && isDuplicateVoiceCursor(place, cursor)) {
+      shown.mark(place, cursor.at)
+      return
+    }
+    void followCursor(session, shown, place, cursor)
+  }, [cursor, place, session])
 
   const [canvas, setCanvas] = useState<Size>({ width: 0, height: 0 })
   const [windowHeight, setWindowHeight] = useState(() => innerHeight)

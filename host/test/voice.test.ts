@@ -828,3 +828,481 @@ test('navigate_hobkin opens Action Items / contextual screens cleanly and closes
   const closeVoice = await executeVoiceTool(seat, 'navigate_hobkin', { action: 'close_voice' })
   assert.deepEqual(closeVoice.navigate, { type: 'navigate', action: 'close-voice' })
 })
+
+test('open_url falls back to system browser when Canvas browser throws or external browser is requested', async () => {
+  const openedExternal: string[] = []
+  const seat = makeSeat({
+    browserRun: async () => {
+      throw new Error('Browser unavailable')
+    },
+    openExternalUrl: (url) => openedExternal.push(url),
+  })
+
+  const fallback = await executeVoiceTool(seat, 'open_url', { url: 'github.com' })
+  assert.equal(fallback.output.ok, true)
+  assert.equal(fallback.output.openedIn, 'system_browser')
+
+  const explicitExternal = await executeVoiceTool(seat, 'open_url', { url: 'google.com', in_system_browser: 'true' })
+  assert.equal(explicitExternal.output.openedIn, 'system_browser')
+  assert.deepEqual(openedExternal, ['https://github.com/', 'https://google.com/'])
+})
+
+test('list_reviews and open_review surface "waiting its turn" queue state and live preparation progress', async () => {
+  let prepareCalls = 0
+  const seat = makeSeat({
+    listReviews: async () => ({
+      reviews: [
+        {
+          id: 'change:hobkin-app:voice',
+          kind: 'change',
+          title: 'Voice mode',
+          project: 'hobkin-app',
+          head: 'abcdef1234',
+          state: 'idle',
+          phase: 'queued',
+          error: null,
+          waiting: true,
+          turn: { ahead: 2, why: 'Waits its turn: 2 ahead in hobkin-app.' },
+          updatedAt: '2026-12-08T17:30:00Z',
+        },
+      ],
+    }),
+    reviewStatus: async (id) => ({
+      id,
+      state: 'preparing',
+      phase: 'queued',
+      head: 'abcdef1234',
+      stale: false,
+      preparedAt: null,
+      error: null,
+      storyBy: null,
+      turn: { ahead: 2, why: 'Waits its turn: 2 ahead in hobkin-app.' },
+    }),
+    reviewMap: async () => {
+      throw new Error('Review is not ready yet.')
+    },
+    prepareReview: async (id) => {
+      prepareCalls += 1
+      return { id, state: 'preparing', phase: 'queued', head: null, stale: false, preparedAt: null, error: null, storyBy: null }
+    },
+  })
+
+  const listed = await executeVoiceTool(seat, 'list_reviews', {})
+  const first = (listed.output.reviews as Array<{ queueStatus: string; waitingItsTurn: boolean; ahead?: number; queueReason?: string }>)[0]!
+  assert.equal(first.queueStatus, 'waiting_its_turn')
+  assert.equal(first.waitingItsTurn, true)
+  assert.equal(first.ahead, 2)
+  assert.match(first.queueReason ?? '', /2 ahead/)
+
+  const opened = await executeVoiceTool(seat, 'open_review', { review_id: 'change:hobkin-app:voice' })
+  assert.equal(opened.output.ok, true)
+  assert.equal(opened.output.ready, false)
+  assert.equal(opened.output.waitingItsTurn, true)
+  assert.equal(opened.output.ahead, 2)
+  assert.equal(prepareCalls, 0, 'must not blindly re-trigger prepare when already waiting its turn')
+})
+
+test('review_step emits instant reviewCursor without waiting on slow reviewShow and returns rich cached step intel', async () => {
+  let statusCalls = 0
+  let showFinished = false
+  const emitted: Array<Record<string, unknown>> = []
+  const sessionState: VoiceToolSessionState = {}
+
+  const openedReview = {
+    review: {
+      version: 1 as const,
+      id: 'pr:acme/app/77',
+      snapshot: 'snap-77',
+      spec: null,
+      summary: 'Fixes token expiry check under clock skew.',
+      notices: [],
+      change: {
+        project: 'acme/app',
+        item: '77',
+        title: 'Fix JWT expiry skew',
+        branch: 'fix/jwt-skew',
+        base: 'aaaaaaa1111111',
+        head: 'bbbbbbb2222222',
+        additions: 18,
+        deletions: 4,
+        files: 2,
+      },
+      files: [{ id: 'f1', path: 'src/auth.ts', status: 'modified' as const, binary: false, additions: 18, deletions: 4, summarized: false }],
+      nodes: [
+        {
+          id: 'n1',
+          kind: 'code' as const,
+          title: 'validateToken',
+          subtitle: 'src/auth.ts',
+          change: 'modified' as const,
+          stats: { additions: 12, deletions: 3 },
+          summary: 'Checks exp claim with 5s skew tolerance.',
+          io: { in: 'jwt string', out: 'Claims | null' },
+          level: 'high' as const,
+          unit: 'u1',
+          lifecycle: { role: 'changed' as const, hops: 1, origin: { kind: 'route', label: 'POST /session', exact: true, chain: ['c1'] } },
+          anchors: [{ fileId: 'f1', side: 'added' as const, startLine: 10, endLine: 24, hash: 'h1' }],
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: 't1',
+          kind: 'test' as const,
+          title: 'rejects expired token',
+          subtitle: 'test/auth.test.ts',
+          change: 'added' as const,
+          status: 'proves-change' as const,
+          summary: 'Verifies expiry boundary.',
+          covers: ['n1'],
+          anchors: [],
+          position: { x: -200, y: 0 },
+        },
+      ],
+      edges: [{ id: 'e1', from: 't1', to: 'n1', kind: 'exercises' as const, certainty: 'host' as const }],
+      story: [
+        { id: 's-open', kind: 'outcome' as const, title: 'Overview', text: 'Tightens JWT clock skew handling.', focus: [], criteria: [] },
+        { id: 's-1', kind: 'walk' as const, title: 'Validate token expiry', text: 'Enforces strict 5-second clock skew limit on JWT exp.', focus: ['n1'], criteria: [], level: 'high' as const, unit: 'u1' },
+        { id: 's-close', kind: 'closing' as const, title: 'Ready to decide', text: 'Confirm edge case tests before merge.', focus: [], criteria: [] },
+      ],
+    },
+    notes: {
+      entries: [
+        {
+          op: 'put' as const,
+          note: {
+            id: 'note-existing',
+            step: 's-1',
+            target: { kind: 'node' as const, node: 'n1' },
+            intent: 'comment' as const,
+            text: 'Check negative skew too.',
+            author: 'user' as const,
+            at: 1_000,
+          },
+        },
+      ],
+      draft: null,
+    },
+    status: {
+      id: 'pr:acme/app/77',
+      state: 'ready' as const,
+      phase: null,
+      head: 'bbbbbbb2222222',
+      stale: false,
+      preparedAt: '2026-12-08T17:00:00Z',
+      error: null,
+      storyBy: 'agent' as const,
+    },
+    assessment: {
+      head: 'bbbbbbb2222222',
+      summary: {
+        level: 'high' as const,
+        critical: true,
+        needsYou: 1,
+        worthALook: 0,
+        safe: 0,
+        storyBy: 'model' as const,
+        at: '2026-12-08T17:00:00Z',
+        deploy: 'risky' as const,
+        why: 'Expired tokens can still pass when skew is negative.',
+      },
+      story: '',
+      units: {
+        schema: 'review-units/1' as const,
+        map: 'node-level' as const,
+        attention: { units: 1, reading_minutes: 2 },
+        units: [
+          {
+            id: 'u1',
+            title: 'Reject expired JWTs past 5s skew',
+            level: 'high' as const,
+            critical: true,
+            nodes: ['n1'],
+            grouping: 'single' as const,
+            story_order: 1,
+            where: 'Session authentication entry point',
+            what: 'Adds a 5-second skew allowance around exp comparison.',
+            code: [{ path: 'src/auth.ts', lines: [14, 18] as [number, number], why: 'changed comparison', diff: '+ if (now > exp + 5) return null' }],
+            facts: {
+              effect: { value: 'behaviour' as const, evidence: 'changes token rejection threshold' },
+              proof: { value: 'isolated' as const, evidence: 'auth unit test covers positive skew only' },
+              exposure: { value: 'everyone' as const, evidence: 'POST /session runs for all sign-ins' },
+              undo: { value: 'rollback' as const, evidence: 'stateless check' },
+            },
+            why_level: ['Floor rule 2: Negative clock skew still accepts stale tokens.'],
+            would_change: [],
+            watch: { signals: [{ kind: 'metric' as const, name: 'auth.rejections', at: 'src/auth.ts:15' }], gaps: ['No alert on skew spikes'], undo: 'Revert deploy' },
+            questions: [{ text: 'Should negative skew also be rejected?', why: 'Prevents replay' }],
+            reading_minutes: 1,
+          },
+        ],
+      },
+      triage: null,
+      blind: null,
+      progress: null,
+      nodes: [],
+    },
+  }
+
+  const seat = makeSeat({
+    reviewStatus: async (id) => {
+      statusCalls += 1
+      return { id, state: 'ready', phase: null, head: 'bbbbbbb2222222', stale: false, preparedAt: null, error: null, storyBy: null }
+    },
+    reviewGet: async () => openedReview,
+    reviewCode: async (_id, node) => ({
+      node,
+      title: 'validateToken',
+      path: 'src/auth.ts',
+      parts: [{ side: 'added', startLine: 14, endLine: 18, text: '14 if (now > exp + 5) return null' }],
+    }),
+    reviewShow: async () => {
+      // Simulate slow host persistence; direct reviewCursor push must NOT wait on this.
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      showFinished = true
+      return { ok: true }
+    },
+  })
+
+  // Opening a ready review uses instant reviewGet cache without triggering slow reviewStatus.
+  const opened = await executeVoiceTool(seat, 'open_review', { review_id: 'pr:acme/app/77' }, undefined, { sessionState })
+  assert.equal(opened.output.ready, true)
+  assert.equal(statusCalls, 0, 'ready open_review must skip slow review.status network check')
+
+  // Moving to next step emits reviewCursor immediately and returns complete step intel in <50ms (before 120ms reviewShow finishes).
+  const startedAt = Date.now()
+  const stepped = await executeVoiceTool(
+    seat,
+    'review_step',
+    { step: 'next' },
+    {
+      screen: 'review',
+      openAgent: null,
+      openReview: 'pr:acme/app/77',
+      reviewState: { step: 1, totalSteps: 3, stepId: 's-open', stepOrder: ['s-open', 's-1', 's-close'], nodeId: null, codeNode: null },
+    },
+    {
+      sessionState,
+      emitEvent: (ev) => emitted.push(ev as unknown as Record<string, unknown>),
+    },
+  )
+  const elapsedMs = Date.now() - startedAt
+  assert.equal(showFinished, false, 'must not block tool response on slow reviewShow when direct reviewCursor was pushed')
+  assert.ok(elapsedMs < 80, `expected <80ms cached step move, got ${elapsedMs}ms`)
+  assert.equal(emitted.length, 1)
+  assert.equal(emitted[0]?.type, 'reviewCursor')
+  assert.equal(emitted[0]?.delta, 1)
+  assert.equal(emitted[0]?.step, 2)
+  assert.equal(emitted[0]?.stepId, 's-1')
+
+  // Verify rich step intel is fed directly in ONE response.
+  assert.equal(stepped.output.step, 2)
+  assert.equal(stepped.output.stepTitle, 'Validate token expiry')
+  assert.match(String(stepped.output.storyText ?? ''), /5-second clock skew/)
+  const unit = stepped.output.unit as { level: string; critical: boolean; catch: string; proof: string; questions: string[]; diffExcerpts: unknown[] }
+  assert.equal(unit.level, 'high')
+  assert.equal(unit.critical, true)
+  assert.match(unit.catch, /Negative clock skew/)
+  assert.match(unit.proof, /isolated/)
+  assert.equal(unit.questions.length, 1)
+  assert.equal(unit.diffExcerpts.length, 1)
+  const focusNodes = stepped.output.focusNodes as Array<{ id: string; runsFrom?: string }>
+  assert.equal(focusNodes[0]?.id, 'n1')
+  assert.match(focusNodes[0]?.runsFrom ?? '', /POST \/session/)
+  const tests = stepped.output.tests as Array<{ title: string; status?: string }>
+  assert.equal(tests[0]?.title, 'rejects expired token')
+  assert.equal(tests[0]?.status, 'proves-change')
+  const notes = stepped.output.notes as Array<{ text: string }>
+  assert.equal(notes[0]?.text, 'Check negative skew too.')
+  const nextStep = stepped.output.nextStep as { step: number; title: string }
+  assert.equal(nextStep.step, 3)
+  assert.equal(nextStep.title, 'Ready to decide')
+
+  // Fuzzy node match + show_code="false" + whole_graph="true" work in one call.
+  emitted.length = 0
+  const byName = await executeVoiceTool(seat, 'review_step', { node: 'validateToken', show_code: 'true' }, undefined, {
+    sessionState,
+    emitEvent: (ev) => emitted.push(ev as unknown as Record<string, unknown>),
+  })
+  assert.equal(emitted[0]?.node, 'n1')
+  assert.equal(emitted[0]?.showCode, true)
+  assert.equal((byName.output.code as { node: string }).node, 'n1')
+})
+
+test('VoiceBridge silently feeds step intel on manual keyboard moves and pushes reviewCursor live over /voice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hobkin-voice-review-sync-'))
+  try {
+    const clientFrames: Array<Record<string, unknown>> = []
+    const liveFrames: Array<Record<string, unknown>> = []
+    let liveSocket!: FakeSocket
+
+    const seat = makeSeat({
+      reviewMap: async (id) => ({
+        id,
+        title: 'Fast review bridge',
+        summary: 'Moves steps immediately.',
+        head: 'abc1234',
+        outdated: false,
+        notices: [],
+        nodes: [
+          { id: 'n1', kind: 'code', title: 'stepOne', path: 'a.ts', summary: 'First step code' },
+          { id: 'n2', kind: 'code', title: 'stepTwo', path: 'b.ts', summary: 'Second step code', warning: 'Null pointer risk' },
+        ],
+        wires: [],
+        paths: [],
+        steps: [
+          { step: 1, title: 'Step One', focus: ['n1'] },
+          { step: 2, title: 'Step Two', focus: ['n2'] },
+        ],
+        notes: [],
+      }),
+      reviewCode: async (_id, node) => ({
+        node,
+        title: node === 'n2' ? 'stepTwo' : 'stepOne',
+        path: node === 'n2' ? 'b.ts' : 'a.ts',
+        parts: [{ side: 'added', startLine: 1, endLine: 3, text: `1 export function ${node}() {}` }],
+      }),
+      reviewShow: async () => ({ ok: true }),
+    })
+
+    const bridge = new VoiceBridge({
+      seat,
+      keys: new GeminiKeyStore({ env: { GEMINI_API_KEY: 'AIzaTestReviewSyncKey' } }),
+      reviewContextDebounceMs: 15,
+      createLiveClient: (options) =>
+        new GeminiLiveClient({
+          ...options,
+          createSocket: () => {
+            liveSocket = new FakeSocket()
+            const origSend = liveSocket.send.bind(liveSocket)
+            liveSocket.send = (data: string) => {
+              origSend(data)
+              liveFrames.push(JSON.parse(data) as Record<string, unknown>)
+            }
+            queueMicrotask(() => {
+              liveSocket.emit('open')
+              liveSocket.emit('message', JSON.stringify({ setupComplete: {} }))
+            })
+            return liveSocket
+          },
+        }),
+    })
+
+    const client = new FakeSocket()
+    client.send = (data: string | Buffer) => {
+      if (typeof data === 'string') clientFrames.push(JSON.parse(data) as Record<string, unknown>)
+    }
+    bridge.handleConnection(client as unknown as import('ws').WebSocket)
+    client.emit(
+      'message',
+      JSON.stringify({
+        type: 'start',
+        context: {
+          screen: 'review',
+          openAgent: null,
+          openReview: 'pr:acme/app/5',
+          reviewState: { step: 1, totalSteps: 2, stepId: 's1', nodeId: 'n1', codeNode: null },
+        },
+      }),
+      false,
+    )
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Initial open review silently feeds Step 1 intel with turnComplete: false (never triggers unprompted speech).
+    const initialContextNote = liveFrames.find(
+      (f) => (f.clientContent as { turnComplete?: boolean } | undefined)?.turnComplete === false,
+    )
+    assert.ok(initialContextNote, 'expected initial silent step intel on setupComplete')
+    const initialText = ((initialContextNote.clientContent as { turns: Array<{ parts: Array<{ text: string }> }> }).turns[0]?.parts[0]?.text) ?? ''
+    assert.match(initialText, /Step 1 of 2/)
+    assert.match(initialText, /stepOne/)
+
+    // User manually presses Right Arrow in Review UI -> sends context with step 2 -> debounced silent intel arrives.
+    const beforeCount = liveFrames.length
+    client.emit(
+      'message',
+      JSON.stringify({
+        type: 'context',
+        context: {
+          screen: 'review',
+          openAgent: null,
+          openReview: 'pr:acme/app/5',
+          reviewState: { step: 2, totalSteps: 2, stepId: 's2', nodeId: 'n2', codeNode: null },
+        },
+      }),
+      false,
+    )
+    await new Promise((r) => setTimeout(r, 60))
+    const step2Note = liveFrames
+      .slice(beforeCount)
+      .find((f) => (f.clientContent as { turnComplete?: boolean } | undefined)?.turnComplete === false)
+    assert.ok(step2Note, 'manual keyboard step change should silently feed step 2 intel')
+    const step2Text = ((step2Note.clientContent as { turns: Array<{ parts: Array<{ text: string }> }> }).turns[0]?.parts[0]?.text) ?? ''
+    assert.match(step2Text, /Step 2 of 2/)
+    assert.match(step2Text, /Null pointer risk/)
+    assert.match(step2Text, /export function n2/)
+
+    // Voice triggers review_step("prev") -> host pushes reviewCursor directly over /voice immediately!
+    liveSocket.emit('message', JSON.stringify({ toolCall: { functionCalls: [{ id: 'c-step', name: 'review_step', args: { step: 'prev' } }] } }))
+    await new Promise((r) => setTimeout(r, 40))
+
+    const cursorEvent = clientFrames.find((f) => f.type === 'reviewCursor')
+    assert.ok(cursorEvent, 'expected direct reviewCursor event over /voice')
+    assert.equal(cursorEvent.reviewId, 'pr:acme/app/5')
+    assert.equal(cursorEvent.delta, -1)
+    assert.equal(cursorEvent.step, 1)
+
+    bridge.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('VoiceBridge never disrupts voice mode with short routines, background runs, dream hobkins, or pre-existing finished hobkins', async () => {
+  const clientSocket = new FakeSocket()
+  const providerSocket = new FakeSocket()
+  const bridge = new VoiceBridge({
+    updateFlushMs: 15,
+    userQuietMs: 20,
+    seat: makeSeat({
+      listHobkins: async () => [],
+      listRuns: () => [{ id: 'routine-run-1', title: 'Email follow-ups', status: 'running', kind: 'background' }],
+    }),
+    keys: new GeminiKeyStore({ env: { GEMINI_API_KEY: 'AIzaTestNoRoutineNoise' } }),
+    createLiveClient: (opts) => new GeminiLiveClient({ ...opts, createSocket: () => providerSocket }),
+  })
+
+  bridge.handleConnection(clientSocket as unknown as import('ws').WebSocket)
+  clientSocket.emit('message', JSON.stringify({ type: 'start', voice: 'tars', context: { screen: 'home', openAgent: null } }), false)
+  await new Promise((r) => setTimeout(r, 15))
+  providerSocket.emit('open')
+  providerSocket.emit('message', Buffer.from(JSON.stringify({ setupComplete: {} })))
+
+  // Short routine starts and finishes, pre-existing routine finishes, dream hobkin finishes, and old pre-session hobkin appears.
+  bridge.observeHostState({
+    runs: [
+      { id: 'routine-run-1', title: 'Email follow-ups', state: 'completed', kind: 'background', scheduleId: 'email-follow-ups' },
+      { id: 'short-poll-2', title: 'Home Assistant health', state: 'running', kind: 'background', scheduleId: 'home-assistant-health' },
+      { id: 'hobkin:a1b2c3d4:1', title: 'Feature 1', state: 'running', kind: 'background', scheduleId: 'hobkin.a1b2c3d4' },
+    ],
+    hobkins: [
+      { id: 'd0000001', title: 'Dream cycle', origin: 'dream', state: 'working', turns: 1 },
+      { id: 'old00001', title: 'Old pre-session agent', state: 'waiting', turns: 3, last: { status: 'completed', said: 'Old result', at: '2020-01-01T00:00:00Z' } },
+    ],
+  })
+  bridge.observeHostState({
+    runs: [
+      { id: 'short-poll-2', title: 'Home Assistant health', state: 'completed', kind: 'background', scheduleId: 'home-assistant-health' },
+      { id: 'hobkin:a1b2c3d4:1', title: 'Feature 1', state: 'completed', kind: 'background', scheduleId: 'hobkin.a1b2c3d4' },
+    ],
+    hobkins: [
+      { id: 'd0000001', title: 'Dream cycle', origin: 'dream', state: 'waiting', turns: 1, last: { status: 'completed', said: 'Dream done', at: new Date().toISOString() } },
+    ],
+  })
+  await new Promise((r) => setTimeout(r, 60))
+
+  const proactiveMessages = providerSocket.sent
+    .map((raw) => JSON.parse(String(raw)) as { clientContent?: { turns?: Array<{ parts?: Array<{ text?: string }> }> } })
+    .filter((msg) => msg.clientContent?.turns?.[0]?.parts?.[0]?.text?.includes('[LIVE AGENT UPDATE'))
+
+  assert.equal(proactiveMessages.length, 0, 'routines, background runs, dream hobkins, and old finished hobkins must never interrupt voice mode')
+  bridge.close()
+})
