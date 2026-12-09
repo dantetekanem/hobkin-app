@@ -91,6 +91,23 @@ test('the published hobkin executable runs from PATH outside the checkout and pr
   assert.ok(rejected.stderr.length > 0);
 });
 
+test('the shipped CLI directly executes its shebang for a read-only command', t => {
+  const home = mkdtempSync(join(tmpdir(), 'hobkin-entry-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { bin, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const executable = fileURLToPath(new URL(`../${bin.hobkin}`, import.meta.url));
+  const result = spawnSync(executable, ['version'], {
+    cwd: home,
+    env: { PATH: process.env.PATH, HOME: home, HOBKIN_HOME: join(home, '.hobkin') },
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `hobkin ${version}\n`);
+  assert.equal(existsSync(join(home, '.hobkin')), false);
+});
+
 test('status prints the saved state on a TTY too, with or without --plain', async t => {
   const h = fixture(t, true);
   for (const args of [['status'], ['status', '--plain'], []]) {
