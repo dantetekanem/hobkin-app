@@ -15,6 +15,7 @@ import { agentDraftOf, changeAgentDraft } from '@/features/work/use-agent-draft.
 import { useAgentImages } from '@/features/work/agent-images.ts'
 import { dropQuote, quotesOf, useQuotes } from '@/features/selection/quotes.ts'
 import { useReportReply } from '@/features/reports/reply.ts'
+import { petOffers, type PetOffer } from '@/avatar/pet-offer.ts'
 import type { UiDriveObservation } from './ui-drive.ts'
 
 /** Only non-executing native slash methods are exposed to the local window driver. */
@@ -25,7 +26,7 @@ export const compactTarget = (target:string) => target==='main:main' ? 'main' : 
 const MAX = 32 * 1024
 
 export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean, reachable:(element:HTMLElement)=>boolean) {
-  const transcriptRefs = new WeakMap<Element,{ref:string;row:Element;target:string;seat:string;kind:TranscriptControl['kind']}>()
+  const transcriptRefs = new WeakMap<Element,{ref:string;row:Element;rowId:string;target:string;seat:string;kind:TranscriptControl['kind'];offer?:PetOffer}>()
   return (action:ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean) => {
     const source = hostStore.getState()
     if (!isLive(source) || !source.snapshotReady || source.snapshot.connection !== 'connected' || !mayAct()) return undefined
@@ -73,9 +74,11 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
         const found=[...node.querySelectorAll<HTMLElement>('details > summary, button[data-chat-code-fold], button[data-chat-copy], [data-part="gloss"], a[href], button[data-review-id], button[data-chat-inline-offer]')].filter(drawn)
         if(found.length>64||(total+=found.length)>256)return null
         for(const control of found){
-          const kind=control.matches('details > summary, [data-chat-code-fold]')?'fold':control.hasAttribute('data-chat-copy')?'copy':control.matches('[data-part="gloss"]')?'gloss':control.hasAttribute('data-chat-inline-offer')?'inline':'link'
+          const offer=control.hasAttribute('data-chat-pet-offer')?petOffers.get(control):undefined
+          if(control.hasAttribute('data-chat-pet-offer')&&(!offer||!offer.current()||control.matches(':disabled,[aria-disabled="true"]'))) {transcriptRefs.delete(control);continue}
+          const kind=offer?.kind??(control.matches('details > summary, [data-chat-code-fold]')?'fold':control.hasAttribute('data-chat-copy')?'copy':control.matches('[data-part="gloss"]')?'gloss':control.hasAttribute('data-chat-inline-offer')?'inline':'link')
           let kept=transcriptRefs.get(control)
-          if(!kept||kept.row!==node||kept.target!==target||kept.seat!==seat||kept.kind!==kind){kept={ref:crypto.randomUUID(),row:node,target,seat,kind};transcriptRefs.set(control,kept)}
+          if(!kept||kept.row!==node||kept.rowId!==id||kept.offer!==offer||kept.target!==target||kept.seat!==seat||kept.kind!==kind){kept={ref:crypto.randomUUID(),row:node,rowId:id,target,seat,kind,offer};transcriptRefs.set(control,kept)}
           const expanded=kind==='fold'?control.hasAttribute('data-chat-code-fold')?control.getAttribute('aria-expanded')==='true':control.parentElement?.hasAttribute('open')===true:null
           nodes.set(kept.ref,control);controls.push({ref:kept.ref,kind,expanded})
         }
@@ -107,6 +110,7 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
     let transcriptResult:TranscriptRow[]|null=null
     let commands: ChatWindowReceipt['commands']=null, handoff:ChatWindowReceipt['handoff']=null
     let beforeQuotes:string[]|null=null
+    let exactPetOffer:{node:HTMLElement;binding:PetOffer}|null=null
     let acted=false, initialNode:HTMLElement|null=null, petNode:HTMLElement|null=null, expectedText:string|null=null, waitingEditor:boolean|null=null, expectedLeaving=false
     const nativeTurnHandoff = (found:NonNullable<ReturnType<typeof locate>>) => {
       if (!('generation' in action) || found.editor || found.slash || !found.writable) return null
@@ -182,6 +186,7 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
           const current=transcript();if(!current)return 'unavailable'
           if(action.op==='transcript-fold'&&!current.some(item=>item.row.controls.some(c=>c.ref===action.id&&c.expanded===action.expanded)))return 'pending'
           if(action.op==='transcript-handoff'&&!current.some(item=>item.nodes.has(action.id)))return 'unavailable'
+          if(exactPetOffer && (!current.some(item=>item.nodes.get(action.op==='transcript-handoff'?action.id:'')===exactPetOffer!.node) || page.activeElement!==exactPetOffer.node || petOffers.get(exactPetOffer.node)!==exactPetOffer.binding || !exactPetOffer.binding.current() || !reachable(exactPetOffer.node)))return 'unavailable'
           const cursor=action.op==='transcript-show'?action.since:undefined
           if(cursor!==undefined){
             const indices=current.flatMap((item,i)=>item.row.id===cursor?[i]:[])
@@ -210,7 +215,7 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
           const items=transcript();const matches=items?.filter(item=>item.nodes.has(action.id))??[]
           if(matches.length!==1)return 'unavailable'
           const control=matches[0]!.row.controls.find(c=>c.ref===action.id)!, node=matches[0]!.nodes.get(action.id)!
-          if(action.op==='transcript-handoff'){if(control.kind==='fold'||!reachable(node)||node.matches(':disabled,[aria-disabled="true"]'))return 'unavailable';handoff=`${control.kind}-in-window`;break}
+          if(action.op==='transcript-handoff'){if(control.kind==='fold'||!reachable(node)||node.matches(':disabled,[aria-disabled="true"]'))return 'unavailable';if(control.kind==='pet-use'||control.kind==='pet-replace'){const binding=petOffers.get(node);if(!binding||binding.kind!==control.kind||!binding.current())return 'unavailable';exactPetOffer={node,binding};node.focus();if(page.activeElement!==node||petOffers.get(node)!==binding||!binding.current()||!sameSource())return 'unavailable'}handoff=`${control.kind}-in-window`;break}
           if(!('expanded' in action)||control.kind!=='fold'||!reachable(node))return 'unavailable'
           if(control.expanded!==action.expanded)node.click()
           break

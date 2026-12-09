@@ -1,4 +1,5 @@
 import { isBackupWindowAction, matchesBackupWindow } from 'hobkin/src/cli/backup-window-contract.mjs'
+import { isPresentationAction, matchesPresentationView, presentationNouns } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, matchesProofWindow } from 'hobkin/src/cli/proof/window-contract.mjs'
@@ -225,6 +226,7 @@ export class UiDrive {
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
     if (action.kind === 'backup-window' && !isBackupWindowAction(action)) return uiDriveFailure('invalid')
+    if (presentationNouns.some(noun=>action.kind.startsWith(`${noun}-`)) && !isPresentationAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'native-window' && !isNativeWindowAction(action) || action.kind === 'alerts' && !isAlertWindowAction(action) || action.kind === 'update-window' && !isUpdateWindowAction(action)) return uiDriveFailure('invalid')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-file' && !isFileWindowAction(action)) return uiDriveFailure('invalid')
@@ -339,6 +341,12 @@ export class UiDrive {
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
     if (action.kind === 'backup-window' || Object.hasOwn(view,'backupWindow')) {
       if (!matchesBackupWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (isPresentationAction(action) || Object.hasOwn(view,'presentation')) {
+      if (!matchesPresentationView(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision = view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})

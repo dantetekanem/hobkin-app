@@ -2,10 +2,11 @@ import { ABOUT } from '@/app/about.ts'
 import { runCommand } from '@/lib/host/client.ts'
 
 /** A link that opens in the Mac's browser through the host. */
-function Link({ href, children }: { href: string; children: string }) {
+function Link({ href, children, target }: { href: string; children: string; target: 'author'|'website' }) {
   return (
     <a
       href={href}
+      data-about-link={target}
       data-stop=""
       onClick={(event) => {
         event.preventDefault()
@@ -21,10 +22,10 @@ function Link({ href, children }: { href: string; children: string }) {
 /** The foot of Settings: the version, who made hobkin and where it lives. */
 export function AboutLine() {
   return (
-    <p className="mx-auto mt-6 flex flex-wrap justify-center gap-x-3 text-[12px] text-muted-foreground">
+    <p data-readings-about="" tabIndex={-1} className="mx-auto mt-6 flex flex-wrap justify-center gap-x-3 text-[12px] text-muted-foreground">
       <span>{ABOUT.name} {ABOUT.version}</span>
-      <span>Created by <Link href={ABOUT.authorAddress}>{ABOUT.author}</Link></span>
-      <Link href={ABOUT.address}>{ABOUT.address.replace('https://', '')}</Link>
+      <span>Created by <Link target="author" href={ABOUT.authorAddress}>{ABOUT.author}</Link></span>
+      <Link target="website" href={ABOUT.address}>{ABOUT.address.replace('https://', '')}</Link>
     </p>
   )
 }

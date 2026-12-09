@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { MAX_UI_SETTINGS_BYTES, readUiSettingsFile, uiSettingsVersion } from 'hobkin/src/cli/ui-settings-reader.mjs'
 import { getPreferenceSchema, isPreference, isPreferenceVersion, isWritablePreference, type PreferenceValue } from 'hobkin/src/cli/ui-preferences-contract.mjs'
 import { SETTINGS_KEYS, type SettingsFile } from '#shared/protocol/ui-settings.ts'
+import { isStructuredChange, patchStructured } from 'hobkin/src/cli/structured-preferences.mjs'
 
 type Values = Record<string, unknown>
 const allowed = new Set<string>(SETTINGS_KEYS)
@@ -98,6 +99,27 @@ export class UiSettingsFile {
       const confirmed = observed.values ?? {}
       // An already-absent member (even of a missing file) needs no write or parent materialization.
       if (observed.version !== version || patch(confirmed, path, value) !== confirmed) return { status: 'indeterminate' }
+      return { status: 'saved', version }
+    } catch { return { status: 'indeterminate' } }
+  }
+
+  /** Structured CLI changes use the same compare/write and fresh exact-revision readback as scalar preferences. */
+  changeStructured(args: unknown): SaveResult {
+    if (!isStructuredChange(args)) throw Error('Unsupported or invalid structured preference change.')
+    let previous: SettingsFile
+    try { previous = this.current() } catch { return { status: 'unavailable' } }
+    if (previous.version !== args.version) return { status: 'conflict' }
+    const values = previous.values ?? {}, next = patchStructured(values,args.action)
+    if (!next) return { status: 'unavailable' }
+    try {
+      let version = previous.version
+      if (next !== values) {
+        const result = this.replace(previous,next)
+        if (!result.saved) return { status: 'conflict' }
+        version = result.file.version
+      }
+      const observed = this.current(), confirmed = observed.values ?? {}
+      if (observed.version !== version || patchStructured(confirmed,args.action) !== confirmed) return { status: 'indeterminate' }
       return { status: 'saved', version }
     } catch { return { status: 'indeterminate' } }
   }

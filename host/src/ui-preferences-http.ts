@@ -3,6 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolveDataRoot } from 'hobkin/src/cli/migration/admission.mjs'
 import { isPreferenceChange, UiSettingsFile } from './ui-settings-file.ts'
+import { isStructuredChange } from 'hobkin/src/cli/structured-preferences.mjs'
 
 type Binding = { home: string; dataRoot: string; epoch: string }
 /** A notification for the same admitted window only. Never pass the settings document or its values. */
@@ -47,7 +48,7 @@ export function uiPreferencesHttp(token: string, binding: () => Binding | null, 
     try { if (home) startup = directories(home, dataRoot) } catch { /* No verified directory; refuse until restart. */ }
   }
   const serve = (request: IncomingMessage, response: ServerResponse): boolean => {
-    const operation = request.url === '/settings/set' ? 'set' : request.url === '/settings/reset' ? 'reset' : null
+    const operation = request.url === '/settings/set' ? 'set' : request.url === '/settings/reset' ? 'reset' : request.url === '/settings/structured' ? 'structured' : null
     if (!operation) return false
     const reply = (status: number, body: object) => {
       if (!response.destroyed && !response.writableEnded) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
@@ -76,7 +77,9 @@ export function uiPreferencesHttp(token: string, binding: () => Binding | null, 
     if (!selected) return refuse(409, 'wrong-home-or-unavailable')
     const stillPinned = () => currentBinding()?.epoch === selected.epoch
     if (request.headers['content-type'] !== 'application/json') return refuse(415, 'invalid')
-    if (Number(request.headers['content-length']) > MAX_BODY) return refuse(413, 'invalid')
+    // One bounded verb list can contain JSON-escaped characters. Keep scalar requests at their existing limit.
+    const maxBody = operation === 'structured' ? 25_000 : MAX_BODY
+    if (Number(request.headers['content-length']) > maxBody) return refuse(413, 'invalid')
     let reading = true
     let size = 0
     const chunks: Buffer[] = []
@@ -87,7 +90,7 @@ export function uiPreferencesHttp(token: string, binding: () => Binding | null, 
     request.on('data', (chunk: Buffer) => {
       if (!reading) return
       size += chunk.length
-      if (size > MAX_BODY) { finishReading(); refuse(413, 'invalid'); return }
+      if (size > maxBody) { finishReading(); refuse(413, 'invalid'); return }
       chunks.push(chunk)
     })
     request.once('end', async () => {
@@ -96,6 +99,16 @@ export function uiPreferencesHttp(token: string, binding: () => Binding | null, 
       try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size))) }
       catch { finishReading(); refuse(400, 'invalid'); return }
       finishReading()
+      if (operation === 'structured') {
+        if (!isStructuredChange(value)) { refuse(400, 'invalid'); return }
+        if (!stillPinned()) { refuse(409, 'wrong-home-or-unavailable'); return }
+        // The native sync will discover this revision as an external edit; no claim about visibility or local drafts.
+        try {
+          const result = new UiSettingsFile(selected.dataRoot).changeStructured(value)
+          reply(result.status === 'saved' ? 200 : result.status === 'conflict' ? 409 : 503,result)
+        } catch { refuse(503,'indeterminate') }
+        return
+      }
       if (!isPreferenceChange(operation, value)) { refuse(400, 'invalid'); return }
       if (!stillPinned()) { refuse(409, 'wrong-home-or-unavailable'); return }
       const { home, dataRoot, epoch } = selected

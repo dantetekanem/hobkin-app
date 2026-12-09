@@ -1,0 +1,10 @@
+import type {ColorVerbsAction, ColorVerbsWorkingAction} from './color-verbs-settings-contract.mjs';
+export type StructuredAction = ColorVerbsAction | {kind:'working-verbs-reset-list';action:ColorVerbsWorkingAction};
+export type StructuredChange = {version:string;action:StructuredAction};
+export const STRUCTURED_HELP:string;
+export const DEFAULT_WORKING_VERBS:Readonly<Record<ColorVerbsWorkingAction,string>>;
+export function readWorkingVerbs(value:unknown):Readonly<Record<ColorVerbsWorkingAction,string>>;
+export function isStructuredChange(value:unknown):value is StructuredChange;
+export function patchStructured(values:Record<string,unknown>,action:StructuredAction):Record<string,unknown>|null;
+export function projectStructured(values:Record<string,unknown>|null,group:'toolColors'|'workingVerbs'):{status:'unset'|'invalid'|'saved';values:Record<string,string>};
+export function parseStructuredArgs(noun:string,args:string[]):{group:'toolColors'|'workingVerbs';name?:string;json:boolean}|{change:StructuredChange;json:boolean}|null;

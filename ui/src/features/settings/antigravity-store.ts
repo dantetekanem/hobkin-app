@@ -2,13 +2,15 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { AntigravityChange, AntigravityState } from '#shared/protocol/antigravity.ts'
 import type { AntigravityTiersChange } from '#shared/tiers/antigravity.ts'
-import { runCommand } from '@/lib/host/client.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { readingHost, sameReadingHost, type ReadingHost } from './readings-owner.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { createAntigravitySaver } from './antigravity-save.ts'
 import { readClaudeCode } from './claude-code-store.ts'
 
 interface AntigravityStore {
   state: AntigravityState | null
+  observedStatus?: {host:ReadingHost; status:AntigravityState['status']}
   /** Why the first look failed, shown while there is no state. */
   readProblem: string | null
   /** Why the last save failed. */
@@ -23,10 +25,11 @@ let changes = 0
 
 export function readAntigravity(): Promise<void> {
   const before = changes
+  const source = readingHost(hostStore.getState())
   reading ??= runCommand('antigravity.read')
     .then(
       (state) => {
-        if (changes === before) useAntigravity.setState({ state, readProblem: null })
+        if (changes === before) useAntigravity.setState({ state, readProblem: null, observedStatus: sameReadingHost(source, hostStore.getState()) ? { host:source, status:state.status } : undefined })
       },
       (error) => {
         useAntigravity.setState({ readProblem: error instanceof Error ? error.message : String(error) })

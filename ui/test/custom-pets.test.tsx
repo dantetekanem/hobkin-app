@@ -1,17 +1,37 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { parsePetDesign } from '../src/avatar/custom-pet.ts'
-import { MOODS } from '../src/avatar/moods.tsx'
-import { Hob } from '../src/avatar/Hob.tsx'
-import { useSettings } from '../src/features/settings/store.ts'
-import { PalCrab, Pals } from '../src/avatar/Pals.tsx'
-import { mountView } from './view-draws.ts'
-import { mountCounting } from './render-count.ts'
-import { usePetChoice, usePetDesign } from '../src/avatar/use-pet.ts'
-import { MessageText } from '../src/features/chat/markdown.ts'
 
-const fox = { id: 'moon-fox', name: 'Moon Fox', color: '#ab5252', eyes: '#ffefda', body: 'M35 185 Q30 70 100 70 Q168 70 165 185 Z', left: 'M55 103 L42 38 L91 81 Z', right: 'M145 103 L158 38 L109 81 Z' }
+// These render fixtures import the persistent settings singleton before a browser exists. Keep their singleton in a
+// fresh Bun process so it cannot capture another joined test's unavailable window.localStorage.
+if (process.env.HOBKIN_CUSTOM_PETS_CHILD !== '1') {
+  test('custom pet rendering fixtures run with a fresh settings singleton', { timeout: 60000 }, async () => {
+    const child = spawn(process.execPath, ['test', '--timeout', '60000', fileURLToPath(import.meta.url)], {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      env: { ...process.env, HOBKIN_CUSTOM_PETS_CHILD: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const stdout: Buffer[] = [], stderr: Buffer[] = []
+    child.stdout.on('data', chunk => stdout.push(chunk))
+    child.stderr.on('data', chunk => stderr.push(chunk))
+    const [status] = await once(child, 'close')
+    assert.equal(status, 0, `isolated custom pet fixture failed:\n${Buffer.concat(stdout)}\n${Buffer.concat(stderr)}`)
+  })
+} else {
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { parsePetDesign } = await import('../src/avatar/custom-pet.ts')
+  const { MOODS } = await import('../src/avatar/moods.tsx')
+  const { Hob } = await import('../src/avatar/Hob.tsx')
+  const { useSettings } = await import('../src/features/settings/store.ts')
+  const { PalCrab, Pals } = await import('../src/avatar/Pals.tsx')
+  const { mountView } = await import('./view-draws.ts')
+  const { mountCounting } = await import('./render-count.ts')
+  const { usePetChoice, usePetDesign } = await import('../src/avatar/use-pet.ts')
+  const { MessageText } = await import('../src/features/chat/markdown.ts')
+
+  const fox = { id: 'moon-fox', name: 'Moon Fox', color: '#ab5252', eyes: '#ffefda', body: 'M35 185 Q30 70 100 70 Q168 70 165 185 Z', left: 'M55 103 L42 38 L91 81 Z', right: 'M145 103 L158 38 L109 81 Z' }
 
 test('an agent reply previews a pet without changing the selected pet', () => {
   const before = useSettings.getState().pet
@@ -84,4 +104,5 @@ test('the actual inline offer changes the synthetic test store only after its us
     assert.equal(useSettings.getState().pet,'custom:moon-fox')
     assert.equal(offer.textContent,'In use')
   } finally {await view.unmount();useSettings.setState(before,true)}
-})
+  })
+}

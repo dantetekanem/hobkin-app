@@ -1,4 +1,4 @@
-import type { BorderColors, Palette } from './appearance.ts'
+import type { AppearanceRequest, BorderColors, Palette } from './appearance.ts'
 import type { ThemeStyle } from './theme-style.ts'
 
 /**
@@ -32,6 +32,18 @@ export interface KeptTheme extends BorderColors {
 }
 
 /** The kept themes as the window and hobkin read them. */
+export const THEME_SNAPSHOT_PATTERN = '^[0-9a-f]{64}$'
+export const STALE_THEME_SNAPSHOT = 'The saved themes changed. List them again before editing.'
+
+/** Canonical wire facts for the optional compare-and-swap guard. No files, CSS interpretation, or clock are consulted. */
+export function themeSnapshotText(kept: KeptThemes, appearance: AppearanceRequest | null): string {
+  return JSON.stringify([kept, appearance], (_key, value: unknown) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
+    const record = value as Record<string,unknown>
+    return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]))
+  })
+}
+
 export interface KeptThemes {
   /** Newest first. */
   themes: KeptTheme[]

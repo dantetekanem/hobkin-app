@@ -1,0 +1,13 @@
+type ReadingsKind = 'stats-open'|'stats-show'|'subscriptions-show'|'subscriptions-expand'|'subscriptions-collapse'|'about-open';
+export type ReadingsAction = {[K in ReadingsKind]:{kind:K}}[ReadingsKind] | {kind:'about-link';link:'author'|'website'};
+export type StatsReading = Record<'fps'|'slowestMs'|'refreshHz'|'viewportWidth'|'viewportHeight'|'heapBytes'|'hostMemoryBytes'|'homeBytes'|'backupBytes'|'cpuPercent'|'systemMemoryBytes'|'systemMemoryTotalBytes'|'conversations'|'running'|'recentRuns'|'tokens'|'estimatedUsd',number|null> & {model:string|null; usageEvidence:'receipt-or-event'|'saved'|'mixed'|'unknown'; telemetryStale:boolean|null; modelUsage:readonly {model:string|null; harness:'pi'|'claude'|'antigravity'|null; tokens:number|null; runs:number; estimatedUsd:number|null}[]};
+export type PiRoutes = Record<'subscription'|'sign-in'|'key'|'environment'|'cloud'|'launcher'|'connected',number>;
+export type AvailabilityReading = {installed:boolean; signedIn:boolean|null; plan:string|null; remainingPercent:number|null; route:'key'|'sign-in'|null; limits:readonly {windowSeconds:number|null;remainingPercent:number;resetsAt:number|null}[]|null};
+export type SubscriptionsReading = {expanded:boolean;pi:PiRoutes|null;claude:AvailabilityReading|null;antigravity:AvailabilityReading|null};
+export type ReadingsReceipt = ReadingsAction & ({status:'pending'|'stale'|'unavailable';result?:'handoff'} | {status:'applied';result?:StatsReading|SubscriptionsReading});
+export function isReadingsAction(a:unknown):a is ReadingsAction;
+export function isReadingsReceipt(r:unknown):r is ReadingsReceipt;
+export function matchesReadingsReceipt(a:unknown,r:unknown):boolean;
+export function parseReadingsArgs(noun:string,args:readonly string[]):{action:ReadingsAction;json:boolean};
+export function observedPlan(value:unknown):string|null;
+export function observedModel(value:unknown):string|null;

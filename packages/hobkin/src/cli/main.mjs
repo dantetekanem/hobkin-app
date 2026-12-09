@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import './bun-runtime.mjs';
+import { presentationNouns, PRESENTATION_SETTINGS_HELP } from './presentation-settings-contract.mjs';
 import { resolve } from 'node:path';
 import { defaultRoot, initialize, legacySources, loadConfig } from './config.mjs';
 import { loadImportedHistory } from './history.mjs';
@@ -80,9 +81,10 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while ((['home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'reviews', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while (([...presentationNouns, 'home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'reviews', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
-    if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || options.command === 'open' && options.args[0] === 'work' && flag === '--draft' || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
+    if (options.command === 'working-verbs' && options.args[0] === 'set' && options.args.length === 2) options.args.push(flag);
+    else if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || options.command === 'open' && options.args[0] === 'work' && flag === '--draft' || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
@@ -204,6 +206,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(`  ${(await import('./backup-control.mjs')).BACKUP_CONTROL_HELP}\n`);
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
     output.write('  proof again RUN | proof trace RUN [--step N] | proof states RUN [--search TEXT] | proof math RUN [--definition D|--step N]\n  open proof RUN [--part run|graph|math [--failure|--step N|--definition D]] [--json]  open the exact native proof part; no check is started\n  open proof RUN --part graph [--view path|around|grouped] [--lens LABEL] [--search TEXT] [--state QUALIFIED]\n  open proof RUN --part math [--mode math|words|both] [--steps all|fewer]\n  open proof RUN --adjacent previous|next\n');
+    output.write(PRESENTATION_SETTINGS_HELP);
     output.write(UI_DRIVE_HELP);
     output.write((await import('./question-window-contract.mjs')).QUESTION_HELP);
     output.write((await import('./reminder-window-contract.mjs')).REMINDER_HELP);
@@ -274,6 +277,20 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     if(options.args.length===2&&['--help','-h','help'].includes(options.args[1])) {output.write(VOICE_SETTINGS_HELP);return 0;}
     const parsed=parseVoiceSettings(options.args.slice(1));
     output.write(parsed.action.kind==='voice-settings-focus'?await runUiDrive(options.root,parsed):await runVoiceSettings(options.root,parsed));
+    return 0;
+  }
+  if (options.command === 'tool-color' || options.command === 'working-verbs') {
+    const {parseStructuredArgs} = await import('./structured-preferences.mjs');
+    const structured = parseStructuredArgs(options.command,options.args);
+    if (structured) {
+      const {runStructuredPreferences} = await import('./window-preferences.mjs');
+      output.write(await runStructuredPreferences(options.root,structured));
+      return 0;
+    }
+  }
+  if (presentationNouns.includes(options.command) || (options.command === 'open' && ['stats','about'].includes(options.args[0]))) {
+    const parsed = parseUiDrive(options.command,options.args);
+    output.write(parsed.help ? PRESENTATION_SETTINGS_HELP : await runUiDrive(options.root,parsed));
     return 0;
   }
   if(options.command==='reviews') {

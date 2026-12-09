@@ -11,7 +11,7 @@ import type { RoutineDetailWire } from '../protocol/routines.ts'
 import { MOST_STEPS } from '../protocol/question.ts'
 import { PROJECT_SLUG, PROJECT_TASK_MAX } from '../protocol/hobkin-project.ts'
 import type { AutoresearchView } from '../protocol/autoresearch.ts'
-import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, type KeptThemes } from '../protocol/theme-history.ts'
+import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, THEME_SNAPSHOT_PATTERN, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
 import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
@@ -1209,7 +1209,7 @@ export const COMMANDS = {
       "Put the app on one of its own themes. `theme` is `system` (the default: follows the Mac, light by day and dark at night, and the way back from any custom theme), `light`, or `dark`. Use it when the user asks to go back to the default theme, to use dark mode or light mode, or to stop using a custom theme. It changes the window at once.",
     runs: 'host',
     args: Type.Object(
-      { theme: oneOf(BUILT_IN_THEMES) },
+      { theme: oneOf(BUILT_IN_THEMES), expected: Type.Optional(Type.String({ pattern: THEME_SNAPSHOT_PATTERN })) },
       { additionalProperties: false },
     ),
     hobkin: true,
@@ -1225,19 +1225,19 @@ export const COMMANDS = {
     description:
       'Put a kept custom theme back on by its `id` from appearance.themes, with its name and photo. It changes the window at once and stays on after a restart, until another theme is chosen.',
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: KEPT_ID_PATTERN }) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: KEPT_ID_PATTERN }), expected: Type.Optional(Type.String({ pattern: THEME_SNAPSHOT_PATTERN })) }, { additionalProperties: false }),
     hobkin: true,
   },
   'appearance.rename': {
     description: 'Rename a kept custom theme by its `id`. Renaming the one on now changes the title Settings shows.',
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: KEPT_ID_PATTERN }), name: words(KEPT_NAME_MAX) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: KEPT_ID_PATTERN }), name: words(KEPT_NAME_MAX), expected: Type.Optional(Type.String({ pattern: THEME_SNAPSHOT_PATTERN })) }, { additionalProperties: false }),
     hobkin: true,
   },
   'appearance.remove': {
     description: 'Remove a kept custom theme by its `id`. The theme on now cannot be removed: put another one on first.',
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: KEPT_ID_PATTERN }) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: KEPT_ID_PATTERN }), expected: Type.Optional(Type.String({ pattern: THEME_SNAPSHOT_PATTERN })) }, { additionalProperties: false }),
     hobkin: true,
   },
   'work.local-test': {

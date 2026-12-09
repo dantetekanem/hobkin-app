@@ -57,6 +57,11 @@ export function themeSwatches(kept: KeptThemes | null | undefined, customOn: boo
   })
 }
 
+/** Render evidence for a mounted miniature, distinct from the host's full saved-theme revision. */
+export function themeCardRevision(swatch: ThemeSwatch): string {
+  return JSON.stringify(swatch)
+}
+
 /** When a theme was made, in a few words: "Today", "Yesterday", or the day of the month. */
 export function themeDay(at: string, now = new Date()): string {
   const made = new Date(at)

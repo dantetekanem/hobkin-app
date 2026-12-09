@@ -1,0 +1,11 @@
+export type PetsRef = 'round'|'ears'|'antenna'|'sprout'|'none'|`custom:${string}`;
+export type PetsMood = 'idle'|'hello'|'listening'|'thinking'|'searching'|'working'|'focused'|'happy'|'celebrating'|'love'|'wink'|'surprised'|'confused'|'sad'|'grumpy'|'error'|'dizzy'|'sleepy';
+export type PetsAction = {kind:'pets-list'} | {kind:'pets-use';ref:PetsRef;version:string} | {kind:'pets-remove';ref:`custom:${string}`;version:string} | {kind:'pets-preview';ref:PetsRef;version:string;mood:PetsMood} | {kind:'pets-request';text:string};
+export type PetsList = {current:PetsRef;limit:32;choices:{ref:PetsRef;name:string;source:'built-in'|'none'|'saved';version:string}[]};
+export type PetsReceipt = (PetsAction & {status:'pending'|'stale'|'unavailable'}) | (Extract<PetsAction,{kind:'pets-request'}> & {status:'pending';result:{handoff:true}}) | (Extract<PetsAction,{kind:'pets-preview'}> & {status:'applied';result:{previewOnly:true}}) | (Extract<PetsAction,{kind:'pets-list'}> & {status:'applied';result:PetsList}) | (Extract<PetsAction,{kind:'pets-use'|'pets-remove'}> & {status:'applied';result:{current:PetsRef}});
+export const PET_MOODS: readonly PetsMood[];
+export const PETS_SETTINGS_HELP: string;
+export function isPetsAction(a:unknown):a is PetsAction;
+export function parsePetsArgs(args:readonly string[]):PetsAction;
+export function isPetsReceipt(r:unknown):r is PetsReceipt;
+export function matchesPetsReceipt(a:unknown,r:unknown):boolean;

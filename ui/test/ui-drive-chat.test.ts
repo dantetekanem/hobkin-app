@@ -140,6 +140,23 @@ test('real CLI edits only the mounted unsent composer, retains and restores draf
   const linkRef=controls.find(c=>c.kind==='link')!.ref;assert.equal((await ok('chat','transcript-handoff',linkRef,'--to',MAIN)).handoff,'link-in-window');assert.equal(navigated,0)
   const offerRef=controls.find(c=>c.kind==='inline')!.ref
   assert.equal((await ok('chat','transcript-handoff',offerRef,'--to',MAIN)).handoff,'inline-in-window');assert.equal(applied,0)
+  const {petOffers}=await import('../src/avatar/pet-offer.ts')
+  const generated=page.element({chatInlineOffer:'',chatPetOffer:''});let valid=true
+  Object.assign(generated,{click:()=>{applied++}})
+  petOffers.set(generated as unknown as Element,{kind:'pet-use',current:()=>valid})
+  message.querySelectorAll=()=>[fold,copy,gloss,offer,link,generated]
+  const discover=async(kind:'pet-use'|'pet-replace')=>(await ok('chat','show','--to',MAIN)).transcript![0]!.controls.find(c=>c.kind===kind)!.ref
+  const useRef=await discover('pet-use')
+  assert.equal((await ok('chat','transcript-handoff',useRef,'--to',MAIN)).handoff,'pet-use-in-window');assert.equal(page.document.activeElement,generated as unknown as Element);assert.equal(applied,0)
+  petOffers.set(generated as unknown as Element,{kind:'pet-replace',current:()=>valid})
+  await bad('chat','transcript-handoff',useRef,'--to',MAIN)
+  const replaceRef=await discover('pet-replace');assert.notEqual(replaceRef,useRef)
+  assert.equal((await ok('chat','transcript-handoff',replaceRef,'--to',MAIN)).handoff,'pet-replace-in-window');assert.equal(applied,0)
+  const realFocus=generated.focus
+  generated.focus=()=>{realFocus();valid=false}
+  await bad('chat','transcript-handoff',replaceRef,'--to',MAIN);assert.equal(applied,0)
+  generated.focus=realFocus
+  await bad('chat','transcript-handoff',replaceRef,'--to',MAIN)
   assert.equal((await ok('chat','pet-handoff','--to',MAIN)).handoff,'pet-in-window');assert.equal(poked,0)
   await bad('chat','pet-handoff','--to',ONE);pet.isConnected=false;page.changed();await bad('chat','pet-handoff','--to',MAIN)
   fold.isConnected=false;page.changed();await bad('chat','transcript-fold',foldRef,'open','--to',MAIN)

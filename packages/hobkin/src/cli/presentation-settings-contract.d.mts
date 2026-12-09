@@ -1,0 +1,15 @@
+import type { PetsAction, PetsReceipt } from './pets-settings-contract.mjs';
+import type { ReadingsAction, ReadingsReceipt } from './readings-settings-contract.mjs';
+import type { ThemesAction, ThemesReceipt } from './themes-settings-contract.mjs';
+import type { ColorVerbsAction, ColorVerbsReceipt } from './color-verbs-settings-contract.mjs';
+export type PresentationAction = PetsAction | ReadingsAction | ThemesAction | ColorVerbsAction;
+export type PresentationReceipt = PetsReceipt | ReadingsReceipt | ThemesReceipt | ColorVerbsReceipt;
+export type PresentationView = {screen:'presentation-settings'|'unavailable'; revision:number; visible:boolean; focus:null; overlay:null; selection:null; presentation:PresentationReceipt};
+export const PRESENTATION_SETTINGS_HELP: string;
+export const presentationNouns: readonly string[];
+export function parsePresentationArgs(noun:string,args:readonly string[]):{help:true}|{action:PresentationAction;json:boolean};
+export function isPresentationAction(value:unknown):value is PresentationAction;
+export function isPresentationReceipt(value:unknown):value is PresentationReceipt;
+export function isPresentationView(value:unknown):value is PresentationView;
+export function matchesPresentationView(action:unknown,view:unknown):view is PresentationView;
+export function presentationNavigatesSettings(action:PresentationAction):boolean;

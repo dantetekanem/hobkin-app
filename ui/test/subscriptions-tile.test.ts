@@ -32,10 +32,10 @@ readViews({
       props.children,
     ),
   },
-  'lib/host/hooks.ts': { useModels: () => ({ providers, sample: true }) },
+  'lib/host/hooks.ts': { useModels: () => ({ providers, sample: true }), useHost: (select: (state: unknown)=>unknown) => select({home:null,epoch:0,link:'none',snapshotReady:false,models:null}) },
   'lib/host/client.ts': { runCommand: (...args: unknown[]) => { opened.push(args); return Promise.resolve() } },
-  'features/settings/claude-code-store.ts': { useReadClaudeCode: () => claude },
-  'features/settings/antigravity-store.ts': { useReadAntigravity: () => null },
+  'features/settings/claude-code-store.ts': { useReadClaudeCode: () => claude, useClaudeCode: (select: (state:unknown)=>unknown) => select({state:claude}) },
+  'features/settings/antigravity-store.ts': { useReadAntigravity: () => null, useAntigravity: (select:(state:unknown)=>unknown) => select({state:null}) },
 })
 
 const { SubscriptionsTile } = await import('../src/features/settings/SubscriptionsTile.tsx')

@@ -22,6 +22,7 @@ export function WorkingVerbsSheet({ open, onClose }: { open: boolean; onClose: (
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-[240ms] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup
           data-ui-drive-overlay="dialog"
+          data-working-verbs-settings-panel=""
           className={cn(
             'scroll-quiet fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(980px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-[28px] bg-background shadow-float outline-none',
             fade,
@@ -62,6 +63,8 @@ function Lists() {
                 <span className="text-[12px] text-muted-foreground tabular-nums">{count === 1 ? '1 verb' : `${count} verbs`}</span>
               </span>
               <textarea
+                data-color-verbs-control="working-verbs-list"
+                data-color-verbs-action={action}
                 aria-label={`${ACTION_WORD[action]} verbs, one a line`}
                 rows={10}
                 spellCheck={false}
@@ -77,7 +80,7 @@ function Lists() {
       </div>
       <footer className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
         <p className="text-[12px] text-muted-foreground">An empty list says only its own word.</p>
-        <Button type="button" variant="ghost" size="sm" disabled={unchanged} onClick={reset}>Reset to the defaults</Button>
+        <Button type="button" variant="ghost" size="sm" data-color-verbs-control="working-verbs-reset" disabled={unchanged} onClick={reset}>Reset to the defaults</Button>
       </footer>
     </div>
   )

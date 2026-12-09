@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { ANIMATION_IDLE, inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
@@ -27,6 +27,7 @@ import { DreamTile } from './DreamTile.tsx'
 import { DirectionsSection } from './DirectionsTile.tsx'
 import { ExternalComputeTile } from './ExternalComputeTile.tsx'
 import { KeptThemesList } from './KeptThemesList.tsx'
+import { registerThemeRequest } from './themes-settings-window.ts'
 import { MemorySection } from './MemoryTile.tsx'
 import { PetTile } from './PetTile.tsx'
 import { ReviewTile } from './ReviewTile.tsx'
@@ -278,7 +279,7 @@ function ToolColorSettings() {
   const names = Array.from(new Set([...Object.keys(TOOL_COLORS), ...Object.keys(colors)]))
 
   return (
-    <details className="rounded-2xl bg-tone-1 px-3 py-2">
+    <details data-color-verbs-editor="" className="rounded-2xl bg-tone-1 px-3 py-2">
       <summary data-stop="" className="cursor-pointer text-[13px] font-medium">Tool name colors</summary>
       <p className="mt-2 text-[12px] text-muted-foreground">Choose how tool names appear in activity. Defaults follow the light or dark theme; your overrides stay across themes.</p>
       <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 @max-[520px]:grid-cols-1">
@@ -287,18 +288,18 @@ function ToolColorSettings() {
           return (
             <div key={tool} className="flex min-w-0 items-center gap-2 text-[12px]">
               <label className="flex min-w-0 flex-1 items-center gap-2">
-                <input type="color" data-stop="" aria-label={`Color for ${tool}`} value={custom ? colors[tool] : defaultToolColor(tool, theme)} onChange={event => setColor(tool, event.target.value)} className="h-7 w-9 shrink-0 cursor-pointer rounded-md" />
+                <input type="color" data-stop="" data-color-verbs-control="tool-color" data-color-verbs-tool={tool} aria-label={`Color for ${tool}`} value={custom ? colors[tool] : defaultToolColor(tool, theme)} onChange={event => setColor(tool, event.target.value)} className="h-7 w-9 shrink-0 cursor-pointer rounded-md" />
                 <ToolName name={tool} className="truncate font-medium" />
               </label>
-              {custom && <Button type="button" variant="ghost" size="sm" data-stop="" aria-label={`Reset color for ${tool}`} onClick={() => resetColor(tool)}>Reset</Button>}
+              {custom && <Button type="button" variant="ghost" size="sm" data-stop="" data-color-verbs-control="tool-reset" data-color-verbs-tool={tool} aria-label={`Reset color for ${tool}`} onClick={() => resetColor(tool)}>Reset</Button>}
             </div>
           )
         })}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input data-stop="" aria-label="Other tool name" placeholder="Other tool name" value={name} onChange={event => setName(event.target.value)} className="min-w-0 flex-1 rounded-lg bg-background px-2 py-1.5 text-[13px]" />
+        <input data-stop="" data-color-verbs-control="tool-name" aria-label="Other tool name" placeholder="Other tool name" value={name} onChange={event => setName(event.target.value)} className="min-w-0 flex-1 rounded-lg bg-background px-2 py-1.5 text-[13px]" />
         <Button type="button" size="sm" variant="outline" data-stop="" disabled={!validToolName(key) || names.includes(key)} onClick={() => { setColor(key, defaultToolColor(key, theme)); setName('') }}>Add tool</Button>
-        <Button type="button" size="sm" variant="ghost" data-stop="" disabled={!Object.keys(colors).length} onClick={resetAll}>Reset all colors</Button>
+        <Button type="button" size="sm" variant="ghost" data-stop="" data-color-verbs-control="tool-reset-all" disabled={!Object.keys(colors).length} onClick={resetAll}>Reset all colors</Button>
       </div>
     </details>
   )
@@ -312,6 +313,19 @@ function CustomColors() {
   const sending = useSettings((state) => state.themeSending)
   const note = useSettings((state) => state.themeNote)
   const [text, setText] = useState('')
+  const request = useRef<HTMLInputElement>(null)
+  const draft = useRef(text)
+  useLayoutEffect(() => { draft.current = text }, [text])
+  useLayoutEffect(() => {
+    const node = request.current
+    if (!node) return
+    return registerThemeRequest(node, value => {
+      if (draft.current || node.value || useSettings.getState().themeSending) return false
+      draft.current = value
+      setText(value)
+      return true
+    })
+  }, [])
 
   const send = async () => {
     const asked = text
@@ -335,6 +349,7 @@ function CustomColors() {
         <div className="flex gap-2">
           <input
             id="custom-theme-request"
+            ref={request}
             aria-describedby="custom-theme-status"
             data-stop=""
             value={text}
@@ -758,7 +773,7 @@ function WorkingVerbsTile() {
     <Tile name="Working verbs" value={count === 1 ? '1 verb' : `${count} verbs`} className="col-span-2">
       <div className="flex items-center justify-between gap-3">
         <p className="text-[12px] text-muted-foreground">What the line over a talk box says while an agent thinks, runs a command or works.</p>
-        <Button type="button" variant="outline" size="sm" data-stop="" onClick={() => setOpen(true)}>Edit verbs</Button>
+        <Button type="button" variant="outline" size="sm" data-stop="" data-color-verbs-control="working-verbs-open" onClick={() => setOpen(true)}>Edit verbs</Button>
       </div>
       <WorkingVerbsSheet open={open} onClose={() => setOpen(false)} />
     </Tile>

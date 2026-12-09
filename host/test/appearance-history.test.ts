@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { STALE_THEME_SNAPSHOT, themeSnapshotText } from '#shared/protocol/theme-history.ts'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -77,6 +79,35 @@ test('renaming the theme on now changes its title at once; removing keeps the on
   appearance.remove(dracula)
   assert.deepEqual((await start()).kept().themes.map(({ name }) => name), ['Diner'])
   assert.throws(() => appearance.pick(dracula), /No kept theme/)
+})
+
+test('a queued guarded native action never edits or uses a same-ID replacement', async t => {
+  const { root, start } = home(t)
+  const appearance = await start()
+  appearance.set(DRACULA, 'Night')
+  const target=appearance.kept().worn!
+  appearance.set(BURGER, 'Day')
+  const current=appearance.kept().worn!
+  const revision=()=>createHash('sha256').update(themeSnapshotText(appearance.kept(),appearanceRequest(appearance))).digest('hex')
+  // Same wire hash after a round trip: undefined optional borders are not protocol fields.
+  const observed=revision()
+  assert.equal(createHash('sha256').update(themeSnapshotText(JSON.parse(JSON.stringify(appearance.kept())),JSON.parse(JSON.stringify(appearanceRequest(appearance))))).digest('hex'),observed)
+  const queue=[()=>appearance.pick(target,observed),()=>appearance.rename(target,'Stale rename',observed),()=>appearance.remove(target,observed),()=>appearance.use('light',observed)].map(action=>Promise.resolve().then(()=>assert.throws(action,new RegExp(STALE_THEME_SNAPSHOT))))
+  // Replace the target's saved design via the native path before queued requests reach the writer.
+  appearance.pick(target)
+  appearance.photo('milky-way')
+  appearance.pick(current)
+  assert.equal(appearance.kept().themes.find(t=>t.id===target)?.photo,'milky-way')
+  const replaced=appearance.kept(), state=appearanceRequest(appearance), saved=readFileSync(join(root,'client','themes.json'),'utf8')
+  await Promise.all(queue)
+  assert.deepEqual(appearance.kept(),replaced)
+  assert.deepEqual(appearanceRequest(appearance),state)
+  assert.equal(readFileSync(join(root,'client','themes.json'),'utf8'),saved)
+  appearance.rename(target,'Fresh rename',revision())
+  appearance.pick(target,revision())
+  appearance.use('light',revision())
+  appearance.remove(target,revision())
+  assert.equal(appearance.kept().themes.some(t=>t.id===target),false)
 })
 
 test('a photo belongs to the theme it was chosen for', async (t) => {

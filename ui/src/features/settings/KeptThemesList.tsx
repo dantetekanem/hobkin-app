@@ -7,7 +7,7 @@ import { originOf, pickKeptTheme, useThemeChoice } from '@/app/theme.ts'
 import { runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { spring, tween } from '@/lib/motion.ts'
-import { themeDay, themeSwatches, type ThemeSwatch } from './kept-themes.ts'
+import { themeCardRevision, themeDay, themeSwatches, type ThemeSwatch } from './kept-themes.ts'
 
 const said = (error: unknown, otherwise: string) => (error instanceof Error && error.message ? error.message : otherwise)
 
@@ -118,6 +118,8 @@ function PickCard({ swatch, stop, onPick }: { swatch: ThemeSwatch; stop: boolean
       role="radio"
       aria-checked={swatch.on}
       data-theme={swatch.id}
+      data-kept-theme={swatch.id}
+      data-kept-theme-revision={themeCardRevision(swatch)}
       // The theme on now, or the first, is this group's stop in the walk.
       data-stop={stop ? '' : undefined}
       tabIndex={stop ? 0 : -1}
@@ -147,7 +149,7 @@ function EditCard({ swatch, onRename, onRemove }: { swatch: ThemeSwatch; onRenam
   const cancelled = useRef(false)
 
   return (
-    <div role="listitem" className={CARD}>
+    <div role="listitem" data-kept-theme={swatch.id} data-kept-theme-revision={themeCardRevision(swatch)} tabIndex={-1} className={CARD}>
       <span className="relative block">
         <Swatch swatch={swatch} />
         {/* The theme on now stays until another is put on. */}

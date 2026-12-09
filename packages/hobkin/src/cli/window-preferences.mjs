@@ -8,6 +8,7 @@ import { readUiSettingsFile } from './ui-settings-reader.mjs';
 import { projectLaunchDefault } from './launch-defaults-projection.mjs';
 import { isLivePreferenceKey, projectSettingsWindowView } from './settings-window-client.mjs';
 import { runUiDrive } from './ui-drive.mjs';
+import { projectStructured, isStructuredChange } from './structured-preferences.mjs';
 
 // The package is distributed independently of shared/protocol/ui-settings.ts. The contract test
 // checks the entire durable-key list against that protocol, including keys we cannot safely project.
@@ -126,7 +127,7 @@ async function readWindow(home, key) {
   return { status: settings.status, ...(settings.status === 'applied' && { value: settings.value }) };
 }
 
-async function savePreference(root, action, key, value, version) {
+async function dispatchPreference(root, action, body) {
   const selected = admitted(root);
   const { port, token } = hostAddress(selected.home);
   const indeterminate = () => Error('Settings save indeterminate after dispatch. Read a fresh revision and inspect the saved value; no retry was attempted.');
@@ -135,7 +136,7 @@ async function savePreference(root, action, key, value, version) {
     response = await fetch(`http://127.0.0.1:${port}/settings/${action}`, {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-hobkin-home': encodeURIComponent(selected.home), 'x-hobkin-data-root': encodeURIComponent(selected.data) },
-      body: JSON.stringify(action === 'reset' ? { key, version } : { key, value, version }),
+      body: JSON.stringify(body),
     });
     const reader = response.body?.getReader();
     if (!reader) throw Error();
@@ -150,6 +151,11 @@ async function savePreference(root, action, key, value, version) {
     receipt = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
   } catch { throw indeterminate(); }
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw indeterminate();
+  return {response,receipt,token,indeterminate};
+}
+
+async function savePreference(root, action, key, value, version) {
+  const {response,receipt,token,indeterminate} = await dispatchPreference(root,action,action === 'reset' ? {key,version} : {key,value,version});
   const windowReceipt = own(receipt, 'window') && ['applied', 'pending', 'stale', 'unavailable'].includes(receipt.window);
   const validSavedShape = (Object.keys(receipt).length === 2 && !own(receipt, 'window')) || (Object.keys(receipt).length === 3 && windowReceipt);
   if (response.status === 200 && receipt.status === 'saved' && validSavedShape && isPreferenceVersion(receipt.version) && (receipt.version !== 'missing' || (action === 'reset' && version === 'missing')) && !receipt.version.includes(token)) {
@@ -163,6 +169,31 @@ async function savePreference(root, action, key, value, version) {
   if (response.status === 409 && receipt.status === 'wrong-home-or-unavailable') throw Error('Selected Hobkin home or runtime does not match the running host; no change made.');
   if (response.status === 503 && receipt.status === 'unavailable') throw Error('Cannot verify the saved window settings; no change made.');
   if ([400, 401, 403, 405, 408, 413, 415].includes(response.status) && ['invalid', 'unauthorized', 'forbidden'].includes(receipt.status)) throw Error('Running Hobkin host refused the settings request; no change made.');
+  throw indeterminate();
+}
+
+export async function runStructuredPreferences(root, parsed) {
+  const format = result => `${JSON.stringify(result,null,parsed.json ? 2 : 0)}\n`;
+  if ('group' in parsed) {
+    const {values,version} = readSettings(root);
+    const projection = projectStructured(values,parsed.group);
+    const named = parsed.name !== undefined;
+    const scoped = named ? Object.fromEntries(Object.entries(projection.values).filter(([key]) => key === parsed.name)) : projection.values;
+    const status = named && parsed.group === 'toolColors' && projection.status === 'saved' && !own(scoped,parsed.name) ? 'unset' : projection.status;
+    return format({source:'saved window preferences',group:parsed.group,...(named && {name:parsed.name}),version,status,values:scoped,window:{status:'not observed'},effective:{status:'not observed'}});
+  }
+  const {change} = parsed;
+  if (!isStructuredChange(change)) throw Error('Unsupported or invalid structured preference change.');
+  const {response,receipt,token,indeterminate} = await dispatchPreference(root,'structured',change);
+  if (response.status === 200 && receipt.status === 'saved' && Object.keys(receipt).length === 2 && isPreferenceVersion(receipt.version) && !receipt.version.includes(token) && (receipt.version !== 'missing' || (!change.action.kind.endsWith('-set') && change.version === 'missing'))) {
+    return format({source:'saved window preferences',status:'saved',action:change.action,version:receipt.version,window:{status:'not observed'},effective:{status:'not observed'}});
+  }
+  if (Object.keys(receipt).length === 1) {
+    if (response.status === 409 && receipt.status === 'conflict') throw Error('Settings version conflict: stale revision; no change made. Read a fresh revision.');
+    if (response.status === 409 && receipt.status === 'wrong-home-or-unavailable') throw Error('Selected Hobkin home or runtime does not match the running host; no change made.');
+    if (response.status === 503 && receipt.status === 'unavailable') throw Error('Cannot verify the saved structured preference; no change made.');
+    if ([400,401,403,405,408,413,415].includes(response.status) && ['invalid','unauthorized','forbidden'].includes(receipt.status)) throw Error('Running Hobkin host refused the settings request; no change made.');
+  }
   throw indeterminate();
 }
 

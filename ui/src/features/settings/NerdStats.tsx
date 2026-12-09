@@ -10,7 +10,7 @@ const StatsContent = lazy(() => import('./NerdStatsBody.tsx'))
 
 /** The button in Settings. It only opens the panel, which the frame mounts once. */
 export function NerdStats() {
-  return <Button variant="ghost" size="sm" data-stop="" onClick={() => useNerdStats.getState().setOpen(true)}>Nerd stats</Button>
+  return <Button variant="ghost" size="sm" data-stop="" data-readings-stats-open="" onClick={() => useNerdStats.getState().setOpen(true)}>Nerd stats</Button>
 }
 
 /**
@@ -28,6 +28,7 @@ export function NerdStatsPanel({ Content = StatsContent }: { Content?: Component
         <Dialog.Backdrop className={`fixed inset-0 z-50 bg-scrim ${fade}`} />
         <Dialog.Popup
           data-ui-drive-overlay="dialog"
+          data-readings-stats-panel=""
           className={`fixed top-1/2 left-1/2 z-50 flex h-[60vh] w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl bg-popover text-popover-foreground shadow-float outline-none ${fade}`}
         >
           <header className="flex shrink-0 items-center justify-between gap-3 px-6 pt-5 pb-3">

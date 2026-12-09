@@ -5,8 +5,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { workflowsHttp, bindWorkflowTarget, WorkflowObservations, workflowHandlers, type WorkflowAccessSeat } from '../src/workflows.ts'
-// The public executable is JavaScript and does not ship a declaration.
-// @ts-expect-error deliberate entry-point integration test
 import { main } from '../../packages/hobkin/src/cli/main.mjs'
 import { runCommand } from '../src/commands.ts'
 import { matchesWorkflowTarget, type WorkflowTargetAction } from '../../packages/hobkin/src/cli/workflow-target-contract.mjs'

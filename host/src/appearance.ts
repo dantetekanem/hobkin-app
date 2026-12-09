@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { paletteProblems, type AppearanceRequest, type BuiltInTheme, type Palette } from '#shared/protocol/appearance.ts'
-import type { KeptTheme, KeptThemes } from '#shared/protocol/theme-history.ts'
+import { STALE_THEME_SNAPSHOT, themeSnapshotText, type KeptTheme, type KeptThemes } from '#shared/protocol/theme-history.ts'
 import { THEME_PARTS, THEME_PART_PROPERTIES } from '#shared/protocol/theme-parts.ts'
 import { asThemeStyle, splitLineColors, themeStyleImages, themeStyleProblems, type ThemeStyle } from '#shared/protocol/theme-style.ts'
 import { AppearanceFile, type ThemeImageType } from './appearance-file.ts'
@@ -122,8 +122,17 @@ export class Appearance {
     return keptThemes(this.history, this.showing())
   }
 
+  /** The optional guard is checked in the synchronous canonical transaction, not in the UI before its async call. */
+  private assertSnapshot(expected?: string): void {
+    if (expected === undefined) return // legacy native controls
+    const appearance = this.state && { ...this.state, border: this.style?.border, borderStrong: this.style?.borderStrong }
+    const revision = createHash('sha256').update(themeSnapshotText(this.kept(), appearance)).digest('hex')
+    if (revision !== expected) throw Error(STALE_THEME_SNAPSHOT)
+  }
+
   /** Puts a kept theme back on, with its name and photo. It stays where it is in the list. */
-  pick(id: string): { ok: true } {
+  pick(id: string, expected?: string): { ok: true } {
+    this.assertSnapshot(expected)
     const { history, theme } = wearTheme(this.history, id)
     const style = this.save({
       palette: theme.palette,
@@ -138,7 +147,8 @@ export class Appearance {
   }
 
   /** Renames a kept theme. Renaming the one on now changes the title the window shows. */
-  rename(id: string, name: string): { ok: true } {
+  rename(id: string, name: string, expected?: string): { ok: true } {
+    this.assertSnapshot(expected)
     this.commit(renameTheme(this.history, id, name))
     const theme = this.history.themes.find((kept) => kept.id === id)!
     if (this.style && this.showing() && this.history.worn === id) this.publish(this.style, theme.name)
@@ -147,7 +157,8 @@ export class Appearance {
   }
 
   /** Removes a kept theme. The one on now is refused, so the window never loses what it shows. */
-  remove(id: string): { ok: true } {
+  remove(id: string, expected?: string): { ok: true } {
+    this.assertSnapshot(expected)
     this.commit(forgetTheme(this.history, id, { showing: this.showing() }))
     this.onChange()
     return { ok: true }
@@ -190,7 +201,8 @@ export class Appearance {
    * Puts the app back on a built-in theme, and a restart keeps it there. The custom theme stays in the kept list, so
    * choosing Custom brings it back. The palette sent along is ignored by the window.
    */
-  use(theme: BuiltInTheme): { ok: true } {
+  use(theme: BuiltInTheme, expected?: string): { ok: true } {
+    this.assertSnapshot(expected)
     const palette = this.style?.palette ?? NEUTRAL
     this.file?.remove()
     this.style = null

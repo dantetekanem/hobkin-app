@@ -57,8 +57,8 @@ export const PREFERENCE_UNSUPPORTED = Object.freeze({
   lastCompute: 'Private scoped compute defaults. Use the New Hobkin or Ludicrous mode form to select destinations and workspace; choices are remembered only after successful launch. Not a transfer or execution grant.',
   pet: 'Use the window’s pet selector; may refer to a custom pet.',
   customPets: 'Structured custom pet content is not a scalar preference.',
-  workingVerbs: 'Custom working text is not a scalar preference.',
-  toolColors: 'Structured custom tool colors are not a scalar preference.',
+  workingVerbs: 'Custom working text is not a scalar preference. Use hobkin working-verbs show and versioned set/reset.',
+  toolColors: 'Structured custom tool colors are not a scalar preference. Use hobkin tool-color show and versioned set/reset.',
 });
 export const getPreferenceSchema = key => typeof key === 'string' && Object.hasOwn(PREFERENCE_SCHEMA, key) ? PREFERENCE_SCHEMA[key] : undefined;
 export const isWritablePreference = key => getPreferenceSchema(key)?.writable === true;

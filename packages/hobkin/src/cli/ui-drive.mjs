@@ -1,4 +1,5 @@
 import { parseBackupWindow, matchesBackupWindow } from './backup-window-contract.mjs';
+import { isPresentationAction, matchesPresentationView, presentationNouns, parsePresentationArgs } from './presentation-settings-contract.mjs';
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
 import { PROOF_OPEN_USAGE, parseProofOpen, matchesProofWindow } from './proof/window-contract.mjs';
@@ -119,6 +120,8 @@ const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable
 export function parseUiDrive(command, args) {
   if (command === 'open' && args[0] === 'backup') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseBackupWindow(args.slice(1));
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
+  if (presentationNouns.includes(command)) return parsePresentationArgs(command,args);
+  if (command==='open' && ['stats','about'].includes(args[0])) return args.length===2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parsePresentationArgs(args[0],['open',...args.slice(1)]);
   const review = (command==='reviews'?parseReviewWorkspaceArgs(args[0],args.slice(1)):undefined) ?? parseReviewJourneyArgs(command,args);
   if (review) return review;
   if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
@@ -290,6 +293,10 @@ function receipt(body, token, action) {
   }
   if (action.kind === 'backup-window' || Object.hasOwn(view ?? {},'backupWindow')) {
     if (body.ok !== true || !matchesBackupWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isPresentationAction(action) || Object.hasOwn(view ?? {},'presentation')) {
+    if (body.ok !== true || !matchesPresentationView(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (action.kind === 'autoresearch-launch') {
@@ -681,6 +688,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (action.kind === 'shell' && !result.view.file && !result.view.link) acknowledgeShell(action, result.view);
   if (action.kind==='open-report' && ['saved-inspect','saved-focus','saved-toggle'].includes(action.navigation)) return `${JSON.stringify({ok:true,windowId:result.windowId,view:result.view},null,json?0:2)}\n`;
   if (json) return `${JSON.stringify(result)}\n`;
+  if (isPresentationAction(action)) return `${JSON.stringify(result.view.presentation,null,2)}\n`;
   if (action.kind === 'browser-chrome') return `${formatBrowserChrome(action, result.view.browserChrome)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];

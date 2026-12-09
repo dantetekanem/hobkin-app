@@ -1,4 +1,5 @@
 import { matchesBackupWindow, type BackupWindowAction } from 'hobkin/src/cli/backup-window-contract.mjs'
+import { isPresentationAction, matchesPresentationView, presentationNavigatesSettings, type PresentationAction, type PresentationReceipt, type PresentationView } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, matchesProofWindow, type OpenProofAction } from 'hobkin/src/cli/proof/window-contract.mjs'
@@ -145,6 +146,8 @@ interface WindowPort {
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
+  applyPresentation?(action:PresentationAction, signal:AbortSignal):Promise<PresentationReceipt>
+  ownPresentationOverlay?(owner:'stats'|'verbs',opening?:boolean):boolean
   applyLiveSettings?(action: LiveSettingsAction, signal: AbortSignal): Promise<LiveSettingsReceipt>
   takeover?(): number
   wait(): Promise<void>
@@ -1092,6 +1095,53 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested Work state was not observed in time.')
       } finally { workLanding = undefined; working = busy = false }
+    }
+    if (isPresentationAction(action)) {
+      const stats = action.kind === 'stats-open' || action.kind === 'stats-show'
+      const opensSettings = presentationNavigatesSettings(action)
+      const result = (presentation:PresentationReceipt): UiDriveResult => {
+        const applied = presentation.status === 'applied'
+        const view:PresentationView = {screen:applied?'presentation-settings':'unavailable',revision,visible:applied,focus:null,overlay:null,selection:null,presentation}
+        return matchesPresentationView(action,view)?{ok:true,view}:unavailable()
+      }
+      const failure = (status:'pending'|'unavailable') => result({...action,status})
+      if (!port.applyPresentation || !before.visible) return failure('unavailable')
+      const statsOwns = (opening=false) => stats && Boolean(port.ownPresentationOverlay?.('stats',opening))
+      const ownsOverlay = (opening=false) => statsOwns(opening) || (action.kind.startsWith('working-verbs-') && Boolean(port.ownPresentationOverlay?.('verbs',opening)))
+      if ((protectedView(before)||before.surface) && !ownsOverlay()) return failure(action.kind==='stats-show'?'unavailable':'pending')
+      if (!currentWindow(before) && !ownsOverlay()) return failure('unavailable')
+      const routeAt = routeChanges, intentAt = port.takeover?.(), controller = settingsController = new AbortController()
+      const mayNavigate = opensSettings && before.screen !== 'settings'
+      let settingsOwner:object|null = mayNavigate?null:before.owner
+      const routeOK = (next:UiDriveObservation) => {
+        if (!mayNavigate) return routeChanges===routeAt && currentRoute()===before.routeKey && (ownsOverlay(true) || next.owner===before.owner)
+        if (routeChanges===routeAt && currentRoute()===before.routeKey) return next.owner===before.owner
+        if (routeChanges!==routeAt+1 || currentRoute()!=='settings') return false
+        // The old mounted canvas may be painted until the requested Settings owner commits.
+        if (!settingsOwner && next.routeKey===before.routeKey) return next.owner===before.owner
+        if (next.routeKey!==undefined && next.routeKey!=='settings') return false
+        if (next.owner) { if (settingsOwner && settingsOwner!==next.owner) return false; settingsOwner=next.owner }
+        else if (settingsOwner && !ownsOverlay(true)) return false
+        return true
+      }
+      const ready = () => !disposed && !signal?.aborted && intentAt===port.takeover?.() && (wireReady?.()??true)
+      const abort = () => controller.abort()
+      signal?.addEventListener('abort',abort,{once:true})
+      busy = true
+      watchSettings = next => {
+        if (!ready() || !next.visible || !routeOK(next) || next.surface || (!ownsOverlay(true) && protectedView(next))) abort()
+      }
+      try {
+        if (!ready()) return stale()
+        const receipt = await port.applyPresentation(action,controller.signal)
+        const after = capture()
+        if (!ready()) return stale()
+        if (controller.signal.aborted || !routeOK(after)) return failure('unavailable')
+        if (receipt.status==='applied' && (stats ? !statsOwns() : (!currentWindow(after)||protectedView(after)||after.surface||after.screen!=='settings'))) return failure('unavailable')
+        if ('result' in receipt && !stats && (after.screen!=='settings'||(!ownsOverlay() && !currentWindow(after)))) return failure('unavailable')
+        return result(receipt)
+      } catch { return failure('unavailable') }
+      finally { signal?.removeEventListener('abort',abort); settingsController=undefined; watchSettings=undefined; busy=false }
     }
     if (isUiDriveSettingsAction(action)) {
       if (!port.applyLiveSettings) return unavailable()

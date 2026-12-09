@@ -1,12 +1,15 @@
 import { CLAUDE_CODE_INSTALL_URL } from '#shared/protocol/claude-code.ts'
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { runCommand } from '@/lib/host/client.ts'
-import { useModels } from '@/lib/host/hooks.ts'
-import { useReadAntigravity } from './antigravity-store.ts'
-import { useReadClaudeCode } from './claude-code-store.ts'
+import { useHost, useModels } from '@/lib/host/hooks.ts'
+import { useAntigravity, useReadAntigravity } from './antigravity-store.ts'
+import { useClaudeCode, useReadClaudeCode } from './claude-code-store.ts'
 import { Tile } from './SettingsScreen.tsx'
+import { sameReadingHost, useCommittedReading } from './readings-owner.ts'
+import { observedPlan, type PiRoutes, type AvailabilityReading } from 'hobkin/src/cli/readings-settings-contract.mjs'
+import type { ProviderAccess } from '#shared/protocol/models.ts'
 import { subscriptionRows, subscriptionsValue } from './subscriptions.ts'
 
 /** Every way Pi reaches a model provider, Claude Code, and Antigravity, with how each is connected. */
@@ -15,18 +18,28 @@ export function SubscriptionsTile() {
   const { providers, sample } = useModels()
   const claude = useReadClaudeCode()
   const antigravity = useReadAntigravity()
+  const claudeSource = useClaudeCode(state => state.observedStatus)
+  const antigravitySource = useAntigravity(state => state.observedStatus)
+  const host = useHost(state => state)
+  const owner = useRef<HTMLSpanElement>(null)
+  useCommittedReading(owner, host, {kind:'subscriptions',value:{
+    expanded, pi:!sample && host.models ? connectedRoutes(host.models.providers) : null,
+    claude:claudeSource && sameReadingHost(claudeSource.host, host) ? availability(claudeSource.status) : null,
+    antigravity:antigravitySource && sameReadingHost(antigravitySource.host, host) ? availability(antigravitySource.status) : null,
+  }})
   const rows = subscriptionRows(providers, claude, antigravity)
   const value = sample ? 'Sample values' : subscriptionsValue(rows)
 
   return (
     <Tile name="Subscriptions" value={
-      <span className="inline-flex items-center gap-1">
+      <span ref={owner} data-readings-subscriptions="" className="inline-flex items-center gap-1">
         <span>{value}</span>
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
           data-stop=""
+          data-readings-subscriptions-toggle=""
           aria-expanded={expanded}
           aria-controls="subscriptions-details"
           aria-label={`${expanded ? 'Hide' : 'Show'} subscription details`}
@@ -66,4 +79,29 @@ export function SubscriptionsTile() {
 /** Opens the CLI's install page in the browser. */
 function openInstallPage(url: string) {
   void runCommand('system.open', { url }).catch(() => {})
+}
+
+/** Summaries expose connection routes, not provider account identifiers, labels or credentials. */
+function connectedRoutes(providers: readonly ProviderAccess[]): PiRoutes {
+  const result: PiRoutes = {subscription:0,'sign-in':0,key:0,environment:0,cloud:0,launcher:0,connected:0}
+  for (const provider of providers) {
+    if (!provider.connected) continue
+    const route = provider.connectedBy ?? (provider.signIn ? 'sign-in' : provider.apiKey ? 'key' : provider.cloud ? 'cloud' : 'connected')
+    result[route === 'sign-in' && provider.signIn?.subscription ? 'subscription' : route]++
+  }
+  return result
+}
+const remaining = (fraction:number) => Math.round(Math.max(0,Math.min(1,fraction))*100)
+function quotaWindow(value:string): number|null {
+  const parts = /^(\d{1,3})(m|h|d)$/.exec(value)
+  return parts ? Number(parts[1]) * (parts[2]==='m'?60:parts[2]==='h'?3600:86400) : null
+}
+function availability(status: {installed:boolean; signedIn:boolean|null; plan:string|null; authMethod?:string|null; quota?:readonly {buckets:readonly {remainingFraction:number;window:string;resetTime:string|null}[]}[]}): AvailabilityReading {
+  const limits = status.quota?.flatMap(group => group.buckets.filter(bucket => Number.isFinite(bucket.remainingFraction)).map(bucket => {
+    const reset = bucket.resetTime ? Date.parse(bucket.resetTime) : NaN
+    return {windowSeconds:quotaWindow(bucket.window),remainingPercent:remaining(bucket.remainingFraction),resetsAt:Number.isFinite(reset)&&reset>0?reset:null}
+  })) ?? []
+  const route = status.authMethod==='api_key'?'key':status.signedIn===true?'sign-in':null
+  return {installed:status.installed,signedIn:status.signedIn,plan:observedPlan(status.plan),route,
+    limits:limits.length?limits.slice(0,100):null,remainingPercent:limits.length?limits.reduce((min,l)=>Math.min(min,l.remainingPercent),100):null}
 }

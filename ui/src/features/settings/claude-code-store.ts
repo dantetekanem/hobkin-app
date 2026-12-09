@@ -2,13 +2,15 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { ClaudeCodeChange, ClaudeCodeState } from '#shared/protocol/claude-code.ts'
 import type { ClaudeTiersChange } from '#shared/tiers/claude-code.ts'
-import { runCommand } from '@/lib/host/client.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { readingHost, sameReadingHost, type ReadingHost } from './readings-owner.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { createClaudeCodeSaver } from './claude-code-save.ts'
 import { readAntigravity } from './antigravity-store.ts'
 
 interface ClaudeCodeStore {
   state: ClaudeCodeState | null
+  observedStatus?: {host:ReadingHost; status:ClaudeCodeState['status']}
   /** Why the first look failed, shown while there is no state. */
   readProblem: string | null
   /** Why the last save failed. */
@@ -24,10 +26,11 @@ let changes = 0
 
 export function readClaudeCode(): Promise<void> {
   const before = changes
+  const source = readingHost(hostStore.getState())
   reading ??= runCommand('claude-code.read')
     .then(
       (state) => {
-        if (changes === before) useClaudeCode.setState({ state, readProblem: null })
+        if (changes === before) useClaudeCode.setState({ state, readProblem: null, observedStatus: sameReadingHost(source, hostStore.getState()) ? { host:source, status:state.status } : undefined })
       },
       (error) => {
         useClaudeCode.setState({ readProblem: error instanceof Error ? error.message : String(error) })

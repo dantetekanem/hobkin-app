@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BackupState } from '#shared/backup/types.ts'
+import type { RunTelemetry } from '#shared/protocol/snapshot.ts'
 import type { SystemMetrics, UsageFacts } from '#shared/protocol/system.ts'
 import type { HostTiers } from '#shared/tiers/tiers.ts'
 import { useTheme } from '@/app/theme.ts'
+import { observedModel } from 'hobkin/src/cli/readings-settings-contract.mjs'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { useCommittedReading, sameReadingHost, readingHost as sourceOf, type ReadingHost } from './readings-owner.ts'
 import { useHost } from '@/lib/host/hooks.ts'
-import { runCommand } from '@/lib/host/client.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { formatBytes } from './backup.ts'
 import {
@@ -14,8 +17,8 @@ import { useSettings } from './store.ts'
 import { graphicsCard, useStyleSheetsAdded } from './window-readings.ts'
 
 /** Frames drawn in the last second, the slowest one, and the refresh rate the gaps between frames suggest. Measured only while this is on screen. */
-function useFrames(): { fps: number; slowest: number; hz: number | null } {
-  const [frames, setFrames] = useState<{ fps: number; slowest: number; hz: number | null }>({ fps: 0, slowest: 0, hz: null })
+function useFrames(): { fps: number | null; slowest: number | null; hz: number | null } {
+  const [frames, setFrames] = useState<{ fps: number | null; slowest: number | null; hz: number | null }>({ fps: null, slowest: null, hz: null })
 
   useEffect(() => {
     let count = 0
@@ -62,11 +65,13 @@ const media = (query: string): boolean => matchMedia(query).matches
 /** The host answers; a missing answer shows as a dash rather than a guess. */
 function useHostReading<T>(read: () => Promise<T>, everyMs: number | null): T | null {
   const hasHost = useHasHost()
-  const [value, setValue] = useState<T | null>(null)
+  const host = useHost((state) => state.epoch)
+  const [value, setValue] = useState<{reading: T; host: ReadingHost} | null>(null)
   useEffect(() => {
     if (!hasHost) return
     let live = true
-    const refresh = () => void read().then((next) => live && setValue(next), () => {})
+    const source = sourceOf(hostStore.getState())
+    const refresh = () => void read().then((next) => live && sameReadingHost(source, hostStore.getState()) && setValue({reading: next, host: source}), () => {})
     refresh()
     const timer = everyMs ? setInterval(refresh, everyMs) : null
     return () => {
@@ -74,8 +79,8 @@ function useHostReading<T>(read: () => Promise<T>, everyMs: number | null): T | 
       if (timer) clearInterval(timer)
     }
     // `read` is a stable module-level call per use.
-  }, [hasHost, everyMs]) // eslint-disable-line react-hooks/exhaustive-deps
-  return value
+  }, [hasHost, everyMs, host]) // eslint-disable-line react-hooks/exhaustive-deps
+  return value && sameReadingHost(value.host, hostStore.getState()) ? value.reading : null
 }
 
 const readMetrics = (): Promise<SystemMetrics> => runCommand('system.metrics')
@@ -88,6 +93,12 @@ const DASH = '—'
 const when = (at: number | null) => (at === null ? DASH : new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))
 const maybe = <T,>(value: T | null | undefined, show: (value: T) => string): string => (value === null || value === undefined ? DASH : show(value))
 const count = (value: number | null) => maybe(value, String)
+const hasTokenReading = (runs: RunTelemetry['runs']) => runs.some(({performance:p}) => p && [p.input,p.output,p.cacheRead,p.cacheWrite].some(value => value.value !== null))
+function usageEvidence(telemetry: RunTelemetry | undefined) {
+  const sources = new Set(telemetry?.runs.map(run => run.source))
+  const live = sources.has('receipt') || sources.has('event'), saved = sources.has('saved')
+  return live && saved ? 'mixed' as const : live ? 'receipt-or-event' as const : saved ? 'saved' as const : 'unknown' as const
+}
 
 export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
   const frames = useFrames()
@@ -110,6 +121,27 @@ export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
   const modelUsage = tokenTotalsByModel(snapshot.telemetry, runs)
   const connection = (navigator as Navigator & { connection?: { effectiveType?: string; downlink?: number } }).connection
   const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
+
+  const readingOwner = useRef<HTMLDivElement>(null)
+  const readingHost = useHost(state => state)
+  useCommittedReading(readingOwner, readingHost, {kind:'stats',value:{
+    fps:frames.fps, slowestMs:frames.slowest, refreshHz:frames.hz,
+    viewportWidth:innerWidth, viewportHeight:innerHeight, heapBytes:heap?.usedJSHeapSize ?? null,
+    hostMemoryBytes:metrics?.host.rssBytes ?? null, homeBytes:facts?.homeBytes ?? null, backupBytes:facts?.backupsBytes ?? null,
+    cpuPercent:metrics?.cpuPercent ?? null, systemMemoryBytes:metrics?.memory.usedBytes ?? null, systemMemoryTotalBytes:metrics?.memory.totalBytes ?? null,
+    conversations:facts?.conversations ?? null, running:snapshot.runs ? runs.filter(run => run.state === 'running').length : null,
+    recentRuns:tokens?.runs ?? null, tokens:hasTokenReading(snapshot.telemetry?.runs ?? []) ? tokens?.total ?? null : null,
+    estimatedUsd:tokens?.costUsd ?? null, usageEvidence:usageEvidence(snapshot.telemetry), telemetryStale:snapshot.telemetry?.stale ?? null,
+    model:observedModel(snapshot.main?.model), modelUsage:modelUsage.slice(0,100).map(({model,harness,totals})=>({
+      model:observedModel(model), harness:harness==='pi'||harness==='claude'||harness==='antigravity'?harness:null,
+      tokens:hasTokenReading((snapshot.telemetry?.runs ?? []).filter(run => {
+        const metadata = runs.find(item => item.id===run.runId)
+        const recordedModel = metadata?.model?.trim() || null
+        const recordedHarness = metadata?.onAntigravity ? 'antigravity' : metadata?.onClaudeCode ? 'claude' : metadata?.harness?.trim() || null
+        return model===recordedModel && harness===recordedHarness
+      })) ? totals.total:null, runs:totals.runs, estimatedUsd:totals.costUsd,
+    })),
+  }})
 
   const groups: { title: string; rows: Row[] }[] = [
     {
@@ -184,7 +216,7 @@ export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
       title: 'This window',
       rows: [
         ['hobkin', `${__HOBKIN_VERSION__} · core ${__HOBKIN_CORE_VERSION__}`, `${import.meta.env.DEV ? 'development' : 'release'}, ${inMacWindow ? 'Mac window' : 'browser tab'}`],
-        ['Frames per second', frames.fps ? String(frames.fps) : DASH, frames.fps ? `slowest frame ${frames.slowest} ms` : undefined],
+        ['Frames per second', frames.fps !== null ? String(frames.fps) : DASH, frames.fps !== null ? `slowest frame ${frames.slowest} ms` : undefined],
         ['Refresh rate', maybe(frames.hz, (hz) => `${hz} Hz`), 'estimated'],
         ['Viewport', `${innerWidth} × ${innerHeight}`],
         ['Screen', `${screen.width} × ${screen.height}`, `${devicePixelRatio}x · ${screen.colorDepth}-bit`],
@@ -202,7 +234,7 @@ export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
   ]
 
   return (
-    <div className="grid min-h-0 flex-1 auto-cols-[minmax(240px,1fr)] grid-flow-col gap-x-6 overflow-auto px-6 pb-6">
+    <div ref={readingOwner} data-readings-stats="" className="grid min-h-0 flex-1 auto-cols-[minmax(240px,1fr)] grid-flow-col gap-x-6 overflow-auto px-6 pb-6">
       {groups.map((group) => (
         <section key={group.title} className="min-w-0">
           <h3 className="mb-2 text-xs font-medium text-muted-foreground">{group.title}</h3>
