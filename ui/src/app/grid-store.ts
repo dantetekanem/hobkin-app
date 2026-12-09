@@ -69,11 +69,11 @@ function listKnown(): boolean {
 const listedNow = (): ReadonlySet<string> => new Set(runningAgents().map((agent) => agent.id))
 
 /** Lets the dragged agent go where `plan` says: the grids change, and it is the open agent, with the keyboard in its talk box. */
-export function applyPlan(plan: DropPlan): void {
+export function applyPlan(plan: DropPlan, focus = true): void {
   useGrids.setState({ grids: plan.grids })
   const view = useView.getState()
   if (view.openAgent !== plan.active) view.openAgentCanvas(plan.active)
-  requestCanvasFocus(agentInputOf(plan.active))
+  if (focus) requestCanvasFocus(agentInputOf(plan.active))
 }
 
 /** Add the selected preview to the page that was open before walking the agents list. */
@@ -91,7 +91,7 @@ export function addPreviewToGrid(agent: string): boolean {
  * Separate, from a page's header: `agent` leaves the grid on screen, and the others stay, or the one left shows alone.
  * When it was the open agent, the keyboard goes to the last of the others to join. False when it is not on a grid on screen.
  */
-export function separateAgent(agent: string): boolean {
+export function separateAgent(agent: string, focus = true): boolean {
   const view = useView.getState()
   if (view.screen !== 'agent') return false
   const { grids } = useGrids.getState()
@@ -105,7 +105,7 @@ export function separateAgent(agent: string): boolean {
   const open = view.openAgent === agent ? apart.show : view.openAgent!
   if (open !== view.openAgent) view.openAgentCanvas(open)
   useGrids.setState({ grids: apart.grids })
-  requestCanvasFocus(agentInputOf(open))
+  if (focus) requestCanvasFocus(agentInputOf(open))
   return true
 }
 

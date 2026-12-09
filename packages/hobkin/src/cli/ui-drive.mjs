@@ -5,6 +5,7 @@ import { isUiDriveSettingsAction, projectSettingsWindowView, settingsSection } f
 import { parseOpenWorkArgs, isUiDriveWorkAction, projectWorkWindowView } from './work/window-contract.mjs';
 import { parseOpenLudicrousArgs, isUiDriveLudicrousAction, projectLudicrousWindowView } from './ludicrous/window-contract.mjs';
 import { isReportPart, isReportWindowId, isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from './report-window-contract.mjs';
+import { parseLayoutArgs, projectLayoutWindowView, LAYOUT_HELP, formatLayout } from './layout/window-contract.mjs';
 
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
@@ -39,7 +40,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
     Forward history, drag, other gesture values/keys/directions, and unimplemented named destinations return unavailable.
-  Window commands accept --json and --home directory. Protected actions require a human in the window.
+${LAYOUT_HELP}  Window commands accept --json and --home directory. Protected actions require a human in the window.
 `;
 const timeoutMs = 8000;
 const opaqueRef = value => typeof value === 'string' && value.length >= 1 && value.length <= 256 && !/[^\x21-\x7e]/.test(value);
@@ -53,6 +54,10 @@ export function parseUiDrive(command, args) {
   const help = ['help', '--help', '-h'];
   if (words.length === 1 && help.includes(words[0])) return { help: true };
   const operation = words.shift();
+  if (operation === 'layout' && (command === 'ui' || command === 'agents')) {
+    if (words.length === 1 && help.includes(words[0])) return { help: true };
+    return parseLayoutArgs(command, words);
+  }
   const valid = command === 'open' ? [...screens, ...targets, 'ludicrous'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
@@ -152,6 +157,10 @@ function receipt(body, token, action) {
   if (isCollectionAction(action)) {
     if (body.ok !== true || !isCollectionView(view) || !matchesCollectionReceipt(action, view.collection) || JSON.stringify(view).includes(token)) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view};
+  }
+  if (action.kind === 'layout') {
+    if (body.ok !== true) invalid();
+    return {ok:true, windowId:id(body.windowId), home:text(body.home), view:projectLayoutWindowView(action, view, token)};
   }
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
@@ -405,6 +414,7 @@ export async function runUiDrive(root, { action, json }) {
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if (view.report) lines.push(`Report: ${view.report.id}  Part: ${view.report.part}`);
+  if (view.layout) lines.push(formatLayout(view.layout));
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);

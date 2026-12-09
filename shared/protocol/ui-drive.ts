@@ -3,6 +3,7 @@ import { isUiDriveSettingsAction, isUiDriveSettingsView, type LiveSettingsAction
 import { isUiDriveWorkAction, isUiDriveWorkView, type OpenWorkAction, type WorkReceipt } from './ui-drive-work.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, type OpenLudicrousAction, type LudicrousReceipt } from './ui-drive-ludicrous.ts'
 import { isUiDriveReportAction, isUiDriveReportView, type OpenReportAction, type ReportReceipt } from './ui-drive-report.ts'
+import { isUiDriveLayoutAction, isUiDriveLayoutView, type LayoutAction, type LayoutReceipt } from './ui-drive-layout.ts'
 import { INTEGRATION_ID } from '../integration/manifest.ts'
 
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
@@ -36,7 +37,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | OpenCollectionAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | OpenCollectionAction | LayoutAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -105,6 +106,8 @@ export interface UiDriveView {
   collection?: CollectionDestination
   work?: WorkReceipt
   ludicrous?: LudicrousReceipt
+  /** Request-only layout evidence, never on ordinary reads. */
+  layout?: LayoutReceipt
   integrationRoute?: { id: string; screen: string }
   integrationMenu?: { id: string; screen: string; visible: boolean }
   integrationCapabilities?: UiDriveIntegrationCapabilities
@@ -156,6 +159,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'open-ludicrous': return isUiDriveLudicrousAction(value)
     case 'open-report': return isUiDriveReportAction(value)
     case 'open-collection': return isCollectionAction(value)
+    case 'layout': return isUiDriveLayoutAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
     default: return isUiDriveSettingsAction(value)
   }
@@ -252,6 +256,7 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
   if (Object.hasOwn(value, 'report')) return isUiDriveReportView(value)
+  if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)

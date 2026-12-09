@@ -175,6 +175,11 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     const { printSetup } = await import('./setup.mjs');
     return printSetup(options.root, output, dependencies);
   }
+  if (options.command === 'agents' && options.args[0] === 'layout') {
+    const parsed = parseUiDrive('agents', options.args);
+    output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
+    return 0;
+  }
   if (options.command === 'agents') {
     const { writeAgentCommand } = await import('./agent-commands.mjs');
     return writeAgentCommand(options.root, options.args, output);

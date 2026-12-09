@@ -43,6 +43,7 @@ export function Divider({ style }: { style: CSSProperties }) {
       style={style}
       aria-orientation="vertical"
       aria-label="Resize the conversation"
+      data-layout-conversation-divider=""
       aria-valuemin={CONVERSATION_WIDTH.min}
       aria-valuemax={CONVERSATION_WIDTH.max}
       aria-valuenow={width}

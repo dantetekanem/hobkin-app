@@ -134,6 +134,8 @@ function GridLine({ divider, grid, box, onMoving }: GridLineProps) {
       aria-valuemax={100}
       aria-valuenow={Math.round(shareBefore(grid, divider) * 100)}
       data-grid-line
+      data-layout-line={divider.line ?? 'lines'}
+      data-layout-after={divider.after}
       className="group absolute z-10 touch-none outline-none"
       style={cssOf(divider.place)}
       onPointerDown={() => {

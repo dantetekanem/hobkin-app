@@ -1,5 +1,6 @@
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from '#shared/protocol/ui-drive-collection.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt } from '#shared/protocol/ui-drive-ludicrous.ts'
+import { canApplyLayout, isUiDriveLayoutAction, isUiDriveLayoutView, matchesLayoutChange, type LayoutReceipt } from '#shared/protocol/ui-drive-layout.ts'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
@@ -28,12 +29,15 @@ interface WindowSeat {
   revision: number
   /** Still set after a timeout: until its receipt or disconnect we cannot know this window has finished. */
   outstanding: string | null
+  /** Last bounded observation on this socket, consumed before dispatch. */
+  layout: LayoutReceipt | null
 }
 
 interface Pending {
   socket: WebSocket
   seat: WindowSeat
   request: UiDriveRequest
+  beforeLayout: LayoutReceipt | null
   canonicalHome: string
   expires: number
   collectionLifetime?: AbortSignal
@@ -157,7 +161,7 @@ export class UiDrive {
     const ui = url.searchParams.getAll('ui')
     if (this.closed || url.pathname !== '/' || ui.length !== 1 || ui[0] !== '1') return
     if (this.pending) this.finish(this.pending, uiDriveFailure('stale'))
-    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null })
+    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null })
     socket.once('close', () => {
       this.seats.delete(socket)
       if (this.pending?.socket === socket) this.finish(this.pending, uiDriveFailure('stale'))
@@ -168,6 +172,7 @@ export class UiDrive {
     if (this.closed) return uiDriveFailure('unavailable')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-collection' && !isCollectionAction(action)) return uiDriveFailure('invalid')
@@ -191,10 +196,16 @@ export class UiDrive {
       collectionLifetime = this.admittedCollection(action)
       if (!collectionLifetime) return uiDriveFailure('stale')
     }
+    const beforeLayout = seat.layout
+    if (action.kind === 'layout' && action.op !== 'show') {
+      if (!beforeLayout || beforeLayout.ref !== action.ref) return uiDriveFailure('stale')
+      if (!canApplyLayout(action, beforeLayout)) return uiDriveFailure('unavailable')
+    }
+    seat.layout = null // Even a failed or timed-out request cannot reuse an earlier observation.
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, canonicalHome, resolve, expires, collectionLifetime,
+      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, resolve, expires, collectionLifetime,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -242,6 +253,14 @@ export class UiDrive {
     }
     if (Object.hasOwn(view, 'report')) return fail('invalid')
     if (Object.hasOwn(view, 'collection')) return fail('invalid')
+    if (action.kind === 'layout') {
+      if (!isUiDriveLayoutView(view) || !matchesLayoutChange(action, call.beforeLayout, view.layout)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      seat.layout = view.layout
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (Object.hasOwn(view, 'layout')) return fail('invalid')
     if (isUiDriveWorkAction(action)) {
       if (!isUiDriveWorkView(view) || !matchesWorkReceipt(action, view.work)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

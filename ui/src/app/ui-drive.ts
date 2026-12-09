@@ -1,5 +1,7 @@
 import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
 import type { CollectionStep } from './collection-window.ts'
+import { isUiDriveLayoutAction, isUiDriveLayoutView } from '#shared/protocol/ui-drive-layout.ts'
+import type { createMountedLayout } from './layout-window.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt, type OpenLudicrousAction } from '#shared/protocol/ui-drive-ludicrous.ts'
 import type { LudicrousLanding } from './ludicrous-window.ts'
 import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
@@ -56,6 +58,7 @@ interface WindowPort {
   watchObservation?(changed: () => void): () => void
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
+  openLayout?: ReturnType<typeof createMountedLayout>
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
@@ -97,6 +100,7 @@ export function createUiDrive(port: WindowPort) {
   let workLanding: WorkLanding | undefined
   let working = false
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
+  let layoutNavigation = false
   let ludicrousNavigation = false
   let collectionNavigation = false
   const refs = new Map<string, Control>()
@@ -106,7 +110,8 @@ export function createUiDrive(port: WindowPort) {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
-    if (busy && (!next.visible || ((ludicrousNavigation || collectionNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (!busy) port.openLayout?.verify(next)
+    if (busy && (!next.visible || ((ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -119,11 +124,11 @@ export function createUiDrive(port: WindowPort) {
   }
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
-    if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings || watchReport) capture() }
-    else if (!disposed && (busy || refs.size > 0)) capture()
+    if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings || watchReport || port.openLayout?.hasReference()) capture() }
+    else if (!disposed && (busy || refs.size > 0 || port.openLayout?.hasReference())) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
-  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || refs.size > 0)) capture() })
+  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || refs.size > 0 || port.openLayout?.hasReference())) capture() })
   const dispose = () => {
     if (disposed) return
     disposed = true
@@ -222,6 +227,30 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested collection was not observed in time.')
       } finally { busy = collectionNavigation = false }
+    }
+    if (isUiDriveLayoutAction(action)) {
+      if (!canIntegrate(before) || !port.openLayout) return unavailable()
+      busy = layoutNavigation = true
+      const intentAt = port.takeover?.(), safeAt = interruption, routeAt = routeChanges, deadline = now() + 2500
+      const mayAct = () => !disposed && !signal?.aborted && (wireReady?.() ?? true) && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + (['join', 'move', 'swap', 'focus', 'separate'].includes(action.op) ? 1 : 0)
+      try {
+        const landing = port.openLayout(action, before, mayAct)
+        if (!landing) return unavailable()
+        do {
+          if (!mayAct()) return stale()
+          const observed = capture()
+          if (!mayAct()) return stale()
+          const result = landing(observed)
+          if (result.status === 'stale') return stale()
+          if (result.status === 'unavailable') return unavailable()
+          if (result.status === 'selected') {
+            const view = { screen: 'layout', revision, visible: true, focus: null, overlay: null, selection: null, layout: result.layout }
+            return mayAct() && isUiDriveLayoutView(view) ? { ok: true, view } : unavailable()
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested layout was not observed in time.')
+      } finally { busy = layoutNavigation = false }
     }
     if (isUiDriveWorkAction(action)) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()
