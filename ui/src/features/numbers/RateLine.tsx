@@ -58,6 +58,7 @@ export const RateLine = memo(function RateLine({ id, title, counts, figure, poin
   return (
     <ChartFrame
       id={id}
+      picked={picked ? `${picked.from}:${picked.to}` : ''}
       title={title}
       counts={counts}
       figure={ready ? figure : undefined}
@@ -77,6 +78,8 @@ export const RateLine = memo(function RateLine({ id, title, counts, figure, poin
       spoken={picked ? `${heading}: ${said}` : ''}
       onOpen={onOpen ? () => onOpen(picked) : undefined}
       onKey={(event) => {
+        if (event.key === 'Home') { event.preventDefault(); setActive(null); return }
+        if (event.key === 'End') { event.preventDefault(); setActive(count ? count - 1 : null); return }
         const next = stepColumn(event.key, active, count)
         if (next === null) return
         event.preventDefault()

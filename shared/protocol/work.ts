@@ -19,6 +19,8 @@ export interface ChangeScores {
   floors: { name: string; score: number; needs: number }[]
   /** The scores are for an older commit than the change is at. */
   stale: boolean
+  head?: string
+  base?: string
 }
 
 export type Grade = 'P0' | 'P1' | 'P2' | 'P3'
@@ -311,6 +313,8 @@ export interface FinishedChange {
   scores?: string | null
   /** The same scores in parts, for the review: each with its evidence line. A hobkin or host older than this does not send it. */
   scoring?: ChangeScores | null
+  /** Old-range evidence only, never a current readiness signal. */
+  historicalScoring?: ChangeScores | null
   /** The TLA+ models that cover what it changes, and what hobkin's own runs at its head say of each. A hobkin older than them does not send it. */
   models?: ModelFact[]
   /** When hobkin's own model checks at its head wrote the proof score's evidence, rather than the review: that line, and the run it names. */

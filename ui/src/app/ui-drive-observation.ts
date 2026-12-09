@@ -8,7 +8,7 @@ type ObservedControl = NonNullable<UiDriveView['controlStates']>[number]
 type Tab = NonNullable<UiDriveView['selectedTab']>
 type Entity = NonNullable<UiDriveView['selectedEntity']>
 
-const PORTALS: readonly Overlay[] = ['dialog','menu','submenu','popover','select','detail-workload','detail-queue','detail-new-project']
+const PORTALS: readonly Overlay[] = ['dialog','menu','submenu','popover','select','detail-workload','detail-queue','detail-new-project','detail-decided','detail-try-it']
 const SHELL_TABS: readonly Tab[] = ['home','reports','routines','actions','work']
 const WORK_TABS: readonly Tab[] = ['work','reviews','numbers']
 

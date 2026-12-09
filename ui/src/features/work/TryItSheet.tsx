@@ -11,6 +11,7 @@ import type { FinishedChange } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { useWorkView } from './store.ts'
 import { firstStepOf, offersTryIt, type FirstStep } from './try-it.ts'
+import { tryItVersion } from './try-it-drive.ts'
 
 /**
  * Try it on a finished change (_specs/068-run-guide, "In the window"): a sheet with the change's title, the commands
@@ -26,7 +27,7 @@ export function TryItItem({ change, onTry }: { change: FinishedChange; onTry: ()
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuItem data-tip-use="try-it" data-tip-subject={change.key} onClick={onTry} title="How to run its project with this change in, from its run guide.">
+      <DropdownMenuItem data-work-try-item={change.key} data-tip-use="try-it" data-tip-subject={change.key} onClick={onTry} title="How to run its project with this change in, from its run guide.">
         Try it
       </DropdownMenuItem>
     </>
@@ -59,7 +60,7 @@ export function TryItSheet({ open, change, live, onClose }: TryItSheetProps) {
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-[240ms] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup
-          data-ui-drive-overlay="dialog"
+          data-ui-drive-overlay="detail-try-it" data-work-try-key={change.key}
           finalFocus={() => rowOf(change.key)}
           className={cn(
             'scroll-quiet fixed top-[8vh] left-1/2 z-50 flex max-h-[84vh] w-[min(760px,calc(100vw-48px))] -translate-x-1/2 flex-col overflow-y-auto rounded-[28px] bg-background shadow-float outline-none',
@@ -89,7 +90,7 @@ export function TryIt({ change, live }: { change: FinishedChange; live: boolean 
   const offersWrite = read.state !== 'reading' && !text
 
   return (
-    <div className="flex flex-col px-7 pt-6 pb-7">
+    <div data-work-try-version={tryItVersion(change)} data-work-try-guide={read.state} data-work-try-guide-slug={read.state === 'read' ? read.guide.slug : change.slug} className="flex flex-col px-7 pt-6 pb-7">
       <header className="flex items-start gap-4 pb-3">
         <div className="min-w-0 flex-1">
           <p className="text-[12.5px] leading-[18px] text-muted-foreground">Try it · {change.project}</p>
@@ -105,7 +106,7 @@ export function TryIt({ change, live }: { change: FinishedChange; live: boolean 
       <Step label="Bring the change in">
         <Dialog.Description className="px-1 text-[13px] leading-snug text-muted-foreground">{stepLine}</Dialog.Description>
         {step.commands.length ? (
-          <div className="mt-2 flex flex-col gap-1.5">
+          <div data-work-try-directions="" className="mt-2 flex flex-col gap-1.5">
             {step.commands.map((command) => (
               <CopyLine key={command} text={command} />
             ))}
@@ -114,12 +115,12 @@ export function TryIt({ change, live }: { change: FinishedChange; live: boolean 
       </Step>
 
       <Step label="Run it with the run guide" aside={offersWrite ? <GuideButton read={read} control={control} /> : null}>
-        <div className="flex flex-col gap-1 px-1">
+        <div data-work-try-run-lines="" className="flex flex-col gap-1 px-1">
           <GuideRunLine read={read} />
           <GuideSources read={read} />
         </div>
         {text ? (
-          <div className="mt-3 border-t border-border/60 px-1 pt-4">
+          <div data-work-try-guide-text="" className="mt-3 border-t border-border/60 px-1 pt-4">
             <GuideText text={text} />
           </div>
         ) : null}

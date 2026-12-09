@@ -68,7 +68,9 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home s
   open work --section workload --item autoPick  focus the existing switch; work auto on|off explicitly stores the global choice, not a Work start
   open world [--island PROJECT [--worker ID --started-at ISO]] | open project SLUG [--section SECTION | --goal GOAL [--planner]]
   open project SLUG --section waiting|merged|readiness --inspect | --follow REF --row ROW --target TARGET  inspect or focus an exact native review/PR from the already selected project; human handoff, nothing opened
-  open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
+  open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID] [--part summary|details|try-it|proof|review|pr] [--run ID] [--head SHA] [--order ORDER] [--days N --chart C --from D --to D --follow|--return]
+    Finished proof requires exact run and full head; review/PR focus their native handoff only.
+    An expiring confirmed change handoff uses --part action --verb VERB --version HASH --expires TIME. Reply/ask handoffs may add --draft TEXT to fill an empty native unsent reply.
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control

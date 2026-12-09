@@ -31,5 +31,5 @@ export function NumbersTab() {
   }, [])
 
   const controls = <OrderControl label="Period" value={period} options={periods} onChoose={setPeriod} />
-  return <NumbersBoard metrics={metrics} state={state} period={period} controls={controls} onOpen={onOpen} at={at} />
+  return <div data-statistics-period={period} data-statistics-state={state} data-statistics-at={metrics?.at} data-statistics-from={metrics?.from} data-statistics-to={metrics?.to} data-statistics-members={metrics?.decided && JSON.stringify(metrics.decided.map(({slug,item,at,outcome})=>({slug,item,at,outcome})))}><NumbersBoard metrics={metrics} state={state} period={period} controls={controls} onOpen={onOpen} at={at} /></div>
 }

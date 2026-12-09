@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, ExternalLink, Waypoints } from 'lucide-react
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStill } from '@/app/still.ts'
+import { hostStore } from '@/lib/host/client.ts'
 import { useView } from '@/app/view-store.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { Button, buttonVariants } from '@/components/ui/button.tsx'
@@ -18,6 +19,7 @@ import { factsOf, placeBefore, rowKey, whenWords, type Fact, type Tone } from '.
 import { actionOf, gradeBlockOf, linesOf, sentenceOf, tagsOf, type Tag } from './change-list.ts'
 import { Grades } from './Grades.tsx'
 import { RowMenu } from './RowMenu.tsx'
+import { finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
 import { useChangeActions } from './row-actions.ts'
 import { ClampedLine, CloseWithoutMerging, REVIEW_AGAIN_TITLE, ReplyBox, UNDER_WAY, prNumber, variantOf } from './change-controls.tsx'
 import { endAtWord } from './finished-cards.ts'
@@ -118,6 +120,16 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
   const followed = useChangeReview(live ? reviewId : null, change.head)
   const assessment = live ? followed.assessment : sampleAssessmentOf(change)
   const { busy, chosen, choose, reviewAgain } = useChangeActions({ change, live, onLeaving, again: followed.again, onDone: () => setNoting(false) })
+  const replyVersion = finishedActionRowVersion(change)
+  const replySource = hostStore.getState()
+  const sendReply = (note: string) => {
+    if (live) {
+      const current = hostStore.getState()
+      const matches = current.work?.finished.flatMap(group => group.changes).filter(row => row.key === change.key)
+      if (current.epoch !== replySource.epoch || current.home !== replySource.home || current.link !== 'open' || matches?.length !== 1 || finishedActionRowVersion(matches[0]!) !== replyVersion) { setNoting(false); return }
+    }
+    void choose('changes', note)
+  }
   const risky = saysHigh(assessment)
   // The project is the list's heading and what stands in the way is a tag, so the open row keeps the rest.
   const facts = factsOf(change, pull).filter(({ kind }) => kind !== 'project' && kind !== 'behind')
@@ -191,17 +203,22 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
               <p className="text-[13px] leading-relaxed break-words">{change.left}</p>
             </Part>
           ) : null}
-          <AnimatePresence>{noting ? <ReplyBox key="noting" busy={busy} onSend={(note) => void choose('changes', note)} onCancel={() => setNoting(false)} /> : null}</AnimatePresence>
+          <AnimatePresence>{noting ? <ReplyBox key={`noting:${replySource.home}:${replySource.epoch}:${replySource.work?.enabled}:${replyVersion}`} busy={busy} onSend={sendReply} onCancel={() => setNoting(false)} /> : null}</AnimatePresence>
         </div>
         <div className="flex min-w-0 flex-col gap-3">
           <Part label="Proof">
             <ClampedLine lines={4} text={change.proof ? endAtWord(change.proof) : 'No proof: nothing recorded shows it works.'} />
           </Part>
-          {change.scores ? (
-            <Part label="Scores">
-              <p className="text-[12.5px] leading-snug break-words">{change.scores}</p>
-            </Part>
-          ) : null}
+          <Part label="Quality grades (not scheduling priority)">
+            {change.head ? <p className="text-[12px] break-all">Current head: {change.head}</p> : <p>Head not sampled.</p>}
+            {change.scoring && !change.scoring.stale ? <QualityEvidence scoring={change.scoring} /> : <p className="text-[12.5px]">No current quality rating.</p>}
+            {change.historicalScoring ?? (change.scoring?.stale ? change.scoring : null) ? (
+              <div className="rounded-lg border border-border p-2 text-muted-foreground">
+                <p>Historical rating — not current evidence.</p>
+                <QualityEvidence scoring={(change.historicalScoring ?? change.scoring)!} />
+              </div>
+            ) : null}
+          </Part>
           {change.proofCheck ? <ProofCheckLine check={change.proofCheck} /> : null}
           {change.models?.length ? (
             <Part label="Model checks">
@@ -217,7 +234,7 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
         {change.choices.map(({ value, label }) => {
           if (value === 'diff') {
             return (
-              <Button key={value} variant="outline" {...control} disabled={false} onClick={review}>
+              <Button key={value} variant="outline" {...control} disabled={false} data-work-evidence-review={live && reviewId ? `review:${reviewId}` : undefined} onClick={review}>
                 <Waypoints aria-hidden="true" />
                 Review
               </Button>
@@ -232,6 +249,7 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
                 rel="noopener noreferrer"
                 tabIndex={-1}
                 data-row-control=""
+                data-work-evidence-pr={live ? change.pr : undefined}
                 onClick={(event) => openLink(event, change.pr!)}
                 className={buttonVariants({ variant: 'ghost', size: 'sm' })}
               >
@@ -254,8 +272,8 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
             </Button>
           )
         })}
-        <Button {...control} variant="ghost" aria-expanded={noting} onClick={() => setNoting((was) => !was)}>
-          Ask for changes
+        <Button {...control} variant="ghost" data-work-action-inline={live ? (change.left ? 'reply' : 'ask-changes') : undefined} aria-expanded={noting} onClick={() => setNoting((was) => !was)}>
+          {change.left ? 'Reply to its note' : 'Ask for changes'}
         </Button>
       </div>
       {said?.tone === 'refused' ? <SaidLine tone="refused">{said.text}</SaidLine> : null}
@@ -269,6 +287,12 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
         data-work-main=""
         data-stop=""
         data-change={change.key}
+        data-work-action-row={live && !bare ? change.key : undefined}
+        data-work-action-inline-row={live && bare ? change.key : undefined}
+        data-work-action-project={change.slug}
+        data-work-action-version={finishedActionRowVersion(change)}
+        data-work-head={change.head ?? ''}
+        data-work-expanded={String(open)}
         tabIndex={-1}
         role="group"
         aria-label={`${change.project}: ${change.title}. ${sentence?.text ?? ''} A click or Enter opens it in Review. Space opens or closes it.`}
@@ -313,6 +337,7 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
               variant="ghost"
               size="icon-sm"
               aria-expanded={open}
+              data-work-detail-toggle=""
               aria-label={open ? 'Close the details' : 'Open the details'}
               title={open ? 'Close the details (Space)' : 'Open the details (Space)'}
               onClick={() => setOpened((was) => !was)}
@@ -339,4 +364,13 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
       </div>
     </motion.li>
   )
+}
+
+function QualityEvidence({scoring}: {scoring: NonNullable<import('#shared/protocol/work.ts').FinishedChange['scoring']>}) {
+  return <div data-work-quality="" className="text-[12.5px] leading-snug break-words">
+    <p>Automatic rate: {scoring.rate.toFixed(1)} ({scoring.kind})</p>
+    {scoring.head && <p className="break-all">Rated head: {scoring.head}</p>}
+    {scoring.base && <p className="break-all">Rated base: {scoring.base}</p>}
+    <dl>{scoring.scores.map(({name,score,evidence}) => <div key={name}><dt className="font-medium">{name}: {score ?? 'not given'}</dt><dd>{evidence || 'No evidence recorded.'}</dd></div>)}</dl>
+  </div>
 }

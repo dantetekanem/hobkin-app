@@ -58,6 +58,7 @@ export interface UiDriveObservation {
   overlayStack?: UiDriveView['overlayStack']
   /** Private, independent proof of the sole currently exposed Work sheet. */
   workSheet?: WorkOverlay
+  workMenu?: string
   /** Private proof that no shell overlay owns the native canvas. */
   canvasWindowClear?: boolean
   selectedTab?: UiDriveView['selectedTab']
@@ -159,7 +160,7 @@ export function createUiDrive(port: WindowPort) {
   let interruption = 0
   let workLanding: WorkLanding | undefined
   let working = false
-  const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
+  const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedTryMenu && next.workMenu === workLanding.expectedTryMenu && next.overlayStack?.length === 1 && next.overlayStack[0] === 'menu' && !next.surface || workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
   let guideNavigation: HomeGuide['surface']|undefined
   let canvasNavigation = false
   let layoutNavigation = false
@@ -858,21 +859,29 @@ export function createUiDrive(port: WindowPort) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()
       busy = working = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
-      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + (before.screen === 'work' ? 0 : 1) && (currentRoute() === 'work' || routeChanges === routeAt)
+      const routeAllowed = () => {
+        const expected = workLanding?.expectedRoute ?? 'work'
+        const route = currentRoute()
+        const budget = action.return ? Number(before.routeKey !== expected) : Number(before.screen !== 'work') + Number(expected !== 'work')
+        return routeChanges <= routeAt + budget && (route === expected || route === 'work' && expected !== 'work' && !action.return || routeChanges === routeAt)
+      }
+      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeAllowed()
       try {
         workLanding = port.openWork(action, before, mayAct)
         if (!workLanding) return unavailable()
         do {
-          if (disposed || signal?.aborted || now() >= deadline || intentAt !== port.takeover?.() || routeChanges > routeAt + (before.screen === 'work' ? 0 : 1) || currentRoute() !== 'work') return stale()
+          if (!mayAct()) return stale()
           const after = capture()
           if (!after.visible || interruption !== safeAt || after.surface || (protectedView(after) && !ownsWorkSheet(after))) return unavailable()
-          if (after.screen === 'work' && after.routeKey === 'work' && workLanding(after)) {
-            if (disposed || signal?.aborted || now() >= deadline || intentAt !== port.takeover?.() || interruption !== safeAt) return stale()
+          if (after.routeKey === (workLanding.expectedRoute ?? 'work') && workLanding(after)) {
+            if (!mayAct()) return stale()
             const receipt = workLanding.receipt
             if (!matchesWorkReceipt(action, receipt)) return unavailable()
-            const overlay = workOverlay(receipt.section)
-            if (overlay ? !ownsWorkSheet(after) || workLanding.expectedOverlay !== overlay : protectedView(after) || !after.owner) return unavailable()
-            const view = {screen: 'work', revision, visible: true, focus: null, overlay, selection: null, overlayStack: overlay ? [overlay] : [], work: receipt}
+            const overlay = workOverlay(receipt.section, receipt)
+            if (overlay ? !ownsWorkSheet(after) || (overlay === 'menu' ? workLanding.expectedTryMenu !== receipt.item : workLanding.expectedOverlay !== overlay) : protectedView(after) || !after.owner) return unavailable()
+            const entity = receipt.follow && receipt.project ? {kind:'project' as const,id:receipt.project} : receipt.part === 'proof' && receipt.run ? {kind:'proof' as const,id:receipt.run} : undefined
+            if (entity ? after.screen !== entity.kind || after.selectedEntity?.kind !== entity.kind || after.selectedEntity.id !== entity.id : after.screen !== 'work') return unavailable()
+            const view = {screen: entity?.kind ?? 'work', revision, visible: true, focus: null, overlay, selection: entity?.id ?? null, overlayStack: overlay ? [overlay] : [], work: receipt, ...(entity?{selectedEntity:entity}:{})}
             return isUiDriveWorkView(view) ? {ok: true, view} : unavailable()
           }
           await port.wait()

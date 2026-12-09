@@ -1,4 +1,4 @@
-import { motion } from 'motion/react'
+import { motion, useIsPresent } from 'motion/react'
 import { memo, useEffect, useMemo, useRef, type KeyboardEvent } from 'react'
 import { useStill } from '@/app/still.ts'
 import { useStops } from '@/app/stops.ts'
@@ -39,6 +39,8 @@ function whenWords(at: string, today: string): string {
  */
 export function DecidedPanel({ listing }: { listing: Listing }) {
   const still = useStill()
+  const isPresent = useIsPresent()
+  const onWork = useView(view => view.screen === 'work')
   const panel = useRef<HTMLDivElement | null>(null)
   const close = useRef<HTMLButtonElement | null>(null)
   const period = useWorkTab((state) => state.period)
@@ -59,7 +61,8 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
   useEffect(() => {
     const root = panel.current
     const target = () => {
-      const row = listing.item ? root?.querySelector<HTMLElement>(`[data-decided="${CSS.escape(listing.item)}"]`) : null
+      const rows = listing.item ? [...root?.querySelectorAll<HTMLElement>('[data-decided]') ?? []].filter(row => row.dataset.decided === listing.item && (!listing.slug || row.dataset.statisticsProject === listing.slug)) : []
+      const row = rows.length === 1 ? rows[0] : null
       return row ?? close.current
     }
     target()?.focus({ preventScroll: true })
@@ -107,6 +110,13 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
         ref={panel}
         role="region"
         data-ui-drive-overlay="detail-decided"
+        data-open={isPresent && onWork ? "" : undefined}
+        data-statistics-list={listing.ask.chart}
+        data-statistics-from={listing.ask.from ?? ""}
+        data-statistics-to={listing.ask.to ?? ""}
+        data-statistics-at={metrics?.at}
+        data-statistics-listed={list.listed}
+        data-statistics-state={state}
         aria-label={`${list.heading}, ${list.range}`}
         onKeyDown={onKeyDown}
         className="scroll-quiet absolute inset-y-0 right-0 z-10 flex w-[min(560px,100%)] flex-col overflow-y-auto bg-popover px-5 pt-[78px] pb-10 shadow-float"
@@ -118,7 +128,7 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
         <header className="flex flex-col gap-1 px-1 pb-3">
           <div className="flex items-center gap-3">
             <p className="eyebrow">Statistics</p>
-            <Button ref={close} variant="ghost" size="sm" data-stop="" className="ml-auto text-muted-foreground" onClick={shut}>
+            <Button ref={close} data-statistics-close="" variant="ghost" size="sm" data-stop="" className="ml-auto text-muted-foreground" onClick={shut}>
               Close <Kbd>esc</Kbd>
             </Button>
           </div>
@@ -149,7 +159,7 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
 }
 
 const openFrom = (change: DecidedChange) => {
-  useWorkTab.getState().listed(change.item)
+  useWorkTab.getState().listed(change.item, change.slug)
   useView.getState().openProject(change.slug)
 }
 
@@ -161,6 +171,7 @@ const DecidedRow = memo(function DecidedRow({ change, project, when }: { change:
       type="button"
       data-stop=""
       data-decided={change.item}
+      data-statistics-project={change.slug}
       aria-label={`${change.title}, ${project}, ${words}, ${when}. Opens ${project}.`}
       onClick={() => openFrom(change)}
       className="pressable flex min-h-14 w-full scroll-mt-[96px] items-center gap-3 rounded-2xl px-3 py-2 text-left outline-offset-[-2px]"

@@ -1,5 +1,6 @@
 import { Ellipsis } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
 import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
@@ -7,7 +8,7 @@ import { finishedReviewId } from '@/features/review/entry.ts'
 import { useStackStart } from '@/features/review/use-stack-start.ts'
 import type { FinishedChange } from '@/lib/host/index.ts'
 import { openAddress } from '@/lib/open-link.ts'
-import { menuItemsOf } from './row-menu.ts'
+import { activateMenuItem, menuItemsOf } from './row-menu.ts'
 import type { useChangeActions } from './row-actions.ts'
 import { TryItItem, TryItSheet } from './TryItSheet.tsx'
 
@@ -21,6 +22,8 @@ type Actions = ReturnType<typeof useChangeActions>
 const ARMED_MS = 10_000
 
 export function RowMenu({ change, live, actions, reviewing, onReply }: { change: FinishedChange; live: boolean; actions: Actions; reviewing: boolean; /** Opens the row's reply box. Missing where the row has none. */ onReply?: () => void }) {
+  const mount = useId()
+  const version = finishedActionRowVersion(change)
   const [open, setOpen] = useState(false)
   const [armed, setArmed] = useState<string | null>(null)
   // Try it's sheet, drawn once it has been opened, so a row whose sheet never opened holds none.
@@ -48,30 +51,33 @@ export function RowMenu({ change, live, actions, reviewing, onReply }: { change:
         }}
       >
         <DropdownMenuTrigger
-          render={<Button variant="ghost" size="icon-sm" data-row-control="" tabIndex={-1} aria-label={`More for ${change.title}`} title="Everything this change can do" className="shrink-0 text-muted-foreground" />}
+          render={<Button variant="ghost" size="icon-sm" data-row-control="" data-work-try-menu={change.key} data-work-action-trigger={live ? change.key : undefined} data-work-action-mount={mount} data-work-action-version={version} tabIndex={-1} aria-label={`More for ${change.title}`} title="Everything this change can do" className="shrink-0 text-muted-foreground" />}
         >
           <Ellipsis aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-auto min-w-56">
+        <DropdownMenuContent data-work-try-popup={change.key} data-work-action-popup={live ? mount : undefined} data-work-action-version={version} align="end" className="w-auto min-w-56">
           {items.map((item) => {
             const disabled = item.disabled || (actions.busy && item.kind !== 'review' && item.kind !== 'open' && item.kind !== 'reply')
             const confirming = item.kind === 'confirm' && armed === item.id
             return (
               <DropdownMenuItem
-                key={item.id}
+                key={`${item.kind}:${item.id}`}
+                data-work-action-option={live && item.kind !== 'review' && item.kind !== 'open' ? item.id : undefined}
+                data-work-action-armed={String(confirming)}
                 variant={item.destructive ? 'destructive' : 'default'}
                 disabled={disabled}
                 closeOnClick={!(item.kind === 'confirm' && !confirming)}
                 onClick={() => {
-                  if (item.kind === 'review') review()
-                  else if (item.kind === 'open') openAddress(change.pr!)
-                  else if (item.kind === 'again') void actions.reviewAgain()
-                  else if (item.kind === 'reply') onReply?.()
-                  else if (item.kind === 'confirm' && !confirming) {
-                    setArmed(item.id)
-                    clearTimeout(timer.current)
-                    timer.current = setTimeout(() => setArmed(null), ARMED_MS)
-                  } else if (item.choice) void actions.choose(item.choice)
+                  if (disabled) return
+                  activateMenuItem(item, confirming, {
+                    review, open: () => openAddress(change.pr!), again: () => void actions.reviewAgain(),
+                    reply: () => onReply?.(), choose: choice => void actions.choose(choice),
+                    arm: id => {
+                      setArmed(id)
+                      clearTimeout(timer.current)
+                      timer.current = setTimeout(() => setArmed(null), ARMED_MS)
+                    },
+                  })
                 }}
               >
                 {confirming ? `Press again: ${item.label}` : item.label}

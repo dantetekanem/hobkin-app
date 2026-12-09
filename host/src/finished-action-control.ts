@@ -1,0 +1,115 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
+import { readMode, readProjects, readItems } from 'hobkin/src/cli/work/store.mjs'
+import { validFinishedAction, finishedActionHandoff } from 'hobkin/src/cli/work/finished-actions-access.mjs'
+import { workReader } from './work-items.ts'
+import { finishedActionRowVersion } from '../../shared/protocol/finished-action-navigation.ts'
+import type { ChangeChoice } from '../../shared/protocol/work.ts'
+
+export interface FinishedRequest { v: 1; project: string; item: string; head: string; action: string; preview: boolean; generation?: string; note?: string }
+export interface FinishedActionSeat { home: string; epoch: string; dataRoot: string; app: object; snapshot: HobkinSnapshot }
+export type FinishedActionError = 'invalid' | 'stale' | 'unavailable' | 'cancelled' | 'busy' | 'forbidden' | 'unauthorized'
+export const failedFinishedAction = (code: FinishedActionError) => ({ ok: false as const, error: { code } })
+export interface ExactFinishedObservation { identity: unknown; version: string; label: string; effect: string; workEnabled: boolean; prompt: string }
+const choice: Record<string, ChangeChoice> = { merge: 'merge', 'merge-pr': 'mergePr', 'refresh-merge': 'refreshMerge', 'review-again': 'review', rebase: 'rebase', done: 'done', decline: 'decline', 'close-without-merge': 'done' }
+const plain = (value: unknown): value is string => typeof value === 'string' && value.length <= 2048 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
+
+/** Use the exact visible finished row and its offered menu choice. Never resolve a prefix, or select a stack's bottom row instead. */
+export function inspectFinishedAction(seat: FinishedActionSeat, request: FinishedRequest): ExactFinishedObservation | null {
+  // Rebuild the same projection as the mounted Work screen, including its Left for you group. Do not query a remote.
+  const work = workReader(() => seat.dataRoot, () => null)(seat.snapshot)
+  if (!work) return null
+  const mode = readMode(seat.dataRoot)
+  if (mode.enabled !== work.enabled) return null
+  const projects = readProjects(seat.dataRoot).filter(project => project.slug === request.project)
+  const rows = work.finished.flatMap(group => group.changes).filter(row => row.slug === request.project && row.item === request.item)
+  if (projects.length !== 1 || rows.length !== 1) return null
+  const [project] = projects
+  const [row] = rows
+  if (!row || !project || row.head !== request.head || !row.branch) return null
+  // A malformed/ambiguous stack is not a singleton, and no layer is silently substituted.
+  type RawRow = { slug: string; item: string; stack?: unknown; left?: unknown }
+  const waiting = seat.snapshot.waiting as { branches?: RawRow[]; yours?: RawRow[] } | undefined
+  const raw = [...(waiting?.branches ?? []), ...(waiting?.yours ?? [])].filter(branch => branch.slug === request.project && branch.item === request.item)
+  const items = readItems(seat.dataRoot, request.project).filter(item => item.id === request.item)
+  const item = items[0]
+  if (raw.length !== 1 || (raw[0]?.stack != null && !row.stack) || items.length !== 1 || !item || !['branch', 'pr', 'done'].includes(item.state) || item.closedByUser || item.branch !== row.branch || (item.pr ?? null) !== row.pr || item.updatedAt !== row.at || item.mergeWhenFresh || item.withMainAgent) return null
+  if (row.stack) {
+    const stack = row.stack
+    const layers = work.finished.flatMap(group => group.changes).filter(layer => layer.slug === row.slug && layer.stack?.id === stack.id)
+    if (layers.length !== stack.of || new Set(layers.map(layer => layer.stack?.layer)).size !== layers.length || layers.some(layer => layer.stack?.of !== stack.of)) return null
+  }
+  const action = request.action
+  const reply = action === 'reply' || action === 'ask-changes'
+  if (reply && (action === 'reply') !== Boolean(row.left)) return null
+  const offered = reply ? null : row.choices.find(candidate => candidate.value === choice[action])
+  if (!reply && !offered) return null
+  const label = reply ? (action === 'reply' ? 'Reply to its note' : 'Ask for changes') : action === 'review-again' ? 'Review again (Change Review)' : offered!.label
+  const effect = action === 'review-again' ? 'Run Change Review again, not a queued Work review.'
+    : action === 'refresh-merge' ? 'Request refresh, fresh proof, and then merge; no merge is attested.'
+    : reply || action === 'rebase' ? `Send a request${mode.enabled && !project.paused ? ' to Work (subject to holds)' : ' using the Work-off/paused handoff to the main agent where the existing row permits'}; no run is attested.`
+    : action === 'merge-pr' ? 'Merge the PR on its own host; requires the existing checks and approval.'
+    : action === 'merge' ? 'Merge locally at this head; requires existing landing checks.'
+    : action === 'decline' ? 'Say no to this Work item; hobkin learns from it. Its branch and PR stay as they are.'
+    : 'Mark the Work item done (close without merging); its branch and PR stay as they are.'
+  const repository = project.path ?? project.remote
+  if (!plain(repository) || !plain(row.branch) || (row.pr !== null && !plain(row.pr)) || !plain(label)) return null
+  const prompt = `${label}\n${effect}\nProject: ${row.slug}\nRepository: ${repository}\nItem: ${row.item}\nBranch: ${row.branch}\nHead: ${row.head}${row.pr ? `\nPR: ${row.pr}` : ''}${row.stack ? `\nStack: ${row.stack.id} / layer ${row.stack.layer} of ${row.stack.of}` : ''}${request.note ? `\nYour words: ${request.note}` : ''}\n\nApprove this handoff only. In Work, find the exact item and verify this head again. Open the exact focused action handoff and use its existing confirmation yourself. Your words, when present, will be placed in an empty unsent reply only; they are never sent automatically. Nothing is run or merged by this dialog.`
+  return { identity: { mode, project, row, raw, item }, version: finishedActionRowVersion(row), label, effect, workEnabled: mode.enabled, prompt }
+}
+
+interface Options {
+  capture(): FinishedActionSeat | null
+  confirm?: (prompt: string, signal: AbortSignal) => Promise<boolean>
+  inspect?: typeof inspectFinishedAction
+  now?: () => number
+  timeoutMs?: number
+}
+interface Ticket { home: string; epoch: string; root: string; app: object; fingerprint: string; intent: string; expires: number }
+/** The current runtime's row verbs cannot all carry an immutable revision to their last write. The native handoff deliberately executes none of them. */
+export class FinishedActionControl {
+  private tickets = new Map<string, Ticket>()
+  private busy = false
+  private readonly options: Options
+  constructor(options: Options) { this.options = options }
+  async run(request: FinishedRequest, home: string, epoch: string, signal: AbortSignal) {
+    if (!validFinishedAction(request)) return failedFinishedAction('invalid')
+    const generation = request.generation ?? randomUUID()
+    const ticket = this.tickets.get(generation)
+    if (!request.preview) this.tickets.delete(generation)
+    if (signal.aborted) return failedFinishedAction('cancelled')
+    const now = this.options.now ?? Date.now
+    const seat = this.options.capture()
+    if (!seat || seat.home !== home || seat.epoch !== epoch) return failedFinishedAction('stale')
+    const inspect = this.options.inspect ?? inspectFinishedAction
+    const intent = digest([request.project, request.item, request.action, request.head, request.note ?? null])
+    let observed: ExactFinishedObservation | null
+    try { observed = inspect(seat, request) } catch { return failedFinishedAction('unavailable') }
+    if (!observed) return failedFinishedAction('stale')
+    const fingerprint = digest(observed.identity)
+    const expires = request.preview ? now() + 60_000 : ticket?.expires ?? 0
+    const receipt = { ok: true as const, home, generation, preview: request.preview, project: request.project, item: request.item, head: request.head, action: request.action, version: observed.version, expires, label: observed.label, effect: observed.effect, workEnabled: observed.workEnabled }
+    if (request.preview) {
+      for (const [id, prior] of this.tickets) if (prior.expires <= now()) this.tickets.delete(id)
+      if (this.tickets.size >= 128) this.tickets.delete(this.tickets.keys().next().value!)
+      this.tickets.set(generation, { home, epoch, root: seat.dataRoot, app: seat.app, fingerprint, intent, expires })
+      return { ...receipt, status: 'preview' as const }
+    }
+    if (!ticket || ticket.home !== home || ticket.epoch !== epoch || ticket.root !== seat.dataRoot || ticket.app !== seat.app || ticket.fingerprint !== fingerprint || ticket.intent !== intent || ticket.expires <= now()) return failedFinishedAction('stale')
+    if (this.busy) return failedFinishedAction('busy')
+    if (!this.options.confirm) return failedFinishedAction('unavailable')
+    this.busy = true
+    signal = AbortSignal.any([signal, AbortSignal.timeout(this.options.timeoutMs ?? 60_000)])
+    try {
+      if (!await this.options.confirm(observed.prompt, signal) || signal.aborted) return failedFinishedAction('cancelled')
+      const current = this.options.capture()
+      if (!current || current.home !== home || current.epoch !== epoch || current.dataRoot !== seat.dataRoot || current.app !== seat.app || ticket.expires <= now()) return failedFinishedAction('stale')
+      const fresh = inspect(current, request)
+      if (!fresh || digest(fresh.identity) !== fingerprint || fresh.version !== observed.version) return failedFinishedAction('stale')
+      // No automatic fallback, including on retry. This attests native acknowledgement of this immutable handoff only.
+      return { ...receipt, status: 'awaiting-user' as const, handoff: finishedActionHandoff(request, observed.version, expires, home) }
+    } catch { return failedFinishedAction(signal.aborted ? 'cancelled' : 'unavailable') }
+    finally { this.busy = false }
+  }
+}

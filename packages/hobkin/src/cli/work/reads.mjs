@@ -304,7 +304,9 @@ function readyRow(root, project, item, items, openUnits = []) {
     safety,
     quality: quality && { rating: quality.rating, reason: quality.reason, stale: !scoresHoldAt(quality.head, unit) },
     // Native review grades belong to one pending range. Older run scores remain separately attributed.
-    review: item.review && (item.review.by !== GRADED_BY || gradesMatch(item.review, unit, stack)) ? { ...scoresOf(item.review, models), stale: !scoresHoldAt(item.review.head, unit) } : null,
+    review: item.review && (item.review.by !== GRADED_BY || gradesMatch(item.review, unit, stack)) ? { ...scoresOf(item.review, models), base: item.review.base ?? null, stale: !scoresHoldAt(item.review.head, unit) } : null,
+    // Keep old native evidence separate: it never feeds rate, merge choices or readiness.
+    historicalReview: item.review && (item.review.by === GRADED_BY && !gradesMatch(item.review, unit, stack) || !scoresHoldAt(item.review.head, unit)) ? { ...scoresOf(item.review), base: item.review.base ?? null, stale: true } : null,
     // The TLA+ models covering it and what hobkin's own runs at its head say of each, when any covers it.
     ...(models.length ? { models } : {}),
     notices,

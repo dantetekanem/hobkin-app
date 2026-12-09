@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chooseProject, fileItem, proposeProject, readProjects, readMode } from 'hobkin/src/cli/work/store.mjs'
+import { chooseProject, fileItem, proposeProject, readProjects, readMode, readItems, updateItem } from 'hobkin/src/cli/work/store.mjs'
 import { DEV_UI_ORIGIN } from '../../host/src/access.ts'
 import { afterTest, hostFor, temporaryDirectory } from '../../host/test/support.ts'
 import { HostConnection, type SocketLike } from '../src/lib/host/connection.ts'
@@ -13,7 +13,7 @@ import { mountedPage } from './mounted-page-fixture.ts'
 
 const entry = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('public Work navigation attests a mounted tab, filter and workload setting without enabling Work', { timeout: 60_000 }, async t => {
+test('public Work reads, exact Finished sorting/layers, Try it and native handoffs do not enable or start work', { timeout: 60_000 }, async t => {
   const directory = temporaryDirectory(t)
   const home = join(directory, 'home')
   const folder = join(directory, 'harbor')
@@ -21,6 +21,23 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   const { slug } = chooseProject(home, folder, 'important')
   const waiting=join(directory,'waiting'); mkdirSync(waiting); proposeProject(home,{name:'waiting',path:waiting,level:'important'})
   fileItem(home, slug, { key: 'fixture', kind: 'fix', title: 'Fixture work', brief: 'No workers.' })
+  const secondFolder = join(directory, 'ridge'); mkdirSync(secondFolder)
+  const other = chooseProject(home, secondFolder, 'important').slug
+  const baseHead = '0'.repeat(40), firstHead = 'a'.repeat(40), secondHead = 'b'.repeat(40), oldHead = 'c'.repeat(40)
+  const score = Object.fromEntries(['coverage','proof','safety','visibility','rollback'].map((name, i) => [name,{score: i+5, evidence: `${name} evidence`}]))
+  const review = (head: string, base: string) => ({kind:'bug-fix',scores:score,head,base,by:'change-review'})
+  const finish = (project: string, branch: string, grade: unknown = null) => {
+    const {id} = fileItem(home,project,{key:branch,kind:'fix',title:'Same title',brief:'No external actions.'})
+    updateItem(home,project,id,{state:'branch',branch, proof:'Saved proof', review:grade} as never)
+    return id
+  }
+  const low = finish(slug,'hobkin/low',review(firstHead,baseHead))
+  const layer = finish(slug,'hobkin/high',review(oldHead,firstHead))
+  const twin = finish(other,'hobkin/twin')
+  const unseen = finish(other,'hobkin/unseen')
+  const unit = (branch:string,sha:string,diffBase:string,heldBy:string[]=[]) => ({branch,sha,diffBase,heldBy,kind:'branch',homeActionable:true,behind:0,conflict:false,size:{additions:3,deletions:1,files:1}})
+  writeFileSync(join(home,'work','unmerged.json'),JSON.stringify({at:new Date().toISOString(),projects:{[slug]:{open:[unit('hobkin/low',firstHead,baseHead,['hobkin/high']),unit('hobkin/high',secondHead,baseHead)]},[other]:{open:[{...unit('hobkin/twin',oldHead,baseHead),behind:2}]}}}))
+  const originalItems = [readItems(home,slug),readItems(home,other)]
   let modelCalls = 0
   const host = await hostFor(t, { root: home, integrationFolder: [], keychain: false, scripted: { reply: () => { modelCalls++; return { text: 'Unexpected model call' } } } })
   const page = mountedPage()
@@ -40,11 +57,16 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   const { useTour } = await import('../src/features/tour/store.ts')
   const { useVoice } = await import('../src/features/voice/store.ts')
   const { useWorkTab } = await import('../src/features/work/tab.ts')
+  const { useOrderChoice } = await import('../src/features/work/order-choice.ts')
+  const { tryItVersion } = await import('../src/features/work/try-it-drive.ts')
+  const { mountFinishedDraft } = await import('../src/features/work/finished-action-drive.ts')
+  const { finishedActionRowVersion, finishedMenuId } = await import('#shared/protocol/finished-action-navigation.ts')
+  const { entriesOf, sortEntries } = await import('../src/features/work/change-list.ts')
   const { useProjectChoice } = await import('../src/features/work/project-choice.ts')
-  const old = [hostStore.getState(), useView.getState(), useSetup.getState(), useTour.getState(), useVoice.getState(), useWorkTab.getState(), useProjectChoice.getState()] as const
+  const old = [hostStore.getState(), useView.getState(), useSetup.getState(), useTour.getState(), useVoice.getState(), useWorkTab.getState(), useProjectChoice.getState(), useOrderChoice.getState()] as const
   afterTest(t, () => {
     hostStore.setState(old[0], true); useView.setState(old[1], true); useSetup.setState(old[2], true)
-    useTour.setState(old[3], true); useVoice.setState(old[4], true); useWorkTab.setState(old[5], true); useProjectChoice.setState(old[6], true)
+    useTour.setState(old[3], true); useVoice.setState(old[4], true); useWorkTab.setState(old[5], true); useProjectChoice.setState(old[6], true); useOrderChoice.setState(old[7],true)
   })
   useView.setState({ screen: 'home', spotlight: false, veil: null, trail: [] })
   useSetup.setState({ open: false }); useTour.setState({ open: false }); useVoice.setState({ open: false })
@@ -55,15 +77,25 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   let discoveryClicks=0
   let discoveryRow: ReturnType<typeof page.element> | undefined
   let folderInput: ReturnType<typeof page.element> | undefined
+  let guideRequests = 0
+  let rowActions = 0
+  let layerOpen = false
+  let layerRow: ReturnType<typeof page.element> | undefined
+  let replaceOnLayer = false
+  let currentOrder: string[] = []
   let nestedDialog: ReturnType<typeof page.element> | undefined
   let coverNextSheet = false
   let changeNextSheet: (() => void) | undefined
   let popup: ReturnType<typeof page.element> | undefined
   let setting: ReturnType<typeof page.element> | undefined
+  let focusedAction: ReturnType<typeof page.element> | undefined
+  let nativeDraft: (ReturnType<typeof page.element> & {value:string}) | undefined
+  let dismissDraft: (() => void) | undefined
+  let closeActionMenu: (() => void) | undefined
   const query = page.document.querySelectorAll.bind(page.document)
   page.document.querySelectorAll = ((selector: string) => {
     if (selector === '[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]') return page.mounted() === 'work' ? [page.content()] : []
-    if (popup && (selector.includes('[data-ui-drive-overlay]') || selector.includes('[role="dialog"]'))) return [...query(selector), popup, ...(nestedDialog && selector.includes('[role="dialog"]') ? [nestedDialog] : [])]
+    if (popup && (selector.includes('[data-ui-drive-overlay]') || selector.includes('[role="dialog"]') || popup.matches(selector))) return [...query(selector), popup, ...(nestedDialog && selector.includes('[role="dialog"]') ? [nestedDialog] : [])]
     return query(selector)
   }) as unknown as typeof page.document.querySelectorAll
   const mountWork = () => {
@@ -78,7 +110,7 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
       return Object.assign(element, { click, scrollIntoView: () => {} })
     }
     const tabs = (['work', 'reviews', 'numbers'] as const).map(tab => button({ role: 'tab', 'data-ui-drive-tab': tab }, () => useWorkTab.getState().choose(tab)))
-    const chips = [null, slug].map(project => button({ role: 'radio', 'data-slug': project ?? '' }, () => useProjectChoice.getState().choose(project)))
+    const chips = [null, slug, other].map(project => button({ role: 'radio', 'data-slug': project ?? '' }, () => useProjectChoice.getState().choose(project)))
     const workload = button({ 'data-work-workload': '' }, () => {
       // Paint separately from the click as a React commit would do.
       queueMicrotask(() => {
@@ -105,14 +137,82 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
       popup.selectors.set('input[data-new-folder]',folderInput)
       page.changed()
     }))
-    root.querySelectorAll = selector => [...tabs, ...chips, workload,discover,newProject].filter(node => node.matches(selector))
+    const area = button({'data-work-section':'finished'},()=>rowActions++)
+    const orders = (['easiest','priority','grade','oldest','smallest'] as const).map(value => button({'data-order':value},()=>useOrderChoice.getState().choose(value),area))
+    const renderedRows = new Map<string,ReturnType<typeof button>>()
+    const projectLayerKey = `${slug}:${layer}`
+    const layerChange=hostStore.getState().work!.finished.flatMap(group=>group.changes).find(change=>change.key===projectLayerKey)!
+    const layerMarker = button({'data-layer':projectLayerKey,'data-work-action-row':projectLayerKey,'data-work-action-project':slug,'data-work-action-version':finishedActionRowVersion(layerChange),'data-work-head':secondHead,'aria-expanded':'false'},()=>{
+      layerOpen = !layerOpen; layerMarker.attrs.set('aria-expanded',String(layerOpen));
+      if (replaceOnLayer) {
+        const w=hostStore.getState().work!
+        hostStore.setState({work:{...w,finished:w.finished.map(group=>({...group,changes:group.changes.map(change=>change.key===projectLayerKey?{...change,head:oldHead}:change)}))}})
+      }
+      page.changed()
+    },area)
+    const finishedRows=()=> {
+      const work=hostStore.getState().work
+      const entries=sortEntries(entriesOf(work?.finished??[]),useOrderChoice.getState().order)
+      const changes=entries.flatMap(e=>e.kind==='stack'?e.layers.map(l=>l.change):[e.at.change]); currentOrder=changes.map(c=>c.key)
+      const rows=changes.filter(c=>c.key!==projectLayerKey||layerOpen).map(change=>{
+        let row=renderedRows.get(change.key)
+        if(!row) {
+          const version=finishedActionRowVersion(change)
+          row=button({'data-change':change.key,[change.key===projectLayerKey?'data-work-action-inline-row':'data-work-action-row']:change.key,'data-work-action-project':change.slug,'data-work-action-version':version,'data-work-head':change.head??'','data-work-expanded':String(change.key===projectLayerKey)},()=>rowActions++,area)
+          let field: typeof nativeDraft
+          const inline=button({'data-work-action-inline':change.left?'reply':'ask-changes','aria-expanded':'false'},()=>{
+            if(field) { field.isConnected=false; field=undefined; inline.attrs.set('aria-expanded','false') }
+            else {
+              const node=button({'data-work-action-draft':''},()=>rowActions++,row)
+              field=Object.assign(node,{value:''})
+              const mounted=field
+              mountFinishedDraft(mounted as unknown as HTMLTextAreaElement, words=>{mounted.value=words;page.changed();return true})
+              nativeDraft=field
+              inline.attrs.set('aria-expanded','true'); field.focus()
+            }
+            page.changed()
+          },row)
+          if(change.key===projectLayerKey) dismissDraft=()=>inline.click()
+          if(change.key===projectLayerKey) focusedAction=inline
+          const toggle=button({'data-work-detail-toggle':''},()=>{row!.attrs.set('data-work-expanded',String(row!.getAttribute('data-work-expanded')!=='true'));page.changed()},row)
+          const mount=`mount:${change.key}`
+          const menuTrigger=button({'data-work-try-menu':change.key,'data-work-action-trigger':change.key,'data-work-action-mount':mount,'data-work-action-version':version,'aria-expanded':'false'},()=>{
+            const menu = button({'data-ui-drive-overlay':'menu','data-work-try-popup':change.key,'data-work-action-popup':mount,'data-work-action-version':version,'data-open':'','role':'menu'},()=>rowActions++)
+            menu.parentElement=null; popup=menu; menuTrigger.attrs.set('aria-expanded','true')
+            closeActionMenu=()=>{ popup=undefined; menu.isConnected=false; menuTrigger.attrs.set('aria-expanded','false'); page.changed() }
+            const options=change.choices.map(choice=>button({'data-work-action-option':choice.value,'data-work-action-armed':'false','role':'menuitem'},()=>rowActions++,menu))
+            const tryItem=button({'data-work-try-item':change.key},()=>{
+              const sheet=button({'data-ui-drive-overlay':'detail-try-it','data-work-try-key':change.key,'data-open':'','role':'dialog'},()=>rowActions++)
+              sheet.parentElement=null; popup=sheet; menuTrigger.attrs.set('aria-expanded','false')
+              const panel=button({'data-work-try-version':tryItVersion(change),'data-work-try-guide':'read','data-work-try-guide-slug':change.slug},()=>rowActions++,sheet)
+              const lines=page.element({workTryRunLines:''}); lines.textContent='No run guide yet. Not run yet.'; lines.parentElement=panel
+              const ask=button({'data-work-guide-request':''},()=>guideRequests++,panel)
+              panel.querySelectorAll=selector=>[lines,ask].filter(n=>n.matches(selector)); panel.querySelector=selector=>panel.querySelectorAll(selector)[0]??null
+              sheet.querySelectorAll=selector=>[panel].filter(n=>n.matches(selector)); page.changed()
+            },menu)
+            menu.querySelectorAll=selector=>[tryItem,...options].filter(n=>n.matches(selector)); page.changed()
+          },row)
+          const reviewControl=button({'data-work-evidence-review':`review:change:${change.key}`},()=>rowActions++,row)
+          const matchReview=reviewControl.matches
+          reviewControl.matches=selector=>selector==='button'||matchReview(selector)
+          row.querySelectorAll=selector=>[toggle,menuTrigger,inline,...(field?[field]:[]),...(row!.getAttribute('data-work-expanded')==='true'&&change.choices.some(choice=>choice.value==='diff')?[reviewControl]:[])].filter(n=>n.matches(selector))
+          renderedRows.set(change.key,row)
+        }
+        if(change.key===projectLayerKey) layerRow=row
+        return row
+      })
+      return rows
+    }
+    area.querySelectorAll=selector=>[...orders,layerMarker,...finishedRows()].filter(node=>node.matches(selector))
+    root.querySelectorAll = selector => [...tabs, ...chips, workload,discover,newProject,area].filter(node => node.matches(selector))
     const draw = () => {
       for (const tab of tabs) tab.attrs.set('aria-selected', String(tab.getAttribute('data-ui-drive-tab') === useWorkTab.getState().tab))
       for (const chip of chips) chip.attrs.set('aria-checked', String(chip.getAttribute('data-slug') === (useProjectChoice.getState().slug ?? '')))
+      for (const order of orders) order.attrs.set('aria-checked', String(order.getAttribute('data-order')===useOrderChoice.getState().order))
       page.changed()
     }
     draw()
-    afterTest(t, useWorkTab.subscribe(draw)); afterTest(t, useProjectChoice.subscribe(draw))
+    afterTest(t, useWorkTab.subscribe(draw)); afterTest(t, useProjectChoice.subscribe(draw)); afterTest(t,useOrderChoice.subscribe(draw))
   }
   afterTest(t, useView.subscribe(({ screen }, prev) => {
     if (screen !== prev.screen) queueMicrotask(() => { if (screen === 'work') mountWork(); else page.mount(screen) })
@@ -165,6 +265,72 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   assert.equal(useProjectChoice.getState().slug, slug)
   assert.deepEqual((await open('--all-projects')).work, { tab: 'work', project: null })
   assert.equal(useProjectChoice.getState().slug, null)
+  const one = await success('work','change','show',slug,low,'--grades')
+  const oldGrade = await success('work','change','show',slug,layer,'--grades')
+  const noGrade = await success('work','change','show',other,twin,'--grades')
+  const unsampledGrade = await success('work','change','show',other,unseen,'--grades')
+  assert.equal(one.grades.current.state,'current'); assert.equal(one.head,firstHead); assert.equal(one.grades.current.grades.length,5)
+  assert.equal(one.grades.current.rate,7); assert.ok(['P0','P1','P2','P3'].includes(one.schedulingGrade))
+  assert.equal(oldGrade.grades.current.state,'not-graded'); assert.equal(oldGrade.grades.historical.head,oldHead); assert.equal(oldGrade.head,secondHead)
+  assert.equal(noGrade.grades.current.state,'not-graded'); assert.equal(unsampledGrade.grades.current.state,'head-not-sampled')
+  const nativeLow=state.work!.finished.flatMap(group=>group.changes).find(c=>c.key===`${slug}:${low}`)!
+  const nativeHigh=state.work!.finished.flatMap(group=>group.changes).find(c=>c.key===`${slug}:${layer}`)!
+  assert.equal(nativeLow.scoring?.head,firstHead); assert.equal(nativeLow.scoring?.scores.length,5)
+  assert.equal(nativeHigh.scoring,null); assert.equal(nativeHigh.historicalScoring?.head,oldHead)
+  const effectPreview=await success('work','change','refresh-merge',other,twin,oldHead,'--preview')
+  assert.equal(effectPreview.status,'preview'); assert.equal(effectPreview.head,oldHead)
+  assert.notEqual((await run('work','change','refresh-merge',other,twin,oldHead)).code,0,'scripted host never shows/approves a native confirmation')
+  assert.notEqual((await run('work','change','refresh-merge',other,twin,firstHead,'--preview')).code,0,'wrong head does not preview')
+  for(const order of ['easiest','priority','grade','oldest','smallest']) {
+    const view = await open('--section','finished','--order',order)
+    assert.equal(view.work.order,order); assert.equal(useOrderChoice.getState().order,order)
+    assert.ok(currentOrder.includes(`${slug}:${low}`))
+  }
+  const detail = await open('--section','finished','--item',`${slug}:${layer}`,'--head',secondHead,'--part','details')
+  assert.equal(detail.work.item,`${slug}:${layer}`); assert.equal(detail.work.head,secondHead)
+  assert.equal(layerOpen,true); assert.equal(page.activeElement(),layerRow)
+  assert.notEqual((await run('open','work','--section','finished','--item',`${other}:${twin}`,'--head',secondHead,'--json')).code,0)
+  assert.equal(rowActions,0)
+  const folded = await open('--section','finished','--item',`${slug}:${layer}`,'--head',secondHead,'--part','summary')
+  assert.equal(folded.work.part,'summary'); assert.equal(layerOpen,false)
+  replaceOnLayer=true
+  assert.notEqual((await run('open','work','--section','finished','--item',`${slug}:${layer}`,'--head',secondHead,'--part','details','--json')).code,0,'replacement during layer expansion refuses')
+  hostStore.setState(state,true); replaceOnLayer=false
+  assert.equal(rowActions,0)
+  // Scripted host intentionally refuses the native confirmation. Its preview still identifies
+  // an exact mounted navigation destination: no choice or reply is executed by open.
+  const actionArgs=(preview:typeof effectPreview)=>['--section','finished','--project',preview.project,'--item',`${preview.project}:${preview.item}`,'--head',preview.head,'--part','action','--verb',preview.action,'--version',preview.version,'--expires',String(preview.expires)]
+  const nativeAction=await open(...actionArgs(effectPreview))
+  assert.equal(nativeAction.work.menu,'menu'); assert.equal(nativeAction.work.verb,'refresh-merge')
+  assert.equal(nativeAction.work.head,oldHead); assert.equal(nativeAction.work.version,effectPreview.version)
+  assert.equal(page.activeElement().getAttribute('data-work-action-option'),finishedMenuId('refresh-merge'))
+  assert.equal(page.activeElement().getAttribute('data-work-action-armed'),'false')
+  assert.notEqual((await run('open','work',...actionArgs(effectPreview),'--json')).code,0,'an already open menu is not a replay success')
+  closeActionMenu!()
+  const askPreview=await success('work','change','ask-changes',slug,layer,secondHead,'--note','Fixture words only','--preview')
+  const nativeAsk=await open(...actionArgs(askPreview))
+  assert.equal(nativeAsk.work.menu,'inline'); assert.equal(nativeAsk.work.head,secondHead)
+  assert.equal(page.activeElement(),focusedAction); assert.equal(page.activeElement().getAttribute('aria-expanded'),'false')
+  const draftedAsk=await open(...actionArgs(askPreview),'--draft','Fixture words only')
+  assert.equal(draftedAsk.work.drafted,true); assert.equal(draftedAsk.work.menu,'inline')
+  assert.equal(nativeDraft?.value,'Fixture words only'); assert.equal(page.activeElement(),nativeDraft)
+  assert.equal(rowActions,0,'only native reply opener and unsent text were handled')
+  assert.notEqual((await run('open','work',...actionArgs(askPreview),'--draft','Different words','--json')).code,0,'cannot overwrite open draft')
+  assert.equal(nativeDraft?.value,'Fixture words only'); dismissDraft!()
+  assert.notEqual((await run('open','work',...actionArgs({...askPreview,expires:Date.now()-1}),'--json')).code,0,'expired navigation reference')
+  assert.notEqual((await run('open','work',...actionArgs({...askPreview,version:'f'.repeat(64)}),'--json')).code,0,'same-head changed version')
+  assert.equal(rowActions,0)
+  const reviewHandoff=await open('--project',slug,'--section','finished','--item',`${slug}:${low}`,'--head',firstHead,'--part','review')
+  assert.equal(reviewHandoff.work.destination,`review:change:${slug}:${low}`)
+  assert.equal(page.activeElement().getAttribute('data-work-evidence-review'),reviewHandoff.work.destination)
+  assert.equal(rowActions,0,'review preparation remains a focused human handoff')
+  await open('--all-projects')
+  const instructions = await success('work','try',other,twin)
+  assert.equal(instructions.guide.slug,other); assert.equal(instructions.state,'not-ready'); assert.equal(instructions.reason,'No run guide yet.')
+  const trySheet = await open('--item',`${other}:${twin}`,'--part','try-it','--head',oldHead)
+  assert.equal(trySheet.work.item,`${other}:${twin}`); assert.equal(trySheet.overlay,'detail-try-it')
+  assert.equal(guideRequests,0); assert.equal(rowActions,0)
+  popup=undefined; page.changed()
   const load = await open('--section', 'workload', '--item', 'dailyTokens')
   assert.deepEqual(load.work, { tab: 'work', project: null, section: 'workload', item: 'dailyTokens' })
   assert.deepEqual(load.overlayStack, ['detail-workload'])
@@ -198,5 +364,6 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   assert.equal(settingClicks,0)
   await assertOff()
   assert.deepEqual(readMode(home), mode)
+  assert.deepEqual([readItems(home,slug),readItems(home,other)],originalItems)
   assert.deepEqual(state.snapshot.runs, runs, 'navigation must not create even a completed run')
 })

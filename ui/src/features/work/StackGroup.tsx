@@ -9,6 +9,7 @@ import { Grades } from './Grades.tsx'
 import { LayerArrow } from './LayerArrow.tsx'
 import { ReviewBadge } from './parts.tsx'
 import { RowMenu } from './RowMenu.tsx'
+import { finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
 import { useChangeActions } from './row-actions.ts'
 import { clickPressesRow } from './row-press.ts'
 import { sampleAssessmentOf } from './sample-reviews.ts'
@@ -115,6 +116,10 @@ function LayerRow({ layer, live, lowest, onLeaving, opened, onToggle, variants, 
           data-work-main=""
           data-stop=""
           data-layer={change.key}
+          data-work-action-row={live ? change.key : undefined}
+          data-work-action-project={change.slug}
+          data-work-action-version={finishedActionRowVersion(change)}
+          data-work-head={change.head ?? ''}
           tabIndex={-1}
           role="button"
           aria-expanded={opened}

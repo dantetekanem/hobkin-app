@@ -80,6 +80,7 @@ interface ReviewScores {
   /** What proof the review still wanted, in a line, and the commit it scored. */
   missing?: string | null
   head?: string
+  base?: string | null
   /** Who gave them: `change-review` for Change Review's own grades, kept by hobkin (spec 063). An older hobkin sends none. */
   by?: string
 }
@@ -104,6 +105,7 @@ interface ReadyRow {
   size?: { additions: number; deletions: number; files: number } | null
   safety?: Safety | null
   review?: ReviewScores | null
+  historicalReview?: ReviewScores | null
   gap?: string
   holds?: number
   proved?: boolean
@@ -364,6 +366,8 @@ function scoringOf(entry: ReadyRow): HobkinScoring | null {
     scores: SCORE_WORDS.map(([criterion, name]) => ({ name, score: review.scores[criterion]?.score ?? null, evidence: review.scores[criterion]?.evidence ?? '' })),
     floors: review.floors.map(({ criterion, score, needs }) => ({ name: SCORE_WORDS.find(([key]) => key === criterion)?.[1] ?? criterion, score, needs })),
     stale: Boolean(review.stale),
+    ...(review.head ? { head: review.head } : {}),
+    ...(review.base ? { base: review.base } : {}),
   }
 }
 
@@ -474,6 +478,7 @@ export function changeOf(entry: ReadyRow, group: GroupName): FinishedChange {
     safety: entry.safety ? { grade: entry.safety.grade, rating: entry.safety.rating, stale: Boolean(entry.safety.stale) } : null,
     scores: scoreLine(entry),
     scoring: scoringOf(entry),
+    ...(entry.historicalReview ? { historicalScoring: scoringOf({ ...entry, review: entry.historicalReview }) } : {}),
     ...(entry.models ? { models: entry.models } : {}),
     ...(stack ? { stack } : {}),
     proofCheck: proofCheckOf(entry),

@@ -142,10 +142,13 @@ function observe(page: Document): UiDriveObservation {
   const sheet = layers?.top
   const workSheet = screen === 'work' && visible && content && !hold && !native &&
     !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight &&
-    overlayStack.length === 1 && sheet && (sheet.kind === 'detail-queue' || sheet.kind === 'detail-workload' || sheet.kind === 'detail-discover' || sheet.kind === 'detail-new-project') &&
+    overlayStack.length === 1 && sheet && (sheet.kind === 'detail-queue' || sheet.kind === 'detail-workload' || sheet.kind === 'detail-discover' || sheet.kind === 'detail-new-project' || sheet.kind === 'detail-decided' || sheet.kind === 'detail-try-it') &&
     drawn(sheet.node) && reachable(sheet.node) &&
     ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node => node !== sheet.node && !node.matches('[data-agents-dock]') && (drawn(node, true) || node.matches('dialog[open]') || (node.getClientRects().length > 0 && node.hasAttribute('data-starting-style')))) &&
     !page.activeElement?.matches('[role="combobox"][aria-expanded="true"]') ? sheet.kind : undefined
+  const workMenu = screen === 'work' && visible && content && !hold && !native && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight && overlayStack.length === 1 && sheet?.kind === 'menu' && drawn(sheet.node) && reachable(sheet.node) &&
+    ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>node!==sheet.node && !node.matches('[data-agents-dock]') && (drawn(node,true) || node.matches('dialog[open]') || node.getClientRects().length>0 && node.hasAttribute('data-starting-style')))
+    ? sheet.node.getAttribute('data-work-try-popup') ?? undefined : undefined
   const owner = visible && drawn(content) ? content : null
   const nav = main?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Screens"]')
   const controls: UiDriveObservation['controls'] = []
@@ -184,7 +187,7 @@ function observe(page: Document): UiDriveObservation {
     page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
     pane === 'overlay' ? pane : null
   return { canvasWindowClear: Boolean(visible && !hold && !protection && !overlayStack.length), screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
-    workSheet, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
+    workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */

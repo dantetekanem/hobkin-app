@@ -10,6 +10,7 @@ export type WorkTab = 'work' | 'reviews' | 'numbers'
 export interface Listing {
   ask: DecidedAsk
   item: string | null
+  slug?: string
 }
 
 export interface WorkTabState {
@@ -28,7 +29,7 @@ export interface WorkTabState {
   setPeriod: (period: NumbersPeriod) => void
   openList: (ask: DecidedAsk) => void
   /** Marks the change opened from the list. */
-  listed: (item: string) => void
+  listed: (item: string, slug?: string) => void
   closeList: () => void
 }
 
@@ -52,9 +53,9 @@ useWorkTab.setState({
   openNumbers: (at) => set({ tab: 'numbers', at, listing: null }),
   setPeriod: (period) => set({ period }),
   openList: (ask) => set({ listing: { ask, item: null } }),
-  listed: (item) => {
+  listed: (item, slug) => {
     const { listing } = useWorkTab.getState()
-    if (listing) set({ listing: { ...listing, item } })
+    if (listing) set({ listing: { ...listing, item, slug } })
   },
   closeList: () => set({ listing: null }),
 })

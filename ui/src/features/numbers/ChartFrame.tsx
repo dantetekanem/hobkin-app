@@ -12,6 +12,7 @@ import type { ChartStatus } from './chart-kit.ts'
  */
 export interface ChartFrameProps {
   id?: string
+  picked?: string
   title: string
   /** The sentence that says what the chart counts. */
   counts: string
@@ -59,12 +60,13 @@ export function pressProps(onOpen: (() => void) | undefined, onKey?: (event: Key
   } as const
 }
 
-export function ChartFrame({ id, title, counts, figure, summary, status, note, height, readout, spoken, wordsInBox = true, onOpen, onKey, onFocus, onBlur, children }: ChartFrameProps) {
+export function ChartFrame({ id, picked, title, counts, figure, summary, status, note, height, readout, spoken, wordsInBox = true, onOpen, onKey, onFocus, onBlur, children }: ChartFrameProps) {
   const said = useId()
   return (
     <figure id={id} className="m-0 min-w-0">
       <div
         {...pressProps(onOpen, onKey ?? (() => {}))}
+        data-statistics-picked={picked}
         aria-label={`${title}. ${summary}`}
         aria-describedby={said}
         onFocus={onFocus}

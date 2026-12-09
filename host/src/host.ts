@@ -158,6 +158,9 @@ import { homeEvidence, workFrom, workHandlers } from './work.ts'
 import { goalHandlers } from './work-goals.ts'
 import { workQueueHandlers } from './work-queue.ts'
 import { workInspectHttp } from './work-inspect-http.ts'
+import { finishedActionHttp } from './finished-action-http.ts'
+import { FinishedActionControl } from './finished-action-control.ts'
+import { workMetricsHttp } from './work-metrics-http.ts'
 import { WorkControl, type WorkControlSeat } from './work-control.ts'
 import { workControlHttp } from './work-control-http.ts'
 import { reportSettingsHttp } from './report-settings-http.ts'
@@ -168,7 +171,7 @@ import { localTestOf } from './local-test.ts'
 import { catchUpHandlers } from './report-catch-up.ts'
 import { dreamHandlers } from './dream.ts'
 import { newProjectHandlers } from './work-new-project.ts'
-import { metricsHandlers } from './metrics.ts'
+import { metricsReader } from './metrics.ts'
 import { workReader } from './work-items.ts'
 import type { GhCall } from './review/gh.ts'
 import { reviewBrief } from './review/guide.ts'
@@ -772,7 +775,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     const seat = owner.captureExecution()
     if (!server || !home || seat?.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || seat.app.runtime.directory !== dataRootPath) return null
     try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
-    return { home, dataRoot: dataRootPath, epoch: seat.epoch, app: seat.app }
+    return { home, dataRoot: dataRootPath, epoch: seat.epoch, app: seat.app, snapshot: owner.snapshot }
   }
   const serveWorkInspect = workInspectHttp(token, workExecution)
   const projectConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') }
@@ -783,6 +786,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if(!seat) return null
     return {...seat,planners:owner.snapshot?.hobkins ?? [],start:async ({cwd,title,text}) => handlers['hobkin.start']!({cwd,title,text,engine:{kind:'tier',tier:'high'}}), refresh:()=>seat.app.refresh()}
   },projectConfirm)
+  const readWorkMetrics = metricsReader({ data: () => hobkin().runtime.directory, root, reviews })
+  const serveWorkMetrics = workMetricsHttp(token, workExecution, readWorkMetrics)
+  const serveFinishedAction = finishedActionHttp(token, workExecution, new FinishedActionControl({
+    capture: workExecution,
+    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+  }))
   const workControlSeat = (): WorkControlSeat | null => {
     const seat = workExecution()
     if (!seat) return null
@@ -1431,7 +1440,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     }),
     ...workQueueHandlers({ app: hobkin, root: () => hobkin().runtime.directory }),
     // Work in numbers: hobkin's fold of its own records, with the AI reviews the host keeps, kept for a minute (053).
-    ...metricsHandlers({ data: () => hobkin().runtime.directory, root, reviews }),
+    'work.metrics': ({ days }) => readWorkMetrics(days),
     // TLA+ proof runs: read, stopped and repeated through hobkin's own proof functions, when the runtime running has them.
     ...proofHandlers({ keeper: proofs, home: () => hobkin().runtime.directory }),
     // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
@@ -1922,6 +1931,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveAgentLifecycle(request, response) ||
       serveChatSend(request, response) ||
       serveWorkInspect(request, response) ||
+      serveWorkMetrics(request, response) ||
+      serveFinishedAction(request, response) ||
       serveWorkControl(request, response) ||
       serveWorkProjectSetup(request,response) ||
       serveWorkProjectDetail(request,response) ||

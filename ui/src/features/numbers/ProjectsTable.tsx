@@ -82,7 +82,7 @@ const Row = memo(function Row({ row, onOpen }: { row: ProjectRow; onOpen?: () =>
   )
   const line = cn('grid w-full items-center gap-x-3 rounded-xl px-2 text-left', COLUMNS)
   return (
-    <div {...pressProps(onOpen)} aria-label={name} className={cn(line, onOpen && 'pressable')} style={{ height: ROW }}>
+    <div {...pressProps(onOpen)} data-statistics-project={row.slug} aria-label={name} className={cn(line, onOpen && 'pressable')} style={{ height: ROW }}>
       {cells}
     </div>
   )

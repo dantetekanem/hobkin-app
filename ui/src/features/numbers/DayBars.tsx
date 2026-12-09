@@ -64,6 +64,7 @@ export const DayBars = memo(function DayBars({ id, title, counts, figure, days, 
   return (
     <ChartFrame
       id={id}
+      picked={active === null ? '' : `${days[active]}:${days[active]}`}
       title={title}
       counts={counts}
       figure={ready ? figure : undefined}
@@ -82,6 +83,8 @@ export const DayBars = memo(function DayBars({ id, title, counts, figure, days, 
       spoken={active === null ? '' : `${heading}: ${shown.map(({ one }) => `${words(valueOf(one))} ${one.label}`).join(', ')}`}
       onOpen={onOpen ? () => onOpen(active === null ? null : (days[active] ?? null)) : undefined}
       onKey={(event) => {
+        if (event.key === 'Home') { event.preventDefault(); setActive(null); return }
+        if (event.key === 'End') { event.preventDefault(); setActive(count ? count - 1 : null); return }
         const next = stepColumn(event.key, active, count)
         if (next === null) return
         event.preventDefault()

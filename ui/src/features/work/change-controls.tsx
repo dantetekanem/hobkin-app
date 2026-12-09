@@ -5,6 +5,7 @@ import { useStill } from '@/app/still.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { CONFIRM_MS, createTwoClicks } from '@/lib/two-clicks.ts'
 import { cn } from '@/lib/utils.ts'
+import { mountFinishedDraft } from './finished-action-drive.ts'
 import type { HobkinChoice } from './actions.ts'
 
 /** The controls a finished change's row and its open row share: the clamped line, Close without merging asked twice, and the reply box. */
@@ -134,12 +135,22 @@ export function ReplyBox({ busy, onSend, onCancel }: { busy: boolean; onSend: (n
   const [note, setNote] = useState('')
   const field = useRef<HTMLTextAreaElement | null>(null)
   useEffect(() => field.current?.focus({ preventScroll: true }), [])
+  useLayoutEffect(() => {
+    const input = field.current
+    if (!input || note !== '' || busy) return
+    return mountFinishedDraft(input, draft => {
+      if (input.value !== '') return false
+      setNote(previous => previous === '' ? draft : previous)
+      return true
+    })
+  }, [note, busy])
   const words = note.trim()
+  const submit = () => submitReply(note, busy, onSend)
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && words && !busy) {
       event.preventDefault()
-      onSend(words)
+      submit()
     } else if (event.key === 'Escape') {
       // Used here, so the frame leaves it alone.
       event.preventDefault()
@@ -157,6 +168,7 @@ export function ReplyBox({ busy, onSend, onCancel }: { busy: boolean; onSend: (n
     >
       <textarea
         ref={field}
+        data-work-action-draft=""
         rows={2}
         value={note}
         onChange={(event) => setNote(event.target.value)}
@@ -165,9 +177,15 @@ export function ReplyBox({ busy, onSend, onCancel }: { busy: boolean; onSend: (n
         aria-label="The changes to ask for"
         className="min-h-[3.25rem] min-w-0 flex-1 resize-none rounded-2xl border-[1.5px] border-input bg-surface px-3.5 py-2 text-[13px] leading-snug outline-none placeholder:text-muted-foreground focus-visible:border-ring"
       />
-      <Button size="sm" disabled={!words || busy} onClick={() => onSend(words)}>
+      <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+      <Button size="sm" disabled={!words || busy} onClick={submit}>
         Send
       </Button>
     </motion.div>
   )
+}
+
+/** Shared by the native Enter and Send controls. Preparing an input cannot call this. */
+export function submitReply(note: string, busy: boolean, send: (words: string) => void) {
+  if (!busy && note.trim()) send(note.trim())
 }

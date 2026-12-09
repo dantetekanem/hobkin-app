@@ -16,7 +16,11 @@ import { findItem, findProject, nameOf } from './names.mjs';
 import { parseWorkProjectSetup, runWorkProjectSetup } from './project-setup.mjs';
 import { parseWorkProjectDetail, runWorkProjectDetail } from './project-detail.mjs';
 import { parseWorkProjectGoals, runWorkProjectGoals, PROJECT_GOAL_HELP } from './goal-command.mjs';
-import { NAMED_WORK_HELP, isNamedWork, runNamedWork } from './named-commands.mjs';
+import { showChange } from './change-access.mjs';
+import { requestGuideCommand, tryItPreview } from './guide-access.mjs';
+import { finishedActionAccess } from './finished-actions-access.mjs';
+import { runMetricsAccess } from './metrics-access.mjs';
+import { NAMED_WORK_HELP, isNamedWork, runNamedWork, hostContext } from './named-commands.mjs';
 import { ownerReadiness } from './offline-owner-view.mjs';
 import { oneRead } from './one-read.mjs';
 import { fileFirstPair, setShipFirst } from './pairs.mjs';
@@ -43,6 +47,14 @@ const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   status (default), running, queue      mode, agents, plan and holds
   projects [--state state], items [project] [--state state]
   ready [explicit], pr <project> <item>  what can land, and why not; a local PR
+  guide PROJECT [study], guide request PROJECT, try PROJECT ITEM
+    Piped guide request study records a legacy study on project 'request'; no pipe requests project 'study'.
+  change show PROJECT ITEM [--actions|--grades]  saved finished change, quality evidence
+  change refresh-merge PROJECT ITEM FULL_HEAD [--preview]  exact protected handoff (does not merge)
+  change merge|merge-pr|review-again|rebase|done|decline|close-without-merge P I SHA [--preview]
+  change reply|ask-changes P I SHA --note TEXT [--preview]  native handoff; awaiting-user is not execution
+    Preview records the offered version and expiry. Confirmation approves the exact native handoff only; reply/ask may fill an empty unsent draft. It never sends words or runs the action.
+  metrics --days 7|30|90 [--project P --chart C --from D --to D]
   review [project item], search <text>  recent/requested review; find work
   attention, offers, watching, signals <project>  user steps, offers and signals
   yolo [project], proofs [land]        YOLO mode; proof work, or land it now
@@ -373,6 +385,22 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
   if(goal) return runWorkProjectGoals(requestedRoot,goal);
   if (isNamedWork([action, ...args])) return runNamedWork(requestedRoot, [action, ...args]);
   const root = resolveDataRoot(requestedRoot);
+  if (action === 'guide' && args[0] === 'request' && args.length >= 2) {
+    // Before the request subcommand existed, the literal project "request" could
+    // record a study using these exact words. Nonblank stdin keeps that meaning.
+    if (args.length === 2 && args[1] === 'study' && input && !input.isTTY) {
+      const report = await readText(input);
+      if (report.trim()) return guideCommand(root, args, [report]);
+      return requestGuideCommand(root, args.slice(1));
+    }
+    return requestGuideCommand(root, args.slice(1), input);
+  }
+  if (action === 'try') {
+    if (args.length !== 2) throw Error('Usage: hobkin work try PROJECT ITEM');
+    return tryItPreview(root, ...args);
+  }
+  if (action === 'change') return args[0] === 'show' ? showChange(root, args.slice(1)) : finishedActionAccess(args, await hostContext(requestedRoot));
+  if (action === 'metrics') return runMetricsAccess(requestedRoot, args, hostContext);
   switch (action) {
     case undefined: return workStatus(root);
     case 'help': return HELP;

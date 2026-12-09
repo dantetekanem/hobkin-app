@@ -49,7 +49,7 @@ export function ProofChipList({ chips, inRow = true, stacked = false }: { chips:
 
   return (
     <ul aria-label="Proof" className={cn('flex gap-2', stacked ? 'flex-col items-start' : 'flex-wrap')}>
-      {chips.map(({ id, label, tone, lands }) => {
+      {chips.map(({ id, label, tone, lands }, index) => {
         const look = LOOK[tone]
         const dot = <span aria-hidden="true" className={cn('size-2 rounded-full', look.dot)} />
         return (
@@ -58,6 +58,7 @@ export function ProofChipList({ chips, inRow = true, stacked = false }: { chips:
               <button
                 type="button"
                 {...(inRow ? { tabIndex: -1, 'data-row-control': '' } : { 'data-stop': '' })}
+                data-work-proof-run={chips.findIndex((chip) => chip.id === id) === index ? id : undefined}
                 title="hobkin ran this check itself. Opens the run."
                 // "Proof fails" opens at the proof tree's first failed step, a broken model at the trace's break.
                 onClick={() => openRunAmong(id, siblings, lands)}
@@ -95,6 +96,7 @@ export function ProofCheckLine({ check }: { check: { line: string; run: string }
         type="button"
         tabIndex={-1}
         data-row-control=""
+        data-work-proof-score-run={check.run}
         title="Opens the run"
         onClick={() => openRunAmong(check.run)}
         className="rounded font-semibold text-ok-fg underline-offset-2 hover:underline"

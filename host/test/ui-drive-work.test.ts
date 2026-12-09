@@ -69,3 +69,32 @@ test('public CLI parser and receipt decoder refuse mismatched or unsolicited Wor
   returned = view
   for (const ordinary of generic) await assert.rejects(runUiDrive(home,{action:ordinary,json:true}), /Invalid UI receipt/)
 })
+
+test('new exact routes reject a counterfeit destination, action option, or source receipt', () => {
+  const head = 'a'.repeat(40), version = 'b'.repeat(64)
+  const expires = Date.now() + 50_000
+  const scope = ['work','--section','finished','--project','alpha','--item','alpha:123','--head',head]
+  const result = (part:string, rest:string[] = []) => parseUiDrive('open',[...scope,'--part',part,...rest]) as {action:UiDriveAction}
+  assert.throws(() => result('action',['--verb','merge','--version',version]), /Invalid/)
+  assert.throws(() => result('proof'), /Invalid/)
+  assert.throws(() => result('pr',['--run','some-run']), /Invalid/)
+  const menu = result('action',['--verb','merge','--version',version,'--expires',String(expires)])
+  assert.ok(isUiDriveAction(menu.action))
+  const base={screen:'work',revision:1,visible:true,focus:null,selection:null,overlay:'menu',overlayStack:['menu']}
+  const {kind,...selector}=menu.action as Extract<UiDriveAction,{kind:'open-work'}>
+  const work={...selector,tab:'work',menu:'menu'}
+  assert.ok(isUiDriveView({...base,work}))
+  assert.equal(isUiDriveView({...base,overlay:null,overlayStack:[],work:{...work,menu:'inline'}}),false)
+  const proof = result('proof',['--run','run-a']).action as Extract<UiDriveAction,{kind:'open-work'}>
+  const {kind:ignored,...proofSelector}=proof
+  const proofView={...base,screen:'proof',selection:'run-a',selectedEntity:{kind:'proof',id:'run-a'},overlay:null,overlayStack:[],work:{...proofSelector,tab:'work',destination:'proof:run-a'}}
+  assert.ok(isUiDriveView(proofView))
+  assert.equal(isUiDriveView({...proofView,selectedEntity:{kind:'proof',id:'run-b'}}),false)
+  assert.equal(isUiDriveView({...proofView,screen:'work'}),false)
+  const stats = parseUiDrive('open',['work','--tab','statistics','--chart','projects','--project','alpha','--follow']) as {action:UiDriveAction}
+  assert.ok(isUiDriveAction(stats.action))
+  const follow={...base,screen:'project',selection:'alpha',selectedEntity:{kind:'project',id:'alpha'},overlay:null,overlayStack:[],work:{tab:'statistics',chart:'projects',project:'alpha',days:30,follow:true}}
+  assert.ok(isUiDriveView(follow))
+  assert.equal(isUiDriveView({...follow,selection:'some-item'}),false)
+  assert.equal(isUiDriveView({...follow,work:{...follow.work,return:true}}),false)
+})

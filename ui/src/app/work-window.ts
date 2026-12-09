@@ -7,17 +7,14 @@ import { statusLine } from '@/features/work/work-status.ts'
 import { listedAgents } from '@/features/hobkins/list.ts'
 import { queueSignature } from '@/features/work/queue-sheet.ts'
 
-export interface WorkDestination {
-  tab?: 'work' | 'reviews' | 'statistics'
-  project?: string | null
-  section?: 'working' | 'queue' | 'finished' | 'workload' | 'allowance' | 'hold' | 'discovery' | 'new-project'
-  item?: string
-}
-
-export interface WorkReceipt extends WorkDestination {
-  tab: NonNullable<WorkDestination['tab']>
-}
-export type WorkLanding = ShellLanding & { receipt?: WorkReceipt; expectedOverlay?: 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' }
+import type { WorkDestination, WorkReceipt, WorkOverlay } from '#shared/protocol/ui-drive-work.ts'
+import { openMountedStatistics } from './statistics-window.ts'
+import { finishedActionSelection, finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
+import { makeFinishedActionMenu, makeFinishedDraft } from '@/features/work/finished-action-drive.ts'
+import { finishedEvidenceSelection, finishedEvidenceControl, proofEvidenceReceipt } from '@/features/work/finished-evidence-drive.ts'
+import { tryItSelection, openTryItMenu, readTryItReceipt, tryItVersion } from '@/features/work/try-it-drive.ts'
+export type { WorkDestination, WorkReceipt }
+export type WorkLanding = ShellLanding & { receipt?: WorkReceipt; expectedOverlay?: WorkOverlay; expectedTryMenu?: string; expectedRoute?: string }
 
 type Drawn = (node: Element | null | undefined) => node is HTMLElement
 const source = () => {
@@ -33,9 +30,10 @@ function unique(scope: ParentNode, selector: string, attribute?: string, value?:
 
 /** The ordinary Work screen and its real controls perform every step. The receipt is a predicate on the mounted window. */
 export function openMountedWork(action: WorkDestination, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): WorkLanding | undefined {
+  if (action.tab === 'statistics' && (action.days !== undefined || action.chart || action.project !== undefined || action.item || action.from || action.to || action.follow || action.return)) return openMountedStatistics(action, before, page, drawn, reachable, mayAct)
   const origin = source()
   if (!origin || !mayAct() || !before.visible || !before.owner || before.overlay || before.overlayStack?.length || before.surface) return
-  const { project, section, item } = action
+  const { project, section, item, part, order, head, verb, version, expires, run, draft } = action
   const tab = action.tab === 'statistics' ? 'numbers' : action.tab ?? 'work'
   if ((project !== undefined || section === 'working' || section === 'queue' || section === 'finished') && tab !== 'work') return
   if (item !== undefined && !section) return
@@ -44,8 +42,21 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   if(section==='discovery'&&item&&!discoveryIdentity) return
   if (project && origin.work!.projects.filter(row => row.slug === project).length !== 1) return
   if (section === 'allowance' && (!item || origin.work!.allowance?.at !== item)) return
-  if (section === 'finished' && item && origin.work!.finished.flatMap(group => group.changes).filter(change => change.key === item && (!project || project === change.slug)).length !== 1) return
+  const exactFinished = (host: NonNullable<ReturnType<typeof source>>) => host.work!.finished.flatMap(group => group.changes).filter(change => change.key === item && (!project || project === change.slug))
+  const initialChange = section === 'finished' && item ? exactFinished(origin) : []
+  if (section === 'finished' && item && (initialChange.length !== 1 || head && initialChange[0]!.head !== head)) return
+  const finishedVersion = initialChange[0] && tryItVersion(initialChange[0])
+  const tryVersion = part === 'try-it' && item ? tryItSelection(origin.work!, item) : undefined
+  if (part === 'try-it' && !tryVersion) return
 
+  const change = initialChange[0]
+  if (part === 'action' && (!change || !head || !item || !verb || !version || !expires || expires <= Date.now() || expires > Date.now() + 60_000 || finishedActionSelection(origin.work!, change.slug, item, head, verb) !== version)) return
+  const evidencePart = part === 'proof' || part === 'review' || part === 'pr' ? part : undefined
+  const evidenceVersion = evidencePart && change ? finishedActionRowVersion(change) : undefined
+  const evidence = evidencePart && change ? finishedEvidenceSelection(change, origin.proofs, evidencePart, run) : undefined
+  if (evidencePart && !evidence) return
+  let actionDestination: 'menu'|'inline'|undefined
+  let proofDeparted = false
   const view = useView.getState()
   if (view.screen !== 'work') view.openScreen('work') // unlike a fresh menu visit, retain the way back
   if (!mayAct()) return
@@ -70,7 +81,10 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
     if (page.activeElement === node) return true
     node.focus({ preventScroll: true }); return false // require a later observation after focus moves
   }
-  let opened: 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' | undefined
+  let opened: WorkOverlay | undefined
+  let finishedOwner: HTMLElement | undefined
+  let layerOwner: HTMLElement | undefined
+  let tryMenuOwner: HTMLElement | undefined
   let rootOwner: HTMLElement | undefined
   let contentOwner: HTMLElement | object | undefined = before.screen === 'work' ? before.owner : undefined
   let pinnedTab: HTMLElement | undefined
@@ -79,9 +93,38 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   let settingOwner: HTMLElement | undefined
   let chosenProject: string | undefined
   let selectedHold: string | undefined
+  const exactMenu = part === 'action' && change && item && head && verb && version && expires ? makeFinishedActionMenu({ page, key:item, project:change.slug, head, verb, version, expires, drawn, reachable, mayAct:currentAction, clickTrigger:click }) : undefined
+  const draftLanding = draft && verb && change && expires ? makeFinishedDraft(draft, verb, () => currentAction() && Date.now() < expires && finishedActionSelection(source()!.work!, change.slug, item!, head!, verb) === version, present, click, page) : undefined
+  const trySourcePinned = () => {
+    const content = unique(page, '[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]')
+    const root = content && unique(content, '[data-work-drive-root]')
+    if (!root?.isConnected || root !== rootOwner || content !== contentOwner || !finishedOwner?.isConnected || !tryMenuOwner?.isConnected) return false
+    const selected = [...root.querySelectorAll<HTMLElement>('[role="tab"][data-ui-drive-tab]')].filter(node => node.getAttribute('aria-selected') === 'true')
+    const chip = unique(root, '[role="radio"][data-slug][aria-checked="true"]')
+    return selected.length === 1 && selected[0] === pinnedTab && chip === pinnedChip && chip?.getAttribute('data-slug') === chosenProject
+  }
   const verify: ShellLanding = observed => {
     const current = source()
-    if (!mayAct() || !current || current.epoch !== origin.epoch || current.home !== origin.home || !observed.visible || observed.screen !== 'work' || observed.routeKey !== 'work' || useView.getState().screen !== 'work') return false
+    if (!mayAct() || !current || current.epoch !== origin.epoch || current.home !== origin.home || !observed.visible) return false
+    const exactChanges = change ? exactFinished(current) : []
+    const liveChange = exactChanges.length === 1 ? exactChanges[0] : undefined
+    if (part === 'action' && (!change || !head || !item || !verb || !expires || expires <= Date.now() || finishedActionSelection(current.work!, change.slug, item, head, verb) !== version)) return false
+    if (evidencePart && (!liveChange || current.work!.projects.filter(p=>p.slug===liveChange.slug).length !== 1 || finishedActionRowVersion(liveChange) !== evidenceVersion || finishedEvidenceSelection(liveChange, current.proofs, evidencePart, run) !== evidence)) return false
+    if (proofDeparted) return !!change && !!head && !!run && observed.screen === 'proof' && observed.routeKey === 'proof' && observed.selectedEntity?.kind === 'proof' && observed.selectedEntity.id === run && useView.getState().screen === 'proof' && useView.getState().openProof === run && !!observed.owner && 'querySelectorAll' in observed.owner && !observed.overlay && !observed.overlayStack?.length && !observed.surface && proofEvidenceReceipt(observed.owner as HTMLElement, change.slug, change.item, head, run, drawn)
+    if (observed.screen !== 'work' || observed.routeKey !== 'work' || useView.getState().screen !== 'work') return false
+    if (finishedVersion) {
+      const changes = exactFinished(current)
+      if (changes.length !== 1 || tryItVersion(changes[0]!) !== finishedVersion || part === 'try-it' && tryItSelection(current.work!, item!) !== tryVersion) return false
+    }
+    if (observed.workMenu && observed.workMenu === landing.expectedTryMenu && exactMenu && trySourcePinned()) {
+      if (!exactMenu.focus()) return false
+      actionDestination='menu'; return true
+    }
+    if (opened === 'detail-try-it') return !!item && !!tryVersion && observed.workSheet === opened && trySourcePinned() && readTryItReceipt(page, item, tryVersion, drawn, reachable)
+    if (observed.workMenu && observed.workMenu === landing.expectedTryMenu && part === 'try-it' && item && finishedOwner && tryMenuOwner && trySourcePinned()) {
+      openTryItMenu(page, tryMenuOwner, item, click, () => { landing.expectedOverlay = opened = 'detail-try-it'; landing.expectedTryMenu = undefined })
+      return false
+    }
     if (project && current.work!.projects.filter(row => row.slug === project).length !== 1) return false
     if (opened) {
       if (chosenProject && current.work!.projects.filter(row => row.slug === chosenProject).length !== 1) return false
@@ -193,12 +236,70 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
     }
     const area = unique(root, '[data-work-section]', 'data-work-section', section)
     if (!area) return false
+    if (section === 'finished' && order) {
+      const sorted = unique(area, '[data-order]', 'data-order', order)
+      if (!sorted) return false
+      if (sorted.getAttribute('aria-checked') !== 'true') { click(sorted); return false }
+      if (!present(sorted)) return false
+    }
     if (!item) return focus(area)
     const marker = section === 'working' ? 'data-agent-node' : 'data-change'
     if (section === 'working' && listedAgents(current.snapshot).filter(agent => agent.id === item && !agent.durable).length !== 1) return false
     if (section === 'finished' && current.work!.finished.flatMap(group => group.changes).filter(change => change.key === item && (!chosenProject || change.slug === chosenProject)).length !== 1) return false
     const row = unique(area, `[${marker}]`, marker, item)
-    return !!row && focus(row)
+    if (section !== 'finished') return !!row && focus(row)
+    const layer = unique(area, '[data-layer]', 'data-layer', item)
+    const actualHead = initialChange[0]?.head ?? ''
+    if (layer && (layer.getAttribute('data-work-head') !== actualHead || layerOwner && layerOwner !== layer)) return false
+    if (layer) layerOwner ??= layer
+    if (layerOwner && !layer) return false
+    if (part === 'summary' && layer) {
+      if (layer.getAttribute('aria-expanded') !== 'false') { click(layer); return false }
+      if (row) return false
+      return focus(layer)
+    }
+    if (!row && layer && layer.getAttribute('aria-expanded') === 'false') { click(layer); return false }
+    if (!row || row.getAttribute('data-work-head') !== actualHead || finishedOwner && row !== finishedOwner) return false
+    finishedOwner ??= row
+    if (draftLanding && part === 'action') {
+      if (row.getAttribute('data-work-action-project') !== change?.slug || row.getAttribute('data-work-action-version') !== version) return false
+      if (row.getAttribute('data-work-expanded') !== 'true') { const toggle = unique(row, '[data-work-detail-toggle]'); if (toggle) click(toggle); return false }
+      if (!draftLanding(row)) return false
+      actionDestination = 'inline'; return true
+    }
+    if (exactMenu && part === 'action' && layer && (verb === 'reply' || verb === 'ask-changes')) {
+      const detail = unique(area,'[data-work-action-inline-row]','data-work-action-inline-row',item)
+      if (!detail || !exactMenu.focusInline(layer,detail)) return false
+      actionDestination='inline'; return true
+    }
+    if (exactMenu && part === 'action') {
+      const opener = layer ?? row
+      if (tryMenuOwner && tryMenuOwner !== opener) return false
+      tryMenuOwner = opener
+      landing.expectedTryMenu = item
+      exactMenu.open(opener); return false
+    }
+    if ((part === 'details' || part === 'summary' || evidencePart) && row.getAttribute('data-work-expanded') !== String(part === 'details' || !!evidencePart)) {
+      const toggle = unique(row, '[data-work-detail-toggle]')
+      if (toggle) click(toggle)
+      return false
+    }
+    if (evidencePart && evidence) {
+      if (row.getAttribute('data-work-action-version') !== evidenceVersion || row.getAttribute('data-work-action-project') !== change?.slug) return false
+      const control=finishedEvidenceControl(row,evidencePart,evidence)
+      if (!control) return false
+      if (evidencePart !== 'proof') return focus(control)
+      click(control,()=>{ proofDeparted=true;landing.expectedRoute='proof' }); return false
+    }
+    if (part === 'try-it') {
+      const opener = layer ?? row
+      if (tryMenuOwner && tryMenuOwner !== opener) return false
+      tryMenuOwner = opener
+      landing.expectedTryMenu = item
+      openTryItMenu(page, opener, item, click, () => { landing.expectedOverlay = opened = 'detail-try-it'; landing.expectedTryMenu = undefined })
+      return false
+    }
+    return focus(row)
   }
   const landing: WorkLanding = observed => {
     if (!verify(observed)) return false
@@ -207,8 +308,10 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
       ...(tab === 'work' ? { project: chosenProject || null } : {}),
       ...(section ? { section } : {}),
       ...(item !== undefined ? { item } : selectedHold ? { item: selectedHold } : {}),
+      ...(part ? { part } : {}), ...(actionDestination ? {verb,version,expires,menu:actionDestination,...(draftLanding ? {drafted:true as const} : {})} : {}), ...(evidence ? {destination:evidence,...(run ? {run}: {})} : {}), ...(order ? { order } : {}), ...(initialChange[0]?.head && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(initialChange[0].head) ? { head: initialChange[0].head } : {}),
     }
     return true
   }
+  landing.expectedRoute = 'work'
   return landing
 }

@@ -59,7 +59,7 @@ export function parseArguments(args) {
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
   while ((['home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
-    if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
+    if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || options.command === 'open' && options.args[0] === 'work' && flag === '--draft' || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
@@ -82,8 +82,9 @@ export function parseArguments(args) {
   let namedWork = false;
   while (values.length) {
     const flag = values.shift();
-    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]) || ['project','discover','setup','goal'].includes(flag);
-    if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
+    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]) || ['project', 'discover', 'setup', 'goal', 'change', 'metrics', 'try'].includes(flag);
+    if (namedWork && options.args[0] === 'change' && flag === '--note' && values.length) options.args.push(flag, values.shift());
+    else if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
     } else if (options.command === 'reports' && !options.args.length && ['--title','--cwd'].includes(flag)) {

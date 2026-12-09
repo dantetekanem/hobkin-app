@@ -6,17 +6,32 @@ export interface WorkDestination {
   project?: string | null;
   section?: typeof WORK_SECTIONS[number];
   item?: string;
+  part?: 'summary' | 'details' | 'try-it' | 'action' | 'proof' | 'review' | 'pr';
+  head?: string;
+  verb?: string;
+  version?: string;
+  expires?: number;
+  draft?: string;
+  run?: string;
+  follow?: true;
+  return?: true;
+  order?: 'easiest' | 'priority' | 'grade' | 'oldest' | 'smallest';
+  days?: number;
+  chart?: string;
+  from?: string;
+  to?: string;
 }
-export interface WorkReceipt extends WorkDestination { tab: NonNullable<WorkDestination['tab']> }
+export interface WorkReceipt extends WorkDestination { tab: NonNullable<WorkDestination['tab']>; menu?: 'menu'|'inline'; drafted?: true; destination?: string }
 export type OpenWorkAction = { kind: 'open-work' } & WorkDestination;
-export type WorkOverlay = 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project';
+export type WorkOverlay = 'menu' | 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' | 'detail-decided' | 'detail-try-it';
 export interface UiDriveWorkView {
-  screen: 'work';
+  screen: 'work' | 'project' | 'proof';
   visible: true;
   revision: number;
   focus: null;
   overlay: WorkOverlay | null;
-  selection: null;
+  selection: string | null;
+  selectedEntity?: {kind:'project'|'proof';id:string};
   overlayStack: WorkOverlay[];
   work: WorkReceipt;
 }
@@ -24,7 +39,7 @@ export function isWorkDestination(value: unknown): value is WorkDestination;
 export function isUiDriveWorkAction(value: unknown): value is OpenWorkAction;
 export function isWorkReceipt(value: unknown): value is WorkReceipt;
 export function matchesWorkReceipt(action: unknown, receipt: unknown): receipt is WorkReceipt;
-export function workOverlay(section: WorkDestination['section']): WorkOverlay | null;
+export function workOverlay(section: WorkDestination['section'], receipt?: WorkReceipt): WorkOverlay | null;
 export function isUiDriveWorkView(view: unknown): view is UiDriveWorkView;
 export function projectWorkWindowView(action: unknown, view: unknown, token?: string): UiDriveWorkView;
 export function parseOpenWorkArgs(args: readonly string[]): {action: OpenWorkAction | {kind:'open'; screen:'work'}; json:boolean};

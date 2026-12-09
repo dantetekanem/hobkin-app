@@ -82,7 +82,7 @@ export interface UiDriveControl {
 }
 
 /** Read-only semantic observations; none of these IDs can be dispatched as actions. */
-export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'] as const
+export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided', 'detail-try-it'] as const
 export type UiDriveOverlay = typeof UI_DRIVE_OVERLAYS[number]
 export const UI_DRIVE_TABS = [...screens, 'reviews', 'numbers'] as const
 export type UiDriveTab = typeof UI_DRIVE_TABS[number]

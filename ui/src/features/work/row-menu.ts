@@ -47,3 +47,17 @@ export function menuItemsOf(change: Pick<FinishedChange, 'choices' | 'pr' | 'lef
   if (canReply) items.push({ id: 'reply', kind: 'reply', label: change.left ? 'Reply to its note' : 'Ask for changes' })
   return items
 }
+
+/** The ordinary menu click. A confirmation's first human click arms it; dismissal clears it in RowMenu. */
+export function activateMenuItem(item: MenuItem, confirming: boolean, handlers: {
+  review: () => void; open: () => void; again: () => void; reply: () => void; arm: (id: string) => void
+  choose: (choice: NonNullable<MenuItem['choice']>) => void
+}) {
+  if (item.disabled) return
+  if (item.kind === 'review') handlers.review()
+  else if (item.kind === 'open') handlers.open()
+  else if (item.kind === 'again') handlers.again()
+  else if (item.kind === 'reply') handlers.reply()
+  else if (item.kind === 'confirm' && !confirming) handlers.arm(item.id)
+  else if (item.choice) handlers.choose(item.choice)
+}
