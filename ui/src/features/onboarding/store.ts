@@ -17,8 +17,11 @@ interface SetupState {
   claude: boolean
   /** Goes up each time the setup is opened again, so it starts over from its first bubble. */
   run: number
+  /** A named window inspection must not trigger the story's default first-run installer. */
+  automaticTools: boolean
 
   openSetup: () => void
+  openForInspection: () => void
   /** One move of the story, for what is known about this Mac now. */
   tell: (event: TaleEvent, facts: Facts) => void
   /** Keeps an answer, and the story goes on from the question it answered. */
@@ -50,6 +53,7 @@ export const useSetup = create<SetupState>()((set, get) => ({
   pi: null,
   claude: false,
   run: 0,
+  automaticTools: true,
 
   openSetup: () =>
     set({
@@ -57,8 +61,13 @@ export const useSetup = create<SetupState>()((set, get) => ({
       origin: 'again',
       tale: startTale(),
       answers: NOTHING_ANSWERED,
+      automaticTools: true,
       run: get().run + 1,
     }),
+  openForInspection: () => {
+    if (get().open) return
+    set({ open: true, origin: 'again', tale: startTale(), answers: NOTHING_ANSWERED, automaticTools: false, run: get().run + 1 })
+  },
   tell: (event, facts) => set({ tale: tellOn(get().tale, event, get().answers, facts) }),
   answer: (change, facts) => {
     const answers = { ...get().answers, ...change }

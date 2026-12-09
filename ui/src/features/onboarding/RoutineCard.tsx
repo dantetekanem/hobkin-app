@@ -1,10 +1,11 @@
 import { Check, Lock } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { cardRows, changeFields, checkChange, FULL_LINE, type Card, type CardChanges, type ChangeField, type ChangePart } from './cards.ts'
+import { cardRows, changeFields, checkChange, FULL_LINE, templateKey, type Card, type CardChanges, type ChangeField, type ChangePart } from './cards.ts'
+import { bindSuggestionEdit } from './suggestions-offer.ts'
 import './story.css'
 
 /** A card's three buttons, by their place in its footer. Left and Right keep the same place on the next card. */
@@ -57,6 +58,11 @@ function editsFrom(fields: readonly ChangeField[]): Edits {
  */
 export function RoutineCard({ card, index, mark, changes, work, full, changing, onKeep, onChange, onDrop, onSave, onCancel, width, height, still }: RoutineCardProps) {
   const titleId = useId()
+  const article = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (!article.current || changing) return
+    return bindSuggestionEdit(article.current, card, changes, onSave)
+  }, [card, changes, changing, onSave])
   const fields = changeFields(card, changes)
   const [edits, setEdits] = useState<Edits>(() => editsFrom(fields))
   const [problem, setProblem] = useState<string | null>(null)
@@ -95,8 +101,15 @@ export function RoutineCard({ card, index, mark, changes, work, full, changing, 
 
   return (
     <article
+      ref={article}
       aria-labelledby={titleId}
       data-card={index}
+      data-suggestion-card={templateKey(card)}
+      data-suggestion-title={card.title}
+      data-suggestion-cadence={changes.recurrence ?? card.recurrence}
+      data-suggestion-exclusions={changes.skips ?? card.skips ?? ''}
+      data-suggestion-editing={String(changing)}
+      data-suggestion-refused={String(full)}
       data-mark={mark ?? undefined}
       className="tale-glassy tale-glass tale-card flex flex-col rounded-[26px] p-4 pb-3"
       style={{ width, height }}

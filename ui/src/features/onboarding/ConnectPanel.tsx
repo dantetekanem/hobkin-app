@@ -60,6 +60,7 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
   return (
     <motion.section
       aria-label="Connect a subscription"
+      data-setup-signin-surface="account"
       initial={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(28px) scale(0.96)' }}
       animate={{ opacity: 1, transform: LANDED, transition: { transform: spring.rise, opacity: tween.enter } }}
       exit={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(14px) scale(0.98)', transition: tween.exit }}
@@ -88,14 +89,14 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
             </div>
           ) : null}
           {provider ? (
-            <Button ref={primary} size="lg" className="h-12 px-7 text-[15px]" onClick={() => run(runCommand('signin.start', { provider: provider.id }))}>
+            <Button data-setup-provider={provider.id} data-setup-provider-route="sign-in" ref={primary} size="lg" className="h-12 px-7 text-[15px]" onClick={() => run(runCommand('signin.start', { provider: provider.id }))}>
               {problem ? 'Try again' : 'Connect OpenAI (ChatGPT subscription)'}
             </Button>
           ) : (
             <p className="max-w-[46ch] rounded-2xl bg-card px-4 py-2.5 text-center text-[13px] leading-relaxed shadow-panel">Pi does not list the OpenAI sign-in here, so connect with an API key.</p>
           )}
           {provider ? (
-            <Button variant="ghost" size="lg" className="px-3.5" aria-expanded={keys} onClick={() => setKeys((open) => !open)}>
+            <Button data-setup-api-key-list-toggle variant="ghost" size="lg" className="px-3.5" aria-expanded={keys} onClick={() => setKeys((open) => !open)}>
               {keys ? 'Hide the API keys' : 'Use an API key'}
             </Button>
           ) : null}

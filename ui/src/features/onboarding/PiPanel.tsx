@@ -172,6 +172,7 @@ export function PiPanel({ pi, onState, onDone, onBusy, still }: PiPanelProps) {
             <button
               type="button"
               aria-label={commandCopied ? 'Copied' : 'Copy'}
+              data-setup-mac-pi-control="copy-command"
               onClick={() => copyText(pi.installCommand, copiedCommand)}
               className="grid size-7 shrink-0 place-items-center rounded-full outline-offset-1 transition-[transform,background-color] duration-[140ms] ease-out hover:bg-surface-2 active:scale-[0.97]"
             >
@@ -190,7 +191,7 @@ export function PiPanel({ pi, onState, onDone, onBusy, still }: PiPanelProps) {
       {stuck ? (
         <div className="flex items-center gap-3 px-2">
           <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-muted-foreground">A coding agent can do this for you. Give it this prompt, then press Look again.</p>
-          <Button variant="outline" size="sm" className="px-3" onClick={() => copyText(agentPrompt(pi, lastFailure), copiedPrompt)}>
+          <Button variant="outline" size="sm" className="px-3" data-setup-mac-pi-control="prompt" onClick={() => copyText(agentPrompt(pi, lastFailure), copiedPrompt)}>
             {promptCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
             {promptCopied ? 'Copied' : 'Copy a prompt for an agent'}
           </Button>
@@ -204,16 +205,16 @@ export function PiPanel({ pi, onState, onDone, onBusy, still }: PiPanelProps) {
           </Button>
         ) : null}
         {stuck && !byHand ? (
-          <Button variant="outline" size="lg" className="px-3.5" disabled={running || checking} onClick={() => void lookAgain()}>
+          <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-pi-control="look-again" disabled={running || checking} onClick={() => void lookAgain()}>
             {checking ? 'Looking' : 'Look again'}
           </Button>
         ) : null}
         {byHand ? (
-          <Button ref={primary} size="lg" className="min-w-[132px] px-4 text-[14px]" disabled={checking} onClick={() => void lookAgain()}>
+          <Button ref={primary} size="lg" className="min-w-[132px] px-4 text-[14px]" data-setup-mac-pi-control="look-again" disabled={checking} onClick={() => void lookAgain()}>
             {checking ? 'Looking' : 'Look again'}
           </Button>
         ) : (
-          <Button ref={primary} size="lg" className="min-w-[132px] px-4 text-[14px]" disabled={running || checking} onClick={() => void install(run.state === 'failed' ? run.at : 0)}>
+          <Button ref={primary} size="lg" className="min-w-[132px] px-4 text-[14px]" data-setup-mac-pi-control={run.state === 'failed' ? 'retry' : 'install'} disabled={running || checking} onClick={() => void install(run.state === 'failed' ? run.at : 0)}>
             {running ? 'Installing' : run.state === 'failed' ? 'Try again' : 'Install'}
           </Button>
         )}

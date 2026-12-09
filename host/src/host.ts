@@ -22,6 +22,7 @@ import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
 import type { RawData, WebSocket } from 'ws'
 import { CLOSE, PROTOCOL_VERSION, type ClientMessage, type HelloMessage, type HostMessage, type OwnerState } from '#shared/protocol/messages.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
+import { preOwnerSetupEpoch } from '#shared/protocol/setup-admission.ts'
 import { shownFacts } from '#shared/protocol/timings.ts'
 import type { StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 import type { HobkinApplication } from 'hobkin/src/cli/application.mjs'
@@ -544,6 +545,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     { captureExecution: () => live ? owner.captureExecution() : null },
     appearance,
   )
+  let setupOwnerStarted = false
+  let setupSignInStatus: string = 'unknown'
+  let setupSignInGeneration = 0
   const signIn = new SignIn({
     access,
     // Nothing opens the user's browser unless the caller hands an opener in: only a live host does (main.ts).
@@ -552,13 +556,20 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     log,
     keychain: options.keychain ?? process.platform === 'darwin',
     onChange: () => {
+      if (setupSignInStatus !== signIn.state.status) {
+        setupSignInStatus = signIn.state.status
+        setupSignInGeneration++
+      }
       publish()
       openWhenReady()
     },
   })
   // A real model needs an account before hobkin can open its conversation. The script answers anyone.
   const openWhenReady = () => {
-    if (!live || signIn.state.status === 'signed-in') owner.start()
+    if (!live || signIn.state.status === 'signed-in') {
+      setupOwnerStarted = true
+      owner.start()
+    }
   }
   // Integrations reads Pi's MCP servers only when asked, through Pi's own code, and hides their secrets before anything is sent.
   // TLA+ proof runs, read from hobkin's home when its files change (050-tla-proofs).
@@ -764,6 +775,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     reviewedControls: (id, screen) => loadedIntegrations.reviewedScreens(server?.port ?? 0).find(row => row.integration === id && row.id === screen)?.controls,
     integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),
     collectionLifetime: (id, collection) => loadedIntegrations.operatorCollectionLifetime(id, collection),
+    captureSetupEpoch: () => {
+      if (!server || !desktop || !live || setupOwnerStarted || owner.app || owner.snapshot || owner.captureExecution() || !operatorHome.current(uiDrive.home, dataRootPath)) return null
+      const epoch = preOwnerSetupEpoch(owner.wireState(), signIn.state, root)
+      return epoch && JSON.stringify([epoch, setupSignInGeneration])
+    },
     captureEpoch: () => {
       if (owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath) return null
       try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
@@ -1428,7 +1444,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     // A work computer's launcher, asked for and kept in the config (025-onboarding), then the main conversation starts behind it.
     'setup.launcher': async ({ command }) => {
       if (!live) throw new Unavailable('This is the scripted development host, so no launcher is kept. Start the host with --live to use one.')
-      await useLauncher(command, { ...(await configDeps(root)), restart: () => owner.restart() })
+      await useLauncher(command, { ...(await configDeps(root)), restart: () => {
+        setupOwnerStarted = true
+        return owner.restart()
+      } })
       return readPi()
     },
     ...projectsHandlers(),
@@ -2111,7 +2130,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       startEvidence()
       for (const turn of turns.catchUp()) send(socket, turn)
       if (questions.current()) send(socket, { type: 'ask', question: questions.current() })
-      uiDrive.open(socket, request.url)
+      uiDrive.open(socket, request.url, request.headers.origin === APP_ORIGIN)
       socket.on('message', (data) => void receive(socket, data))
       // With nobody connected, nobody is there. hobkin then keeps its questions for later.
       socket.on('close', () => {

@@ -38,7 +38,7 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
   const said = note.state === 'said' ? note : null
 
   return (
-    <div ref={root} className="h-full overflow-y-auto overscroll-contain">
+    <div ref={root} data-setup-signin-surface={said ? 'first-model-note' : 'connect'} className="h-full overflow-y-auto overscroll-contain">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-6 pt-14 pb-12">
         <motion.header variants={rise} initial="hidden" animate="shown" className="flex items-center gap-4">
           {face ? <Hob mood={said ? 'celebrating' : signingIn ? 'listening' : 'hello'} size={72} stage="var(--card)" /> : null}
@@ -51,7 +51,7 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
         </motion.header>
         {said ? (
           <div>
-            <Button data-stop size="lg" autoFocus onClick={readFirstModelsNote}>
+            <Button data-stop data-setup-signin-control="first-model-go-on" size="lg" autoFocus onClick={readFirstModelsNote}>
               Go on
             </Button>
           </div>

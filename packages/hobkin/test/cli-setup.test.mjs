@@ -446,9 +446,12 @@ test('hobkin setup is a report: it exits 0 with things missing, and changes noth
   assert.deepEqual(readdirSync(root), []);
 });
 
-test('hobkin setup takes no other arguments, and help lists it', async () => {
+test('hobkin setup keeps diagnostics while rejecting unknown named controls and exposing help', async () => {
   const output = { text: '', write(text) { this.text += text; } };
-  await assert.rejects(main(['setup', 'extra'], output), /Unknown or incomplete option: extra/);
+  await assert.rejects(main(['setup', 'extra'], output), /Invalid setup command/);
   assert.equal(await main(['--help'], output), 0);
   assert.match(output.text, /^ {2}setup {2}/m);
+  assert.equal(await main(['setup','--help'], output),0);
+  assert.match(output.text,/setup status/);
+  assert.match(output.text,/setup needs/);
 });

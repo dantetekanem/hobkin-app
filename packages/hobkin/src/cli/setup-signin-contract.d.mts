@@ -1,0 +1,13 @@
+import type { ModelsState } from '../../../../shared/protocol/models.ts';
+export type SigninRoute='sign-in'|'api-key'|'cloud';
+export type ObservedProvider={id:string;connected:boolean;routes:SigninRoute[];modelAvailable:boolean};
+export type SetupSigninControl='cancel'|'reopen-link'|'prompt-finish'|'keychain-reference'|'keychain-confirm'|'keychain-not-now'|'first-model-go-on';
+export const setupSigninControls: readonly SetupSigninControl[];
+export type SetupSigninAction={kind:'setup-signin-window';op:'controls'}|{kind:'setup-signin-window';op:'focus';control:SetupSigninControl;offer:string}|{kind:'setup-signin-window';op:'list'}|{kind:'setup-signin-window';op:'status';provider:string}|{kind:'setup-signin-window';op:'connect';provider:string;route:SigninRoute};
+export type SetupSigninReceipt={op:'controls';offer:string;controls:SetupSigninControl[]}|{op:'focus';control:SetupSigninControl;offer:string;outcome:'awaiting-human'}|{op:'list';source:'host-observed';providers:ObservedProvider[]}|{op:'status';source:'host-observed';provider:string;providers:ObservedProvider[]}|{op:'connect';provider:string;route:SigninRoute;outcome:'awaiting-human'};
+export const SETUP_SIGNIN_HELP:string;
+export function parseSetupSigninArgs(args:string[]):{action:SetupSigninAction;json:boolean}|undefined;
+export function isSetupSigninAction(value:unknown):value is SetupSigninAction;
+export function isSetupSigninView(value:unknown):boolean;
+export function matchesSetupSigninView(action:unknown,value:unknown):boolean;
+export function providerObservation(state:ModelsState|null):ObservedProvider[]|null;

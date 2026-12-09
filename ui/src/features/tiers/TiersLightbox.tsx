@@ -60,6 +60,7 @@ import { SLOT_ROLES, chooseSlot, shownSlot, slotModelId, slotName, type SlotEdit
 import { scrollToShow } from './list-scroll.ts'
 import { useModelChoices } from './models.ts'
 import { useTiers, type TierTarget } from './store.ts'
+import { bindModelPicker, type PickerState, type PickerOwner } from './picker-window.ts'
 
 type PickerTarget = TierTarget | `${TierId}/${SlotRole}`
 
@@ -77,6 +78,7 @@ export function TiersLightbox() {
 
   useEffect(() => {
     if (wasOpen.current && !open) {
+      setPicking(null)
       requestAnimationFrame(() => {
         if (document.activeElement === document.body) focusHome()
       })
@@ -84,7 +86,7 @@ export function TiersLightbox() {
     wasOpen.current = open
   }, [open])
 
-  useHostTiers()
+  const hostTiersSource = useHostTiers()
 
   return (
     <Dialog.Root
@@ -111,7 +113,7 @@ export function TiersLightbox() {
             'data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms]',
           )}
         >
-          {open ? <TiersForm picking={picking} setPicking={setPicking} /> : null}
+          {open ? <TiersForm picking={picking} setPicking={setPicking} hostTiersSource={hostTiersSource} /> : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -127,13 +129,19 @@ function useHostTiers() {
   const link = useHost((state) => state.link)
   const live = useHost(isLive)
   const source = useHost((state) => `${state.home}\n${state.epoch}`)
+  const [readSource, setReadSource] = useState<string|null>(null)
 
   useEffect(() => {
     if (!hasHost || link !== 'open') return
     let current = true
+    setReadSource(null)
     readTiers().then(
       (host) => {
-        if (current) useTiers.getState().receiveHostTiers(host)
+        if (current) {
+          useTiers.getState().receiveHostTiers(host)
+          // An unset lead leaves the native UI on its illustrative fallback; it is not a saved choice.
+          setReadSource(host.lead.model ? source : null)
+        }
       },
       // A host from before tiers.read leaves the window as it was. Apply then says what fixes it.
       () => {},
@@ -142,11 +150,19 @@ function useHostTiers() {
       current = false
     }
   }, [hasHost, link, live, source])
+  return readSource
 }
 
-function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void }) {
+function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void; hostTiersSource:string|null }) {
   const saved = useTiers((state) => state.config)
   const slots = useTiers((state) => state.slots)
+  const form = useRef<HTMLDivElement>(null)
+  const hostIdentity = useHost(state=>`${state.home}\n${state.epoch}`)
+  const hostCatalog = useHost(state=>state.models)
+  const observedMain = useHost(state=>state.snapshot.main)
+  const latestPicking = useRef<PickerTarget|null>(null)
+  const [search, setSearch] = useState('')
+  const [active, setActive] = useState(0)
   const [slotEdits, setSlotEdits] = useState<SlotEdits>({})
   const savedReview = useTiers((state) => state.review)
   const follows = useTiers((state) => state.follows)
@@ -199,7 +215,8 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   // taken off it go to the host's Claude Code settings. When the host refuses any, its reason shows here and the window
   // stays open on the draft.
   const apply = async () => {
-    if (applying) return
+    if (applying || picking) return
+    observation.current = null
     setProblem(null)
     if (!hasHost) return applyTiers(draft, review, slotEdits)
     const leadChanged = draft.lead.model !== saved.lead.model || draft.lead.effort !== saved.lead.effort
@@ -320,8 +337,63 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
     setTouched(true)
   }
 
+  const offered = slotTarget ? slotChoices : pickerModels
+  const found = filterModels(offered, search)
+  const openPicker = (target: PickerTarget) => {
+    setSearch('')
+    const parts = target.includes('/') ? target.split('/') as [TierId, SlotRole] : null
+    const tier = target as TierTarget
+    const available = parts ? slotChoices : [...models,
+      ...(claudeGroup(tier, claudeCode)?.offered ? claudeChoices() : []),
+      ...(antigravityGroup(tier, agyState)?.offered ? agyModels : [])]
+    const current = parts ? slotModelId(slotOf(...parts)) : settingOf(tier).model
+    setActive(Math.max(0, available.findIndex(model=>model.id===current)))
+    setPicking(target)
+  }
+  // Only a committed render is addressable. A changed catalog, local edit, or host binding
+  // invalidates old observations even when the same model's label is still on screen.
+  const pickerIdentity = useRef<{draft: string; revision: number; generation: number; signature: string; catalog: unknown[] } | null>(null)
+  const observation = useRef<PickerState | null>(null)
+  const actionRef = useRef<PickerOwner['act']>(() => {})
+  useLayoutEffect(() => {
+    latestPicking.current = picking
+    const catalog = [hostIdentity, hostCatalog, models, claudeCode, agyState]
+    const old = pickerIdentity.current
+    const generation = old && old.catalog.every((source, index) => source === catalog[index]) ? old.generation : (old?.generation ?? 0) + 1
+    const bindings = (of:(target:TierTarget)=>Pick<ShownTier,'model'|'effort'>) => Object.fromEntries(TARGETS.map(target => {const {model,effort}=of(target);return [target,{model,effort}]})) as PickerState['values']
+    const values = bindings(settingOf)
+    const savedValues = bindings(target=>target==='lead'?saved.lead:(shownClaude(savedClaude,target)??shownAntigravity(savedAntigravity,target)??shownTier({config:saved,follows,checks},target)))
+    const activeLead = observedMain ? {model:observedMain.model,effort:observedMain.effort} : null
+    const base = {generation, target:tierTarget, search:tierTarget?search:'', highlight:tierTarget?found[Math.min(active, Math.max(0, found.length-1))]?.id??null:null, options:tierTarget?found.map(model=>model.id):[], values, saved:savedValues, activeLead}
+    const signature = JSON.stringify([base, picking, draft, review, slotEdits, claudeEdits, agyEdits, applying, problem])
+    const identity = {draft:old?.draft ?? crypto.randomUUID(), generation, revision:(old?.revision ?? 0) + Number(old?.signature !== signature), signature, catalog}
+    pickerIdentity.current = identity
+    observation.current = applying || slotTarget || !hostCatalog || hostTiersSource!==hostIdentity ? null : {...base,draft:identity.draft,revision:identity.revision}
+    actionRef.current = action => {
+      // Consume this committed revision before scheduling a new one.
+      observation.current = null
+      if(action.op==='status')return
+      if(action.op==='cancel')return closePicker()
+      if(action.op==='target')return openPicker(action.target)
+      if(action.op==='back')return setPicking(null)
+      if(action.op==='search'){setSearch(action.search);setActive(0);return}
+      if(action.op!=='highlight'&&action.op!=='choose')return
+      const index=found.findIndex(model=>model.id===action.model)
+      if(index<0)return
+      if(action.op==='highlight')return setActive(index)
+      chooseModel(action.target,found[index]!)
+    }
+  })
+  const closePicker = () => useTiers.getState().closeTiers()
+  useLayoutEffect(() => {
+    const root = form.current?.closest<HTMLElement>('[data-ui-tiers-picker]')
+    if(!root)return
+    const owner:PickerOwner = {state:()=>observation.current,act:action=>actionRef.current(action)}
+    return bindModelPicker(root,owner)
+  }, [])
+
   return (
-    <div className="flex min-h-0 flex-col">
+    <div ref={form} className="flex min-h-0 flex-col">
       <header className="px-8 pt-7 pb-5">
         <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Models for delegated work</Dialog.Title>
         <Dialog.Description className="mt-1.5 max-w-[60ch] text-[14px] text-muted-foreground">
@@ -351,13 +423,13 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
                 name={modelName(settingOf(target), choices)}
                 movedFrom={moved[target]}
                 autoFocus={target === (focus ?? 'lead')}
-                onPickModel={() => setPicking(target)}
+                onPickModel={() => openPicker(target)}
                 onEffort={(effort) => chooseEffort(target, effort)}
                 onFollow={(again) => follow(target, again)}
                 children={target !== 'lead' ? <div className="space-y-2 border-t border-border pt-2">
                   {SLOT_ROLES.every((role) => slotOf(target, role).follows === 'tier') && <p className="text-[11px] text-muted-foreground">Both follow this tier.</p>}
                   {SLOT_ROLES.map((role) => <SlotRow key={role} tier={target} role={role} slot={slotOf(target, role)} models={choices}
-                    onPick={() => setPicking(`${target}/${role}`)} onFollow={() => editSlot(target, role, null)}
+                    onPick={() => openPicker(`${target}/${role}`)} onFollow={() => editSlot(target, role, null)}
                     onEffort={(model, effort) => editSlot(target, role, chooseSlot(model, effort).binding)} />)}
                   {SLOT_ROLES.some((role) => slotOf(target, role).engine === 'external') && <p className="text-[11px] text-muted-foreground">Choosing a model moves that slot off its profile; the profile is kept.</p>}
                 </div> : null}
@@ -384,8 +456,12 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
               models={slotTarget ? slotChoices : pickerModels}
               notes={slotTarget ? [] : pickerNotes}
               current={slotTarget ? slotModelId(slotOf(...slotTarget)) : settingOf(picking as TierTarget).model}
-              onChoose={(model) => slotTarget ? pickSlot(...slotTarget, model) : chooseModel(picking as TierTarget, model)}
-              onBack={() => setPicking(null)}
+              onChoose={(model) => {if(latestPicking.current===picking)slotTarget ? pickSlot(...slotTarget, model) : chooseModel(picking as TierTarget, model)}}
+              onBack={() => {if(latestPicking.current===picking)setPicking(null)}}
+              search={search}
+              setSearch={value=>{if(latestPicking.current===picking)setSearch(value)}}
+              active={active}
+              setActive={value=>{if(latestPicking.current===picking)setActive(value)}}
             />
           ) : null}
         </AnimatePresence>
@@ -402,7 +478,7 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
           </p>
         )}
         <Dialog.Close render={<Button variant="ghost" />}>Cancel</Dialog.Close>
-        <Button data-tip-use="tiers" disabled={!changed || applying} onClick={() => void apply()}>
+        <Button data-tip-use="tiers" disabled={!changed || applying || picking !== null} onClick={() => void apply()}>
           {applying ? 'Applying' : 'Apply'}
           <Kbd className="bg-foreground/10 text-primary-foreground">⌘↵</Kbd>
         </Button>
@@ -617,15 +693,17 @@ interface ModelListProps {
   notes: readonly { group: string; choices: ModelChoice[]; note: string }[]
   /** The model chosen now, when it is one Pi names. */
   current: string | null
+  search: string
+  setSearch: (search:string)=>void
+  active:number
+  setActive:(active:number)=>void
   onChoose: (model: ModelChoice) => void
   onBack: () => void
 }
 
 /** The model list for one card. It slides up over the cards, inside the lightbox. */
-function ModelList({ target, role, models, notes, current, onChoose, onBack }: ModelListProps) {
-  const [search, setSearch] = useState('')
+function ModelList({ target, role, models, notes, current, onChoose, onBack, search, setSearch, active, setActive }: ModelListProps) {
   const found = useMemo(() => filterModels(models, search), [models, search])
-  const [active, setActive] = useState(() => Math.max(0, models.findIndex((model) => model.id === current)))
   const at = Math.min(active, Math.max(0, found.length - 1))
   const label = target === 'lead' ? 'hobkin' : `${TIER_INFO[target].label}${role ? role === 'read' ? ' Reads' : ' Writes' : ''}`
   const providers = [...new Set(found.map((model) => model.provider))]
@@ -666,7 +744,7 @@ function ModelList({ target, role, models, notes, current, onChoose, onBack }: M
               setActive(0)
             }}
             onKeyDown={(event) => {
-              if (event.key === 'ArrowDown') setActive(Math.min(found.length - 1, at + 1))
+              if (event.key === 'ArrowDown') setActive(Math.max(0, Math.min(found.length - 1, at + 1)))
               else if (event.key === 'ArrowUp') setActive(Math.max(0, at - 1))
               else if (event.key === 'Enter' && found[at]) onChoose(found[at])
               else return

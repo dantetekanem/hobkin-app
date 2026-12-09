@@ -2,6 +2,11 @@ import { isSkillsDriveAction, isSkillsDriveView, type SkillsDriveAction, type Sk
 import { isExtensionsDriveAction, isExtensionsDriveView, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, isMemoryDriveView, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
 import { isMemoryNowDriveAction, isMemoryNowDriveView, type MemoryNowDriveAction, type MemoryNowDriveReceipt } from 'hobkin/src/cli/memory-now-drive-contract.mjs'
+import { isModelPickerAction, isModelPickerView, type ModelPickerAction, type ModelPickerReceipt } from 'hobkin/src/cli/model-picker-window-contract.mjs'
+import { isSetupControlsAction, isSetupControlsView, type SetupControlsAction, type SetupControlsReceipt } from 'hobkin/src/cli/setup-controls-contract.mjs'
+import { isSetupMacAction, isSetupMacView, type SetupMacAction, type SetupMacReceipt } from 'hobkin/src/cli/setup-mac-contract.mjs'
+import { isSetupSigninAction, isSetupSigninView, type SetupSigninAction, type SetupSigninReceipt } from 'hobkin/src/cli/setup-signin-contract.mjs'
+import { isSetupSuggestionsAction, isSetupSuggestionsView, type SetupSuggestionsAction, type SetupSuggestionsReceipt } from 'hobkin/src/cli/setup-suggestions-contract.mjs'
 import { isBackupWindowAction, isBackupWindowView, type BackupWindowAction, type BackupWindowReceipt } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, isPresentationView, type PresentationAction, type PresentationReceipt } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -81,7 +86,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -166,6 +171,11 @@ export interface UiDriveView {
   home?: HomeProjection
   homeChoice?: HomeChoice
   homeGuide?: HomeGuide
+  modelPicker?: ModelPickerReceipt
+  setupControls?: SetupControlsReceipt
+  setupMac?: SetupMacReceipt
+  setupSignin?: SetupSigninReceipt
+  setupSuggestions?: SetupSuggestionsReceipt
   setupProject?: SetupProjectAction
   workflowTarget?: WorkflowTargetReceipt
   routineExact?: RoutineExactReceipt
@@ -247,6 +257,11 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'browser-chrome': return isBrowserChromeAction(value)
     case 'canvas-toolbar': return isCanvasToolbarAction(value)
     case 'open-file': return isFileWindowAction(value)
+    case 'model-picker-window': return isModelPickerAction(value)
+    case 'setup-controls-window': return isSetupControlsAction(value)
+    case 'setup-mac-window': return isSetupMacAction(value)
+    case 'setup-signin-window': return isSetupSigninAction(value)
+    case 'setup-suggestions-window': return isSetupSuggestionsAction(value)
     case 'setup-project-window': return isSetupProjectAction(value)
     case 'home-guide': return keys(value,'kind','surface','op') && (value.surface==='tour' && ['show','open','next','back','skip','done'].includes(value.op as string) || value.surface==='tip' && ['show','close'].includes(value.op as string))
     case 'home-show': return keys(value, 'kind')
@@ -405,6 +420,11 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'voice')) return isVoiceWindowView(value)
   if (Object.hasOwn(value, 'browserChrome')) return isBrowserChromeView(value)
   if (Object.hasOwn(value, 'canvasToolbar')) return isCanvasToolbarView(value)
+  if (Object.hasOwn(value,'modelPicker')) return isModelPickerView(value)
+  if (Object.hasOwn(value,'setupControls')) return isSetupControlsView(value)
+  if (Object.hasOwn(value,'setupMac')) return isSetupMacView(value)
+  if (Object.hasOwn(value,'setupSignin')) return isSetupSigninView(value)
+  if (Object.hasOwn(value,'setupSuggestions')) return isSetupSuggestionsView(value)
   if (Object.hasOwn(value,'setupProject')) return isSetupProjectView(value)
   if (Object.hasOwn(value,'homeGuide')) return isHomeGuideView(value)
   if (Object.hasOwn(value,'homeChoice')) return isHomeChoiceView(value)

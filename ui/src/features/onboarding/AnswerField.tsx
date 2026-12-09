@@ -108,6 +108,7 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
         <input
           ref={field}
           data-setup-project-input={projectFolder ? '' : undefined}
+          data-setup-mac-launcher={ask.field.kind === 'launcher' ? '' : undefined}
           id={id}
           type={ask.type}
           value={value}

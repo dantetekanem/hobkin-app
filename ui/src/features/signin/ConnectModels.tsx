@@ -126,7 +126,7 @@ function ProviderRow({ provider, route, run }: { provider: ProviderAccess; route
   const detail = route === 'signIn' ? provider.signIn?.label : route === 'apiKey' ? provider.apiKey?.env[0] : provider.cloud?.label
 
   return (
-    <li className="rounded-2xl transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2/60">
+    <li data-setup-key-help-open={open} className="rounded-2xl transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2/60">
       <div className="flex items-center gap-3 px-3 py-2">
         <div className="min-w-0 flex-1">
           <div className="truncate font-heading text-[15px] font-medium">{provider.name}</div>
@@ -136,14 +136,14 @@ function ProviderRow({ provider, route, run }: { provider: ProviderAccess; route
           provider.connected ? (
             <Connected on />
           ) : (
-            <Button data-stop size="lg" onClick={() => void run(runCommand('signin.start', { provider: provider.id }))}>
+            <Button data-stop data-setup-provider={provider.id} data-setup-provider-route="sign-in" size="lg" onClick={() => void run(runCommand('signin.start', { provider: provider.id }))}>
               Sign in
             </Button>
           )
         ) : (
           <>
             <Connected on={provider.connected} />
-            <Button data-stop variant="ghost" aria-expanded={open} onClick={() => setOpen((now) => !now)}>
+            <Button data-stop data-setup-provider={provider.id} data-setup-provider-route={route === 'apiKey' ? 'api-key' : 'cloud'} variant="ghost" aria-expanded={open} onClick={() => setOpen((now) => !now)}>
               How
               <ChevronDown className={cn('size-3.5 transition-transform duration-[220ms] ease-out', open && 'rotate-180')} aria-hidden="true" />
             </Button>
@@ -245,16 +245,16 @@ function KeychainSteps({ provider, keychain, name, run }: KeychainStepsProps) {
       ) : step === 'asking' || step === 'adding' ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="pr-1">This adds that one line to Pi's auth.json and changes nothing else there.</span>
-          <Button data-stop disabled={step === 'adding'} onClick={() => void add()}>
+          <Button data-stop data-setup-signin-control="keychain-confirm" disabled={step === 'adding'} onClick={() => void add()}>
             Add it
           </Button>
-          <Button data-stop variant="ghost" disabled={step === 'adding'} onClick={() => setStep('ready')}>
+          <Button data-stop data-setup-signin-control="keychain-not-now" variant="ghost" disabled={step === 'adding'} onClick={() => setStep('ready')}>
             Not now
           </Button>
         </div>
       ) : (
         <div>
-          <Button data-stop variant="secondary" onClick={() => setStep('asking')}>
+          <Button data-stop data-setup-signin-control="keychain-reference" variant="secondary" onClick={() => setStep('asking')}>
             Add the line to Pi
           </Button>
         </div>
@@ -280,6 +280,7 @@ export function SigningIn({ signIn, onAnswer, onCancel }: SigningInProps) {
           href={authUrl}
           target="_blank"
           rel="noopener noreferrer"
+          data-setup-signin-control="reopen-link"
           data-stop
           className="self-start rounded-full text-[14px] underline decoration-border-strong underline-offset-2 transition-colors duration-[160ms] ease-[ease] hover:decoration-foreground"
         >
@@ -293,7 +294,7 @@ export function SigningIn({ signIn, onAnswer, onCancel }: SigningInProps) {
         </p>
       ) : null}
       <div>
-        <Button data-stop variant="ghost" onClick={onCancel}>
+        <Button data-stop data-setup-signin-control="cancel" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -341,7 +342,7 @@ function PromptField({ prompt, onAnswer }: { prompt: SignInPrompt; onAnswer: (va
           spellCheck={false}
           className="h-9 min-w-0 flex-1"
         />
-        <Button data-stop type="submit" variant="secondary" size="lg" disabled={!value.trim()}>
+        <Button data-stop data-setup-signin-control="prompt-finish" type="submit" variant="secondary" size="lg" disabled={!value.trim()}>
           Finish
         </Button>
       </div>

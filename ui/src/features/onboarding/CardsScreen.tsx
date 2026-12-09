@@ -1,12 +1,13 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type WheelEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type WheelEvent } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { changeCard, dropCard, keepCard, keptLine, type CardPicks, type GoalCards } from './cards.ts'
+import { changeCard, dropCard, keepCard, keptLine, templateKey, type CardPicks, type GoalCards } from './cards.ts'
 import { CARD_BUTTONS, RoutineCard, type CardButton } from './RoutineCard.tsx'
+import { bindSuggestionOffer } from './suggestions-offer.ts'
 import './story.css'
 
 /** The part of the window the cards may take, in window pixels: beside hobkin, never over it. */
@@ -97,6 +98,10 @@ function cardButtonOf(element: Element): CardButton {
  * Nothing is written here: the story sends what was kept once the cards are done. See _specs/044-goal-first-setup.
  */
 export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, onBack, still }: CardsScreenProps) {
+  const surface = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    if (surface.current) return bindSuggestionOffer(surface.current, group)
+  }, [group])
   const row = useRef<HTMLDivElement | null>(null)
   const swipe = useRef({ sum: 0, until: 0 })
   const [moreShown, setMoreShown] = useState(false)
@@ -207,8 +212,11 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
 
   return (
     <motion.div
+      ref={surface}
       role="group"
       aria-label="Routine cards"
+      data-setup-suggestions={group.goal}
+      data-suggestions-more={String(moreShown)}
       onKeyDown={onKeyDown}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1, transition: tween.enter }}
@@ -234,11 +242,12 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
             const place = index < group.starters.length ? index : index - group.starters.length
             return (
               <motion.div
-                key={card.id}
+                key={templateKey(card)}
                 className={cn('shrink-0', before && 'pointer-events-none')}
                 inert={before}
                 aria-hidden={before || undefined}
                 data-before={before || undefined}
+                data-suggestion-in-view={String(index >= start && index < start + fit)}
                 onFocusCapture={() => show(index)}
                 {...cardMotion({ before, place, still })}
               >
@@ -274,15 +283,15 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
       <div className="mt-4 flex shrink-0 items-center gap-2" style={{ height: BAR - 16, width: barWidth }}>
         {/* The arrows keep their place, and show only while there are more cards than fit. */}
         <div className={cn('flex items-center gap-1', !moves && 'invisible')}>
-          <Button size="icon-lg" variant="outline" aria-label="Cards before" disabled={!moves || start === 0} tabIndex={-1} onClick={() => setFirst(start - 1)} className="bg-card/60">
+          <Button size="icon-lg" variant="outline" aria-label="Cards before" data-suggestions-action="previous" disabled={!moves || start === 0} tabIndex={-1} onClick={() => setFirst(start - 1)} className="bg-card/60">
             <ChevronLeft aria-hidden="true" />
           </Button>
-          <Button size="icon-lg" variant="outline" aria-label="Cards after" disabled={!moves || start >= lastStart} tabIndex={-1} onClick={() => setFirst(start + 1)} className="bg-card/60">
+          <Button size="icon-lg" variant="outline" aria-label="Cards after" data-suggestions-action="next" disabled={!moves || start >= lastStart} tabIndex={-1} onClick={() => setFirst(start + 1)} className="bg-card/60">
             <ChevronRight aria-hidden="true" />
           </Button>
         </div>
         {group.more.length > 0 && !moreShown ? (
-          <Button size="lg" variant="ghost" onClick={openMore} className="text-[13.5px]">
+          <Button size="lg" variant="ghost" data-suggestions-action="more" onClick={openMore} className="text-[13.5px]">
             More for this goal
           </Button>
         ) : null}
@@ -296,7 +305,7 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
         <span role="status" className={cn('rounded-full bg-card/70 px-3 py-1 font-heading text-[13px] font-medium whitespace-nowrap text-foreground tabular-nums', wide ? 'ml-3' : 'ml-auto')}>
           {keptLine(picks)}
         </span>
-        <Button size="lg" className="min-w-[96px] px-4 text-[14px]" onClick={onDone}>
+        <Button size="lg" className="min-w-[96px] px-4 text-[14px]" data-suggestions-action="done" onClick={onDone}>
           Done
         </Button>
       </div>

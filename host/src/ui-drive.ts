@@ -3,6 +3,11 @@ import { isSkillsDriveAction, matchesSkillsDrive } from 'hobkin/src/cli/skills-d
 import { isExtensionsDriveAction, matchesExtensionsDrive } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, matchesMemoryDrive } from 'hobkin/src/cli/memory-drive-contract.mjs'
 import { isMemoryNowDriveAction, matchesMemoryNowDrive } from 'hobkin/src/cli/memory-now-drive-contract.mjs'
+import { isModelPickerAction, matchesModelPickerView } from 'hobkin/src/cli/model-picker-window-contract.mjs'
+import { isSetupControlsAction, matchesSetupControlsView } from 'hobkin/src/cli/setup-controls-contract.mjs'
+import { isSetupMacAction, matchesSetupMacView } from 'hobkin/src/cli/setup-mac-contract.mjs'
+import { isSetupSigninAction, matchesSetupSigninView } from 'hobkin/src/cli/setup-signin-contract.mjs'
+import { isSetupSuggestionsAction, matchesSetupSuggestionsView } from 'hobkin/src/cli/setup-suggestions-contract.mjs'
 import { isBackupWindowAction, matchesBackupWindow } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNouns } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -38,6 +43,7 @@ import { isHistoryWindowAction, matchesHistoryWindow } from 'hobkin/src/cli/hist
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from '#shared/protocol/ui-drive-collection.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt } from '#shared/protocol/ui-drive-ludicrous.ts'
 import { canApplyLayout, isUiDriveLayoutAction, isUiDriveLayoutView, matchesLayoutChange, type LayoutReceipt } from '#shared/protocol/ui-drive-layout.ts'
+import { isPreOwnerSetupAction } from '#shared/protocol/setup-admission.ts'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
@@ -65,6 +71,7 @@ export type UiDriveResult = { ok: true; windowId: string; home: string; view: Ui
 interface WindowSeat {
   id: string
   epoch: string | null
+  setupAllowed: boolean
   revision: number
   /** Still set after a timeout: until its receipt or disconnect we cannot know this window has finished. */
   outstanding: string | null
@@ -86,7 +93,8 @@ interface Pending {
   reviewedDeclaration?: string
   reviewedLifetime?: AbortSignal
   canonicalHome: string
-  epoch: string
+  epoch: string | null
+  setupEpoch?: string
   yoloOffer?: YoloChoiceOffer
   expires: number
   collectionLifetime?: AbortSignal
@@ -170,6 +178,7 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
 export class UiDrive {
   private readonly root: string
   private readonly captureEpoch: () => string | null
+  private readonly captureSetupEpoch?: () => string | null
   private readonly historyEpoch?: () => string | null
   private readonly integrationActive?: (id: string) => boolean
   private readonly reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined
@@ -184,9 +193,10 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, historyEpoch, integrationActive, reviewedControls, reviewedScreenLifetime, collectionLifetime, workflowGuard, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined; reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, captureSetupEpoch, historyEpoch, integrationActive, reviewedControls, reviewedScreenLifetime, collectionLifetime, workflowGuard, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; captureSetupEpoch?: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined; reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
+    this.captureSetupEpoch = captureSetupEpoch
     this.historyEpoch = historyEpoch
     this.integrationActive = integrationActive
     this.reviewedControls = reviewedControls
@@ -232,14 +242,14 @@ export class UiDrive {
   }
 
   /** Called only after the host's usual origin + token admission. Voice and browser paths never opt in. */
-  open(socket: WebSocket, address: string | undefined): void {
+  open(socket: WebSocket, address: string | undefined, setupAllowed = false): void {
     const url = new URL(address ?? '/', 'http://127.0.0.1')
     const ui = url.searchParams.getAll('ui')
     if (this.closed || url.pathname !== '/' || ui.length !== 1 || ui[0] !== '1') return
     if (this.pending) this.finish(this.pending, uiDriveFailure('stale'))
     this.workflowObservations?.revoke()
     for (const seat of this.seats.values()) { seat.chrome = null; seat.yoloChoices = null }
-    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null, chrome: null, yoloChoices: null })
+    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), setupAllowed, revision: -1, outstanding: null, layout: null, chrome: null, yoloChoices: null })
     socket.once('close', () => {
       this.workflowObservations?.revoke()
       this.seats.delete(socket)
@@ -273,6 +283,11 @@ export class UiDrive {
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-goal-window' && !isUiDriveGoalWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-project-window' && !isUiDriveProjectWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'model-picker-window' && !isModelPickerAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'setup-controls-window' && !isSetupControlsAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'setup-mac-window' && !isSetupMacAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'setup-signin-window' && !isSetupSigninAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'setup-suggestions-window' && !isSetupSuggestionsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'setup-project-window' && !isSetupProjectAction(action)) return uiDriveFailure('invalid')
     if (action.kind==='open-yolo' && !isYoloWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
@@ -307,7 +322,12 @@ export class UiDrive {
     seat.yoloChoices = null // Consume the offer before any later validation can fail.
     const epoch = this.captureEpoch()
     if ((action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'question-window') && (!epoch || this.historyEpoch?.() !== epoch)) return uiDriveFailure('stale')
-    if (!epoch) return uiDriveFailure('unavailable')
+    if (!epoch) {
+      if (!seat.setupAllowed || seat.epoch !== null || !isPreOwnerSetupAction(action) || this.seats.size !== 1) return uiDriveFailure('unavailable')
+      const setupEpoch = this.captureSetupEpoch?.()
+      if (!setupEpoch) return uiDriveFailure('unavailable')
+      return this.runSetup(action, canonicalHome, socket, seat, setupEpoch)
+    }
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
     const workflowGuard=action.kind==='workflow-target' ? this.workflowGuard?.(action) : undefined
@@ -353,6 +373,22 @@ export class UiDrive {
     })
   }
 
+  /** Use the same single outstanding request slot but never manufacture a chat execution. */
+  private runSetup(action: UiDriveAction, canonicalHome: string, socket: WebSocket, seat: WindowSeat, setupEpoch: string): Promise<UiDriveResult> {
+    seat.layout = null
+    seat.chrome = null
+    const expires = performance.now() + this.timeoutMs
+    const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
+    return new Promise(resolve => {
+      const call: Pending = { socket, seat, request, beforeLayout: null, canonicalHome, epoch: null, setupEpoch, expires, resolve,
+        timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs) }
+      this.pending = call
+      seat.outstanding = request.id
+      try { socket.send(JSON.stringify(request), error => { if (error) this.finish(call, uiDriveFailure('unavailable')) }) }
+      catch { this.finish(call, uiDriveFailure('unavailable')) }
+    })
+  }
+
   receipt(socket: WebSocket, message: unknown, raw: RawData | string): void {
     const seat = this.seats.get(socket)
     if (!seat || !seat.outstanding || !record(message) || message.type !== 'ui-receipt' || message.id !== seat.outstanding) return
@@ -363,6 +399,7 @@ export class UiDrive {
     if (performance.now() >= call.expires || Date.now() >= call.request.expiresAt) return fail('timeout')
     const { action } = call.request
     const epoch = this.captureEpoch()
+    if (call.setupEpoch && (epoch !== null || !seat.setupAllowed || this.seats.size !== 1 || this.captureSetupEpoch?.() !== call.setupEpoch)) return fail('stale')
     if (socket.readyState !== socket.OPEN || seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || this.home !== call.canonicalHome || !this.currentIntegration(action)) return fail('stale')
     if ((action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'question-window') && (!epoch || this.historyEpoch?.() !== epoch)) return fail('stale')
     if (action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose') && (!call.reviewedLifetime || call.reviewedLifetime.aborted || this.admittedReviewedScreen(action.id,action.screen) !== call.reviewedLifetime)) return fail('stale')
@@ -380,6 +417,16 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (call.setupEpoch) {
+      const matched = action.kind === 'setup-controls-window' ? matchesSetupControlsView(action, view) && view.overlay === 'setup' && (view.setupControls.effect === 'inspected' || view.setupControls.effect === 'opening')
+        : action.kind === 'setup-mac-window' ? matchesSetupMacView(action, view)
+        : action.kind === 'setup-signin-window' && matchesSetupSigninView(action, view)
+      if (!matched || !isPreOwnerSetupAction(action)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (!call.epoch) return fail('stale')
     if (action.kind === 'skills-drive' || Object.hasOwn(view,'skillsDrive')) {
       if (!matchesSkillsDrive(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
@@ -427,6 +474,36 @@ export class UiDrive {
       if (!matchesAutoresearchLaunch(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'model-picker-window' || Object.hasOwn(view,'modelPicker')) {
+      if (!matchesModelPickerView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'setup-controls-window' || Object.hasOwn(view,'setupControls')) {
+      if (!matchesSetupControlsView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'setup-mac-window' || Object.hasOwn(view,'setupMac')) {
+      if (!matchesSetupMacView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'setup-signin-window' || Object.hasOwn(view,'setupSignin')) {
+      if (!matchesSetupSigninView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'setup-suggestions-window' || Object.hasOwn(view,'setupSuggestions')) {
+      if (!matchesSetupSuggestionsView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (action.kind === 'setup-project-window' || Object.hasOwn(view,'setupProject')) {

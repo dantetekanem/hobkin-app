@@ -6,6 +6,11 @@ import { EXTENSIONS_DRIVE_HELP } from './extensions-command.mjs'
 import { SKILLS_DRIVE_HELP } from './skills-drive-contract.mjs'
 import { MEMORY_DRIVE_HELP } from './memory-drive-contract.mjs'
 import { MEMORY_NOW_DRIVE_HELP } from './memory-now-drive-contract.mjs'
+import { parseModelPickerArgs, matchesModelPickerView, MODEL_PICKER_HELP } from './model-picker-window-contract.mjs';
+import { parseSetupControlsArgs, matchesSetupControlsView, SETUP_CONTROLS_HELP } from './setup-controls-contract.mjs';
+import { parseSetupMacArgs, matchesSetupMacView, SETUP_MAC_HELP } from './setup-mac-contract.mjs';
+import { parseSetupSigninArgs, matchesSetupSigninView, SETUP_SIGNIN_HELP } from './setup-signin-contract.mjs';
+import { parseSetupSuggestionsArgs, matchesSetupSuggestionsView, SETUP_SUGGESTIONS_HELP } from './setup-suggestions-contract.mjs';
 import { parseBackupWindow, matchesBackupWindow } from './backup-window-contract.mjs';
 import { isPresentationAction, matchesPresentationView, presentationNouns, parsePresentationArgs } from './presentation-settings-contract.mjs';
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
@@ -62,7 +67,7 @@ const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag']
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
-export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}${SKILLS_DRIVE_HELP}  ${EXTENSIONS_DRIVE_HELP}${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}
+export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETUP_MAC_HELP}\n${SETUP_SIGNIN_HELP}\n${SETUP_SUGGESTIONS_HELP}\n${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}${SKILLS_DRIVE_HELP}  ${EXTENSIONS_DRIVE_HELP}${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}
   reviews view|graph|focus|outline|finder|shortcuts|seen|wire OP [VALUE ...] --id ID --head SHA --layer ITEM [--json]  local mounted review only
   home show [--json]  read the mounted Home board without running widgets
   open voice | voice status|start|end|pause|resume|cancel|interrupt|retry|settings|companion PRESET [--json]  native Voice Mode; open is preview-only; use the offered control after opening
@@ -129,6 +134,9 @@ const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable
 export function parseUiDrive(command, args) {
   const resource=parseSkillsDrive(command,args)??parseExtensionsDrive(command,args)??parseMemoryNowDrive(command,args)??parseMemoryDrive(command,args);
   if(resource)return resource;
+  if(command==='models') return args[0]==='picker'&&args.length===2&&['--help','-h','help'].includes(args[1])?{help:true}:parseModelPickerArgs(args);
+  if(command==='setup') return args.length===1&&['help','--help','-h'].includes(args[0])?{help:true}:parseSetupMacArgs(args)??parseSetupControlsArgs(args)??(()=>{throw Error('Invalid setup command. Run hobkin setup --help.');})();
+  if(command==='providers') return ['list','status','connect','controls','focus'].includes(args[0])&&args.length===2&&['--help','-h','help'].includes(args[1])?{help:true}:parseSetupSigninArgs(args);
   if (command === 'open' && args[0] === 'backup') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseBackupWindow(args.slice(1));
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
   if (presentationNouns.includes(command)) return parsePresentationArgs(command,args);
@@ -157,7 +165,7 @@ export function parseUiDrive(command, args) {
     if (words.length === 1 && help.includes(words[0])) return { help: true };
     return parseLayoutArgs(command, words);
   }
-  if (command==='open' && operation==='setup') return words.length===1&&help.includes(words[0])?{help:true}:parseSetupProjectArgs(words);
+  if (command==='open' && operation==='setup') return words.length===1&&help.includes(words[0])?{help:true}:parseSetupMacArgs(words)??parseSetupSuggestionsArgs(words)??parseSetupControlsArgs(words,true)??parseSetupProjectArgs(words);
   if (command==='open' && operation==='project' && words.includes('--goal')) return parseOpenGoalArgs([operation,...words]);
   if (command === 'open' && ['world','project'].includes(operation)) return parseOpenProjectArgs([operation,...words]);
   const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history', 'autoresearch', 'tiers'] : command === 'menu' ? menuOps : uiOps;
@@ -321,6 +329,26 @@ function receipt(body, token, action) {
   if (action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || Object.hasOwn(view ?? {},'nativeWindow') || Object.hasOwn(view ?? {},'alerts') || Object.hasOwn(view ?? {},'update')) {
     const matched = action.kind === 'native-window' ? matchesNativeWindow(action,view) : action.kind === 'alerts' ? isAlertWindowView(view) && matchesAlertWindowReceipt(action,view) : action.kind === 'update-window' ? isUpdateWindowView(view) && matchesUpdateWindowReceipt(action,view) : false;
     if(body.ok!==true||!matched||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind==='model-picker-window' || Object.hasOwn(view??{},'modelPicker')) {
+    if(body.ok!==true||!matchesModelPickerView(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind==='setup-controls-window' || Object.hasOwn(view??{},'setupControls')) {
+    if(body.ok!==true||!matchesSetupControlsView(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind==='setup-mac-window' || Object.hasOwn(view??{},'setupMac')) {
+    if(body.ok!==true||!matchesSetupMacView(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind==='setup-signin-window' || Object.hasOwn(view??{},'setupSignin')) {
+    if(body.ok!==true||!matchesSetupSigninView(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind==='setup-suggestions-window' || Object.hasOwn(view??{},'setupSuggestions')) {
+    if(body.ok!==true||!matchesSetupSuggestionsView(action,view)||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (action.kind==='setup-project-window' || Object.hasOwn(view??{},'setupProject')) {
@@ -763,6 +791,14 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
     if(view.update.result==='human-handoff') lines.push('Human handoff only; no provider check, update, or restart was performed.');
   }
   if(view.canvasToolbar) { lines.push(`Canvas: ${view.canvasToolbar.owner} revision ${view.canvasToolbar.revision}`, ...view.canvasToolbar.controls.map(row=>`${row.id}: ${row.state}`)); if(view.canvasToolbar.receipt) lines.push(`${view.canvasToolbar.receipt.control}: ${view.canvasToolbar.receipt.status}${view.canvasToolbar.receipt.status==='human-handoff'?' — use the visible button yourself; nothing opened.':''}`); }
+  if (view.modelPicker) lines.push(JSON.stringify(view.modelPicker,null,2), 'Picker state only. Apply requires separate native confirmation.');
+  if (view.setupControls) {
+    const control=view.setupControls;
+    lines.push(`Setup: ${control.step??'closed'}${control.line===null?'':` (line ${control.line})`}${control.question?` / ${control.question}`:''} — ${control.effect}.`,control.effect==='awaiting-human'?'Use the native setup control yourself. No skip, finish or work was dispatched.':control.effect==='answered'?'The story accepted the answer; durable saving was not verified.':'No private answers are displayed.');
+  }
+  if (view.setupMac) lines.push(JSON.stringify(view.setupMac,null,2),['focused','awaiting-human'].includes(view.setupMac.effect)?'Human handoff only; nothing was installed or launched.':'Recorded measurement only; no remedy ran.');
+  if (view.setupSignin) lines.push(JSON.stringify(view.setupSignin,null,2),['connect','focus'].includes(view.setupSignin.op)?'Human sign-in handoff; no authentication was started.':view.setupSignin.op==='controls'?'Mounted sign-in controls; use the offer once to focus, never activate.':'Last host observation, not a fresh credential probe.');
+  if (view.setupSuggestions) lines.push(JSON.stringify(view.setupSuggestions,null,2),view.setupSuggestions.status==='awaiting-human'?'Use the existing native control; nothing was started or submitted.':'Routine suggestions/draft only; no routine was started.');
   if (view.setupProject) lines.push(`Setup: ${view.setupProject.question} ${view.setupProject.op} — local only; no folder or projects saved and Work was not started.`);
   if (view.homeGuide) lines.push(JSON.stringify(view.homeGuide,null,2));
   if (view.homeChoice) lines.push(`Home: ${view.homeChoice.destination} (${view.homeChoice.id})${view.homeChoice.destination==='external:human' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);

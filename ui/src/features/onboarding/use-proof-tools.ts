@@ -9,13 +9,13 @@ import { FAILED, lineAfterProofTools, SETTING_UP } from './proof-tools-line.ts'
  * and clears when it is done. A failure goes to `onTrouble` as one short line. On the scripted host, or with no host,
  * nothing is set up and nothing is said.
  */
-export function useProofTools(onTrouble: (words: string) => void): string | null {
+export function useProofTools(onTrouble: (words: string) => void, enabled = true): string | null {
   const live = useHost((state) => state.link === 'open' && state.model === 'live')
   const asked = useRef(false)
   const [line, setLine] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!live || asked.current) return
+    if (!enabled || !live || asked.current) return
     asked.current = true
     setLine(SETTING_UP)
     runCommand('setup.install-proof-tools').then(
@@ -30,7 +30,7 @@ export function useProofTools(onTrouble: (words: string) => void): string | null
       },
     )
     // Once per setup, as soon as a live host answers.
-  }, [live])
+  }, [live, enabled])
 
   return line
 }

@@ -1,6 +1,8 @@
 import { AnimatePresence, MotionConfig, motion, type Transition } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { focusInput } from '@/app/keys.ts'
+import { bindSetupControls, cleanSetupInput } from '@/app/setup-controls-window.ts'
+import type { SetupControlsReceipt } from 'hobkin/src/cli/setup-controls-contract.mjs'
 import { useStill } from '@/app/still.ts'
 import type { Mood } from '@/avatar/moods.tsx'
 import { isPet, PET_TOP } from '@/avatar/pets.ts'
@@ -30,7 +32,7 @@ import { FACE, footBelow, type Seat, type Viewport } from './face-size.ts'
 import { FollowUps } from './FollowUps.tsx'
 import { NeedsPanel } from './NeedsPanel.tsx'
 import { PickCloud } from './PickCloud.tsx'
-import { pickedAnswer, picksOf } from './picks.ts'
+import { ownOption, pickedAnswer, picksOf } from './picks.ts'
 import { bindProjectQuestionCancel, exactProjectPicks, retainedProjectNames } from './project-pick-offer.ts'
 import { PiPanel } from './PiPanel.tsx'
 import { checksWanted, goalAnswersOf, goalQuestions, GOAL_WORDS, goalsOf, projectStart, setupAnswersOf } from './goals.ts'
@@ -523,6 +525,7 @@ function useGoalCards(hasHost: boolean, earlier: SetupSaved | null, onTrouble: (
  */
 export function Storyteller() {
   const origin = useSetup((state) => state.origin)
+  const automaticTools = useSetup((state) => state.automaticTools)
   const tale = useSetup((state) => state.tale)
   const answers = useSetup((state) => state.answers)
   const pi = useSetup((state) => state.pi)
@@ -588,7 +591,7 @@ export function Storyteller() {
   const waitsToGoOn = !lastLine || !beat.ask || beat.ask.kind === 'go'
 
   // The TLA+ tools, set up in the background. The quiet line says how it goes while nothing went wrong.
-  const toolsLine = useProofTools(sayTrouble)
+  const toolsLine = useProofTools(sayTrouble, automaticTools)
   const quietLine = troubleAt(trouble, tale.at) ?? toolsLine
 
   // The kept cards, and the message that asks main hobkin to write them, from what was answered.
@@ -682,7 +685,7 @@ export function Storyteller() {
   }
 
   /** A typed answer: checked, kept, and the story goes on. It answers with what is wrong when it cannot be kept. */
-  const typed = async (ask: InputAsk, text: string): Promise<string | null> => {
+  const typed = async (ask: InputAsk, text: string, current = () => true): Promise<string | null> => {
     const wrong = checkAnswer(ask.field.kind, text)
     if (wrong) return wrong
     const value = text.trim()
@@ -698,6 +701,7 @@ export function Storyteller() {
         return null
       }
 
+      if (!current()) return 'The setup changed.'
       setMissing(null)
       replied(question, value)
       return null
@@ -721,6 +725,7 @@ export function Storyteller() {
     if (ask.field.kind === 'name') {
       const refused = await keep({ name: value })
       if (refused) return refused
+      if (!current()) return 'The setup changed.'
       answer({ name: value }, facts)
       return null
     }
@@ -728,6 +733,7 @@ export function Storyteller() {
     // An email left out is not an answer to keep.
     const refused = value ? await keep({ email: value }) : null
     if (refused) return refused
+    if (!current()) return 'The setup changed.'
     answer(value ? { email: value } : {}, facts)
     return null
   }
@@ -848,6 +854,71 @@ export function Storyteller() {
     return answers[ask.field.kind] ?? ''
   }
 
+  // The public operation uses the live owner and native answer/navigation handlers, never story labels or answer text in its receipt.
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return
+    return bindSetupControls(element, (action, mayAct) => {
+      const origin = useSetup.getState()
+      const current = () => mayAct() && useSetup.getState().open && useSetup.getState().run === origin.run && !useSetup.getState().tale.ended
+      const questionOf = (ask: Ask | null | undefined) => ask?.kind === 'input' && ask.field.kind === 'reply' ? ask.field.question : ask?.kind === 'pick' ? ask.question : ask?.kind === 'choice' && typeof ask.field === 'object' ? ask.field.reply : undefined
+      const receipt = (effect: SetupControlsReceipt['effect']): SetupControlsReceipt => {
+        const now = useSetup.getState()
+        const ask = /^q[1-6]$/.test(now.tale.at) ? questionOf(beatOf(now.tale.at, now.answers, facts).ask) : undefined
+        const question = ask && ['projects-folder','projects','validation','project','business','job'].includes(ask) ? ask : undefined
+        return { op: action.op, step: now.tale.at, line: now.tale.line, effect, ...(question ? {question} : {}) }
+      }
+      if (!current() || origin.tale !== tale || ('step' in action && action.step !== undefined && action.step !== tale.at)) return
+      if (action.op === 'status' || action.op === 'open') return () => current() ? receipt(talking ? 'inspected' : 'opening') : undefined
+      if (!talking || !said || leaving || busy || signingIn || !current()) return
+      if (action.op === 'skip' || action.op === 'finish') {
+        if (action.op === 'skip' ? !skipShows(answers, facts) : tale.at !== 'tour') return
+        const target = action.op === 'skip' ? element.querySelector<HTMLElement>('[data-setup-skip]') : element
+        if (!target) return
+        target.focus({preventScroll:true})
+        return () => current() && element.ownerDocument.activeElement === target ? receipt('awaiting-human') : undefined
+      }
+      const cleanInput = asking?.kind !== 'input' || cleanSetupInput(element, typedBefore(asking))
+      if (!cleanInput) return
+      if (action.op === 'next' || action.op === 'back') {
+        if (action.line !== tale.line) return
+        // Cards, picks, sign-ins and installs have their own controls. Writing/finishing must never be entered by navigation.
+        if (asking?.kind === 'cards' || asking?.kind === 'pick' || asking?.kind === 'follow-up' || asking?.kind === 'connect' || asking?.kind === 'pi' || asking?.kind === 'needs' || ['writing','routines-need','tour','first-run','usage'].includes(tale.at)) return
+        if (action.op === 'next' && !waitsToGoOn) return
+        if (action.op === 'next') on(); else back()
+        return () => current() && useSetup.getState().tale !== tale && (useSetup.getState().tale.at !== tale.at || useSetup.getState().tale.line !== tale.line) ? receipt('navigated') : undefined
+      }
+      if (action.op !== 'answer' || !asking || !current() || action.question !== undefined && action.question !== questionOf(asking)) return
+      if (asking.kind === 'pick' && 'options' in asking.from) {
+        const forms = element.querySelectorAll<HTMLElement>('[data-setup-pick-cloud]')
+        if (forms.length !== 1 || forms[0]!.dataset.setupDirty !== 'false') return
+        let selected: unknown
+        try { selected = JSON.parse(action.value) } catch { return }
+        if (!Array.isArray(selected) || selected.length > 40) return
+        const exact: string[] = []
+        for (const option of selected) {
+          if (typeof option !== 'string' || !option.trim() || option !== option.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(option) || exact.some(one => one.toLowerCase() === option.toLowerCase())) return
+          if (!asking.from.options.includes(option) && ownOption([...asking.from.options, ...exact], option) !== option) return
+          exact.push(option)
+        }
+        pickedFor(asking, exact)
+        return () => current() && useSetup.getState().tale.at !== tale.at ? receipt('answered') : undefined
+      }
+      if (asking.kind === 'choice' && !['first-run','usage'].includes(String(asking.field)) && asking.options.some(option => option.value === action.value)) {
+        const choices = element.querySelectorAll<HTMLElement>('[data-setup-choice]')
+        const exact = [...choices].filter(node => node.getAttribute('data-setup-choice') === action.value)
+        if (choices.length !== 2 || exact.length !== 1 || [...choices].some(node => node.matches(':disabled,[aria-disabled=true]')) || !current()) return
+        chosen(asking, action.value)
+        return () => current() && useSetup.getState().tale.at !== tale.at ? receipt('answered') : undefined
+      }
+      if (asking.kind !== 'input' || asking.field.kind === 'launcher' || asking.field.kind === 'reply' && asking.field.question === 'projects-folder' || !cleanInput || checkAnswer(asking.field.kind, action.value)) return
+      let kept = false
+      const same = () => current() && useSetup.getState().tale === tale
+      void typed(asking, action.value, same).then(problem => { kept = problem === null }, () => {})
+      return () => current() && kept && useSetup.getState().tale.at !== tale.at ? receipt(asking.field.kind === 'reply' || !action.value ? 'answered' : 'saved') : undefined
+    })
+  })
+
   const perform = (action: TaleKey) => {
     switch (action.do) {
       case 'on':
@@ -948,6 +1019,10 @@ export function Storyteller() {
         aria-modal="true"
         aria-label="Set up hobkin"
         data-ui-drive-overlay="setup"
+        data-setup-step={tale.at}
+        data-setup-line={tale.line}
+        data-setup-ask={asking?.kind}
+        data-setup-ready={String(talking && !leaving && !busy && !signingIn && said)}
         data-setup-project-question={projectQuestion}
         tabIndex={-1}
         onKeyDownCapture={onKeyDownCapture}
@@ -1089,7 +1164,7 @@ export function Storyteller() {
           transition={tween.exit}
         >
           {canSkip ? (
-            <Button variant="ghost" className="mt-1 mr-4" tabIndex={talking ? 0 : -1} onClick={() => tell('skip', facts)}>
+            <Button data-setup-skip="" variant="ghost" className="mt-1 mr-4" tabIndex={talking ? 0 : -1} onClick={() => tell('skip', facts)}>
               Skip setup
             </Button>
           ) : null}

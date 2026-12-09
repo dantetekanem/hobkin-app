@@ -42,7 +42,7 @@ export function parseArguments(args) {
     return options;
   }
   // Model controls own their exact grammar. The legacy analytics parser remains unchanged.
-  if (['tiers', 'providers'].includes(options.command) || options.command === 'models' && ['list','update','select','help','--help','-h'].includes(values.find((word, i) => word !== '--home' && values[i-1] !== '--home'))) {
+  if (['tiers', 'providers', 'setup'].includes(options.command) || options.command === 'models' && ['list','update','select','picker','help','--help','-h'].includes(values.find((word, i) => word !== '--home' && values[i-1] !== '--home'))) {
     while (values.length) {
       const word = values.shift();
       if (word === '--home') {
@@ -346,6 +346,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return 0;
   }
   if (options.command === 'setup') {
+    if(options.args.length){const parsed=parseUiDrive('setup',options.args);output.write(parsed.help?UI_DRIVE_HELP:await runUiDrive(options.root,parsed));return 0;}
     const { printSetup } = await import('./setup.mjs');
     return printSetup(options.root, output, dependencies);
   }
@@ -668,10 +669,15 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return 0;
   }
   if (options.command === 'providers') {
+    const parsed=parseUiDrive('providers',options.args);if(parsed){output.write(parsed.help?UI_DRIVE_HELP:await runUiDrive(options.root,parsed));return 0;}
     const { runProviderDefaults } = await import('./provider-defaults.mjs');
     output.write(await runProviderDefaults(options.root, options.args));
+    if(!options.args.length||options.args.length===1&&['help','--help'].includes(options.args[0])){
+      const { SETUP_SIGNIN_HELP }=await import('./setup-signin-contract.mjs');output.write(`${SETUP_SIGNIN_HELP}\n`);
+    }
     return 0;
   }
+  if(options.command==='models'&&options.args[0]==='picker'){const parsed=parseUiDrive('models',options.args);output.write(parsed.help?UI_DRIVE_HELP:await runUiDrive(options.root,parsed));return 0;}
   if (options.command === 'tiers' || options.command === 'models' && ['list','update','select','help','--help','-h'].includes(options.args[0])) {
     const { parseModelControl, runModelControl, MODEL_CONTROL_HELP } = await import('./model-controls.mjs');
     const helpTokens = ['--help','-h','help'];
@@ -686,7 +692,8 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     if (isModelHelp || isTierHelp) {
       if (options.command === 'models' && ['help','--help','-h'].includes(options.args[0])) {
         const { REPORT_USAGE } = await import('./models-report.mjs');
-        output.write(`${MODEL_CONTROL_HELP}\n${REPORT_USAGE}\n`);
+        const { MODEL_PICKER_HELP }=await import('./model-picker-window-contract.mjs');
+        output.write(`${MODEL_CONTROL_HELP}\n${REPORT_USAGE}\n${MODEL_PICKER_HELP}\n`);
       } else {
         const { TEAMS_SLOT_HELP } = await import('./teams-slot-control.mjs');
         output.write(`${MODEL_CONTROL_HELP}\n${TEAMS_SLOT_HELP}\n`);

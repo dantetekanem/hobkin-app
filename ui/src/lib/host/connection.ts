@@ -1,6 +1,9 @@
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import { PROTOCOL_VERSION, READS_PARAM, type ClientMessage, type CommandFailure, type HostMessage } from '#shared/protocol/messages.ts'
 import { isUiDriveAction, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveReceipt, type UiDriveRequest } from '#shared/protocol/ui-drive.ts'
+import { isPreOwnerSetupAction, preOwnerSetupEpoch } from '#shared/protocol/setup-admission.ts'
+import type { OwnerState } from '#shared/protocol/messages.ts'
+import type { SignInState } from '#shared/protocol/signin.ts'
 import type { UiDriveResult } from '../../app/ui-drive.ts'
 import type { Link } from './state.ts'
 
@@ -195,6 +198,10 @@ export class HostConnection {
 class SocketUiDrive {
   private home: string | null = null
   private ownerLive = false
+  private owner: OwnerState | null = null
+  private signIn: SignInState | null = null
+  private liveModel = false
+  private setupEpoch: string | null = null
   private connected = true
   private windowId: string | null = null
   private adapter?: WindowDrive
@@ -221,13 +228,26 @@ class SocketUiDrive {
       this.revoke()
       this.home = home
       this.ownerLive = live
+      this.owner = message.owner ?? null
+      this.signIn = message.signIn ?? null
+      this.liveModel = message.model === 'live'
+      this.setupEpoch = this.liveModel ? preOwnerSetupEpoch(this.owner, this.signIn, this.home) : null
       this.connected = true
     } else if (message.type === 'state' && this.home !== null) {
       if (message.owner) {
+        this.owner = message.owner
         const live = message.owner.state === 'live'
         if (live !== this.ownerLive) this.revoke()
         this.ownerLive = live
       }
+      if (message.signIn) this.signIn = message.signIn
+      if (message.reset) {
+        this.owner = message.owner ?? null
+        this.signIn = message.signIn ?? null
+      }
+      const setupEpoch = this.liveModel ? preOwnerSetupEpoch(this.owner, this.signIn, this.home) : null
+      if (setupEpoch !== this.setupEpoch || message.reset && setupEpoch) this.revoke()
+      this.setupEpoch = setupEpoch
       if (message.set?.connection !== undefined) {
         const connected = message.set.connection === 'connected'
         if (connected !== this.connected) this.revoke()
@@ -249,6 +269,9 @@ class SocketUiDrive {
   dispose(): void {
     this.home = null
     this.ownerLive = false
+    this.owner = null
+    this.signIn = null
+    this.setupEpoch = null
     this.revoke()
   }
 
@@ -265,15 +288,17 @@ class SocketUiDrive {
     // Never evict an unexpired identity to make room for another request.
     if (this.seen.size >= 1024) return this.fail(request.id, 'unavailable')
     this.seen.set(request.id, request.expiresAt)
-    if (!this.ownerLive || !this.connected || this.pending) return this.fail(request.id, 'unavailable')
+    const setup = !this.ownerLive && this.setupEpoch !== null && isPreOwnerSetupAction(request.action)
+    if ((!this.ownerLive && !setup) || !this.connected || this.pending) return this.fail(request.id, 'unavailable')
     this.windowId = request.windowId
     const pending = new AbortController()
     this.pending = pending
-    void this.run(request, pending, request.expiresAt - now)
+    void this.run(request, pending, request.expiresAt - now, setup ? this.setupEpoch : null)
   }
 
-  private async run(request: UiDriveRequest, pending: AbortController, remaining: number): Promise<void> {
-    const active = () => this.current() && this.pending === pending && !pending.signal.aborted
+  private async run(request: UiDriveRequest, pending: AbortController, remaining: number, setupEpoch: string | null): Promise<void> {
+    const active = () => this.current() && this.pending === pending && !pending.signal.aborted &&
+      (setupEpoch === null ? this.ownerLive : !this.ownerLive && this.setupEpoch === setupEpoch)
     // The wire deadline survives suspension; the local monotonic deadline also resists a wall-clock rollback after admission.
     const deadline = performance.now() + remaining
     const timeout = () => {
@@ -302,6 +327,7 @@ class SocketUiDrive {
       // timer cannot interleave with layout, so give them this exact request's wire deadline.
       const action = request.action
       const result = action.kind === 'skills-drive' || action.kind === 'extensions-drive' || action.kind === 'memory-drive' || action.kind === 'memory-now-drive' || action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || action.kind === 'open-proof' || action.kind === 'open-collection' || action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing' || action.kind === 'layout' || action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'canvas-toolbar' || action.kind === 'browser-chrome' ||
+        action.kind === 'setup-controls-window' || action.kind === 'setup-mac-window' || action.kind === 'setup-signin-window' || action.kind === 'setup-suggestions-window' || action.kind === 'model-picker-window' ||
         (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas')
         ? await this.adapter.run(request.action, pending.signal, ready)
         : await this.adapter.run(request.action, pending.signal)

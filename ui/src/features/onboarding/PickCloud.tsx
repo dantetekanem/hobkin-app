@@ -84,6 +84,8 @@ export function PickCloud({ label, options, projectFolders, state, note, initial
     <motion.form
       onSubmit={submit}
       data-setup-project-form={projectFolders ? 'projects' : undefined}
+      data-setup-pick-cloud=""
+      data-setup-dirty={String(typed !== '' || picked.length !== initial.length || picked.some((one, i) => one !== initial[i]))}
       noValidate
       aria-label={label}
       initial={{ opacity: 0 }}

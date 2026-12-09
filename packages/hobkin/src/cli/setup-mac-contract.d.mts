@@ -1,0 +1,10 @@
+export type PiControl = 'install'|'retry'|'look-again'|'copy-command'|'prompt';
+export type SetupMacAction = {kind:'setup-mac-window';op:'inspect'|'focus'|'recheck'|'launcher'} | {kind:'setup-mac-window';op:'remedy';id:string} | {kind:'setup-mac-window';op:'pi';control:PiControl};
+export type SetupMacRow = {id:string;group:'run'|'code'|'features'|'optional';found:boolean;fix:'install'|'install-package'|'sign-in'|'command'|'install-program'|'sign-in-program'|null};
+export type SetupMacReceipt = {action:SetupMacAction;effect:'recorded'|'measured';rows:SetupMacRow[];control?:never} | {action:SetupMacAction;effect:'awaiting-human'|'focused';control:PiControl|'launcher'|'copy'|'connect'|'sign-in';rows?:never};
+export type SetupMacView = {screen:'setup';revision:number;visible:true;focus:null;overlay:'setup';selection:null;overlayStack:['setup'];setupMac:SetupMacReceipt};
+export const SETUP_MAC_HELP:string;
+export function parseSetupMacArgs(args:readonly string[]):{action:SetupMacAction;json:boolean}|undefined;
+export function isSetupMacAction(value:unknown):value is SetupMacAction;
+export function isSetupMacView(value:unknown):value is SetupMacView;
+export function matchesSetupMacView(action:unknown,value:unknown):value is SetupMacView;

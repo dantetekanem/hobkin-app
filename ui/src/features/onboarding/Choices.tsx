@@ -144,6 +144,7 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
                     buttons.current[side] = element
                   }}
                   type="button"
+                  data-setup-choice={option.value}
                   disabled={picked !== null}
                   style={{ transform: sizes[side], filter: lights[side] }}
                   onClick={() => choose(option.value)}

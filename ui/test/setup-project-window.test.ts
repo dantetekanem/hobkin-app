@@ -92,7 +92,7 @@ test('public CLI/HTTP/admitted window setup routes focus, stage, choose exact ch
 })
 
 test('setup grammar cannot submit, skip or invoke a picker, and receipts do not generalize',()=>{
-  for(const args of [['setup'],['setup','--projects-folder','--submit'],['setup','--projects-folder','--pick','/x','on'],['setup','--projects','--stage','/x'],['setup','--projects','--pick','same','on'],['setup','--projects','--pick','/x','yes'],['setup','--projects','--cancel','--json','--json'],['setup','--projects-folder','--stage','/'+ '🌳'.repeat(1023)]])assert.throws(()=>parseUiDrive('open',args))
+  for(const args of [['setup','--projects-folder','--submit'],['setup','--projects-folder','--pick','/x','on'],['setup','--projects','--stage','/x'],['setup','--projects','--pick','same','on'],['setup','--projects','--pick','/x','yes'],['setup','--projects','--cancel','--json','--json'],['setup','--projects-folder','--stage','/'+ '🌳'.repeat(1023)]])assert.throws(()=>parseUiDrive('open',args))
   const f=mounted();f.hide();const parsed=parseUiDrive('open',['setup','--projects-folder']);assert.ok('action' in parsed)
   return f.drive.run(parsed.action).then(result=>{assert.equal(result.ok,false);assert.deepEqual(f.stats(),{clicks:0,cancels:0,stages:0});f.drive.dispose()})
 })

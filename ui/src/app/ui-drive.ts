@@ -2,6 +2,11 @@ import { isSkillsDriveAction, matchesSkillsDrive, type SkillsDriveAction, type S
 import { isExtensionsDriveAction, matchesExtensionsDrive, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, matchesMemoryDrive, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
 import { isMemoryNowDriveAction, matchesMemoryNowDrive, type MemoryNowDriveAction, type MemoryNowDriveReceipt } from 'hobkin/src/cli/memory-now-drive-contract.mjs'
+import { isModelPickerAction, matchesModelPickerView, type ModelPickerAction, type ModelPickerReceipt } from 'hobkin/src/cli/model-picker-window-contract.mjs'
+import { isSetupControlsAction, matchesSetupControlsView, type SetupControlsAction, type SetupControlsReceipt } from 'hobkin/src/cli/setup-controls-contract.mjs'
+import { isSetupMacAction, matchesSetupMacView, type SetupMacAction, type SetupMacReceipt } from 'hobkin/src/cli/setup-mac-contract.mjs'
+import { isSetupSigninAction, matchesSetupSigninView, type SetupSigninAction, type SetupSigninReceipt } from 'hobkin/src/cli/setup-signin-contract.mjs'
+import { isSetupSuggestionsAction, matchesSetupSuggestionsView, type SetupSuggestionsAction, type SetupSuggestionsReceipt } from 'hobkin/src/cli/setup-suggestions-contract.mjs'
 import { matchesBackupWindow, type BackupWindowAction } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNavigatesSettings, type PresentationAction, type PresentationReceipt, type PresentationView } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -108,6 +113,11 @@ interface WindowPort {
   driveAlerts?(action:AlertWindowAction,mayAct:()=>boolean): Promise<AlertWindowReceipt>
   driveBackup?(action:BackupWindowAction,mayAct:()=>boolean):Promise<boolean>
   driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
+  modelPicker?(action:ModelPickerAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>ModelPickerReceipt|undefined)|undefined
+  setupControls?(action:SetupControlsAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupControlsReceipt|undefined)|undefined
+  setupMac?(action:SetupMacAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupMacReceipt|undefined)|undefined
+  setupSignin?(action:SetupSigninAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupSigninReceipt|undefined|'pending'|'unavailable')|undefined
+  setupSuggestions?(action:SetupSuggestionsAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupSuggestionsReceipt|undefined)|undefined
   setupProject?(action:SetupProjectAction,before:UiDriveObservation,mayAct:()=>boolean):ShellLanding|undefined
   routineExact?: ReturnType<typeof import('./routine-exact-window.ts').mountedRoutineExact>
   homeGuide?(surface: HomeGuide['surface'], before:UiDriveObservation): {value:HomeGuide;controls:Map<string,HTMLButtonElement>;owner:object} | undefined
@@ -456,6 +466,122 @@ export function createUiDrive(port: WindowPort) {
       if(result==='stale')return stale()
       if(result==='unavailable')return unavailable()
       return {ok:true,view:{screen:action.owner==='main'?'canvas':'agent',revision,visible:true,focus:null,overlay:null,selection:action.owner,canvasToolbar:result}}
+    }
+    if (action.kind==='model-picker-window') {
+      if(!isModelPickerAction(action)||!port.modelPicker||!before.visible||before.surface)return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
+      busy=true
+      try {
+        revoke()
+        const landing=port.modelPicker(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          const next=capture()
+          if(!mayAct()||!next.visible||next.surface)return stale()
+          const result=landing(next)
+          if(result&&mayAct()) {
+            const overlay=result.effect==='discarded'?null:'dialog'
+            const view:UiDriveView={screen:'tiers',revision,visible:true,focus:null,overlay,selection:null,overlayStack:overlay?['dialog']:[],modelPicker:result}
+            return matchesModelPickerView(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested picker control did not settle; nothing was retried.')
+      }finally{busy=false}
+    }
+    if (action.kind==='setup-controls-window') {
+      if(!isSetupControlsAction(action)||!port.setupControls||!before.visible||before.surface)return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
+      busy=true
+      try {
+        revoke()
+        const landing=port.setupControls(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          const next=capture()
+          if(!mayAct()||!next.visible||next.surface)return stale()
+          const result=landing(next)
+          if(result&&mayAct()) {
+            const overlay = next.overlay==='setup' ? 'setup' : null
+            const view:UiDriveView={screen:'setup',revision,visible:true,focus:null,overlay,selection:null,overlayStack:overlay?['setup']:[],setupControls:result}
+            return matchesSetupControlsView(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested setup control did not settle; nothing was retried.')
+      }finally{busy=false}
+    }
+    if (action.kind==='setup-mac-window') {
+      if(!isSetupMacAction(action)||!port.setupMac||!before.visible||before.surface)return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
+      busy=true
+      try {
+        revoke()
+        const landing=port.setupMac(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          const next=capture()
+          if(!mayAct()||!next.visible||next.surface)return stale()
+          const result=landing(next)
+          if(result&&mayAct()) {
+            const overlay = 'setup' as const
+            const view:UiDriveView={screen:'setup',revision,visible:true,focus:null,overlay,selection:null,overlayStack:overlay?['setup']:[],setupMac:result}
+            return matchesSetupMacView(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested setup control did not settle; nothing was retried.')
+      }finally{busy=false}
+    }
+    if (action.kind==='setup-signin-window') {
+      if(!isSetupSigninAction(action)||!port.setupSignin||!before.visible||before.surface)return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
+      busy=true
+      try {
+        revoke()
+        const landing=port.setupSignin(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          const next=capture()
+          if(!mayAct()||!next.visible||next.surface)return stale()
+          const result=landing(next)
+          if(result==='unavailable')return unavailable()
+          if(result&&result!=='pending'&&mayAct()) {
+            const overlay = ['connect','controls','focus'].includes(action.op) && next.overlay==='setup' ? 'setup' : null
+            const view:UiDriveView={screen:'connect',revision,visible:true,focus:null,overlay,selection:null,overlayStack:overlay?['setup']:[],setupSignin:result}
+            return matchesSetupSigninView(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested setup control did not settle; nothing was retried.')
+      }finally{busy=false}
+    }
+    if (action.kind==='setup-suggestions-window') {
+      if(!isSetupSuggestionsAction(action)||!port.setupSuggestions||!before.visible||before.surface)return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
+      busy=true
+      try {
+        revoke()
+        const landing=port.setupSuggestions(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          const next=capture()
+          if(!mayAct()||!next.visible||next.surface)return stale()
+          const result=landing(next)
+          if(result&&mayAct()) {
+            const overlay = 'setup' as const
+            const view:UiDriveView={screen:'setup',revision,visible:true,focus:null,overlay,selection:null,overlayStack:overlay?['setup']:[],setupSuggestions:result}
+            return matchesSetupSuggestionsView(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested setup control did not settle; nothing was retried.')
+      }finally{busy=false}
     }
     if (action.kind==='setup-project-window') {
       if (!isSetupProjectAction(action)||!port.setupProject||!before.visible||before.overlay!=='setup'||before.overlayStack?.length!==1||before.overlayStack[0]!=='setup'||before.surface) return unavailable()

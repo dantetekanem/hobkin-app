@@ -1,6 +1,7 @@
 import { Check, Circle, Copy, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SETUP_NEED_GROUPS, type ProgramSignIn, type SetupFix, type SetupNeed, type SetupNeedGroup } from '#shared/protocol/setup.ts'
+import { bindSetupMacRecord } from '@/app/setup-mac-window.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { runCommand } from '@/lib/host/index.ts'
@@ -49,7 +50,7 @@ async function install(fix: SetupInstall): Promise<void> {
 }
 
 /** Words to copy, cut to the room they have, with a button that copies them whole. */
-function TextToCopy({ text, className, label }: { text: string; className?: string; label: string }) {
+function TextToCopy({ text, className, label, remedy }: { text: string; className?: string; label: string; remedy?: string }) {
   const [copied, setCopied] = useCopied()
   return (
     <div className={cn('flex h-7 min-w-0 items-center gap-1 rounded-lg bg-code-bg pr-0.5 pl-2 text-code-text', className)} title={text}>
@@ -57,6 +58,8 @@ function TextToCopy({ text, className, label }: { text: string; className?: stri
       <button
         type="button"
         aria-label={copied ? 'Copied' : label}
+        data-setup-mac-remedy={remedy}
+        data-setup-mac-control={remedy ? 'copy' : undefined}
         onClick={() => copyText(text, setCopied)}
         className="grid size-6 shrink-0 place-items-center rounded-md outline-offset-1 transition-[transform,background-color] duration-[140ms] ease-out hover:bg-surface-2 active:scale-[0.97]"
       >
@@ -151,12 +154,12 @@ function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste }
       </div>
     )
   }
-  if (fix.kind === 'command') return <TextToCopy text={fix.command} label={`Copy ${fix.command}`} className="max-w-[210px]" />
-  if (failed && isProgramFix(fix)) return <TextToCopy text={fix.byHand} label={`Copy ${fix.byHand}`} className="max-w-[210px]" />
+  if (fix.kind === 'command') return <TextToCopy remedy={need.id} text={fix.command} label={`Copy ${fix.command}`} className="max-w-[210px]" />
+  if (failed && isProgramFix(fix)) return <TextToCopy remedy={need.id} text={fix.byHand} label={`Copy ${fix.byHand}`} className="max-w-[210px]" />
 
   const [idle, busy] = PRESS_WORDS[fix.kind]
   return (
-    <Button variant="outline" size="sm" className="min-w-[76px]" disabled={fixing || waiting} onClick={() => onFix(need)}>
+    <Button variant="outline" size="sm" className="min-w-[76px]" data-setup-mac-remedy={need.id} data-setup-mac-control={fix.kind === 'sign-in' ? 'connect' : fix.kind === 'sign-in-program' ? 'sign-in' : 'install'} disabled={fixing || waiting} onClick={() => onFix(need)}>
       {fixing ? busy : idle}
     </Button>
   )
@@ -212,6 +215,7 @@ const withId = (ids: ReadonlySet<string>, id: string) => new Set([...ids, id])
  * again reads it all again. See _specs/025-onboarding.
  */
 export function NeedsReview({ onSignIn, onBusy, children, listClassName }: NeedsReviewProps) {
+  const review = useRef<HTMLDivElement>(null)
   const [needs, setNeeds] = useState<SetupNeed[] | null>(null)
   const [reading, setReading] = useState(false)
   const [fixing, setFixing] = useState<string | null>(null)
@@ -222,6 +226,10 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
   const [signingIn, setSigningIn] = useState<SigningIn | null>(null)
   // Each sign-in started, so an older one that ends late changes nothing.
   const attempt = useRef(0)
+  useLayoutEffect(() => {
+    const node = review.current
+    if (node) return bindSetupMacRecord(node, { needs, reading, busy: fixing !== null || signingIn !== null, failed: trouble?.startsWith('I could not look:') ?? false, opened })
+  }, [needs, reading, fixing, signingIn, trouble, opened])
 
   const read = useCallback(async () => {
     setReading(true)
@@ -309,6 +317,7 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
 
   return (
     <NeedsView
+      review={review}
       needs={needs}
       reading={reading}
       fixing={fixing}
@@ -327,6 +336,7 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
 }
 
 interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassName'> {
+  review?: React.Ref<HTMLDivElement>
   /** Null until the first read answers. */
   needs: SetupNeed[] | null
   reading: boolean
@@ -344,9 +354,9 @@ interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassN
 const NONE: ReadonlySet<string> = new Set()
 
 /** The review as it stands, with nothing of its own to keep. */
-export function NeedsView({ needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
+export function NeedsView({ review, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-col gap-3">
+    <div ref={review} data-setup-mac-review="" className="flex min-h-0 min-w-0 flex-col gap-3">
       {needs ? (
         <div className={cn('scroll-quiet flex min-h-0 flex-col gap-2 overflow-y-auto', listClassName)}>
           {SETUP_NEED_GROUPS.map((group) => {
@@ -382,7 +392,7 @@ export function NeedsView({ needs, reading, fixing, trouble, failed = NONE, open
         <p role={trouble ? 'alert' : undefined} className="min-w-0 flex-1 truncate px-2 text-[12.5px] text-destructive select-text" title={trouble ?? undefined}>
           {trouble}
         </p>
-        <Button variant="outline" size="lg" className="px-3.5" disabled={reading || fixing !== null} onClick={onLookAgain}>
+        <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-control="look-again" disabled={reading || fixing !== null} onClick={onLookAgain}>
           {reading ? 'Looking' : 'Look again'}
         </Button>
         {children}
