@@ -7,9 +7,10 @@ import type { IntegrationManifest } from '#shared/integration/manifest.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } from '#shared/protocol/replies.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
-import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, Reply, ToolCall, ToolHooks } from './integration-contract.ts'
+import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, OperatorCollection, OperatorCollectionQuery, Reply, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
 import { IntegrationPauses } from './integration-pauses.ts'
+import { collectionData, collectionFailure, collectionQuery, operatorCollections, qualifiedCollection, type CollectionReadResult } from './integration-collections.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CommandOutcome } from './commands.ts'
 import { ReviewedWindow } from './reviewed-window.ts'
@@ -64,6 +65,7 @@ export interface IntegrationHostOptions {
   /** Whether this host owns the home now; rechecked after asynchronous setup before saving a user change. */
   canChangeRunning?: () => boolean
   snapshotWork: () => unknown
+  snapshotWorkView?: HostContext['snapshotWorkView']
   /** hobkin's workflows: starts one by its id (`<integration>/<name>`), and the rows of the snapshot's `schedules`, which say what starts each. Without it no workflow starts. */
   workflows?: {
     start(id: string, input?: unknown): Promise<{ run: string }>
@@ -167,6 +169,7 @@ interface Running {
   log: (line: string) => void
   /** Its tools by the name agents know them by. */
   tools: Map<string, AgentTool<any>>
+  operatorCollections: Map<string, OperatorCollection['read']>
   workflows?: string
 }
 
@@ -221,6 +224,8 @@ const covers = (hooks: ToolHooks | undefined, name: string): boolean => hooks !=
 export class IntegrationHost {
   // Map order is discovery order and does not change when a part is resumed.
   private readonly installed = new Map<string, Installed>()
+  /** A duplicate declaration cannot be used as an exact operator identity even if normal startup keeps the first. */
+  private readonly ambiguousCollectionOwners = new Set<string>()
   private readonly options: IntegrationHostOptions
   private readonly pauses: IntegrationPauses
   private readonly reviewed: ReviewedFolder[]
@@ -249,12 +254,15 @@ export class IntegrationHost {
     for (const folder of reviewed) modules.push(...await modulesIn(folder.drops, log, folder))
     const host = new IntegrationHost(options, reviewed)
     const screens = new Set<string>()
+    const declaredOwners = new Set<string>()
     for (const module of modules) {
       const { folder, manifest } = module
       try {
         const problem = manifestProblem(manifest)
         if (problem) throw Error(problem)
         if (manifest.id !== folder) throw Error(`its manifest's id is "${manifest.id}", not its folder's name`)
+        if (declaredOwners.has(folder)) host.ambiguousCollectionOwners.add(folder)
+        declaredOwners.add(folder)
         checkIntegration(manifest)
         if (host.installed.has(folder)) throw Error(`the app already has an integration named ${folder}`)
         for (const { id } of manifest.screens) if (screens.has(id)) throw Error(`${id} is a screen the app already has.`)
@@ -351,6 +359,7 @@ export class IntegrationHost {
         hobkin: options.hobkin,
         dataRoot: options.dataRoot,
         snapshotWork: options.snapshotWork,
+        ...(options.snapshotWorkView ? { snapshotWorkView: options.snapshotWorkView } : {}),
         startWorkflow: async (name, input) => {
           checkRunning()
           if (!options.workflows) throw new Unavailable('hobkin is not open in this host, so no workflow starts.')
@@ -376,6 +385,7 @@ export class IntegrationHost {
       const replies = part.replies
       if (replies !== undefined && (!replies || typeof replies.version !== 'function' || typeof replies.dress !== 'function' || (replies.say !== undefined && typeof replies.say !== 'function'))) throw Error('its replies hooks need version and dress, and say only as a function')
       const tools = toolsOf(id, part, new Set(this.running.flatMap((other) => [...other.tools.keys()])))
+      const collections = entry.external ? new Map<string, OperatorCollection['read']>() : operatorCollections(id, part.operatorCollections)
       // A command may have captured its handlers before awaiting a hook; never invoke a since-closed part.
       const handlers = Object.fromEntries(Object.entries(part.handlers ?? {}).map(([name, handler]) => [name, (args: never) => { checkRunning(); return handler(args) }]))
       if (resume) {
@@ -385,13 +395,46 @@ export class IntegrationHost {
       }
       registerIntegration(manifest)
       try { if (resume) this.pauses.set(id, false) } catch (error) { unregisterIntegration(manifest); throw error }
-      entry.active = { manifest, part, log, tools, workflows, window, handlers, lifetime }
+      entry.active = { manifest, part, log, tools, workflows, window, handlers, lifetime, operatorCollections: collections }
     } catch (error) {
       lifetime.abort()
       if (part) await this.closePart(part, log)
       throw error
     }
     if (guard) this.publishChange() // Same turn as the commit; do not recheck a guard against the new active state.
+  }
+
+  /** Pin a bundled collection's exact running host part across a window round trip. */
+  operatorCollectionLifetime(id: string, collection: string): AbortSignal | undefined {
+    const entry = this.installed.get(id), active = entry?.active
+    if (this.closed || this.ambiguousCollectionOwners.has(id) || entry?.external || !active || this.pauses.has(id) ||
+      active.lifetime.signal.aborted || !active.operatorCollections.has(collection)) return undefined
+    return active.lifetime.signal
+  }
+
+  /** Read a single admitted bundled part's cached projection. Never dispatches a command, tool or hook. */
+  async readOperatorCollection(id: string, collection: string, query: OperatorCollectionQuery, guard: () => void): Promise<CollectionReadResult> {
+    if (!qualifiedCollection(id, collection) || !collectionQuery(query)) return collectionFailure('invalid')
+    const entry = this.installed.get(id)
+    const active = entry?.active
+    if (!entry) return collectionFailure('not-found')
+    if (this.ambiguousCollectionOwners.has(id)) return collectionFailure('unavailable')
+    if (entry.external) return collectionFailure('forbidden')
+    if (!active || this.pauses.has(id)) return collectionFailure('unavailable')
+    const read = active.operatorCollections.get(collection)
+    if (!read) return collectionFailure('not-found')
+    const check = () => {
+      this.checkOwner(guard)
+      if (entry.active !== active || active.lifetime.signal.aborted || this.pauses.has(id)) throw Error('stale collection seat')
+    }
+    try { check() } catch { return collectionFailure('stale') }
+    const answer = await this.guarded(() => read(Object.freeze({ ...query })), 2000)
+    try { check() } catch { return collectionFailure('stale') }
+    if (!answer.ok) return collectionFailure('unavailable')
+    let data: object
+    try { data = collectionData(answer.value) } catch { return collectionFailure('unavailable') }
+    try { check() } catch { return collectionFailure('stale') }
+    return { ok: true, data }
   }
 
   /** The ids of the integrations that loaded, in order. */

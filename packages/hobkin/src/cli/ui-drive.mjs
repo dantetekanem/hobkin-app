@@ -1,3 +1,4 @@
+import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from './collection-window-contract.mjs';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isUiDriveSettingsAction, projectSettingsWindowView, settingsSection } from './settings-window-client.mjs';
@@ -147,6 +148,10 @@ function receipt(body, token, action) {
   if (isUiDriveReportAction(action)) {
     if (body.ok !== true || !isUiDriveReportView(view) || !matchesReportReceipt(action, view.report) || JSON.stringify(view).includes(token)) invalid();
     return { ok: true, windowId: id(body.windowId), home: text(body.home), view };
+  }
+  if (isCollectionAction(action)) {
+    if (body.ok !== true || !isCollectionView(view) || !matchesCollectionReceipt(action, view.collection) || JSON.stringify(view).includes(token)) invalid();
+    return {ok: true, windowId: id(body.windowId), home: text(body.home), view};
   }
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
@@ -414,6 +419,7 @@ export async function runUiDrive(root, { action, json }) {
     if (state.selected !== undefined) words.push(state.selected ? 'selected' : 'not selected');
     lines.push(`Control ${state.id}: ${words.join(', ')}`);
   }
+  if (view.collection) lines.push(`Collection: ${view.collection.collection}  Project: ${view.collection.project ?? 'all'}  Order: ${view.collection.order}`);
   if (view.integrationRoute) lines.push(`Integration: ${view.integrationRoute.id}  Screen: ${view.integrationRoute.screen}`);
   if (view.integrationMenu) lines.push(`Integration menu: ${view.integrationMenu.id} ${view.integrationMenu.screen} (${view.integrationMenu.visible ? 'shown' : 'hidden'})`);
   if (view.effect) lines.push(`Observed: ${view.effect}`);

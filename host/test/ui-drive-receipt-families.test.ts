@@ -11,14 +11,17 @@ import { parseUiDrive, runUiDrive } from '../../packages/hobkin/src/cli/ui-drive
 import { UiDrive } from '../src/ui-drive.ts'
 
 const common = {revision:3, visible:true, focus:null, selection:null, overlay:null}
+const collection = { integration:'github', screen:'github', collection:'github.issues.v1', project:'alpha', order:'oldest' } as const
 const matrix = [
+  {action:{kind:'open-collection', ...collection} as const, view:{...common, screen:'integration-screen', overlayStack:[], collection}},
+  {action:{kind:'open-report',id:'fixture-report',part:'short'} as const,view:{...common,screen:'reports',overlayStack:[],report:{id:'fixture-report',part:'short'}}},
   {args:['settings','--section','movement','--json'], view:{...common, screen:'settings', focus:'screen', settings:{kind:'open-settings',status:'applied',section:'movement'}}},
   {args:['work','--project','alpha','--section','queue','--item','item:alpha:123','--json'], view:{...common, screen:'work', overlay:'detail-queue', overlayStack:['detail-queue'], work:{tab:'work',section:'queue',project:'alpha',item:'item:alpha:123'}}},
   {args:['ludicrous','--source','run','--project','alpha','--run','run-one','--phase','plan-ready','--json'], view:{...common, screen:'ludicrous', overlayStack:[], ludicrous:{source:'run',project:'alpha',run:'run-one',phase:'plan-ready'}}},
 ]
 const ordinary: UiDriveAction[] = [{kind:'state'},{kind:'read'},{kind:'open',screen:'work'},{kind:'click',ref:'fixture'},{kind:'shell',op:'trail'}]
 
-test('Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
+test('GitHub collection, Report, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(),'ui-receipt-families-')))
   t.after(() => rmSync(home,{recursive:true,force:true}))
   mkdirSync(join(home,'client'))
@@ -27,7 +30,8 @@ test('Settings, Work and Ludicrous receipts cannot cross the public CLI or host 
   t.after(() => server.close())
   server.listen(0,'127.0.0.1'); await once(server,'listening')
   writeFileSync(join(home,'client','host.json'),JSON.stringify({port:(server.address() as {port:number}).port,token:'fixture-token'}))
-  const drive = new UiDrive({root:home,captureEpoch:()=> 'fixture'})
+  const lifetime = new AbortController()
+  const drive = new UiDrive({root:home,captureEpoch:()=> 'fixture', collectionLifetime:id=>id==='github' ? lifetime.signal : undefined})
   t.after(()=>drive.close())
   let id=''
   const socket = Object.assign(new EventEmitter(),{OPEN:1,readyState:1,send:(text:string)=>{id=JSON.parse(text).id}}) as unknown as WebSocket
@@ -39,7 +43,7 @@ test('Settings, Work and Ludicrous receipts cannot cross the public CLI or host 
     return pending
   }
   for (const entry of matrix) {
-    const parsed=parseUiDrive('open',entry.args)
+    const parsed=entry.action ? {action:entry.action,json:true} : parseUiDrive('open',entry.args)
     assert.ok('action' in parsed && isUiDriveAction(parsed.action))
     assert.ok(isUiDriveView(entry.view))
     for (const candidate of matrix) {

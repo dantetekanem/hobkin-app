@@ -139,12 +139,21 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  ludicrous preflight | plan | answers | go | resume | stop | follow  use ludicrous --help for exact arguments. Starting planners and approving a build are separate confirmed actions.\n');
     output.write((await import('./agent-commands.mjs')).AGENT_COMMANDS_HELP);
     output.write((await import('./integration-inventory.mjs')).INTEGRATION_INVENTORY_HELP);
+    output.write((await import('./github-command.mjs')).GITHUB_COMMAND_HELP);
     output.write((await import('./mcp-command.mjs')).MCP_HELP);
     output.write('  settings list | get KEY [--live] | revision [--json]  inspect a saved preference, or its value in the current window\n');
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
     output.write(UI_DRIVE_HELP);
     return 0;
+  }
+  if ((options.command === 'integrations' && options.args[0] === 'github') ||
+      (options.command === 'open' && options.args[0] === 'integration' && options.args[1] === 'github')) {
+    const { isGitHubOpen, runGitHubCommand } = await import('./github-command.mjs');
+    if (options.command !== 'open' || isGitHubOpen(options.args)) {
+      output.write(await runGitHubCommand(options.root, options.command, options.args));
+      return 0;
+    }
   }
   if (options.command === 'ui' || options.command === 'open' || options.command === 'menu') {
     const parsed = parseUiDrive(options.command, options.args);

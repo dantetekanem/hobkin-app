@@ -116,6 +116,7 @@ import { agentOperatorSeat } from './agent-operator-seat.ts'
 import { agentLifecycleHttp } from './agent-lifecycle-http.ts'
 import { agentLaunchHttp } from './agent-launch-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
+import { integrationCollectionsHttp } from './integration-collections-http.ts'
 import { IntegrationControl, confirmIntegrationChange } from './integration-control.ts'
 import { integrationControlHttp } from './integration-control-http.ts'
 import { decisionHandlers } from './decisions.ts'
@@ -622,6 +623,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     pauseDataRoot: dataRootPath,
     canChangeRunning: () => owner.state.state === 'live' && owner.app?.runtime.directory === dataRootPath,
     snapshotWork: () => owner.snapshot?.work,
+    snapshotWorkView: () => owner.snapshot ? workOf(owner.snapshot) : null,
     workflows: {
       start: (id, input) => startOf(hobkin())(id, input),
       rows: () => (Array.isArray(owner.snapshot?.schedules) ? owner.snapshot.schedules : []),
@@ -682,6 +684,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const windows = new Windows({ sync })
   const uiDrive = new UiDrive({ root,
     integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),
+    collectionLifetime: (id, collection) => loadedIntegrations.operatorCollectionLifetime(id, collection),
     captureEpoch: () => {
       if (owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath) return null
       try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
@@ -753,6 +756,10 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
     return { directories, execution }
   }
+  const serveIntegrationCollections = integrationCollectionsHttp(token, () => {
+    const seat = operatorExecution()
+    return seat && { ...seat.directories, epoch: seat.execution.epoch, integrations: loadedIntegrations }
+  })
   const mcpSeat = () => {
     const binding = operatorExecution()
     return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
@@ -1702,6 +1709,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveAgentLaunch(request, response) ||
       serveAgentLifecycle(request, response) ||
       serveIntegrationInventory(request, response) ||
+      serveIntegrationCollections(request, response) ||
       serveIntegrationControl(request, response) ||
       serveMcpOperator(request, response) ||
       serveLudicrousPlan(request, response) ||

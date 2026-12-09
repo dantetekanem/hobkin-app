@@ -36,6 +36,7 @@ export function ProjectTabs({ tabs, chosen, onChoose }: { tabs: readonly Project
             type="button"
             role="radio"
             aria-checked={selected}
+            data-github-project={tab.slug ?? ''}
             tabIndex={selected ? 0 : -1}
             data-stop={selected ? '' : undefined}
             onClick={() => {

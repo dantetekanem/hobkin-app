@@ -183,6 +183,8 @@ export interface HostContext {
   dataRoot(): string
   /** The `work` key of hobkin's snapshot as it is now, or undefined before hobkin has one. A new object each time it changes. */
   snapshotWork(): unknown
+  /** The host’s existing Work screen projection, including resolved repository and queue identity. */
+  snapshotWorkView?(): import('#shared/protocol/work.ts').WorkState | null
   /**
    * Starts one run of this integration's workflow (`workflows/<name>.md`) now, with `input` in the run's context as
    * `input`. Answers the run's id. Throws `Unavailable`, with the reason, when hobkin is not open, its runtime has no
@@ -197,8 +199,21 @@ export interface HostContext {
   ask?(question: { system: string; prompt: string; signal?: AbortSignal }): Promise<string | null>
 }
 
+/** A deliberately small read-only selector grammar, never a command argument or dispatch target. */
+export type OperatorCollectionQuery = Readonly<
+  | { op: 'list'; project?: string; order?: 'newest' | 'oldest' }
+  | { op: 'show'; repo: string; number: number; head?: string }
+>
+
+/** A bundled part's pure cached list/show projection. No refresh, effects, or secret/config data. */
+export interface OperatorCollection {
+  read(query: OperatorCollectionQuery): unknown | Promise<unknown>
+}
+
 /** Everything is optional: an integration gives only what it uses. */
 export interface HostPart {
+  /** Read-only operator collections, keyed by their exact integration-qualified IDs. Bundled parts only. */
+  operatorCollections?: Readonly<Record<string, OperatorCollection>>
   /** Its slice of the state: sent to every window whole whenever it differs, and with every reset. JSON only, and nothing secret. */
   state?(): unknown
   /** One handler for each command of its manifest, by the command's full name. Its arguments are checked before it is called. */

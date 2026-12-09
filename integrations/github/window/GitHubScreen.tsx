@@ -1,9 +1,10 @@
 import { CircleAlert, RotateCw } from 'lucide-react'
 import { AnimatePresence, type Variants } from 'motion/react'
-import { useEffect, useMemo, useRef, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { GITHUB_LIMIT, type GitHubConnection, type GitHubState } from '../protocol.ts'
 import { pullStacks } from '#shared/review/pull-stacks.ts'
-import { useScreenState } from '@/app/location.ts'
+import { remembered, useScreenState } from '@/app/location.ts'
+import { commitBundledCollection } from '@/app/collection-window.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { useStops } from '@/app/stops.ts'
@@ -13,7 +14,7 @@ import { useNow } from '@/features/chat/use-now.ts'
 import { rowVariants, useArriving } from '@/features/reports/list-motion.ts'
 import { useStill } from '@/features/reports/still.ts'
 import { waited } from '@/features/reports/time.ts'
-import { useHasHost } from '@/lib/host/index.ts'
+import { hostStore, isLive, useHasHost } from '@/lib/host/index.ts'
 import { useSlice } from '@/integration/use-slice.ts'
 import { stagger, staggerDelay, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -25,6 +26,7 @@ import { run } from './commands.ts'
 import { OrderChoice } from './OrderChoice.tsx'
 import { arrangePulls, elsewhereWords, orderIssues, PULL_LIST_LABELS, type ArrangedPulls, type PageOrder, type PullUnit } from './page-order.ts'
 import { chosenTab, pageIn, projectTabs } from './project-filter.ts'
+import { githubListDestination, inspectGitHubList } from './cli-navigation.ts'
 import { ProjectTabs } from './ProjectTabs.tsx'
 import { PullStack } from './PullStack.tsx'
 import { pullSections, type PullSections } from './pull-reviews.ts'
@@ -144,6 +146,31 @@ export function GitHubScreen() {
   const arranged = arrangePulls(shown.sections, places, order)
   const issues = orderIssues(shown.issues, order)
 
+  // Register only after React commits the actual controls. Each commit replaces the previous binding and its closure.
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!element) return
+    const resolve = (target: Parameters<typeof githubListDestination>[0]) => {
+      const host = hostStore.getState()
+      // The throttled screen store can still be drawing a previous publication or the previous remembered selection.
+      const current = { ...FIRST_VISIT, ...remembered.getState().pages.github }
+      if (!isLive(host) || !host.snapshotReady || (github.sample && host.model !== 'scripted') || host.slices.github !== github || host.work !== work || current.tab !== savedTab || current.project !== project || current.order !== savedOrder) return null
+      return githubListDestination(target, github, hasHost, work?.projects, projects)
+    }
+    return commitBundledCollection(element, {
+      component: GitHubScreen,
+      inspect(target, usable) {
+        const wanted = resolve(target)
+        if (!wanted || (wanted.tab === 'pulls' && reviewListUnavailable)) return 'unavailable'
+        return inspectGitHubList(element, wanted, { tab, project, order }, inProject?.slug ?? null, projects, usable)
+      },
+      select(target) {
+        const wanted = resolve(target)
+        if (wanted && (wanted.tab !== 'pulls' || !reviewListUnavailable)) remember(wanted)
+      },
+    })
+  })
+
   // Where the keyboard is in the screen: whether the screen holds it, and the place of the last row it was on.
   const keyboard = useRef({ held: false, row: 0 })
 
@@ -184,7 +211,7 @@ export function GitHubScreen() {
   const needsGh = github.connection === 'missing' || github.connection === 'signed-out'
 
   return (
-    <div ref={root} onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur} className={`${SCREEN_SCROLLER} pb-16`}>
+    <div ref={root} data-bundled-collection-root onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur} className={`${SCREEN_SCROLLER} pb-16`}>
       <div className={`flex flex-col gap-6 ${SCREEN_COLUMN}`}>
         <Hero>
           <header className="px-1">

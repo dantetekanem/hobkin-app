@@ -1,3 +1,4 @@
+import { openMountedCollection } from './collection-window.ts'
 import type { UiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
 import { hostStore } from '@/lib/host/client.ts'
@@ -23,7 +24,7 @@ const screenOf = (key: string) => {
 }
 
 /** No DOM text, arbitrary ARIA labels, user input or embedded document access. Only fixed shell-owned selectors. */
-function drawn(element: Element | null | undefined, coveredOverlay = false): element is HTMLElement {
+function drawn(element: Element | null | undefined, coveredOverlay = false, testVisiblePoint = false): element is HTMLElement {
   if (!element?.isConnected || !element.ownerDocument.defaultView || element.getClientRects().length === 0) return false
   const { defaultView: win } = element.ownerDocument
   const bounds = element.getBoundingClientRect()
@@ -42,7 +43,10 @@ function drawn(element: Element | null | undefined, coveredOverlay = false): ele
       if (style.overflowY !== 'visible') { top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom) }
     }
   }
-  return right > left && bottom > top
+  if (!(right > left && bottom > top)) return false
+  if (!testVisiblePoint) return true
+  const hit = element.ownerDocument.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+  return hit !== null && element.contains(hit)
 }
 
 function reachable(element: HTMLElement, disabledPresentation = false): boolean {
@@ -163,6 +167,7 @@ export function createMountedUiDrive(page: Document = document) {
     observe: () => shell.inspect(observe(page)),
     applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
+    openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     openLudicrous: (action, before, mayAct) => openMountedLudicrous(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,

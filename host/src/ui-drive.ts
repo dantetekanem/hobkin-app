@@ -1,3 +1,4 @@
+import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from '#shared/protocol/ui-drive-collection.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt } from '#shared/protocol/ui-drive-ludicrous.ts'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -35,6 +36,7 @@ interface Pending {
   request: UiDriveRequest
   canonicalHome: string
   expires: number
+  collectionLifetime?: AbortSignal
   timer: NodeJS.Timeout
   resolve: (result: UiDriveResult) => void
 }
@@ -108,24 +110,34 @@ export class UiDrive {
   private readonly root: string
   private readonly captureEpoch: () => string | null
   private readonly integrationActive?: (id: string) => boolean
+  private readonly collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined
   private readonly timeoutMs: number
   private canonical: string | null = null
   private readonly seats = new Map<WebSocket, WindowSeat>()
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, integrationActive, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; integrationActive?: (id: string) => boolean; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, integrationActive, collectionLifetime, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
     this.integrationActive = integrationActive
+    this.collectionLifetime = collectionLifetime
     this.timeoutMs = timeoutMs
     this.pinHome()
   }
 
   /** A window may still show a part after it has stopped in the host. Check on both sides of the round trip. */
   private currentIntegration(action: UiDriveAction): boolean {
+    if (action.kind === 'open-collection') return true // Exact collection admission is pinned separately.
     if (action.kind !== 'shell' || !(action.op === 'integration-capabilities' || action.op === 'integration-menu' || (action.op === 'open-target' && action.target === 'integration'))) return true
     try { return this.integrationActive?.(action.id) === true } catch { return false }
+  }
+
+  private admittedCollection(action: Extract<UiDriveAction, {kind: 'open-collection'}>): AbortSignal | undefined {
+    try {
+      const lifetime = this.collectionLifetime?.(action.integration, action.collection)
+      return lifetime?.aborted === false ? lifetime : undefined
+    } catch { return undefined }
   }
 
   /** A new home need not exist until host.json is written. Pin it at startup, never on a CLI request. */
@@ -158,6 +170,7 @@ export class UiDrive {
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-collection' && !isCollectionAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
     if (action.kind === 'shell' && unsupportedShell(action)) return uiDriveFailure('unavailable')
     let target: [WebSocket, WindowSeat] | null = null
@@ -173,10 +186,15 @@ export class UiDrive {
     if (!epoch) return uiDriveFailure('unavailable')
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
+    let collectionLifetime: AbortSignal | undefined
+    if (action.kind === 'open-collection') {
+      collectionLifetime = this.admittedCollection(action)
+      if (!collectionLifetime) return uiDriveFailure('stale')
+    }
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, canonicalHome, resolve, expires,
+      const call: Pending = { socket, seat, request, canonicalHome, resolve, expires, collectionLifetime,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -197,6 +215,7 @@ export class UiDrive {
     const { action } = call.request
     const epoch = this.captureEpoch()
     if (socket.readyState !== socket.OPEN || seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || this.home !== call.canonicalHome || !this.currentIntegration(action)) return fail('stale')
+    if (action.kind === 'open-collection' && (!call.collectionLifetime || call.collectionLifetime.aborted || this.admittedCollection(action) !== call.collectionLifetime)) return fail('stale')
     if (bytesOf(raw) > 64 * 1024 || Object.keys(message).length !== 4) return fail('invalid')
     if (message.ok === false) {
       const { error } = message
@@ -215,7 +234,14 @@ export class UiDrive {
       seat.revision = view.revision
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
+    if (isCollectionAction(action)) {
+      if (!isCollectionView(view) || !matchesCollectionReceipt(action, view.collection)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
     if (Object.hasOwn(view, 'report')) return fail('invalid')
+    if (Object.hasOwn(view, 'collection')) return fail('invalid')
     if (isUiDriveWorkAction(action)) {
       if (!isUiDriveWorkView(view) || !matchesWorkReceipt(action, view.work)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

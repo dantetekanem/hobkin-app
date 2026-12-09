@@ -4,6 +4,8 @@ import { GH_TIMEOUT_MS, ghSource } from './host/gh.ts'
 import { GitHub, type GitHubSource } from './host/github.ts'
 import { issueHandlers, issueWorkReader } from './host/issues.ts'
 import { sampleGitHubSource } from './host/sample.ts'
+import { githubContribution, GITHUB_CONTRIBUTIONS, type GitHubContributionId } from './host/cli-contribution.ts'
+import type { OperatorCollectionQuery } from '#host/integration-contract.ts'
 
 /**
  * GitHub's part of the host (_specs/024-github, _specs/065-integration-drops): the GitHub reader and the issue
@@ -23,11 +25,26 @@ const githubPart: HostPartFactory = (context: HostContext): HostPart => {
   const source = given ?? (gh ? ghSource((args) => gh(args, undefined, { timeoutMs: GH_TIMEOUT_MS })) : sampleGitHubSource())
   const github = new GitHub({ source, onChange: context.changed, wanted: context.connected, log: context.log })
   const issueWork = issueWorkReader(context.dataRoot)
+  const state = (): GitHubState => issueWork(github.state, context.snapshotWork())
+  const readCollection = (id: GitHubContributionId, query: OperatorCollectionQuery) => {
+    let reviews = null, reviewError: string | null = 'AI review list unavailable.'
+    try {
+      if (context.reviews) {
+        reviews = context.reviews.list()
+        reviewError = null
+      }
+    } catch {
+      // A missing review list does not erase the cached GitHub lists.
+    }
+    const work = context.snapshotWorkView?.() ?? null
+    return githubContribution({ ...query, id }, state(), reviews, reviewError, work)
+  }
 
   const handlers = issueHandlers({ app: context.hobkin, root: context.dataRoot, gh, refreshGitHub: () => github.refresh() })
 
   return {
-    state: (): GitHubState => issueWork(github.state, context.snapshotWork()),
+    state,
+    operatorCollections: Object.fromEntries(GITHUB_CONTRIBUTIONS.map(id => [id, { read: (query: OperatorCollectionQuery) => readCollection(id, query) }])),
     handlers: { 'github.refresh': () => github.refresh(), ...handlers },
     start: () => github.start(),
     close: () => github.close(),

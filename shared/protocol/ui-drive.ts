@@ -1,3 +1,4 @@
+import { isCollectionAction, isCollectionView, type CollectionDestination, type OpenCollectionAction } from './ui-drive-collection.ts'
 import { isUiDriveSettingsAction, isUiDriveSettingsView, type LiveSettingsAction, type UiDriveSettingsReceipt } from './ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, type OpenWorkAction, type WorkReceipt } from './ui-drive-work.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, type OpenLudicrousAction, type LudicrousReceipt } from './ui-drive-ludicrous.ts'
@@ -35,7 +36,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | OpenCollectionAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -101,6 +102,7 @@ export interface UiDriveView {
   /** Request-only settings evidence. */
   settings?: UiDriveSettingsReceipt
   report?: ReportReceipt
+  collection?: CollectionDestination
   work?: WorkReceipt
   ludicrous?: LudicrousReceipt
   integrationRoute?: { id: string; screen: string }
@@ -153,6 +155,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'shell': return isUiDriveShellAction(value)
     case 'open-ludicrous': return isUiDriveLudicrousAction(value)
     case 'open-report': return isUiDriveReportAction(value)
+    case 'open-collection': return isCollectionAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
     default: return isUiDriveSettingsAction(value)
   }
@@ -252,6 +255,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)
+  if (Object.hasOwn(value, 'collection')) return isCollectionView(value)
   const route = value.integrationRoute
   if (Object.hasOwn(value, 'integrationRoute') && (!record(route) || !keys(route, 'id', 'screen') || !integrationId(route.id) || !identifier(route.screen))) return false
   const namedSelection = record(route) && value.selection === `integration-screen:${route.screen}`

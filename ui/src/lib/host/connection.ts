@@ -295,7 +295,9 @@ class SocketUiDrive {
         this.adapter = adapter
       }
       if (!ready()) return
-      const result = request.action.kind === 'open-report'
+      // Collection inspection may do synchronous layout before its one local selection. A queued abort
+      // timer cannot interleave with layout, so let it check this very request's wire deadline again.
+      const result = request.action.kind === 'open-collection' || request.action.kind === 'open-report'
         ? await this.adapter.run(request.action, pending.signal, ready)
         : await this.adapter.run(request.action, pending.signal)
       if (ready()) this.reply({ type: 'ui-receipt', id: request.id, ...result })

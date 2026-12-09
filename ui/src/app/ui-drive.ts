@@ -1,3 +1,5 @@
+import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
+import type { CollectionStep } from './collection-window.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt, type OpenLudicrousAction } from '#shared/protocol/ui-drive-ludicrous.ts'
 import type { LudicrousLanding } from './ludicrous-window.ts'
 import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
@@ -53,6 +55,7 @@ interface WindowPort {
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
+  openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
@@ -95,6 +98,7 @@ export function createUiDrive(port: WindowPort) {
   let working = false
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
   let ludicrousNavigation = false
+  let collectionNavigation = false
   const refs = new Map<string, Control>()
   const revoke = () => { revision++; refs.clear() }
   let intent = port.takeover?.()
@@ -102,7 +106,7 @@ export function createUiDrive(port: WindowPort) {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
-    if (busy && (!next.visible || (ludicrousNavigation ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || ((ludicrousNavigation || collectionNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -193,6 +197,31 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested report was not observed in time.')
       } finally { watchReport = undefined; busy = false }
+    }
+    if (isCollectionAction(action)) {
+      if (!canIntegrate(before) || !port.openCollection) return unavailable()
+      busy = collectionNavigation = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
+      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt &&
+        routeChanges <= routeAt + (before.routeKey === action.screen ? 0 : 1) && (currentRoute() === action.screen || routeChanges === routeAt) && (wireReady?.() ?? true)
+      try {
+        const step = port.openCollection(action, before, mayAct)
+        if (!step) return unavailable()
+        do {
+          if (!mayAct() || currentRoute() !== action.screen) return stale()
+          const observed = capture()
+          if (!mayAct() || !observed.visible || protectedView(observed) || observed.surface) return unavailable()
+          const landed = step(observed)
+          if (!mayAct() || landed === 'unavailable') return unavailable()
+          if (landed === 'selected') {
+            if (!canIntegrate(observed) || observed.screen !== 'integration-screen' || observed.routeKey !== action.screen) return stale()
+            const { integration, screen, collection, project, order } = action
+            return {ok:true, view:{screen:'integration-screen',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],collection:{integration,screen,collection,project,order}}}
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested collection was not observed in time.')
+      } finally { busy = collectionNavigation = false }
     }
     if (isUiDriveWorkAction(action)) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()

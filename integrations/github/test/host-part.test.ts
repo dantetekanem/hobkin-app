@@ -79,6 +79,22 @@ test('a refresh answers with the slice, and there is no github.open: links open 
   assert.ok(part.heard.changed > 0, 'each change is told to the host')
 })
 
+test('the bundled v1 collections use only the current cached slice, not gh or the command handlers', async () => {
+  const source = counting({ reviews: [7], issues: [7] })
+  const part = await partFor({ source, gh: async () => assert.fail('collection inspection cannot call gh') })
+  assert.deepEqual(Object.keys(part.operatorCollections ?? {}).sort(), ['github.issues.v1', 'github.pulls.v1'])
+  const issues = part.operatorCollections!['github.issues.v1']!
+  const pulls = part.operatorCollections!['github.pulls.v1']!
+  assert.equal((await issues.read({ op: 'list' }) as { connection: string }).connection, 'unknown')
+  assert.equal(source.reads, 0)
+  await run(part, 'github.refresh', {})
+  const listed = await issues.read({ op: 'show', repo: 'octo/app', number: 7 }) as { issue: { repo: string; number: number } }
+  assert.deepEqual([listed.issue.repo, listed.issue.number], ['octo/app', 7])
+  assert.throws(() => pulls.read({ op: 'show', repo: 'octo/app', number: 7 }), /Invalid GitHub contribution request/)
+  assert.throws(() => issues.read({ op: 'show', repo: 'octo/app', number: 7, head: 'a'.repeat(40) }), /Invalid GitHub contribution request/)
+  assert.equal(source.reads, 1, 'explicit native refresh was the only read')
+})
+
 test('the state is GitHub with each issue carrying its hobkin work, and unknown before the first read', async () => {
   const part = await partFor({ source: counting({ issues: [12] }), work: { from: 'a snapshot' } })
   assert.deepEqual(part.state?.(), { ...GITHUB_UNKNOWN, sample: false })
