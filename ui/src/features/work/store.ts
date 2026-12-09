@@ -169,6 +169,7 @@ export async function runExecution(target: ExecutionControl, mode: StopExecution
       kind: target.kind,
       runId: target.runId,
       ...(target.agentId ? { agentId: target.agentId } : {}),
+      ...(target.generation ? { generation: target.generation } : {}),
     },
     mode,
     attemptId: crypto.randomUUID(),

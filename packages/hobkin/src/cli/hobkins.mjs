@@ -12,8 +12,8 @@ import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { controlWait, MAX_MESSAGE_BYTES } from './runtime.mjs';
-import { durableLifecycleAgent, sameLifecycleAgent, staleLifecycle } from './agent-lifecycle-runtime.mjs';
-import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkEmptyChatSource, checkProjectCheckout, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
+import { durableLifecycleAgent, sameLifecycleAgent, staleLifecycle, bindingMatches, futureOnlyBinding } from './agent-lifecycle-runtime.mjs';
+import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkChatStop, checkEmptyChatSource, checkProjectCheckout, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
 import { checkLaunchPlacement } from './pool/launch-placement.mjs';
 import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
@@ -938,8 +938,9 @@ export class Hobkins {
     const engine = record?.engine;
     if (!engine) return null;
     // For a working conversation the saved engine is for future turns, not proof of what a live harness is using.
-    const binding = record.state === 'working' ? null : record.compute?.binding ?? (engine.kind === 'tier' ? this.binding(engine) : engine);
-    return durableLifecycleAgent(record, binding, record.run && this.runtime.active?.get(record.run));
+    const active = record.run && this.runtime.active?.get(record.run);
+    const binding = record.state === 'working' && !active?.transport?.changeBinding && !['claude', 'antigravity'].includes(engine.kind) ? null : record.compute?.binding ?? (engine.kind === 'tier' ? this.binding(engine) : engine);
+    return durableLifecycleAgent(record, binding, record.run && this.runtime.active?.get(record.run), this);
   }
 
   #activeTurn(record) {
@@ -961,15 +962,31 @@ export class Hobkins {
 
   #checkLifecycle(record, intent) {
     const { agent, scope, action, value } = intent;
-    if (this.runner.stopped || !record || record.compute || record.workspaceGrant || !sameLifecycleAgent(agent, this.lifecycleAgent(record))) throw staleLifecycle();
+    if (this.runner.stopped || !record || !sameLifecycleAgent(agent, this.lifecycleAgent(record))) throw staleLifecycle();
     if (action === 'reopen' && scope === 'reopen-conversation' && record.state === 'ended' && value === undefined
       && !this.closing.has(record.id) && sessionAvailable(record)
-      && !this.ending.has(record.id) && !this.#heldTurns(record.id).length) return;
+      && !this.ending.has(record.id) && !this.#heldTurns(record.id).length) {
+      if (record.compute) checkChatGrant(this.root, record);
+      else if (record.workspaceGrant) throw staleLifecycle();
+      return;
+    }
     if (record.state === 'ended') throw staleLifecycle();
     if (action === 'rename' && scope === 'identity' && value && named(value) === value) return;
+    // A waiting external conversation can be ended locally. Its model is fixed by the compute grant; an external turn's stop is not confirmed here.
+    if (action === 'end' && scope === 'durable-conversation' && value === undefined && record.state === 'waiting' && !record.run) return;
+    if (record.compute?.machine && record.state === 'working' && record.run && (action === 'stop' && scope === 'current-run' && value === 'for-now' || action === 'end' && scope === 'durable-conversation' && value === undefined)) {
+      checkChatGrant(this.root, record);
+      return;
+    }
+    if (record.compute || record.workspaceGrant) throw staleLifecycle();
     if (action === 'end' && scope === 'durable-conversation' && value === undefined && (!record.run || this.#activeTurn(record))) return;
     if (action === 'stop' && scope === 'current-run' && value === 'for-now' && record.run && this.#activeTurn(record)) return;
-    if (['change-effort', 'change-model'].includes(action) && scope === 'future-turns' && record.state === 'waiting' && typeof value === 'string') return this.#futureEngine(record, action, value);
+    if (['change-effort', 'change-model'].includes(action) && typeof value === 'string') {
+      if (scope === 'future-turns' && (record.state === 'waiting' || record.state === 'working' && futureOnlyBinding(intent))) return this.#futureEngine(record, action, value);
+      const active = this.#activeTurn(record);
+      if (scope === 'current-and-future-turns' && active && !active.bindingChanging && typeof active.transport?.changeBinding === 'function'
+        && typeof this.runtime.changeExactRun === 'function' && !futureOnlyBinding(intent)) return this.#futureEngine(record, action, value);
+    }
     throw staleLifecycle();
   }
 
@@ -991,6 +1008,10 @@ export class Hobkins {
       if (guard() !== undefined) throw staleLifecycle();
       return engine;
     };
+    if (this.records[id]?.compute?.machine && intent.agent.state === 'working' && ['end', 'stop'].includes(intent.action)) {
+      await this.stopOnCompute(id, intent.agent.run, intent.agent.generation, check);
+      return { outcome: 'cancellation-requested', message: 'Cancellation requested; worker outcome unknown. The conversation stays open until the worker outcome is known.' };
+    }
     if (intent.action === 'end') return this.#end(id, check, closeEndedSession);
     if (intent.action === 'reopen') return this.#reopen(id, check);
     if (intent.action === 'stop') {
@@ -1003,6 +1024,26 @@ export class Hobkins {
       if (await controlWait(stopped) !== true) throw Error('Stop outcome is unconfirmed.');
       return;
     }
+    if (intent.scope === 'current-and-future-turns') {
+      const active = this.#activeTurn(this.records[id]);
+      if (!active) throw staleLifecycle();
+      const field = intent.action === 'change-model' ? 'model' : 'effort';
+      let saved, committed = false;
+      try {
+        const held = await this.runtime.changeExactRun(intent.agent.run, active, { [field]: intent.value }, (run, state) => {
+          const record = state.hobkins[id];
+          const engine = check(record);
+          if (run.hobkin?.id !== id || run.hobkin.turn !== record.turns || intent.agent.engine === 'pi' && (run.model !== intent.agent.model || run.effort !== intent.agent.effort)) throw staleLifecycle();
+          saved = { model: engine.model ?? 'default', effort: engine.effort ?? 'default' };
+          Object.assign(record, { engine, lifecycleRevision: randomUUID() });
+        }, () => { committed = true; });
+        if (!bindingMatches(intent.agent.engine, field, intent.value, held)) throw Error('Live binding is unconfirmed.');
+        return { message: `Live and future turns are on ${saved.model} at ${saved.effort}.` };
+      } catch (error) {
+        if (committed) throw Object.assign(Error('Live binding is unconfirmed.'), { code: 'BINDING_APPLY_UNCONFIRMED', persisted: { id: intent.agent.id, scope: 'future-turns', ...saved } });
+        throw error;
+      } finally { if (committed) await this.change(() => {}); }
+    }
     return this.change(records => {
       const record = records[id];
       const engine = check(record);
@@ -1010,6 +1051,7 @@ export class Hobkins {
       else if (engine) record.engine = engine;
       else throw staleLifecycle();
       record.lifecycleRevision = randomUUID();
+      if (engine) return { message: `Future turns are on ${engine.model ?? 'the default model'} at ${engine.effort ?? 'the default level'}.` };
     });
   }
 
@@ -1658,10 +1700,14 @@ export class Hobkins {
     }
   }
 
-  async stopOnCompute(id, runId) {
+  async stopOnCompute(id, runId, generation, check) {
     return this.runtime.change(state => {
       const record = live(state, id);
-      if (!record.compute?.machine || !runId || record.run !== runId) throw Error('That external turn is no longer working.');
+      if (!record.compute?.machine || !runId || record.run !== runId || generation !== undefined && this.lifecycleAgent(record)?.generation !== generation) throw Error('That external turn is no longer working.');
+      if (check) {
+        checkChatStop(this.root, record, state.runs[runId]);
+        check(record);
+      }
       stopChat(this.root, record, state.runs[runId]);
       return { pending: true };
     });

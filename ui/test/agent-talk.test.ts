@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HobkinSummary } from '../../shared/protocol/hobkins.ts'
 import type { StopControlTarget } from '../../shared/protocol/snapshot.ts'
-import { agentTalk, draftWithTakenBack, endTarget, stoppedTurn, takenNoteIds, talkTurn, waitingRows } from '../src/features/work/talk.ts'
+import { agentTalk, currentTurnTarget, currentTurnStillMatches, draftWithTakenBack, endTarget, stoppedTurn, takenNoteIds, talkTurn, waitingRows } from '../src/features/work/talk.ts'
 import { initialHostState, type HostState } from '../src/lib/host/state.ts'
 
-const control = (runId: string): StopControlTarget => ({ kind: 'run', runId, parentId: null, rootId: runId, label: 'Run', canStop: true, canForce: true })
+const control = (runId: string): StopControlTarget => ({ kind: 'run', runId, generation: `generation-${runId}`, parentId: null, rootId: runId, label: 'Run', canStop: true, canForce: true })
 const hobkin = (fields: Partial<HobkinSummary>): HobkinSummary => ({
   id: 'a1b2c3d4', title: 'Fix the tests', cwd: '/tmp', engine: { kind: 'tier', tier: 'mid' }, state: 'waiting', turns: 1, run: null,
   last: null, waiting: null, createdAt: '2026-11-25T09:00:00.000Z', ...fields,
@@ -89,4 +89,24 @@ test('what waits for the turn shows as rows until the turn reads it, and comes b
 
   assert.equal(draftWithTakenBack('half a thought', unsent), 'Only weekdays\n\nThen sum it up\n\nhalf a thought')
   assert.deepEqual(takenNoteIds(unsent), ['a'])
+})
+
+test('current-turn availability is mode-specific and a stale turn or pairing does not inherit its capture', () => {
+  const worker = { name: 'studio', workerId: '281062ff-8c17-4cb1-86b6-a0c778b403b1', pairedAt: '2026-12-03T00:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const remote = { kind: 'hobkin' as const, id: 'a1b2c3d4', expectedWorker: worker }
+  const state = live({ stopControls: { home: '/h', epoch: 'e', targets: [{ ...control('main-turn'), kind: 'main', canStop: false }, { ...control('hobkin:a1b2c3d4:2'), canForce: false }] }, hobkins: [hobkin({ state: 'working', run: 'hobkin:a1b2c3d4:2', machine: worker })] })
+  assert.equal(currentTurnTarget(state, { kind: 'main' }, 'stop'), undefined)
+  const legacy = live({ stopControls: { home: '/h', epoch: 'e', targets: [{ ...control('main-turn'), kind: 'main', generation: undefined }] } })
+  assert.equal(currentTurnTarget(legacy, { kind: 'main' }, 'stop'), undefined)
+  assert.equal(currentTurnTarget(state, { kind: 'main' }, 'force')?.runId, 'main-turn')
+  assert.equal(currentTurnTarget(state, remote, 'force'), undefined)
+  const held = currentTurnTarget(state, remote, 'stop')!
+  assert.equal(held.runId, 'hobkin:a1b2c3d4:2')
+  assert.equal(currentTurnStillMatches(state, remote, held, 'stop'), true)
+  const resumed = { ...state, snapshot: { ...state.snapshot, stopControls: { ...state.snapshot.stopControls!, targets: [{ ...control(held.runId), generation: 'successor-generation' }] } } }
+  assert.equal(currentTurnStillMatches(resumed, remote, held, 'stop'), false)
+  const changedPairing = { ...state, snapshot: { ...state.snapshot, hobkins: [hobkin({ state: 'working', run: held.runId, machine: { ...worker, pairingId: 'b'.repeat(64) } })] } }
+  assert.equal(currentTurnStillMatches(changedPairing, remote, held, 'stop'), false)
+  const successor = live({ stopControls: { home: '/h', epoch: 'e', targets: [control('hobkin:a1b2c3d4:3')] }, hobkins: [hobkin({ state: 'working', run: 'hobkin:a1b2c3d4:3', machine: worker })] })
+  assert.equal(currentTurnStillMatches(successor, remote, held, 'stop'), false)
 })

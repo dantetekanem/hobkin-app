@@ -324,3 +324,66 @@ test('a requested stop is not confirmed by normal completion', async t => {
   await assert.rejects(h.apply(intent(h.capture(`job:${id}`), 'stop', 'for-now')));
   assert.equal(active.controller.signal.aborted, true);
 });
+
+test('a native model change reaches only the captured job transport and confirms the live binding', async t => {
+  const h = await fixture(t);
+  const active = installJob(h);
+  const calls = [];
+  active.transport = { changeBinding: async change => { calls.push(change); return { model: change.model, effort: 'low' }; } };
+  h.app.snapshot = { runs: [{ id, harnessId: active.request.harnessId, model: 'test/job', effort: 'low', state: 'running' }] };
+  const request = { ...intent(h.capture(`job:${id}`), 'change-model', 'test/new'), scope: 'current-run' };
+  assert.equal(h.app.supportsLifecycle(request), true);
+  h.beforeChange = () => { active.transport = { changeBinding() { throw Error('Successor must not receive change'); } }; };
+  await assert.rejects(h.apply(request));
+  assert.deepEqual(calls, []);
+  active.transport = { changeBinding: async change => { calls.push(change); return { model: change.model, effort: 'low' }; } };
+  const current = { ...request, agent: h.capture(`job:${id}`) };
+  await h.apply(current);
+  assert.deepEqual(calls, [{ model: 'test/new' }]);
+  assert.equal(h.doc().runs[id].model, 'test/new');
+});
+
+test('remote waiting identity can change or end locally; an unverified pairing cannot change bindings or reopen', async t => {
+  const h = await fixture(t);
+  await h.hobkins.change(records => Object.assign(records[id], { compute: { machine: { name: 'synthetic-unpaired' }, binding: { harness: 'pi', model: 'test/before', effort: 'low' } } }));
+  const row = h.capture();
+  assert.equal(h.app.supportsLifecycle(intent(row, 'rename', 'Remote waiting')), true);
+  assert.equal(h.app.supportsLifecycle(intent(row, 'change-model', 'test/new')), false);
+  await h.apply(intent(row, 'rename', 'Remote waiting'));
+  await h.apply(intent(h.capture(), 'end'));
+  assert.equal(h.capture().state, 'ended');
+  assert.equal(h.app.supportsLifecycle(intent(h.capture(), 'reopen')), false);
+});
+
+test('native current-turn Stop and Force reject same-ID resumed jobs before signalling either controller', async t => {
+  const h = await fixture(t);
+  const signals = [];
+  const withTransport = label => {
+    const active = installJob(h);
+    active.closed = Promise.withResolvers();
+    active.transport = { force() { signals.push(`${label}:force`); active.transportClosed = true; active.closed.resolve(true); } };
+    active.controller.signal.addEventListener('abort', () => signals.push(`${label}:stop`), { once: true });
+    return active;
+  };
+  const first = withTransport('first');
+  const capture = () => h.app.stopControls().targets.find(row => row.runId === id);
+  const held = capture();
+  const second = withTransport('second');
+  const run = (target, mode) => h.app.stopExecution({ kind: target.kind, runId: target.runId, generation: target.generation, mode, attemptId: 'fixture' });
+  assert.notEqual(capture().generation, held.generation);
+  await assert.rejects(run(held, 'stop'), /Stale/);
+  await assert.rejects(run(held, 'force'), /Stale/);
+  assert.deepEqual(signals, []);
+  assert.equal(first.controller.signal.aborted, false);
+  assert.equal(second.controller.signal.aborted, false);
+  const fresh = capture();
+  assert.equal((await run(fresh, 'stop')).stop.status, 'confirmed');
+  assert.deepEqual(signals, ['second:stop']);
+  const third = withTransport('third');
+  await assert.rejects(run(fresh, 'force'), /Stale/);
+  const forced = await run(capture(), 'force');
+  assert.equal(forced.stop.status, 'confirmed');
+  assert.equal(forced.closure.status, 'confirmed');
+  assert.deepEqual(signals, ['second:stop', 'third:force', 'third:stop']);
+  assert.equal(third.controller.signal.aborted, true);
+});

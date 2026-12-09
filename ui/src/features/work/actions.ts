@@ -36,7 +36,7 @@ type WorkCommand = 'work.mode' | 'work.queue' | 'work.project' | 'work.proposal'
 export type WorkCall = { [Name in WorkCommand]: { name: Name; args: CommandArgs<Name> } }[WorkCommand]
 
 export type ExecutionControl = ExecutionTarget & StopControlTarget
-export const executionKey = (target: ExecutionTarget, mode?: StopExecutionArgs['mode']) => JSON.stringify([target.home, target.epoch, target.kind, target.runId, target.agentId ?? null, mode ?? null])
+export const executionKey = (target: ExecutionTarget, mode?: StopExecutionArgs['mode']) => JSON.stringify([target.home, target.epoch, target.kind, target.runId, target.agentId ?? null, target.generation ?? null, mode ?? null])
 let disconnected: string | undefined
 const sourceOf = (state: Pick<HostState, 'home' | 'epoch'>) => JSON.stringify([state.home, state.epoch])
 export function observeExecutionBoundary(state: HostState, previous: HostState) {

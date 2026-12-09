@@ -259,12 +259,12 @@ export interface RunningHost {
 /** Capture before dispatch: a replacement app must never inherit an earlier request. */
 export async function stopExecution(owner: Pick<HomeOwner, 'captureExecution'>, args: StopExecutionArgs): Promise<StopExecutionReceipt> {
   const captured = owner.captureExecution()
-  const { home, epoch, kind, runId, agentId } = args.target
+  const { home, epoch, kind, runId, agentId, generation } = args.target
   const { mode, attemptId, how } = args
   if (!captured || home !== captured.home || epoch !== captured.epoch) throw new Unavailable('That execution belongs to a previous app or another home.')
-  const target = { home: captured.home, epoch: captured.epoch, kind, runId, ...(agentId ? { agentId } : {}) }
-  const receipt = await captured.app.stopExecution({ kind, runId, ...(agentId ? { agentId } : {}), mode, attemptId, ...(how ? { how } : {}) })
-  if (receipt?.target?.kind !== kind || receipt.target.runId !== runId || receipt.target.agentId !== agentId || receipt.mode !== mode || receipt.attemptId !== attemptId) {
+  const target = { home: captured.home, epoch: captured.epoch, kind, runId, ...(agentId ? { agentId } : {}), ...(generation ? { generation } : {}) }
+  const receipt = await captured.app.stopExecution({ kind, runId, ...(agentId ? { agentId } : {}), ...(generation ? { generation } : {}), mode, attemptId, ...(how ? { how } : {}) })
+  if (receipt?.target?.kind !== kind || receipt.target.runId !== runId || receipt.target.agentId !== agentId || receipt.target.generation !== generation || receipt.mode !== mode || receipt.attemptId !== attemptId) {
     throw Error('The execution receipt does not match the captured request.')
   }
   return { ...receipt, target }

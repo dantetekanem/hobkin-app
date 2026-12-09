@@ -139,6 +139,7 @@ export class HomeOwner {
   private decisions: typeof import('hobkin/src/cli/decisions.mjs') | null = null
   /** The main conversation's adopted Pi session. */
   private main: PiMainSession | null = null
+  private selectingModel = false
   /** What hobkin sends as the words of a message that is only pictures. */
   imageOnlyText = ''
 
@@ -604,7 +605,18 @@ export class HomeOwner {
    * against Pi's catalog and credentials and saves it in `config.json`, and the open conversation goes on with it.
    * Without an open conversation, the next one starts on it.
    */
-  async selectModel(model: string, effort?: string): Promise<{ model: string; effort: string; applied: boolean }> {
+  canSelectLifecycleModel(): boolean {
+    return !!this.app && !!this.main && this.main === this.app.runtime.main && !!(this.main.apply || this.main.setModel)
+  }
+
+  async selectModel(model: string, effort?: string, guard?: () => void): Promise<{ model: string; effort: string; applied: boolean }> {
+    if (this.selectingModel || guard && !this.canSelectLifecycleModel()) throw Error('Main model selection is busy or unavailable.')
+    this.selectingModel = true
+    try { return await this.selectHeldModel(model, effort, guard) }
+    finally { this.selectingModel = false }
+  }
+
+  private async selectHeldModel(model: string, effort?: string, guard?: () => void): Promise<{ model: string; effort: string; applied: boolean }> {
     const { updateSettings } = await import('hobkin/src/cli/settings.mjs')
     const { app, main: session } = this
     if (app && app.runtime.main !== session) throw Error('Main session replacement is still settling.')
@@ -617,7 +629,11 @@ export class HomeOwner {
           }
         : undefined
     const modelRuntime = app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    const result = await updateSettings(this.options.root, { scope: 'main', model, effort }, { modelRuntime, applyCurrent })
+    const requireSameSession = () => {
+      if (!app || this.app !== app || this.main !== session || app.runtime.main !== session) throw Error('Main session changed.')
+      guard?.()
+    }
+    const result = await updateSettings(this.options.root, { scope: 'main', model, effort }, { modelRuntime, applyCurrent, ...(guard ? { guard: requireSameSession } : {}) })
     const saved = result.persisted.settings?.main
     if (result.persisted.status !== 'complete' || !saved?.model) {
       throw Error(`hobkin could not save the choice: ${result.error ?? result.persisted.failed?.error ?? result.persisted.status}`)

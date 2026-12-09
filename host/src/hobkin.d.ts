@@ -537,7 +537,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
   export function updateSettings(
     root: string,
     request: { scope: 'main' | 'background'; model?: string; effort?: string },
-    options?: { modelRuntime?: unknown; applyCurrent?: (choice: { model?: unknown; effort?: string }) => Promise<Binding> },
+    options?: { modelRuntime?: unknown; applyCurrent?: (choice: { model?: unknown; effort?: string }) => Promise<Binding>; guard?: () => void },
   ): Promise<SettingsUpdate>
 
   import type { HostTiers, SlotReports, TiersChange } from '#shared/tiers/tiers.ts'

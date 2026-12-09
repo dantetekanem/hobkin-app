@@ -124,6 +124,8 @@ export interface ExecutionTarget {
   kind: 'main' | 'run' | 'agent'
   runId: string
   agentId?: string
+  /** Native incarnation; legacy control frames lack it. */
+  generation?: string
 }
 export interface StopExecutionArgs {
   target: ExecutionTarget
@@ -390,7 +392,7 @@ export const COMMANDS = {
     description: 'Stop or force the captured execution. Cancellation, transport closure and queue recovery are independent receipts.',
     runs: 'host',
     args: Type.Object({
-      target: Type.Object({ home: words(4096), epoch: words(128), kind: oneOf(['main', 'run', 'agent']), runId: words(512), agentId: Type.Optional(words(128)) }, { additionalProperties: false }),
+      target: Type.Object({ home: words(4096), epoch: words(128), kind: oneOf(['main', 'run', 'agent']), runId: words(512), agentId: Type.Optional(words(128)), generation: Type.Optional(words(128)) }, { additionalProperties: false }),
       mode: oneOf(['stop', 'force']),
       attemptId: Type.String({ pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' }),
       how: Type.Optional(oneOf(['for-now', 'not-approved'])),

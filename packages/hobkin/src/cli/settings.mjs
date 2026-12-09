@@ -91,7 +91,7 @@ function writeSchedule(path, model, effort) {
     rmSync(temporary, { force: true });
   }
 }
-export async function updateSettings(root, request, { modelRuntime, applyCurrent } = {}) {
+export async function updateSettings(root, request, { modelRuntime, applyCurrent, guard } = {}) {
   root = resolveDataRoot(root);
   const { scope, scheduleId, model: reference, effort } = request ?? {};
   const state = inspect(root, scope, scheduleId);
@@ -140,6 +140,7 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   let attempting = 'config.json';
   try {
     if (state.targets.main || state.targets.background || state.targets.tier) {
+      if (guard && guard() !== undefined) throw Error('A synchronous settings guard is required.');
       atomicJson(join(root, 'config.json'), config);
       if (state.targets.tier) completed.push(state.targets.tier);
       if (state.targets.main) completed.push('main');

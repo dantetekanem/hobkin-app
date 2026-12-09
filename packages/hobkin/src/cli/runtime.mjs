@@ -27,6 +27,7 @@ import { createTurnMetrics } from './turn-metrics.mjs';
 import { clockTime, WAITING } from './run-waits.mjs';
 import { keepUnread, steeringNeverRead } from './unread.mjs';
 import { MAIN_PULSE_KEY, feedPiEvent } from './pulse.mjs';
+import { executionGeneration } from './agent-lifecycle-runtime.mjs';
 
 // The whole conversation is in its messages. This is a view of what it does now, so a long chat keeps only its latest steps.
 const MAIN_ACTIVITY_ENTRIES = 200;
@@ -941,14 +942,38 @@ export class HobkinRuntime {
     if (!active.admitted) throw Error('That agent has not started yet.');
     if (!active.transport || typeof active.transport.changeBinding !== 'function') throw Error('Its process has not started yet.');
     if (active.transportClosed) throw Error('Its process has closed.');
-    const held = await active.transport.changeBinding(change);
-    return this.change(state => {
-      const run = state.runs[runId];
-      if (!run) return { model: held.model ?? null, effort: held.effort ?? null };
-      if (held.model) run.model = held.model;
-      if (held.effort) run.effort = held.effort;
-      return { model: run.model ?? null, effort: run.effort ?? null };
-    });
+    return this.changeExactRun(runId, active, change, () => {});
+  }
+
+  // Host-only compare-and-dispatch. An RPC result may only update the same native incarnation that received it.
+  async changeExactRun(runId, active, change, guard, committed) {
+    const transport = active?.transport, controller = active?.controller;
+    const current = () => this.active.get(runId) === active && active?.controller === controller && active?.transport === transport
+      && active.admitted && !active.finished && !active.turnEnded && !active.transportClosed && !active.forceRequested && !controller.signal.aborted;
+    let pending, locked = false;
+    try {
+      await this.change(state => {
+        this.check();
+        const run = state.runs[runId];
+        if (!current() || active.bindingChanging || typeof transport?.changeBinding !== 'function' || run?.status !== 'running'
+          || run.harnessId !== active.request.harnessId || run.kind !== active.request.kind) throw Error('Stale binding target.');
+        if (guard(run, state) !== undefined) throw Error('A synchronous binding guard is required.');
+        active.bindingChanging = locked = true;
+        pending = Promise.resolve(transport.changeBinding(change));
+        pending.catch(() => {});
+      });
+      committed?.();
+      const held = await pending;
+      return await this.change(state => {
+        const run = state.runs[runId];
+        if (!current() || run?.status !== 'running' || run.harnessId !== active.request.harnessId) throw Error('Binding outcome is unconfirmed.');
+        if (held.model) run.model = held.model;
+        if (held.effort) run.effort = held.effort;
+        active.lifecycleBinding = { model: run.model, effort: run.effort };
+        active.lifecycleBindingRevision = randomUUID();
+        return active.lifecycleBinding;
+      });
+    } finally { if (locked) active.bindingChanging = false; }
   }
 
   /**
@@ -1039,9 +1064,9 @@ export class HobkinRuntime {
 
   stopControls() {
     const targets = [...this.active].filter(([, active]) => active.admitted && active.request.kind !== 'main')
-      .map(([runId, active]) => ({ kind: 'run', runId, parentId: null, rootId: runId, label: active.request.title ?? runId, canStop: !active.finished, canForce: !active.transportClosed }));
+      .map(([runId, active]) => ({ kind: 'run', runId, generation: executionGeneration(active, active.controller, active.transport), parentId: null, rootId: runId, label: active.request.title ?? runId, canStop: !active.finished, canForce: !active.transportClosed }));
     const turn = this.mainTurn;
-    if (turn && turn.session === this.main && (turn.stopping || this.active.get(turn.id)?.admitted)) targets.unshift({ kind: 'main', runId: turn.id, parentId: null, rootId: turn.id, label: 'Main conversation', canStop: true, canForce: typeof turn.session.force === 'function' });
+    if (turn && turn.session === this.main && (turn.stopping || this.active.get(turn.id)?.admitted)) targets.unshift({ kind: 'main', runId: turn.id, generation: executionGeneration(turn, turn.session), parentId: null, rootId: turn.id, label: 'Main conversation', canStop: true, canForce: typeof turn.session.force === 'function' });
     return { targets: [...targets, ...(this.ownedLifecycle?.targets?.() ?? [])] };
   }
 

@@ -4,9 +4,9 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { turnRunId, turnSchedule } from '../hobkin-ids.mjs';
 import { requestCancel, submitJob } from './coordinator.mjs';
-import { isEnded, poolFolder, storedJob, writePrivate } from './jobs.mjs';
+import { isEnded, poolFolder, readJob, storedJob, writePrivate } from './jobs.mjs';
 import { launchProjectSource } from './launch-placement.mjs';
-import { coordinatorIdentity, poolMachines } from './machines.mjs';
+import { coordinatorIdentity, pairedCoordinatorId, poolMachines } from './machines.mjs';
 import { BOUND_CHAT_CALLER, advertises, chatTurnJobId, emptyScope, namedWorkspace } from './placement.mjs';
 import { fingerprint, projectIdentity, wireJob } from './profile-wire.mjs';
 import { CHAT, CHILD, MACHINE_NAME, SHA256, TEST_CHAT, UUID, WORKSPACE_CHAT, tokenHash, validModel, validWorkspaceName } from './protocol.mjs';
@@ -74,7 +74,7 @@ export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, w
 
 export function checkChatGrant(root, { cwd, compute, workspaceGrant }) {
   const { project, revision, machine, subagentMachine, relativeCwd, workspace, thread } = compute;
-  if (coordinatorIdentity(root).id !== compute.coordinator) throw Error('The coordinator for this compute grant changed.');
+  if (!compute.coordinator || pairedCoordinatorId(root) !== compute.coordinator) throw Error('The coordinator for this compute grant changed.');
   const kind = workspaceKind(workspace);
   if ((workspace || workspaceGrant || boundPlainChat(compute)) && (!machine || subagentMachine || workspaceGrant !== workspaceGrantOf(root, cwd, compute))) throw Error('The original worker workspace grant changed. Start a new conversation.');
   if (workspace?.source === 'empty') {
@@ -183,6 +183,25 @@ export function chatJob(root, record, run) {
     revision, model: run.model, effort: run.effort, caller: { kind: boundPlainChat(record.compute) ? BOUND_CHAT_CALLER : 'chat', run: run.id } };
   if (record.workspaceGrant) workspaceSpecs.set(spec, root);
   return submitJob(root, spec).job;
+}
+
+// Compare committed chat ownership and the persisted queue receipt before asking the native pool to cancel.
+// Never recreate a submitted job, redirect it to a replacement pairing, or ask twice.
+export function checkChatStop(root, record, run) {
+  checkChatGrant(root, record);
+  if (!record.compute.machine || record.state !== 'working' || run?.status !== 'running' || run.id !== record.run
+    || run.id !== turnRunId(record.id, record.turns) || run.hobkin?.id !== record.id || run.hobkin.turn !== record.turns
+    || run.cwd !== record.cwd || run.model !== record.compute.binding.model || run.effort !== record.compute.binding.effort
+    || run.harness !== 'pi' || run.poolChatStopping) throw Error('That external turn is no longer working.');
+  const profile = profileOf(record.compute, record.turns);
+  if (run.poolChatJob !== chatTurnJobId(profile.thread, profile.turn)) throw Error('That external turn changed its pool job.');
+  if (record.workspaceGrant || run.workspaceGrant || record.compute.workspace || boundPlainChat(record.compute)) checkWorkspaceTurn(root, record, run);
+  const job = readJob(root, run.poolChatJob);
+  if (job) {
+    checkPrior(root, record, run, profile, job);
+    if (job.machine && job.machine !== record.compute.machine.name || job.workerId && job.workerId !== record.compute.machine.workerId) throw Error('The assigned worker changed.');
+    if (job.cancel || isEnded(job)) throw Error('That worker turn already has an outcome or cancellation request.');
+  } else if (run.poolChatSubmitted) throw Error('The worker receipt is missing.');
 }
 
 export function stopChat(root, record, run) {

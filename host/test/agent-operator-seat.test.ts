@@ -51,7 +51,16 @@ test('scripted owner can launch waiting and manage the exact durable agent, with
   afterTest(t, () => { if (oldHome === undefined) delete process.env.HOBKIN_HOME; else process.env.HOBKIN_HOME = oldHome })
   let resolve!: () => void, reject!: (error: Error) => void
   const ready = new Promise<void>((yes, no) => { resolve = yes; reject = no })
-  const owner = new HomeOwner({ root, live: false, real: false, scripted: { reply: () => ({ text: 'Scripted only' }) }, onSessionEvent() {}, onChange() {
+  let mainAdmitted!: () => void
+  const mainEntered = new Promise<void>(resolve => { mainAdmitted = resolve })
+  const owner = new HomeOwner({ root, live: false, real: false, scripted: { reply: call => {
+    if (call.prompt.includes('fixture hold main')) { mainAdmitted(); return { text: 'Fixture main', hold: true } }
+    return { text: 'Scripted only' }
+  } }, modelRuntime: async () => ({ hasConfiguredAuth: () => true, getModel: (provider: string, id: string) => {
+    if (provider !== 'openai' || id !== 'gpt-5.4') return null
+    return { provider, id, name: 'Synthetic catalog choice', api: 'openai-completions', baseUrl: 'https://fixture.invalid', reasoning: true,
+      input: ['text', 'image'], contextWindow: 200000, maxTokens: 8192, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
+  } }), onSessionEvent() {}, onChange() {
     if (owner.state.state === 'live') resolve()
     if (owner.state.state === 'failed') reject(Error(owner.state.message))
   } })
@@ -61,16 +70,17 @@ test('scripted owner can launch waiting and manage the exact durable agent, with
   const dataRoot = resolveDataRoot(root)
   const token = 'fixture-operator-token'
   let approved = false, prompts = 0, visible = true, drift = false
+  let onConfirm: (() => void | Promise<void>) | undefined
   const kept = new KeptAcpSessions(), closedFiles: string[] = []
   const operatorHome = new OperatorHome()
   operatorHome.pin(root, dataRoot)
   const seatOptions = { owner, root, dataRoot, operatorHome, home: () => visible ? realpathSync(root) : null, native: false,
-    modelProblem: () => null, claudeMissing: async () => 'Not installed', antigravityMissing: async () => 'Not installed',
+    modelProblem: (model: string, effort: string) => model === 'not/available' || effort === 'xhigh' ? 'Fixture refused choice' : null, claudeMissing: async () => 'Not installed', antigravityMissing: async () => 'Not installed',
     onEnd: (sessionFile: string) => { closedFiles.push(sessionFile); return kept.closeForEnd(sessionFile) } }
   const production = agentOperatorSeat(seatOptions)
   assert.equal(production.launch.confirm, undefined)
   assert.equal(production.launch.canPinRemote, false)
-  const seat = agentOperatorSeat(seatOptions, async () => { prompts++; if (drift) visible = false; return approved })
+  const seat = agentOperatorSeat(seatOptions, async () => { prompts++; if (drift) visible = false; await onConfirm?.(); return approved })
   const launch = agentLaunchHttp(token, seat.launch), lifecycle = agentLifecycleHttp(token, seat.captureLifecycle, seat.lifecycle)
   const inventory = agentInventoryHttp(token, seatOptions.home, () => owner.snapshot)
   const server = createServer((req, res) => { if (!launch(req, res) && !lifecycle(req, res) && !inventory(req, res)) res.writeHead(404).end() })
@@ -112,6 +122,12 @@ test('scripted owner can launch waiting and manage the exact durable agent, with
   assert.equal((await success('rename', id, 'Public renamed', '--preview')).scope, 'identity')
   assert.equal((await success('show', id)).name, 'Public fixture')
   await success('rename', id, 'Public renamed')
+  const beforeInvalid = prompts
+  assert.notEqual((await run(['change-model', id, 'not/available', '--preview'])).code, 0)
+  assert.notEqual((await run(['change-effort', id, 'xhigh'])).code, 0)
+  assert.equal(prompts, beforeInvalid, 'invalid model or effort never asks for approval')
+  const future = await success('change-model', id, 'openai/gpt-5.4-mini', '--preview')
+  assert.deepEqual({ scope: future.scope, value: future.value, old: future.agent.model }, { scope: 'future-turns', value: 'openai/gpt-5.4-mini', old: 'openai/gpt-5.4' })
   await success('change-model', id, 'openai/gpt-5.4-mini')
   await success('change-effort', id, 'high')
   const edited = await success('show', id)
@@ -142,17 +158,51 @@ test('scripted owner can launch waiting and manage the exact durable agent, with
   assert.equal(actualRun.model, 'openai/gpt-5.4')
   assert.equal(actualRun.effort, 'low')
   assert.equal(actualRun.signal!.aborted, false)
+  const heldBinding = { model: 'openai/gpt-5.4', effort: 'low' }
+  const changes: object[] = []
+  const closed = new Promise<void>(resolve => actualRun.signal!.addEventListener('abort', () => resolve(), { once: true }))
+  const runtime = owner.app!.runtime as unknown as { bindHarness: (run: string, harness: string, transport: object) => void }
+  runtime.bindHarness(working.run, actualRun.id, { closed, changeBinding: async (change: object) => { changes.push(change); Object.assign(heldBinding, change); return { ...heldBinding } } })
+  assert.equal((await success('change-model', working.id, 'openai/gpt-5.4-mini', '--preview')).scope, 'current-and-future-turns')
+  await success('change-model', working.id, 'openai/gpt-5.4-mini')
+  assert.deepEqual(changes, [{ model: 'openai/gpt-5.4-mini' }])
   assert.equal((await success('stop', working.id, 'for-now', '--preview')).scope, 'current-run')
   assert.equal(actualRun.signal!.aborted, false)
   await success('stop', working.id, 'for-now')
   assert.equal(actualRun.signal!.aborted, true)
   await owner.app!.runtime.idle()
   assert.equal((await success('show', working.id)).state, 'waiting')
+  assert.equal((await success('show', working.id)).model, 'openai/gpt-5.4-mini', 'the future engine really persisted on the durable conversation')
   await success('end', working.id)
   assert.equal(closedFiles.at(-1), actualRun.sessionFile, 'End closes exactly the runtime-held transcript inside its fence')
   assert.equal((await success('show', working.id)).state, 'ended')
   await success('reopen', working.id)
   assert.equal((await success('show', working.id)).state, 'waiting')
+
+  await owner.app!.send('fixture hold main')
+  await mainEntered
+  const mainPreview = await success('stop', 'main:main', 'for-now', '--preview')
+  assert.equal(mainPreview.scope, 'current-run')
+  assert.ok(mainPreview.agent.run)
+  assert.equal((await success('stop', 'main:main', 'for-now')).message, 'Current turn stopped.')
+  await owner.app!.runtime.idle()
+  assert.notEqual((await run(['stop', 'main:main', 'for-now', '--preview'])).code, 0)
+  assert.notEqual((await run(['end', 'main:main'])).code, 0)
+  assert.equal((await success('change-model', 'main:main', 'openai/gpt-5.4', '--preview')).scope, 'current-and-future-turns')
+  // Synthetic in-process main binding adapter. No provider authentication or model turn is performed.
+  const session = owner.app!.runtime.main as { model: { provider: string; id: string }; thinkingLevel: string; apply?: (choice: { model?: { provider: string; id: string }; effort?: string }) => Promise<{ model: string; effort: string }> }
+  let mainModel = session.model, mainEffort = session.thinkingLevel
+  Object.defineProperties(session, { model: { get: () => mainModel }, thinkingLevel: { get: () => mainEffort } })
+  session.apply = async () => { throw Error('Synthetic live application refused') }
+  const refusedLive = await run(['change-model', 'main:main', 'openai/gpt-5.4'])
+  assert.equal(refusedLive.code, 1)
+  assert.deepEqual(JSON.parse(refusedLive.stdout).persisted, { id: 'main:main', scope: 'future-turns', model: 'openai/gpt-5.4', effort: mainEffort })
+  session.apply = async ({ model, effort }) => { if (model) mainModel = model; if (effort !== undefined) mainEffort = effort; return { model: `${mainModel.provider}/${mainModel.id}`, effort: mainEffort } }
+  await success('change-model', 'main:main', 'openai/gpt-5.4')
+  await success('change-effort', 'main:main', 'low')
+  assert.deepEqual({ model: (await success('show', 'main:main')).model, effort: (await success('show', 'main:main')).effort }, { model: 'openai/gpt-5.4', effort: 'low' })
+  const mainSaved = JSON.parse(readFileSync(join(dataRoot, 'config.json'), 'utf8')).main
+  assert.deepEqual({ model: mainSaved.model, effort: mainSaved.effort }, { model: 'openai/gpt-5.4', effort: 'low' })
 
   const wrongHome = join(directory, 'wrong-home')
   mkdirSync(join(wrongHome, 'client'), { recursive: true })
@@ -218,7 +268,7 @@ test('scripted owner can launch waiting and manage the exact durable agent, with
   mkdirSync(pool, { recursive: true, mode: 0o700 }); mkdirSync(project)
   const writePool = (name: string, value: object) => writeFileSync(join(pool, name), JSON.stringify(value), { mode: 0o600 })
   writePool('coordinator.json', { id: randomUUID() })
-  writePool('machines.json', { fixture: { name: 'fixture', workerId: randomUUID(), pairedAt: '2026-01-01T00:00:00.000Z', token: 'ac'.repeat(32), slots: 1, revokedAt: null, link: { kind: 'local', home: join(directory, 'not-a-worker') } } })
+  writePool('machines.json', { fixture: { name: 'fixture', workerId: randomUUID(), pairedAt: '2026-01-01T00:00:00.000Z', token: 'ac'.repeat(32), slots: 2, revokedAt: null, link: { kind: 'local', home: join(directory, 'not-a-worker') } } })
   writePool('contact.json', { fixture: { reachable: true, facts: { capabilities: ['durable-chat-v1'] } } })
   const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { env: { HOME: directory, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8' }).trim()
   git('init', '-q'); git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty')
@@ -240,6 +290,78 @@ test('scripted owner can launch waiting and manage the exact durable agent, with
   assert.equal((await success('show', granted.id)).state, 'waiting')
   assert.equal(existsSync(join(directory, 'not-a-worker')), false)
   assert.deepEqual((await success('compute')).jobs, [])
+
+  // Public Stop on a live remote chat: all worker delivery is disabled, but the genuine coordinator queue and
+  // durable run are present. Only an exact approved request can write a cancellation to that queue.
+  const remoteWorking = await success(...remote.slice(0, -1), '--first-message-file', words)
+  const nativeHobkins = owner.app!.hobkins as unknown as { reconcileCompute(): Promise<void>; change(update: (records: Record<string, any>) => void): Promise<unknown>; stopOnCompute(id: string, run: string, generation: string, check: (record: unknown) => void): Promise<unknown> }
+  await nativeHobkins.reconcileCompute()
+  const queue = join(pool, 'jobs'), cancels = join(pool, 'cancel')
+  const pending = () => existsSync(cancels) ? readdirSync(cancels).filter(name => name.endsWith('.json')) : []
+  const remoteJobs = readdirSync(queue).filter(name => name.endsWith('.json'))
+  assert.equal(remoteJobs.length, 1)
+  const job = JSON.parse(readFileSync(join(queue, remoteJobs[0]!), 'utf8'))
+  assert.equal(job.caller.run, remoteWorking.run)
+  assert.equal(job.pin, 'fixture')
+  // Simulate the worker's accepted/running receipt without starting a transport.
+  Object.assign(job, { machine: job.pin, workerId: job.expectedWorkerId, acceptedAt: new Date().toISOString(), state: 'running' })
+  writeFileSync(join(queue, remoteJobs[0]!), JSON.stringify(job), { mode: 0o600 })
+  const stopArgs = ['stop', remoteWorking.id, 'for-now']
+  assert.equal((await success(...stopArgs, '--preview')).scope, 'current-run')
+  assert.deepEqual(pending(), [])
+  const coordinatorFile = join(pool, 'coordinator.json'), hiddenCoordinator = `${coordinatorFile}.fixture`
+  renameSync(coordinatorFile, hiddenCoordinator)
+  assert.notEqual((await run([...stopArgs, '--preview'])).code, 0)
+  assert.equal(existsSync(coordinatorFile), false, 'preview does not create a replacement coordinator')
+  renameSync(hiddenCoordinator, coordinatorFile)
+  approved = false
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), [])
+  approved = true
+  const recordId = remoteWorking.id.split(':')[1]!
+  onConfirm = async () => { await nativeHobkins.change(records => { records[recordId].lifecycleRevision = randomUUID() }) }
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), [])
+  onConfirm = () => { visible = false }
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), []); visible = true
+  const machinesFile = join(pool, 'machines.json'), machines = readFileSync(machinesFile, 'utf8')
+  onConfirm = () => { const changed = JSON.parse(machines); changed.fixture.workerId = randomUUID(); writePool('machines.json', changed) }
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), []); writeFileSync(machinesFile, machines)
+  onConfirm = undefined
+  const nativeStop = nativeHobkins.stopOnCompute.bind(nativeHobkins)
+  // Drift after the confirmed effect entered the native remote branch, before its serialized guard.
+  nativeHobkins.stopOnCompute = async (...args) => {
+    visible = false
+    try { return await nativeStop(...args) } finally { visible = true }
+  }
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), [])
+  nativeHobkins.stopOnCompute = async (...args) => {
+    const changed = JSON.parse(machines); changed.fixture.workerId = randomUUID(); writePool('machines.json', changed)
+    try { return await nativeStop(...args) } finally { writeFileSync(machinesFile, machines) }
+  }
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), [])
+  nativeHobkins.stopOnCompute = async (...args) => {
+    await nativeHobkins.change(records => { records[recordId].lifecycleRevision = randomUUID() })
+    return nativeStop(...args)
+  }
+  assert.notEqual((await run(stopArgs)).code, 0); assert.deepEqual(pending(), [])
+  nativeHobkins.stopOnCompute = nativeStop
+  assert.notEqual((await run(['force', remoteWorking.id])).code, 0)
+  assert.notEqual((await run(['change-model', remoteWorking.id, 'fixture/else'])).code, 0)
+  const requestStop = await success(...stopArgs)
+  assert.equal(requestStop.status, 'cancellation-requested'); assert.equal(requestStop.outcome, 'unknown')
+  assert.deepEqual(pending(), [`${job.id}.json`])
+  assert.equal((await success('show', remoteWorking.id)).state, 'working')
+  const cancelReceipt = readFileSync(join(cancels, `${job.id}.json`), 'utf8')
+  assert.notEqual((await run(stopArgs)).code, 0)
+  assert.equal(readFileSync(join(cancels, `${job.id}.json`), 'utf8'), cancelReceipt)
+  // Native End on a working external chat is also just a cancellation request, not an ended identity.
+  const endWorking = await success(...remote.slice(0, -1), '--first-message-file', words)
+  await nativeHobkins.reconcileCompute()
+  const beforeEnd = pending().length
+  const requestEnd = await success('end', endWorking.id)
+  assert.equal(requestEnd.status, 'cancellation-requested'); assert.equal(requestEnd.outcome, 'unknown')
+  assert.equal(pending().length, beforeEnd + 1)
+  assert.equal((await success('show', endWorking.id)).state, 'working')
+  assert.equal(existsSync(join(directory, 'not-a-worker')), false)
 
   // Model a replacement app in the same home after this native End commits but before its host cleanup.
   // The pool and transcript path are shared across apps. The old seat must never even look up the new holder.

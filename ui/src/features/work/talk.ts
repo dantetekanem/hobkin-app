@@ -1,9 +1,9 @@
-import type { CommandArgs, CommandResults, TakenBack } from '#shared/commands/registry.ts'
+import type { CommandArgs, CommandResults, TakenBack, StopExecutionArgs } from '#shared/commands/registry.ts'
 import type { PoolTarget } from '#shared/protocol/pool.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { draftAfterStop } from '../chat/outbox.ts'
-import { executionTargets, type ExecutionControl } from './actions.ts'
+import { executionTargets, executionKey, type ExecutionControl } from './actions.ts'
 
 /**
  * Talking to an agent from its page, one way for every agent: a run hobkin started and a durable hobkin the user started
@@ -80,17 +80,37 @@ export function agentTalk(agent: TalkAgent, run: TalkRun): AgentTalk {
   }
 }
 
-/** The run of the agent's turn in flight: a run is its own turn, and a durable hobkin's is the run of the turn it works on. */
-function turnRun(state: Pick<HostState, 'snapshot'>, agent: TalkAgent): string | null {
-  if (agent.kind === 'run') return agent.run
-  return state.snapshot.hobkins?.find((hobkin) => hobkin.id === agent.id)?.run ?? null
+/** The selected conversation, including main. A durable's worker pairing belongs to that selection. */
+export type CurrentTurnAgent = TalkAgent | { kind: 'main' }
+export type CurrentTurnState = Pick<HostState, 'link' | 'home' | 'owner' | 'snapshot' | 'epoch'>
+
+const sameWorker = (left: PoolTarget | undefined, right: PoolTarget | undefined) =>
+  left === undefined ? right === undefined : right !== undefined && left.name === right.name && left.workerId === right.workerId && left.pairedAt === right.pairedAt && left.pairingId === right.pairingId
+
+/** Independent native Stop and Force capabilities, scoped to the selected conversation's exact current turn. */
+export function currentTurnTarget(state: CurrentTurnState, agent: CurrentTurnAgent, mode: StopExecutionArgs['mode']): ExecutionControl | undefined {
+  const kind = agent.kind === 'main' ? 'main' : 'run'
+  let run = agent.kind === 'run' ? agent.run : undefined
+  if (agent.kind === 'hobkin') {
+    const matches = state.snapshot.hobkins?.filter(row => row.id === agent.id) ?? []
+    const hobkin = matches.length === 1 ? matches[0] : undefined
+    if (!hobkin || hobkin.state !== 'working' || !sameWorker(agent.expectedWorker, hobkin.machine ?? hobkin.subagentMachine)) return undefined
+    run = hobkin.run ?? undefined
+  }
+  if (kind === 'run' && !run) return undefined
+  const candidates = executionTargets(state).filter(target => target.kind === kind && target.agentId === undefined && (kind === 'main' || target.runId === run))
+  const target = candidates.length === 1 ? candidates[0] : undefined
+  return target?.generation && (mode === 'force' ? target.canForce : target.canStop) ? target : undefined
 }
 
-/** The control that stops the agent's turn in flight, while there is one to stop. */
-export function talkTurn(state: Pick<HostState, 'link' | 'home' | 'owner' | 'snapshot' | 'epoch'>, agent: TalkAgent): ExecutionControl | undefined {
-  const run = turnRun(state, agent)
-  if (run === null) return undefined
-  return executionTargets(state).find((target) => target.kind === 'run' && target.runId === run && target.canStop)
+/** Recheck a previously captured current-turn choice after confirmation, before calling runExecution. */
+export function currentTurnStillMatches(state: CurrentTurnState, agent: CurrentTurnAgent, held: ExecutionControl, mode: StopExecutionArgs['mode']): boolean {
+  const current = currentTurnTarget(state, agent, mode)
+  return current !== undefined && executionKey(current, mode) === executionKey(held, mode)
+}
+
+export function talkTurn(state: CurrentTurnState, agent: TalkAgent): ExecutionControl | undefined {
+  return currentTurnTarget(state, agent, 'stop')
 }
 
 /** What End ends on an agent's page: a durable hobkin, or a run, which End force stops. */

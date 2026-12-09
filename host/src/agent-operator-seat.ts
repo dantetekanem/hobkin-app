@@ -10,13 +10,15 @@ import { confirmNativeChange } from './native-confirmation.ts'
 import { AgentLifecycle, lifecyclePrompt, type LifecycleAgent, type LifecycleIntent, type LifecycleSeat } from './agent-lifecycle.ts'
 import type { AgentLaunchSeat, AgentLaunchBinding, AgentLaunchPlan, AgentLaunchArgs, LaunchEngine } from './agent-launch-http.ts'
 import { launchPlacementPin } from 'hobkin/src/cli/pool/launch-placement.mjs'
+import { claudeChange } from '#shared/tiers/claude-code.ts'
+import { antigravityChange } from '#shared/tiers/antigravity.ts'
 import { isHobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 
 interface OperatorOptions extends Pick<HobkinsSeat, 'tierOverrides' | 'modelProblem' | 'claudeMissing' | 'antigravityMissing' | 'antigravityModels'> {
   /** Unlike ordinary eviction, a guarded End waits for the captured process's exit. */
   onEnd: (sessionFile: string) => Promise<void>
-  owner: Pick<HomeOwner, 'captureExecution' | 'state' | 'snapshot'>
+  owner: Pick<HomeOwner, 'captureExecution' | 'state' | 'snapshot'> & Partial<Pick<HomeOwner, 'selectModel' | 'canSelectLifecycleModel'>>
   operatorHome: Pick<OperatorHome, 'current'>
   root: string
   dataRoot: string
@@ -27,7 +29,7 @@ interface OperatorOptions extends Pick<HobkinsSeat, 'tierOverrides' | 'modelProb
 interface NativeApp extends HobkinApplication {
   lifecycleAgents?(): LifecycleAgent[]
   supportsLifecycle?(intent: LifecycleIntent): boolean
-  applyLifecycle?(intent: LifecycleIntent, guard: () => void, closeEndedSession?: (actualSessionFile: string) => void | Promise<void>): Promise<{ message?: string }>
+  applyLifecycle?(intent: LifecycleIntent, guard: () => void, closeEndedSession?: (actualSessionFile: string) => void | Promise<void>): Promise<{ message?: string; outcome?: 'cancellation-requested' }>
 }
 interface BoundLaunch {
   startBound?(args: AgentLaunchArgs, authority: { plan: AgentLaunchPlan; assertCurrent: () => void; assertDispatchable: () => void; placementPin?: string; selectedTier?: AgentLaunchArgs['selectedTier'] }): Promise<{ id: string; run: string | null; warning?: string }>
@@ -64,25 +66,54 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
         if (!run.id || run.kind === 'main' || isHobkinTurn(run) || (run.state !== 'running' && run.state !== 'waiting') || agents.some(agent => agent.id === `job:${run.id}`)) continue
         agents.push({ id: `job:${run.id}`, kind: 'job', name: run.title, generation: `observed:${binding.epoch}:${run.startedAt ?? ''}`, state: run.state === 'running' && run.idle ? 'idle' : run.state, run: run.id, ...(run.model ? { model: run.model } : {}), ...(run.effort ? { effort: run.effort } : {}) })
       }
-      // Main is always read-only at this endpoint. Its runtime session is not a durable agent.
+      // Older runtimes may still supply a read-only observation of the main conversation.
       if (!agents.some(agent => agent.id === 'main:main')) {
         const main = owner.snapshot?.main as { model?: string; effort?: string } | undefined
-        agents.push({ id: 'main:main', kind: 'main', name: 'the main hobkin', state: typeof owner.snapshot?.busy !== 'boolean' ? 'unknown' : owner.snapshot.busy ? 'working' : 'waiting', generation: binding.epoch, ...(main?.model ? { model: main.model } : {}), ...(main?.effort ? { effort: main.effort } : {}) })
+        agents.push({ id: 'main:main', kind: 'main', name: 'the main hobkin', state: typeof owner.snapshot?.busy !== 'boolean' ? 'unknown' : owner.snapshot.busy ? 'working' : 'waiting', generation: `observed:${binding.epoch}`, ...(main?.model ? { model: main.model } : {}), ...(main?.effort ? { effort: main.effort } : {}) })
       }
       return { home: binding.home, epoch: binding.epoch, agents }
     } catch { return null }
   }
+  const mainModel = (intent: LifecycleIntent) => intent.agent.kind === 'main' && ['change-model', 'change-effort'].includes(intent.action)
   const lifecycle = new AgentLifecycle({
     capture: captureLifecycle,
     supports: intent => {
       const app = execution()?.app
-      return Boolean(confirm && !intent.agent.generation.startsWith('observed:') && app?.applyLifecycle && app.supportsLifecycle?.(intent))
+      return Boolean(confirm && !intent.agent.generation.startsWith('observed:') && app && (mainModel(intent) ? owner.selectModel && owner.canSelectLifecycleModel?.() : app.applyLifecycle && app.supportsLifecycle?.(intent)))
+    },
+    validate: async ({ action, agent, value }) => {
+      if (action !== 'change-model' && action !== 'change-effort') return true
+      const change = action === 'change-model' ? { model: value } : { effort: value }
+      if (agent.engine === 'claude') {
+        const asked = claudeChange(change)
+        return !('problem' in asked) && (change.model === undefined || asked.change.model === change.model)
+      }
+      if (agent.engine === 'antigravity') {
+        const models = await options.antigravityModels?.() ?? []
+        const asked = antigravityChange(change, models)
+        if ('problem' in asked || change.model !== undefined && asked.change.model !== change.model) return false
+        const model = (change.model ?? agent.model)?.replace(/^antigravity\//, ''), effort = change.effort ?? agent.effort
+        return (!change.model || model === 'default' || models.some(row => row.id === model)) &&
+          (!effort || effort === 'default' || models.some(row => row.id === model && row.efforts.some(level => level === effort)))
+      }
+      const model = change.model ?? agent.model, effort = change.effort ?? agent.effort
+      return agent.engine === 'pi' && !!model && !!effort && !(await options.modelProblem(model, effort))
     },
     confirm: (intent, signal) => confirm?.(lifecyclePrompt(intent), signal) ?? Promise.resolve(false),
     effect: async (intent, guard) => {
       const seat = execution()
-      if (!seat?.app.applyLifecycle || !seat.app.supportsLifecycle?.(intent)) throw Error('Lifecycle operation unavailable.')
+      if (!seat) throw Error('Lifecycle operation unavailable.')
       const requireSameOwner = () => { if (current(seat.binding) !== seat.app) throw Error('The active home changed.') }
+      if (mainModel(intent)) {
+        if (!owner.selectModel || !owner.canSelectLifecycleModel?.()) throw Error('Main model selection unavailable.')
+        const model = intent.action === 'change-model' ? intent.value : intent.agent.model
+        const effort = intent.action === 'change-effort' ? intent.value : intent.agent.effort
+        if (!model || !effort) throw Error('Main model selection unavailable.')
+        const held = await owner.selectModel(model, effort, () => { requireSameOwner(); guard() })
+        if (!held.applied || held.model !== model || held.effort !== effort) throw Object.assign(Error('Main model selection unconfirmed.'), { code: 'BINDING_APPLY_UNCONFIRMED', persisted: { id: intent.agent.id, scope: 'future-turns', model: held.model, effort: held.effort } })
+        return { message: `Main conversation is on ${held.model} at ${held.effort}.` }
+      }
+      if (!seat.app.applyLifecycle || !seat.app.supportsLifecycle?.(intent)) throw Error('Lifecycle operation unavailable.')
       // The runtime supplies the committed file under its own End fence. Its process drain may have outlived
       // this app; check ownership again immediately before touching the host-wide warm-session pool.
       const closeEnded = intent.action === 'end' && intent.agent.kind === 'durable' ? (file: string) => {

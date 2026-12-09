@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { sameFields } from '@/lib/host/frame.ts'
-import { runCommand, useHost, useHostEqual } from '@/lib/host/index.ts'
+import { runCommand, hostStore, useHost, useHostEqual } from '@/lib/host/index.ts'
 import { composerKey, type ComposerKeyAction } from '../chat/composer-keys.ts'
 import { STOP_ARMED_MS, stopKey } from '../chat/stop-key.ts'
 import { armedAt, type ArmedStop } from '../chat/stop-turn.ts'
 import { executionKey } from './actions.ts'
 import { runExecution, useExecution } from './store.ts'
 import type { TakenBack } from '#shared/commands/registry.ts'
-import { agentTalk, CONTINUE_WORDS, draftWithTakenBack, stoppedTurn, takenNoteIds, talkTurn, type AgentTalk, type TalkAgent, type TalkQueue } from './talk.ts'
+import { agentTalk, CONTINUE_WORDS, currentTurnStillMatches, currentTurnTarget, draftWithTakenBack, stoppedTurn, takenNoteIds, talkTurn, type AgentTalk, type TalkAgent, type TalkQueue } from './talk.ts'
 
 /** What the page's box does when a key or the button asks: its own way of sending and taking back, so its rows stay right. */
 export interface TalkBox {
@@ -58,6 +58,7 @@ export interface TalkControls {
 export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
   const talk = useMemo(() => agentTalk(agent, runCommand), [agent])
   const target = useHostEqual((state) => talkTurn(state, agent), sameFields)
+  const forceTarget = useHostEqual((state) => currentTurnTarget(state, agent, 'force'), sameFields)
   const stopped = useHost((state) => stoppedTurn(state, agent))
   const execution = useExecution()
   const stopping = target !== undefined && execution.pending[executionKey(target, 'stop')] === true
@@ -65,7 +66,7 @@ export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
 
   // When the first Escape was pressed, and during which turn, while the second is waited for.
   const [armed, setArmed] = useState<ArmedStop | null>(null)
-  const turn = target?.runId ?? null
+  const turn = target ? executionKey(target, 'stop') : null
   const armedSince = armedAt(armed, turn)
   useEffect(() => {
     if (armed === null) return
@@ -76,10 +77,10 @@ export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
 
   const stop = () => {
     setArmed(null)
-    if (target) void runExecution(target, 'stop')
+    if (target && currentTurnStillMatches(hostStore.getState(), agent, target, 'stop')) void runExecution(target, 'stop')
   }
   const force = () => {
-    if (target) void runExecution(target, 'force')
+    if (forceTarget && currentTurnStillMatches(hostStore.getState(), agent, forceTarget, 'force')) void runExecution(forceTarget, 'force')
   }
 
   const giveBack = (unsent: readonly TakenBack[]) => {

@@ -7,7 +7,7 @@ export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--s
   agents show ID [--json]  read one exact kind-qualified identity
   agents tasks KIND:ID [--json]  inspect the retained native task list (read-only)
   agents rename ID NAME | change-model ID MODEL | change-effort ID LEVEL
-  agents stop ID for-now|not-approved | end ID | reopen ID
+  agents stop ID for-now|not-approved | force ID | end ID | reopen ID
   agents new --folder ABS|~ (--tier fast|mid|high|max | --engine pi|claude|antigravity [--model MODEL] [--effort LEVEL])
     --machine local|NAME --subagents local|NAME --grant none|project
     [--workspace NAME --source empty|project --testing yes|no] [--title TITLE]
@@ -17,7 +17,7 @@ export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--s
   Use exact handles such as durable:a1b2c3d4, job:run-id or main:main, never a display name. All commands accept --home directory.
 `;
 const helpWords = ['help', '--help', '-h'];
-const verbs = ['rename', 'change-model', 'change-effort', 'stop', 'end', 'reopen'];
+const verbs = ['rename', 'change-model', 'change-effort', 'stop', 'force', 'end', 'reopen'];
 const safeHandle = /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
 const identifiers = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -126,6 +126,12 @@ class EndCleanupUnconfirmed extends Error {
     this.receipt = { ok: false, error: { code: 'unconfirmed' }, persisted: { id, state: 'ended' } };
   }
 }
+class BindingApplyUnconfirmed extends Error {
+  constructor(persisted) {
+    super(`Agent operation: ${persisted.id} saved ${persisted.model} at ${persisted.effort} for future turns; live application is unconfirmed.`);
+    this.receipt = { ok: false, error: { code: 'unconfirmed' }, persisted };
+  }
+}
 function lifecycleReceipt(result, ctx, action, preview) {
   const { body, ok } = result;
   if (result.status === 404) throw Error('Agent operation unsupported on the current host.');
@@ -134,22 +140,33 @@ function lifecycleReceipt(result, ctx, action, preview) {
       && body.error.code === 'unconfirmed' && body.persisted?.id === action.id && body.persisted.state === 'ended') {
       throw new EndCleanupUnconfirmed(action.id);
     }
+    const persisted = body.persisted;
+    if (!ok && result.status === 503 && !preview && ['change-model', 'change-effort'].includes(action.op) && body.error.code === 'unconfirmed'
+      && persisted?.id === action.id && persisted.scope === 'future-turns' && safeText(persisted.model, ctx.token, 256) && safeText(persisted.effort, ctx.token, 256)
+      && persisted[action.op === 'change-model' ? 'model' : 'effort'] === action.value) {
+      throw new BindingApplyUnconfirmed({ id: persisted.id, scope: persisted.scope, model: persisted.model, effort: persisted.effort });
+    }
     throw Error(`Agent operation: ${body.error.code}.`);
   }
   if (!ok || body?.ok !== true || body.home !== ctx.home || body.preview !== preview || !scopes.includes(body.scope)) badReceipt();
   const row = body.agent;
   if (!row || row.id !== action.id || !safeHandle.test(row.id) || row.kind !== action.id.split(':')[0] || !printable(row.name, 256) || row.name.includes(ctx.token) || row.id.includes(ctx.token) || !['working', 'waiting', 'running', 'idle', 'ended', 'unknown'].includes(row.state)) badReceipt();
   if (!digest(body.binding) || (action.op === 'show') !== (body.scope === 'read')) badReceipt();
-  return { agent: { id: row.id, kind: row.kind, name: row.name, state: row.state }, scope: body.scope, binding: body.binding };
+  for (const key of ['model', 'effort', 'run']) if (row[key] !== undefined && !safeText(row[key], ctx.token, 256)) badReceipt();
+  if (body.message !== undefined && !safeText(body.message, ctx.token, 512)) badReceipt();
+  if (body.outcome !== undefined && (preview || body.outcome !== 'cancellation-requested' || row.kind !== 'durable' || row.state !== 'working' || !['end', 'stop'].includes(action.op))) badReceipt();
+  return { agent: { id: row.id, kind: row.kind, name: row.name, state: row.state,
+    ...(row.model === undefined ? {} : { model: row.model }), ...(row.effort === undefined ? {} : { effort: row.effort }), ...(row.run === undefined ? {} : { run: row.run }) },
+    scope: body.scope, binding: body.binding, message: body.message, outcome: body.outcome };
 }
 
 async function runLifecycle(ctx, action, preview) {
   const input = { v: 1, id: action.id, action: action.op, ...(action.value !== undefined ? { value: action.value } : {}) };
   const receipt = lifecycleReceipt(await ctx.request('/agents/lifecycle', { ...input, preview: true }), ctx, action, true);
-  if (preview) return { status: 'preview', agent: receipt.agent, scope: receipt.scope };
+  if (preview) return { status: 'preview', agent: receipt.agent, scope: receipt.scope, action: action.op, ...(action.value === undefined ? {} : { value: action.value }) };
   const applied = lifecycleReceipt(await ctx.request('/agents/lifecycle', { ...input, preview: false, binding: receipt.binding }, '', 180000), ctx, action, false);
-  if (applied.binding !== receipt.binding || applied.scope !== receipt.scope || applied.agent.state !== receipt.agent.state || applied.agent.name !== receipt.agent.name) badReceipt();
-  return { status: 'applied', agent: applied.agent, scope: applied.scope };
+  if (applied.binding !== receipt.binding || applied.scope !== receipt.scope || JSON.stringify(applied.agent) !== JSON.stringify(receipt.agent)) badReceipt();
+  return { status: applied.outcome ?? 'applied', ...(applied.outcome ? { outcome: 'unknown' } : {}), agent: applied.agent, scope: applied.scope, action: action.op, ...(action.value === undefined ? {} : { value: action.value }), ...(applied.message === undefined ? {} : { message: applied.message }) };
 }
 
 const launchErrors = ['refused', 'indeterminate', 'conflict', 'invalid', 'wrong-home-or-unavailable', 'forbidden', 'unauthorized', 'unsupported', 'unavailable'];
@@ -311,7 +328,7 @@ export async function writeAgentCommand(root, args, output) {
     return 0;
   } catch (error) {
     // A partial End is not success. Preserve its bounded native commit evidence even for machine-readable callers.
-    if (!(error instanceof EndCleanupUnconfirmed) || !args.includes('--json')) throw error;
+    if (!(error instanceof EndCleanupUnconfirmed || error instanceof BindingApplyUnconfirmed) || !args.includes('--json')) throw error;
     output.write(`${JSON.stringify(error.receipt)}\n`);
     return 1;
   }

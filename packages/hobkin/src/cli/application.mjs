@@ -47,7 +47,7 @@ import { tierBinding } from './tiers.mjs';
 import { TeamsTiers } from './teams-tiers.mjs';
 import { agentSchedulesBrief, failureKey, handOffBrief, isQuietScheduledRun, isWakeBrief, jobsBrief, messagesBrief, scheduledBrief, scheduledFailure, sessionsBrief } from './wake.mjs';
 import { Hobkins, hobkinSummaries } from './hobkins.mjs';
-import { jobLifecycleAgent, staleLifecycle, stopLifecycleJob, supportsJobStop } from './agent-lifecycle-runtime.mjs';
+import { jobLifecycleAgent, staleLifecycle, stopLifecycleJob, supportsJobStop, supportsJobBinding, changeLifecycleJob, mainLifecycleAgent, lifecycleTurnTarget, stopLifecycleTurn } from './agent-lifecycle-runtime.mjs';
 import { answerRequest, takeRequests, tellRequests, turnToken } from './hobkin-tell.mjs';
 import { SCHEDULE_ENVIRONMENT, SCHEDULE_REQUESTS, scheduleAskedHere } from './agent-schedule-command.mjs';
 import { memoryHandler } from './memory-tools.mjs';
@@ -1667,25 +1667,28 @@ export class HobkinApplication {
   // Private operator seat: no audit readers, public command dispatch, or fallback to a kill by run ID.
   lifecycleAgents() {
     if (this.closing || this.runner.stopped || this.runtime.closing || this.runtime.fault) return [];
-    return [...Object.values(this.hobkins.records).map(record => this.hobkins.lifecycleAgent(record)),
+    return [mainLifecycleAgent(this), ...Object.values(this.hobkins.records).map(record => this.hobkins.lifecycleAgent(record)),
       ...Array.from(this.runtime.active.values(), active => jobLifecycleAgent(this, active))].filter(Boolean);
   }
 
   supportsLifecycle(intent) {
     if (this.closing || this.runner.stopped || this.runtime.closing || this.runtime.fault) return false;
-    if (intent.agent.kind === 'durable') return this.hobkins.supportsLifecycle(intent);
+    if (intent.agent.kind === 'main') return Boolean(lifecycleTurnTarget(this, intent));
+    if (intent.agent.kind === 'durable') return intent.action === 'force' ? Boolean(lifecycleTurnTarget(this, intent)) : this.hobkins.supportsLifecycle(intent);
     const active = this.runtime.active.get(intent.agent.run);
     // An older Work director may implement Stop by calling runner.kill(id), ignoring the supplied exact operation.
     if (active?.request.work && (this.director?.stopFromScreen !== WorkDirector.prototype.stopFromScreen || this.director.stopRun !== WorkDirector.prototype.stopRun)) return false;
-    return intent.agent.kind === 'job' && supportsJobStop(this, intent, active);
+    return intent.agent.kind === 'job' && (supportsJobStop(this, intent, active) || supportsJobBinding(this, intent, active) || ['force', 'end'].includes(intent.action) && Boolean(lifecycleTurnTarget(this, intent)));
   }
 
   async applyLifecycle(intent, guard, closeEndedSession) {
     if (typeof guard !== 'function' || !this.supportsLifecycle(intent)
       || closeEndedSession !== undefined && (typeof closeEndedSession !== 'function' || intent.action !== 'end' || intent.agent.kind !== 'durable')) throw staleLifecycle();
     const held = structuredClone(intent);
-    if (held.agent.kind === 'durable') await this.hobkins.applyLifecycle(held, guard, closeEndedSession);
-    else await stopLifecycleJob(this, held, guard, controlWait);
+    if (held.agent.kind === 'main' || held.action === 'force' || held.action === 'end' && held.agent.kind === 'job') return stopLifecycleTurn(this, held, guard);
+    if (held.agent.kind === 'durable') { const receipt = await this.hobkins.applyLifecycle(held, guard, closeEndedSession); this.requestRefresh(); return receipt?.message ? receipt : {}; }
+    else if (held.action === 'stop') await stopLifecycleJob(this, held, guard, controlWait);
+    else { const receipt = await changeLifecycleJob(this, held, guard); this.requestRefresh(); return receipt; }
     this.requestRefresh();
     return {};
   }
@@ -1696,21 +1699,23 @@ export class HobkinApplication {
 
   stopControls() {
     const local = this.runtime.stopControls();
-    const external = this.externalTurns().map(({ run, title }) => ({ kind: 'run', runId: run, parentId: null, rootId: run, label: title, canStop: true, canForce: false }));
+    const external = this.externalTurns().map(record => ({ kind: 'run', runId: record.run, generation: this.hobkins.lifecycleAgent?.(record)?.generation, parentId: null, rootId: record.run, label: record.title, canStop: true, canForce: false }));
     return external.length ? { targets: [...local.targets, ...external] } : local;
   }
 
-  async stopExecution({ kind, runId, agentId, mode, attemptId, how }) {
+  async stopExecution({ kind, runId, agentId, generation, mode, attemptId, how }) {
     const external = kind === 'run' && agentId === undefined && this.externalTurns().find(turn => turn.run === runId);
     if (external && mode !== 'stop') throw Error('A worker turn cannot be force-stopped from this Mac.');
-    if (!['stop', 'force'].includes(mode) || (!external && !this.runtime.stopControls().targets.some(target => target.kind === kind && target.runId === runId && target.agentId === agentId))) throw Error('Stale execution target.');
+    const heldControl = () => this.stopControls().targets.some(target => target.kind === kind && target.runId === runId && target.agentId === agentId
+      && (generation === undefined || target.generation === generation && (mode === 'force' ? target.canForce : target.canStop)));
+    if (!['stop', 'force'].includes(mode) || !heldControl()) throw Error('Stale execution target.');
     if (how !== undefined && (kind !== 'run' || !this.runtime.active.get(runId)?.request.work || !['for-now', 'not-approved'].includes(how))) throw Error('Stop disposition requires a Work parent.');
-    const receipt = { target: { kind, runId, ...(agentId ? { agentId } : {}) }, mode, attemptId,
+    const receipt = { target: { kind, runId, ...(agentId ? { agentId } : {}), ...(generation ? { generation } : {}) }, mode, attemptId,
       stop: { status: 'not-attempted' }, closure: { status: 'not-attempted' },
       descendants: { status: 'not-attempted', agents: [], cleanupScope: 'none', detachedCleanup: 'unknown' }, queueRecovery: { status: 'not-attempted' } };
     if (external) {
       // Rechecked against the durable record inside the transaction. Delivery of a request proves no stop or closure.
-      await this.hobkins.stopOnCompute(external.id, runId);
+      await this.hobkins.stopOnCompute(external.id, runId, generation);
       receipt.stop.status = 'unknown';
       receipt.message = `Stop requested on ${external.compute.machine.name}; waiting for worker confirmation.`;
     } else if (kind === 'main') {
@@ -1730,6 +1735,10 @@ export class HobkinApplication {
     } else {
       const active = this.runtime.active.get(runId);
       const operation = async (_id, stop) => {
+        if (generation && (!heldControl() || this.runtime.active.get(runId) !== active)) throw Error('Stale execution target.');
+        if (mode === 'stop' && generation) return this.runtime.cancelExactRun(runId, active, stop, () => {
+          if (!heldControl()) throw Error('Stale execution target.');
+        });
         if (mode === 'stop') return this.runner.kill(runId, stop);
         Object.assign(receipt, await this.runtime.forceRun(runId, stop));
         const ended = await controlWait(active.completion);
