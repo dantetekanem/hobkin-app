@@ -17,13 +17,14 @@ const matrix = [
   {action:{kind:'chat-window',op:'draft-show',target:'main:main'} as const,view:{...common,screen:'chat',chat:{op:'draft-show',target:'main:main',state:{hasText:false,writable:true,editor:false,slashVisible:false,images:[],quotes:[],kept:[],context:null,problemPresent:false},commands:null,handoff:null,chosen:null,transcript:null}}},
   {action:{kind:'history-window',op:'open',id:'main.jsonl'} as const,view:{...common,screen:'history',overlay:'veil',overlayStack:['veil'],history:{id:'main.jsonl'}}},
   {action:{kind:'open-report',id:'fixture-report',part:'short'} as const,view:{...common,screen:'reports',overlayStack:[],report:{id:'fixture-report',part:'short'}}},
+  {action:{kind:'report-browse',op:'list'} as const,view:{...common,screen:'reports',overlayStack:[],reportBrowse:{kind:'all',category:null,routine:null,title:'',counts:{all:0,scheduled:0,done:0},categories:[],rows:[],remaining:0,selected:null,reader:null}}},
   {args:['settings','--section','movement','--json'], view:{...common, screen:'settings', focus:'screen', settings:{kind:'open-settings',status:'applied',section:'movement'}}},
   {args:['work','--project','alpha','--section','queue','--item','item:alpha:123','--json'], view:{...common, screen:'work', overlay:'detail-queue', overlayStack:['detail-queue'], work:{tab:'work',section:'queue',project:'alpha',item:'item:alpha:123'}}},
   {args:['ludicrous','--source','run','--project','alpha','--run','run-one','--phase','plan-ready','--json'], view:{...common, screen:'ludicrous', overlayStack:[], ludicrous:{source:'run',project:'alpha',run:'run-one',phase:'plan-ready'}}},
 ]
 const ordinary: UiDriveAction[] = [{kind:'state'},{kind:'read'},{kind:'open',screen:'work'},{kind:'click',ref:'fixture'},{kind:'shell',op:'trail'}]
 
-test('Chat, History, GitHub collection, Report, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
+test('Chat, History, GitHub collection, Report, Report browse, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(),'ui-receipt-families-')))
   t.after(() => rmSync(home,{recursive:true,force:true}))
   mkdirSync(join(home,'client'))

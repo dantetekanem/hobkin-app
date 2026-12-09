@@ -1,3 +1,4 @@
+import { openMountedReportBrowse } from './report-browse-window.ts'
 import { mountedFiles } from './file-window.ts'
 import { mountedChat } from './chat-window.ts'
 import { mountedHistory } from './history-window.ts'
@@ -179,6 +180,7 @@ export function createMountedUiDrive(page: Document = document) {
     applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
     openChat: mountedChat(page, element => drawn(element), reachable),
     openHistory: mountedHistory(page, element => drawn(element)),
+    openReportBrowse: (action,before,mayAct) => openMountedReportBrowse(action,before,drawn,reachable,mayAct),
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),
     openLayout,

@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { commitReportList, reportCloseRow } from './report-browse-binding.ts'
 import { toast } from 'sonner'
 import { focusInput } from '@/app/keys.ts'
 import { Rise } from '@/app/Reveal.tsx'
@@ -90,6 +91,7 @@ export function ReportsScreen() {
 
   // A page at a time: the list draws its first rows, and more as the scroll or the keyboard nears their end.
   const [limit, setLimit] = useState(PAGE)
+  const loadMore = () => setLimit((current) => nextLimit(current))
   const scroller = useRef<HTMLDivElement | null>(null)
   const more = useRef<HTMLDivElement | null>(null)
   const drawn = useMemo(() => list.slice(0, drawnCount(limit, list.length)), [list, limit])
@@ -106,7 +108,7 @@ export function ReportsScreen() {
     const sentinel = more.current
     if (!sentinel || rest === 0) return
     const watcher = new IntersectionObserver((seen) => {
-      if (seen.some((entry) => entry.isIntersecting)) setLimit((current) => nextLimit(current))
+      if (seen.some((entry) => entry.isIntersecting)) loadMore()
     }, { root: scroller.current, rootMargin: '0px 0px 640px 0px' })
     watcher.observe(sentinel)
     return () => watcher.disconnect()
@@ -116,7 +118,7 @@ export function ReportsScreen() {
   const drawMoreFor = (target: EventTarget) => {
     const id = target instanceof HTMLElement ? target.dataset.reportRow : undefined
     if (!id) return
-    if (needsMore(list.findIndex((report) => report.id === id), drawn.length, list.length)) setLimit((current) => nextLimit(current))
+    if (needsMore(list.findIndex((report) => report.id === id), drawn.length, list.length)) loadMore()
   }
 
   // The undo line goes once the delete stands, or once it was undone from elsewhere.
@@ -184,6 +186,15 @@ export function ReportsScreen() {
     setTitle(next)
   }
 
+  useLayoutEffect(() => {
+    if (!root.current || kind === 'catch-up') return
+    return commitReportList(root.current, {
+      reports: inbox.reports, filtered: list, kind, category, routine: routineId, title, counts, categories: categories.length > 1 || category ? categories : [],
+      rows: drawn.map(report => report.id), remaining: rest, selected: openReport?.id ?? null,
+      chooseTitle, more: loadMore,
+    })
+  })
+
   // The strip slides: a report comes in from the list's side, and another report from the side it lies on.
   const openFrom = (id: string, _from: HTMLElement | null) => {
     if (openId && openReport) {
@@ -211,7 +222,7 @@ export function ReportsScreen() {
     const id = openId
     setDirection(-1)
     close()
-    focusLater(() => rowOf(id) ?? root.current?.querySelector<HTMLElement>('[data-report-row]'))
+    focusLater(() => reportCloseRow(root.current, id))
   }
 
   const step = (delta: 1 | -1) => {
@@ -393,7 +404,7 @@ export function ReportsScreen() {
             </ul>
             {/* Where the drawn rows end. Scrolling it near into view draws the next page. */}
             {rest > 0 ? (
-              <div ref={more} className="px-3 py-4 text-center text-[12px] text-muted-foreground tabular-nums">
+              <div ref={more} data-report-more className="px-3 py-4 text-center text-[12px] text-muted-foreground tabular-nums">
                 {rest === 1 ? '1 more report' : `${rest} more reports`}
               </div>
             ) : null}

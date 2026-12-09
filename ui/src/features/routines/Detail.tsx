@@ -371,7 +371,7 @@ function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, on
           />
           <span className="w-6">{enabled ? 'On' : 'Off'}</span>
         </label>
-        <Button variant="outline" data-stop="" onClick={onSeeReports}>
+        <Button variant="outline" data-stop="" data-report-routine-scope={routine.id} onClick={onSeeReports}>
           <FileText className="size-3.5" aria-hidden="true" />
           See reports{reportCount > 0 ? ` (${reportCount})` : ''}
         </Button>

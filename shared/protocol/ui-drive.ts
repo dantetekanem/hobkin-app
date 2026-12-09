@@ -1,3 +1,4 @@
+import { isBrowseReportsAction, isBrowseReportsView, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import { isFileWindowAction, isFileWindowView, isLinkWindowView, type FileWindowAction, type FileWindowReceipt, type LinkWindowReceipt } from 'hobkin/src/cli/file-window-contract.mjs'
 import { isChatWindowAction, isChatWindowView, type ChatWindowAction, type ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
 import { isHistoryWindowAction, isHistoryWindowView, type HistoryWindowAction, type HistoryWindowReceipt } from 'hobkin/src/cli/history-window-contract.mjs'
@@ -40,7 +41,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -110,6 +111,7 @@ export interface UiDriveView {
   chat?: ChatWindowReceipt
   history?: HistoryWindowReceipt
   report?: ReportReceipt
+  reportBrowse?: BrowseReportsReceipt
   collection?: CollectionDestination
   work?: WorkReceipt
   ludicrous?: LudicrousReceipt
@@ -167,6 +169,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'open-ludicrous': return isUiDriveLudicrousAction(value)
     case 'chat-window': return isChatWindowAction(value)
     case 'history-window': return isHistoryWindowAction(value)
+    case 'report-browse': return isBrowseReportsAction(value)
     case 'open-report': return isUiDriveReportAction(value)
     case 'open-collection': return isCollectionAction(value)
     case 'layout': return isUiDriveLayoutAction(value)
@@ -269,6 +272,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'file')) return isFileWindowView(value)
   if (Object.hasOwn(value, 'chat')) return isChatWindowView(value)
   if (Object.hasOwn(value, 'history')) return isHistoryWindowView(value)
+  if (Object.hasOwn(value, 'reportBrowse')) return isBrowseReportsView(value)
   if (Object.hasOwn(value, 'report')) return isUiDriveReportView(value)
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)

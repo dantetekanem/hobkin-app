@@ -26,11 +26,11 @@ test('the public command reads the mounted report rather than the title, request
   assert.equal(home, join(temp, 'home'))
   initialize(home, { cwd: home })
   mkdirSync(join(home, 'runtime'), { recursive: true, mode: 0o700 })
-  const rows = [first, second].map((id, i) => ({ id, title: 'Same fixture title', at: `2026-01-0${i+1}T00:00:00Z`, outcome: 'imported', origin:'fixture', path:'fixture', body: full }))
+  const rows = [first,second,...Array.from({length:43},(_,i)=>`extra:${i}`)].map((id, i) => ({ id, title: i<2 ? 'Same fixture title' : 'Other fixture title', at: i<2 ? `2026-01-0${i+1}T00:00:00Z` : '2025-01-01T00:00:00Z', scheduleId: i<2 ? 'fixture-routine' : 'session.fixture', category: i<2 ? 'general' : 'work', outcome: 'imported', origin:'fixture', path:'fixture', body: i===1 ? `${full}\n\n<details><summary>Error details</summary>\nFixture error\n</details>` : full }))
   writeFileSync(join(home, 'runtime/imported-reports.json'), JSON.stringify({ version: 1, reports: rows }), {mode:0o600})
   const reportPath = (id:string, suffix:string) => join(home,'reports',createHash('sha256').update(id).digest('hex')+suffix)
   mkdirSync(join(home,'reports'),{recursive:true,mode:0o700})
-  rows.forEach(({id})=>writeFileSync(reportPath(id,'.md'),full,{mode:0o600}))
+  rows.forEach(({id,body})=>writeFileSync(reportPath(id,'.md'),body,{mode:0o600}))
   writeFileSync(reportPath(first,'.short.md'),short,{mode:0o600})
   let modelCalls = 0
   const integration = 'report-origin', screen = 'report-origin-page'
@@ -66,15 +66,19 @@ test('the public command reads the mounted report rather than the title, request
     const timer=setTimeout(()=> { stop(); reject(Error('fixture socket not ready')) },5000)
     const stop=store.subscribe(state=>{if(isLive(state)&&state.snapshotReady&&state.snapshot.connection==='connected'){clearTimeout(timer);stop();resolve()}})
   })
-  assert.deepEqual(useReports.getState().inbox.reports.map(r=>[r.id,r.title,r.short??null]).sort(), [[first,'Same fixture title',short],[second,'Same fixture title',null]])
+  assert.deepEqual(useReports.getState().inbox.reports.filter(r=>r.id===first||r.id===second).map(r=>[r.id,r.title,r.short??null]).sort(), [[first,'Same fixture title',short],[second,'Same fixture title',null]])
   // Only the React commit/paint and the native toggle event are simulated. The registration,
   // report identity inspection, store selection, native dwell lifetime and socket are production code.
   const {commitReportPage} = await import('../src/features/reports/report-drive-binding.ts')
+  const {commitReportList,reportCloseRow} = await import('../src/features/reports/report-browse-binding.ts')
+  const {filterReports,newestFirst,categoriesOf} = await import('../src/features/reports/inbox.ts')
+  const {useReportReply,replyToReport} = await import('../src/features/reports/reply.ts')
   const {shortOf} = await import('../src/features/reports/report.ts')
   type Node = ReturnType<typeof page.element>
   let root:Node|undefined, reader:Node|undefined, article:Node|undefined, part:Node|undefined, toggle:Node|undefined
-  let mountedReport: string|null=null, releasePage=()=>{}, stopDwell=()=>{}, expanded=false, toggles=0
+  let mountedPublication:unknown, mountedReport: string|null=null, releasePage=()=>{}, stopDwell=()=>{}, expanded=false, toggles=0
   let takeoverOnToggle=false
+  let listRoot:Node|undefined, releaseList=()=>{}, limit=40
   const children=new Map<Node,Node[]>()
   function descendants(node:Node):Node[] { return (children.get(node)??[]).flatMap(child=>[child,...descendants(child)]) }
   function queries(node:Node) {
@@ -96,7 +100,7 @@ test('the public command reads the mounted report rather than the title, request
   }
   function clearReader() {
     if(root) { delete root.dataset.uiDriveSelection;delete root.dataset.uiDriveEntityId }
-    releasePage();stopDwell();drop(reader);reader=article=toggle=part=undefined;mountedReport=null
+    releasePage();stopDwell();drop(reader);reader=article=toggle=part=undefined;mountedReport=null;mountedPublication=undefined
   }
   afterTest(t,()=>clearReader())
   function repaint() {
@@ -108,7 +112,15 @@ test('the public command reads the mounted report rather than the title, request
   }
   function commit() {
     const screen=useView.getState().screen
-    if(page.mounted()!==screen) {clearReader();drop(root);root=undefined;page.mount(screen)}
+    if(page.mounted()!==screen) {
+      clearReader();releaseList();listRoot=undefined;drop(root);root=undefined
+      page.mount(screen,screen==='routines'?'fixture-routine':undefined)
+      if(screen==='routines') {
+        const control=page.element({reportRoutineScope:'fixture-routine'})
+        Object.assign(control,{click:()=>{useReports.getState().openForRoutine('fixture-routine','Fixture routine');useView.getState().openScreen('reports')}})
+        page.content().selectors.set('button[data-report-routine-scope]',control)
+      }
+    }
     if(screen!=='reports')return
     if(!root) {
       const content=page.content();children.set(content,[]);queries(content)
@@ -117,11 +129,34 @@ test('the public command reads the mounted report rather than the title, request
       const section=main.querySelector('[data-canvas-screen]')!;section.contains=other=>section===other||content.contains(other)
     }
     const state=useReports.getState(), report=state.inbox.reports.find(row=>row.id===state.openId)
-    if(report?.id===mountedReport)return
+    releaseList();drop(listRoot);listRoot=append(root,{reportListFixture:''})
+    const ordered=newestFirst(state.inbox.reports), list=filterReports(ordered,state), visible=list.slice(0,limit), counts={all:filterReports(ordered,{...state,kind:'all'}).length,scheduled:filterReports(ordered,{...state,kind:'scheduled'}).length,done:filterReports(ordered,{...state,kind:'done'}).length}
+    const categories=categoriesOf(filterReports(ordered,{...state,category:null}))
+    const chooseKind=(kind:'all'|'scheduled'|'done')=>{limit=40;state.setKind(kind)}
+    const chooseTitle=(title:string)=>{limit=40;state.setTitle(title)}
+    const chooseCategory=(value:string|null)=>{limit=40;state.setCategory(value)}
+    const clearRoutine=()=>{limit=40;state.setRoutine(null,null)}
+    const more=()=>{limit+=40;queueMicrotask(commit)}
+    for(const kind of ['all','scheduled','done'] as const) Object.assign(append(listRoot,{kind}),{click:()=>chooseKind(kind)})
+    append(listRoot,{titleFilter:''})
+    for(const category of categories)Object.assign(append(listRoot,{category:category.value}),{click:()=>chooseCategory(category.value)})
+    if(state.category!==null){const control=append(listRoot,{});const match=control.matches;control.matches=selector=>selector==='[data-category-filter] button:not([data-category])'||match(selector);Object.assign(control,{click:()=>chooseCategory(null)})}
+    if(state.routineId){const control=append(listRoot,{});control.attrs.set('aria-label','Show reports from all routines');Object.assign(control,{click:clearRoutine})}
+    if(state.title){const control=append(listRoot,{});control.attrs.set('aria-label','Clear the filter');Object.assign(control,{click:()=>chooseTitle('')})}
+    for(const row of visible)append(listRoot,{reportRow:row.id})
+    if(list.length>visible.length)append(listRoot,{reportMore:''})
+    if(state.kind!=='catch-up')releaseList=commitReportList(root as unknown as HTMLElement,{reports:state.inbox.reports,filtered:list,kind:state.kind,category:state.category,routine:state.routineId,title:state.title,counts,categories,rows:visible.map(row=>row.id),remaining:list.length-visible.length,selected:report?.id??null,chooseTitle,more})
+    page.changed()
+    if((report?.id??null)===mountedReport) {
+      if(report && article && mountedPublication!==report){releasePage();releasePage=commitReportPage(article as unknown as HTMLElement,report,shortOf(report));mountedPublication=report}
+      return
+    }
     clearReader()
     if(!report)return
-    mountedReport=report.id;expanded=false;root.dataset.uiDriveSelection=report.id;root.dataset.uiDriveEntityId=report.id
-    reader=append(root,{reader:report.id});const readerPage=append(reader,{readerPage:report.id})
+    mountedReport=report.id;mountedPublication=report;expanded=false;root.dataset.uiDriveSelection=report.id;root.dataset.uiDriveEntityId=report.id
+    reader=append(root,{reader:report.id});
+    const at=list.findIndex(row=>row.id===report!.id);for(const [delta,label] of [[-1,'Newer report'],[1,'Older report']] as const){const button=append(reader,{});button.attrs.set('aria-label',label);button.disabled=at<0||!list[at+delta];Object.assign(button,{click:()=>{const next=list[at+delta];if(next)state.open(next.id)}})}
+    const discuss=append(reader,{});discuss.attrs.set('title','Discuss with hobkin (r)');Object.assign(discuss,{click:()=>replyToReport(report)});const close=append(reader,{});close.attrs.set('aria-label','Close the report');Object.assign(close,{click:()=>{state.close();queueMicrotask(()=>reportCloseRow(root as unknown as HTMLElement,report.id)?.focus())}});const readerPage=append(reader,{readerPage:report.id})
     article=append(readerPage,{reportDrivePage:''})
     const nativeShort=shortOf(report)
     if(nativeShort) {
@@ -132,6 +167,11 @@ test('the public command reads the mounted report rather than the title, request
         if(takeoverOnToggle) { takeoverOnToggle=false; useView.getState().openMenuScreen('home') }
       }})
     } else part=append(article,{reportDrivePart:'full'})
+    if(report.id===second) {
+      const fold=append(article,{});const foldMatches=fold.matches;fold.matches=selector=>selector==='details'||foldMatches(selector)
+      Object.assign(fold,{open:false})
+      const summary=append(fold,{});const summaryMatches=summary.matches;summary.matches=selector=>selector===':scope > summary'||summaryMatches(selector);summary.textContent='Error details';Object.assign(summary,{click:()=>{const detail=fold as Node&{open:boolean};detail.open=!detail.open;page.changed()}})
+    }
     releasePage=commitReportPage(article as unknown as HTMLElement,report,nativeShort)
     stopDwell=watchReportRead(report.id)
     reader.focus();page.changed()
@@ -165,6 +205,25 @@ test('the public command reads the mounted report rather than the title, request
   const configBefore=readFileSync(join(home,'config.json'),'utf8')
   const messagesBefore=JSON.stringify(store.getState().messages)
   const reportsBefore=Object.fromEntries(readdirSync(join(home,'reports')).map(name=>[name,readFileSync(join(home,'reports',name),'utf8')]))
+  const browse=async(...args:string[]) => (await success('open','reports',...args)).view.reportBrowse
+  let native=await browse('--inspect')
+  assert.deepEqual(native.counts,{all:45,scheduled:2,done:43});assert.equal(native.rows.length,40);assert.equal(native.remaining,5)
+  native=await browse('--more');assert.equal(native.rows.length,45);assert.equal(native.remaining,0)
+  native=await browse('--kind','done');assert.equal(native.rows.length,40);assert.equal(native.remaining,3)
+  native=await browse('--kind','scheduled');assert.deepEqual(native.rows,[second,first]);assert.deepEqual(native.counts,{all:45,scheduled:2,done:43});assert.equal(native.remaining,0)
+  native=await browse('--title','does not match');assert.deepEqual(native.rows,[]);assert.deepEqual(native.counts,{all:0,scheduled:0,done:0})
+  native=await browse('--title','Same fixture');assert.deepEqual(native.rows,[second,first])
+  await browse('--kind','all')
+  await browse('--clear-title')
+  const scoped=await browse('--category','work');assert.deepEqual(scoped.counts,{all:43,scheduled:0,done:43});assert.equal(scoped.category,'work')
+  native=await browse('--clear-category');assert.equal(native.counts.all,45)
+  useView.getState().openScreen('routines');await Promise.resolve()
+  native=await browse('--routine','fixture-routine');assert.equal(native.routine,'fixture-routine');assert.deepEqual(native.rows,[second,first]);assert.deepEqual(native.counts,{all:2,scheduled:2,done:0})
+  await browse('--clear-routine');assert.equal((await browse('--inspect')).routine,null)
+  // The native routine route opens its first report, so close before the no-dwell assertions.
+  const scopedReader=useReports.getState().openId
+  if(scopedReader)await success('open','report',scopedReader,'--close')
+  await browse('--title','Same fixture')
   const shown=await run('reports','show',first)
   assert.equal(shown.code,0,shown.err);assert.equal(JSON.parse(shown.out).body,full);assert.deepEqual(reads(),[])
   // Canvas exposes a normalized integration-screen, but the view store owns its concrete key.
@@ -206,6 +265,18 @@ test('the public command reads the mounted report rather than the title, request
     const stop=store.subscribe(finish);const timer=setTimeout(()=>{stop();reject(Error('native report dwell was not published'))},8000);finish()
   })
   assert.deepEqual(reads().map(row=>[row.id,row.dwellMs]),[[second,3000]])
+  const inspected=(await success('open','report',second,'--inspect')).view.reportBrowse
+  assert.equal(inspected.selected,second);assert.equal(inspected.reader.short,false);assert.equal(inspected.reader.shortAvailable,false)
+  assert.deepEqual(inspected.reader.folds,[{index:1,label:'Error details',open:false}])
+  const expandedFold=(await success('open','report',second,'--fold','1')).view.reportBrowse;assert.equal(expandedFold.reader.folds[0].open,true)
+  await failure(/unavailable/i,'open','report',first,'--close')
+  const older=(await success('open','report',second,'--older')).view.reportBrowse;assert.equal(older.selected,first);assert.equal(older.title,'Same fixture');assert.equal(older.reader.newer,true);assert.equal(older.reader.older,false);assert.equal(older.counts.all,2)
+  const newer=(await success('open','report',first,'--newer')).view.reportBrowse;assert.equal(newer.selected,second);assert.equal(newer.title,'Same fixture');assert.equal(newer.reader.newer,false);assert.equal(newer.reader.older,true);assert.equal(newer.counts.all,2)
+  const discussed=(await success('open','report',second,'--discuss')).view.reportBrowse
+  assert.equal(discussed.reader.discussed,true);assert.equal(useReportReply.getState().report?.id,second)
+  const closed=(await success('open','report',second,'--close')).view.reportBrowse
+  assert.equal(closed.selected,null);assert.equal(closed.title,'Same fixture');assert.equal(page.activeElement().dataset.reportRow,second)
+  await failure(/stale/i,'open','reports','--inspect','--home',wrong)
   assert.deepEqual(Object.fromEntries(readdirSync(join(home,'reports')).map(name=>[name,readFileSync(join(home,'reports',name),'utf8')])),reportsBefore)
   assert.equal(readFileSync(join(home,'config.json'),'utf8'),configBefore)
   assert.equal(JSON.stringify(store.getState().messages),messagesBefore,'nothing was sent to chat')

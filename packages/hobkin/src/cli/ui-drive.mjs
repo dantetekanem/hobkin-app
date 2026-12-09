@@ -1,3 +1,4 @@
+import { isBrowseReportsAction, matchesBrowseReports } from './report-browse-contract.mjs';
 import { filePath, isFileWindowAction, matchesFileWindow, matchesLinkWindow } from './file-window-contract.mjs';
 import { CHAT_HELP, parseChatWindow, isChatWindowAction, matchesChatWindow } from './chat-window-contract.mjs';
 import { historyWindowId, isHistoryWindowAction, matchesHistoryWindow } from './history-window-contract.mjs';
@@ -42,6 +43,8 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
 ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier transcript or return to the native list
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
+  open reports --inspect | --kind all|scheduled|done | --category KEY | --title TEXT | --clear-category | --clear-title | --routine ID | --clear-routine | --more  browse native Reports; routine scope enters from the open Routine detail
+  open report ID --inspect | --newer | --older | --close | --fold N | --discuss  inspect or interact with the exact current reader
   open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
@@ -129,6 +132,15 @@ export function parseUiDrive(command, args) {
     if (flag === '--json' && !json) json = true;
     else if (flag === '--system' && action.kind === 'open-file' && !action.system) action.system = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
+    else if (action.kind === 'open' && action.screen === 'reports' && ['--inspect','--kind','--category','--title','--clear-category','--clear-title','--routine','--clear-routine','--more'].includes(flag)) {
+      const op = flag === '--inspect' ? 'list' : flag.slice(2);
+      action = {kind:'report-browse',op,...(['kind','category','title'].includes(op) ? {value:take(value => printable(value,1,256),'expected a Reports filter')} : op === 'routine' ? {id:take(value => printable(value,1,256),'expected an exact routine ID')} : {})};
+      if (!isBrowseReportsAction(action)) invalid('invalid Reports filter');
+    }
+    else if (action.kind === 'open-report' && !Object.hasOwn(action,'part') && !Object.hasOwn(action,'navigation') && ['--inspect','--newer','--older','--close','--fold','--discuss'].includes(flag)) {
+      const op = flag === '--inspect' ? 'reader' : flag.slice(2);
+      action = {kind:'report-browse',op,id:action.id,...(op === 'fold' ? {fold:Number(take(value => /^[1-9]\d{0,3}$/.test(value),'expected an ordinal from reader inspection'))} : {})};
+    }
     else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.part = take(isReportPart, 'expected full or short');
     else if (['--saved-run', '--back', '--delete', '--undo'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
     else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
@@ -180,6 +192,10 @@ function receipt(body, token, action) {
   if (isHistoryWindowAction(action)) {
     if (body.ok !== true || !matchesHistoryWindow(action, view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true, windowId:id(body.windowId), home:text(body.home), view};
+  }
+  if (isBrowseReportsAction(action)) {
+    if (body.ok !== true || !matchesBrowseReports(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isUiDriveReportAction(action)) {
     if (body.ok !== true || !isUiDriveReportView(view) || !matchesReportReceipt(action, view.report) || JSON.stringify(view).includes(token)) invalid();
@@ -452,6 +468,7 @@ export async function runUiDrive(root, { action, json }) {
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
   if (view.chat) lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat));
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
+  if (view.reportBrowse) lines.push(JSON.stringify(view.reportBrowse,null,2));
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);

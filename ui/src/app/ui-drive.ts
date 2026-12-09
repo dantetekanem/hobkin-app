@@ -1,3 +1,4 @@
+import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import type { mountedFiles } from './file-window.ts'
 import { matchesChatWindow, type ChatWindowAction, type ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
 import { matchesHistoryWindow, type HistoryWindowAction } from 'hobkin/src/cli/history-window-contract.mjs'
@@ -65,6 +66,7 @@ interface WindowPort {
   watchObservation?(changed: () => void): () => void
   openChat?(action: ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean): ((next:UiDriveObservation)=>ChatWindowReceipt|'pending'|'unavailable') | undefined
   openHistory?(action: HistoryWindowAction, before: UiDriveObservation, mayAct: () => boolean): ((next: UiDriveObservation) => 'pending'|'landed'|'unavailable') | undefined
+  openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
   openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean): ReturnType<typeof openMountedCanvas>
@@ -242,8 +244,8 @@ export function createUiDrive(port: WindowPort) {
         return fail('timeout', 'The requested history view was not observed in time.')
       } finally { busy = false }
     }
-    if (action.kind === 'open-report') {
-      if (!isUiDriveReportAction(action) || !port.openReport || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+    if (action.kind === 'open-report' || action.kind === 'report-browse') {
+      if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
       busy = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), deadline = now() + 2500
       let owner = before.screen === 'reports' ? before.owner : null
@@ -261,7 +263,29 @@ export function createUiDrive(port: WindowPort) {
           before.routeKey !== 'reports' && routeChanges === routeAt + 1 && currentRoute() === 'reports')
       try {
         if (!mayAct()) return stale()
-        const landing = port.openReport(action, before, mayAct)
+        if (action.kind === 'report-browse') {
+          const browse = port.openReportBrowse?.(action,before,mayAct)
+          if (!browse) return unavailable()
+          do {
+            const next = capture()
+            if (covered) return unavailable()
+            if (!mayAct() || currentRoute() !== 'reports') return stale()
+            if (next.screen === 'reports' && currentWindow(next)) {
+              const status = browse(next)
+              if (!mayAct()) return stale()
+              if (status === 'unavailable') return unavailable()
+              if (status !== 'pending') {
+                const after = capture()
+                if (!mayAct() || !currentWindow(after) || after.owner !== next.owner || after.selection !== (status.selected ? `reports:${status.selected}` : null)) return stale()
+                const view:UiDriveView = {screen:'reports',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],reportBrowse:status}
+                return matchesBrowseReports(action,view) ? {ok:true,view} : unavailable()
+              }
+            }
+            await port.wait()
+          } while (now()<deadline)
+          return fail('timeout','The requested Reports view was not observed in time.')
+        }
+        const landing = port.openReport?.(action, before, mayAct)
         if (!landing) return unavailable()
         do {
           const next = capture()
