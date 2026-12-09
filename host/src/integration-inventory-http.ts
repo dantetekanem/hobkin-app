@@ -15,6 +15,7 @@ interface InventorySource {
   reviewedScreens: readonly { id: string; integration: string }[]
   details: readonly InventoryDetail[]
   epoch: string
+  browserGuidance?: 'native' | 'default' | 'unknown'
   workflowRows?: readonly unknown[]
 }
 
@@ -76,7 +77,8 @@ export function integrationInventoryHttp(token: string, canonicalHome: () => str
       if (new Set(integrations.map(item => item.id)).size !== integrations.length) return refuse(503)
       const envelope = { ok: true, home, epoch: inventory.epoch }
       let body: object
-      if (list) body = { ...envelope, integrations }
+      if (list) body = { ...envelope, integrations,
+        ...(inventory.browserGuidance === 'native' || inventory.browserGuidance === 'default' ? { browserGuidance: inventory.browserGuidance } : {}) }
       else {
         const row = integrations.find(item => item.id === match?.[1])
         if (!row) return refuse(404)

@@ -98,7 +98,7 @@ export async function openPiSession(
       agentSchedules,
       memoryKeeper,
       integrations,
-      prompts: mainPrompts(root, config),
+      prompts: mainPrompts(root, config).prompts,
     }, { ...dependencies, bootstrap });
   }
   return openConversation({
@@ -149,7 +149,7 @@ function mainPrompts(root, config) {
       version: HOBKIN_VERSION,
     }, null, 2));
   });
-  return [...prompts, presidentialBrief()];
+  return { prompts: [...prompts, presidentialBrief()], browserGuidance: nativeBrowser ? 'native' : 'default' };
 }
 
 function mainSessionFile(root, saved, adopted, fresh) {
@@ -314,7 +314,7 @@ export async function openConversation(
   const effectiveAgentDir = agentDir ?? getAgentDir();
   const settingsManager = scriptedMain ? SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } })
     : SettingsManager.create(config.main.cwd, effectiveAgentDir);
-  const appendSystemPrompt = mainPrompts(root, config);
+  const { prompts: appendSystemPrompt, browserGuidance } = mainPrompts(root, config);
   // The tools integrations offer the main conversation, as its parent handed them to this child (065-integration-drops).
   const offered = !scriptedMain && rpcBridge?.integrations ? rpcBridge.integrations : null;
   const builtIns = [
@@ -412,6 +412,7 @@ export async function openConversation(
         modelRuntime: session.modelRuntime ?? modelRuntime,
         diagnostics: [],
         assertMainInvariants: validateTools,
+        browserGuidance,
       },
     };
   }

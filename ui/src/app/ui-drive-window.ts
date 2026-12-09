@@ -13,7 +13,7 @@ import { mountedHistory } from './history-window.ts'
 import { openMountedCollection } from './collection-window.ts'
 import { useCanvasBoards } from '@/features/canvas-panel/store.ts'
 import { useGrids } from './grid-store.ts'
-import { mountedCanvasToolbar, openMountedCanvas } from './canvas-window.ts'
+import { mountedBrowserChrome, mountedCanvasToolbar, openMountedCanvas } from './canvas-window.ts'
 import { createMountedLayout } from './layout-window.ts'
 import type { UiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
@@ -241,6 +241,7 @@ export function createMountedUiDrive(page: Document = document) {
       }
       return voiceWindow(action,eligible,wait)
     },
+    browserChrome: (action,before,mayAct) => mountedBrowserChrome(action,before,page,(node,disabled)=>drawn(node)&&reachable(node,disabled),mayAct),
     canvasToolbar: (action,before,mayAct) => mountedCanvasToolbar(action,before,page,(node,disabled)=>drawn(node)&&reachable(node,disabled),mayAct),
     openCanvas: (id, before, mayAct, pane) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct, pane),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),

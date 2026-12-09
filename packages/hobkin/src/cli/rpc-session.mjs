@@ -82,6 +82,19 @@ function applyUpdate(message, update) {
  */
 export class PiRpcSession {
   messages = [];
+  #browserGuidance = null;
+  #childClosed = false;
+
+  captureBrowserGuidance(ready) {
+    if (!this.#childClosed && ['native', 'default'].includes(ready?.browserGuidance) && ready.sessionId === this.sessionId && ready.sessionFile === this.sessionFile) {
+      this.#browserGuidance = Object.freeze({ sessionId: ready.sessionId, sessionFile: ready.sessionFile, guidance: ready.browserGuidance });
+    }
+  }
+
+  observedBrowserGuidance() {
+    const record = this.#browserGuidance;
+    return !this.disposed && !this.ending && !this.child?.failure && !this.child?.exited && record && record.sessionId === this.sessionId && record.sessionFile === this.sessionFile ? record.guidance : 'unknown';
+  }
   model = null;
   thinkingLevel = null;
   isStreaming = false;
@@ -115,6 +128,8 @@ export class PiRpcSession {
       this.idle.clear();
       this.bashIds.clear();
       this.isStreaming = false;
+      this.#childClosed = true;
+      this.#browserGuidance = null;
       this.open = null;
       // An exit hobkin asked for, by closing or quitting, does not stop the chat.
       this.exit.resolve(this.disposed || this.ending ? null : error);
@@ -525,6 +540,7 @@ export async function openRpcSession(
     session.absorb(state);
     await wait(session.pull());
     startup?.signal.throwIfAborted();
+    session.captureBrowserGuidance(bootstrapped);
     return session;
   } catch (error) {
     if (!startup) await session.dispose();

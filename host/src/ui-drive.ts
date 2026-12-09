@@ -1,5 +1,6 @@
 import { voiceSettingsAction } from 'hobkin/src/cli/voice-settings-contract.mjs'
 import { matchesVoiceFocusView, matchesVoiceWindow, isVoiceWindowAction } from 'hobkin/src/cli/voice-window-contract.mjs'
+import { isBrowserChromeAction, matchesBrowserChromeView } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
 import { isBriefingAction, isBriefingView } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesActionWindow } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
@@ -41,6 +42,7 @@ interface WindowSeat {
   outstanding: string | null
   /** Last bounded observation on this socket, consumed before dispatch. */
   layout: LayoutReceipt | null
+  chrome: { owner: string; revision: string; expires: number; available: readonly string[] } | null
 }
 
 interface Pending {
@@ -174,7 +176,8 @@ export class UiDrive {
     const ui = url.searchParams.getAll('ui')
     if (this.closed || url.pathname !== '/' || ui.length !== 1 || ui[0] !== '1') return
     if (this.pending) this.finish(this.pending, uiDriveFailure('stale'))
-    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null })
+    for (const seat of this.seats.values()) seat.chrome = null
+    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null, chrome: null })
     socket.once('close', () => {
       this.seats.delete(socket)
       if (this.pending?.socket === socket) this.finish(this.pending, uiDriveFailure('stale'))
@@ -195,6 +198,7 @@ export class UiDrive {
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
     if(action.kind==='voice-window'&&!isVoiceWindowAction(action)||action.kind==='voice-settings-focus'&&!voiceSettingsAction(action))return uiDriveFailure('invalid')
+    if (action.kind === 'browser-chrome' && !isBrowserChromeAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'canvas-toolbar' && !isCanvasToolbarAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-collection' && !isCollectionAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
@@ -217,6 +221,12 @@ export class UiDrive {
     if (action.kind === 'open-collection') {
       collectionLifetime = this.admittedCollection(action)
       if (!collectionLifetime) return uiDriveFailure('stale')
+    }
+    const observedChrome = seat.chrome
+    seat.chrome = null // A chrome operation consumes the observation, and intervening requests invalidate it.
+    if (action.kind === 'browser-chrome' && action.op !== 'status') {
+      if (!observedChrome || observedChrome.owner !== action.owner || observedChrome.revision !== action.revision || performance.now() >= observedChrome.expires) return uiDriveFailure('stale')
+      if (!observedChrome.available.includes(action.control)) return uiDriveFailure('unavailable')
     }
     const beforeLayout = seat.layout
     if (action.kind === 'layout' && action.op !== 'show') {
@@ -278,6 +288,13 @@ export class UiDrive {
       if (!matchesVoiceWindow(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'browser-chrome' || Object.hasOwn(view,'browserChrome')) {
+      if (!matchesBrowserChromeView(action,view) || action.kind !== 'browser-chrome' || !view.browserChrome) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      if (action.op === 'status') seat.chrome = {owner:action.owner,revision:view.browserChrome.revision,expires:performance.now()+this.timeoutMs,available:view.browserChrome.controls.filter(row=>row.state !== 'unavailable').map(row=>row.id)}
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (action.kind === 'canvas-toolbar' || Object.hasOwn(view,'canvasToolbar')) {

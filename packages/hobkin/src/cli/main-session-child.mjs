@@ -79,8 +79,9 @@ export function startMainSessionChild(payload, { startupTimeoutMs = 180000, onFa
         if (record.error) return waiter.reject(Error(record.error));
         return waiter.resolve(record);
       }
-      fields(record, ['type', 'version', 'id', 'success', 'sessionId', 'sessionFile', 'cwd', 'error']);
+      fields(record, ['type', 'version', 'id', 'success', 'sessionId', 'sessionFile', 'cwd', 'error', 'browserGuidance']);
       if (received || record.type !== 'hobkin/main/ready' || record.version !== 1 || record.id !== bootstrap.id || record.success !== true
+        || (record.browserGuidance !== undefined && !['native', 'default'].includes(record.browserGuidance))
         || !identityString(record.sessionId) || record.sessionFile !== bootstrap.file || record.cwd !== bootstrap.config.main.cwd
         || (bootstrap.expected && record.sessionId !== bootstrap.expected.sessionId)) throw Error('Main child bootstrap identity or readiness changed.');
       received = true; admitted = record;
@@ -229,7 +230,8 @@ export function runMainSessionChild(channel = process, {
         identity();
         if (stopped) throw Error('Main child bootstrap was revoked.');
         channel.send({ type: 'hobkin/main/ready', version: 1, id: data.id, success: true,
-          sessionId: session.sessionId, sessionFile: session.sessionFile, cwd: data.config.main.cwd });
+          sessionId: session.sessionId, sessionFile: session.sessionFile, cwd: data.config.main.cwd,
+          ...(services.browserGuidance === undefined ? {} : { browserGuidance: services.browserGuidance }) });
       };
       await runRpcMode({ session: rpcSession, services, setRebindSession: callback => runtime.setRebindSession(callback),
         dispose, newSession: refuse, switchSession: refuse, fork: refuse, importFromJsonl: refuse });

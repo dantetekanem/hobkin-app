@@ -60,7 +60,7 @@ async function verifiedHome(root) {
 const printJson = value => `${JSON.stringify(value)}\n`;
 const controlFailures = new Set(['invalid', 'forbidden', 'unauthorized', 'unavailable', 'stale', 'cancelled', 'busy', 'unconfirmed', 'awaiting-user']);
 
-export async function runIntegrationInventory(root, args) {
+export async function runIntegrationInventory(root, args, { observeBrowserGuidance = false } = {}) {
   const { command, id, filter, json, screen, visible, preview, help: wantsHelp } = parseIntegrationInventory(args);
   if (wantsHelp) return INTEGRATION_INVENTORY_HELP;
   const home = await verifiedHome(root);
@@ -142,6 +142,7 @@ export async function runIntegrationInventory(root, args) {
     const rows = body.integrations.map(row);
     if (new Set(rows.map(item => item.id)).size !== rows.length) invalid();
     const listed = filter ? rows.filter(item => item.state === (filter === '--active' ? 'running' : 'paused')) : rows;
+    if (observeBrowserGuidance) return { rows: listed, browserGuidance: ['native', 'default'].includes(body.browserGuidance) ? body.browserGuidance : 'unknown' };
     if (json) return printJson(listed);
     return live + (listed.length ? listed.map(summary).join('') : `No ${filter === '--active' ? 'active ' : filter === '--paused' ? 'paused ' : ''}integrations.\n`);
   }

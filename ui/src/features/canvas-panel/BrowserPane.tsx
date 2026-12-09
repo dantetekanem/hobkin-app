@@ -1,7 +1,8 @@
+import { useBrowserChrome } from './browser-chrome.ts'
 import { useCanvasToolbar } from './toolbar.tsx'
 import { useIsPresent } from 'motion/react'
 import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useStill } from '@/app/still.ts'
 import { sameFields } from '@/lib/host/frame.ts'
 import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
@@ -68,6 +69,11 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const [onePasswordChoices, setOnePasswordChoices] = useState<OnePasswordCandidate[] | null>(null)
   const [onePasswordNote, setOnePasswordNote] = useState<string | null>(null)
   const bar = barOf({ url, title, shown, editing })
+  const addressRef = useBrowserChrome<HTMLInputElement>('address', present && visible)
+  const dismissChoices = useCallback(() => setOnePasswordChoices(null), [])
+  const dismissStatus = useCallback(() => setOnePasswordNote(null), [])
+  const dismissChoicesRef = useBrowserChrome<HTMLButtonElement>('dismiss-choices', present && visible && !onePasswordBusy && onePasswordChoices !== null, dismissChoices)
+  const dismissStatusRef = useBrowserChrome<HTMLButtonElement>('dismiss-status', present && visible && !onePasswordBusy && onePasswordNote !== null, dismissStatus)
   const canOnePassword = Boolean(browser.listOnePassword && browser.fillOnePassword && supportsOnePassword(bar.opens))
 
   // What the pane wants of the native view, read at each look.
@@ -245,6 +251,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           {bar.label}
         </span>
         <input
+          ref={addressRef}
           aria-label="Address"
           value={bar.field}
           spellCheck={false}
@@ -266,6 +273,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           <PanelButton
             label={onePasswordBusy ? 'Unlocking 1Password…' : 'Fill with 1Password'}
             disabled={onePasswordBusy}
+            browserPasswordReady={present && visible && !onePasswordBusy}
             onClick={() => void startOnePassword()}
           >
             {onePasswordBusy ? (
@@ -322,6 +330,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           ))}
           <button
             type="button"
+            ref={dismissChoicesRef}
             aria-label="Dismiss 1Password choices"
             onClick={() => setOnePasswordChoices(null)}
             className="ml-auto rounded-full p-0.5 text-muted-foreground hover:text-foreground"
@@ -335,6 +344,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           <span className="min-w-0 truncate">{onePasswordNote}</span>
           <button
             type="button"
+            ref={dismissStatusRef}
             aria-label="Dismiss 1Password status"
             onClick={() => setOnePasswordNote(null)}
             className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"

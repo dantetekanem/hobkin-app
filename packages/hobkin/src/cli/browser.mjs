@@ -1,3 +1,5 @@
+import { browserChromeControls, formatBrowserChrome, isBrowserChromeAction } from './browser-chrome-contract.mjs';
+import { runUiDrive } from './ui-drive.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -14,7 +16,15 @@ Global options:
   --main          Target the main chat canvas
   --json          Return structured JSON instead of compact text
 
-Commands:
+Web page commands operate on the shown page; page refs are not native Hobkin toolbar controls.
+App controls (use --main or --hobkin ID):
+  toolbar status | address | password | file | permissions | dismiss-choices | dismiss-status
+    Inspect, focus the address for the human, identify unavailable or human-only controls, or dismiss local notices.
+  preference status                      Read saved agent browser opt-in and observed live main guidance; not a tool grant.
+  hobkin open settings --section browser   Focus the user-operated Settings switch.
+  hobkin canvas status --owner main|durable:ID   Discover Open in the browser (external); use canvas action with the returned revision.
+
+Web page commands:
   open <url>                              Open an http/https URL in the canvas
   read [--all | --text | --within <css>]  Read controls+refs+coords (default), text, or screen-reader tree
   click <target | --xy x,y> [flags]       Click element or coords (--right, --double, --triple, --middle, --mod k1,k2)
@@ -288,6 +298,14 @@ export async function parseBrowserArgs(args, inputStream = process.stdin) {
     return { help: true };
   }
 
+  if (rest[0] === 'toolbar') {
+    if (rest.length !== 2 || !['status', ...browserChromeControls].includes(rest[1]) || main === Boolean(hobkin)) throw Error('Usage: hobkin browser --main|--hobkin ID toolbar status | address | password | file | permissions | dismiss-choices | dismiss-status');
+    return { help: false, nativeHandoff: rest[1], target, json, hobkin, main };
+  }
+  if (rest[0] === 'preference') {
+    if (rest.length !== 2 || rest[1] !== 'status' || main || hobkin) throw Error('Usage: hobkin browser preference status [--json]');
+    return { help: false, preferenceStatus: true, json };
+  }
   const [cmd, ...cmdArgs] = rest;
   if (cmd === 'batch') {
     if (!cmdArgs.length) throw Error("Usage: hobkin browser batch '<cmd1>' '<cmd2>' ...");
@@ -314,9 +332,29 @@ export async function parseBrowserArgs(args, inputStream = process.stdin) {
 }
 
 /** Sends the parsed browser command directly to the running Hobkin host over loopback HTTP. */
-export async function runBrowserCommand(root, args, { env = process.env, input = process.stdin, fetchImpl = fetch } = {}) {
+export async function runBrowserCommand(root, args, { env = process.env, input = process.stdin, fetchImpl = fetch, configuredHome } = {}) {
   const parsed = await parseBrowserArgs(args, input);
   if (parsed.help) return { text: USAGE };
+  if (parsed.preferenceStatus) {
+    const { runBrowserPreferenceStatus } = await import('./browser-preference.mjs');
+    return runBrowserPreferenceStatus(root, { json: parsed.json });
+  }
+  if (parsed.nativeHandoff) {
+    const owner = parsed.hobkin !== undefined ? `durable:${parsed.hobkin}` : 'main';
+    const status = {kind:'browser-chrome',op:'status',owner};
+    if (!isBrowserChromeAction(status)) throw Error('Invalid native Canvas owner.');
+    const nativeRoot = configuredHome ?? root;
+    const observed = JSON.parse(await runUiDrive(nativeRoot, {action:status,json:true}, fetchImpl));
+    const chrome = observed.view.browserChrome;
+    if (parsed.nativeHandoff === 'status' || chrome.controls.find(row => row.id === parsed.nativeHandoff)?.state === 'unavailable') {
+      return {text: parsed.json ? `${JSON.stringify(observed)}\n` : `${formatBrowserChrome(status,chrome)}\n`};
+    }
+    const dismissal = parsed.nativeHandoff === 'dismiss-choices' || parsed.nativeHandoff === 'dismiss-status';
+    const action = {kind:'browser-chrome',op:dismissal ? 'dismiss' : 'handoff',owner,control:parsed.nativeHandoff,revision:chrome.revision};
+    const result = JSON.parse(await runUiDrive(nativeRoot, {action,json:true},fetchImpl));
+    if (result.windowId !== observed.windowId) throw Error('Native Canvas window changed. No retry was made.');
+    return {text: parsed.json ? `${JSON.stringify(result)}\n` : `${formatBrowserChrome(action,result.view.browserChrome)}\n`};
+  }
 
   let host;
   try {

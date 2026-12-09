@@ -75,13 +75,14 @@ function childFixture(t) {
 test('native runner binds once, preserves same-session reload and refuses replacements before teardown', async t => {
   const h = childFixture(t), open = h.dependencies.openSession;
   h.data.recoverScriptedHistory = true;
+  h.services.browserGuidance = 'default';
   h.dependencies.openSession = (options, deps) => { assert.equal(deps.recoverScriptedHistory, true); return open(options, deps); };
   const running = runMainSessionChild(h.channel, h.dependencies);
   h.channel.emit('message', h.data);
   await running;
   assert.deepEqual(h.calls, [['native'], ['bind', 'rpc'], ['reload'], ['dispose']]);
   assert.deepEqual(h.replies, [{ type: 'hobkin/main/ready', version: 1, id: h.data.id,
-    sessionId: 'saved', sessionFile: h.data.file, cwd: h.data.root, success: true }]);
+    sessionId: 'saved', sessionFile: h.data.file, cwd: h.data.root, success: true, browserGuidance: 'default' }]);
 });
 
 test('a missing client after native reload rejects and fences later commands', async t => {
@@ -242,9 +243,12 @@ for (const [isolatedMain, scriptedMain, failure] of [[undefined, false], [true, 
     emit({ type: 'extension_ui_request', method: 'setStatus', statusKey, statusText: JSON.stringify({ version: 1, tools: names }) });
   }
   h.child.emit('message', { type: 'hobkin/main/ready', version: 1, id: h.sent[0].id, success: true,
-    sessionId: 'saved', sessionFile: h.data.file, cwd: h.data.root });
+    sessionId: 'saved', sessionFile: h.data.file, cwd: h.data.root, ...(scriptedMain ? { browserGuidance: 'native' } : {}) });
   if (failure) { await assert.rejects(opening, failure === 'model' ? /binding changed/ : /did not activate/); return; }
   const session = await opening;
+  assert.equal(session.observedBrowserGuidance(), scriptedMain ? 'native' : 'unknown');
+  assert.equal(HobkinRuntime.prototype.observedMainBrowserGuidance.call({ main: session }), scriptedMain ? 'native' : 'unknown');
+  assert.equal(HobkinRuntime.prototype.observedMainBrowserGuidance.call({ main: session, resetting: true }), 'unknown');
   assert.deepEqual(Object.keys(session.tools).sort(), (scriptedMain ? ['client'] : [...tools, 'client']).sort());
   emit({ type: 'extension_ui_request', id: 'dialog', method: 'input', title: 'hobkin/bridge',
     placeholder: JSON.stringify({ op: 'tool', name: 'client', id: 'tool-call', params: { action: 'list' } }) });
@@ -262,6 +266,7 @@ for (const [isolatedMain, scriptedMain, failure] of [[undefined, false], [true, 
     assert.equal(JSON.parse(received.at(-1).value).ok, false); assert.equal(call[0], 'tool-call');
   }
   const closing = session.dispose(); h.child.emit('close', 0, null); await closing;
+  assert.equal(session.observedBrowserGuidance(), 'unknown');
 });
 
 test('scripted parent requires owned bootstrap and a valid captured client bridge', async t => {

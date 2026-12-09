@@ -11,7 +11,7 @@ import { matchesHistoryWindow, type HistoryWindowAction } from 'hobkin/src/cli/h
 import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
 import type { CollectionStep } from './collection-window.ts'
 import { isUiDriveLayoutAction, isUiDriveLayoutView } from '#shared/protocol/ui-drive-layout.ts'
-import type { mountedCanvasToolbar, openMountedCanvas } from './canvas-window.ts'
+import type { mountedBrowserChrome, mountedCanvasToolbar, openMountedCanvas } from './canvas-window.ts'
 import type { createMountedLayout } from './layout-window.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt, type OpenLudicrousAction } from '#shared/protocol/ui-drive-ludicrous.ts'
 import type { LudicrousLanding } from './ludicrous-window.ts'
@@ -85,6 +85,7 @@ interface WindowPort {
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
   focusVoiceSettings?: typeof focusVoiceSettings
   voiceWindow?: ReturnType<typeof mountedVoiceWindow>
+  browserChrome?(action: Extract<UiDriveAction,{kind:"browser-chrome"}>, before: UiDriveObservation, mayAct:()=>boolean): ReturnType<typeof mountedBrowserChrome>
   canvasToolbar?(action: Extract<UiDriveAction,{kind:"canvas-toolbar"}>, before: UiDriveObservation, mayAct:()=>boolean): ReturnType<typeof mountedCanvasToolbar>
   openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean, pane?: 'conversation' | 'canvas'): ReturnType<typeof openMountedCanvas>
   openLayout?: ReturnType<typeof createMountedLayout>
@@ -265,6 +266,21 @@ export function createUiDrive(port: WindowPort) {
         capture()
         return {ok:true,view:{screen:before.screen,revision,visible:true,focus:null,overlay:voice.phase==='closed'?null:'voice',selection:null,voice}}
       } finally {busy = false}
+    }
+    if (action.kind === 'browser-chrome') {
+      if (!currentWindow(before)||!port.browserChrome||!before.canvasWindowClear||before.surface) return unavailable()
+      const intent=port.takeover?.(), route=currentRoute()
+      const current = () => !disposed && !signal?.aborted && (wireReady?.() ?? true) && port.takeover?.() === intent && route === currentRoute()
+      const ready = () => {
+        if (!current()) return false
+        const after = port.observe()
+        return current() && after.visible && after.owner === before.owner && after.routeKey === before.routeKey && Boolean(after.canvasWindowClear) && !after.surface && !after.overlayStack?.length && (!after.overlay || after.overlay === 'native-browser')
+      }
+      const result=port.browserChrome(action,before,ready)
+      if(result==='stale')return stale()
+      if(result==='unavailable')return unavailable()
+      if (!ready()) return stale()
+      return {ok:true,view:{screen:action.owner==='main'?'canvas':'agent',revision,visible:true,focus:null,overlay:null,selection:action.owner,browserChrome:result}}
     }
     if (action.kind === 'canvas-toolbar') {
       if (!currentWindow(before)||!port.canvasToolbar||!before.canvasWindowClear||before.surface) return unavailable()

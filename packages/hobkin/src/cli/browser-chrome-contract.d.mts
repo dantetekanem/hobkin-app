@@ -1,0 +1,10 @@
+export const browserChromeControls: readonly ['address', 'password', 'file', 'permissions', 'dismiss-choices', 'dismiss-status'];
+export type BrowserChromeControl = typeof browserChromeControls[number];
+export type BrowserChromeDismissControl = Extract<BrowserChromeControl, 'dismiss-choices' | 'dismiss-status'>;
+export type BrowserChromeAction = {kind: 'browser-chrome'; op: 'status'; owner: string} | {kind: 'browser-chrome'; op: 'handoff'; owner: string; control: Exclude<BrowserChromeControl, BrowserChromeDismissControl>; revision: string} | {kind: 'browser-chrome'; op: 'dismiss'; owner: string; control: BrowserChromeDismissControl; revision: string};
+export type BrowserChromeReceipt = {owner: string; revision: string; controls: {id: BrowserChromeControl; state: 'focus' | 'human-only' | 'dismiss-only' | 'unavailable'}[]; receipt: null | {control: BrowserChromeControl; status: 'focused-for-human' | 'human-handoff' | 'dismissed-local-state'}};
+export function isBrowserChromeAction(v: unknown): v is BrowserChromeAction;
+export function matchesBrowserChrome(a: unknown, v: unknown): boolean;
+export function formatBrowserChrome(a: unknown, v: unknown): string;
+export function isBrowserChromeView(v: unknown): boolean;
+export function matchesBrowserChromeView(a: unknown, v: unknown): boolean;

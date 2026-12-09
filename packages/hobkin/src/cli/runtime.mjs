@@ -481,6 +481,15 @@ export class HobkinRuntime {
     return main;
   }
 
+  /** Observation of the installed native child, never a dispatch or tool grant. */
+  observedMainBrowserGuidance() {
+    const main = this.main, startup = this.mainStartup;
+    if (!main || this.closing || this.fault || this.mainFault || this.resetting || this.reopening
+      || (startup && (!startup.installed || startup.closed || startup.signal.aborted))
+      || (this.mainTurn && this.mainTurn.session !== main)) return 'unknown';
+    return main.observedBrowserGuidance?.() ?? 'unknown';
+  }
+
   contextInfo() {
     const entries = this.main?.sessionManager?.getBranch().filter(entry => entry.type === 'compaction');
     const last = entries?.at(-1);

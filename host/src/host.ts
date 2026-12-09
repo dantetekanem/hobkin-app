@@ -778,7 +778,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   }
   const serveIntegrationInventory = integrationInventoryHttp(token, () => uiDrive.home, () => {
     const seat = integrationSeat()
-    return seat && { catalog: seat.catalog, ...seat.impactSource }
+    const execution = owner.captureExecution()
+    return seat && execution?.epoch === seat.epoch && execution.home === root
+      ? { catalog: seat.catalog, ...seat.impactSource, browserGuidance: execution.app.snapshot === owner.snapshot ? execution.app.runtime.observedMainBrowserGuidance?.() ?? 'unknown' : 'unknown' } : null
   })
   const serveIntegrationControl = integrationControlHttp(token, integrationSeat, new IntegrationControl({
     capture: integrationSeat,

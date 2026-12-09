@@ -333,8 +333,10 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if (options.command === 'browser') {
     const { runBrowserCommand } = await import('./browser.mjs');
     const isHelp = !options.args.length || options.args[0] === 'help' || options.args[0] === '--help' || options.args[0] === '-h';
-    const root = isHelp ? undefined : resolveDataRoot(options.root);
-    const result = await runBrowserCommand(root, options.args, { env: dependencies.env, input: dependencies.input, fetchImpl: dependencies.fetch });
+    // Preference status observes the selected workspace and resolves its saved data separately.
+    const isPreferenceStatus = options.args.filter(word => word !== '--json').join(' ') === 'preference status';
+    const root = isHelp ? undefined : isPreferenceStatus ? options.root : resolveDataRoot(options.root);
+    const result = await runBrowserCommand(root, options.args, { env: dependencies.env, input: dependencies.input, fetchImpl: dependencies.fetch, configuredHome: options.root });
     output.write(result.text);
     return 0;
   }

@@ -1,4 +1,5 @@
 import { parseVoiceWindow, matchesVoiceWindow, matchesVoiceFocusView } from './voice-window-contract.mjs';
+import { matchesBrowserChromeView, formatBrowserChrome } from './browser-chrome-contract.mjs';
 import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs';
 import { isActionWindowAction, matchesActionWindow, parseActionWindow } from './action-window-contract.mjs';
 import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
@@ -242,6 +243,10 @@ function receipt(body, token, action) {
   }
   if (action.kind === 'voice-window' || Object.hasOwn(view ?? {},'voice')) {
     if(body.ok!==true||!matchesVoiceWindow(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'browser-chrome' || Object.hasOwn(view ?? {},'browserChrome')) {
+    if (body.ok !== true || !matchesBrowserChromeView(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (action.kind === 'canvas-toolbar' || Object.hasOwn(view ?? {},'canvasToolbar')) {
@@ -520,7 +525,7 @@ function acknowledgeShell(action, view) {
   }
 }
 
-export async function runUiDrive(root, { action, json }) {
+export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   const { port, token } = await hostAddress(root);
   let canonicalHome;
   try { canonicalHome = await realpath(root); }
@@ -528,7 +533,7 @@ export async function runUiDrive(root, { action, json }) {
   const signal = AbortSignal.timeout(timeoutMs);
   let response;
   try {
-    response = await fetch(`http://127.0.0.1:${port}/ui/run`, {
+    response = await fetchImpl(`http://127.0.0.1:${port}/ui/run`, {
       method: 'POST', redirect: 'manual', signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'X-Hobkin-Home': encodeURIComponent(canonicalHome) },
       body: JSON.stringify({ v: 1, action }),
@@ -563,6 +568,7 @@ export async function runUiDrive(root, { action, json }) {
   if (action.kind === 'shell' && !result.view.file && !result.view.link) acknowledgeShell(action, result.view);
   if (action.kind==='open-report' && ['saved-inspect','saved-focus','saved-toggle'].includes(action.navigation)) return `${JSON.stringify({ok:true,windowId:result.windowId,view:result.view},null,json?0:2)}\n`;
   if (json) return `${JSON.stringify(result)}\n`;
+  if (action.kind === 'browser-chrome') return `${formatBrowserChrome(action, result.view.browserChrome)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if(view.voiceSettingsFocus) lines.push(`Human handoff: ${view.voiceSettingsFocus.field} focused. No setting saved or setup link opened.`);

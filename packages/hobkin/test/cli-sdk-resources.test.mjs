@@ -327,3 +327,24 @@ test('unsupported or stale resource selections refuse before SDK loading', async
   h.dependencies.loadSdk = () => { throw Error('SDK must not load'); };
   await assert.rejects(h.open(), /stale|unavailable|unsupported/i);
 });
+
+// Real prompt selection and loader path with the scripted child injection and no real SDK.
+test('scripted child selects browser guidance only when its own loader opens', async t => {
+  const h = await fixture(t), extensionPath = join(h.root, 'client.mjs');
+  writeFileSync(extensionPath, 'fixture');
+  Object.assign(h.dependencies, { scriptedMain: true, deferExtensionBinding: true, rpcBridge: { clientExtensionPath: extensionPath } });
+  h.session.model = { provider: 'hobkin-client', id: 'scripted' };
+  const { openConversation } = await import('../src/cli/pi-session.mjs');
+  const { setNativeBrowser } = await import('../src/cli/config.mjs');
+  const open = () => openConversation({ root: h.root, config: h.config, file: join(h.root, 'sessions', 'main.jsonl') }, h.dependencies);
+  const original = await open();
+  await original.session.bindExtensions({ mode: 'rpc' });
+  assert.equal(original.services.browserGuidance, 'default');
+  setNativeBrowser(h.root, true);
+  assert.equal(original.services.browserGuidance, 'default');
+  h.session.bindExtensions = async () => {};
+  const replacement = await open();
+  await replacement.session.bindExtensions({ mode: 'rpc' });
+  assert.equal(replacement.services.browserGuidance, 'native');
+  assert.deepEqual(h.options().tools, ['client']);
+});

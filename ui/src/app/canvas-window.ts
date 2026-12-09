@@ -1,3 +1,5 @@
+import { inspectBrowserChrome } from '@/features/canvas-panel/browser-chrome.ts'
+import type { BrowserChromeAction } from '../../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
 import { inspectCanvasToolbar } from '@/features/canvas-panel/toolbar.tsx'
 import type { CanvasToolbarAction } from '../../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { canvasKey, isOpen, showingCanvas } from '@/features/canvas-panel/rules.ts'
@@ -72,7 +74,7 @@ export function openMountedCanvas(id: string, before: UiDriveObservation, page: 
 }
 
 /** No routing or focus change: toolbar authority only on the current, exact visible board. */
-export function mountedCanvasToolbar(action:CanvasToolbarAction, before:UiDriveObservation, page:Document, usable:(node:HTMLElement, disabled:boolean)=>boolean, mayAct:()=>boolean) {
+function currentMountedBoard(action: {owner: string}, before:UiDriveObservation, page:Document, usable:(node:HTMLElement, disabled:boolean)=>boolean, mayAct:()=>boolean) {
   const owner=action.owner==='main'?'main':action.owner.slice(8)
   const host=source(), now=useView.getState()
   if (!safe(before)||!host||!page.hasFocus()||now.previewFrom||now.previewReturn||!mayAct()) return 'unavailable' as const
@@ -100,5 +102,28 @@ export function mountedCanvasToolbar(action:CanvasToolbarAction, before:UiDriveO
       (owner==='main' ? !useCanvasBoards.getState().dev : resolveAgentOpenTarget(current.snapshot,action.owner)?.id===agent && !gridOf(useGrids.getState().grids,agent!)) &&
       canvasKey(owner==='main'?current.canvas:current.canvases?.[owner])===key && canvasKey(canvasNow(owner))===key && showingCanvas(view,canvasNow)?.owner===owner && board.isConnected && mayAct())
   }
-  return inspectCanvasToolbar(action,owner,key,(node,disabled)=>node.ownerDocument===page&&(board.contains(node)||node.closest('[data-canvas-controls]')?.getAttribute('data-canvas-controls')===owner)&&usable(node,disabled),check,JSON.stringify([host.epoch,host.home,host.owner]))
+  return {owner, key, board, section, room, check, lifetime: JSON.stringify([host.epoch,host.home,host.owner])}
+}
+
+/** No routing or focus change except the explicitly selected address field. */
+export function mountedBrowserChrome(action: BrowserChromeAction, before: UiDriveObservation, page: Document, usable: (node: HTMLElement, disabled: boolean) => boolean, mayAct: () => boolean) {
+  const scope = currentMountedBoard(action, before, page, usable, mayAct)
+  if (scope === 'unavailable' || scope.board.dataset.canvasKind !== 'page') return 'unavailable' as const
+  const pane = [...page.querySelectorAll<HTMLElement>('[data-canvas-browser-area]')].filter(node => usable(node,false))
+  if (pane.length !== 1 || !scope.board.contains(pane[0]!)) return 'unavailable' as const
+  const check = () => {
+    if (!scope.check() || scope.board.dataset.canvasKind !== 'page' || scope.board.dataset.canvasBoard !== scope.owner || scope.board.dataset.canvasContent !== scope.key ||
+        !scope.room.contains(scope.board) || (scope.owner === 'main' ? !scope.section.contains(scope.board) : scope.section.contains(scope.board))) return false
+    const bounds = scope.board.getBoundingClientRect(), area = scope.room.getBoundingClientRect(), section = scope.section.getBoundingClientRect()
+    if (bounds.width <= 0 || bounds.height <= 0 || bounds.left < area.left - 1 || bounds.top < area.top - 1 || bounds.right > area.right + 1 || bounds.bottom > area.bottom + 1 || (scope.owner !== 'main' && bounds.left < section.right - 1)) return false
+    const current = [...page.querySelectorAll<HTMLElement>('[data-canvas-browser-area]')].filter(node => usable(node,false))
+    return current.length === 1 && current[0] === pane[0] && scope.board.contains(pane[0]!) && scope.check()
+  }
+  return inspectBrowserChrome(action, scope.owner, scope.key, node => node.ownerDocument === page && scope.board.contains(node) && usable(node, false), check, scope.lifetime)
+}
+
+export function mountedCanvasToolbar(action: CanvasToolbarAction, before: UiDriveObservation, page: Document, usable: (node: HTMLElement, disabled: boolean) => boolean, mayAct: () => boolean) {
+  const scope = currentMountedBoard(action, before, page, usable, mayAct)
+  if (scope === 'unavailable') return scope
+  return inspectCanvasToolbar(action, scope.owner, scope.key, (node, disabled) => node.ownerDocument === page && (scope.board.contains(node) || node.closest('[data-canvas-controls]')?.getAttribute('data-canvas-controls') === scope.owner) && usable(node, disabled), scope.check, scope.lifetime)
 }
