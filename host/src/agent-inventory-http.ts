@@ -4,10 +4,11 @@ import { isHobkinTurn } from '#shared/protocol/hobkins.ts'
 import { EFFORTS } from '#shared/tiers/tiers.ts'
 import { CLAUDE_MODELS } from '#shared/protocol/claude-code.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
+import { agentTaskRows } from './agent-tasks.ts'
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
-type InventorySnapshot = Pick<WireSnapshot, 'connection' | 'busy' | 'runs' | 'hobkins' | 'main'>
+type InventorySnapshot = Pick<WireSnapshot, 'connection' | 'busy' | 'runs' | 'hobkins' | 'main'> & Partial<Pick<WireSnapshot, 'jobActivity' | 'mainActivity'>>
 
 interface AgentRow {
   kind: 'main' | 'durable' | 'job'
@@ -51,7 +52,8 @@ function inventory(snapshot: InventorySnapshot): AgentRow[] {
 export function agentInventoryHttp(token: string, canonicalHome: () => string | null, source: () => InventorySnapshot | null) {
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
-    if (request.url !== '/agents/list') return false
+    const tasksRoute = /^\/agents\/tasks\?id=(main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(request.url ?? '')
+    if (request.url !== '/agents/list' && !tasksRoute) return false
     const reply = (status: number, body: object) => {
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(JSON.stringify(body))
       return true
@@ -68,7 +70,17 @@ export function agentInventoryHttp(token: string, canonicalHome: () => string | 
       if (!home || controls.test(home) || request.headers['x-hobkin-home'] !== encodeURIComponent(home)) return refuse(409)
       const snapshot = source()
       if (!snapshot) return refuse(503)
-      const body = { ok: true, home, agents: inventory(snapshot) }
+      const agents = inventory(snapshot)
+      if (tasksRoute) {
+        const id = tasksRoute[1]!
+        if (!agents.some(row => row.id === id)) return reply(410, { ok: false })
+        const tasks = agentTaskRows(snapshot, id)
+        if (!tasks) return refuse(503)
+        const json = JSON.stringify({ ok: true, home, id, scope: 'retained-activity', tasks })
+        if (json.includes(token) || Buffer.byteLength(json) > 65536 || tasks.some(task => controls.test(task.title) || task.title.length > 1024 || task.group && (controls.test(task.group) || task.group.length > 1024))) return refuse(503)
+        return reply(200, JSON.parse(json))
+      }
+      const body = { ok: true, home, agents }
       if (JSON.stringify(body).includes(token)) return refuse(503)
       return reply(200, body)
     } catch { return refuse(503) }

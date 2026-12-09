@@ -34,6 +34,8 @@ export interface AgentTask {
   order: number
   /** The title of the group it belongs to, when it is in one. */
   group?: string
+  /** Only present when a native task receipt represented the blockers. */
+  blockedBy?: string[]
 }
 
 type Status = 'pending' | 'in_progress' | 'completed'
@@ -47,6 +49,7 @@ interface Held {
   doing?: string
   state: TaskState
   parent?: string
+  blockedBy?: string[]
 }
 
 type Args = Record<string, unknown>
@@ -210,6 +213,7 @@ class Board {
         state: task.state,
         order,
         ...(group ? { group } : {}),
+        ...(task.blockedBy !== undefined ? { blockedBy: task.blockedBy.filter(id => this.tasks.get(id)?.state !== 'done') } : {}),
       }
     })
   }
@@ -222,6 +226,7 @@ interface ListedRow {
   title?: string
   group?: boolean
   parent?: string
+  blockedBy?: string[]
 }
 
 /** A whole list a tool printed: every task now, with its state, in the order they run. */
@@ -232,7 +237,8 @@ function snapshot(board: Board, rows: readonly ListedRow[], order?: readonly str
       board.tasks.delete(row.id)
       continue
     }
-    board.know(row.id, { title: row.title, parent: row.parent })
+    const held = board.know(row.id, { title: row.title, parent: row.parent })
+    if (row.blockedBy !== undefined) held.blockedBy = row.blockedBy
     if (row.status === 'completed') board.state(row.id, 'done')
   }
   const open = rows.filter((row) => !row.group && row.status !== 'completed')
@@ -264,6 +270,7 @@ function listed(board: Board, output: string): void {
       id,
       status,
       title,
+      blockedBy: idsIn(BLOCKED.exec(rest)?.[0] ?? ''),
       ...(isGroup ? { group: true } : {}),
       ...(child && group ? { parent: group } : {}),
     })
@@ -395,7 +402,8 @@ function read(board: Board, entry: ActivityEntry): void {
         board.groups.set(id, title)
         return
       }
-      board.know(id, { title, description: GOT_DESCRIPTION.exec(output)?.[1]?.trim() })
+      const held = board.know(id, { title, description: GOT_DESCRIPTION.exec(output)?.[1]?.trim() })
+      held.blockedBy = idsIn(/^Blocked by: (#\d+(?:, #\d+)*)$/m.exec(output)?.[1] ?? '')
       board.state(id, STATE[status])
       return
     }
@@ -409,7 +417,13 @@ function read(board: Board, entry: ActivityEntry): void {
         return
       }
       const known = board.tasks.has(id)
-      board.know(id, { title: text(args.subject), description: text(args.description), doing: text(args.activeForm) })
+      const held = board.know(id, { title: text(args.subject), description: text(args.description), doing: text(args.activeForm) })
+      // Acknowledged updates do not necessarily report the normalized dependency graph.
+      if (args.addBlockedBy !== undefined) delete held.blockedBy
+      if (Array.isArray(args.addBlocks)) for (const other of args.addBlocks) {
+        const affected = board.tasks.get(idOf(other) ?? '')
+        if (affected) delete affected.blockedBy
+      }
       if (args.status === 'in_progress') board.state(id, 'now')
       else if (args.status === 'completed') board.state(id, 'done')
       else if (!known) board.state(id, 'queued')
@@ -480,7 +494,8 @@ export function sameTasks(left: readonly AgentTask[], right: readonly AgentTask[
       task.doing === other.doing &&
       task.state === other.state &&
       task.order === other.order &&
-      task.group === other.group
+      task.group === other.group &&
+      JSON.stringify(task.blockedBy) === JSON.stringify(other.blockedBy)
     )
   })
 }

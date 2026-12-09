@@ -5,6 +5,7 @@ import { runAgentInventory } from './agent-inventory.mjs';
 
 export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--state STATE] [--json]  discover live agents
   agents show ID [--json]  read one exact kind-qualified identity
+  agents tasks KIND:ID [--json]  inspect the retained native task list (read-only)
   agents rename ID NAME | change-model ID MODEL | change-effort ID LEVEL
   agents stop ID for-now|not-approved | end ID | reopen ID
   agents new --folder ABS|~ (--tier fast|mid|high|max | --engine pi|claude|antigravity [--model MODEL] [--effort LEVEL])
@@ -29,7 +30,7 @@ export function parseAgentCommands(args) {
   const words = [...args];
   const op = words.shift();
   if (helpWords.includes(op) && !words.length) return { help: true };
-  if (!['list', 'show', 'new', 'compute', ...verbs].includes(op)) invalid();
+  if (!['list', 'show', 'tasks', 'new', 'compute', ...verbs].includes(op)) invalid();
   if (words.length === 1 && helpWords.includes(words[0])) return { help: true };
   if (op === 'list' || op === 'show') return { inventory: [op, ...words] };
   const take = check => {
@@ -38,6 +39,11 @@ export function parseAgentCommands(args) {
     return value;
   };
   const action = { op };
+  if (op === 'tasks') {
+    action.id = take(value => safeHandle.test(value));
+    if (words.length && (words.length !== 1 || words[0] !== '--json')) invalid();
+    return { action, json: words[0] === '--json' };
+  }
   if (verbs.includes(op)) {
     action.id = take(value => safeHandle.test(value));
     if (op === 'rename') action.value = take(value => printable(value, 120) && value.trim() === value);
@@ -254,6 +260,22 @@ async function runNew(ctx, action, preview) {
   return { status: 'created', id: created.id, run: created.run, ...(created.warning !== undefined ? { warning: true } : {}) };
 }
 
+async function taskRows(ctx, id) {
+  const { status, ok, body } = await ctx.request('/agents/tasks', undefined, `?id=${id}`);
+  if (status === 404) throw Error('Agent tasks unsupported on the current host.');
+  if (status === 410) throw Error('Agent tasks: stale identity.');
+  if (status === 409) throw Error('Agent tasks: wrong-home.');
+  if (status === 503) throw Error('Agent tasks unavailable from the retained activity.');
+  if (!ok || body?.ok !== true || body.home !== ctx.home || body.id !== id || body.scope !== 'retained-activity' || !Array.isArray(body.tasks)) badReceipt();
+  const taskId = value => typeof value === 'string' && /^\d{1,20}$/.test(value);
+  const rows = body.tasks.map((row, index) => {
+    if (!taskId(row?.id) || !safeText(row.title, ctx.token, 1024) || !['queued', 'now', 'done'].includes(row.state) || row.order !== index || row.group !== undefined && !safeText(row.group, ctx.token, 1024) || row.blockedBy !== undefined && (!Array.isArray(row.blockedBy) || !row.blockedBy.every(taskId))) badReceipt();
+    return { id: row.id, title: row.title, state: row.state, order: row.order, ...(row.group !== undefined ? { group: row.group } : {}), ...(row.blockedBy !== undefined ? { blockedBy: row.blockedBy } : {}) };
+  });
+  if (new Set(rows.map(row => row.id)).size !== rows.length) badReceipt();
+  return { id, scope: body.scope, tasks: rows };
+}
+
 export async function runAgentCommands(root, args) {
   const parsed = parseAgentCommands(args);
   if (parsed.help) return AGENT_COMMANDS_HELP;
@@ -273,7 +295,9 @@ export async function runAgentCommands(root, args) {
   const ctx = await context(root);
   const { action, preview, json } = parsed;
   let result;
-  if (action.op === 'compute') {
+  if (action.op === 'tasks') {
+    result = await taskRows(ctx, action.id);
+  } else if (action.op === 'compute') {
     const data = await compute(ctx);
     const machines = data.machines.map(({ target, ...row }) => ({ ...row, exactPairing: !!target }));
     result = { local: true, machines, jobs: data.jobs, defaults: data.defaults };

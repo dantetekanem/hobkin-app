@@ -40,7 +40,12 @@ test('public agents CLI lists the actual scripted host inventory without startin
   const before = modelCalls
   const all = await runCli(host.root, 'agents', 'list', '--json')
   assert.equal(all.status, 0, all.err)
-  const durableRows = [second, first].map(({ id }) => ({ kind: 'durable', id: `durable:${id}`, name: args.title, state: 'waiting', owner: 'user', project: 'unknown', model: 'unknown', effort: 'unknown' }))
+  // Newest first, with descending identity as the runtime's canonical tie-breaker.
+  // Immediate starts may have the same millisecond; invocation order is not that tie-breaker.
+  const created = await Promise.all([first, second].map(async ({ id }) =>
+    (await client.run<{ hobkin: { id: string; createdAt: string } }>('hobkin.read', { id })).hobkin))
+  created.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+  const durableRows = created.map(({ id }) => ({ kind: 'durable', id: `durable:${id}`, name: args.title, state: 'waiting', owner: 'user', project: 'unknown', model: 'unknown', effort: 'unknown' }))
   const main = JSON.parse(all.out)[0]
   assert.equal(main.id, 'main:main')
   assert.equal(main.kind, 'main')
@@ -74,7 +79,7 @@ test('public agents CLI lists the actual scripted host inventory without startin
   assert.equal(offline.out, '')
   assert.equal(modelCalls, before)
   const listed = await client.run<{ hobkins: { id: string; title: string; state: string }[] }>('hobkin.list')
-  assert.deepEqual(listed.hobkins, [second, first].map(({ id }) => ({ id, title: args.title, state: 'waiting' })))
+  assert.deepEqual(listed.hobkins, created.map(({ id }) => ({ id, title: args.title, state: 'waiting' })))
   assert.ok(client.view.snapshot.hobkins?.every(item => item.turns === 0 && item.run === null))
   assert.deepEqual(await client.run('agent.list', {}), { agents: [] })
 
@@ -90,9 +95,9 @@ test('public agents CLI lists the actual scripted host inventory without startin
   const afterStop = modelCalls
   const ended = await runCli(host.root, 'agents', 'show', `durable:${first.id}`, '--json')
   assert.equal(ended.status, 0, ended.err)
-  assert.deepEqual(JSON.parse(ended.out), { ...durableRows[1], state: 'ended' })
+  assert.deepEqual(JSON.parse(ended.out), { ...durableRows.find(row => row.id === `durable:${first.id}`)!, state: 'ended' })
   assert.equal(modelCalls, afterStop, 'showing a saved ended agent does not reopen it or wake the model')
   const remaining = await runCli(host.root, 'agents', 'list', '--kind', 'durable', '--json')
   assert.equal(remaining.status, 0, remaining.err)
-  assert.deepEqual(JSON.parse(remaining.out), [durableRows[0]])
+  assert.deepEqual(JSON.parse(remaining.out), durableRows.filter(row => row.id === `durable:${second.id}`))
 })
