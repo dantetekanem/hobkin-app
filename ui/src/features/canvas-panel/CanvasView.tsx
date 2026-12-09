@@ -1,3 +1,4 @@
+import { CanvasToolbarContext } from './toolbar.tsx'
 import { useIsPresent } from 'motion/react'
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
@@ -40,7 +41,7 @@ export function CanvasView({ owner, arrived, className, style, ref }: {
   const label = canvas ? labelFor(canvas.url, canvas.title, kind) : 'Canvas'
 
   return (
-    <div
+    <CanvasToolbarContext.Provider value={present ? {owner,key:canvasKey(canvas)} : null}><div
       ref={ref}
       role="region"
       aria-label={label}
@@ -78,7 +79,7 @@ export function CanvasView({ owner, arrived, className, style, ref }: {
       ) : (
         <Page key={`${canvas.url}#${canvas.revision ?? 0}#${board?.reloads ?? 0}`} url={canvas.url} title={canvas.title} onOpenInBrowser={() => openInBrowser(canvas.url)} />
       )}
-    </div>
+    </div></CanvasToolbarContext.Provider>
   )
 }
 

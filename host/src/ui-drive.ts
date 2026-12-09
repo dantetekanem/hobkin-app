@@ -1,3 +1,4 @@
+import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports } from 'hobkin/src/cli/report-browse-contract.mjs'
 import { isFileWindowAction, matchesFileWindow, matchesLinkWindow } from 'hobkin/src/cli/file-window-contract.mjs'
 import { isChatWindowAction, matchesChatWindow } from 'hobkin/src/cli/chat-window-contract.mjs'
@@ -98,7 +99,7 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
         const route = view.integrationRoute
         return route?.id === action.id && (action.screen === undefined || route.screen === action.screen) && view.screen === 'integration-screen' && view.selection === `integration-screen:${route.screen}` ? undefined : 'stale'
       }
-      if (action.target === 'canvas') return !view.overlay && !view.overlayStack?.length && !view.surface && view.focus === 'canvas' && view.screen === (action.id === 'main' ? 'canvas' : 'agent') && view.selection === action.id && view.selectedEntity?.kind === 'canvas' && view.selectedEntity.id === action.id ? undefined : 'stale'
+      if (action.target === 'canvas') return !view.overlay && !view.overlayStack?.length && !view.surface && view.focus === (action.pane === 'conversation' ? action.id === 'main' ? 'chat' : 'agent-chat' : 'canvas') && view.screen === (action.id === 'main' ? 'canvas' : 'agent') && view.selection === action.id && view.selectedEntity?.kind === 'canvas' && view.selectedEntity.id === action.id ? undefined : 'stale'
       if (action.target === 'spotlight') return view.surface === action.target && view.controls ? undefined : 'stale'
       if (view.overlay || deferredTarget(action.target)) return 'unavailable'
       const target = action.target
@@ -186,6 +187,7 @@ export class UiDrive {
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'canvas-toolbar' && !isCanvasToolbarAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-collection' && !isCollectionAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
     if (action.kind === 'shell' && unsupportedShell(action)) return uiDriveFailure('unavailable')
@@ -252,6 +254,12 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (action.kind === 'canvas-toolbar' || Object.hasOwn(view,'canvasToolbar')) {
+      if (!matchesCanvasToolbar(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'open-file' || Object.hasOwn(view,'file') || Object.hasOwn(view,'link')) {
       if (!(matchesFileWindow(action, view) || matchesLinkWindow(action, view))) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

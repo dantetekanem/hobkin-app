@@ -1,3 +1,5 @@
+import { inspectCanvasToolbar } from '@/features/canvas-panel/toolbar.tsx'
+import type { CanvasToolbarAction } from '../../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { canvasKey, isOpen, showingCanvas } from '@/features/canvas-panel/rules.ts'
 import { canvasNow } from '@/features/canvas-panel/controls.ts'
 import { hostStore } from '@/lib/host/client.ts'
@@ -15,7 +17,7 @@ const source = () => {
 }
 const safe = (o: UiDriveObservation) => o.visible && o.canvasWindowClear && !o.surface && !o.overlayStack?.length && (!o.overlay || o.overlay === 'native-browser')
 /** Focus only the shell-owned region for the exact content currently mounted in this window. */
-export function openMountedCanvas(id: string, before: UiDriveObservation, page: Document, usable: (node: HTMLElement) => boolean, mayAct: () => boolean) {
+export function openMountedCanvas(id: string, before: UiDriveObservation, page: Document, usable: (node: HTMLElement) => boolean, mayAct: () => boolean, pane: 'conversation' | 'canvas' = 'canvas') {
   if (!/^(?:main|durable:[0-9a-f]{8})$/.test(id) || !safe(before) || !mayAct() || !page.hasFocus()) return
   const host = source(), view = useView.getState()
   if (!host || view.previewFrom || view.previewReturn) return
@@ -31,15 +33,19 @@ export function openMountedCanvas(id: string, before: UiDriveObservation, page: 
   if (before.overlay === 'native-browser' && (before.routeKey !== route || content.kind === 'drawing')) return
   if (!mayAct()) return
   if (before.routeKey !== route) {
+    if (pane === 'conversation') return
     if (agent) view.openAgentCanvas(agent)
     else view.openCanvasPlace()
   }
   let focused: HTMLElement | undefined
   return (observed: UiDriveObservation): 'waiting' | 'unavailable' | 'selected' => {
-    const current = source(), now = useView.getState()
-    if (!mayAct() || !safe(observed) || !page.hasFocus() || !current || current.epoch !== host.epoch || current.home !== host.home || current.owner !== host.owner ||
-        (agent ? resolveAgentOpenTarget(current.snapshot, id)?.id !== agent || now.screen !== 'agent' || now.openAgent !== agent || gridOf(useGrids.getState().grids, agent) : now.screen !== 'canvas') ||
-        canvasKey(owner === 'main' ? current.canvas : current.canvases?.[owner]) !== key || canvasKey(canvasNow(owner)) !== key || showingCanvas(now, canvasNow)?.owner !== owner) return 'unavailable'
+    const matches = () => {
+      const current = source(), now = useView.getState()
+      return Boolean(current && current.epoch === host.epoch && current.home === host.home && current.owner === host.owner &&
+        !now.previewFrom && !now.previewReturn && (agent ? resolveAgentOpenTarget(current.snapshot, id)?.id === agent && now.screen === 'agent' && now.openAgent === agent && !gridOf(useGrids.getState().grids, agent) : now.screen === 'canvas') &&
+        canvasKey(owner === 'main' ? current.canvas : current.canvases?.[owner]) === key && canvasKey(canvasNow(owner)) === key && showingCanvas(now, canvasNow)?.owner === owner)
+    }
+    if (!mayAct() || !safe(observed) || !page.hasFocus() || !matches()) return 'unavailable'
     if (observed.routeKey !== route || !observed.owner) return 'waiting'
     const contentRoot = observed.owner as HTMLElement
     const section = contentRoot.closest<HTMLElement>('[data-canvas-screen]')
@@ -56,8 +62,43 @@ export function openMountedCanvas(id: string, before: UiDriveObservation, page: 
       if (content.kind === 'drawing' || native.length !== 1 || !usable(native[0]!) || !board.contains(native[0]!)) return 'unavailable'
     }
     // Geometry and native reachability checks are synchronous; check the wire deadline at the effect boundary.
-    if (focused && focused !== board || !mayAct()) return 'unavailable'
-    if (!focused) { board.focus({ preventScroll: true }); focused = board }
-    return source()?.owner === host.owner && source()?.epoch === host.epoch && canvasKey(canvasNow(owner)) === key && page.activeElement === board && usable(board) && board.dataset.canvasContent === key && mayAct() ? 'selected' : 'unavailable'
+    const conversation = pane === 'conversation'
+    const inputs = conversation && agent ? [...section.querySelectorAll<HTMLElement>('[data-agent-input]')].filter(node => node.dataset.agentInput === agent && section.contains(node) && usable(node)) : []
+    const destination = !conversation ? board : agent ? inputs.length === 1 ? inputs[0] : undefined : page.querySelector<HTMLElement>('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]')
+    if (!destination || !usable(destination) || destination.matches(':disabled, [aria-disabled="true"]') || (focused && focused !== destination) || !matches() || !page.hasFocus() || !mayAct()) return 'unavailable'
+    if (!focused) { destination.focus({ preventScroll: true }); focused = destination }
+    return matches() && page.activeElement === destination && usable(destination) && usable(board) && board.dataset.canvasContent === key && mayAct() ? 'selected' : 'unavailable'
   }
+}
+
+/** No routing or focus change: toolbar authority only on the current, exact visible board. */
+export function mountedCanvasToolbar(action:CanvasToolbarAction, before:UiDriveObservation, page:Document, usable:(node:HTMLElement, disabled:boolean)=>boolean, mayAct:()=>boolean) {
+  const owner=action.owner==='main'?'main':action.owner.slice(8)
+  const host=source(), now=useView.getState()
+  if (!safe(before)||!host||!page.hasFocus()||now.previewFrom||now.previewReturn||!mayAct()) return 'unavailable' as const
+  const agent=owner==='main'?null:resolveAgentOpenTarget(host.snapshot,action.owner)?.id
+  if (owner!=='main'&&(!agent||gridOf(useGrids.getState().grids,agent)))return 'unavailable' as const
+  const route=agent?`agent:${agent}`:'canvas'
+  if(before.routeKey!==route||!before.owner||showingCanvas(now,canvasNow)?.owner!==owner)return 'unavailable' as const
+  const content=owner==='main'?host.canvas:host.canvases?.[owner], key=canvasKey(content)
+  if(!isOpen(content)||canvasKey(canvasNow(owner))!==key||owner==='main'&&useCanvasBoards.getState().dev)return 'unavailable' as const
+  const section=(before.owner as HTMLElement).closest('[data-canvas-screen]')
+  const room=section?.closest('[data-canvas-surface]')
+  if(!room)return 'unavailable' as const
+  const boards=[...room.querySelectorAll<HTMLElement>('[data-canvas-board]')].filter(n=>n.dataset.canvasBoard===owner&&n.dataset.canvasContent===key&&usable(n,false))
+  if(boards.length!==1)return 'unavailable' as const
+  const board=boards[0]!
+  if(!section||!room.contains(board)||!(agent ? !section.contains(board) : (before.owner as HTMLElement).contains(board)))return 'unavailable' as const
+  if(before.overlay==='native-browser') {
+    const native=[...page.querySelectorAll<HTMLElement>('[data-canvas-browser-area]')]
+    if(content.kind==='drawing'||native.length!==1||!board.contains(native[0]!)||!usable(native[0]!,false))return 'unavailable' as const
+  }
+  const check=()=>{
+    if (!mayAct() || !page.hasFocus() || !usable(board,false) || !mayAct()) return false
+    const current=source(), view=useView.getState()
+    return Boolean(current && current.epoch===host.epoch && current.home===host.home && current.owner===host.owner && view===now &&
+      (owner==='main' ? !useCanvasBoards.getState().dev : resolveAgentOpenTarget(current.snapshot,action.owner)?.id===agent && !gridOf(useGrids.getState().grids,agent!)) &&
+      canvasKey(owner==='main'?current.canvas:current.canvases?.[owner])===key && canvasKey(canvasNow(owner))===key && showingCanvas(view,canvasNow)?.owner===owner && board.isConnected && mayAct())
+  }
+  return inspectCanvasToolbar(action,owner,key,(node,disabled)=>node.ownerDocument===page&&(board.contains(node)||node.closest('[data-canvas-controls]')?.getAttribute('data-canvas-controls')===owner)&&usable(node,disabled),check,JSON.stringify([host.epoch,host.home,host.owner]))
 }

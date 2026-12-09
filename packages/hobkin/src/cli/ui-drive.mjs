@@ -1,3 +1,4 @@
+import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
 import { isBrowseReportsAction, matchesBrowseReports } from './report-browse-contract.mjs';
 import { filePath, isFileWindowAction, matchesFileWindow, matchesLinkWindow } from './file-window-contract.mjs';
 import { CHAT_HELP, parseChatWindow, isChatWindowAction, matchesChatWindow } from './chat-window-contract.mjs';
@@ -41,6 +42,10 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
+  canvas show|draw|read|save|close|guide [--hobkin ID]  existing content commands (not window toolbar actions)
+  canvas status --owner main|durable:ID  read mounted toolbar availability
+  canvas action --owner main|durable:ID --control CONTROL --revision REV  dispatch visible native handler or report human handoff
+  canvas focus --owner main|durable:ID --pane conversation|canvas  focus an exact pane
   open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
 ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier transcript or return to the native list
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
@@ -71,7 +76,7 @@ export function parseUiDrive(command, args) {
     if (words.length === 1 && help.includes(words[0])) return { help: true };
     return parseLayoutArgs(command, words);
   }
-  const valid = command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history'] : command === 'menu' ? menuOps : uiOps;
+  const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
@@ -86,7 +91,22 @@ export function parseUiDrive(command, args) {
   const takeId = () => take(value => semanticId.test(value), 'expected a stable ID');
   const shell = (op, fields = {}) => ({ kind: 'shell', op, ...fields });
   let action;
-  if (command === 'open') {
+  if (command === 'canvas') {
+    if (words.shift() !== '--owner') invalid('expected --owner');
+    const id = take(value => /^(?:main|durable:[0-9a-f]{8})$/.test(value), 'expected main or durable:ID');
+    if (operation === 'focus') {
+      if (words.shift() !== '--pane') invalid('expected --pane');
+      const pane = take(value => ['conversation','canvas'].includes(value), 'expected conversation or canvas');
+      action = shell('open-target', {target:'canvas',id,pane});
+    } else if (operation === 'status') action={kind:'canvas-toolbar',op:'status',owner:id};
+    else {
+      if(words.shift()!=='--control')invalid('expected --control');
+      const control=take(v=>canvasControls.includes(v),'expected a toolbar control');
+      if(words.shift()!=='--revision')invalid('expected --revision');
+      action={kind:'canvas-toolbar',op:'action',owner:id,control,revision:take(v=>/^[a-f0-9]{32}$/.test(v),'expected status revision')};
+      if(!isCanvasToolbarAction(action))invalid('invalid canvas action');
+    }
+  } else if (command === 'open') {
     if (operation === 'file') action = {kind:'open-file',path:take(filePath, 'expected an exact full or ~/ visible path'),system:false};
     else if (operation === 'history') action = words[0] && !words[0].startsWith('--') ? {kind:'history-window',op:'open',id:take(historyWindowId, 'expected an exact History ID')} : {kind:'history-window',op:'list'};
     else if (screens.includes(operation)) action = { kind: 'open', screen: operation };
@@ -185,6 +205,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (action.kind === 'canvas-toolbar' || Object.hasOwn(view ?? {},'canvasToolbar')) {
+    if(body.ok!==true||!matchesCanvasToolbar(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (isFileWindowAction(action) || Object.hasOwn(view ?? {}, 'file') || Object.hasOwn(view ?? {}, 'link')) {
     if (body.ok !== true || !(matchesFileWindow(action,view) || matchesLinkWindow(action,view)) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
@@ -422,7 +446,7 @@ function acknowledgeShell(action, view) {
         break;
       }
       if (action.target === 'canvas') {
-        if (!/^(?:main|durable:[0-9a-f]{8})$/.test(action.id) || view.overlay || view.overlayStack?.length || view.surface || view.focus !== 'canvas' || view.screen !== (action.id === 'main' ? 'canvas' : 'agent') || view.selection !== action.id || view.selectedEntity?.kind !== 'canvas' || view.selectedEntity.id !== action.id) invalid();
+        if (!/^(?:main|durable:[0-9a-f]{8})$/.test(action.id) || view.overlay || view.overlayStack?.length || view.surface || view.focus !== (action.pane === 'conversation' ? action.id === 'main' ? 'chat' : 'agent-chat' : 'canvas') || view.screen !== (action.id === 'main' ? 'canvas' : 'agent') || view.selection !== action.id || view.selectedEntity?.kind !== 'canvas' || view.selectedEntity.id !== action.id) invalid();
         break;
       }
       const screen = ({ report: 'reports', routine: 'routines' }[action.target] ?? action.target);
@@ -481,6 +505,7 @@ export async function runUiDrive(root, { action, json }) {
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if(view.canvasToolbar) { lines.push(`Canvas: ${view.canvasToolbar.owner} revision ${view.canvasToolbar.revision}`, ...view.canvasToolbar.controls.map(row=>`${row.id}: ${row.state}`)); if(view.canvasToolbar.receipt) lines.push(`${view.canvasToolbar.receipt.control}: ${view.canvasToolbar.receipt.status}${view.canvasToolbar.receipt.status==='human-handoff'?' — use the visible button yourself; nothing opened.':''}`); }
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
   if (view.chat) lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat));

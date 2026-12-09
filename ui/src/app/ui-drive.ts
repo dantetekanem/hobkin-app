@@ -5,7 +5,7 @@ import { matchesHistoryWindow, type HistoryWindowAction } from 'hobkin/src/cli/h
 import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
 import type { CollectionStep } from './collection-window.ts'
 import { isUiDriveLayoutAction, isUiDriveLayoutView } from '#shared/protocol/ui-drive-layout.ts'
-import type { openMountedCanvas } from './canvas-window.ts'
+import type { mountedCanvasToolbar, openMountedCanvas } from './canvas-window.ts'
 import type { createMountedLayout } from './layout-window.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt, type OpenLudicrousAction } from '#shared/protocol/ui-drive-ludicrous.ts'
 import type { LudicrousLanding } from './ludicrous-window.ts'
@@ -69,7 +69,8 @@ interface WindowPort {
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
-  openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean): ReturnType<typeof openMountedCanvas>
+  canvasToolbar?(action: Extract<UiDriveAction,{kind:"canvas-toolbar"}>, before: UiDriveObservation, mayAct:()=>boolean): ReturnType<typeof mountedCanvasToolbar>
+  openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean, pane?: 'conversation' | 'canvas'): ReturnType<typeof openMountedCanvas>
   openLayout?: ReturnType<typeof createMountedLayout>
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
@@ -204,13 +205,27 @@ export function createUiDrive(port: WindowPort) {
         return unavailable()
       } finally { agentChildNavigation = busy = false }
     }
+    if (action.kind === 'canvas-toolbar') {
+      if (!currentWindow(before)||!port.canvasToolbar||!before.canvasWindowClear||before.surface) return unavailable()
+      const intent=port.takeover?.(), route=currentRoute()
+      const current = () => !disposed && !signal?.aborted && (wireReady?.() ?? true) && port.takeover?.() === intent && route === currentRoute()
+      const ready = () => {
+        if (!current()) return false
+        const after = port.observe()
+        return current() && after.visible && after.owner === before.owner && after.routeKey === before.routeKey && Boolean(after.canvasWindowClear) && !after.surface && !after.overlayStack?.length && (!after.overlay || after.overlay === 'native-browser')
+      }
+      const result=port.canvasToolbar(action,before,ready)
+      if(result==='stale')return stale()
+      if(result==='unavailable')return unavailable()
+      return {ok:true,view:{screen:action.owner==='main'?'canvas':'agent',revision,visible:true,focus:null,overlay:null,selection:action.owner,canvasToolbar:result}}
+    }
     if (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas') {
       if (!currentWindow(before) || !before.canvasWindowClear || before.surface || !port.openCanvas) return unavailable()
       busy = canvasNavigation = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
       const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + 1 && (wireReady?.() ?? true)
       try {
-        const landed = port.openCanvas(action.id, before, mayAct)
+        const landed = port.openCanvas(action.id, before, mayAct, action.pane)
         if (!landed) return unavailable()
         const expectedRoute = currentRoute()
         do {
@@ -218,7 +233,7 @@ export function createUiDrive(port: WindowPort) {
           if (!mayAct() || expectedRoute !== currentRoute()) return stale()
           const status = landed(after)
           if (!mayAct() || status === 'unavailable') return unavailable()
-          if (status === 'selected') return {ok:true, view:{screen:action.id === 'main' ? 'canvas' : 'agent',revision,visible:true,focus:'canvas',overlay:null,selection:action.id,overlayStack:[],selectedEntity:{kind:'canvas',id:action.id}}}
+          if (status === 'selected') return {ok:true, view:{screen:action.id === 'main' ? 'canvas' : 'agent',revision,visible:true,focus:action.pane === 'conversation' ? action.id === 'main' ? 'chat' : 'agent-chat' : 'canvas',overlay:null,selection:action.id,overlayStack:[],selectedEntity:{kind:'canvas',id:action.id}}}
           await port.wait()
         } while (now() < deadline)
         return fail('timeout', 'The requested canvas was not observed in time.')

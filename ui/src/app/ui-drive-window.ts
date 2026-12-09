@@ -5,7 +5,7 @@ import { mountedHistory } from './history-window.ts'
 import { openMountedCollection } from './collection-window.ts'
 import { useCanvasBoards } from '@/features/canvas-panel/store.ts'
 import { useGrids } from './grid-store.ts'
-import { openMountedCanvas } from './canvas-window.ts'
+import { mountedCanvasToolbar, openMountedCanvas } from './canvas-window.ts'
 import { createMountedLayout } from './layout-window.ts'
 import type { UiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
@@ -184,7 +184,8 @@ export function createMountedUiDrive(page: Document = document) {
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),
     openLayout,
-    openCanvas: (id, before, mayAct) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct),
+    canvasToolbar: (action,before,mayAct) => mountedCanvasToolbar(action,before,page,(node,disabled)=>drawn(node)&&reachable(node,disabled),mayAct),
+    openCanvas: (id, before, mayAct, pane) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct, pane),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     openLudicrous: (action, before, mayAct) => openMountedLudicrous(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,

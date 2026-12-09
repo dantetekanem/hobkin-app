@@ -91,6 +91,8 @@ class Node {
     })
   }
   get parentElement() { return this.parentNode }
+  get isConnected() { return this.parentNode !== null }
+  get disabled() { return Object.hasOwn(this.attributes,"disabled") }
   get dataset() { return Object.fromEntries(Object.entries(this.attributes).filter(([k])=>k.startsWith('data-')).map(([k,v])=>[k.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase()),v])) }
   closest(selector:string):Node|null { return this.matches(selector)?this:this.parentNode?.closest(selector)??null }
   querySelector(selector:string):Node|null { for(const child of this.childNodes){if(child.matches(selector))return child;const nested=child.querySelector(selector);if(nested)return nested}return null }

@@ -1,3 +1,4 @@
+import { useCanvasToolbar } from './toolbar.tsx'
 import { useIsPresent } from 'motion/react'
 import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
@@ -224,18 +225,20 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
   }
 
+  const release = () => { control.release(); void browser.clearVisual?.(scope).catch(() => {}) }
+  const releaseRef = useCanvasToolbar("release", release, control.active && present && visible)
   return (
     <>
       {present && visible && parts.map(({ manifest, canvasNavigation: Navigation }) =>
         Navigation ? <Navigation key={manifest.id} owner={owner} revision={revision ?? 0} scope={scope} /> : null)}
       <header className="relative z-10 flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-2">
-        <PanelButton label="Back" disabled={!bar.back} onClick={() => void view.current?.back()}>
+        <PanelButton label="Back" canvasAction="back" canvasReady={present && visible && !!view.current} disabled={!bar.back} onClick={() => void view.current?.back()}>
           <ArrowLeft className="size-3.5" />
         </PanelButton>
-        <PanelButton label="Forward" disabled={!bar.forward} onClick={() => void view.current?.forward()}>
+        <PanelButton label="Forward" canvasAction="forward" canvasReady={present && visible && !!view.current} disabled={!bar.forward} onClick={() => void view.current?.forward()}>
           <ArrowRight className="size-3.5" />
         </PanelButton>
-        <PanelButton label="Reload" onClick={() => void view.current?.reload()}>
+        <PanelButton label="Reload" canvasAction="reload" canvasReady={present && visible && !!view.current} onClick={() => void view.current?.reload()}>
           <RotateCw className={`size-3.5 ${bar.loading && !still ? 'animate-spin' : ''}`} />
         </PanelButton>
         <span className="ml-1 max-w-[35%] min-w-0 shrink truncate text-[13px] font-medium" title={bar.label}>
@@ -273,7 +276,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           </PanelButton>
         ) : null}
         {onOpenInBrowser ? (
-          <PanelButton label="Open in the browser" onClick={() => onOpenInBrowser(bar.opens)}>
+          <PanelButton label="Open in the browser" canvasAction="external" canvasReady={present && visible && !!view.current} onClick={() => onOpenInBrowser(bar.opens)}>
             <ExternalLink className="size-3.5" />
           </PanelButton>
         ) : null}
@@ -290,10 +293,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           {control.label ? <span className="min-w-0 truncate text-muted-foreground">· {control.label}</span> : null}
           <button
             type="button"
-            onClick={() => {
-              control.release()
-              void browser.clearVisual?.(scope).catch(() => {})
-            }}
+            ref={releaseRef} onClick={release}
             className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
           >
             Release

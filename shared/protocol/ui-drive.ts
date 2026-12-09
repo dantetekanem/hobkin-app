@@ -1,3 +1,4 @@
+import { isCanvasToolbarAction, isCanvasToolbarView, type CanvasToolbarAction, type CanvasToolbarReceipt } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isBrowseReportsAction, isBrowseReportsView, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import { isFileWindowAction, isFileWindowView, isLinkWindowView, type FileWindowAction, type FileWindowReceipt, type LinkWindowReceipt } from 'hobkin/src/cli/file-window-contract.mjs'
 import { isChatWindowAction, isChatWindowView, type ChatWindowAction, type ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
@@ -33,7 +34,8 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'focus'; pane: typeof UI_DRIVE_PANES[number] }
   | { kind: 'shell'; op: 'search'; text: string }
   | { kind: 'shell'; op: 'open-target'; target: typeof UI_DRIVE_SIMPLE_TARGETS[number]; id?: never }
-  | { kind: 'shell'; op: 'open-target'; target: Exclude<typeof UI_DRIVE_ID_TARGETS[number], 'integration' | 'agent'>; id: string }
+  | { kind: 'shell'; op: 'open-target'; target: Exclude<typeof UI_DRIVE_ID_TARGETS[number], 'integration' | 'agent' | 'canvas'>; id: string }
+  | { kind: 'shell'; op: 'open-target'; target: 'canvas'; id: string; pane?: 'conversation' | 'canvas' }
   | { kind: 'shell'; op: 'open-target'; target: 'agent'; id: string; detail?: AgentDetailSelection }
   | { kind: 'shell'; op: 'open-target'; target: 'integration'; id: string; screen?: string }
   | { kind: 'shell'; op: 'integration-menu'; id: string; screen: string; visible: boolean }
@@ -43,7 +45,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction
+export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -107,6 +109,7 @@ export interface UiDriveView {
   overlayStack?: UiDriveOverlay[]
   /** Private to a matching integration operation; not on ordinary reads. */
   /** Request-only settings evidence. */
+  canvasToolbar?: CanvasToolbarReceipt
   settings?: UiDriveSettingsReceipt
   file?: FileWindowReceipt
   link?: LinkWindowReceipt
@@ -163,6 +166,7 @@ export function isUiDriveRef(value: unknown): value is string {
 export function isUiDriveAction(value: unknown): value is UiDriveAction {
   if (!record(value)) return false
   switch (value.kind) {
+    case 'canvas-toolbar': return isCanvasToolbarAction(value)
     case 'open-file': return isFileWindowAction(value)
     case 'state': return keys(value, 'kind')
     case 'read': return keys(value, 'kind') || (keys(value, 'kind', 'within') && isUiDriveRef(value.within))
@@ -203,6 +207,7 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
     case 'integration-capabilities': return only('id', 'epoch') && integrationId(v.id) && identifier(v.epoch)
     case 'integration-menu': return only('id', 'screen', 'visible') && integrationId(v.id) && identifier(v.screen) && typeof v.visible === 'boolean'
     case 'open-target':
+      if (v.target === 'canvas') return identifier(v.id) && (only('target','id') || /^(?:main|durable:[0-9a-f]{8})$/.test(v.id) && only('target','id','pane') && oneOf(['conversation','canvas'],v.pane))
       if (v.target === 'agent' && Object.hasOwn(v, 'detail')) return only('target','id','detail') && typeof v.id === 'string' && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(v.id) && record(v.detail) && keys(v.detail,'kind','id') && oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold'],v.detail.kind) && detailId(v.detail.id) && (!['newest','earlier','skills','schedules','expand-all','collapse-all'].includes(String(v.detail.kind)) || v.detail.id === 'transcript') && (!String(v.detail.kind).startsWith('files-') || /^durable:[a-f0-9]{8}$/.test(v.id) && /^[1-9]\d{0,8}$/.test(v.detail.id))
       if (v.target === 'integration') return integrationId(v.id) && (only('target', 'id') || (only('target', 'id', 'screen') && identifier(v.screen)))
       return (only('target', 'id') && oneOf(UI_DRIVE_ID_TARGETS, v.target) && identifier(v.id)) || (only('target') && oneOf(UI_DRIVE_SIMPLE_TARGETS, v.target))
@@ -273,6 +278,7 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
+  if (Object.hasOwn(value, 'canvasToolbar')) return isCanvasToolbarView(value)
   if (Object.hasOwn(value, 'link')) return isLinkWindowView(value)
   if (Object.hasOwn(value, 'file')) return isFileWindowView(value)
   if (Object.hasOwn(value, 'chat')) return isChatWindowView(value)

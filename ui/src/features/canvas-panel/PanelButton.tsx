@@ -1,9 +1,13 @@
+import { useCanvasToolbar } from './toolbar.tsx'
+import type { CanvasControl } from '../../../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import type { ReactNode } from 'react'
 
 /** A round button of the canvas's browser bar, named by its label. */
-export function PanelButton({ label, onClick, disabled = false, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
+export function PanelButton({ label, onClick, disabled = false, children, canvasAction, canvasReady=true }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode; canvasAction?: CanvasControl; canvasReady?: boolean }) {
+  const ref = useCanvasToolbar(canvasAction ?? "take", onClick, !!canvasAction && !disabled && canvasReady)
   return (
     <button
+      ref={canvasAction ? ref : undefined}
       type="button"
       aria-label={label}
       title={label}

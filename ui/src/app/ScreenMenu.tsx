@@ -1,3 +1,5 @@
+import { canvasKey } from '@/features/canvas-panel/rules.ts'
+import { useCanvasToolbar, CanvasToolbarContext } from '@/features/canvas-panel/toolbar.tsx'
 import { Check, Compass, Download, ExternalLink, Flame, MessageSquarePlus, Presentation, Puzzle, RotateCw, Target, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -694,10 +696,11 @@ function GridMember({ agent, named, open, toward, known, still, layoutDependency
 }
 
 /** A round button of the second row, named by its label, dropping in after the pieces before it. */
-function IconButton({ label, icon: Icon, index, onClick }: { label: string; icon: LucideIcon; index: number; onClick: () => void }) {
+function IconButton({ label, icon: Icon, index, onClick, canvasAction }: { label: string; icon: LucideIcon; index: number; onClick: () => void; canvasAction?: import('../../../packages/hobkin/src/cli/canvas-window-contract.mjs').CanvasControl }) {
   const still = useStill()
+  const ref = useCanvasToolbar(canvasAction ?? "take", onClick, !!canvasAction)
   return (
-    <motion.button
+    <motion.button ref={canvasAction ? ref : undefined}
       layout="position"
       transition={spring.pill}
       type="button"
@@ -713,8 +716,8 @@ function IconButton({ label, icon: Icon, index, onClick }: { label: string; icon
   )
 }
 
-function CloseButton({ label, index, onClick }: { label: string; index: number; onClick: () => void }) {
-  return <IconButton label={label} icon={X} index={index} onClick={onClick} />
+function CloseButton({ label, index, onClick, canvasAction }: { label: string; index: number; onClick: () => void; canvasAction?: "close" }) {
+  return <IconButton label={label} icon={X} index={index} onClick={onClick} canvasAction={canvasAction} />
 }
 
 /**
@@ -742,13 +745,13 @@ function CanvasGroup({ owner, canvas, active, start }: { owner: string; canvas: 
   }
 
   return (
-    <div data-canvas-controls={owner} data-canvas-kind={kind} className="contents">
+    <CanvasToolbarContext.Provider value={{owner,key:canvasKey(canvas)}}><div data-canvas-controls={owner} data-canvas-kind={kind} className="contents">
       <CanvasName owner={owner} label={labelFor(canvas.url, canvas.title, kind)} index={start} active={active} />
       {buttons.map((button, at) => (
-        <IconButton key={button.label} label={button.label} icon={button.icon} index={start + 1 + at} onClick={button.onClick} />
+        <IconButton key={button.label} label={button.label} icon={button.icon} index={start + 1 + at} onClick={button.onClick} canvasAction={button.label === "Reload" ? "reload" : button.label === "Save" ? "save" : "external"} />
       ))}
-      <CloseButton label="Close the canvas" index={start + 1 + buttons.length} onClick={close} />
-    </div>
+      <CloseButton label="Close the canvas" index={start + 1 + buttons.length} onClick={close} canvasAction="close" />
+    </div></CanvasToolbarContext.Provider>
   )
 }
 

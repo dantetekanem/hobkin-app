@@ -64,11 +64,16 @@ test('CLI focuses only exact mounted existing Canvas content through a scripted 
   connection.start()
   const timer = setTimeout(ready,5000)
   try {await live; assert.ok(isLive(hostState) && hostState.snapshotReady)} finally {clearTimeout(timer)}
+  const { registerCanvasToolbar } = await import('../src/features/canvas-panel/toolbar.tsx')
+  let toolbarCleanup: (()=>void)[] = [], toolbarCalls: string[] = []
+  let toolbarBoard: ReturnType<typeof page.element> | undefined
+  afterTest(t,()=>toolbarCleanup.forEach(cleanup=>cleanup()))
   let geometryHook: (() => void) | undefined
   let staleOnCommit = false, removeOnCommit = false, covered = false, noMount = false, wrongOwner = false, hidden = false, native = false, dropOwner = false
   const baseQuery = page.document.querySelectorAll.bind(page.document)
   const attach = (route:string) => {
     Object.defineProperty(page.document,'querySelectorAll',{configurable:true,value:baseQuery})
+    toolbarCleanup.forEach(cleanup=>cleanup()); toolbarCleanup=[]; toolbarBoard=undefined
     page.mount(route)
     if (route !== 'canvas' && !route.startsWith('agent:')) return
     if (noMount) return
@@ -84,10 +89,23 @@ test('CLI focuses only exact mounted existing Canvas content through a scripted 
     const originalRootContains = root.contains, originalSectionContains = section.contains
     root.contains = node => id === 'main' && node === board || originalRootContains(node)
     section.contains = node => id === 'main' && node === board || originalSectionContains(node)
+    const originalRoomContains=room.contains; room.contains=node=>node===board||originalRoomContains(node)
+    toolbarBoard=board
+    for(const [idOfControl,enabled] of [['reload',true],['save',true],['external',true],['back',false]] as const) {
+      const control=page.element(); control.parentElement=board; control.disabled=!enabled
+      toolbarCleanup.push(registerCanvasToolbar({owner:id,key,id:idOfControl,node:control as unknown as HTMLButtonElement,enabled,invoke:()=>toolbarCalls.push(idOfControl)}))
+    }
     room.querySelectorAll = selector => selector === '[data-canvas-board]' ? [board] : []
     const dimensions = (node: typeof board,left:number,top:number,right:number,bottom:number) => {
       const read=node.getBoundingClientRect
       node.getBoundingClientRect=()=>{read(); if (node === board) geometryHook?.(); return {left,top,right,bottom,width:right-left,height:bottom-top}}
+    }
+    if (id !== 'main') {
+      const input = page.element({agentInput:route.slice(6)})
+      input.parentElement=section
+      section.selectors.set('[data-agent-input]',input)
+      const contains = section.contains; section.contains = node => node === input || contains(node)
+      dimensions(input,5,50,40,90)
     }
     dimensions(room,0,0,100,100); dimensions(section,0,0,id==='main'?100:50,100); dimensions(board,id==='main'?0:50,10,100,100)
     if (covered) dimensions(board,30,10,100,100)
@@ -103,8 +121,12 @@ test('CLI focuses only exact mounted existing Canvas content through a scripted 
     if (next.screen === previous.screen && next.openAgent === previous.openAgent) return
     queueMicrotask(()=>attach(next.screen==='agent'?`agent:${next.openAgent}`:next.screen))
   }))
-  const run = (handle:string) => new Promise<{status:number|null,out:string,err:string}>((resolve,reject)=>{
-    const child=spawn(process.execPath,[cli,'open','canvas','--owner',handle,'--json','--home',home],{cwd:temp,env:{HOME:temp,HOBKIN_HOME:home,PATH:process.env.PATH ?? ''},stdio:['ignore','pipe','pipe']})
+  const run = (handle:string, pane: false | 'conversation' | 'canvas' = false) => new Promise<{status:number|null,out:string,err:string}>((resolve,reject)=>{
+    const child=spawn(process.execPath,[cli,...(pane ? ['canvas','focus','--owner',handle,'--pane',pane] : ['open','canvas','--owner',handle]),'--json','--home',home],{cwd:temp,env:{HOME:temp,HOBKIN_HOME:home,PATH:process.env.PATH ?? ''},stdio:['ignore','pipe','pipe']})
+    let out='',err=''; child.stdout.on('data',chunk=>{out+=chunk}); child.stderr.on('data',chunk=>{err+=chunk}); child.on('error',reject); child.on('close',status=>resolve({status,out,err}))
+  })
+  const runToolbar=(...args:string[])=>new Promise<{status:number|null,out:string,err:string}>((resolve,reject)=>{
+    const child=spawn(process.execPath,[cli,'canvas',...args,'--json','--home',home],{cwd:temp,env:{HOME:temp,HOBKIN_HOME:home,PATH:process.env.PATH??''},stdio:['ignore','pipe','pipe']})
     let out='',err=''; child.stdout.on('data',chunk=>{out+=chunk}); child.stderr.on('data',chunk=>{err+=chunk}); child.on('error',reject); child.on('close',status=>resolve({status,out,err}))
   })
   const opened=async (handle:string,owner:string,route:string)=>{
@@ -119,8 +141,30 @@ test('CLI focuses only exact mounted existing Canvas content through a scripted 
   const turns=()=>({durables:hostStore.getState().snapshot.hobkins?.map(row=>[row.id,row.turns]),mainMessages:hostState.messages.map(row=>row.id),modelCalls})
   const before=turns(), beforeBoard=JSON.stringify([hostStore.getState().canvas,hostStore.getState().canvases])
   await opened('main:main','main','canvas')
+  const status=async()=>{const result=await runToolbar('status','--owner','main');assert.equal(result.status,0,result.err);return (JSON.parse(result.out).view as UiDriveView).canvasToolbar!}
+  const dispatch=(control:string,revision:string)=>runToolbar('action','--owner','main','--control',control,'--revision',revision)
+  let toolbar=await status(); assert.equal(toolbar.controls.find(x=>x.id==='back')?.state,'disabled');assert.equal(toolbar.controls.find(x=>x.id==='take')?.state,'unavailable')
+  assert.notEqual((await dispatch('back',toolbar.revision)).status,0)
+  const external=await dispatch('external',toolbar.revision);assert.equal(external.status,0,external.err);assert.deepEqual(JSON.parse(external.out).view.canvasToolbar.receipt,{control:'external',status:'human-handoff'});assert.deepEqual(toolbarCalls,[])
+  const reload=await dispatch('reload',toolbar.revision);assert.equal(reload.status,0,reload.err);assert.deepEqual(toolbarCalls,['reload']);assert.notEqual((await dispatch('reload',toolbar.revision)).status,0)
+  toolbar=await status();page.dialog(true);assert.notEqual((await dispatch('save',toolbar.revision)).status,0);page.dialog(false)
+  page.overlayStack('menu');assert.notEqual((await dispatch('save',toolbar.revision)).status,0);page.overlayStack()
+  page.hide(true);assert.notEqual((await dispatch('save',toolbar.revision)).status,0);page.hide(false)
+  toolbarBoard?.attrs.set('hidden','');assert.notEqual((await dispatch('save',toolbar.revision)).status,0);toolbarBoard?.attrs.delete('hidden')
+  assert.deepEqual(toolbarCalls,['reload'])
+  const mainConversation = await run('main','conversation')
+  assert.equal(mainConversation.status,0,mainConversation.err)
+  assert.equal(JSON.parse(mainConversation.out).view.focus,'chat')
+  assert.equal((await run('main','canvas')).status,0)
   native=true
   await opened('durable:aabbccdd','aabbccdd','agent:hobkin:aabbccdd')
+  const durableConversation=await run('durable:aabbccdd','conversation')
+  assert.equal(durableConversation.status,0,durableConversation.err)
+  assert.equal(JSON.parse(durableConversation.out).view.focus,'agent-chat')
+  assert.equal(page.activeElement().dataset.agentInput,'hobkin:aabbccdd')
+  assert.notEqual((await run('durable:eeff0011','conversation')).status,0)
+  assert.equal((await run('durable:aabbccdd','canvas')).status,0)
+  page.dialog(true); assert.notEqual((await run('durable:aabbccdd','conversation')).status,0); page.dialog(false)
   await opened('durable:aabbccdd','aabbccdd','agent:hobkin:aabbccdd')
   await refused('main') // The other native surface is never bypassed.
   page.dialog(true); await refused('durable:aabbccdd'); page.dialog(false)
@@ -158,6 +202,7 @@ test('CLI focuses only exact mounted existing Canvas content through a scripted 
   assert.ok(socket.onmessage)
   const receive = (message: unknown) => socket.onmessage?.({data:JSON.stringify(message)})
   receive({type:'hello',protocol:1,home,owner:{state:'live'}})
+  const lastToolbar=await status()
   const clock = Date.now, expiresAt = clock()+1500
   let geometryReads = 0
   try {
@@ -168,5 +213,12 @@ test('CLI focuses only exact mounted existing Canvas content through a scripted 
     assert.equal(page.focusCalls(),focusBefore,'expired geometry must not focus the board')
     assert.equal(page.activeElement(),activeBefore)
     assert.deepEqual(sent.map(text=>JSON.parse(text)).map(receipt=>[receipt.id,receipt.error?.code]),[['mounted-expiry','timeout']])
+    Date.now=clock; geometryReads=0
+    const callsBefore=toolbarCalls.length
+    receive({type:'ui-request',id:'toolbar-expiry',home,windowId:'fixture-window',expiresAt,action:{kind:'canvas-toolbar',op:'action',owner:'main',revision:lastToolbar.revision,control:'save'}})
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    assert.ok(geometryReads > 0,'deadline advanced inside toolbar board geometry')
+    assert.equal(toolbarCalls.length,callsBefore,'expired toolbar geometry must not dispatch')
+    assert.deepEqual(sent.map(text=>JSON.parse(text)).map(receipt=>[receipt.id,receipt.error?.code]),[['mounted-expiry','timeout'],['toolbar-expiry','timeout']])
   } finally {geometryHook=undefined; Date.now=clock; direct.stop()}
 })
