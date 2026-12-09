@@ -167,6 +167,8 @@ declare module 'hobkin/src/cli/application.mjs' {
   }
 
   export interface OpenOptions {
+    /** Synchronous installed-owner check at the final transfer of a durable window grant. */
+    canDispatchWindowGrant?: (app: HobkinApplication) => boolean
     onMainStartup?: (startup: MainStartup) => void
     clipboard?: ClipboardSource
     createMain?: (options: MainSessionOptions) => Promise<MainSession>

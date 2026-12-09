@@ -11,8 +11,10 @@ import { loadConfig } from './config.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
-import { MAX_MESSAGE_BYTES } from './runtime.mjs';
+import { controlWait, MAX_MESSAGE_BYTES } from './runtime.mjs';
+import { durableLifecycleAgent, sameLifecycleAgent, staleLifecycle } from './agent-lifecycle-runtime.mjs';
 import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkEmptyChatSource, checkProjectCheckout, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
+import { checkLaunchPlacement } from './pool/launch-placement.mjs';
 import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
@@ -292,6 +294,12 @@ function requireRoom(records) {
   }
 }
 
+function sessionAvailable(record) {
+  if (!record.turns) return true;
+  if (record.compute?.machine || ['claude', 'antigravity'].includes(record.engine.kind)) return typeof record.engineSession === 'string' && !!record.engineSession.trim();
+  try { return statSync(record.sessionFile).isFile(); } catch { return false; }
+}
+
 function live(state, id) {
   const record = typeof id === 'string' ? state.hobkins?.[id] : undefined;
   if (!record) throw Error('There is no hobkin with that id.');
@@ -307,13 +315,22 @@ export function hobkinSummaries(state) {
     .map(record => summaryOf(record, state.runs));
 }
 
-// A standalone pool process cannot authorize a new workspace turn. Only the open durable store can confirm its owner.
+// A standalone pool process cannot authorize a window grant. The runner stops before the store begins closing.
 const openWindows = new Map();
-export async function workspaceDispatch(root, job) {
-  const runtime = openWindows.get(root)?.deref();
-  if (!runtime || runtime.closing) return 'wait';
-  const state = await runtime.document();
-  return runtime.closing ? 'wait' : checkWorkspaceDispatch(root, job, state);
+export async function workspaceDispatch(root, job, onAllow) {
+  const entry = openWindows.get(root), runtime = entry?.runtime.deref(), runner = entry?.runner.deref();
+  const live = () => runtime && runner && openWindows.get(root) === entry && !runner.stopped && !runtime.closing && !runtime.fault
+    && (!entry.windowGuard || entry.windowGuard.deref()?.() === true);
+  if (!live()) return 'wait';
+  const check = state => {
+    if (!live()) return 'wait';
+    const verdict = checkWorkspaceDispatch(root, job, state);
+    if (verdict === 'allow') onAllow?.();
+    return verdict;
+  };
+  // A snapshot can be superseded while its promise is returning. Only the last check starts a transfer;
+  // run its synchronous check-and-send on the store's serialized line, without waiting there for the reply.
+  return onAllow ? runtime.change(check) : check(await runtime.document());
 }
 
 export class Hobkins {
@@ -341,8 +358,8 @@ export class Hobkins {
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below).
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch }) {
-    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing });
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant }) {
+    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant });
     // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
     // Each hobkin's index of memories as its process was first started with it while hobkin runs, and what it was told since.
@@ -397,7 +414,8 @@ export class Hobkins {
         });
       }
     });
-    openWindows.set(this.root, new WeakRef(this.runtime));
+    openWindows.set(this.root, { runtime: new WeakRef(this.runtime), runner: new WeakRef(this.runner),
+      windowGuard: this.canDispatchWindowGrant && new WeakRef(this.canDispatchWindowGrant) });
   }
 
   starting() {
@@ -415,6 +433,26 @@ export class Hobkins {
     return this.#launch(args);
   }
 
+  /** Private native endpoint. The host supplies its own guard separately, never as part of a command payload. */
+  async startBound(input, authority) {
+    let guard;
+    try {
+      if (!authority?.plan || typeof authority.assertCurrent !== 'function' || (authority.assertDispatchable !== undefined && typeof authority.assertDispatchable !== 'function')
+        || !input || Array.isArray(input) || Object.keys(input).some(key => !['cwd', 'engine', 'text', 'title', 'machine', 'subagentMachine', 'workspace'].includes(key))) throw Error();
+      const args = structuredClone(input);
+      const { selectedTier, placementPin, assertCurrent, assertDispatchable = assertCurrent } = authority;
+      guard = { plan: structuredClone(authority.plan), selectedTier, placementPin, assertCurrent, assertDispatchable, enrolling: false };
+      if (selectedTier !== undefined && !(selectedTier === null && args.engine.kind === 'pi')
+        && !(tierNames.includes(selectedTier) && ['claude', 'antigravity'].includes(args.engine.kind))) throw Error();
+      if (assertCurrent() !== undefined) throw Error();
+      if (args.workspace?.source === 'empty' && args.cwd === '~') args.cwd = this.home;
+      return await (args.machine || args.subagentMachine || args.workspace !== undefined ? this.#startExternal(args, guard) : this.#launch(args, undefined, guard));
+    } catch {
+      if (guard?.enrolling) throw Error('The launch outcome is unconfirmed.');
+      throw Object.assign(Error('The approved launch was not admitted.'), { code: 'LAUNCH_REFUSED' });
+    }
+  }
+
   // Called only by the window; selectors on the ordinary start path are not authority.
   async startOnCompute(args) {
     if (args?.workspace !== undefined) throw Error('Choose a named workspace through the workspace-aware window.');
@@ -426,13 +464,14 @@ export class Hobkins {
     return this.#startExternal(args);
   }
 
-  async #startExternal(args) {
-    const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)), this.home);
+  async #startExternal(args, guard) {
+    const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)), this.home, Boolean(guard));
     if (compute.machine) checkRemoteWords(args.text, args.images);
-    return this.#launch(args, compute);
+    return this.#launch(args, compute, guard);
   }
 
-  async #launch({ text, cwd, engine, title, mode, origin } = {}, compute) {
+  async #launch(args = {}, compute, guard) {
+    const { text, cwd, engine, title, mode, origin } = args;
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine);
@@ -441,8 +480,8 @@ export class Hobkins {
     const naming = namingWords(asked, checkedMode);
     const fields = {
       cwd: compute?.workspace?.source === 'empty' ? cwd : folder(cwd),
-      ...(compute?.workspace ? { workspaceGrant: workspaceGrantOf(this.root, cwd, compute) } : {}),
-      engine: runsOn,
+      ...(compute?.workspace || (guard && compute?.machine) ? { workspaceGrant: workspaceGrantOf(this.root, cwd, compute) } : {}),
+      engine: guard?.selectedTier === undefined ? runsOn : { ...runsOn, tier: guard.selectedTier },
       ...(compute ? { compute } : {}),
       ...(checkedMode ? { mode: checkedMode } : {}),
       ...(origin ? { origin } : {}),
@@ -455,6 +494,11 @@ export class Hobkins {
       requireRoom(hobkins);
       let id;
       do id = randomBytes(4).toString('hex'); while (hobkins[id]);
+      if (guard) {
+        this.starting();
+        checkLaunchPlacement(this.root, this.home, args, compute, this.binding(runsOn), guard);
+        guard.enrolling = true;
+      }
       hobkins[id] = {
         id, ...fields,
         sessionFile: join(this.root, 'hobkins', `${id}.jsonl`),
@@ -470,9 +514,17 @@ export class Hobkins {
       if (asked && compute?.machine) admitChatTurn(state, hobkins[id], asked, createdAt);
       return hobkins[id];
     });
-    if (asked && !compute?.machine) this.startTurn(record, asked, origin === 'dream' ? { kind: 'dream' } : null);
-    // The user writes its first message next, so its process starts while they do.
-    else this.warm(record);
+    if (asked && !compute?.machine) {
+      const beforeFirstModel = guard && ((current, binding) => {
+        const fresh = this.binding(runsOn);
+        if (current.cwd !== record.cwd || fingerprint(current.engine) !== fingerprint(record.engine) || fingerprint(binding) !== fingerprint(fresh)
+          || fingerprint(current.compute ?? null) !== fingerprint(compute ?? null)) throw Error('The approved first turn changed.');
+        checkLaunchPlacement(this.root, this.home, args, current.compute, fresh, { ...guard, assertCurrent: guard.assertDispatchable });
+      });
+      this.startTurn(record, asked, origin === 'dream' ? { kind: 'dream' } : null, undefined, undefined, beforeFirstModel);
+    }
+    // A bound create-and-wait enrolls a conversation only; unlike a window launch, it must not start a process.
+    else if (!guard) this.warm(record);
     return { id: record.id, run: record.run };
   }
 
@@ -615,7 +667,7 @@ export class Hobkins {
       const record = live(state, id);
       if (tries === 0) originalContext = record.handoff?.intent;
       else checkContext(record);
-      if (record.workspaceGrant && !record.compute?.workspace) throw Error('The original workspace grant is unavailable. Nothing was sent.');
+      if (record.workspaceGrant && !record.compute?.machine) throw Error('The original workspace grant is unavailable. Nothing was sent.');
       checkDisplayedWorker(record.compute, expectedWorker);
       if (record.compute) {
         if (record.compute.machine) {
@@ -740,7 +792,7 @@ export class Hobkins {
    * runs, so `hobkin tell` from it is sent as this hobkin and spends the turn's count (`record.count`), and the home to
    * reach hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
    */
-  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}) {
+  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
     const moving = record.handoff?.run === runId;
@@ -799,6 +851,10 @@ export class Hobkins {
       news?.told();
       // This is a host-owned capability update, not text supplied by the user or the review. Old saved conversations still need it.
       if (!from && n > 1 && !words.startsWith('/')) words = reviewActionGuidance(this.root, record.id) + words;
+      if (beforeFirstModel) {
+        if (signal.aborted || this.records[record.id]?.run !== runId) throw Error('The approved first turn ended before dispatch.');
+        beforeFirstModel(current, binding);
+      }
       const result = await this.runner.runHarness({
         ...start,
         id: harnessId,
@@ -878,72 +934,194 @@ export class Hobkins {
     });
   }
 
+  lifecycleAgent(record) {
+    const engine = record?.engine;
+    if (!engine) return null;
+    // For a working conversation the saved engine is for future turns, not proof of what a live harness is using.
+    const binding = record.state === 'working' ? null : record.compute?.binding ?? (engine.kind === 'tier' ? this.binding(engine) : engine);
+    return durableLifecycleAgent(record, binding, record.run && this.runtime.active?.get(record.run));
+  }
+
+  #activeTurn(record) {
+    const active = this.runtime.active?.get(record.run);
+    return typeof this.runtime.cancelExactRun === 'function' && active?.admitted && !active.finished && !active.turnEnded && !active.transportClosed
+      && !active.forceRequested && !active.controller.signal.aborted && active.request.id === record.run && active.request.harnessId
+      && active.request.hobkin?.id === record.id && active.request.hobkin.turn === record.turns ? active : null;
+  }
+
+  #heldTurns(id) {
+    return Array.from(this.runtime.active?.values() ?? []).filter(active => active.request?.hobkin?.id === id);
+  }
+
+  #futureEngine(record, action, value) {
+    const change = action === 'change-model' ? { model: value } : { effort: value };
+    if (record.engine.kind === 'claude' || record.engine.kind === 'antigravity') return engineOf({ ...record.engine, ...change });
+    return engineOf({ kind: 'pi', ...this.binding(record.engine), ...bindingChange(change) });
+  }
+
+  #checkLifecycle(record, intent) {
+    const { agent, scope, action, value } = intent;
+    if (this.runner.stopped || !record || record.compute || record.workspaceGrant || !sameLifecycleAgent(agent, this.lifecycleAgent(record))) throw staleLifecycle();
+    if (action === 'reopen' && scope === 'reopen-conversation' && record.state === 'ended' && value === undefined
+      && !this.closing.has(record.id) && sessionAvailable(record)
+      && !this.ending.has(record.id) && !this.#heldTurns(record.id).length) return;
+    if (record.state === 'ended') throw staleLifecycle();
+    if (action === 'rename' && scope === 'identity' && value && named(value) === value) return;
+    if (action === 'end' && scope === 'durable-conversation' && value === undefined && (!record.run || this.#activeTurn(record))) return;
+    if (action === 'stop' && scope === 'current-run' && value === 'for-now' && record.run && this.#activeTurn(record)) return;
+    if (['change-effort', 'change-model'].includes(action) && scope === 'future-turns' && record.state === 'waiting' && typeof value === 'string') return this.#futureEngine(record, action, value);
+    throw staleLifecycle();
+  }
+
+  supportsLifecycle(intent) {
+    try {
+      if (typeof this.runtime.change !== 'function' || typeof this.runtime.check !== 'function') return false;
+      if (intent.action === 'reopen') requireRoom(this.records);
+      this.#checkLifecycle(this.records[intent.agent.id.slice('durable:'.length)], intent);
+      return true;
+    } catch { return false; }
+  }
+
+  async applyLifecycle(intent, guard, closeEndedSession) {
+    if (typeof guard !== 'function' || closeEndedSession !== undefined && (typeof closeEndedSession !== 'function' || intent.action !== 'end')) throw staleLifecycle();
+    const id = intent.agent.id.slice('durable:'.length);
+    const check = record => {
+      this.runtime.check();
+      const engine = this.#checkLifecycle(record, intent);
+      if (guard() !== undefined) throw staleLifecycle();
+      return engine;
+    };
+    if (intent.action === 'end') return this.#end(id, check, closeEndedSession);
+    if (intent.action === 'reopen') return this.#reopen(id, check);
+    if (intent.action === 'stop') {
+      const active = this.#activeTurn(this.records[id]);
+      if (!active) throw staleLifecycle();
+      const stopped = this.runtime.cancelExactRun(intent.agent.run, active, { source: 'user', reason: 'Stopped from the agent view.' }, (run, state) => {
+        if (run.hobkin?.id !== id || run.hobkin.turn !== state.hobkins?.[id]?.turns) throw staleLifecycle();
+        check(state.hobkins[id]);
+      });
+      if (await controlWait(stopped) !== true) throw Error('Stop outcome is unconfirmed.');
+      return;
+    }
+    return this.change(records => {
+      const record = records[id];
+      const engine = check(record);
+      if (intent.action === 'rename') Object.assign(record, { title: intent.value, titleBy: 'user' });
+      else if (engine) record.engine = engine;
+      else throw staleLifecycle();
+      record.lifecycleRevision = randomUUID();
+    });
+  }
+
   /**
    * The user's alone. It stops the turn in flight, closes the process kept for its next turn and closes the canvas, and
    * the conversation file stays. Messages waiting for it go with it.
    */
-  async end(id) {
+  end(id) { return this.#end(id); }
+
+  async #end(id, check, closeEndedSession) {
     if (this.closing.has(id)) throw Error('That hobkin is already closing.');
     this.closing.add(id);
+    const fence = { reusable: true };
+    let accepting = true;
+    const close = this.#closeRecord(id, check && (record => {
+      if (!accepting) throw staleLifecycle();
+      check(record);
+    }), closeEndedSession, fence).finally(() => {
+      if (fence.reusable) this.closing.delete(id);
+    });
     try {
-      return await this.closeRecord(id);
-    } finally {
-      this.closing.delete(id);
-    }
+      const result = await (check ? controlWait(close) : close);
+      if (!result) throw Error('The end outcome is unconfirmed.');
+      return result;
+    } catch (error) {
+      if (fence.reusable) throw error;
+      // The durable mutation committed, but neither a vanished handle nor a timeout proves cleanup finished.
+      throw Object.assign(Error('The conversation ended, but its process cleanup is unconfirmed.'), {
+        code: 'END_CLEANUP_UNCONFIRMED', persisted: { id: `durable:${id}`, state: 'ended' },
+      });
+    } finally { accepting = false; }
   }
 
   /** Open the saved conversation for input without replaying a prompt or disturbing a live turn. */
-  reopen(id) {
+  reopen(id) { return this.#reopen(id); }
+
+  #reopen(id, check) {
     return this.change(records => {
       if (this.closing.has(id)) throw Error('This conversation is still closing. Try again in a moment.');
       const record = records[id];
       if (!record) throw Error('There is no hobkin with that id.');
       if (record.state === 'ended') {
+        if (this.ending.has(id) || this.#heldTurns(id).length) throw Error('The previous turn has not released this conversation.');
         requireRoom(records);
-        const externalSession = record.compute?.machine || record.engine.kind === 'claude' || record.engine.kind === 'antigravity';
-        const hasSession = externalSession ? Boolean(record.engineSession) : existsSync(record.sessionFile);
-        if (record.turns && !hasSession) {
-          throw Error('The saved session is unavailable. You can still read this conversation.');
-        }
+        if (!sessionAvailable(record)) throw Error('The saved session is unavailable. You can still read this conversation.');
+        check?.(record);
         record.state = 'waiting';
         record.waiting = { since: this.at(), seen: true };
+        record.lifecycleRevision = randomUUID();
         delete record.endedAt;
-      }
+      } else if (check) throw staleLifecycle();
       return { ok: true };
     });
   }
 
-  async closeRecord(id) {
-    const { sessionFile } = live(await this.runtime.state(), id);
+  async #closeRecord(id, check, closeEndedSession, fence) {
     const endedAt = this.at();
-    const ended = await this.change((hobkins, state) => {
-      const record = hobkins[id];
-      if (!record || record.state === 'ended') return null;
-      const { run } = record;
+    let active, held, ending;
+    const ended = await this.change((_, state) => {
+      const record = live(state, id);
+      const { run, sessionFile } = record;
+      if (check) {
+        held = new Set(this.#heldTurns(id));
+        ending = this.ending.get(id);
+      }
+      if (check && run) {
+        active = this.#activeTurn(record);
+        const current = state.runs[run];
+        if (!active || current?.status !== 'running' || current.hobkin?.id !== id || current.hobkin.turn !== record.turns) throw staleLifecycle();
+      }
+      check?.(record);
       if (record.compute?.machine && run) {
         stopChat(this.root, record, state.runs[run]);
         return { pending: true };
       }
       expireChildGrant(record);
-      Object.assign(record, { state: 'ended', run: null, waiting: null, endedAt });
+      Object.assign(record, { state: 'ended', run: null, waiting: null, endedAt, lifecycleRevision: randomUUID() });
       for (const mail of Object.values(state.hobkinMail ?? {})) if (mail.to === id) delete state.hobkinMail[mail.id];
-      return { run };
+      return { run, sessionFile, revision: record.lifecycleRevision };
     });
-    if (!ended) throw Error('That hobkin has ended.');
+    const { sessionFile } = ended;
     if (ended.pending) throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
+    if (check) fence.reusable = false;
+    const checkCleanup = () => {
+      if (held && this.#heldTurns(id).some(turn => !held.has(turn))) throw Error('The conversation cleanup target changed.');
+    };
     if (ended.run) {
       this.readyRuns.delete(ended.run);
-      await this.runner.kill(ended.run, { source: 'user', reason: 'The user ended this hobkin.' });
+      const stop = { source: 'user', reason: 'The user ended this hobkin.' };
+      if (active) {
+        // End has already committed. Cleanup belongs only to its captured controller and committed ended revision.
+        const stopped = await this.runtime.cancelExactRun(ended.run, active, stop, (run, state) => {
+          if (run.hobkin?.id !== id || state.hobkins[id]?.lifecycleRevision !== ended.revision || state.hobkins[id].state !== 'ended') throw staleLifecycle();
+        });
+        if (!stopped && !active.turnEnded && !active.finished) throw Error('The exact turn stop is unconfirmed.');
+      } else await this.runner.kill(ended.run, stop);
     }
-    await this.ending.get(id);
+    await (check ? ending : this.ending.get(id));
+    checkCleanup();
     this.hobkinTokens.delete(sessionFile);
     this.memoryPrompts.delete(id);
     await closeKept(sessionFile);
+    if (closeEndedSession) {
+      checkCleanup();
+      await closeEndedSession(sessionFile);
+    }
     try {
       if (readCanvases(this.root)[id]?.open) closeCanvas(this.root, id);
     } catch {
       // The window stops drawing an ended hobkin's canvas either way.
     }
+    fence.reusable = true;
     return { ok: true };
   }
 
@@ -1020,6 +1198,7 @@ export class Hobkins {
       const current = hobkins[id];
       if (!current || current.state === 'ended') return null;
       current.engine = engine;
+      current.lifecycleRevision = randomUUID();
       return { run: current.state === 'working' ? current.run : null };
     });
     if (!saved) throw Error('That hobkin has ended.');
@@ -1043,7 +1222,7 @@ export class Hobkins {
     const record = await this.change(hobkins => {
       const current = hobkins[id];
       if (!current || current.state === 'ended') return null;
-      Object.assign(current, { title: name, titleBy: 'user' });
+      Object.assign(current, { title: name, titleBy: 'user', lifecycleRevision: randomUUID() });
       return current;
     });
     if (!record) throw Error('That hobkin has ended.');
@@ -1077,7 +1256,7 @@ export class Hobkins {
     const record = await this.change(hobkins => {
       const current = hobkins[id];
       if (!current || current.state === 'ended') return null;
-      if (name && current.titleBy === 'message') Object.assign(current, { title: name, titleBy: 'agent' });
+      if (name && current.titleBy === 'message') Object.assign(current, { title: name, titleBy: 'agent', lifecycleRevision: randomUUID() });
       return current;
     });
     if (!record) throw Error('That hobkin has ended.');

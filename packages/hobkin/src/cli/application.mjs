@@ -47,6 +47,7 @@ import { tierBinding } from './tiers.mjs';
 import { TeamsTiers } from './teams-tiers.mjs';
 import { agentSchedulesBrief, failureKey, handOffBrief, isQuietScheduledRun, isWakeBrief, jobsBrief, messagesBrief, scheduledBrief, scheduledFailure, sessionsBrief } from './wake.mjs';
 import { Hobkins, hobkinSummaries } from './hobkins.mjs';
+import { jobLifecycleAgent, staleLifecycle, stopLifecycleJob, supportsJobStop } from './agent-lifecycle-runtime.mjs';
 import { answerRequest, takeRequests, tellRequests, turnToken } from './hobkin-tell.mjs';
 import { SCHEDULE_ENVIRONMENT, SCHEDULE_REQUESTS, scheduleAskedHere } from './agent-schedule-command.mjs';
 import { memoryHandler } from './memory-tools.mjs';
@@ -418,7 +419,7 @@ export class HobkinApplication {
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
    */
-  static async open(root, { createMain, onMainStartup, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
+  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
@@ -578,6 +579,7 @@ export class HobkinApplication {
         },
       });
       app.hobkins = new Hobkins({ runtime: app.runtime, runner: app.runner, root: app.runtime.directory, config: () => app.config, now: app.now, warms,
+        canDispatchWindowGrant: canDispatchWindowGrant && (() => canDispatchWindowGrant(app)),
         // What a durable hobkin's `hobkin memory` reaches in its turn, as that hobkin (057-shared-memory).
         memoryKeeper: owner => app.memoryKeeper(owner) });
       Object.assign(app, { askQuestion, showDone, showRow, presence });
@@ -1660,6 +1662,32 @@ export class HobkinApplication {
     const alreadyReturned = turn.draftsReturned === true;
     turn.draftsReturned = true;
     return { status: 'confirmed', unsent: alreadyReturned ? [] : turn.unread.map(text => typedPart(text).text), ...(alreadyReturned ? { alreadyReturned: true } : {}) };
+  }
+
+  // Private operator seat: no audit readers, public command dispatch, or fallback to a kill by run ID.
+  lifecycleAgents() {
+    if (this.closing || this.runner.stopped || this.runtime.closing || this.runtime.fault) return [];
+    return [...Object.values(this.hobkins.records).map(record => this.hobkins.lifecycleAgent(record)),
+      ...Array.from(this.runtime.active.values(), active => jobLifecycleAgent(this, active))].filter(Boolean);
+  }
+
+  supportsLifecycle(intent) {
+    if (this.closing || this.runner.stopped || this.runtime.closing || this.runtime.fault) return false;
+    if (intent.agent.kind === 'durable') return this.hobkins.supportsLifecycle(intent);
+    const active = this.runtime.active.get(intent.agent.run);
+    // An older Work director may implement Stop by calling runner.kill(id), ignoring the supplied exact operation.
+    if (active?.request.work && (this.director?.stopFromScreen !== WorkDirector.prototype.stopFromScreen || this.director.stopRun !== WorkDirector.prototype.stopRun)) return false;
+    return intent.agent.kind === 'job' && supportsJobStop(this, intent, active);
+  }
+
+  async applyLifecycle(intent, guard, closeEndedSession) {
+    if (typeof guard !== 'function' || !this.supportsLifecycle(intent)
+      || closeEndedSession !== undefined && (typeof closeEndedSession !== 'function' || intent.action !== 'end' || intent.agent.kind !== 'durable')) throw staleLifecycle();
+    const held = structuredClone(intent);
+    if (held.agent.kind === 'durable') await this.hobkins.applyLifecycle(held, guard, closeEndedSession);
+    else await stopLifecycleJob(this, held, guard, controlWait);
+    this.requestRefresh();
+    return {};
   }
 
   externalTurns() {

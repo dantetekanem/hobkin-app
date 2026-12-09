@@ -330,6 +330,11 @@ function acknowledgeShell(action, view) {
         if (view.overlay || view.overlayStack?.length || view.surface || view.screen !== 'integration-screen' || route?.id !== action.id || (action.screen !== undefined && route.screen !== action.screen) || view.selection !== `integration-screen:${route.screen}`) invalid();
         break;
       }
+      if (action.target === 'agent' && /^(?:main|durable|job):/.test(action.id)) {
+        const screen = action.id === 'main:main' ? 'mind' : 'agent';
+        if (view.overlay || view.overlayStack?.length || view.surface || view.screen !== screen || view.selection !== action.id || view.selectedEntity?.kind !== 'agent' || view.selectedEntity.id !== action.id) invalid();
+        break;
+      }
       const screen = action.target === 'canvas' && action.id !== 'main' ? 'agent' : ({ report: 'reports', routine: 'routines' }[action.target] ?? action.target);
       if (action.target === 'shortcuts' ? view.surface !== 'shortcuts' || !view.controls : view.overlay !== null || view.screen !== screen || (action.id !== undefined && view.selection !== action.id)) invalid();
       break;

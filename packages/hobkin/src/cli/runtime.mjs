@@ -1355,13 +1355,29 @@ export class HobkinRuntime {
     return accepted.promise;
   }
 
-  async cancel(id, stop = {}) {
+  cancel(id, stop = {}) { return this.#cancel(id, stop); }
+
+  /** Host-only exact cancellation. Never re-resolve a run ID after waiting for a commit: a resumed job owns another controller. */
+  cancelExactRun(id, expected, stop, guard) {
+    if (!expected || typeof guard !== 'function' || stop?.source !== 'user') throw Error('An exact user stop is required.');
+    return this.#cancel(id, stop, { expected, controller: expected.controller, guard });
+  }
+
+  async #cancel(id, stop, bound) {
     const active = this.active.get(id);
-    if (!active || active.controller.signal.aborted || active.cancelling) return false;
+    if (!active || (bound && (active !== bound.expected || active.request.kind === 'main')) || active.controller.signal.aborted || active.cancelling) return false;
     active.cancelling = true;
     const run = await this.change(state => {
       const current = state.runs[id];
       if (current?.status !== 'running' || active.controller.signal.aborted) return null;
+      if (bound) {
+        this.check();
+        if (this.active.get(id) !== active || active.controller !== bound.controller || !active.admitted || active.finished || active.turnEnded || active.forceRequested || active.transportClosed
+          || current.id !== id || current.kind !== active.request.kind || !current.harnessId || current.harnessId !== active.request.harnessId) return null;
+        if (bound.guard(current, state) !== undefined) throw Error('An exact synchronous stop guard is required.');
+        this.abandonTurn(id);
+        bound.controller.abort();
+      }
       if (stop.source === 'user') current.userStop = {
         source: 'user', reason: String(stop.reason ?? 'Stopped by the user.').slice(0, 200),
       };
@@ -1371,13 +1387,19 @@ export class HobkinRuntime {
       active.cancelling = false;
       throw error;
     });
-    if (!run) return false;
-    if (stop.source === 'user') this.abandonTurn(id);
-    active.controller.abort();
+    if (!run) {
+      if (bound) active.cancelling = false;
+      return false;
+    }
+    if (!bound) {
+      if (stop.source === 'user') this.abandonTurn(id);
+      active.controller.abort();
+    }
     if (run.kind === 'main') await this.main?.abort();
     // The run as its finish committed it, which no later commit changes once it has ended.
     const completed = await active.completion;
     if (run.kind === 'main') await this.mainWork;
+    if (bound) return completed?.id === id && completed.status === 'interrupted';
     const ended = completed ?? (await this.state()).runs[id];
     if (ended.status !== 'interrupted') return false;
     return true;

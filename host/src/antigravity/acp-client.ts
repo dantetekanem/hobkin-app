@@ -324,6 +324,8 @@ export interface KeptAcpEntry {
  */
 export class KeptAcpSessions {
   private readonly entries = new Map<string, KeptAcpEntry>()
+  // Eviction removes a warm entry before its process exits. A guarded End still needs that exact client's receipt.
+  private readonly exits = new Map<string, Set<AcpClient['closed']>>()
   private readonly idleMs: number
   private readonly max: number
 
@@ -356,6 +358,17 @@ export class KeptAcpSessions {
   }
 
   put(sessionFile: string, entry: Omit<KeptAcpEntry, 'timer'>): void {
+    if (sessionFile) {
+      const exits = this.exits.get(sessionFile) ?? new Set<AcpClient['closed']>()
+      const { closed } = entry.client
+      if (!exits.has(closed)) {
+        this.exits.set(sessionFile, exits.add(closed))
+        void closed.then(() => {
+          exits.delete(closed)
+          if (!exits.size) this.exits.delete(sessionFile)
+        })
+      }
+    }
     if (!sessionFile || !entry.client.alive) {
       void entry.client.closeGracefully(entry.sessionId)
       return
@@ -398,6 +411,19 @@ export class KeptAcpSessions {
     clearTimeout(entry.timer)
     entry.onEvict?.()
     void entry.client.closeGracefully(entry.sessionId)
+  }
+
+  /** Called inside the native End fence. Capture once: never look up this filename to close a later holder. */
+  async closeForEnd(sessionFile: string): Promise<void> {
+    const exits = [...(this.exits.get(sessionFile) ?? [])]
+    const entry = this.entries.get(sessionFile)
+    if (entry) {
+      this.entries.delete(sessionFile)
+      clearTimeout(entry.timer)
+      try { entry.onEvict?.() } finally { await entry.client.closeGracefully(entry.sessionId) }
+    }
+    // A graceful close request (or an already evicted entry) is not proof that its child process exited.
+    await Promise.all(exits)
   }
 
   async closeAll(): Promise<void> {

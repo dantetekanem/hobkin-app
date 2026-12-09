@@ -10,6 +10,7 @@ import { worldAvailable } from '@/features/work/world-projects.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { requestCanvasFocus } from './focus.ts'
+import { resolveAgentOpenTarget } from './agent-open-target.ts'
 import { changeIntegrationMenu, integrationDestination, openIntegration, shownIntegration } from './integration-window.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { windowParts } from '@/integration/registry.ts'
@@ -280,6 +281,19 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
         if (!host || !driveDestination(action.id, action.screen)) return
         const landed = openIntegration(action.id, action.screen, drawn)
         return landed && (observed => catalogIsCurrent(host, parts) && landed(observed))
+      }
+      if (action.target === 'agent') {
+        const host = source()
+        if (!host) return
+        const to = resolveAgentOpenTarget(host.snapshot, action.id)
+        if (!to) return
+        const landed = go(to)
+        return landed && (observed => {
+          const current = source()
+          if (!current || current.epoch !== host.epoch || current.owner !== host.owner) return false
+          const liveTarget = resolveAgentOpenTarget(current.snapshot, action.id)
+          return liveTarget?.screen === to.screen && liveTarget.id === to.id && landed(observed)
+        })
       }
       if (isUiDriveScreen(action.target) && !before.controls.some(c => !c.disabled && c.key === action.target) && !before.shortcuts?.some(s => s === action.target)) return
       if (action.target === 'world' && (!worldAvailable(source()?.work?.projects) || before.screen !== 'work' || !usable((before.owner as HTMLElement).querySelector('button[data-opens="world"]')))) return

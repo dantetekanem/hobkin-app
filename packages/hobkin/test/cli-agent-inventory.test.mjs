@@ -11,14 +11,14 @@ test('inventory is data-only, distinguishes duplicate names and ids across kinds
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-agent-inventory-')));
   const token = 'fixture-bearer-secret';
   const snapshot = {
-    connection: 'connected', busy: false, messages: [{ content: 'PRIVATE' }],
-    hobkins: [{ id: 'a1b2c3d4', title: 'Same', state: 'waiting', cwd: '/private/path', last: { said: 'PRIVATE' } }],
+    connection: 'connected', busy: false, main: { model: 'anthropic/claude-sonnet', effort: 'high' }, messages: [{ content: 'PRIVATE' }],
+    hobkins: [{ id: 'a1b2c3d4', title: 'Same', state: 'waiting', engine: { kind: 'pi', model: 'openai/gpt-5', effort: 'low' }, cwd: '/private/path', last: { said: 'PRIVATE' } }],
     runs: [
-      { id: 'a1b2c3d4', title: 'Same', state: 'running', kind: 'background', cwd: '/private/path' },
+      { id: 'a1b2c3d4', title: 'Same', state: 'running', kind: 'background', model: 'openai/gpt-5', effort: 'medium', work: { slug: 'fixture-project' }, cwd: '/private/path' },
       { id: 'turn', title: 'Private turn', state: 'running', scheduleId: 'hobkin.a1b2c3d4' },
       { id: 'main-turn', title: 'Private main turn', state: 'running', kind: 'main' },
       { id: 'ended', title: 'Private ended run', state: 'completed' },
-      { id: 'idle-job', title: 'Idle job', state: 'running', idle: true },
+      { id: 'idle-job', title: 'Idle job', state: 'running', idle: true, model: '/private/model.json', effort: 'unsupported-value', work: { slug: '/private/path' } },
     ],
   };
   let live = true, reads = 0;
@@ -31,16 +31,19 @@ test('inventory is data-only, distinguishes duplicate names and ids across kinds
   const address = JSON.stringify({ port, token });
   writeFileSync(join(root, 'client', 'host.json'), address);
   const expected = [
-    { kind: 'main', id: 'main:main', name: 'the main hobkin', state: 'waiting' },
-    { kind: 'durable', id: 'durable:a1b2c3d4', name: 'Same', state: 'waiting' },
-    { kind: 'job', id: 'job:a1b2c3d4', name: 'Same', state: 'running' },
-    { kind: 'job', id: 'job:idle-job', name: 'Idle job', state: 'idle' },
+    { kind: 'main', id: 'main:main', name: 'the main hobkin', state: 'waiting', owner: 'user', project: 'unknown', model: 'anthropic/claude-sonnet', effort: 'high' },
+    { kind: 'durable', id: 'durable:a1b2c3d4', name: 'Same', state: 'waiting', owner: 'user', project: 'unknown', model: 'openai/gpt-5', effort: 'low' },
+    { kind: 'job', id: 'job:a1b2c3d4', name: 'Same', state: 'running', owner: 'unknown', project: 'fixture-project', model: 'openai/gpt-5', effort: 'medium' },
+    { kind: 'job', id: 'job:idle-job', name: 'Idle job', state: 'idle', owner: 'unknown', project: 'unknown', model: 'unknown', effort: 'unknown' },
   ];
   assert.deepEqual(JSON.parse(await runAgentInventory(root, ['list', '--json'])), expected);
   for (const kind of ['main', 'durable', 'job']) assert.deepEqual(JSON.parse(await runAgentInventory(root, ['list', '--kind', kind, '--json'])), expected.filter(row => row.kind === kind));
   assert.match(await runAgentInventory(root, ['list']), /durable:a1b2c3d4.*Same.*waiting/);
+  assert.deepEqual(JSON.parse(await runAgentInventory(root, ['list', '--state', 'waiting', '--kind', 'durable', '--json'])), [expected[1]]);
+  assert.deepEqual(JSON.parse(await runAgentInventory(root, ['show', 'job:a1b2c3d4', '--json'])), expected[2]);
+  await assert.rejects(runAgentInventory(root, ['show', 'job:ended']), /not listed/);
   const prior = reads;
-  for (const args of [['stop'], ['list', '--kind', 'other'], ['list', '--json', '--json']]) await assert.rejects(runAgentInventory(root, args));
+  for (const args of [['stop'], ['show', 'a1b2c3d4'], ['list', '--state', 'ended'], ['list', '--kind', 'other'], ['list', '--json', '--json']]) await assert.rejects(runAgentInventory(root, args));
   const headers = { authorization: `Bearer ${token}`, 'x-hobkin-home': encodeURIComponent(root) };
   const url = `http://127.0.0.1:${port}/agents/list`;
   for (const [options, status] of [[{ headers: {} }, 401], [{ headers: { ...headers, origin: 'http://localhost' } }, 403], [{ method: 'POST', headers }, 405], [{ headers: { ...headers, 'x-hobkin-home': 'wrong' } }, 409]]) {
@@ -49,6 +52,13 @@ test('inventory is data-only, distinguishes duplicate names and ids across kinds
     assert.deepEqual(await result.json(), { ok: false });
   }
   assert.equal(reads, prior);
+  snapshot.hobkins[0].state = 'working';
+  snapshot.hobkins[0].run = 'turn';
+  Object.assign(snapshot.runs[1], { model: 'openai/gpt-5-mini', effort: 'high' });
+  assert.deepEqual(JSON.parse(await runAgentInventory(root, ['show', 'durable:a1b2c3d4', '--json'])), { ...expected[1], state: 'working', model: 'openai/gpt-5-mini', effort: 'high' });
+  snapshot.hobkins = [];
+  await assert.rejects(runAgentInventory(root, ['show', 'durable:a1b2c3d4']), /not listed/);
+  assert.deepEqual(JSON.parse(await runAgentInventory(root, ['show', 'job:a1b2c3d4', '--json'])), expected[2]);
   delete snapshot.busy;
   assert.equal(JSON.parse(await runAgentInventory(root, ['list', '--kind', 'main', '--json']))[0].state, 'unknown');
   live = false;

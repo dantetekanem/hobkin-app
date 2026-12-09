@@ -14,7 +14,8 @@ export function currentChildGrant(doc, runId, harnessId, cwd, grant) {
     || typeof grant.pairedAt !== 'string' || !Number.isFinite(Date.parse(grant.pairedAt)) || !REVISION.test(grant.revision)
     || !SHA256.test(grant.pairingId) || !isAbsolute(grant.project ?? '')) return false;
   const run = doc?.runs?.[runId], parent = doc?.hobkins?.[runId.split(':')[1]], compute = parent?.compute;
-  const fields = ['name', 'workerId', 'pairedAt', 'pairingId'];
+  // Old admissions may have no endpoint pin. A pinned parent must match it on both records and the live grant.
+  const fields = ['name', 'workerId', 'pairedAt', 'pairingId', 'endpointId'];
   const turn = run?.hobkin?.turn;
   const approvedMove = parent?.handoff?.run === runId && compute?.subagentMachine && parent.handoff.childGrant === fingerprint(compute);
   if (run?.status !== 'running' || run.harnessId !== harnessId || run.hobkin?.from || (turn !== 1 && !approvedMove) || runId !== turnRunId(parent?.id, turn) || run.hobkin?.id !== parent?.id
@@ -34,21 +35,22 @@ export async function externalChildrenForTurn(runtime, runId, request) {
   const active = runtime.active.get(runId), grant = active?.request?.subagentCompute;
   if (!grant) return;
   const root = runtime.directory, { cwd, model, effort } = request;
+  const coordinator = coordinatorIdentity(root).id;
   const authorize = async () => {
     const doc = await runtime.document(), parent = doc.hobkins?.[runId.split(':')[1]];
     return request.purpose === 'durable' && request.harness === 'pi' && !runtime.closing
       && runtime.active.get(runId) === active && active.admitted && !active.finished && !active.cancelling
       && !active.controller.signal.aborted && request.signal === active.controller.signal
       && currentChildGrant(doc, runId, request.id, cwd, grant)
-      && parent.compute.coordinator === coordinatorIdentity(root).id
+      && parent.compute.coordinator === coordinator && coordinatorIdentity(root).id === coordinator
       && parent.compute.binding?.model === model && parent.compute.binding?.effort === effort;
   };
   if (!await authorize()) throw Error('This turn no longer has permission to start external helpers.');
-  return createExternalChildAdapter({ root, runId, grant, authorize, cwd, model, effort });
+  return createExternalChildAdapter({ root, runId, grant, authorize, coordinator, cwd, model, effort });
 }
 
 /** One host-owned remote leaf. The coordinator tick does I/O; this handle observes its exact job, even after archival. */
-export function createExternalChildAdapter({ root, runId, grant, authorize, cwd, model, effort }, {
+export function createExternalChildAdapter({ root, runId, grant, authorize, coordinator, cwd, model, effort }, {
   submit = submitJob, read = readJob, cancel = requestCancel, pollMs = 500, stopMs = 2000,
 } = {}) {
   return { start(identity, brief, live) {
@@ -77,7 +79,7 @@ export function createExternalChildAdapter({ root, runId, grant, authorize, cwd,
       writePrivate(briefFile, brief);
       try {
         const admission = submit(root, { id, pin: grant.name, expectedWorkerId: grant.workerId, expectedPairedAt: grant.pairedAt,
-          expectedPairingId: grant.pairingId, expectedProject: grant.project,
+          expectedPairingId: grant.pairingId, expectedEndpointId: grant.endpointId, expectedCoordinatorId: coordinator, expectedProject: grant.project,
           profile: { kind: CHILD, relativeCwd: grant.relativeCwd },
           briefFile, cwd, revision: grant.revision, model, effort, caller: { kind: 'owned-agent', runId, childId: identity.id } }, { authorizeDispatch });
         fingerprint = admission.job.fingerprint;

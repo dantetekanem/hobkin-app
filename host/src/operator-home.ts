@@ -8,13 +8,17 @@ function directoryId(path: string) {
     ? `${stat.dev}:${stat.ino}` : null
 }
 
-function inspect(selected: string | null, directory: string) {
+interface Directories { home: string; dataRoot: string; homeId: string; dataId: string }
+
+function inspect(selected: string | null, directory: string, expected?: Directories) {
   if (!selected) return null
   try {
-    const home = realpathSync(selected), dataRoot = realpathSync(directory)
-    if (resolveDataRoot(home) !== dataRoot) return null
-    const homeId = directoryId(home), dataId = home === dataRoot ? homeId : directoryId(dataRoot)
-    return homeId && dataId ? { home, dataRoot, homeId, dataId } : null
+    const home = realpathSync(selected), homeId = directoryId(home)
+    // Reject path reuse before consulting any migration record in a replacement directory.
+    if (!homeId || (expected && (home !== expected.home || homeId !== expected.homeId))) return null
+    const dataRoot = realpathSync(directory), dataId = home === dataRoot ? homeId : directoryId(dataRoot)
+    if (!dataId || (expected && (dataRoot !== expected.dataRoot || dataId !== expected.dataId))) return null
+    return resolveDataRoot(home) === dataRoot ? { home, dataRoot, homeId, dataId } : null
   } catch { return null }
 }
 
@@ -30,8 +34,7 @@ export class OperatorHome {
   current(home: string | null, dataRoot: string) {
     const expected = this.startup
     if (!expected) return null
-    const found = inspect(home, dataRoot)
-    if (!found || expected.home !== found.home || expected.dataRoot !== found.dataRoot || expected.homeId !== found.homeId || expected.dataId !== found.dataId) return null
-    return { home: found.home, dataRoot: found.dataRoot }
+    const found = inspect(home, dataRoot, expected)
+    return found ? { home: found.home, dataRoot: found.dataRoot } : null
   }
 }

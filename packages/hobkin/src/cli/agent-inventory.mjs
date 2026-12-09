@@ -2,24 +2,29 @@ import { readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { resolveDataRoot } from './migration/admission.mjs';
 
-export const AGENT_INVENTORY_HELP = '  agents list [--kind main|durable|job] [--json] [--home directory]  list the live agents (read-only)\n';
+export const AGENT_INVENTORY_HELP = '  agents list [--kind main|durable|job] [--state working|waiting|running|idle|unknown] [--json] [--home directory]  list the live agents (read-only)\n  agents show KIND:ID [--json] [--home directory]  inspect one live agent\n';
 const kinds = ['main', 'durable', 'job'];
 const states = { main: ['working', 'waiting', 'unknown'], durable: ['working', 'waiting', 'unknown'], job: ['running', 'waiting', 'idle'] };
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 export async function runAgentInventory(root, args) {
-  if (args.length === 1 && ['help', '--help', '-h'].includes(args[0]) || args[0] === 'list' && args.length === 2 && ['--help', '-h'].includes(args[1])) return AGENT_INVENTORY_HELP;
+  if (args.length === 1 && ['help', '--help', '-h'].includes(args[0]) || ['list', 'show'].includes(args[0]) && args.length === 2 && ['--help', '-h'].includes(args[1])) return AGENT_INVENTORY_HELP;
   const [command, ...flags] = args;
   const invalidArgs = () => { throw Error('Invalid agents command. Run hobkin agents --help.'); };
-  if (command !== 'list') invalidArgs();
-  let kind, json = false;
+  if (command !== 'list' && command !== 'show') invalidArgs();
+  const handle = command === 'show' ? flags.shift() : undefined;
+  if (command === 'show' && !(handle === 'main:main' || /^(durable|job):[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(handle ?? ''))) invalidArgs();
+  let kind, state, json = false;
   while (flags.length) {
     const flag = flags.shift();
     if (flag === '--json' && !json) json = true;
-    else if (flag === '--kind' && kind === undefined) {
+    else if (command === 'list' && flag === '--kind' && kind === undefined) {
       kind = flags.shift();
       if (!kinds.includes(kind)) invalidArgs();
+    } else if (command === 'list' && flag === '--state' && state === undefined) {
+      state = flags.shift();
+      if (!Object.values(states).flat().includes(state)) invalidArgs();
     } else invalidArgs();
   }
   let home;
@@ -49,11 +54,19 @@ export async function runAgentInventory(root, args) {
   const rows = body.agents.map(item => {
     if (!kinds.includes(item?.kind) || !text(item.id) || !item.id.startsWith(`${item.kind}:`) || !idPattern.test(item.id.slice(item.kind.length + 1)) || !text(item.name) || item.name.length > 256 || !states[item.kind].includes(item.state)) invalid();
     if (item.kind === 'main' && item.id !== 'main:main') invalid();
-    return { kind: item.kind, id: item.id, name: item.name, state: item.state };
+    const owner = item.owner ?? 'unknown', project = item.project ?? 'unknown', model = item.model ?? 'unknown', effort = item.effort ?? 'unknown';
+    if (![owner, project, model, effort].every(text) || !['user','unknown'].includes(owner) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(project) || project.includes('..') || model.length > 128 || model.includes('..') || !(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(model) || /^(?:gemini-[A-Za-z0-9._-]+|unknown|default|opus|sonnet|haiku|fable)$/.test(model)) || !['unknown','default','off','minimal','low','medium','high','xhigh','max'].includes(effort)) invalid();
+    return { kind: item.kind, id: item.id, name: item.name, state: item.state, owner, project, model, effort };
   });
   if (rows.filter(row => row.kind === 'main').length !== 1 || new Set(rows.map(row => row.id)).size !== rows.length) invalid();
-  const listed = kind ? rows.filter(row => row.kind === kind) : rows;
+  const line = row => `${row.id}  ${row.name}  ${row.state}  owner=${row.owner} project=${row.project} model=${row.model} effort=${row.effort}\n`;
+  if (handle) {
+    const row = rows.find(row => row.id === handle);
+    if (!row) throw Error('Agent not listed in the live inventory.');
+    return json ? `${JSON.stringify(row)}\n` : line(row);
+  }
+  const listed = rows.filter(row => (!kind || row.kind === kind) && (!state || row.state === state));
   if (json) return `${JSON.stringify(listed)}\n`;
-  if (!listed.length) return `No ${kind ? `${kind} ` : ''}agents.\n`;
-  return listed.map(row => `${row.id}  ${row.name}  ${row.state}\n`).join('');
+  if (!listed.length) return `No ${state ? `${state} ` : ''}${kind ? `${kind} ` : ''}agents.\n`;
+  return listed.map(line).join('');
 }

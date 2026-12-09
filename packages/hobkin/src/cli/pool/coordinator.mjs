@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, UUID, newJobId, sha256, validProfile } from './protocol.mjs';
-import { allowedProject, emptyScope, emptyWorkspace, namedWorkspace, place } from './placement.mjs';
+import { allowedProject, emptyScope, emptyWorkspace, place, windowChatJob } from './placement.mjs';
 import { windowWorkspaceSpec } from './chat.mjs';
 import { makeBundle, projectOf } from './source.mjs';
 import { askCancel, askedCancel, askedCancels, forgetCancel, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
@@ -49,7 +49,7 @@ export function submitJob(root, spec, { now = Date.now(), onEnd, authorizeDispat
   if (revision !== null && !REVISION.test(revision)) throw Error('A pool job names its revision by the whole name of a commit.');
   if (!spec.profile && (spec.id !== undefined || spec.expectedWorkerId !== undefined)) throw Error('A reserved external job needs an explicit execution profile.');
   if (spec.profile !== undefined && !validProfile(spec.profile, spec.id)) throw Error('Invalid external worker profile.');
-  if (spec.workspace !== undefined || (namedWorkspace(spec.profile) && !windowWorkspaceSpec(root, spec))) throw Error('Only the window that owns a workspace turn can submit it.');
+  if (spec.workspace !== undefined || (windowChatJob(spec) && !windowWorkspaceSpec(root, spec))) throw Error('Only the window that owns a granted conversation turn can submit it.');
   const blank = emptyWorkspace(spec.profile);
   if (blank && (cwd !== null || revision !== null)) throw Error('An empty workspace takes no checkout or revision.');
   const brief = briefOf(briefFile);
@@ -521,7 +521,7 @@ function stoppedBeforeTransfer(tick, job) {
 async function ownerAllows(tick, job) {
   try {
     if (await finalOwnerGuard(tick.root, job) === 'allow') return true;
-    requeue(tick, job, namedWorkspace(job.profile) ? 'Waiting for the window that owns this workspace turn.' : 'Waiting for the authorizing parent session.');
+    requeue(tick, job, windowChatJob(job) ? 'Waiting for the window that owns this conversation turn.' : 'Waiting for the authorizing parent session.');
   } catch (error) {
     if (!stoppedBeforeTransfer(tick, job)) refuse(tick, job, error.message);
   }
@@ -558,7 +558,7 @@ async function send(tick, machine, job) {
     requeue(tick, job, null);
     return true;
   }
-  if (namedWorkspace(job.profile) && !await ownerAllows(tick, job)) return true;
+  if (windowChatJob(job) && !await ownerAllows(tick, job)) return true;
   let brief;
   try {
     brief = briefOf(job.briefFile);
@@ -588,6 +588,7 @@ async function send(tick, machine, job) {
     if (!reply) return false;
     if (!reply.ok) {
       if (job.profile && reply.code === 'unsent-cancel') { stopUnsent(tick, job, reply.requestedAt, 'Cancelled before transfer. Nothing was sent.'); save(tick, job); return true; }
+      if (job.profile && reply.code === 'local-owner-wait') { requeue(tick, job, reply.message); return true; }
       if (job.profile && !['no-slot', 'busy'].includes(reply.code)) { refuse(tick, job, reply.message); return true; }
       requeue(tick, job, `${machine.name} did not take it: ${reply.message}`, { turnedAway: true });
       return true;

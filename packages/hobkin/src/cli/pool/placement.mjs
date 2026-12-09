@@ -3,6 +3,9 @@ import { pairingGeneration } from './profile-wire.mjs';
 import { HOLDS_SLOT, TEST_CHAT, WORKSPACE_CHAT, sha256, tokenHash, validProfile } from './protocol.mjs';
 
 export const namedWorkspace = profile => profile?.kind === WORKSPACE_CHAT || profile?.kind === TEST_CHAT;
+// A bound ordinary chat (unlike an older, unsealed chat) must consult its committed grant before sending.
+export const BOUND_CHAT_CALLER = 'bound-chat';
+export const windowChatJob = job => namedWorkspace(job.profile) || job.caller?.kind === BOUND_CHAT_CALLER;
 export const advertises = (facts, kind) => Array.isArray(facts?.capabilities) && facts.capabilities.includes(kind);
 export const emptyWorkspace = profile => namedWorkspace(profile) && profile.source === 'empty';
 export const emptyScope = thread => `worker-workspace:${thread}`;

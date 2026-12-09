@@ -137,7 +137,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  reports saved-run REPORT_ID [--json]  inspect a saved job’s steps without printing its private transcript; requires the running host\n');
     output.write('  ludicrous status | tiers | check PROJECT | plan show RUN [--json]  inspect state, tiers, a folder or the running host’s published plan; never starts or approves work\n');
     output.write('  ludicrous preflight | plan | answers | go | resume | stop | follow  use ludicrous --help for exact arguments. Starting planners and approving a build are separate confirmed actions.\n');
-    output.write('  agents list [--kind main|durable|job] [--json]  list agents by stable identity from the running host without waking them\n');
+    output.write((await import('./agent-commands.mjs')).AGENT_COMMANDS_HELP);
     output.write((await import('./integration-inventory.mjs')).INTEGRATION_INVENTORY_HELP);
     output.write((await import('./mcp-command.mjs')).MCP_HELP);
     output.write('  settings list | get KEY [--live] | revision [--json]  inspect a saved preference, or its value in the current window\n');
@@ -167,9 +167,8 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return printSetup(options.root, output, dependencies);
   }
   if (options.command === 'agents') {
-    const { runAgentInventory } = await import('./agent-inventory.mjs');
-    output.write(await runAgentInventory(options.root, options.args));
-    return 0;
+    const { writeAgentCommand } = await import('./agent-commands.mjs');
+    return writeAgentCommand(options.root, options.args, output);
   }
   if (options.command === 'mcp' || (options.command === 'integrations' && options.args[0] === 'mcp')) {
     const { runMcpCommand } = await import('./mcp-command.mjs');

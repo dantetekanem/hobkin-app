@@ -1,31 +1,47 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isHobkinTurn } from '#shared/protocol/hobkins.ts'
+import { EFFORTS } from '#shared/tiers/tiers.ts'
+import { CLAUDE_MODELS } from '#shared/protocol/claude-code.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
-type InventorySnapshot = Pick<WireSnapshot, 'connection' | 'busy' | 'runs' | 'hobkins'>
+type InventorySnapshot = Pick<WireSnapshot, 'connection' | 'busy' | 'runs' | 'hobkins' | 'main'>
 
 interface AgentRow {
   kind: 'main' | 'durable' | 'job'
   id: string
   name: string
+  owner: 'user' | 'unknown'
+  project: string
+  model: string
+  effort: string
   state: 'working' | 'waiting' | 'running' | 'idle' | 'unknown'
 }
 
+// Only structured, reviewed labels; never infer a project from cwd, or a tier's effective model from its name.
+const modelName = (value: unknown): string => typeof value === 'string' && value.length <= 128 && (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(value) || (CLAUDE_MODELS as readonly string[]).includes(value) || /^gemini-[A-Za-z0-9._-]+$/.test(value)) && !value.includes('..') ? value : 'unknown'
+const effortName = (value: unknown): string => typeof value === 'string' && ([...EFFORTS, 'default'] as string[]).includes(value) ? value : 'unknown'
+const projectName = (value: unknown): string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) && !value.includes('..') ? value : 'unknown'
+const metadata = (owner: AgentRow['owner'], values?: { model?: unknown; effort?: unknown }, project?: unknown) => ({ owner, project: projectName(project), model: modelName(values?.model), effort: effortName(values?.effort) })
+
 function inventory(snapshot: InventorySnapshot): AgentRow[] {
   if (snapshot.connection !== 'connected' || !Array.isArray(snapshot.runs) || !Array.isArray(snapshot.hobkins)) throw Error('unavailable snapshot')
-  const rows: AgentRow[] = [{ kind: 'main', id: 'main:main', name: 'the main hobkin', state: typeof snapshot.busy !== 'boolean' ? 'unknown' : snapshot.busy ? 'working' : 'waiting' }]
-  const add = (kind: 'job' | 'durable', id: string, title: string, state: AgentRow['state']) => {
+  const rows: AgentRow[] = [{ kind: 'main', id: 'main:main', name: 'the main hobkin', state: typeof snapshot.busy !== 'boolean' ? 'unknown' : snapshot.busy ? 'working' : 'waiting', ...metadata('user', snapshot.main) }]
+  const add = (kind: 'job' | 'durable', id: string, title: string, state: AgentRow['state'], fields: ReturnType<typeof metadata>) => {
     if (typeof id !== 'string' || !idPattern.test(id) || typeof title !== 'string' || !title.trim() || title.length > 256 || controls.test(title)) throw Error('invalid inventory row')
-    rows.push({ kind, id: `${kind}:${id}`, name: title, state })
+    rows.push({ kind, id: `${kind}:${id}`, name: title, state, ...fields })
   }
-  for (const hobkin of snapshot.hobkins) add('durable', hobkin.id, hobkin.title, hobkin.state === 'working' || hobkin.state === 'waiting' ? hobkin.state : 'unknown')
+  for (const hobkin of snapshot.hobkins) {
+    const run = hobkin.state === 'working' && hobkin.run ? snapshot.runs.find(item => item.id === hobkin.run && item.scheduleId === `hobkin.${hobkin.id}`) : undefined
+    const engine = hobkin.engine
+    add('durable', hobkin.id, hobkin.title, hobkin.state === 'working' || hobkin.state === 'waiting' ? hobkin.state : 'unknown', metadata('user', run ?? (engine && engine.kind !== 'tier' ? engine : undefined)))
+  }
   // Same membership as agent.list and the dock. A durable conversation's run is not another agent.
   for (const run of snapshot.runs) {
     if ((run.state !== 'running' && run.state !== 'waiting') || run.kind === 'main' || typeof run.id !== 'string' || isHobkinTurn(run)) continue
-    add('job', run.id, run.title, run.state === 'running' && run.idle === true ? 'idle' : run.state)
+    add('job', run.id, run.title, run.state === 'running' && run.idle === true ? 'idle' : run.state, metadata('unknown', run, run.work?.slug))
   }
   if (new Set(rows.map(row => row.id)).size !== rows.length) throw Error('duplicate inventory identity')
   return rows

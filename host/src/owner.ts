@@ -422,6 +422,8 @@ export class HomeOwner {
       const app = await HobkinApplication.open(root, {
         ...model,
         onMainStartup: (startup) => this.retainStartup(startup, lifecycle),
+        // A committed window grant may recover, but not before this owner installs its app or after teardown begins.
+        canDispatchWindowGrant: app => !this.closed && !this.restoring && this.lifecycle === lifecycle && !slot.fenced && this.app === app && this.state.state === 'live',
         ...this.options.frontEnd,
         ...(integrations ? { integrations } : {}),
         onChange: (snapshot) => this.publish(snapshot),

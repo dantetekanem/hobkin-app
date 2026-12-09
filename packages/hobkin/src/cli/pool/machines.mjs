@@ -21,11 +21,17 @@ const MOST_SLOTS = 64;
 const machinesFile = root => join(poolFolder(root), MACHINES);
 const contactFile = root => join(poolFolder(root), CONTACT);
 
+/** Read-only: inspecting a worker destination must never create a coordinator identity. */
+export function pairedCoordinatorId(root) {
+  const id = readJson(join(poolFolder(root), COORDINATOR))?.id;
+  return UUID.test(id ?? '') ? id : null;
+}
+
 /** This hobkin's id as its workers know it, made once and kept. */
 export function coordinatorIdentity(root) {
   const file = join(poolFolder(root), COORDINATOR);
-  const known = readJson(file);
-  if (UUID.test(known?.id ?? '')) return { id: known.id };
+  const known = pairedCoordinatorId(root);
+  if (known) return { id: known };
   mkdirSync(poolFolder(root), { recursive: true, mode: 0o700 });
   try {
     // Made at most once, even by two commands at the same moment: the second reads what the first wrote.

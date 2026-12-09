@@ -93,7 +93,7 @@ import { ActivityKeeper } from './activity.ts'
 import { agentHandlers } from './agents.ts'
 import { AgentScheduleReader, scheduleEnvironmentOf, scheduleHandlers, scheduleOperationsOf, scheduleRunsOf } from './schedules.ts'
 import { memoryHandlers, memoryOperationsAt } from './memories.ts'
-import { hobkinHandlers } from './hobkins.ts'
+import { hobkinHandlers, type HobkinsSeat } from './hobkins.ts'
 import { autoresearchHandlers, autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
@@ -112,6 +112,9 @@ import { uiDriveHttp } from './ui-drive-http.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { preferenceWindowObserver } from './ui-preferences-window.ts'
 import { agentInventoryHttp } from './agent-inventory-http.ts'
+import { agentOperatorSeat } from './agent-operator-seat.ts'
+import { agentLifecycleHttp } from './agent-lifecycle-http.ts'
+import { agentLaunchHttp } from './agent-launch-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { IntegrationControl, confirmIntegrationChange } from './integration-control.ts'
 import { integrationControlHttp } from './integration-control-http.ts'
@@ -824,6 +827,22 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
+  // The CLI and the window validate the same model choices and close the same external sessions.
+  const agentChoices = {
+    tierOverrides: () => ({ claude: claudeCode.read().tiers, antigravity: antigravity.read().tiers }),
+    claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
+    antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
+    antigravityModels: async () => (await lookUpAntigravity()).models,
+    onEnd: (sessionFile) => keptAcp.close(sessionFile),
+    modelProblem: async (model, effort) => {
+      await signIn.refresh()
+      return signIn.models ? whyNotUsable(signIn.models, model, effort) : 'Pi has not listed its models yet. Try again in a moment.'
+    },
+  } satisfies Pick<HobkinsSeat, 'tierOverrides' | 'claudeMissing' | 'antigravityMissing' | 'antigravityModels' | 'onEnd' | 'modelProblem'>
+  const operator = agentOperatorSeat({ owner, operatorHome, root, dataRoot: dataRootPath, home: () => uiDrive.home,
+    native: desktop && real && live && process.platform === 'darwin', ...agentChoices, onEnd: file => keptAcp.closeForEnd(file) })
+  const serveAgentLaunch = agentLaunchHttp(token, operator.launch)
+  const serveAgentLifecycle = agentLifecycleHttp(token, operator.captureLifecycle, operator.lifecycle)
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
     'conversation.send': async ({ text, images = [], report, review, item, during, sentAt }) => {
@@ -1250,17 +1269,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       data: () => hobkin().runtime.directory,
       externalCompute: live && real,
       images: imagesForAgents,
-      tierOverrides: () => ({ claude: claudeCode.read().tiers, antigravity: antigravity.read().tiers }),
+      ...agentChoices,
       models: async () => (await signIn.refresh(), signIn.models ?? null),
-      claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
-      antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
-      antigravityModels: async () => (await lookUpAntigravity()).models,
-      onEnd: (sessionFile) => keptAcp.close(sessionFile),
-      // Only a model Pi can use now: what the models slice lists, asked again.
-      modelProblem: async (model, effort) => {
-        await signIn.refresh()
-        return signIn.models ? whyNotUsable(signIn.models, model, effort) : 'Pi has not listed its models yet. Try again in a moment.'
-      },
       // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
       autoresearchMissing: (cwd) => autoresearchMissing(cwd),
     }),
@@ -1689,6 +1699,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveAgentInventory(request, response) ||
       serveWorkInspect(request, response) ||
       serveWorkControl(request, response) ||
+      serveAgentLaunch(request, response) ||
+      serveAgentLifecycle(request, response) ||
       serveIntegrationInventory(request, response) ||
       serveIntegrationControl(request, response) ||
       serveMcpOperator(request, response) ||

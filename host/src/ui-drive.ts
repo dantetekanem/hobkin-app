@@ -90,6 +90,10 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
       if (action.target === 'spotlight') return view.surface === action.target && view.controls ? undefined : 'stale'
       if (view.overlay || deferredTarget(action.target)) return 'unavailable'
       const target = action.target
+      if (target === 'agent' && /^(?:main|durable|job):/.test(action.id)) {
+        const expected = action.id === 'main:main' ? 'mind' : 'agent'
+        return view.screen === expected && view.selection === action.id && view.selectedEntity?.kind === 'agent' && view.selectedEntity.id === action.id ? undefined : 'stale'
+      }
       const screen = target === 'report' ? 'reports' : target === 'routine' ? 'routines' : target
       const selectionMatches = target === 'routine' ? view.selection === action.id : action.id === undefined || view.selection === action.id
       return view.screen === screen && selectionMatches ? undefined : 'stale'

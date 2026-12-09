@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { JOB_ID, SHA256, UUID, tokenHash } from './protocol.mjs';
 import { CHILD, PACKET, authenticatedReply, fingerprint, isChatKind, pairingGeneration, projectIdentity, signRequest, validModel, wireJob } from './profile-wire.mjs';
-import { advertises, allowedProject, emptyWorkspace, namedWorkspace } from './placement.mjs';
+import { advertises, allowedProject, emptyWorkspace, windowChatJob } from './placement.mjs';
 import { coordinatorIdentity, readMachines } from './machines.mjs';
 import { askedCancel, poolFolder, storedJob } from './jobs.mjs';
+import { projectOf, resolveRevision } from './source.mjs';
 
 // A child is authorized by its live parent session, not by a static record or an unattended CLI tick.
 const parentGuards = new Map();
@@ -26,7 +27,8 @@ export function admitProfile(root, spec, job, brief, guard, create) {
     pin: job.pin, project: job.project, cwd: job.cwd, revision: job.revision, brief, tools: job.tools, caller: job.caller, title: job.title });
   const known = () => {
     const found = storedJob(root, id);
-    if (found && found.intent !== intent) throw Error('This reserved job id already has a different caller, destination or immutable input.');
+    if (found && (found.intent !== intent || (spec.expectedEndpointId !== undefined && found.endpointId !== spec.expectedEndpointId)
+      || (spec.expectedCoordinatorId !== undefined && found.coordinatorId !== spec.expectedCoordinatorId))) throw Error('This reserved job id already has a different caller, destination or immutable input.');
     return found;
   };
   const use = found => {
@@ -43,8 +45,11 @@ export function admitProfile(root, spec, job, brief, guard, create) {
     if (found) return use(found);
     const machine = readMachines(root)[job.pin];
     const key = machine?.token && tokenHash(machine.token);
-    Object.assign(job, { intent, coordinatorId: coordinatorIdentity(root).id, pairingId: expectedPairingId,
-      endpointId: machine ? fingerprint(machine.link) : null, projectId: key ? projectIdentity(key, job.project) : null });
+    const endpointId = machine ? fingerprint(machine.link) : null;
+    if (spec.expectedEndpointId !== undefined && (!SHA256.test(spec.expectedEndpointId) || spec.expectedEndpointId !== endpointId)) throw Error('The approved worker endpoint changed before submission.');
+    const coordinatorId = coordinatorIdentity(root).id;
+    if (spec.expectedCoordinatorId !== undefined && coordinatorId !== spec.expectedCoordinatorId) throw Error('The approved coordinator changed before submission.');
+    Object.assign(job, { intent, coordinatorId, pairingId: expectedPairingId, endpointId, projectId: key ? projectIdentity(key, job.project) : null });
     job.fingerprint = fingerprint(wireJob(job, brief));
     return use(create().job);
   } finally {
@@ -63,7 +68,7 @@ export function profileProblem(job, machine, facts, coordinatorId, { existing = 
 }
 
 export async function finalOwnerGuard(root, job) {
-  if (namedWorkspace(job.profile)) {
+  if (windowChatJob(job)) {
     const { workspaceDispatch } = await import('../hobkins.mjs');
     return workspaceDispatch(root, job);
   }
@@ -80,6 +85,23 @@ export async function finalOwnerGuard(root, job) {
 
 /** Read a protected receipt only on the original pairing, authenticated and bound to this exact request. */
 export async function profileCall(tick, machine, job, body, source, lost) {
+  if (body.op !== 'accept-profile' || !windowChatJob(job)) return checkedCall(tick, machine, job, body, source, lost);
+  // Begin the transfer in the final owner callback, not after awaiting an earlier authorization. A closed home waits;
+  // a replaced grant cannot spend the old approval. Unsealed ordinary chat jobs keep their original dispatch semantics.
+  const { workspaceDispatch } = await import('../hobkins.mjs');
+  let transfer;
+  try {
+    await workspaceDispatch(tick.root, job, () => {
+      transfer = checkedCall(tick, machine, job, body, source, lost).catch(() => lost('The worker outcome is unconfirmed.'));
+    });
+  } catch {
+    // Once the actual call began, only its receipt can say what the worker took, even if the local store closed.
+    if (!transfer) return { ok: false, code: 'local-denial', message: 'The window no longer authorizes this conversation turn.' };
+  }
+  return transfer ?? { ok: false, code: 'local-owner-wait', message: 'Waiting for the window that owns this conversation turn.' };
+}
+
+async function checkedCall(tick, machine, job, body, source, lost) {
   const current = readMachines(tick.root)[machine.name];
   const problem = profileProblem(job, current, null, coordinatorIdentity(tick.root).id, { existing: true });
   if (problem) return lost(problem);
@@ -88,6 +110,13 @@ export async function profileCall(tick, machine, job, body, source, lost) {
     if (denied) return { ok: false, code: 'local-denial', message: denied };
     const cancel = askedCancel(tick.root, job.id);
     if (cancel) return { ok: false, code: 'unsent-cancel', requestedAt: cancel.requestedAt };
+    // The model probe, bundling and parent/window checks all awaited. First transfer still needs the approved
+    // checkout/HEAD. Later chat turns reuse their already-seeded worker thread; they do not transfer source.
+    if (needsSource(job) && (windowChatJob(job) || job.caller?.kind === 'owned-agent')) {
+      try {
+        if (projectOf(job.cwd).key !== job.project || resolveRevision(job.project, 'HEAD') !== job.revision) throw Error();
+      } catch { return { ok: false, code: 'local-denial', message: 'The approved checkout or revision changed before transfer. Nothing was sent.' }; }
+    }
   }
   const key = tokenHash(current.token);
   const request = signRequest(key, { ...body, coordinator: { id: job.coordinatorId }, workerId: job.expectedWorkerId,
